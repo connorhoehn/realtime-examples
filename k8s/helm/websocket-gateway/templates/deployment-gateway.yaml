@@ -17,6 +17,7 @@ spec:
         {{- include "websocket-gateway.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: gateway
     spec:
+      terminationGracePeriodSeconds: 30
       containers:
         - name: gateway
           image: "{{ .Values.gateway.image.repository }}:{{ .Values.gateway.image.tag }}"
@@ -28,6 +29,10 @@ spec:
           envFrom:
             - configMapRef:
                 name: {{ include "websocket-gateway.fullname" . }}-config
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sh", "-c", "sleep 10"]
           livenessProbe:
             httpGet:
               path: /health
