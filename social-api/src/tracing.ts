@@ -13,6 +13,7 @@
 import { NodeSDK } from '@opentelemetry/sdk-node';
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http';
 import { getNodeAutoInstrumentations } from '@opentelemetry/auto-instrumentations-node';
+import log from './lib/logger';
 
 export type TracingShutdown = () => Promise<void>;
 
@@ -46,13 +47,13 @@ export function start(): TracingShutdown {
   });
 
   sdk.start();
-  console.log(`[tracing] OpenTelemetry started; spans → ${endpoint}`);
+  log.info({ serviceName, endpoint }, 'OpenTelemetry started');
 
   return async () => {
     try {
       await sdk.shutdown();
     } catch (err) {
-      console.error('[tracing] shutdown failed:', err);
+      log.error({ err }, 'tracing shutdown failed');
     }
   };
 }

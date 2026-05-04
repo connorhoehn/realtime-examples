@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
+import log from '../lib/logger';
 
 /**
  * Lightweight request logging middleware.
@@ -9,7 +10,12 @@ export function requestLogger(req: Request, res: Response, next: NextFunction): 
 
   res.on('finish', () => {
     const duration = Date.now() - start;
-    console.log(`[http] ${req.method} ${req.originalUrl} ${res.statusCode} ${duration}ms`);
+    log.info({
+      method: req.method,
+      url: req.originalUrl,
+      status: res.statusCode,
+      durationMs: duration
+    }, 'http request');
   });
 
   next();

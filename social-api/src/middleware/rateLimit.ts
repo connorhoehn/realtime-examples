@@ -27,10 +27,11 @@
 //
 // The middleware does NOT throw on Redis hiccups — a transient Redis error
 // degrades to "allow" rather than "deny" so a Redis outage doesn't take down
-// the API. Failures are logged via console.warn.
+// the API. Failures are logged via structured logging.
 
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import { getRedisClient } from '../lib/redis-client';
+import log from '../lib/logger';
 
 // ---------------------------------------------------------------------------
 // Storage abstraction — same shape as the idempotency middleware so the two
@@ -193,8 +194,7 @@ export function createRateLimiter(opts: RateLimitOptions): RequestHandler {
     try {
       store = await resolveStore(opts.store);
     } catch (err) {
-      // eslint-disable-next-line no-console
-      console.warn('[rateLimit] failed to resolve store; failing open:', (err as Error).message);
+      log.warn({ err: (err as Error).message, scope: opts.scope, identity }, 'rateLimit failed to resolve store; failing open');
       next();
       return;
     }
@@ -203,8 +203,7 @@ export function createRateLimiter(opts: RateLimitOptions): RequestHandler {
     try {
       state = await store.get(cacheKey);
     } catch (err) {
-      // eslint-disable-next-line no-console
-      console.warn('[rateLimit] store.get failed; failing open:', (err as Error).message);
+      log.warn({ err: (err as Error).message, scope: opts.scope, identity, cacheKey }, 'rateLimit store.get failed; failing open');
       next();
       return;
     }
@@ -233,8 +232,7 @@ export function createRateLimiter(opts: RateLimitOptions): RequestHandler {
       try {
         await store.set(cacheKey, state, ttlSeconds);
       } catch (err) {
-        // eslint-disable-next-line no-console
-        console.warn('[rateLimit] store.set failed (continuing):', (err as Error).message);
+        log.warn({ err: (err as Error).message, scope: opts.scope, identity, cacheKey }, 'rateLimit store.set failed (continuing)');
       }
 
       const problem: RateLimitedProblem = {
@@ -254,8 +252,7 @@ export function createRateLimiter(opts: RateLimitOptions): RequestHandler {
     try {
       await store.set(cacheKey, state, ttlSeconds);
     } catch (err) {
-      // eslint-disable-next-line no-console
-      console.warn('[rateLimit] store.set failed (allowing request):', (err as Error).message);
+      log.warn({ err: (err as Error).message, scope: opts.scope, identity, cacheKey }, 'rateLimit store.set failed (allowing request)');
     }
     next();
   };

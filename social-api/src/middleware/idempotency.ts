@@ -34,6 +34,7 @@
 import { createHash } from 'crypto';
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import { getRedisClient } from '../lib/redis-client';
+import log from '../lib/logger';
 
 // --- back-compat: in-memory cache ------------------------------------------
 
@@ -344,8 +345,7 @@ export function idempotency(opts: IdempotencyOptions): RequestHandler {
         await store.set(cacheKey, JSON.stringify(entry), { EX: ttlSeconds });
       } catch (err) {
         // Best-effort — log but don't fail the request.
-        // eslint-disable-next-line no-console
-        console.warn('[idempotency] failed to persist cache entry:', (err as Error).message);
+        log.warn({ err: (err as Error).message, scope, cacheKey }, 'idempotency failed to persist cache entry');
       }
     }
 

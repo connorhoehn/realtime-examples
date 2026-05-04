@@ -13,17 +13,18 @@ import { createBridge } from './pipeline/createBridge';
 import { PipelineRunRepository } from './repositories/PipelineRunRepository';
 import { DLQRepository } from './repositories/DLQRepository';
 import { docClient } from './lib/aws-clients';
+import log from './lib/logger';
 
 const port = process.env.PORT ?? '3001';
 
 if (!process.env.COGNITO_REGION || !process.env.COGNITO_USER_POOL_ID) {
-  console.error('FATAL: COGNITO_REGION and COGNITO_USER_POOL_ID must be set');
+  log.error({ env: { COGNITO_REGION: !!process.env.COGNITO_REGION, COGNITO_USER_POOL_ID: !!process.env.COGNITO_USER_POOL_ID } }, 'FATAL: COGNITO_REGION and COGNITO_USER_POOL_ID must be set');
   process.exit(1);
 }
 
 const app = createApp();
 const server = app.listen(Number(port), () => {
-  console.log(`social-api listening on port ${port}`);
+  log.info({ port }, 'social-api listening');
 });
 
 // ---------------------------------------------------------------------------
@@ -55,10 +56,14 @@ bootstrapPipeline({ pipelineRunRepository, dlqRepository })
   .then(({ module, nodeId, dlq, shutdown }) => {
     pipelineShutdown = shutdown;
     setPipelineBridge(createBridge(module, dlq));
-    console.log(`[social-api] PipelineModule bootstrapped on node ${nodeId} (run persistence: ${runPersistenceEnabled ? 'enabled' : 'disabled'}, DLQ persistence: ${dlqPersistenceEnabled ? 'enabled' : 'disabled'})`);
+    log.info({
+      nodeId,
+      runPersistence: runPersistenceEnabled,
+      dlqPersistence: dlqPersistenceEnabled
+    }, 'PipelineModule bootstrapped');
   })
   .catch((err: unknown) => {
-    console.error('[social-api] PipelineModule bootstrap failed (continuing with stub paths):', err);
+    log.error({ err }, 'PipelineModule bootstrap failed (continuing with stub paths)');
   });
 
 // ---------------------------------------------------------------------------
@@ -75,7 +80,7 @@ bootstrapPipeline({ pipelineRunRepository, dlqRepository })
 // (at most) 60-second window of "scheduler/webhooks see no pipelines".
 // ---------------------------------------------------------------------------
 pipelineDefinitionsCache.start().catch((err: unknown) => {
-  console.error('[social-api] pipelineDefinitionsCache initial refresh failed (will retry on tick):', err);
+  log.error({ err }, 'pipelineDefinitionsCache initial refresh failed (will retry on tick)');
 });
 
 // ---------------------------------------------------------------------------
@@ -113,23 +118,23 @@ const scheduler = createScheduleEvaluator({
   },
   trigger: async (pipelineId, payload) => {
     // Phase 1: log only. Phase 4 will create a pipeline run via ResourceRouter.
-    console.log('[scheduler] firing', pipelineId, payload);
+    log.info({ pipelineId, payload }, 'scheduler firing');
   },
 });
 scheduler.start();
 
 // Graceful shutdown — stop the timer so the process can exit cleanly.
 async function shutdown(signal: string): Promise<void> {
-  console.log(`[social-api] received ${signal}, shutting down`);
+  log.info({ signal }, 'received shutdown signal');
   scheduler.stop();
   pipelineDefinitionsCache.stop();
   if (pipelineShutdown) {
     try { await pipelineShutdown(); } catch (err) {
-      console.error('[social-api] pipeline shutdown failed:', err);
+      log.error({ err }, 'pipeline shutdown failed');
     }
   }
   try { await tracingShutdown(); } catch (err) {
-    console.error('[social-api] tracing shutdown failed:', err);
+    log.error({ err }, 'tracing shutdown failed');
   }
   server.close(() => process.exit(0));
 }

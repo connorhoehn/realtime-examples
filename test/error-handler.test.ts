@@ -84,16 +84,20 @@ describe('error-handler middleware', () => {
 
   test('unknown Error → 500 with generic message, logs real error', () => {
     const res = mockRes();
-    const spy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    // Mock the pino logger (structured logging replaced console.error in hub#608)
+    const log = require('../social-api/src/lib/logger').default;
+    const spy = jest.spyOn(log, 'error').mockImplementation(() => undefined);
     try {
       errorHandler(new Error('DB exploded with secret detail'), req, res, jest.fn());
       expect(res.statusCode).toBe(500);
       expect(res.body).toEqual({ error: 'Internal server error' });
       // The real error should have been logged server-side, not leaked to client
       expect(spy).toHaveBeenCalled();
-      const loggedArgs = spy.mock.calls.flat();
-      const loggedText = loggedArgs.map(String).join(' ');
-      expect(loggedText).toContain('DB exploded');
+      // Pino logs objects, so check the first call's first argument
+      const firstCallArgs = spy.mock.calls[0];
+      expect(firstCallArgs).toBeDefined();
+      const loggedObj = firstCallArgs[0] as any;
+      expect(loggedObj.err?.message).toContain('DB exploded');
     } finally {
       spy.mockRestore();
     }
