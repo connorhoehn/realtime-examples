@@ -27,6 +27,7 @@ import {
   type WildcardEvent,
 } from './EventStreamContext';
 import { MockExecutor } from '../mock/MockExecutor';
+import { ProxyLLMClient } from '../llm/ProxyLLMClient';
 import { loadPipeline } from '../persistence/pipelineStorage';
 import { appendRun, listRuns } from '../persistence/runHistory';
 import { PipelineEditorContext } from './PipelineEditorContext';
@@ -235,9 +236,16 @@ export function PipelineRunsProvider({ children }: PipelineRunsProviderProps) {
         throw new Error(`Pipeline ${pipelineId} not found`);
       }
 
+      // Wire ProxyLLMClient when VITE_USE_REAL_LLM is set (backend proxy available).
+      // Falls back to fixture mode when unset.
+      const llmClient = import.meta.env.VITE_USE_REAL_LLM === 'true'
+        ? new ProxyLLMClient()
+        : undefined;
+
       const executor = new MockExecutor({
         definition,
         triggerPayload: payload,
+        llmClient,
         onEvent: (type, evtPayload) => {
           eventStream.dispatch(type, evtPayload);
         },

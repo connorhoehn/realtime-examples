@@ -27,6 +27,7 @@ import type {
 } from '../../../types/pipeline';
 import { getChaosState } from '../chaos/chaosState';
 import { pickFixture } from './llmFixtures';
+import type { LLMClient } from '../llm/LLMClient';
 
 // ---------------------------------------------------------------------------
 // Public API
@@ -38,6 +39,7 @@ export interface MockExecutorOptions {
   failureRateLLM?: number;
   failureRateOther?: number;
   speedMultiplier?: number;
+  llmClient?: LLMClient;
   onEvent: <K extends keyof PipelineEventMap>(
     type: K,
     payload: PipelineEventMap[K],
@@ -89,6 +91,7 @@ export class MockExecutor {
   private readonly failureRateLLM: number;
   private readonly failureRateOther: number;
   private readonly speedMultiplier: number;
+  private readonly llmClient?: LLMClient;
 
   private readonly nodesById: Map<string, PipelineNode>;
   private readonly outgoingBySource: Map<string, PipelineEdge[]>;
@@ -114,6 +117,7 @@ export class MockExecutor {
     this.failureRateLLM = opts.failureRateLLM ?? 0.1;
     this.failureRateOther = opts.failureRateOther ?? 0.02;
     this.speedMultiplier = opts.speedMultiplier ?? 1.0;
+    this.llmClient = opts.llmClient;
 
     this.nodesById = new Map(opts.definition.nodes.map((n) => [n.id, n]));
     this.outgoingBySource = new Map();
@@ -420,9 +424,46 @@ export class MockExecutor {
     const handle = outcome.sourceHandle ?? 'out';
     const nextEdges = outgoing.filter((e) => e.sourceHandle === handle);
 
+    if (node.data.type === 'condition') {
+      const untakenEdges = outgoing.filter(
+        (e) => e.sourceHandle !== handle && e.sourceHandle !== 'error',
+      );
+      this.emitUntakenBranchSkips(untakenEdges);
+    }
+
     if (nextEdges.length === 0) return;
 
     await Promise.all(nextEdges.map((e) => this.routeInto(e, context)));
+  }
+
+  private emitUntakenBranchSkips(untakenEdges: PipelineEdge[]): void {
+    const at = nowISO();
+    const visited = new Set<string>();
+    const queue: string[] = untakenEdges.map((e) => e.target);
+    while (queue.length > 0) {
+      const nid = queue.shift()!;
+      if (visited.has(nid)) continue;
+      visited.add(nid);
+      if (this.pipelineRun.steps[nid]) continue;
+      const n = this.nodesById.get(nid);
+      if (n?.data.type === 'join') continue;
+      this.pipelineRun.steps[nid] = {
+        nodeId: nid,
+        status: 'skipped',
+        startedAt: at,
+        completedAt: at,
+        durationMs: 0,
+      };
+      this.emit('pipeline.step.skipped', {
+        runId: this.runId,
+        stepId: nid,
+        reason: 'condition_untaken',
+        at,
+      });
+      for (const edge of this.outgoingBySource.get(nid) ?? []) {
+        if (!visited.has(edge.target)) queue.push(edge.target);
+      }
+    }
   }
 
   /**
@@ -653,6 +694,99 @@ export class MockExecutor {
   }
 
   private async execLLM(stepId: string, data: LLMNodeData): Promise<StepOutcome> {
+    // Branch: real LLM client (when provided) or fixture fallback.
+    if (this.llmClient) {
+      return this.execLLMReal(stepId, data);
+    }
+    return this.execLLMFixture(stepId, data);
+  }
+
+  private async execLLMReal(stepId: string, data: LLMNodeData): Promise<StepOutcome> {
+    const prompt = data.userPromptTemplate;
+
+    this.emit('pipeline.llm.prompt', {
+      runId: this.runId,
+      stepId,
+      model: data.model,
+      prompt,
+      at: nowISO(),
+    });
+
+    this.emit('pipeline.llm.stream.opened', {
+      runId: this.runId,
+      stepId,
+      model: data.model,
+      openedAt: nowISO(),
+    });
+
+    let streamCancelled = false;
+    const cancelStream = () => { streamCancelled = true; };
+    this.cancelHooks.add(cancelStream);
+
+    try {
+      for await (const chunk of this.llmClient!.stream(
+        data.model,
+        data.systemPrompt,
+        prompt,
+        { temperature: data.temperature, maxTokens: data.maxTokens },
+      )) {
+        if (streamCancelled || this.cancelled) break;
+
+        if (!chunk.done) {
+          this.emit('pipeline.llm.token', {
+            runId: this.runId,
+            stepId,
+            token: chunk.token,
+            at: nowISO(),
+          });
+        } else {
+          const response = chunk.response;
+          const tokensIn = chunk.tokensIn;
+          const tokensOut = chunk.tokensOut;
+
+          this.emit('pipeline.llm.response', {
+            runId: this.runId,
+            stepId,
+            response,
+            tokensIn,
+            tokensOut,
+            at: nowISO(),
+          });
+
+          const step = this.pipelineRun.steps[stepId];
+          if (step) step.llm = { prompt, response, tokensIn, tokensOut };
+
+          this.cancelHooks.delete(cancelStream);
+          if (this.cancelled) return { status: 'cancelled' };
+
+          return {
+            status: 'completed',
+            output: { response, tokensIn, tokensOut },
+            sourceHandle: 'out',
+          };
+        }
+      }
+
+      this.cancelHooks.delete(cancelStream);
+      if (this.cancelled) return { status: 'cancelled' };
+
+      // Stream ended without done chunk (error or cancellation).
+      return {
+        status: 'failed',
+        error: 'LLM stream ended unexpectedly',
+        sourceHandle: 'error',
+      };
+    } catch (e) {
+      this.cancelHooks.delete(cancelStream);
+      return {
+        status: 'failed',
+        error: (e as Error).message || 'LLM provider error',
+        sourceHandle: 'error',
+      };
+    }
+  }
+
+  private async execLLMFixture(stepId: string, data: LLMNodeData): Promise<StepOutcome> {
     // Fail-fast roll: we don't stream tokens into a response that never
     // lands. Per §8.3, LLM failures route to the error handle.
     if (Math.random() < this.failureRateLLM + getChaosState().injectedFailureRate) {
@@ -1232,19 +1366,46 @@ function sampleNormal(mean: number, stdev: number): number {
   return Math.max(50, mean + z * stdev);
 }
 
+function parseLiteral(raw: string): unknown {
+  const trimmed = raw.trim();
+  if (trimmed === 'true') return true;
+  if (trimmed === 'false') return false;
+  if (trimmed === 'null') return null;
+  if (trimmed === 'undefined') return undefined;
+  if (/^-?\d+(\.\d+)?$/.test(trimmed)) return Number(trimmed);
+  const strMatch = trimmed.match(/^(?:'([^']*)'|"([^"]*)")$/);
+  if (strMatch) return strMatch[1] ?? strMatch[2] ?? '';
+  return undefined;
+}
+
+function resolveOperand(raw: string, context: Record<string, unknown>): unknown {
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('context.')) return readPath(context, trimmed.slice(8));
+  return parseLiteral(trimmed);
+}
+
+const COMPARISON_RE = /^\s*(.+?)\s*(===|!==|>=|<=|>|<)\s*(.+?)\s*$/;
+
 function evaluateCondition(expression: string, context: Record<string, unknown>): boolean {
-  // §8.4 — narrow safe subset: `context.<path> === <literal>`.
-  const match = expression.match(
-    /^\s*context\.([a-zA-Z0-9_.]+)\s*===\s*(?:'([^']*)'|"([^"]*)"|(-?\d+(?:\.\d+)?)|(true|false))\s*$/,
-  );
+  const match = expression.match(COMPARISON_RE);
   if (match) {
-    const path = match[1]!;
-    let expected: unknown;
-    if (match[2] !== undefined) expected = match[2];
-    else if (match[3] !== undefined) expected = match[3];
-    else if (match[4] !== undefined) expected = Number(match[4]);
-    else expected = match[5] === 'true';
-    return readPath(context, path) === expected;
+    const left = resolveOperand(match[1]!, context);
+    const op = match[2]!;
+    const right = resolveOperand(match[3]!, context);
+    if (left === undefined && !match[1]!.trim().startsWith('context.')) {
+      // LHS not a recognized literal or context path — fall through.
+    } else if (right === undefined && !match[3]!.trim().startsWith('context.')) {
+      // RHS not recognized — fall through.
+    } else {
+      switch (op) {
+        case '===': return left === right;
+        case '!==': return left !== right;
+        case '>':   return (left as number) > (right as number);
+        case '<':   return (left as number) < (right as number);
+        case '>=':  return (left as number) >= (right as number);
+        case '<=':  return (left as number) <= (right as number);
+      }
+    }
   }
   // Fallback: 60/40 toward true per §8.4.
   return Math.random() < 0.6;

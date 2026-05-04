@@ -29,6 +29,7 @@ import {
 import { pipelineValidationRouter } from './pipelineValidation';
 import { pipelineInspectorRouter } from './pipelineInspector';
 import { pipelineDLQRouter } from './pipelineDLQ';
+import { pipelineLLMStreamRouter } from './pipelineLLMStream';
 import { documentTypesRouter } from './documentTypes';
 import { typedDocumentsRouter } from './typedDocuments';
 import { approvalsRouter } from './approvals';
@@ -84,6 +85,9 @@ router.use('/pipelines/inspector', pipelineInspectorRouter);
 // T9 DLQ (lib-expansion-3) — EventBus dead-letter inspect/redrive. Static
 // segment, must precede the `:pipelineId` mount for the same reason.
 router.use('/pipelines/dlq', pipelineDLQRouter);
+// LLM streaming proxy — POST /api/pipelines/llm/stream. Static segment,
+// must precede the `:pipelineId` mount so `llm` doesn't get captured.
+router.use('/pipelines/llm/stream', pipelineLLMStreamRouter);
 // Per-pipeline run trigger. Mounted AFTER the static `/metrics`, `/defs`,
 // `/health`, `/validate`, `/runs/active`, and `/approvals` segments so
 // their specific paths match first (Express resolves mounts in
