@@ -1205,6 +1205,22 @@ class DistributedWebSocketServer {
                     });
                 }
 
+                // Bridge PipelineModule EventBus → pipelineEventSource so
+                // PipelineBridge can fan events to WebSocket clients (task #747).
+                const eventBus = pipelineModule.getEventBus && pipelineModule.getEventBus();
+                if (eventBus && typeof eventBus.subscribeAll === 'function') {
+                    const unsubscribe = eventBus.subscribeAll((busEvent) => {
+                        // Re-emit on pipelineEventSource so PipelineBridge picks it up.
+                        // The bridge normalizes BusEvent → wire shape in _handleEvent.
+                        if (this.pipelineEventSource && typeof this.pipelineEventSource.emit === 'function') {
+                            this.pipelineEventSource.emit('event', busEvent);
+                        }
+                    });
+                    // Stash unsubscribe for shutdown.
+                    this._pipelineEventBridgeUnsubscribe = unsubscribe;
+                    this.logger.info('[pipeline] EventBus → pipelineEventSource bridge wired');
+                }
+
                 // Stash reference for shutdown.
                 this._pipelineModule = pipelineModule;
 
@@ -1264,6 +1280,16 @@ class DistributedWebSocketServer {
         if (this.metricsInterval) {
             clearInterval(this.metricsInterval);
             this.metricsInterval = null;
+        }
+
+        // Unsubscribe EventBus → pipelineEventSource bridge
+        if (this._pipelineEventBridgeUnsubscribe && typeof this._pipelineEventBridgeUnsubscribe === 'function') {
+            try {
+                this._pipelineEventBridgeUnsubscribe();
+                this._pipelineEventBridgeUnsubscribe = null;
+            } catch (err) {
+                this.logger.warn('Error unsubscribing pipeline EventBus bridge:', err.message);
+            }
         }
 
         // Stop PipelineModule (if wired from distributed-core)
@@ -1328,6 +1354,16 @@ class DistributedWebSocketServer {
         this.logger.info('🛑 Shutting down WebSocket server...');
 
         try {
+            // Unsubscribe EventBus → pipelineEventSource bridge
+            if (this._pipelineEventBridgeUnsubscribe && typeof this._pipelineEventBridgeUnsubscribe === 'function') {
+                try {
+                    this._pipelineEventBridgeUnsubscribe();
+                    this._pipelineEventBridgeUnsubscribe = null;
+                } catch (err) {
+                    this.logger.warn('Error unsubscribing pipeline EventBus bridge during shutdown:', err.message);
+                }
+            }
+
             // Stop PipelineModule before bridge so executors finish cleanly
             if (this._pipelineModule && typeof this._pipelineModule.stop === 'function') {
                 try {
