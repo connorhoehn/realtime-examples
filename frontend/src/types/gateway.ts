@@ -1,5 +1,7 @@
 // frontend/src/types/gateway.ts
 
+import type { PipelineEventMap } from './pipeline';
+
 /** Connection lifecycle states */
 export type ConnectionState =
   | 'idle'
@@ -32,6 +34,17 @@ export interface SessionMessage extends GatewayMessage {
   clientId: string;
   sessionToken: string;
   restored: boolean;
+}
+
+/** Pipeline event frame received via WebSocket (type === 'pipeline:event') */
+export interface PipelineEventFrame extends GatewayMessage {
+  type: 'pipeline:event';
+  eventType: keyof PipelineEventMap;
+  payload: unknown;
+  seq?: number;
+  sourceNodeId?: string;
+  emittedAt?: number;
+  channel?: string;
 }
 
 /** Runtime configuration read from env vars */

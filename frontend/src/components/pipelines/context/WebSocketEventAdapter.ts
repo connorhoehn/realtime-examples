@@ -31,7 +31,7 @@ import type {
   PipelineWireEvent,
 } from '../../../types/pipeline';
 import { useWebSocketContext } from '../../../contexts/WebSocketContext';
-import type { GatewayMessage } from '../../../types/gateway';
+import type { GatewayMessage, PipelineEventFrame } from '../../../types/gateway';
 
 export interface WebSocketEventAdapterOptions {
   /** Subscribe to this channel on mount. Default: 'pipeline:all' (observability). */
@@ -76,20 +76,23 @@ export function useWebSocketPipelineEvents({
     const unregister = onMessage((msg: GatewayMessage) => {
       if (msg.type !== 'pipeline:event') return;
 
+      // Type-safe decode: msg is now PipelineEventFrame.
+      const frame = msg as PipelineEventFrame;
+
       // Decode the wire envelope, tolerating gaps for the Phase 1 local-emit
       // source. The gateway bridge is expected to supply full envelopes in
       // Phase 4; until then, sentinel defaults keep the dispatch path safe.
-      const eventType = msg.eventType as keyof PipelineEventMap | undefined;
+      const eventType = frame.eventType;
       if (!eventType) return;
 
       const envelope: PipelineWireEvent<keyof PipelineEventMap> = {
         eventType,
-        payload: msg.payload as PipelineEventMap[keyof PipelineEventMap],
-        seq: typeof msg.seq === 'number' ? msg.seq : 0,
+        payload: frame.payload as PipelineEventMap[keyof PipelineEventMap],
+        seq: typeof frame.seq === 'number' ? frame.seq : 0,
         sourceNodeId:
-          typeof msg.sourceNodeId === 'string' ? msg.sourceNodeId : 'unknown',
+          typeof frame.sourceNodeId === 'string' ? frame.sourceNodeId : 'unknown',
         emittedAt:
-          typeof msg.emittedAt === 'number' ? msg.emittedAt : Date.now(),
+          typeof frame.emittedAt === 'number' ? frame.emittedAt : Date.now(),
       };
 
       try {
