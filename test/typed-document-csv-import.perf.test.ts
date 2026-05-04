@@ -272,14 +272,16 @@ describe('Bulk CSV Import Performance', () => {
       trim: true,
     }) as Record<string, string>[];
 
-    let imported = 0;
+    // Collect all valid documents for bulk write (matches production route pattern)
+    const now = new Date().toISOString();
+    const validDocs = [];
+
     for (const row of rows) {
       const rawValues: Record<string, TypedDocumentValue> = {};
       if (row['Text Field']) rawValues.text_field = row['Text Field'];
       if (row['Number Field']) rawValues.number_field = Number(row['Number Field']);
       if (row['Date Field']) rawValues.date_field = row['Date Field'];
 
-      const now = new Date().toISOString();
       const doc = {
         documentId: randomUUID(),
         typeId: TEST_TYPE_ID,
@@ -288,10 +290,14 @@ describe('Bulk CSV Import Performance', () => {
         createdAt: now,
         updatedAt: now,
       };
-
-      await typedDocumentRepo.create(doc);
-      imported++;
+      validDocs.push(doc);
     }
+
+    // Bulk-write all documents using BatchWriteCommand (25 items per batch)
+    if (validDocs.length > 0) {
+      await typedDocumentRepo.bulkCreate(validDocs);
+    }
+    const imported = validDocs.length;
 
     const durationMs = Date.now() - startTime;
     const endHeapUsed = process.memoryUsage().heapUsed;
