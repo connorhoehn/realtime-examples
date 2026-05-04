@@ -176,8 +176,9 @@ describe('Bulk CSV Import Performance', () => {
 
     expect(rows.length).toBe(ROW_COUNT);
 
-    // Import each row
-    let imported = 0;
+    // Import each row using bulk pattern (hub#900 optimization)
+    const now = new Date().toISOString();
+    const validDocs = [];
     let failed = 0;
 
     for (const row of rows) {
@@ -203,8 +204,7 @@ describe('Bulk CSV Import Performance', () => {
           rawValues.multi_text_field = row['Multi Text Field'].split(';').map(s => s.trim()).filter(s => s.length > 0);
         }
 
-        // Create document (skipping full validation for perf test — just structure check)
-        const now = new Date().toISOString();
+        // Collect valid document for bulk write
         const doc = {
           documentId: randomUUID(),
           typeId: TEST_TYPE_ID,
@@ -213,13 +213,17 @@ describe('Bulk CSV Import Performance', () => {
           createdAt: now,
           updatedAt: now,
         };
-
-        await typedDocumentRepo.create(doc);
-        imported++;
+        validDocs.push(doc);
       } catch (e) {
         failed++;
       }
     }
+
+    // Bulk-write all valid documents in one call
+    if (validDocs.length > 0) {
+      await typedDocumentRepo.bulkCreate(validDocs);
+    }
+    const imported = validDocs.length;
 
     const durationMs = Date.now() - startTime;
     const endHeapUsed = process.memoryUsage().heapUsed;
