@@ -37,13 +37,12 @@ const pipelineCancelsTotal = registry.counter('pipeline_cancels_total', BASE_LAB
 const pipelineErrorsTotal = registry.counter('pipeline_errors_total', BASE_LABELS, 'Pipeline operations that failed (bridge throw, probe timeout, etc).');
 
 // Per-step execution metrics (task #371 - detailed pipeline telemetry).
-// Histogram buckets chosen to cover realistic pipeline step durations:
-// sub-second for transforms, seconds for LLM calls, minutes for long-running steps.
+// Histogram tracks recent observations (maxObservations=1000) for percentile calculations.
 const pipelineStepDurationMs = registry.histogram(
   'pipeline_step_duration_ms',
   { ...BASE_LABELS, node_type: '_init' },
+  1000,
   'Pipeline step execution time in milliseconds, labeled by node type.',
-  [100, 250, 500, 1000, 2500, 5000, 10_000, 30_000, 60_000, 120_000],
 );
 
 const pipelineRunsInflight = registry.gauge('pipeline_runs_inflight', BASE_LABELS, 'Pipeline runs currently in pending or running state.');
@@ -123,7 +122,7 @@ export function recordPipelineError(): void {
  * approval, etc). `durationMs` is the elapsed time from step.started to step.completed.
  */
 export function recordPipelineStepDuration(nodeType: string, durationMs: number): void {
-  registry.histogram('pipeline_step_duration_ms', { ...BASE_LABELS, node_type: nodeType }, '', []).observe(durationMs);
+  registry.histogram('pipeline_step_duration_ms', { ...BASE_LABELS, node_type: nodeType }, 1000).observe(durationMs);
 }
 
 /**
@@ -149,7 +148,7 @@ export function recordPipelineApprovalPendingDelta(delta: number): void {
  * `model` is the LLM model name, `direction` is 'in' or 'out', `count` is the token delta.
  */
 export function recordLLMTokens(model: string, direction: 'in' | 'out', count: number): void {
-  registry.counter('pipeline_llm_tokens_total', { ...BASE_LABELS, model, direction }, '', []).inc(count);
+  registry.counter('pipeline_llm_tokens_total', { ...BASE_LABELS, model, direction }).inc(count);
 }
 
 /**
