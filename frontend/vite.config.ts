@@ -36,7 +36,7 @@ export default defineConfig({
     globals: true,
     environment: 'jsdom',
     setupFiles: ['./src/test-setup.ts'],
-    // e2e/ is Playwright, not Vitest — skip so `vitest run` doesn't choke.
-    exclude: ['e2e/**', 'node_modules/**', 'dist/**'],
+    // e2e/ and e2e-integration/ are Playwright, not Vitest — skip so `vitest run` doesn't choke.
+    exclude: ['e2e/**', 'e2e-integration/**', 'node_modules/**', 'dist/**'],
   },
 })
