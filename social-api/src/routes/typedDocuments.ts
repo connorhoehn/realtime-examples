@@ -353,6 +353,8 @@ typedDocumentsRouter.post(
       errors: [],
     };
 
+    const validItems: TypedDocumentItem[] = [];
+
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i];
       const rowNum = i + 2; // CSV row numbering starts at 1, header is row 1, data starts at row 2
@@ -416,8 +418,7 @@ typedDocumentsRouter.post(
           createdAt: now,
           updatedAt: now,
         };
-        await typedDocumentRepo.create(item);
-        results.imported++;
+        validItems.push(item);
       } catch (e) {
         results.failed++;
         const errorMsg = (e as Error).message;
@@ -430,6 +431,12 @@ typedDocumentsRouter.post(
           recordTypedDocumentValidationError(errorType);
         }
       }
+    }
+
+    // Batch write all valid items (uses DDB BatchWriteCommand, 25 items per request)
+    if (validItems.length > 0) {
+      await typedDocumentRepo.bulkCreate(validItems);
+      results.imported = validItems.length;
     }
 
     const durationMs = Date.now() - startTime;
