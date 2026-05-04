@@ -43,6 +43,7 @@ import type {
   PipelineRunSnapshot,
   PendingApprovalRow,
 } from '../routes/pipelineTriggers';
+import { classifyPipelineError } from '../routes/pipelineTriggers';
 
 // ---------------------------------------------------------------------------
 // T1 (lib-expansion-3) boundary adapters — keep the wider pipeline shape
@@ -100,10 +101,23 @@ function asFiniteNumber(v: unknown): number | undefined {
 // types. The fields we care about for `PipelineRunSnapshot` (runId, pipelineId,
 // status, startedAt, finishedAt, error) line up; the unknown shape elsewhere
 // passes through `[k: string]: unknown`.
+//
+// Error classification: distributed-core emits `PipelineRunError` with `message`
+// and `stack` but no structured category. We add `errorCategory` here so operators
+// can triage failures (NetworkError vs TimeoutError vs LLMError) without parsing
+// stack traces.
 function toRunSnapshot(run: unknown): PipelineRunSnapshot | null {
   if (!run || typeof run !== 'object') return null;
   const r = run as Record<string, unknown>;
   if (typeof r['runId'] !== 'string' || typeof r['pipelineId'] !== 'string') return null;
+
+  // Classify error if present
+  const error = r['error'] as { message?: string; stack?: string; nodeId?: string } | undefined;
+  if (error && typeof error.message === 'string') {
+    const errorCategory = classifyPipelineError(error.message, error.stack);
+    (r['error'] as Record<string, unknown>)['errorCategory'] = errorCategory;
+  }
+
   return r as unknown as PipelineRunSnapshot;
 }
 

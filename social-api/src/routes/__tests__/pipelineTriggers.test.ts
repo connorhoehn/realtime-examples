@@ -617,3 +617,47 @@ describe('POST /pipelines/:runId/cancel', () => {
     expect(res.body).toMatchObject({ runId: 'run-xyz', status: 'canceled' });
   });
 });
+
+describe('Error classification', () => {
+  beforeEach(() => {
+    // Clear any wired bridge before each test so they start clean
+    setPipelineBridge(null);
+  });
+
+  test('classifyPipelineError helper returns ValidationError for validation messages', () => {
+    // Import and test the classification function directly
+    const { classifyPipelineError } = require('../pipelineTriggers');
+    expect(classifyPipelineError('Validation failed: required field missing')).toBe('ValidationError');
+    expect(classifyPipelineError('Invalid type: expected string')).toBe('ValidationError');
+  });
+
+  test('classifyPipelineError helper returns NetworkError for network failures', () => {
+    const { classifyPipelineError } = require('../pipelineTriggers');
+    expect(classifyPipelineError('fetch failed', 'Error: ECONNREFUSED\n  at ...')).toBe('NetworkError');
+    expect(classifyPipelineError('socket hang up')).toBe('NetworkError');
+  });
+
+  test('classifyPipelineError helper returns TimeoutError for timeout messages', () => {
+    const { classifyPipelineError } = require('../pipelineTriggers');
+    expect(classifyPipelineError('Operation timed out')).toBe('TimeoutError');
+    expect(classifyPipelineError('Request timeout')).toBe('TimeoutError');
+  });
+
+  test('classifyPipelineError helper returns LLMError for LLM-specific errors', () => {
+    const { classifyPipelineError } = require('../pipelineTriggers');
+    expect(classifyPipelineError('Anthropic API rate limit exceeded')).toBe('LLMError');
+    expect(classifyPipelineError('rate_limit_error: quota exceeded')).toBe('LLMError');
+    expect(classifyPipelineError('bedrock model error')).toBe('LLMError');
+  });
+
+  test('classifyPipelineError helper returns RegistryConflict for registry errors', () => {
+    const { classifyPipelineError } = require('../pipelineTriggers');
+    expect(classifyPipelineError('Resource lock timeout')).toBe('RegistryConflict');
+    expect(classifyPipelineError('Version conflict detected')).toBe('RegistryConflict');
+  });
+
+  test('classifyPipelineError helper returns UnknownError for unclassifiable messages', () => {
+    const { classifyPipelineError } = require('../pipelineTriggers');
+    expect(classifyPipelineError('Something unexpected went wrong')).toBe('UnknownError');
+  });
+});

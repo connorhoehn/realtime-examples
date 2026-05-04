@@ -277,10 +277,19 @@ export interface PipelineRunTrigger {
   payload: Record<string, unknown>;
 }
 
+export type ErrorCategory =
+  | 'NetworkError'
+  | 'TimeoutError'
+  | 'ValidationError'
+  | 'LLMError'
+  | 'RegistryConflict'
+  | 'UnknownError';
+
 export interface PipelineRunError {
   nodeId: string;
   message: string;
   stack?: string;
+  errorCategory?: ErrorCategory;
 }
 
 export interface PipelineRun {

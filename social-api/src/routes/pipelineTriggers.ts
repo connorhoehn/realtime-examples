@@ -185,6 +185,83 @@ const triggerRateLimiter = createRateLimiter({
 // DC where the shapes overlap.
 // ---------------------------------------------------------------------------
 
+export type ErrorCategory =
+  | 'NetworkError'
+  | 'TimeoutError'
+  | 'ValidationError'
+  | 'LLMError'
+  | 'RegistryConflict'
+  | 'UnknownError';
+
+/**
+ * Classify a pipeline error message into a structured category for operator
+ * triage. Inspects the error message and stack to determine the likely failure
+ * mode. This is best-effort heuristic classification — when in doubt, returns
+ * 'UnknownError'.
+ */
+export function classifyPipelineError(message: string, stack?: string): ErrorCategory {
+  const lowerMsg = message.toLowerCase();
+  const lowerStack = (stack || '').toLowerCase();
+  const combined = lowerMsg + ' ' + lowerStack;
+
+  // Network / fetch errors
+  if (
+    combined.includes('econnrefused') ||
+    combined.includes('enotfound') ||
+    combined.includes('network') ||
+    combined.includes('fetch failed') ||
+    combined.includes('socket hang up')
+  ) {
+    return 'NetworkError';
+  }
+
+  // Registry / resource conflicts (check before generic timeout to catch "lock timeout")
+  if (
+    combined.includes('conflict') ||
+    combined.includes('lock') ||
+    combined.includes('lease') ||
+    combined.includes('registry') ||
+    combined.includes('version mismatch')
+  ) {
+    return 'RegistryConflict';
+  }
+
+  // Timeout errors
+  if (
+    combined.includes('timeout') ||
+    combined.includes('timed out') ||
+    combined.includes('etimedout')
+  ) {
+    return 'TimeoutError';
+  }
+
+  // LLM-specific errors (rate limits, model errors, API errors)
+  if (
+    combined.includes('rate limit') ||
+    combined.includes('rate_limit') ||
+    combined.includes('model_error') ||
+    combined.includes('anthropic') ||
+    combined.includes('bedrock') ||
+    combined.includes('overloaded') ||
+    combined.includes('quota exceeded')
+  ) {
+    return 'LLMError';
+  }
+
+  // Validation errors (schema, required fields, type mismatches)
+  if (
+    combined.includes('validation') ||
+    combined.includes('required field') ||
+    combined.includes('invalid') ||
+    combined.includes('schema') ||
+    combined.includes('type mismatch')
+  ) {
+    return 'ValidationError';
+  }
+
+  return 'UnknownError';
+}
+
 /**
  * Run snapshot consumed by social-api routes. Extends DC's public
  * `PipelineRunSnapshot` (= `Omit<PipelineRun, 'ownerNodeId' | 'currentStepIds'>`)

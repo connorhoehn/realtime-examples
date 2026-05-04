@@ -110,7 +110,20 @@ function summarizePayload(row: LogRow): string {
   if (typeof p.runId === 'string' && parts.length === 0) parts.push(String(p.runId));
   if (typeof p.durationMs === 'number') parts.push(`${p.durationMs}ms`);
   if (typeof p.nodeType === 'string') parts.push(`type: ${p.nodeType}`);
-  if (typeof p.error === 'string') parts.push(p.error);
+
+  // Error handling: show errorCategory badge if present, otherwise fall back to message
+  if (typeof p.error === 'object' && p.error !== null) {
+    const err = p.error as Record<string, unknown>;
+    if (typeof err.errorCategory === 'string') {
+      parts.push(`[${err.errorCategory}]`);
+    }
+    if (typeof err.message === 'string') {
+      parts.push(err.message);
+    }
+  } else if (typeof p.error === 'string') {
+    parts.push(p.error);
+  }
+
   if (
     typeof p.tokensIn === 'number' &&
     typeof p.tokensOut === 'number'

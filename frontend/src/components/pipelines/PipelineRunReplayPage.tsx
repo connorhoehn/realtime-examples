@@ -470,6 +470,23 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
           {statusChip.label}
         </span>
 
+        {run.status === 'failed' && run.error?.errorCategory ? (
+          <span
+            style={{
+              padding: '4px 8px',
+              fontSize: 11,
+              fontWeight: 600,
+              borderRadius: 4,
+              background: '#fef2f2',
+              color: '#991b1b',
+              whiteSpace: 'nowrap',
+            }}
+            title={run.error.message || 'Error details unavailable'}
+          >
+            {run.error.errorCategory}
+          </span>
+        ) : null}
+
         <div style={{ flex: 1 }} />
 
         <button
