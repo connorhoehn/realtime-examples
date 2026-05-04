@@ -34,3 +34,11 @@ if (process.env.WSG_TEST_FAST_MODE == null) {
 if (process.env.PIPELINE_TEST_FAST_MODE == null) {
     process.env.PIPELINE_TEST_FAST_MODE = 'true';
 }
+
+// Point AWS SDK to DynamoDB local for integration tests
+if (process.env.LOCALSTACK_ENDPOINT == null) {
+    process.env.LOCALSTACK_ENDPOINT = 'http://localhost:8000';
+}
+if (process.env.AWS_REGION == null) {
+    process.env.AWS_REGION = 'us-east-1';
+}
