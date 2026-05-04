@@ -8,7 +8,7 @@
     "dev": "concurrently -n gw,api,ui -c green,cyan,magenta \"REDIS_ENDPOINT=localhost LOCALSTACK_ENDPOINT=http://localhost:8000 SKIP_AUTH=true AWS_REGION=us-east-1 COGNITO_REGION=us-east-1 COGNITO_USER_POOL_ID=us-east-1_localdev000 node src/server.js\" \"cd social-api && npm run dev\" \"cd frontend && npm run dev\"",
     "build": "tsc",
     "watch": "tsc -w",
-    "test": "jest",
+    "test": "NODE_OPTIONS=--experimental-vm-modules jest",
     "cdk": "cdk",
     "cdk:synth-all": "cdk synth --all --quiet",
     "deploy": "./scripts/deploy.sh",
