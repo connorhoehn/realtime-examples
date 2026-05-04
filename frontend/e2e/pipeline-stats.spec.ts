@@ -180,6 +180,6 @@ test.describe('Pipeline Stats E2E', () => {
     await page.goto(`/pipelines/${pipelineId}/stats`);
 
     // Should show empty state since there are no runs.
-    await expect(page.getByText('No runs yet')).toBeVisible();
+    await expect(page.getByText('No runs yet').first()).toBeVisible();
   });
 });

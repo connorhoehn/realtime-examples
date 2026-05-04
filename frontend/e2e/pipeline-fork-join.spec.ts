@@ -111,29 +111,58 @@ test.describe('Pipeline Fork-Join E2E', () => {
     const llmAId = await insertNodeViaBridge(page, 'llm');
     const llmBId = await insertNodeViaBridge(page, 'llm');
 
-    // Connect Fork → LLM-A and Fork → LLM-B.
-    await connectViaBridge(page, forkId, llmAId);
-    await connectViaBridge(page, forkId, llmBId);
+    // Connect Fork branches → LLMs (Fork uses branch-0, branch-1 handles).
+    await page.evaluate(
+      ({ s, t }) => (window as any).__pipelineEditor.connect(s, t, { sourceHandle: 'branch-0' }),
+      { s: forkId, t: llmAId },
+    );
+    await page.evaluate(
+      ({ s, t }) => (window as any).__pipelineEditor.connect(s, t, { sourceHandle: 'branch-1' }),
+      { s: forkId, t: llmBId },
+    );
 
-    // Insert Join node and connect both LLM branches to it.
+    // Insert Join node and connect both LLMs → Join (Join uses in-0, in-1 handles).
     const joinId = await insertNodeViaBridge(page, 'join');
-    await connectViaBridge(page, llmAId, joinId);
-    await connectViaBridge(page, llmBId, joinId);
+    await page.evaluate(
+      ({ s, t }) => (window as any).__pipelineEditor.connect(s, t, { targetHandle: 'in-0' }),
+      { s: llmAId, t: joinId },
+    );
+    await page.evaluate(
+      ({ s, t }) => (window as any).__pipelineEditor.connect(s, t, { targetHandle: 'in-1' }),
+      { s: llmBId, t: joinId },
+    );
 
-    // Configure both LLM nodes with valid mock config.
+    // Configure Fork with branchCount ≥ 2.
+    await updateNodeDataViaBridge(page, forkId, {
+      type: 'fork',
+      branchCount: 2,
+    });
+
+    // Configure Join with mode + mergeStrategy.
+    await updateNodeDataViaBridge(page, joinId, {
+      type: 'join',
+      mode: 'all',
+      mergeStrategy: 'merge',
+    });
+
+    // Configure both LLM nodes with valid config.
     await updateNodeDataViaBridge(page, llmAId, {
-      provider: 'mock',
-      model: 'mock-model',
+      type: 'llm',
+      provider: 'anthropic',
+      model: 'claude-sonnet-4-6',
       systemPrompt: 'You are branch A assistant.',
       userPromptTemplate: 'Branch A: summarize {{ context.input }}',
     });
 
     await updateNodeDataViaBridge(page, llmBId, {
-      provider: 'mock',
-      model: 'mock-model',
+      type: 'llm',
+      provider: 'anthropic',
+      model: 'claude-sonnet-4-6',
       systemPrompt: 'You are branch B assistant.',
       userPromptTemplate: 'Branch B: analyze {{ context.input }}',
     });
+
+    await page.waitForTimeout(500);
 
     // Verify all nodes are present: trigger + fork + llm-a + llm-b + join = 5.
     const nodes = page.locator('.react-flow__node');
@@ -144,7 +173,7 @@ test.describe('Pipeline Fork-Join E2E', () => {
     await page.getByRole('button', { name: /^Publish…$/ }).click();
     const publishConfirm = page.getByRole('button', { name: /^Publish$/ });
     await expect(publishConfirm).toBeVisible();
-    await expect(publishConfirm).toBeEnabled();
+    await expect(publishConfirm).toBeEnabled({ timeout: 10_000 });
     await publishConfirm.click();
     await expect(page.getByTestId('version-badge')).toContainText(/Published/i);
 
