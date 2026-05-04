@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { roomRepo } from '../repositories';
+import log from '../lib/logger';
 
 /**
  * Express middleware that gates access to room-scoped routes.
@@ -41,7 +42,7 @@ export async function requireRoomMembership(
 
     next();
   } catch (err) {
-    console.error('[require-membership] Error checking membership:', err);
+    log.error({ err, roomId: req.params.roomId, userId: req.user?.sub }, 'error checking room membership');
     res.status(500).json({ error: 'Internal server error' });
   }
 }

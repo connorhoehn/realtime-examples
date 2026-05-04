@@ -15,6 +15,7 @@
  * handlers — wrap async routes with `asyncHandler(fn)` so rejections reach here.
  */
 import type { Request, Response, NextFunction, RequestHandler } from 'express';
+import log from '../lib/logger';
 
 export class AppError extends Error {
   public readonly status: number;
@@ -95,6 +96,6 @@ export function errorHandler(
 
   // Unknown error — log the real thing server-side, return a generic message.
   const label = (err as Error | undefined)?.name ?? 'Error';
-  console.error(`[error-handler] unhandled ${label}:`, err);
+  log.error({ err, errorType: label }, 'unhandled error');
   res.status(500).json({ error: 'Internal server error' });
 }
