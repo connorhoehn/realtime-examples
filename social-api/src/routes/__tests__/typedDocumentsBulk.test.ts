@@ -25,6 +25,9 @@ jest.mock('../../repositories', () => ({
       docStore[item.documentId as string] = { ...item };
     }),
     get: jest.fn(async (documentId: string) => docStore[documentId] ?? null),
+    delete: jest.fn(async (documentId: string) => {
+      delete docStore[documentId];
+    }),
     bulkCreate: jest.fn(async (items: Array<Record<string, unknown>>) => {
       for (const item of items) {
         docStore[item.documentId as string] = { ...item };

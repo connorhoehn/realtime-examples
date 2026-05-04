@@ -443,3 +443,50 @@ typedDocumentsRouter.post(
     return res.status(200).json(results);
   }),
 );
+
+// ---------------------------------------------------------------------------
+// POST /api/typed-documents/bulk — bulk operations
+// ---------------------------------------------------------------------------
+
+typedDocumentsRouter.post(
+  '/bulk',
+  asyncHandler(async (req: Request, res: Response) => {
+    const { operation, documentIds } = req.body as {
+      operation?: string;
+      documentIds?: unknown;
+    };
+
+    if (operation !== 'delete') {
+      throw new ValidationError('operation must be "delete"');
+    }
+
+    if (!Array.isArray(documentIds)) {
+      throw new ValidationError('documentIds must be an array');
+    }
+
+    if (documentIds.length === 0) {
+      throw new ValidationError('documentIds cannot be empty');
+    }
+
+    if (documentIds.length > 100) {
+      throw new ValidationError('bulk delete is capped at 100 items');
+    }
+
+    if (!documentIds.every((id) => typeof id === 'string')) {
+      throw new ValidationError('all documentIds must be strings');
+    }
+
+    const startTime = Date.now();
+    let deleted = 0;
+
+    for (const documentId of documentIds) {
+      await typedDocumentRepo.delete(documentId);
+      deleted++;
+    }
+
+    const durationMs = Date.now() - startTime;
+    log.info({ operation, deleted, durationMs }, 'bulk-operation.done');
+
+    return res.status(200).json({ deleted });
+  }),
+);

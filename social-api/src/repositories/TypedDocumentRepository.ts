@@ -53,4 +53,8 @@ export class TypedDocumentRepository extends BaseRepository {
     );
     return (result.Items ?? []) as TypedDocumentItem[];
   }
+
+  async delete(documentId: string): Promise<void> {
+    return this.deleteItem({ documentId });
+  }
 }
