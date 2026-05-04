@@ -45,6 +45,29 @@ interface BridgeDeps {
   getDefinition: () => PipelineDefinition | null;
 }
 
+/**
+ * Resolve the default source handle name for a given node type. Most nodes use
+ * 'out', but some special nodes have multiple or differently-named outputs.
+ *
+ * - Condition: 'true' or 'false'
+ * - Approval: 'approved' or 'rejected'
+ * - Fork: 'branch-0', 'branch-1', etc. (defaults to 'branch-0')
+ * - Join: 'out' (standard, only one output)
+ * - All others: 'out'
+ */
+function getDefaultSourceHandle(nodeType: NodeType): string {
+  switch (nodeType) {
+    case 'condition':
+      return 'true'; // Most common path; caller can override with 'false'
+    case 'approval':
+      return 'approved'; // Most common path; caller can override with 'rejected'
+    case 'fork':
+      return 'branch-0'; // Default first branch; caller can override
+    default:
+      return 'out';
+  }
+}
+
 export function useDevEditorBridge({
   addNode,
   addEdge,
@@ -60,9 +83,17 @@ export function useDevEditorBridge({
         return addNode(type, pos);
       },
       connect(sourceId, targetId, opts) {
+        // Auto-resolve sourceHandle based on source node type when not explicitly provided
+        let sourceHandle = opts?.sourceHandle;
+        if (!sourceHandle) {
+          const def = getDefinition();
+          const sourceNode = def?.nodes.find((n) => n.id === sourceId);
+          sourceHandle = sourceNode ? getDefaultSourceHandle(sourceNode.type) : 'out';
+        }
+
         return addEdge({
           source: sourceId,
-          sourceHandle: opts?.sourceHandle ?? 'out',
+          sourceHandle,
           target: targetId,
           targetHandle: opts?.targetHandle ?? 'in',
         });
