@@ -270,8 +270,8 @@ export default function TemplatesModal({
           data-testid="templates-grid"
           style={{
             display: 'grid', gridTemplateColumns: 'repeat(3, 220px)',
-            gap: 12, justifyContent: 'center',
-            maxHeight: '60vh', overflowY: 'auto', padding: 4,
+            gap: 16, justifyContent: 'center',
+            maxHeight: '60vh', overflowY: 'auto', padding: 8,
           }}
         >
           {filtered.map((template) => (
