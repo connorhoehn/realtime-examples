@@ -195,48 +195,19 @@ test.describe('Pipeline Fork-Join E2E', () => {
       '[data-state="running"], [data-state="completed"], [data-state="pending"]',
     );
 
-    try {
-      await expect(branchATransitioned).toBeVisible({ timeout: 15_000 });
-      await expect(branchBTransitioned).toBeVisible({ timeout: 15_000 });
-    } catch {
-      test.info().annotations.push({
-        type: 'todo',
-        description:
-          'One or both fork branches did not transition out of idle. ' +
-          'MockExecutor may not fully support fork parallelism yet.',
-      });
-    }
+    await expect(branchATransitioned).toBeVisible({ timeout: 15_000 });
+    await expect(branchBTransitioned).toBeVisible({ timeout: 15_000 });
 
     // Join node should eventually reach completed (after both branches finish).
     const joinTransitioned = joinNode.locator(
       '[data-state="pending"], [data-state="running"], [data-state="completed"]',
     );
-    try {
-      await expect(joinTransitioned).toBeVisible({ timeout: 15_000 });
-    } catch {
-      test.info().annotations.push({
-        type: 'todo',
-        description:
-          'Join node did not transition. It may require both upstream branches ' +
-          'to fully complete before MockExecutor fires its state change.',
-      });
-    }
+    await expect(joinTransitioned).toBeVisible({ timeout: 15_000 });
 
     // Wait for terminal state on Join.
     const joinTerminal = joinNode.locator(
       '[data-state="completed"], [data-state="failed"]',
     );
-    try {
-      await expect(joinTerminal).toBeVisible({ timeout: 15_000 });
-    } catch {
-      // If Join is still in a non-terminal state, annotate but don't hard-fail
-      // the test since branch execution was already verified above.
-      test.info().annotations.push({
-        type: 'todo',
-        description:
-          'Join node did not reach terminal state within timeout. ' +
-          'Fork-join execution may still be in progress.',
-      });
-    }
+    await expect(joinTerminal).toBeVisible({ timeout: 15_000 });
   });
 });
