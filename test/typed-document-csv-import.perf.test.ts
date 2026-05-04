@@ -95,6 +95,7 @@ async function setupTestType(): Promise<DocumentTypeItem> {
     typeId: TEST_TYPE_ID,
     name: 'CSV Import Performance Test Type',
     description: 'Test type with all Phase 51 field types for CSV import performance testing',
+    icon: 'document',
     fields: FIELD_DEFS as DocumentTypeFieldItem[],
     createdBy: 'perf-test',
     createdAt: now,
