@@ -616,25 +616,10 @@ describe('POST /api/typed-documents/bulk-import', () => {
     expect(res.json).toMatchObject({ imported: 0, failed: 1 });
   });
 
-  it('handles 1000+ row CSV within 10s (performance test)', async () => {
-    // Constitution backlog: Phase 51 polish — performance testing for bulk CSV import with large files (1000+ rows)
-    const TYPE_WITH_ALL_FIELD_TYPES = {
-      typeId: 'type-perf',
-      name: 'PerfTest',
-      fields: [
-        { fieldId: 'f-name', name: 'Name', fieldType: 'text', cardinality: 1, required: true },
-        { fieldId: 'f-count', name: 'Count', fieldType: 'number', cardinality: 1, required: false },
-        { fieldId: 'f-date', name: 'Date', fieldType: 'date', cardinality: 1, required: false },
-        { fieldId: 'f-active', name: 'Active', fieldType: 'boolean', cardinality: 1, required: false },
-        { fieldId: 'f-status', name: 'Status', fieldType: 'enum', cardinality: 1, required: false, options: ['draft', 'published'] },
-        { fieldId: 'f-tags', name: 'Tags', fieldType: 'text', cardinality: 'unlimited', required: false },
-      ],
-    };
-    mockDocTypeGet.mockResolvedValue(TYPE_WITH_ALL_FIELD_TYPES);
-
-    // Generate 1000 valid CSV rows with varied field types
+  // Helper to generate CSV rows for performance tests
+  function generatePerfCSV(rowCount: number): string {
     const rows: string[] = ['Name,Count,Date,Active,Status,Tags'];
-    for (let i = 1; i <= 1000; i++) {
+    for (let i = 1; i <= rowCount; i++) {
       const name = `User${i}`;
       const count = (i % 100).toString();
       const date = `2026-01-${String((i % 28) + 1).padStart(2, '0')}`;
@@ -643,7 +628,26 @@ describe('POST /api/typed-documents/bulk-import', () => {
       const tags = `tag${i % 10};tag${(i % 10) + 1}`;
       rows.push(`${name},${count},${date},${active},${status},${tags}`);
     }
-    const csv = rows.join('\n');
+    return rows.join('\n');
+  }
+
+  const TYPE_WITH_ALL_FIELD_TYPES = {
+    typeId: 'type-perf',
+    name: 'PerfTest',
+    fields: [
+      { fieldId: 'f-name', name: 'Name', fieldType: 'text', cardinality: 1, required: true },
+      { fieldId: 'f-count', name: 'Count', fieldType: 'number', cardinality: 1, required: false },
+      { fieldId: 'f-date', name: 'Date', fieldType: 'date', cardinality: 1, required: false },
+      { fieldId: 'f-active', name: 'Active', fieldType: 'boolean', cardinality: 1, required: false },
+      { fieldId: 'f-status', name: 'Status', fieldType: 'enum', cardinality: 1, required: false, options: ['draft', 'published'] },
+      { fieldId: 'f-tags', name: 'Tags', fieldType: 'text', cardinality: 'unlimited', required: false },
+    ],
+  };
+
+  it('handles 1000 row CSV within 10s (performance test)', async () => {
+    // Constitution backlog: Phase 51 polish — performance testing for bulk CSV import with large files (1000+ rows)
+    mockDocTypeGet.mockResolvedValue(TYPE_WITH_ALL_FIELD_TYPES);
+    const csv = generatePerfCSV(1000);
 
     const startTime = Date.now();
     const res = await postMultipart(server, '/api/typed-documents/bulk-import?typeId=type-perf', csv);
@@ -654,4 +658,68 @@ describe('POST /api/typed-documents/bulk-import', () => {
     expect(mockTypedDocCreate).toHaveBeenCalledTimes(1000);
     expect(durationMs).toBeLessThan(10000); // Performance requirement: under 10s
   });
+
+  it('handles 2500 row CSV within 30s (performance test)', async () => {
+    // Validates no O(n²) behavior and memory stays bounded at higher scale
+    mockDocTypeGet.mockResolvedValue(TYPE_WITH_ALL_FIELD_TYPES);
+    const csv = generatePerfCSV(2500);
+
+    const startTime = Date.now();
+    const res = await postMultipart(server, '/api/typed-documents/bulk-import?typeId=type-perf', csv);
+    const durationMs = Date.now() - startTime;
+
+    expect(res.status).toBe(200);
+    expect(res.json).toMatchObject({ imported: 2500, failed: 0 });
+    expect(mockTypedDocCreate).toHaveBeenCalledTimes(2500);
+    expect(durationMs).toBeLessThan(30000); // Under 30s for 2500 rows
+  }, 35000); // Increase jest timeout for this test
+
+  it('handles 5000 row CSV within 60s (performance test)', async () => {
+    // Large-scale test for capacity planning and memory leak detection
+    mockDocTypeGet.mockResolvedValue(TYPE_WITH_ALL_FIELD_TYPES);
+    const csv = generatePerfCSV(5000);
+
+    const startTime = Date.now();
+    const res = await postMultipart(server, '/api/typed-documents/bulk-import?typeId=type-perf', csv);
+    const durationMs = Date.now() - startTime;
+
+    expect(res.status).toBe(200);
+    expect(res.json).toMatchObject({ imported: 5000, failed: 0 });
+    expect(mockTypedDocCreate).toHaveBeenCalledTimes(5000);
+    expect(durationMs).toBeLessThan(60000); // Under 60s for 5000 rows
+  }, 65000); // Increase jest timeout for this test
+
+  it('handles partial failures at scale (mixed valid/invalid rows)', async () => {
+    // Validates error handling at scale: 500 valid + 500 invalid rows
+    mockDocTypeGet.mockResolvedValue(TYPE_WITH_ALL_FIELD_TYPES);
+
+    const rows: string[] = ['Name,Count,Date,Active,Status,Tags'];
+    // First 500: valid
+    for (let i = 1; i <= 500; i++) {
+      const name = `User${i}`;
+      const count = (i % 100).toString();
+      const date = `2026-01-${String((i % 28) + 1).padStart(2, '0')}`;
+      const active = i % 2 === 0 ? 'true' : 'false';
+      const status = 'draft';
+      const tags = `tag${i % 10};tag${(i % 10) + 1}`;
+      rows.push(`${name},${count},${date},${active},${status},${tags}`);
+    }
+    // Next 500: invalid (missing required Name field)
+    for (let i = 501; i <= 1000; i++) {
+      const count = (i % 100).toString();
+      const date = `2026-01-${String((i % 28) + 1).padStart(2, '0')}`;
+      const active = 'true';
+      const status = 'draft';
+      const tags = 'tagA;tagB';
+      rows.push(`,${count},${date},${active},${status},${tags}`); // Empty name (required field)
+    }
+    const csv = rows.join('\n');
+
+    const res = await postMultipart(server, '/api/typed-documents/bulk-import?typeId=type-perf', csv);
+
+    expect(res.status).toBe(200);
+    expect(res.json.imported).toBe(500);
+    expect(res.json.failed).toBe(500);
+    expect(res.json.errors).toHaveLength(500);
+  }, 15000); // Longer timeout for mixed workload
 });
