@@ -1,4 +1,4 @@
-import * as WebSocket from 'ws';
+import WebSocket from 'ws';
 
 // These tests require a live WebSocket server listening on ws://localhost:8080.
 // They are integration/smoke tests, not unit tests, and fail when run without
