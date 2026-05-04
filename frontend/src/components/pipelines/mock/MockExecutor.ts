@@ -669,7 +669,7 @@ export class MockExecutor {
       case 'llm':
         return this.execLLM(node.id, node.data);
       case 'transform':
-        return this.execTransform(node.data);
+        return this.execTransform(node.data, context);
       case 'condition':
         return this.execCondition(node.data, context);
       case 'action':
@@ -876,7 +876,10 @@ export class MockExecutor {
     };
   }
 
-  private async execTransform(_data: TransformNodeData): Promise<StepOutcome> {
+  private async execTransform(
+    data: TransformNodeData,
+    context: Record<string, unknown>,
+  ): Promise<StepOutcome> {
     await this.sleep(sampleNormal(120, 60));
     if (Math.random() < this.failureRateOther + getChaosState().injectedFailureRate) {
       return {
@@ -885,7 +888,41 @@ export class MockExecutor {
         sourceHandle: 'error',
       };
     }
-    return { status: 'completed', output: { transformed: true }, sourceHandle: 'out' };
+    let result: unknown = { transformed: true };
+    if (data.expression) {
+      try {
+        switch (data.transformType) {
+          case 'javascript': {
+            // eslint-disable-next-line no-new-func
+            const fn = new Function('context', `"use strict"; return (${data.expression});`);
+            result = fn(context);
+            break;
+          }
+          case 'jsonpath': {
+            result = readPath(context, data.expression.replace(/^\$\.?/, ''));
+            break;
+          }
+          case 'template': {
+            result = data.expression.replace(
+              /\{\{\s*context\.([a-zA-Z0-9_.]+)\s*\}\}/g,
+              (_, path: string) => String(readPath(context, path) ?? ''),
+            );
+            break;
+          }
+        }
+      } catch {
+        result = { transformed: true, expressionError: true };
+      }
+    }
+    const output: Record<string, unknown> = { transformed: true };
+    if (data.outputKey) {
+      output[data.outputKey] = result;
+    } else if (result != null && typeof result === 'object' && !Array.isArray(result)) {
+      Object.assign(output, result);
+    } else {
+      output.result = result;
+    }
+    return { status: 'completed', output, sourceHandle: 'out' };
   }
 
   private async execCondition(

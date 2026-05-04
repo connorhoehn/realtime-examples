@@ -26,6 +26,7 @@ export const MODEL_PRICING: Record<string, ModelPricing> = {
   // Bedrock model IDs
   'anthropic.claude-opus-4-7-v1:0':   { inputPerMillion: 15,  outputPerMillion: 75 },
   'anthropic.claude-sonnet-4-6-v1:0': { inputPerMillion: 3,   outputPerMillion: 15 },
+  'mock-model':                       { inputPerMillion: 1,   outputPerMillion: 5 },
 };
 
 export interface CostBreakdown {

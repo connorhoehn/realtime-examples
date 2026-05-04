@@ -640,6 +640,144 @@ describe('PipelineExecutor contract', () => {
       expect(indexOf(events, 'pipeline.step.completed', yes.id)).toBeGreaterThanOrEqual(0);
       // The not-taken branch should not emit step.started.
       expect(indexOf(events, 'pipeline.step.started', no.id)).toBe(-1);
+      // The not-taken branch should emit step.skipped with reason 'condition_untaken'.
+      const skipped = eventsOfType(events, 'pipeline.step.skipped').find(
+        (e) => e.payload.stepId === no.id,
+      );
+      expect(skipped).toBeDefined();
+      expect((skipped!.payload as { reason?: string }).reason).toBe('condition_untaken');
+    });
+
+    test('Condition evaluates comparison operators (>, <, >=, <=, !==)', async () => {
+      const t = triggerNode();
+      const c = conditionNode(undefined, 'context.score > 50');
+      const yes = actionNode();
+      const no = actionNode();
+      const def = buildPipeline({
+        nodes: [t, c, yes, no],
+        edges: [
+          makeEdge(t.id, c.id),
+          makeEdge(c.id, yes.id, 'true'),
+          makeEdge(c.id, no.id, 'false'),
+        ],
+      });
+
+      const { events } = await collectEvents(def, {
+        triggerPayload: { score: 80 },
+      });
+
+      expect(indexOf(events, 'pipeline.step.started', yes.id)).toBeGreaterThanOrEqual(0);
+      expect(indexOf(events, 'pipeline.step.started', no.id)).toBe(-1);
+    });
+
+    test('Condition evaluates literal-to-literal expressions', async () => {
+      const t = triggerNode();
+      const c = conditionNode(undefined, '1 === 1');
+      const yes = actionNode();
+      const no = actionNode();
+      const def = buildPipeline({
+        nodes: [t, c, yes, no],
+        edges: [
+          makeEdge(t.id, c.id),
+          makeEdge(c.id, yes.id, 'true'),
+          makeEdge(c.id, no.id, 'false'),
+        ],
+      });
+
+      const { events } = await collectEvents(def);
+
+      expect(indexOf(events, 'pipeline.step.started', yes.id)).toBeGreaterThanOrEqual(0);
+      expect(indexOf(events, 'pipeline.step.started', no.id)).toBe(-1);
+    });
+
+    test('Condition skips multi-node untaken branch', async () => {
+      const t = triggerNode();
+      const c = conditionNode(undefined, 'context.flag === true');
+      const yes = actionNode();
+      const no1 = transformNode();
+      const no2 = actionNode();
+      const def = buildPipeline({
+        nodes: [t, c, yes, no1, no2],
+        edges: [
+          makeEdge(t.id, c.id),
+          makeEdge(c.id, yes.id, 'true'),
+          makeEdge(c.id, no1.id, 'false'),
+          makeEdge(no1.id, no2.id),
+        ],
+      });
+
+      const { events } = await collectEvents(def, {
+        triggerPayload: { flag: true },
+      });
+
+      const skippedIds = eventsOfType(events, 'pipeline.step.skipped')
+        .map((e) => e.payload.stepId);
+      expect(skippedIds).toContain(no1.id);
+      expect(skippedIds).toContain(no2.id);
+    });
+  });
+
+  describe('Transform expression evaluation', () => {
+    test('javascript transform evaluates expression against context', async () => {
+      const t = triggerNode();
+      const xf: PipelineNode = makeNode(nextNodeId('xform'), {
+        type: 'transform',
+        transformType: 'javascript',
+        expression: 'context.a + context.b',
+        outputKey: 'sum',
+      } satisfies TransformNodeData);
+      const a = actionNode();
+      const def = buildPipeline({
+        nodes: [t, xf, a],
+        edges: [makeEdge(t.id, xf.id), makeEdge(xf.id, a.id)],
+      });
+
+      const { events } = await collectEvents(def, {
+        triggerPayload: { a: 10, b: 20 },
+      });
+
+      expect(indexOf(events, 'pipeline.step.completed', xf.id)).toBeGreaterThanOrEqual(0);
+      expect(indexOf(events, 'pipeline.step.started', a.id)).toBeGreaterThanOrEqual(0);
+    });
+
+    test('jsonpath transform reads a nested context path', async () => {
+      const t = triggerNode();
+      const xf: PipelineNode = makeNode(nextNodeId('xform'), {
+        type: 'transform',
+        transformType: 'jsonpath',
+        expression: '$.nested.value',
+        outputKey: 'extracted',
+      } satisfies TransformNodeData);
+      const def = buildPipeline({
+        nodes: [t, xf],
+        edges: [makeEdge(t.id, xf.id)],
+      });
+
+      const { events } = await collectEvents(def, {
+        triggerPayload: { nested: { value: 42 } },
+      });
+
+      expect(indexOf(events, 'pipeline.step.completed', xf.id)).toBeGreaterThanOrEqual(0);
+    });
+
+    test('template transform interpolates context values', async () => {
+      const t = triggerNode();
+      const xf: PipelineNode = makeNode(nextNodeId('xform'), {
+        type: 'transform',
+        transformType: 'template',
+        expression: 'Hello {{ context.name }}!',
+        outputKey: 'greeting',
+      } satisfies TransformNodeData);
+      const def = buildPipeline({
+        nodes: [t, xf],
+        edges: [makeEdge(t.id, xf.id)],
+      });
+
+      const { events } = await collectEvents(def, {
+        triggerPayload: { name: 'World' },
+      });
+
+      expect(indexOf(events, 'pipeline.step.completed', xf.id)).toBeGreaterThanOrEqual(0);
     });
   });
 

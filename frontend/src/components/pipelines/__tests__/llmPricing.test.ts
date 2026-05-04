@@ -64,6 +64,14 @@ describe('estimateCost', () => {
     expect(cost.outputTokens).toBe(500_000);
   });
 
+  test('mock-model returns modelFound: true with demo pricing', () => {
+    const cost = estimateCost('mock-model', 1_000_000, 1_000_000);
+    expect(cost.modelFound).toBe(true);
+    expect(cost.inputCostUsd).toBeCloseTo(1, 6);
+    expect(cost.outputCostUsd).toBeCloseTo(5, 6);
+    expect(cost.totalCostUsd).toBeCloseTo(6, 6);
+  });
+
   test('negative tokens clamp to zero', () => {
     const cost = estimateCost('claude-sonnet-4-6', -100, -200);
     expect(cost.inputTokens).toBe(0);
