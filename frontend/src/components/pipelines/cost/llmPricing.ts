@@ -23,9 +23,9 @@ export const MODEL_PRICING: Record<string, ModelPricing> = {
   'claude-opus-4-7':                  { inputPerMillion: 15,  outputPerMillion: 75 },
   'claude-sonnet-4-6':                { inputPerMillion: 3,   outputPerMillion: 15 },
   'claude-haiku-4-5-20251001':        { inputPerMillion: 0.8, outputPerMillion: 4 },
-  // Bedrock model IDs
-  'anthropic.claude-opus-4-7-v1:0':   { inputPerMillion: 15,  outputPerMillion: 75 },
-  'anthropic.claude-sonnet-4-6-v1:0': { inputPerMillion: 3,   outputPerMillion: 15 },
+  // Bedrock inference profile IDs
+  'us.anthropic.claude-opus-4-7':     { inputPerMillion: 15,  outputPerMillion: 75 },
+  'us.anthropic.claude-sonnet-4-6':   { inputPerMillion: 3,   outputPerMillion: 15 },
   'mock-model':                       { inputPerMillion: 1,   outputPerMillion: 5 },
 };
 

@@ -38,6 +38,20 @@ interface LLMStreamRequest {
   maxTokens?: number;
 }
 
+const BEDROCK_MODEL_MAP: Record<string, string> = {
+  'claude-opus-4-7':           'us.anthropic.claude-opus-4-7',
+  'claude-sonnet-4-6':         'us.anthropic.claude-sonnet-4-6',
+  'claude-haiku-4-5-20251001': 'us.anthropic.claude-haiku-4-5-20251001-v1:0',
+};
+
+function resolveModelId(model: string): string {
+  const provider = process.env['PIPELINE_LLM_PROVIDER'] ?? 'anthropic';
+  if (provider === 'bedrock' && BEDROCK_MODEL_MAP[model]) {
+    return BEDROCK_MODEL_MAP[model]!;
+  }
+  return model;
+}
+
 export const pipelineLLMStreamRouter = Router();
 
 pipelineLLMStreamRouter.post(
@@ -83,7 +97,8 @@ pipelineLLMStreamRouter.post(
 
     try {
       const client = createLLMClient();
-      const stream = client.stream(body.model, body.systemPrompt, body.userPrompt, {
+      const modelId = resolveModelId(body.model);
+      const stream = client.stream(modelId, body.systemPrompt, body.userPrompt, {
         temperature: body.temperature,
         maxTokens: body.maxTokens ?? 1024,
         signal: abortController.signal,

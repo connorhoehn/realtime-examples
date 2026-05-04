@@ -46,7 +46,7 @@ describe('estimateCost', () => {
   test('bedrock model id resolves to same pricing as plain id', () => {
     const plain = estimateCost('claude-sonnet-4-6', 2_000_000, 1_000_000);
     const bedrock = estimateCost(
-      'anthropic.claude-sonnet-4-6-v1:0',
+      'us.anthropic.claude-sonnet-4-6',
       2_000_000,
       1_000_000,
     );
@@ -161,8 +161,8 @@ describe('MODEL_PRICING table', () => {
     expect(MODEL_PRICING['claude-opus-4-7']).toBeDefined();
     expect(MODEL_PRICING['claude-sonnet-4-6']).toBeDefined();
     expect(MODEL_PRICING['claude-haiku-4-5-20251001']).toBeDefined();
-    expect(MODEL_PRICING['anthropic.claude-opus-4-7-v1:0']).toBeDefined();
-    expect(MODEL_PRICING['anthropic.claude-sonnet-4-6-v1:0']).toBeDefined();
+    expect(MODEL_PRICING['us.anthropic.claude-opus-4-7']).toBeDefined();
+    expect(MODEL_PRICING['us.anthropic.claude-sonnet-4-6']).toBeDefined();
   });
 });
 
