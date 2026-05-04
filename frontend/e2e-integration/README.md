@@ -47,6 +47,16 @@ npm run test:integration
   - Verifies health check banner does not appear
   - Tests cancel mid-stream functionality
 
+- `typed-documents.spec.ts`: TypedDocuments server-side persistence (Phase 51)
+  - Creates DocumentType via API with text/number/boolean fields
+  - Navigates to TypedDocuments page and selects type
+  - Fills auto-generated form and submits
+  - Verifies document appears in list after submit
+  - Refreshes page and verifies persistence survives reload
+  - Queries API to confirm document exists in DDB
+  - Tests validation: required field enforcement
+  - Tests validation: number field min/max constraints
+
 ## Timeout Configuration
 
 Integration tests use longer timeouts (120s test, 30s expect) to accommodate:
