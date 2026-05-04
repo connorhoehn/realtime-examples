@@ -22,6 +22,8 @@ import {
 import { PipelineRunsProvider } from '../context/PipelineRunsContext';
 import { useWebhookTriggers } from '../hooks/useWebhookTriggers';
 import { savePipeline, publishPipeline } from '../persistence/pipelineStorage';
+import { IdentityProvider } from '../../../contexts/IdentityContext';
+import { WebSocketProvider } from '../../../contexts/WebSocketContext';
 import type { PipelineDefinition } from '../../../types/pipeline';
 
 // ---------------------------------------------------------------------------
@@ -60,9 +62,30 @@ function persistPublished(def: PipelineDefinition): void {
 
 function wrapper({ children }: { children: React.ReactNode }) {
   return (
-    <EventStreamProvider source="mock">
-      <PipelineRunsProvider>{children}</PipelineRunsProvider>
-    </EventStreamProvider>
+    <IdentityProvider
+      value={{
+        userId: 'test-user',
+        displayName: 'Test User',
+        userEmail: 'test@example.com',
+        idToken: 'test-token',
+        onSignOut: () => {},
+      }}
+    >
+      <WebSocketProvider
+        value={{
+          connectionState: 'disconnected',
+          sendMessage: vi.fn(),
+          onMessage: vi.fn(() => () => {}),
+          ws: {} as any,
+          clientId: null,
+          sessionToken: null,
+        }}
+      >
+        <EventStreamProvider source="mock">
+          <PipelineRunsProvider>{children}</PipelineRunsProvider>
+        </EventStreamProvider>
+      </WebSocketProvider>
+    </IdentityProvider>
   );
 }
 

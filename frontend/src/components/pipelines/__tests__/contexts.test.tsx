@@ -31,6 +31,8 @@ import {
   savePipeline,
   loadPipeline,
 } from '../persistence/pipelineStorage';
+import { IdentityProvider } from '../../../contexts/IdentityContext';
+import { WebSocketProvider } from '../../../contexts/WebSocketContext';
 import type {
   ApprovalNodeData,
   LLMNodeData,
@@ -111,9 +113,30 @@ function makeEditorWrapper(pipelineId: string) {
 }
 
 const RunsWrapper = ({ children }: { children: React.ReactNode }) => (
-  <EventStreamProvider>
-    <PipelineRunsProvider>{children}</PipelineRunsProvider>
-  </EventStreamProvider>
+  <IdentityProvider
+    value={{
+      userId: 'test-user',
+      displayName: 'Test User',
+      userEmail: 'test@example.com',
+      idToken: 'test-token',
+      onSignOut: () => {},
+    }}
+  >
+    <WebSocketProvider
+      value={{
+        connectionState: 'disconnected',
+        sendMessage: vi.fn(),
+        onMessage: vi.fn(() => () => {}),
+        ws: {} as any,
+        clientId: null,
+        sessionToken: null,
+      }}
+    >
+      <EventStreamProvider>
+        <PipelineRunsProvider>{children}</PipelineRunsProvider>
+      </EventStreamProvider>
+    </WebSocketProvider>
+  </IdentityProvider>
 );
 
 // ---------------------------------------------------------------------------

@@ -24,6 +24,8 @@ import {
   useRetryFromStep,
 } from '../context/PipelineRunsContext';
 import { savePipeline } from '../persistence/pipelineStorage';
+import { IdentityProvider } from '../../../contexts/IdentityContext';
+import { WebSocketProvider } from '../../../contexts/WebSocketContext';
 import type {
   ActionNodeData,
   PipelineDefinition,
@@ -122,9 +124,30 @@ function buildFailingPipeline(id: string): {
 // Compose the two providers — the runs provider needs the event stream for
 // its internal wildcard subscription.
 const Wrapper: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-  <EventStreamProvider>
-    <PipelineRunsProvider>{children}</PipelineRunsProvider>
-  </EventStreamProvider>
+  <IdentityProvider
+    value={{
+      userId: 'test-user',
+      displayName: 'Test User',
+      userEmail: 'test@example.com',
+      idToken: 'test-token',
+      onSignOut: () => {},
+    }}
+  >
+    <WebSocketProvider
+      value={{
+        connectionState: 'disconnected',
+        sendMessage: vi.fn(),
+        onMessage: vi.fn(() => () => {}),
+        ws: {} as any,
+        clientId: null,
+        sessionToken: null,
+      }}
+    >
+      <EventStreamProvider>
+        <PipelineRunsProvider>{children}</PipelineRunsProvider>
+      </EventStreamProvider>
+    </WebSocketProvider>
+  </IdentityProvider>
 );
 
 // Run the executor inline so the runs map gets populated with a "real" failed
