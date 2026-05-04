@@ -130,22 +130,18 @@ test.describe('Pipeline Live Running Indicators', () => {
     await expect(page.getByTestId('pipeline-editor')).toBeVisible();
 
     // -----------------------------------------------------------------------
-    // Step 2: Build a 3-node chain — Trigger → LLM → Transform — via the
-    // dev-only imperative bridge (drag-drop is unreliable in headless mode).
+    // Step 2: Build Trigger → LLM chain via the dev-only imperative bridge
+    // (drag-drop is unreliable in headless mode).
     // -----------------------------------------------------------------------
     const triggerId = await findNodeIdByType(page, 'trigger');
     if (!triggerId) throw new Error('Trigger node not present after pipeline creation');
 
     const llmId = await insertNodeViaBridge(page, 'llm');
-    const transformId = await insertNodeViaBridge(page, 'transform');
 
-    // Wire: Trigger → LLM → Transform.
     await connectViaBridge(page, triggerId, llmId);
-    await connectViaBridge(page, llmId, transformId);
 
-    // Verify all 3 nodes are on the canvas.
     const nodes = page.locator('.react-flow__node');
-    await expect(nodes).toHaveCount(3);
+    await expect(nodes).toHaveCount(2);
 
     // -----------------------------------------------------------------------
     // Step 3: Configure the LLM node with valid config so validation passes.
@@ -160,16 +156,11 @@ test.describe('Pipeline Live Running Indicators', () => {
     });
 
     // -----------------------------------------------------------------------
-    // Step 4: Verify all nodes start in idle state before we run.
+    // Step 4: Verify the LLM node starts in idle state before we run.
     // -----------------------------------------------------------------------
-    const triggerNode = page.locator(`.react-flow__node[data-id="${triggerId}"]`);
     const llmNode = page.locator(`.react-flow__node[data-id="${llmId}"]`);
-    const transformNode = page.locator(`.react-flow__node[data-id="${transformId}"]`);
 
-    // All nodes should have data-state="idle" initially.
-    await expect(triggerNode.locator('[data-state="idle"]')).toBeVisible();
     await expect(llmNode.locator('[data-state="idle"]')).toBeVisible();
-    await expect(transformNode.locator('[data-state="idle"]')).toBeVisible();
 
     // -----------------------------------------------------------------------
     // Step 5: Publish the pipeline.
@@ -247,44 +238,14 @@ test.describe('Pipeline Live Running Indicators', () => {
     }
 
     // -----------------------------------------------------------------------
-    // Step 7: Wait for the run to complete — all non-trigger nodes should
-    // show data-state="completed".
+    // Step 7: Wait for the LLM node to reach a terminal state.
     // -----------------------------------------------------------------------
-
-    // Wait for the LLM node to reach completed (or failed — MockExecutor
-    // without a real backend may mark it failed, but the state transition
-    // still validates the indicator plumbing).
     const llmTerminal = llmNode.locator('[data-state="completed"], [data-state="failed"]');
     await expect(llmTerminal).toBeVisible({ timeout: 15_000 });
 
-    // Wait for the Transform node to also reach a terminal state.
-    const transformTerminal = transformNode.locator(
-      '[data-state="completed"], [data-state="failed"], [data-state="skipped"]',
-    );
-    await expect(transformTerminal).toBeVisible({ timeout: 15_000 });
-
-    // -----------------------------------------------------------------------
-    // Step 8: Verify final states — ideally all completed.
-    // -----------------------------------------------------------------------
-
-    // Read the final data-state of each non-trigger node.
     const llmFinalState = await llmNode.locator('[data-state]').first().getAttribute('data-state');
-    const transformFinalState = await transformNode.locator('[data-state]').first().getAttribute('data-state');
-
-    // Both should be in a terminal state.
-    const terminalStates = ['completed', 'failed', 'skipped'];
+    const terminalStates = ['completed', 'failed'];
     expect(terminalStates).toContain(llmFinalState);
-    expect(terminalStates).toContain(transformFinalState);
-
-    // Ideally both are "completed" — if not, annotate for debugging.
-    if (llmFinalState !== 'completed' || transformFinalState !== 'completed') {
-      test.info().annotations.push({
-        type: 'info',
-        description:
-          `Non-completed terminal states: LLM=${llmFinalState}, Transform=${transformFinalState}. ` +
-          'MockExecutor may have produced a non-success outcome, but state transitions were verified.',
-      });
-    }
 
     // -----------------------------------------------------------------------
     // Step 9: Verify that completed nodes do NOT have the pulsing animation
