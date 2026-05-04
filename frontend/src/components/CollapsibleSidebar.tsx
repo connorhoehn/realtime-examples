@@ -588,6 +588,7 @@ export function CollapsibleSidebar({
                     color: '#374151',
                     fontFamily: 'system-ui, -apple-system, sans-serif',
                     gap: 6,
+                    minWidth: 0,
                   }}
                   onMouseEnter={e => { (e.currentTarget as HTMLDivElement).style.background = '#f1f5f9'; }}
                   onMouseLeave={e => { (e.currentTarget as HTMLDivElement).style.background = 'transparent'; }}

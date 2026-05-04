@@ -154,6 +154,10 @@ export function PipelineEditorProvider({
   // Load on mount / pipelineId change.
   useEffect(() => {
     const loaded = loadPipeline(pipelineId);
+    if (loaded) {
+      loaded.nodes = loaded.nodes ?? [];
+      loaded.edges = loaded.edges ?? [];
+    }
     setDefinition(loaded);
     setDirty(false);
     setSelectedNodeId(null);

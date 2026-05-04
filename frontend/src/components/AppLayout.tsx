@@ -675,6 +675,7 @@ function AppLayoutInner({
             left: 0,
             bottom: 0,
             overflowY: 'auto',
+            overflowX: 'hidden',
             zIndex: 40,
             boxSizing: 'border-box',
             transition: 'width 0.18s ease, padding 0.18s ease',
