@@ -1028,3 +1028,76 @@ describe('PipelineRunsContext', () => {
     );
   });
 });
+
+// ---------------------------------------------------------------------------
+// EventStreamProvider — WebSocket fallback integration
+// ---------------------------------------------------------------------------
+
+describe('EventStreamProvider with WebSocket source', () => {
+  test('does not crash when WebSocket backend is unavailable', () => {
+    // Mock WebSocketContext to simulate disconnected state
+    vi.mock('../../../contexts/WebSocketContext', () => ({
+      useWebSocketContext: () => ({
+        connectionState: 'disconnected',
+        sendMessage: vi.fn(),
+        onMessage: vi.fn(() => () => {}),
+        ws: null,
+        clientId: null,
+        sessionToken: null,
+      }),
+      WebSocketProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+    }));
+
+    // EventStreamProvider with source='websocket' should not crash even when
+    // WebSocket is disconnected. The adapter is dormant (no subscribe frame
+    // sent), but the provider itself remains functional for mock-sourced events.
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <EventStreamProvider source="websocket">{children}</EventStreamProvider>
+    );
+
+    const { result } = renderHook(() => useEventStreamContext(), { wrapper });
+
+    // Context is available
+    expect(result.current).toBeDefined();
+    expect(result.current.source).toBe('websocket');
+
+    // Dispatching a mock event manually (not via WebSocket) should still work
+    // because EventStreamContext itself is transport-agnostic — the adapter
+    // being dormant just means no WS frames trigger dispatchEnvelope.
+    act(() => {
+      result.current.dispatchEnvelope({
+        eventType: 'pipeline.run.started',
+        payload: {
+          runId: 'r-fallback',
+          pipelineId: 'p-fallback',
+          triggeredBy: { userId: 'u', triggerType: 'manual' },
+          at: new Date().toISOString(),
+        },
+        seq: 1,
+        sourceNodeId: 'test',
+        emittedAt: Date.now(),
+      });
+    });
+
+    // No crash — the event was dispatched successfully
+    expect(result.current).toBeDefined();
+  });
+
+  test('source prop correctly reflects WebSocket mode', () => {
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <EventStreamProvider source="websocket">{children}</EventStreamProvider>
+    );
+
+    const { result } = renderHook(() => useEventStreamContext(), { wrapper });
+    expect(result.current.source).toBe('websocket');
+  });
+
+  test('mock source remains default when not explicitly set', () => {
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <EventStreamProvider>{children}</EventStreamProvider>
+    );
+
+    const { result } = renderHook(() => useEventStreamContext(), { wrapper });
+    expect(result.current.source).toBe('mock');
+  });
+});
