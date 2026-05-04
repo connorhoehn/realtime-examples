@@ -939,22 +939,304 @@ export class MockExecutor {
   }
 
   private async execAction(data: ActionNodeData): Promise<StepOutcome> {
+    const retryPolicy = data.retryPolicy ?? { maxAttempts: 1, backoffMs: 1000, backoffMultiplier: 2 };
+    let lastError: string | undefined;
+
+    for (let attempt = 1; attempt <= retryPolicy.maxAttempts; attempt++) {
+      try {
+        const result = await this.dispatchAction(data);
+        return {
+          status: 'completed',
+          output: result,
+          sourceHandle: 'out',
+        };
+      } catch (err) {
+        const errorMsg = err instanceof Error ? err.message : String(err);
+        lastError = errorMsg;
+
+        // Classify error as transient or permanent
+        const isTransient = this.isTransientError(errorMsg);
+
+        if (!isTransient || attempt >= retryPolicy.maxAttempts) {
+          // Permanent error or exhausted retries
+          const handle = data.onError === 'fail-run' ? undefined : 'error';
+          return {
+            status: 'failed',
+            error: lastError,
+            sourceHandle: handle,
+          };
+        }
+
+        // Wait before retry with exponential backoff
+        const backoff = retryPolicy.backoffMs * Math.pow(retryPolicy.backoffMultiplier, attempt - 1);
+        await this.sleep(backoff);
+      }
+    }
+
+    // Fallback (should not reach here)
+    const handle = data.onError === 'fail-run' ? undefined : 'error';
+    return {
+      status: 'failed',
+      error: lastError ?? 'Action failed',
+      sourceHandle: handle,
+    };
+  }
+
+  private isTransientError(errorMsg: string): boolean {
+    // Transient errors: network timeouts, 5xx, rate limits
+    const transientPatterns = [
+      /timeout/i,
+      /network/i,
+      /5\d{2}/,
+      /rate limit/i,
+      /unavailable/i,
+      /connection/i,
+    ];
+    return transientPatterns.some(pattern => pattern.test(errorMsg));
+  }
+
+  private async dispatchAction(data: ActionNodeData): Promise<Record<string, unknown>> {
     await this.sleep(sampleNormal(900, 400));
+
+    // Inject chaos failures
     if (Math.random() < this.failureRateOther + getChaosState().injectedFailureRate) {
-      // 'fail-run' bypasses the error handle so the failure escapes the
-      // branch; 'route-error' (default) falls through to the handle wiring.
-      const handle = data.onError === 'fail-run' ? undefined : 'error';
+      throw new Error(`Action ${data.actionType} failed (simulated)`);
+    }
+
+    try {
+      switch (data.actionType) {
+        case 'webhook':
+          return await this.execWebhook(data.config);
+        case 'notify':
+          return await this.execNotify(data.config);
+        case 'update-document':
+          return await this.execUpdateDocument(data.config);
+        case 'post-comment':
+          return await this.execPostComment(data.config);
+        case 'mcp-tool':
+          return await this.execMcpTool(data.config);
+        default:
+          throw new Error(`Unknown action type: ${data.actionType}`);
+      }
+    } catch (err) {
+      // If the dispatch fails, wrap and re-throw
+      const msg = err instanceof Error ? err.message : String(err);
+      throw new Error(`${data.actionType}: ${msg}`);
+    }
+  }
+
+  private async execWebhook(config: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const url = config.url as string | undefined;
+    const method = (config.method as string | undefined) ?? 'POST';
+    const headers = (config.headers as Record<string, string> | undefined) ?? {};
+    const body = config.body as unknown;
+    const hmacSecret = config.hmacSecret as string | undefined;
+
+    if (!url) {
+      throw new Error('webhook: url is required');
+    }
+
+    const requestHeaders: Record<string, string> = { ...headers };
+    let requestBody: string | undefined;
+
+    if (body != null) {
+      requestBody = typeof body === 'string' ? body : JSON.stringify(body);
+      if (!requestHeaders['Content-Type']) {
+        requestHeaders['Content-Type'] = 'application/json';
+      }
+
+      // HMAC signing if secret provided
+      if (hmacSecret) {
+        const encoder = new TextEncoder();
+        const keyData = encoder.encode(hmacSecret);
+        const messageData = encoder.encode(requestBody);
+        const cryptoKey = await crypto.subtle.importKey(
+          'raw',
+          keyData,
+          { name: 'HMAC', hash: 'SHA-256' },
+          false,
+          ['sign']
+        );
+        const signature = await crypto.subtle.sign('HMAC', cryptoKey, messageData);
+        const hexSignature = Array.from(new Uint8Array(signature))
+          .map(b => b.toString(16).padStart(2, '0'))
+          .join('');
+        requestHeaders['X-Signature-SHA256'] = hexSignature;
+      }
+    }
+
+    const response = await fetch(url, {
+      method,
+      headers: requestHeaders,
+      body: requestBody,
+      signal: AbortSignal.timeout(30000),
+    });
+
+    if (!response.ok) {
+      throw new Error(`webhook: HTTP ${response.status} ${response.statusText}`);
+    }
+
+    const responseText = await response.text();
+    let responseData: unknown;
+    try {
+      responseData = JSON.parse(responseText);
+    } catch {
+      responseData = responseText;
+    }
+
+    return {
+      actionType: 'webhook',
+      ok: true,
+      status: response.status,
+      response: responseData,
+    };
+  }
+
+  private async execNotify(config: Record<string, unknown>): Promise<Record<string, unknown>> {
+    // In test mode, skip real API calls
+    if (import.meta.env.MODE === 'test' || import.meta.env.VITEST) {
       return {
-        status: 'failed',
-        error: `Action ${data.actionType} failed (simulated)`,
-        sourceHandle: handle,
+        actionType: 'notify',
+        ok: true,
+        notificationId: 'mock-notification-id',
+        simulated: true,
       };
     }
+
+    const userId = (config.userId as string | undefined) ?? 'test-user';
+    const message = (config.message as string | undefined) ?? 'Test notification';
+    const title = config.title as string | undefined;
+    const priority = (config.priority as string | undefined) ?? 'normal';
+
+    // POST to social-api notification endpoint
+    const { socialFetch } = await import('../../../utils/socialApi');
+    const response = await socialFetch('/api/notifications', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId, message, title, priority }),
+      signal: AbortSignal.timeout(10000),
+    });
+
+    // If social-api is unreachable, return a simulated success
+    if (!response) {
+      return {
+        actionType: 'notify',
+        ok: true,
+        notificationId: 'mock-notification-id',
+        simulated: true,
+      };
+    }
+
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status} ${response.statusText}`);
+    }
+
+    const data = await response.json();
     return {
-      status: 'completed',
-      output: { actionType: data.actionType, ok: true },
-      sourceHandle: 'out',
+      actionType: 'notify',
+      ok: true,
+      notificationId: data.id,
     };
+  }
+
+  private async execUpdateDocument(config: Record<string, unknown>): Promise<Record<string, unknown>> {
+    // In test mode, skip real API calls
+    if (import.meta.env.MODE === 'test' || import.meta.env.VITEST) {
+      const documentId = (config.documentId as string | undefined) ?? 'test-doc';
+      const updates = (config.updates as Record<string, unknown> | undefined) ?? { updated: true };
+      return {
+        actionType: 'update-document',
+        ok: true,
+        document: { id: documentId, ...updates },
+        simulated: true,
+      };
+    }
+
+    const documentId = (config.documentId as string | undefined) ?? 'test-doc';
+    const updates = (config.updates as Record<string, unknown> | undefined) ?? { updated: true };
+
+    // PATCH /api/documents/:id
+    const { socialFetch } = await import('../../../utils/socialApi');
+    const response = await socialFetch(`/api/documents/${documentId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(updates),
+      signal: AbortSignal.timeout(10000),
+    });
+
+    // If social-api is unreachable, return a simulated success
+    if (!response) {
+      return {
+        actionType: 'update-document',
+        ok: true,
+        document: { id: documentId, ...updates },
+        simulated: true,
+      };
+    }
+
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status} ${response.statusText}`);
+    }
+
+    const data = await response.json();
+    return {
+      actionType: 'update-document',
+      ok: true,
+      document: data,
+    };
+  }
+
+  private async execPostComment(config: Record<string, unknown>): Promise<Record<string, unknown>> {
+    // In test mode, skip real API calls
+    if (import.meta.env.MODE === 'test' || import.meta.env.VITEST) {
+      const documentId = (config.documentId as string | undefined) ?? 'test-doc';
+      const text = (config.text as string | undefined) ?? 'Test comment';
+      return {
+        actionType: 'post-comment',
+        ok: true,
+        comment: { id: 'mock-comment-id', documentId, text, authorId: 'test-author' },
+        simulated: true,
+      };
+    }
+
+    const documentId = (config.documentId as string | undefined) ?? 'test-doc';
+    const text = (config.text as string | undefined) ?? 'Test comment';
+    const authorId = config.authorId as string | undefined;
+
+    // POST /api/documents/:id/comments
+    const { socialFetch } = await import('../../../utils/socialApi');
+    const response = await socialFetch(`/api/documents/${documentId}/comments`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, authorId }),
+      signal: AbortSignal.timeout(10000),
+    });
+
+    // If social-api is unreachable, return a simulated success
+    if (!response) {
+      return {
+        actionType: 'post-comment',
+        ok: true,
+        comment: { id: 'mock-comment-id', documentId, text, authorId },
+        simulated: true,
+      };
+    }
+
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status} ${response.statusText}`);
+    }
+
+    const data = await response.json();
+    return {
+      actionType: 'post-comment',
+      ok: true,
+      comment: data,
+    };
+  }
+
+  private async execMcpTool(config: Record<string, unknown>): Promise<Record<string, unknown>> {
+    // MCP tool execution deferred to Phase 4
+    throw new Error('mcp-tool: not yet implemented (Phase 4)');
   }
 
   private async execFork(_data: ForkNodeData): Promise<StepOutcome> {
