@@ -176,8 +176,8 @@ describe('Bulk CSV Import Performance', () => {
 
     expect(rows.length).toBe(ROW_COUNT);
 
-    // Import each row
-    let imported = 0;
+    // Import each row (collect valid items, then bulk-create at end — matches production route logic)
+    const validItems = [];
     let failed = 0;
 
     for (const row of rows) {
@@ -203,7 +203,7 @@ describe('Bulk CSV Import Performance', () => {
           rawValues.multi_text_field = row['Multi Text Field'].split(';').map(s => s.trim()).filter(s => s.length > 0);
         }
 
-        // Create document (skipping full validation for perf test — just structure check)
+        // Create document item (skipping full validation for perf test — just structure check)
         const now = new Date().toISOString();
         const doc = {
           documentId: randomUUID(),
@@ -214,12 +214,17 @@ describe('Bulk CSV Import Performance', () => {
           updatedAt: now,
         };
 
-        await typedDocumentRepo.create(doc);
-        imported++;
+        validItems.push(doc);
       } catch (e) {
         failed++;
       }
     }
+
+    // Batch write all valid items using DDB BatchWriteCommand (25 items per request)
+    if (validItems.length > 0) {
+      await typedDocumentRepo.bulkCreate(validItems);
+    }
+    const imported = validItems.length;
 
     const durationMs = Date.now() - startTime;
     const endHeapUsed = process.memoryUsage().heapUsed;
@@ -268,7 +273,7 @@ describe('Bulk CSV Import Performance', () => {
       trim: true,
     }) as Record<string, string>[];
 
-    let imported = 0;
+    const validItems = [];
     for (const row of rows) {
       const rawValues: Record<string, TypedDocumentValue> = {};
       if (row['Text Field']) rawValues.text_field = row['Text Field'];
@@ -285,9 +290,14 @@ describe('Bulk CSV Import Performance', () => {
         updatedAt: now,
       };
 
-      await typedDocumentRepo.create(doc);
-      imported++;
+      validItems.push(doc);
     }
+
+    // Batch write using DDB BatchWriteCommand (25 items per request)
+    if (validItems.length > 0) {
+      await typedDocumentRepo.bulkCreate(validItems);
+    }
+    const imported = validItems.length;
 
     const durationMs = Date.now() - startTime;
     const endHeapUsed = process.memoryUsage().heapUsed;
