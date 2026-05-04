@@ -31,6 +31,9 @@ import { ProxyLLMClient } from '../llm/ProxyLLMClient';
 import { loadPipeline } from '../persistence/pipelineStorage';
 import { appendRun, listRuns } from '../persistence/runHistory';
 import { PipelineEditorContext } from './PipelineEditorContext';
+import { getPipelineSource } from '../hooks/usePipelineSource';
+import { useTriggerRun } from '../hooks/useTriggerRun';
+import { usePipelineWsCommands } from './WebSocketEventAdapter';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -143,6 +146,11 @@ export function PipelineRunsProvider({ children }: PipelineRunsProviderProps) {
   // missing provider is a null (not a throw).
   const editor = useContext(PipelineEditorContext);
 
+  // Phase 4: WebSocket-sourced triggers when VITE_PIPELINE_SOURCE=websocket.
+  const { triggerRun: triggerViaHttp } = useTriggerRun();
+  const wsCommands = usePipelineWsCommands();
+  const pipelineSource = getPipelineSource();
+
   // Seed the in-memory runs map with historical runs for the pipeline in
   // scope so reload doesn't wipe the list view. The seed only runs once on
   // mount to avoid clobbering live state; new runs are folded via events.
@@ -226,6 +234,17 @@ export function PipelineRunsProvider({ children }: PipelineRunsProviderProps) {
       pipelineId: string,
       payload?: Record<string, unknown>,
     ): Promise<string> => {
+      // Phase 4: when source is 'websocket', POST to the gateway and let
+      // pipeline events arrive via WebSocket → EventStreamContext.
+      if (pipelineSource === 'websocket') {
+        const runId = await triggerViaHttp(pipelineId, payload);
+        if (!runId) {
+          throw new Error('Trigger via HTTP failed (see useTriggerRun.lastError)');
+        }
+        return runId;
+      }
+
+      // Phase 1-3: in-browser MockExecutor path.
       // Prefer the in-memory definition from the editor so unsaved edits
       // are reflected in the run; fall back to localStorage otherwise.
       const definition =
@@ -258,19 +277,28 @@ export function PipelineRunsProvider({ children }: PipelineRunsProviderProps) {
       });
       return executor.runId;
     },
-    [editor, eventStream],
+    [editor, eventStream, pipelineSource, triggerViaHttp],
   );
 
-  const cancelRun = useCallback((runId: string): void => {
-    const exec = executorsRef.current.get(runId);
-    if (exec) {
-      exec.cancel();
-      return;
-    }
-    // No local executor — in Phase 4 this forwards to the WS bridge.
-    // eslint-disable-next-line no-console
-    console.debug('[PipelineRuns] cancelRun — no local executor', runId);
-  }, []);
+  const cancelRun = useCallback(
+    (runId: string): void => {
+      const exec = executorsRef.current.get(runId);
+      if (exec) {
+        exec.cancel();
+        return;
+      }
+      // Phase 4: when source is 'websocket' and no local executor exists,
+      // send cancel command via WebSocket.
+      if (pipelineSource === 'websocket') {
+        wsCommands.cancelRun(runId);
+        return;
+      }
+      // No local executor and not in websocket mode.
+      // eslint-disable-next-line no-console
+      console.debug('[PipelineRuns] cancelRun — no local executor', runId);
+    },
+    [pipelineSource, wsCommands],
+  );
 
   const resolveApproval = useCallback(
     (
@@ -304,6 +332,12 @@ export function PipelineRunsProvider({ children }: PipelineRunsProviderProps) {
         }
         return;
       }
+      // Phase 4: when source is 'websocket' and no local executor exists,
+      // send resolveApproval command via WebSocket.
+      if (pipelineSource === 'websocket') {
+        wsCommands.resolveApproval(runId, stepId, decision, { comment });
+        return;
+      }
       // eslint-disable-next-line no-console
       console.debug(
         '[PipelineRuns] resolveApproval — no local executor',
@@ -313,7 +347,7 @@ export function PipelineRunsProvider({ children }: PipelineRunsProviderProps) {
         comment,
       );
     },
-    [],
+    [pipelineSource, wsCommands],
   );
 
   // Snapshot the latest runs map for `retryFromStep` so the callback isn't

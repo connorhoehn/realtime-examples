@@ -451,42 +451,171 @@ typedDocumentsRouter.post(
 typedDocumentsRouter.post(
   '/bulk',
   asyncHandler(async (req: Request, res: Response) => {
-    const { operation, documentIds } = req.body as {
-      operation?: string;
-      documentIds?: unknown;
-    };
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const { operation } = body;
 
-    if (operation !== 'delete') {
-      throw new ValidationError('operation must be "delete"');
-    }
-
-    if (!Array.isArray(documentIds)) {
-      throw new ValidationError('documentIds must be an array');
-    }
-
-    if (documentIds.length === 0) {
-      throw new ValidationError('documentIds cannot be empty');
-    }
-
-    if (documentIds.length > 100) {
-      throw new ValidationError('bulk delete is capped at 100 items');
-    }
-
-    if (!documentIds.every((id) => typeof id === 'string')) {
-      throw new ValidationError('all documentIds must be strings');
+    if (typeof operation !== 'string') {
+      throw new ValidationError('operation is required');
     }
 
     const startTime = Date.now();
-    let deleted = 0;
 
-    for (const documentId of documentIds) {
-      await typedDocumentRepo.delete(documentId);
-      deleted++;
+    // Bulk create
+    if (operation === 'create') {
+      const { typeId, items } = body;
+
+      if (typeof typeId !== 'string' || !typeId) {
+        throw new ValidationError('typeId is required for bulk create');
+      }
+
+      if (!Array.isArray(items)) {
+        throw new ValidationError('items must be an array');
+      }
+
+      if (items.length === 0) {
+        throw new ValidationError('items cannot be empty');
+      }
+
+      if (items.length > 100) {
+        throw new ValidationError('bulk create is capped at 100 items');
+      }
+
+      const type = await documentTypeRepo.get(typeId);
+      if (!type) throw new NotFoundError(`document type ${typeId} not found`);
+
+      const now = new Date().toISOString();
+      const documentsToCreate: TypedDocumentItem[] = [];
+
+      // Validate all items before creating any
+      for (let i = 0; i < items.length; i++) {
+        try {
+          const values = validateValuesAgainstSchema(type.fields, items[i]);
+          await assertReferencesExist(type.fields, values);
+
+          documentsToCreate.push({
+            documentId: randomUUID(),
+            typeId,
+            values,
+            createdBy: req.user!.sub,
+            createdAt: now,
+            updatedAt: now,
+          });
+        } catch (e) {
+          if (e instanceof ValidationError) {
+            const errorType = classifyValidationError(e.message);
+            recordTypedDocumentValidationError(errorType);
+            throw new ValidationError(`item ${i}: ${e.message}`);
+          }
+          throw e;
+        }
+      }
+
+      // Create all documents
+      await typedDocumentRepo.bulkCreate(documentsToCreate);
+
+      const durationMs = Date.now() - startTime;
+      log.info({ operation, typeId, created: documentsToCreate.length, durationMs }, 'bulk-operation.done');
+
+      return res.status(201).json({ created: documentsToCreate.length });
     }
 
-    const durationMs = Date.now() - startTime;
-    log.info({ operation, deleted, durationMs }, 'bulk-operation.done');
+    // Bulk update
+    if (operation === 'update') {
+      const { updates } = body;
 
-    return res.status(200).json({ deleted });
+      if (!Array.isArray(updates)) {
+        throw new ValidationError('updates must be an array');
+      }
+
+      if (updates.length === 0) {
+        throw new ValidationError('updates cannot be empty');
+      }
+
+      if (updates.length > 100) {
+        throw new ValidationError('bulk update is capped at 100 items');
+      }
+
+      const now = new Date().toISOString();
+      const updatesToApply: Array<{ documentId: string; values: Record<string, TypedDocumentValue>; updatedAt: string }> = [];
+
+      // Validate all updates before applying any
+      for (let i = 0; i < updates.length; i++) {
+        const update = updates[i];
+
+        if (typeof update !== 'object' || update === null) {
+          throw new ValidationError(`update ${i}: must be an object`);
+        }
+
+        const { documentId, values } = update as { documentId?: unknown; values?: unknown };
+
+        if (typeof documentId !== 'string' || !documentId) {
+          throw new ValidationError(`update ${i}: documentId is required`);
+        }
+
+        const existing = await typedDocumentRepo.get(documentId);
+        if (!existing) {
+          throw new NotFoundError(`typed document ${documentId} not found`);
+        }
+
+        const type = await documentTypeRepo.get(existing.typeId);
+        if (!type) throw new NotFoundError(`document type ${existing.typeId} not found`);
+
+        try {
+          const validatedValues = validateValuesAgainstSchema(type.fields, values ?? {});
+          await assertReferencesExist(type.fields, validatedValues);
+
+          updatesToApply.push({
+            documentId,
+            values: validatedValues,
+            updatedAt: now,
+          });
+        } catch (e) {
+          if (e instanceof ValidationError) {
+            const errorType = classifyValidationError(e.message);
+            recordTypedDocumentValidationError(errorType);
+            throw new ValidationError(`update ${i} (${documentId}): ${e.message}`);
+          }
+          throw e;
+        }
+      }
+
+      // Apply all updates
+      await typedDocumentRepo.bulkUpdate(updatesToApply);
+
+      const durationMs = Date.now() - startTime;
+      log.info({ operation, updated: updatesToApply.length, durationMs }, 'bulk-operation.done');
+
+      return res.status(200).json({ updated: updatesToApply.length });
+    }
+
+    // Bulk delete
+    if (operation === 'delete') {
+      const { documentIds } = body;
+
+      if (!Array.isArray(documentIds)) {
+        throw new ValidationError('documentIds must be an array');
+      }
+
+      if (documentIds.length === 0) {
+        throw new ValidationError('documentIds cannot be empty');
+      }
+
+      if (documentIds.length > 100) {
+        throw new ValidationError('bulk delete is capped at 100 items');
+      }
+
+      if (!documentIds.every((id) => typeof id === 'string')) {
+        throw new ValidationError('all documentIds must be strings');
+      }
+
+      await typedDocumentRepo.bulkDelete(documentIds as string[]);
+
+      const durationMs = Date.now() - startTime;
+      log.info({ operation, deleted: documentIds.length, durationMs }, 'bulk-operation.done');
+
+      return res.status(200).json({ deleted: documentIds.length });
+    }
+
+    throw new ValidationError(`unsupported operation: ${operation}`);
   }),
 );
