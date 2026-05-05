@@ -35,12 +35,10 @@ if (process.env.PIPELINE_TEST_FAST_MODE == null) {
     process.env.PIPELINE_TEST_FAST_MODE = 'true';
 }
 
-// Integration tests (e.g. typed-document-csv-import.perf.test.ts) that
-// actually call DDB need a running DynamoDB Local instance. Point AWS SDK
-// clients to localhost:8000 (the standard DDB Local port).
-if (!process.env.LOCALSTACK_ENDPOINT) {
+// Point AWS SDK to DynamoDB local for integration tests
+if (process.env.LOCALSTACK_ENDPOINT == null) {
     process.env.LOCALSTACK_ENDPOINT = 'http://localhost:8000';
 }
-if (!process.env.AWS_REGION) {
+if (process.env.AWS_REGION == null) {
     process.env.AWS_REGION = 'us-east-1';
 }

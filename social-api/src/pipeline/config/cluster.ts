@@ -43,6 +43,17 @@ export type PipelineTransportKind = 'in-memory' | 'websocket' | 'tcp' | 'udp' | 
  */
 export type PipelineRegistryMode = 'memory' | 'wal' | 'raft';
 
+/**
+ * Modes the pipeline pubsub can run in. Mirrors the env var
+ * `PIPELINE_PUBSUB_MODE` ('memory' | 'redis').
+ *
+ *  - 'memory' — in-memory pubsub fabric, hermetic per-process. Default
+ *               for single-node deploys.
+ *  - 'redis'  — Redis-backed pubsub for multi-node communication. Requires
+ *               REDIS_URL to be set.
+ */
+export type PipelinePubSubMode = 'memory' | 'redis';
+
 export interface BuildClusterConfigArgs {
   /** Stable node id resolved up-front by `resolveStableNodeId`. */
   nodeId: string;
@@ -50,6 +61,22 @@ export interface BuildClusterConfigArgs {
   transport: PipelineTransportKind;
   /** Local bind port for non-in-memory transports. Ignored for in-memory. */
   basePort: number;
+  /**
+   * Seed nodes for TCP transport discovery. Comma-separated host:port list
+   * (e.g. "social-api-0:7100,social-api-1:7100,social-api-2:7100").
+   * Only used when `transport === 'tcp'`; ignored for in-memory.
+   */
+  seedNodes: string[];
+  /**
+   * Pubsub mode. Controls whether the cluster uses in-memory or Redis-backed
+   * pubsub. Resolved from env / opts via `resolvePubSubMode()` in bootstrap.
+   */
+  pubsubMode: PipelinePubSubMode;
+  /**
+   * Redis connection URL. Required when `pubsubMode === 'redis'`; ignored
+   * otherwise.
+   */
+  redisUrl: string | undefined;
   /**
    * Resolved registry mode. Drives the `'memory' | 'wal' | 'raft'` branch
    * of `buildRegistryConfig`. Bootstrap resolves this from env / opts via
@@ -90,16 +117,45 @@ export interface BuildClusterConfigArgs {
 export function buildTransportConfig(
   transport: PipelineTransportKind,
   basePort: number,
+  seedNodes: string[],
 ): ClusterTransportConfig {
-  return transport === 'in-memory'
-    ? { type: 'in-memory' }
-    : { type: transport, port: basePort };
+  if (transport === 'in-memory') {
+    return { type: 'in-memory' };
+  }
+  if (transport === 'tcp' && seedNodes.length > 0) {
+    return { type: 'tcp', port: basePort, seedNodes };
+  }
+  return { type: transport, port: basePort };
 }
 
-export function buildPubSubConfig(): ClusterPubSubConfig {
-  // Single-process pipelines run on the in-memory pubsub fabric. Multi-node
-  // deploys (Phase 4) flip this to `{ type: 'redis', url: ... }` here.
-  return { type: 'memory' };
+export interface BuildPubSubConfigArgs {
+  mode: PipelinePubSubMode;
+  redisUrl?: string;
+}
+
+/**
+ * Build the cluster-side `ClusterPubSubConfig` for `Cluster.create()`. Each
+ * mode branch validates its own preconditions (redisUrl when 'redis') so
+ * misconfiguration surfaces with a clear, actionable error before the cluster
+ * comes up.
+ */
+export function buildPubSubConfig(args: BuildPubSubConfigArgs): ClusterPubSubConfig {
+  switch (args.mode) {
+    case 'memory':
+      return { type: 'memory' };
+    case 'redis':
+      if (!args.redisUrl || args.redisUrl.trim() === '') {
+        throw new Error(
+          `[pipeline:config] buildPubSubConfig: 'redis' mode requires a redisUrl. `
+          + `Set REDIS_URL to a valid Redis connection string (e.g. redis://localhost:6379).`,
+        );
+      }
+      return { type: 'redis', url: args.redisUrl };
+    default: {
+      const _exhaustive: never = args.mode;
+      throw new Error(`[pipeline:config] buildPubSubConfig: unhandled mode: ${String(_exhaustive)}`);
+    }
+  }
 }
 
 export interface BuildRegistryConfigArgs {
@@ -185,6 +241,27 @@ export function resolveRegistryMode(
 }
 
 /**
+ * Resolve the effective pubsub mode from env. Single source of truth so
+ * bootstrap and downstream consumers all see the same mode.
+ *
+ * Priority:
+ *   1. Explicit `PIPELINE_PUBSUB_MODE` env var ('memory' | 'redis').
+ *   2. Fallback → 'memory'.
+ */
+export function resolvePubSubMode(): PipelinePubSubMode {
+  const raw = process.env.PIPELINE_PUBSUB_MODE;
+  if (raw === 'memory' || raw === 'redis') {
+    return raw;
+  }
+  if (raw !== undefined && raw !== '') {
+    throw new Error(
+      `[pipeline:config] PIPELINE_PUBSUB_MODE must be one of 'memory' | 'redis', got: ${raw}`,
+    );
+  }
+  return 'memory';
+}
+
+/**
  * Build the failure-detection config. Returns `undefined` outside test mode
  * so distributed-core falls back to its production defaults (1s / 6s).
  *
@@ -211,15 +288,25 @@ export function buildFailureDetectionConfig(
  * Compose a full `ClusterConfig` from already-resolved bootstrap arguments.
  * Pure function — no env reads, no fs I/O. Intentionally side-effect-free
  * so future tests can pin the literal shape.
+ *
+ * Multi-node mode (Phase 4): when `pubsubMode === 'redis'`, the topic becomes
+ * shared (`'pipeline'`) across all replicas instead of per-node. This enables
+ * the cluster to coordinate state across multiple pods.
  */
 export function buildClusterConfig(args: BuildClusterConfigArgs): ClusterConfig {
   const fdConfig = buildFailureDetectionConfig(args.fastTimers);
 
+  // Topic: shared across replicas when using Redis pubsub, per-node otherwise.
+  const topic = args.pubsubMode === 'redis' ? 'pipeline' : `pipeline-${args.nodeId}`;
+
   const config: ClusterConfig = {
     nodeId: args.nodeId,
-    topic: `pipeline-${args.nodeId}`,
-    pubsub: buildPubSubConfig(),
-    transport: buildTransportConfig(args.transport, args.basePort),
+    topic,
+    pubsub: buildPubSubConfig({
+      mode: args.pubsubMode,
+      redisUrl: args.redisUrl,
+    }),
+    transport: buildTransportConfig(args.transport, args.basePort, args.seedNodes),
     registry: buildRegistryConfig({
       mode: args.registryMode,
       walFilePath: args.registryWalFilePath,

@@ -433,7 +433,7 @@ typedDocumentsRouter.post(
       }
     }
 
-    // Batch write all valid items (uses DDB BatchWriteCommand, 25 items per request)
+    // Bulk-write all valid items in one call (chunks internally to 25/batch)
     if (validItems.length > 0) {
       await typedDocumentRepo.bulkCreate(validItems);
       results.imported = validItems.length;

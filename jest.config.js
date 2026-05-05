@@ -10,5 +10,9 @@ module.exports = {
   setupFiles: ['<rootDir>/test/jest.setup.js'],
   transform: {
     '^.+\\.tsx?$': 'ts-jest'
+  },
+  // Enable ESM dynamic import support for AWS SDK v3 (required for csv-parse tests)
+  testEnvironmentOptions: {
+    customExportConditions: ['node', 'node-addons']
   }
 };

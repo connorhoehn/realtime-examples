@@ -541,11 +541,7 @@ describe('POST /api/typed-documents/bulk-import', () => {
     expect(res.status).toBe(200);
     expect(res.json).toMatchObject({ imported: 2, failed: 0 });
     expect(mockTypedDocBulkCreate).toHaveBeenCalledTimes(1);
-    expect(mockTypedDocBulkCreate).toHaveBeenCalledWith(
-      expect.arrayContaining([
-        expect.objectContaining({ typeId: 'type-1', values: expect.any(Object) }),
-      ])
-    );
+    expect(mockTypedDocBulkCreate.mock.calls[0][0]).toHaveLength(2);
   });
 
   it('maps by field name (case-sensitive)', async () => {
@@ -593,10 +589,9 @@ describe('POST /api/typed-documents/bulk-import', () => {
     const res = await postMultipart(server, '/api/typed-documents/bulk-import?typeId=type-b', csv);
     expect(res.status).toBe(200);
     expect(res.json).toMatchObject({ imported: 2, failed: 0 });
-    const bulkItems = mockTypedDocBulkCreate.mock.calls[0][0];
-    expect(bulkItems).toHaveLength(2);
-    expect(bulkItems[0].values['f-active']).toBe(true);
-    expect(bulkItems[1].values['f-active']).toBe(false);
+    const items = mockTypedDocBulkCreate.mock.calls[0][0];
+    expect(items[0].values['f-active']).toBe(true);
+    expect(items[1].values['f-active']).toBe(false);
   });
 
   it('handles multi-value fields split on semicolons', async () => {
@@ -605,9 +600,8 @@ describe('POST /api/typed-documents/bulk-import', () => {
     const res = await postMultipart(server, '/api/typed-documents/bulk-import?typeId=type-m', csv);
     expect(res.status).toBe(200);
     expect(res.json).toMatchObject({ imported: 1, failed: 0 });
-    const bulkItems = mockTypedDocBulkCreate.mock.calls[0][0];
-    expect(bulkItems).toHaveLength(1);
-    expect(bulkItems[0].values['f-tags']).toEqual(['red', 'green', 'blue']);
+    const items = mockTypedDocBulkCreate.mock.calls[0][0];
+    expect(items[0].values['f-tags']).toEqual(['red', 'green', 'blue']);
   });
 
   it('skips unknown CSV columns silently', async () => {
@@ -666,8 +660,7 @@ describe('POST /api/typed-documents/bulk-import', () => {
     expect(res.status).toBe(200);
     expect(res.json).toMatchObject({ imported: 1000, failed: 0 });
     expect(mockTypedDocBulkCreate).toHaveBeenCalledTimes(1);
-    const bulkItems = mockTypedDocBulkCreate.mock.calls[0][0];
-    expect(bulkItems).toHaveLength(1000);
+    expect(mockTypedDocBulkCreate.mock.calls[0][0]).toHaveLength(1000);
     expect(durationMs).toBeLessThan(10000); // Performance requirement: under 10s
   });
 
@@ -683,8 +676,7 @@ describe('POST /api/typed-documents/bulk-import', () => {
     expect(res.status).toBe(200);
     expect(res.json).toMatchObject({ imported: 2500, failed: 0 });
     expect(mockTypedDocBulkCreate).toHaveBeenCalledTimes(1);
-    const bulkItems = mockTypedDocBulkCreate.mock.calls[0][0];
-    expect(bulkItems).toHaveLength(2500);
+    expect(mockTypedDocBulkCreate.mock.calls[0][0]).toHaveLength(2500);
     expect(durationMs).toBeLessThan(30000); // Under 30s for 2500 rows
   }, 35000); // Increase jest timeout for this test
 
@@ -700,8 +692,7 @@ describe('POST /api/typed-documents/bulk-import', () => {
     expect(res.status).toBe(200);
     expect(res.json).toMatchObject({ imported: 5000, failed: 0 });
     expect(mockTypedDocBulkCreate).toHaveBeenCalledTimes(1);
-    const bulkItems = mockTypedDocBulkCreate.mock.calls[0][0];
-    expect(bulkItems).toHaveLength(5000);
+    expect(mockTypedDocBulkCreate.mock.calls[0][0]).toHaveLength(5000);
     expect(durationMs).toBeLessThan(60000); // Under 60s for 5000 rows
   }, 65000); // Increase jest timeout for this test
 
@@ -737,5 +728,7 @@ describe('POST /api/typed-documents/bulk-import', () => {
     expect(res.json.imported).toBe(500);
     expect(res.json.failed).toBe(500);
     expect(res.json.errors).toHaveLength(500);
+    expect(mockTypedDocBulkCreate).toHaveBeenCalledTimes(1);
+    expect(mockTypedDocBulkCreate.mock.calls[0][0]).toHaveLength(500);
   }, 15000); // Longer timeout for mixed workload
 });

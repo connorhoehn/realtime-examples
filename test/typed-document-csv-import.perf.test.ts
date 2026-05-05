@@ -144,12 +144,11 @@ describe('Bulk CSV Import Performance', () => {
     await cleanupTestData();
   });
 
-  test('imports 1000 rows in <8s with all field types', async () => {
-    // Baseline performance target: 1000 rows in <8 seconds
-    // On a typical dev machine (M1/M2 Mac, 16GB RAM), expect 3-7s for 1000 rows
-    // including DDB-local cold start + JIT warm-up. Threshold catches true regressions (>10s).
+  test('imports 1000 rows in <5s with all field types', async () => {
+    // Baseline performance target: 1000 rows in <5 seconds
+    // On a typical dev machine (M1/M2 Mac, 16GB RAM), expect 1-3s for 1000 rows.
     const ROW_COUNT = 1000;
-    const MAX_DURATION_MS = 8000;
+    const MAX_DURATION_MS = 5000;
 
     const csvColumns: CSVColumn[] = [
       { fieldId: 'text_field', fieldName: 'Text Field', fieldType: 'text' },
@@ -177,8 +176,9 @@ describe('Bulk CSV Import Performance', () => {
 
     expect(rows.length).toBe(ROW_COUNT);
 
-    // Import each row (collect valid items, then bulk-create at end — matches production route logic)
-    const validItems = [];
+    // Import each row using bulk pattern (hub#900 optimization)
+    const now = new Date().toISOString();
+    const validDocs = [];
     let failed = 0;
 
     for (const row of rows) {
@@ -204,8 +204,7 @@ describe('Bulk CSV Import Performance', () => {
           rawValues.multi_text_field = row['Multi Text Field'].split(';').map(s => s.trim()).filter(s => s.length > 0);
         }
 
-        // Create document item (skipping full validation for perf test — just structure check)
-        const now = new Date().toISOString();
+        // Collect valid document for bulk write
         const doc = {
           documentId: randomUUID(),
           typeId: TEST_TYPE_ID,
@@ -214,18 +213,17 @@ describe('Bulk CSV Import Performance', () => {
           createdAt: now,
           updatedAt: now,
         };
-
-        validItems.push(doc);
+        validDocs.push(doc);
       } catch (e) {
         failed++;
       }
     }
 
-    // Batch write all valid items using DDB BatchWriteCommand (25 items per request)
-    if (validItems.length > 0) {
-      await typedDocumentRepo.bulkCreate(validItems);
+    // Bulk-write all valid documents in one call
+    if (validDocs.length > 0) {
+      await typedDocumentRepo.bulkCreate(validDocs);
     }
-    const imported = validItems.length;
+    const imported = validDocs.length;
 
     const durationMs = Date.now() - startTime;
     const endHeapUsed = process.memoryUsage().heapUsed;
@@ -274,14 +272,16 @@ describe('Bulk CSV Import Performance', () => {
       trim: true,
     }) as Record<string, string>[];
 
-    const validItems = [];
+    // Collect all valid documents for bulk write (matches production route pattern)
+    const now = new Date().toISOString();
+    const validDocs = [];
+
     for (const row of rows) {
       const rawValues: Record<string, TypedDocumentValue> = {};
       if (row['Text Field']) rawValues.text_field = row['Text Field'];
       if (row['Number Field']) rawValues.number_field = Number(row['Number Field']);
       if (row['Date Field']) rawValues.date_field = row['Date Field'];
 
-      const now = new Date().toISOString();
       const doc = {
         documentId: randomUUID(),
         typeId: TEST_TYPE_ID,
@@ -290,15 +290,14 @@ describe('Bulk CSV Import Performance', () => {
         createdAt: now,
         updatedAt: now,
       };
-
-      validItems.push(doc);
+      validDocs.push(doc);
     }
 
-    // Batch write using DDB BatchWriteCommand (25 items per request)
-    if (validItems.length > 0) {
-      await typedDocumentRepo.bulkCreate(validItems);
+    // Bulk-write all documents using BatchWriteCommand (25 items per batch)
+    if (validDocs.length > 0) {
+      await typedDocumentRepo.bulkCreate(validDocs);
     }
-    const imported = validItems.length;
+    const imported = validDocs.length;
 
     const durationMs = Date.now() - startTime;
     const endHeapUsed = process.memoryUsage().heapUsed;
