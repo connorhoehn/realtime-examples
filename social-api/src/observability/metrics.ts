@@ -75,6 +75,38 @@ const typedDocumentsBulkImportedTotal = registry.counter('typed_documents_bulk_i
 // are minted lazily in recordTypedDocumentValidationError.
 registry.counter('typed_documents_validation_errors_total', { ...BASE_LABELS, error_type: '_init' }, 'TypedDocument validation failures, labeled by error type (required_field, type_mismatch, reference_not_found, etc).');
 
+// ---------------------------------------------------------------------------
+// Phase 4 Raft Observability Metrics (Task #963)
+// ---------------------------------------------------------------------------
+//
+// When PIPELINE_REGISTRY_MODE=raft, distributed-core's RaftNode automatically
+// emits metrics into the MetricsRegistry passed via ClusterConfig.metrics
+// (wired in pipeline/config/cluster.ts line 227). These metrics appear at
+// GET /internal/metrics alongside application-level counters.
+//
+// Metrics emitted by distributed-core (confirmed in handoff #196):
+//   - raft.role.leader / raft.role.follower / raft.role.candidate (gauges)
+//   - raft.rpc.signature.verified / raft.rpc.signature.failures (counters, if signer configured)
+//   - raft.fanout.total / raft.fanout.errors (counters, multi-Raft only)
+//   - Additional election/replication/snapshot metrics in ReplicationManager / ElectionManager
+//
+// No additional registration is required here — the metrics flow through
+// automatically when the cluster bootstraps with registryMode='raft'. Operators
+// can query these metrics via PromQL on the /internal/metrics endpoint.
+//
+// Example PromQL queries (for Grafana dashboards):
+//   - Current Raft role:          raft_role_leader{service="social-api"}
+//   - Election frequency:         rate(raft_elections_started[5m])
+//   - Proposal commit latency:    histogram_quantile(0.95, raft_proposal_latency_seconds)
+//   - Replication lag:            raft_replication_lag_entries{follower="node-2"}
+//
+// Alert rules (recommended thresholds from .planning/PHASE-4-MULTI-NODE-RAFT.md):
+//   - WAL size > 100MB
+//   - No leader for > 5 seconds
+//   - Replication lag > 1000 entries on any follower
+//
+// See .planning/PHASE-4-MULTI-NODE-RAFT.md section 8 for full observability spec.
+
 export function recordConnection(delta: number): void {
   if (delta > 0) activeConnections.inc(delta);
   else if (delta < 0) activeConnections.dec(-delta);
