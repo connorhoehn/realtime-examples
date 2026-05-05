@@ -13,6 +13,8 @@ import { useRetryFromStep } from '../../context/PipelineRunsContext';
 
 type ActionData = ActionNodeData & {
   _state?: NodeExecutionState;
+  _hasBreakpoint?: boolean;
+  _pausedAtBreakpoint?: boolean;
 } & Record<string, unknown>;
 
 type ActionFlowNode = Node<ActionData, 'action'>;
@@ -71,6 +73,8 @@ export default function ActionNode(props: NodeProps<ActionFlowNode>) {
       body={<span style={{ fontStyle: 'italic' }}>{describe(data)}</span>}
       selected={selected}
       onRetry={onRetry}
+      hasBreakpoint={data._hasBreakpoint}
+      pausedAtBreakpoint={data._pausedAtBreakpoint}
     >
       <Handle type="target" position={Position.Left}  id="in"    style={inHandle} />
       <Handle type="source" position={Position.Right} id="out"   style={outHandle} />

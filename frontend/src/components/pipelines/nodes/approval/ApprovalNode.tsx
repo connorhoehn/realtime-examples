@@ -14,6 +14,8 @@ import { useRetryFromStep } from '../../context/PipelineRunsContext';
 
 type ApprovalData = ApprovalNodeData & {
   _state?: NodeExecutionState;
+  _hasBreakpoint?: boolean;
+  _pausedAtBreakpoint?: boolean;
 } & Record<string, unknown>;
 
 type ApprovalFlowNode = Node<ApprovalData, 'approval'>;
@@ -90,6 +92,8 @@ export default function ApprovalNode(props: NodeProps<ApprovalFlowNode>) {
       body={body}
       selected={selected}
       onRetry={onRetry}
+      hasBreakpoint={data._hasBreakpoint}
+      pausedAtBreakpoint={data._pausedAtBreakpoint}
     >
       <Handle type="target" position={Position.Left}  id="in"       style={inHandle} />
       <Handle type="source" position={Position.Right} id="approved" style={approvedHandle} />

@@ -14,6 +14,8 @@ import { useRetryFromStep } from '../../context/PipelineRunsContext';
 
 type ForkData = ForkNodeData & {
   _state?: NodeExecutionState;
+  _hasBreakpoint?: boolean;
+  _pausedAtBreakpoint?: boolean;
 } & Record<string, unknown>;
 
 type ForkFlowNode = Node<ForkData, 'fork'>;
@@ -62,6 +64,8 @@ export default function ForkNode(props: NodeProps<ForkFlowNode>) {
       }
       selected={selected}
       onRetry={onRetry}
+      hasBreakpoint={data._hasBreakpoint}
+      pausedAtBreakpoint={data._pausedAtBreakpoint}
     >
       <Handle type="target" position={Position.Left} id="in" style={inHandle} />
       {labels.map((_label, i) => {

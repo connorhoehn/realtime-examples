@@ -17,6 +17,8 @@ import { useRetryFromStep } from '../../context/PipelineRunsContext';
 
 type JoinData = JoinNodeData & {
   _state?: NodeExecutionState;
+  _hasBreakpoint?: boolean;
+  _pausedAtBreakpoint?: boolean;
 } & Record<string, unknown>;
 
 type JoinFlowNode = Node<JoinData, 'join'>;
@@ -62,6 +64,8 @@ export default function JoinNode(props: NodeProps<JoinFlowNode>) {
       body={<span style={{ fontStyle: 'italic' }}>{mergeLabel(data.mergeStrategy)}</span>}
       selected={selected}
       onRetry={onRetry}
+      hasBreakpoint={data._hasBreakpoint}
+      pausedAtBreakpoint={data._pausedAtBreakpoint}
     >
       {Array.from({ length: handleCount }, (_, i) => {
         const pct = ((i + 1) / (handleCount + 1)) * 100;

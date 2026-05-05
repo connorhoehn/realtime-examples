@@ -13,6 +13,8 @@ import { useRetryFromStep } from '../../context/PipelineRunsContext';
 
 type TransformData = TransformNodeData & {
   _state?: NodeExecutionState;
+  _hasBreakpoint?: boolean;
+  _pausedAtBreakpoint?: boolean;
 } & Record<string, unknown>;
 
 type TransformFlowNode = Node<TransformData, 'transform'>;
@@ -57,6 +59,8 @@ export default function TransformNode(props: NodeProps<TransformFlowNode>) {
       body={<span style={exprStyle}>{snippet(data.expression)}</span>}
       selected={selected}
       onRetry={onRetry}
+      hasBreakpoint={data._hasBreakpoint}
+      pausedAtBreakpoint={data._pausedAtBreakpoint}
     >
       <Handle type="target" position={Position.Left}  id="in"  style={handleStyle} />
       <Handle type="source" position={Position.Right} id="out" style={handleStyle} />

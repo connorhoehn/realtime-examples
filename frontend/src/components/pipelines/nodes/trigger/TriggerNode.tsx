@@ -13,7 +13,11 @@ import { useRetryFromStep } from '../../context/PipelineRunsContext';
 // Some runs tag data with an ephemeral `_state` — use it if present.
 // The `& Record<string, unknown>` intersection satisfies @xyflow/react's
 // Node generic constraint, which interface-shaped data does not meet on its own.
-type TriggerData = TriggerNodeData & { _state?: NodeExecutionState } & Record<string, unknown>;
+type TriggerData = TriggerNodeData & {
+  _state?: NodeExecutionState;
+  _hasBreakpoint?: boolean;
+  _pausedAtBreakpoint?: boolean;
+} & Record<string, unknown>;
 type TriggerFlowNode = Node<TriggerData, 'trigger'>;
 
 function subtitleFor(data: TriggerData): string {
@@ -58,6 +62,8 @@ export default function TriggerNode(props: NodeProps<TriggerFlowNode>) {
       selected={selected}
       onRetry={onRetry}
       ariaLabel={ariaLabel}
+      hasBreakpoint={data._hasBreakpoint}
+      pausedAtBreakpoint={data._pausedAtBreakpoint}
     >
       <Handle
         type="source"

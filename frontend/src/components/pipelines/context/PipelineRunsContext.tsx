@@ -54,12 +54,31 @@ export interface PipelineRunsValue {
     pipelineId: string,
     payload?: Record<string, unknown>,
   ) => Promise<string>;
+  /**
+   * Trigger a run with debug breakpoints. Passes `breakpoints` as node IDs
+   * where execution should pause for inspection before proceeding.
+   */
+  triggerDebugRun: (
+    pipelineId: string,
+    breakpoints: string[],
+    payload?: Record<string, unknown>,
+  ) => Promise<string>;
   cancelRun: (runId: string) => void;
   resolveApproval: (
     runId: string,
     stepId: string,
     decision: 'approve' | 'reject',
     comment?: string,
+  ) => void;
+  /**
+   * Resolve a debug breakpoint, resuming execution from the paused node.
+   * @param action  — 'continue' resumes to the next breakpoint;
+   *                  'resume_all' ignores all remaining breakpoints
+   */
+  resolveBreakpoint: (
+    runId: string,
+    stepId: string,
+    action?: 'continue' | 'resume_all',
   ) => void;
   /**
    * Retry the most recent failed run from a specific step (per §18.4.4 / §17.6).
@@ -111,14 +130,16 @@ function trimRuns(runs: Record<string, PipelineRun>): Record<string, PipelineRun
   const active = entries.filter((r) =>
     r.status === 'running' ||
     r.status === 'pending' ||
-    r.status === 'awaiting_approval',
+    r.status === 'awaiting_approval' ||
+    r.status === 'paused_at_breakpoint',
   );
   const finished = entries
     .filter(
       (r) =>
         r.status !== 'running' &&
         r.status !== 'pending' &&
-        r.status !== 'awaiting_approval',
+        r.status !== 'awaiting_approval' &&
+        r.status !== 'paused_at_breakpoint',
     )
     .sort((a, b) => b.startedAt.localeCompare(a.startedAt));
   const keepFinished = finished.slice(
@@ -411,6 +432,48 @@ export function PipelineRunsProvider({ children }: PipelineRunsProviderProps) {
     [triggerRun, pipelineSource],
   );
 
+  const triggerDebugRun = useCallback(
+    async (
+      pipelineId: string,
+      breakpoints: string[],
+      payload?: Record<string, unknown>,
+    ): Promise<string> => {
+      // Inject breakpoints into the payload so useTriggerRun extracts them
+      // and passes them in the request body.
+      const merged = { ...(payload ?? {}), __breakpoints: breakpoints };
+      return triggerRun(pipelineId, merged);
+    },
+    [triggerRun],
+  );
+
+  const resolveBreakpoint = useCallback(
+    (runId: string, stepId: string, action: 'continue' | 'resume_all' = 'continue'): void => {
+      // Phase 4: when source is 'websocket', POST to the resolve endpoint.
+      if (pipelineSource === 'websocket') {
+        const baseUrl = (import.meta.env as Record<string, string>).VITE_SOCIAL_API_URL ?? '';
+        // Find the pipelineId from the run record if available.
+        const run = runsRef.current[runId];
+        const pipelineId = run?.pipelineId ?? 'unknown';
+        void fetch(
+          `${baseUrl}/api/pipelines/${encodeURIComponent(pipelineId)}/runs/${encodeURIComponent(runId)}/breakpoint/${encodeURIComponent(stepId)}/resolve`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action }),
+          },
+        ).catch((err) => {
+          // eslint-disable-next-line no-console
+          console.error('[PipelineRuns] resolveBreakpoint API failed', err);
+        });
+        return;
+      }
+      // Phase 1-3: local MockExecutor has no breakpoint support; no-op.
+      // eslint-disable-next-line no-console
+      console.debug('[PipelineRuns] resolveBreakpoint — no local executor support', runId, stepId);
+    },
+    [pipelineSource],
+  );
+
   const activeRunIds = useMemo(
     () =>
       Object.values(runs)
@@ -418,7 +481,8 @@ export function PipelineRunsProvider({ children }: PipelineRunsProviderProps) {
           (r) =>
             r.status === 'running' ||
             r.status === 'pending' ||
-            r.status === 'awaiting_approval',
+            r.status === 'awaiting_approval' ||
+            r.status === 'paused_at_breakpoint',
         )
         .map((r) => r.id),
     [runs],
@@ -429,11 +493,13 @@ export function PipelineRunsProvider({ children }: PipelineRunsProviderProps) {
       runs,
       activeRunIds,
       triggerRun,
+      triggerDebugRun,
       cancelRun,
       resolveApproval,
+      resolveBreakpoint,
       retryFromStep,
     }),
-    [runs, activeRunIds, triggerRun, cancelRun, resolveApproval, retryFromStep],
+    [runs, activeRunIds, triggerRun, triggerDebugRun, cancelRun, resolveApproval, resolveBreakpoint, retryFromStep],
   );
 
   return (
@@ -711,6 +777,19 @@ function reduceEvent(
             tokensOut: ev.tokensOut,
           },
         })),
+      };
+    }
+    case 'pipeline.step.breakpoint': {
+      const ev = payload as PipelineEventMap['pipeline.step.breakpoint'];
+      const run = state[ev.runId];
+      if (!run) return state;
+      const next = withStep(run, ev.stepId, (prev) => ({
+        ...prev,
+        status: 'awaiting',
+      }));
+      return {
+        ...state,
+        [ev.runId]: { ...next, status: 'paused_at_breakpoint' },
       };
     }
     case 'pipeline.approval.requested': {

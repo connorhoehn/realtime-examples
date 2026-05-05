@@ -30,6 +30,8 @@ interface LLMResponseInfo {
 type LLMData = LLMNodeData & {
   _state?: NodeExecutionState;
   _llmResponse?: LLMResponseInfo;
+  _hasBreakpoint?: boolean;
+  _pausedAtBreakpoint?: boolean;
 } & Record<string, unknown>;
 
 type LLMFlowNode = Node<LLMData, 'llm'>;
@@ -194,6 +196,8 @@ export default function LLMNode(props: NodeProps<LLMFlowNode>) {
       selected={selected}
       onRetry={onRetry}
       ariaLabel={ariaLabel}
+      hasBreakpoint={data._hasBreakpoint}
+      pausedAtBreakpoint={data._pausedAtBreakpoint}
     >
       <Handle type="target" position={Position.Left}  id="in"    style={targetHandleStyle} />
       <Handle type="source" position={Position.Right} id="out"   style={outHandleStyle} />

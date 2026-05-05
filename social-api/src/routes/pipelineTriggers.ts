@@ -311,7 +311,15 @@ export interface PipelineBridge {
     definition?: unknown;
     triggerPayload?: unknown;
     triggeredBy: { userId: string };
+    /** Debug breakpoint nodeIds — execution pauses before each listed node. */
+    breakpoints?: string[];
   }): Promise<{ runId: string }>;
+  /** Resolve a debug breakpoint, resuming execution from the paused node. */
+  resolveBreakpoint?(
+    runId: string,
+    stepId: string,
+    action?: 'continue' | 'resume_all',
+  ): void;
   getRun(runId: string): Promise<PipelineRunSnapshot | null> | PipelineRunSnapshot | null;
   /**
    * Returns BusEvent[] for replay. Per the handoff contract: returns [] (NO
@@ -553,6 +561,8 @@ export interface TriggerRunRequest {
    * worker side doesn't have to read-after-write against pipeline storage).
    */
   definition?: InlinePipelineDefinition;
+  /** Debug breakpoints: nodeIds where execution should pause before executing. */
+  breakpoints?: string[];
 }
 
 export interface TriggerRunResponse {
@@ -677,6 +687,7 @@ pipelineTriggersRouter.post(
                   definition: body.definition,
                   triggerPayload: body.triggerPayload,
                   triggeredBy: { userId },
+                  breakpoints: body.breakpoints,
                 }),
               ),
           );
@@ -1287,6 +1298,86 @@ pipelineApprovalsRouter.post(
         action: 'approval.resolve',
       },
       'pipeline approval resolved',
+    );
+
+    res.status(204).end();
+  }),
+);
+
+// ---------------------------------------------------------------------------
+// Debug breakpoint resolve — POST /api/pipelines/:pipelineId/runs/:runId/breakpoint/:stepId/resolve
+//
+// Resumes execution at a paused breakpoint. Body: { action?: 'continue' | 'resume_all' }
+// Returns 204 on success, 503 when bridge not wired, 400 on bad input.
+// ---------------------------------------------------------------------------
+
+export const pipelineBreakpointRouter = Router({ mergeParams: true });
+
+interface ResolveBreakpointRequest {
+  action?: 'continue' | 'resume_all';
+}
+
+pipelineBreakpointRouter.post(
+  '/',
+  asyncHandler<
+    { pipelineId: string; runId: string; stepId: string },
+    unknown,
+    ResolveBreakpointRequest
+  >(async (req, res) => {
+    const { runId, stepId, pipelineId } = req.params;
+    const userId = req.user!.sub;
+    const body = (req.body ?? {}) as ResolveBreakpointRequest;
+    const reqLog = log.child({
+      correlationId: correlationIdOf(req as unknown as { headers: Record<string, unknown> }),
+      userId,
+      runId,
+      stepId,
+      pipelineId,
+    });
+
+    const action = body.action ?? 'continue';
+    if (action !== 'continue' && action !== 'resume_all') {
+      throw new ValidationError("action must be 'continue' or 'resume_all'");
+    }
+
+    if (!bridge?.resolveBreakpoint) {
+      respondBridgeError({
+        res: res as unknown as {
+          status(code: number): { json(body: BridgeErrorBody): unknown };
+        },
+        reqLog,
+        err: new Error('pipeline bridge not wired'),
+        action: 'resolveBreakpoint',
+        auditAction: 'pipeline.trigger',
+        actorUserId: userId,
+        pipelineId,
+        runId,
+        bridgeMissing: true,
+      });
+      return;
+    }
+
+    try {
+      bridge.resolveBreakpoint(runId, stepId, action);
+    } catch (err) {
+      respondBridgeError({
+        res: res as unknown as {
+          status(code: number): { json(body: BridgeErrorBody): unknown };
+        },
+        reqLog,
+        err,
+        action: 'resolveBreakpoint',
+        auditAction: 'pipeline.trigger',
+        actorUserId: userId,
+        pipelineId,
+        runId,
+      });
+      return;
+    }
+
+    reqLog.info(
+      { runId, stepId, action, pipelineId },
+      'breakpoint resolved',
     );
 
     res.status(204).end();

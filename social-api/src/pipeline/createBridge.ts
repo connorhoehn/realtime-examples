@@ -148,13 +148,14 @@ export function createBridge(
   let inspector: QueueInspector<PipelineRunSnapshot> | null = null;
 
   return {
-    async trigger({ pipelineId, definition, triggerPayload, triggeredBy }) {
+    async trigger({ pipelineId, definition, triggerPayload, triggeredBy, breakpoints }) {
       const resource = await module.createResource({
         applicationData: {
           definition,
           triggerPayload,
           triggeredBy,
           pipelineId,
+          breakpoints,
         },
       });
       const data = (resource.applicationData ?? {}) as Record<string, unknown>;
@@ -190,6 +191,10 @@ export function createBridge(
 
     cancelRun(runId: string): void {
       module.cancelRun(runId);
+    },
+
+    resolveBreakpoint(runId: string, stepId: string, action: 'continue' | 'resume_all' = 'continue'): void {
+      module.resolveBreakpoint(runId, stepId, action);
     },
 
     getPendingApprovals(): PendingApprovalRow[] {

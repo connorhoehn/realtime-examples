@@ -471,6 +471,82 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
     handleDismissError();
   }, [activeError, runs, handleDismissError]);
 
+  // ── Debug breakpoints state ──────────────────────────────────────────────
+  const [breakpoints, setBreakpoints] = useState<Set<string>>(new Set());
+  const [pausedBreakpoint, setPausedBreakpoint] = useState<{
+    runId: string;
+    stepId: string;
+  } | null>(null);
+
+  const handleToggleBreakpoint = useCallback((nodeId: string) => {
+    setBreakpoints((prev) => {
+      const next = new Set(prev);
+      if (next.has(nodeId)) {
+        next.delete(nodeId);
+      } else {
+        next.add(nodeId);
+      }
+      return next;
+    });
+  }, []);
+
+  const handleDebugRunClick = useCallback(async () => {
+    if (breakpoints.size === 0) return;
+    try {
+      const runId = await runs.triggerDebugRun(
+        pipelineId,
+        Array.from(breakpoints),
+      );
+      setCurrentRunId(runId);
+    } catch (err) {
+      // eslint-disable-next-line no-console
+      console.error('[PipelineEditor] triggerDebugRun failed', err);
+    }
+  }, [breakpoints, runs, pipelineId]);
+
+  const handleBreakpointContinue = useCallback(() => {
+    if (!pausedBreakpoint) return;
+    runs.resolveBreakpoint(pausedBreakpoint.runId, pausedBreakpoint.stepId, 'continue');
+    setPausedBreakpoint(null);
+  }, [pausedBreakpoint, runs]);
+
+  const handleBreakpointResumeAll = useCallback(() => {
+    if (!pausedBreakpoint) return;
+    runs.resolveBreakpoint(pausedBreakpoint.runId, pausedBreakpoint.stepId, 'resume_all');
+    setPausedBreakpoint(null);
+  }, [pausedBreakpoint, runs]);
+
+  // Listen for breakpoint hit events.
+  const handleBreakpointHit = useCallback(
+    (
+      payload:
+        | PipelineEventMap['pipeline.step.breakpoint']
+        | WildcardEvent,
+    ) => {
+      if ('eventType' in payload) return;
+      if (!belongsToPipeline(payload.runId)) return;
+      setPausedBreakpoint({ runId: payload.runId, stepId: payload.stepId });
+      const stepName = lookupStepName(definitionRef.current, payload.stepId);
+      toast(`Paused at breakpoint: ${stepName}`, { type: 'warning', durationMs: 6000 });
+    },
+    [belongsToPipeline, toast],
+  );
+  useEventStream('pipeline:step:breakpoint', handleBreakpointHit);
+
+  // Clear breakpoint pause when the run terminates.
+  const handleClearBreakpointOnTerminal = useCallback(
+    (payload: PipelineEventMap['pipeline.run.completed'] | PipelineEventMap['pipeline.run.failed'] | PipelineEventMap['pipeline.run.cancelled'] | WildcardEvent) => {
+      if ('eventType' in payload) return;
+      if (pausedBreakpoint && pausedBreakpoint.runId === payload.runId) {
+        setPausedBreakpoint(null);
+      }
+    },
+    [pausedBreakpoint],
+  );
+  useEventStream('pipeline:run:completed', handleClearBreakpointOnTerminal);
+  useEventStream('pipeline:run:failed', handleClearBreakpointOnTerminal);
+  useEventStream('pipeline:run:cancelled', handleClearBreakpointOnTerminal);
+
   // Transient saving indicator — flips on any dirty→clean transition.
   const [savingFlash, setSavingFlash] = useState(false);
   const savingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -577,11 +653,12 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
     try {
       const runId = await runs.triggerRun(pipelineId);
       setCurrentRunId(runId);
+      toast(`Pipeline triggered — run ${runId.slice(0, 8)}…`, { type: 'success' });
     } catch (err) {
-      // eslint-disable-next-line no-console
       console.error('[PipelineEditor] triggerRun failed', err);
+      toast(`Trigger failed: ${(err as Error).message}`, { type: 'error' });
     }
-  }, [isRunActive, currentRunId, runDisabled, runs, pipelineId]);
+  }, [isRunActive, currentRunId, runDisabled, runs, pipelineId, toast]);
 
   // ── Overflow menu + popovers ─────────────────────────────────────────
   const [menuOpen, setMenuOpen] = useState(false);
@@ -1137,6 +1214,31 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
           {runBtnLabel}
         </button>
 
+        {breakpoints.size > 0 && (
+          <button
+            type="button"
+            onClick={handleDebugRunClick}
+            disabled={runDisabled || isRunActive}
+            title={`Debug run (${breakpoints.size} breakpoint${breakpoints.size > 1 ? 's' : ''})`}
+            style={{
+              padding: '6px 14px',
+              fontSize: 13,
+              fontWeight: 600,
+              background: '#d97706',
+              color: '#ffffff',
+              border: 'none',
+              borderRadius: 6,
+              cursor: (runDisabled || isRunActive) ? 'not-allowed' : 'pointer',
+              opacity: (runDisabled || isRunActive) ? 0.5 : 1,
+              fontFamily: 'inherit',
+              flexShrink: 0,
+            }}
+            data-testid="debug-run-button"
+          >
+            Debug ({breakpoints.size})
+          </button>
+        )}
+
         <div style={{ position: 'relative' }} ref={menuRef}>
           <button
             type="button"
@@ -1277,6 +1379,9 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
             onFilterLog={setLogFilterNodeId}
             errorNodeId={activeError?.nodeId ?? null}
             onErrorNodePosition={handleErrorNodePosition}
+            breakpoints={breakpoints}
+            onToggleBreakpoint={handleToggleBreakpoint}
+            pausedAtNodeId={pausedBreakpoint?.stepId ?? null}
           />
         </div>
         {selectedNodeId !== null ? <ConfigPanel /> : null}
@@ -1287,6 +1392,69 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
           />
         ) : null}
       </div>
+
+      {/* ── Breakpoint pause overlay ──────────────────────────────── */}
+      {pausedBreakpoint && (
+        <div
+          data-testid="breakpoint-pause-overlay"
+          style={{
+            position: 'absolute',
+            top: 56,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 30,
+            background: colors.surface,
+            border: `2px solid #d97706`,
+            borderRadius: 8,
+            padding: '12px 20px',
+            boxShadow: '0 8px 24px rgba(217, 119, 6, 0.2)',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 12,
+            fontFamily: 'inherit',
+          }}
+        >
+          <span style={{ fontSize: 13, fontWeight: 600, color: '#d97706' }}>
+            Paused at: {lookupStepName(definition, pausedBreakpoint.stepId)}
+          </span>
+          <button
+            type="button"
+            onClick={handleBreakpointContinue}
+            style={{
+              padding: '4px 12px',
+              fontSize: 12,
+              fontWeight: 600,
+              background: '#d97706',
+              color: '#ffffff',
+              border: 'none',
+              borderRadius: 4,
+              cursor: 'pointer',
+              fontFamily: 'inherit',
+            }}
+            data-testid="breakpoint-continue-btn"
+          >
+            Continue
+          </button>
+          <button
+            type="button"
+            onClick={handleBreakpointResumeAll}
+            style={{
+              padding: '4px 12px',
+              fontSize: 12,
+              fontWeight: 600,
+              background: 'transparent',
+              color: '#d97706',
+              border: `1px solid #d97706`,
+              borderRadius: 4,
+              cursor: 'pointer',
+              fontFamily: 'inherit',
+            }}
+            data-testid="breakpoint-resume-all-btn"
+          >
+            Resume All
+          </button>
+        </div>
+      )}
 
       {/* ── Error drill-down overlay ────────────────────────────── */}
       {activeError && errorNodeAnchor && (

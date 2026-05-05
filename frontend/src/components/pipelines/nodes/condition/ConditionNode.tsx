@@ -13,6 +13,8 @@ import { useRetryFromStep } from '../../context/PipelineRunsContext';
 
 type ConditionData = ConditionNodeData & {
   _state?: NodeExecutionState;
+  _hasBreakpoint?: boolean;
+  _pausedAtBreakpoint?: boolean;
 } & Record<string, unknown>;
 
 type ConditionFlowNode = Node<ConditionData, 'condition'>;
@@ -63,6 +65,8 @@ export default function ConditionNode(props: NodeProps<ConditionFlowNode>) {
       body={<span style={exprStyle}>{snippet(data.expression)}</span>}
       selected={selected}
       onRetry={onRetry}
+      hasBreakpoint={data._hasBreakpoint}
+      pausedAtBreakpoint={data._pausedAtBreakpoint}
     >
       <Handle type="target" position={Position.Left}  id="in"    style={inHandle} />
       <Handle type="source" position={Position.Right} id="true"  style={trueHandle} />

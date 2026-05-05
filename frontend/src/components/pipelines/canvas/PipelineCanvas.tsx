@@ -265,9 +265,11 @@ interface CanvasInnerProps {
   breakpoints?: Set<string>;
   /** Toggle a breakpoint on a node. */
   onToggleBreakpoint?: (nodeId: string) => void;
+  /** Node ID currently paused at a breakpoint — receives orange glow. */
+  pausedAtNodeId?: string | null;
 }
 
-function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdgeStates, replayNodeClasses, breakpoints, onToggleBreakpoint }: CanvasInnerProps) {
+function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdgeStates, replayNodeClasses, breakpoints, onToggleBreakpoint, pausedAtNodeId }: CanvasInnerProps) {
   const {
     definition,
     addNode,
@@ -381,11 +383,18 @@ function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdge
       return definition.nodes.map((n) => {
         const prev = byId.get(n.id);
         const next = toRFNode(n);
+        // Stamp breakpoint state into data so node components can render indicators.
+        if (breakpoints && breakpoints.size > 0) {
+          (next.data as Record<string, unknown>)._hasBreakpoint = breakpoints.has(n.id);
+        }
+        if (pausedAtNodeId) {
+          (next.data as Record<string, unknown>)._pausedAtBreakpoint = (n.id === pausedAtNodeId);
+        }
         return prev ? { ...prev, ...next, selected: prev.selected } : next;
       });
     });
     setEdges(() => definition.edges.map(toRFEdge));
-  }, [definition, setNodes, setEdges]);
+  }, [definition, breakpoints, pausedAtNodeId, setNodes, setEdges]);
 
   // ── Error node highlight ──────────────────────────────────────────────────
   // When `errorNodeId` is set, apply a `className` to the matching React Flow
@@ -1169,9 +1178,11 @@ export interface PipelineCanvasProps {
   breakpoints?: Set<string>;
   /** Toggle a breakpoint on a node (from context menu). */
   onToggleBreakpoint?: (nodeId: string) => void;
+  /** Node ID currently paused at a breakpoint — receives orange glow. */
+  pausedAtNodeId?: string | null;
 }
 
-export default function PipelineCanvas({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdgeStates, replayNodeClasses, breakpoints, onToggleBreakpoint }: PipelineCanvasProps = {}) {
+export default function PipelineCanvas({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdgeStates, replayNodeClasses, breakpoints, onToggleBreakpoint, pausedAtNodeId }: PipelineCanvasProps = {}) {
   return (
     <ReactFlowProvider>
       <CanvasInner
@@ -1182,6 +1193,7 @@ export default function PipelineCanvas({ onFilterLog, errorNodeId, onErrorNodePo
         replayNodeClasses={replayNodeClasses}
         breakpoints={breakpoints}
         onToggleBreakpoint={onToggleBreakpoint}
+        pausedAtNodeId={pausedAtNodeId}
       />
     </ReactFlowProvider>
   );
