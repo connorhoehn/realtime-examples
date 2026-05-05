@@ -1,65 +1,6 @@
-// social-api/src/routes/pipelineTriggers.ts
-//
-// Per-pipeline run trigger + run-snapshot + history endpoints, plus an
-// `approvalsRouter` for POST /api/pipelines/:runId/approvals.
-//
-// Endpoints:
-//   POST   /api/pipelines/:pipelineId/runs                  → trigger a run
-//   GET    /api/pipelines/:pipelineId/runs                  → list past runs
-//                                                             (paginated, in-memory)
-//   GET    /api/pipelines/:pipelineId/runs/:runId           → run snapshot
-//   GET    /api/pipelines/:pipelineId/runs/:runId/history?fromVersion=0
-//                                                           → BusEvent[] (or [])
-//   POST   /api/pipelines/:runId/cancel                     → cancel an active run
-//   POST   /api/pipelines/:runId/approvals                  → resolve approval
-//   GET    /api/pipelines/runs/active                       → list active runs
-//
-// Phase notes:
-//   - All endpoints honor the `Idempotency-Key` request header via
-//     `middleware/idempotency.idempotency`. Cache TTL 24h, Redis-backed.
-//   - When the gateway PipelineModule bridge isn't wired (Phase 1/Phase 4
-//     handoff), POST /runs synthesizes a runId, records it in `stubRunStore`
-//     (in-memory, per-user) and returns 202 Accepted. The list / active /
-//     cancel endpoints read/write that same in-memory store so the MCP
-//     tools and the frontend dashboard have something real to talk to.
-//     Phase 4 swaps the stubRunStore reads for the bridge methods.
-//   - The bridge contract (matched by Agent 1's PipelineService) is:
-//       getRun(runId)
-//       getHistory(runId, fromVersion)
-//       resolveApproval(runId, stepId, userId, decision, comment?)
-//       listRuns(pipelineId, opts) ........ NEW (Phase 4)
-//       listActiveRuns() ................. NEW (Phase 4)
-//       cancelRun(runId, userId) ......... NEW (Phase 4)
-//       getMetrics().runsAwaitingApproval
-//     The bridge is provided via `setPipelineBridge()` (called from
-//     server bootstrap once distributed-core is mounted). Until then, the
-//     unbridged stub branches below run and the frontend exercises the
-//     in-process MockExecutor.
-//
-// Observability (Wave 2):
-//   - Every bridge invocation is wrapped in a try/catch with:
-//       * a manual OTel span (`pipeline.<op>`),
-//       * pino structured log lines (route='pipelineTriggers'),
-//       * a Prometheus counter on success (trigger/approval/cancel) and on
-//         error (recordPipelineError).
-//   - On bridge error we now return a 5xx with a structured body
-//     `{ error, action }` instead of the generic errorHandler 500. This is
-//     a behaviour change vs. the silent rethrow from earlier waves.
-//   - Audit writes (`auditRepo.record`) are FIRE-AND-FORGET: the response
-//     does not block on a DynamoDB round-trip and an audit failure never
-//     fails the user's request. Audit-write rejections are logged at warn.
-
 import { Router } from 'express';
 import { randomUUID } from 'crypto';
 import { trace, SpanStatusCode, type Span } from '@opentelemetry/api';
-import type {
-  PipelineRunSnapshot as DCPipelineRunSnapshot,
-  PendingApprovalRow as DCPendingApprovalRow,
-  PublicBusEvent,
-  BusEvent as DCBusEvent,
-  QueueInspector,
-  DeadLetterQueue,
-} from 'distributed-core';
 import { asyncHandler, NotFoundError, ValidationError } from '../middleware/error-handler';
 import { idempotency } from '../middleware/idempotency';
 import { createRateLimiter } from '../middleware/rateLimit';
@@ -71,23 +12,33 @@ import {
   recordPipelineTrigger,
 } from '../observability/metrics';
 import { auditRepo, type AuditAction, type AuditDecision } from '../pipeline/audit-repository';
+import { classifyPipelineError, type ErrorCategory } from '../pipeline/error-classification';
+import {
+  getPipelineBridge,
+  setPipelineBridge,
+  type BusEvent,
+  type PipelineBridge,
+  type PipelineBridgeMetrics,
+  type PipelineRunSnapshot,
+  type PendingApprovalRow,
+} from '../pipeline/bridge-types';
+import { stubRunStore, ACTIVE_STATUSES, type StubRunRecord, type StubRunStatus } from '../pipeline/stub-run-store';
 
-// ---------------------------------------------------------------------------
-// Logger + tracer for this route module.
-// ---------------------------------------------------------------------------
+export { classifyPipelineError, type ErrorCategory } from '../pipeline/error-classification';
+export {
+  getPipelineBridge,
+  setPipelineBridge,
+  type BusEvent,
+  type PipelineBridge,
+  type PipelineBridgeMetrics,
+  type PipelineRunSnapshot,
+  type PendingApprovalRow,
+} from '../pipeline/bridge-types';
+export { stubRunStore, ACTIVE_STATUSES, type StubRunRecord, type StubRunStatus } from '../pipeline/stub-run-store';
 
 const log = withContext({ route: 'pipelineTriggers' });
 const tracer = trace.getTracer('social-api');
 
-/**
- * Fire-and-forget audit write. We deliberately do NOT await this in the hot
- * path — pipeline state changes happen elsewhere and a DynamoDB hiccup must
- * not turn into a 5xx for the client. Rejections are logged at `warn` so
- * they're still visible in observability without breaking the request.
- *
- * If a future caller needs strong "state + audit" durability, switch to the
- * outbox-publisher pattern instead of awaiting this directly.
- */
 function fireAndForgetAudit(
   event: Parameters<typeof auditRepo.record>[0],
 ): void {
@@ -100,10 +51,6 @@ function fireAndForgetAudit(
   });
 }
 
-/**
- * Convenience: run an async fn inside an OTel span, marking SpanStatusCode
- * appropriately and rethrowing so callers can decide on the HTTP shape.
- */
 async function withSpan<T>(
   name: string,
   attributes: Record<string, string | number | boolean | undefined>,
@@ -483,19 +430,14 @@ export interface StubRunRecord {
 }
 
 const runRecords = new Map<string, StubRunRecord>(); // runId -> record
-const MAX_RUN_RECORDS = 1000; // LRU eviction threshold
+const MAX_STUB_RUNS = 1000;
 
-/**
- * Evict oldest runs when the cache exceeds MAX_RUN_RECORDS. Oldest is defined
- * by `triggeredAt` (the run that started earliest). This prevents unbounded
- * memory growth after 10,000+ runs.
- */
 function evictOldestIfNeeded(): void {
-  if (runRecords.size <= MAX_RUN_RECORDS) return;
+  if (runRecords.size <= MAX_STUB_RUNS) return;
   const entries = Array.from(runRecords.entries()).sort((a, b) =>
     a[1].triggeredAt.localeCompare(b[1].triggeredAt),
   );
-  const toDelete = entries.slice(0, runRecords.size - MAX_RUN_RECORDS);
+  const toDelete = entries.slice(0, runRecords.size - MAX_STUB_RUNS);
   for (const [runId] of toDelete) {
     runRecords.delete(runId);
   }

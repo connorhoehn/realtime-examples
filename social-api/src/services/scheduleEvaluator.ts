@@ -49,6 +49,10 @@ interface ParsedCron {
   dayOfWeek: ParsedField;
 }
 
+const STEP_RE = /^\*\/(\d+)$/;
+const RANGE_RE = /^(\d+)-(\d+)$/;
+const WHITESPACE_RE = /\s+/;
+
 const FIELD_RANGES: Array<{ name: keyof ParsedCron; min: number; max: number }> = [
   { name: 'minute',     min: 0, max: 59 },
   { name: 'hour',       min: 0, max: 23 },
@@ -66,7 +70,7 @@ function parseField(
   if (trimmed === '') return null;
 
   // Step on wildcard: `*/N`
-  const stepMatch = /^\*\/(\d+)$/.exec(trimmed);
+  const stepMatch = STEP_RE.exec(trimmed);
   if (stepMatch) {
     const step = Number(stepMatch[1]);
     if (!Number.isFinite(step) || step <= 0) return null;
@@ -77,7 +81,7 @@ function parseField(
   if (trimmed === '*') return { match: '*' };
 
   // Range: `A-B`
-  const rangeMatch = /^(\d+)-(\d+)$/.exec(trimmed);
+  const rangeMatch = RANGE_RE.exec(trimmed);
   if (rangeMatch) {
     const a = Number(rangeMatch[1]);
     const b = Number(rangeMatch[2]);
@@ -111,7 +115,7 @@ function parseField(
 
 export function parseCronExpression(expr: string): ParsedCron | null {
   if (typeof expr !== 'string') return null;
-  const fields = expr.trim().split(/\s+/);
+  const fields = expr.trim().split(WHITESPACE_RE);
   if (fields.length !== 5) return null;
   const out: Partial<ParsedCron> = {};
   for (let i = 0; i < 5; i++) {

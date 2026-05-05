@@ -19,6 +19,7 @@ import React, {
 } from 'react';
 import type { CSSProperties } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router';
+import { useClickOutside } from './hooks/useClickOutside';
 
 import {
   PipelineEditorProvider,
@@ -35,57 +36,15 @@ import { useRunCost } from './cost/useRunCost';
 import { formatUsd } from './cost/llmPricing';
 import { getPipelineSource } from './hooks/usePipelineSource';
 import { colors } from '../../constants/styles';
-import type { NodeType, PipelineEdge, PipelineRun, RunStatus, StepExecution } from '../../types/pipeline';
+import type { NodeType, PipelineRun, RunStatus } from '../../types/pipeline';
+import { formatDate } from './utils/formatTime';
+import { downloadJSON } from './utils/fileUtils';
+import { statusChipVariant } from './utils/statusColors';
+import { StepTree } from './steps/StepTree';
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-function formatDate(iso: string | undefined): string {
-  if (!iso) return '—';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '—';
-  const opts: Intl.DateTimeFormatOptions = {
-    month: 'short',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-  };
-  return new Intl.DateTimeFormat(undefined, opts).format(d);
-}
-
-function downloadJSON(filename: string, json: string): void {
-  const blob = new Blob([json], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
-}
-
-function statusChipVariant(
-  status: RunStatus,
-): { label: string; bg: string; fg: string } {
-  switch (status) {
-    case 'completed':
-      return { label: 'Completed', bg: '#f0fdf4', fg: '#16a34a' };
-    case 'failed':
-      return { label: 'Failed', bg: '#fef2f2', fg: '#dc2626' };
-    case 'cancelled':
-      return { label: 'Cancelled', bg: '#f1f5f9', fg: '#475569' };
-    case 'awaiting_approval':
-      return { label: 'Awaiting approval', bg: '#fffbeb', fg: '#d97706' };
-    case 'running':
-      return { label: 'Running', bg: '#eff6ff', fg: '#2563eb' };
-    case 'pending':
-      return { label: 'Pending', bg: '#f1f5f9', fg: '#475569' };
-    default:
-      return { label: status, bg: '#f1f5f9', fg: '#475569' };
-  }
-}
 
 // ---------------------------------------------------------------------------
 // Styles
@@ -265,18 +224,7 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
   // ── Overflow menu ────────────────────────────────────────────────────
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (!menuOpen) return;
-    const onDocClick = (e: MouseEvent) => {
-      const t = e.target as Node;
-      if (menuRef.current && !menuRef.current.contains(t)) {
-        setMenuOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', onDocClick);
-    return () => document.removeEventListener('mousedown', onDocClick);
-  }, [menuOpen]);
+  useClickOutside(menuRef, () => setMenuOpen(false), menuOpen);
 
   // ── Re-run ───────────────────────────────────────────────────────────
   const handleReRun = useCallback(async () => {

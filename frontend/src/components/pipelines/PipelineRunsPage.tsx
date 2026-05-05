@@ -15,12 +15,14 @@
 
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useParams, useNavigate, Navigate, useSearchParams } from 'react-router';
+import { useClickOutside } from './hooks/useClickOutside';
 import { loadPipeline } from './persistence/pipelineStorage';
 import { listRuns, clearRuns, appendRun } from './persistence/runHistory';
 import { aggregateCost, formatUsd } from './cost/llmPricing';
 import EmptyState from '../shared/EmptyState';
 import { colors, chipStyle, fieldStyle } from '../../constants/styles';
 import type { ErrorCategory, PipelineDefinition, PipelineRun, RunStatus } from '../../types/pipeline';
+import { formatDuration } from './utils/formatTime';
 
 // ---------------------------------------------------------------------------
 // Error category badge helpers
@@ -179,15 +181,6 @@ export function parseFilterParams(params: URLSearchParams): {
 // Formatting helpers
 // ---------------------------------------------------------------------------
 
-function formatDuration(ms?: number): string {
-  if (ms == null) return '—';
-  if (ms < 1000) return `${ms}ms`;
-  if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
-  const m = Math.floor(ms / 60_000);
-  const s = Math.floor((ms % 60_000) / 1000);
-  return `${m}m ${s}s`;
-}
-
 function relativeTime(iso: string): string {
   const d = Date.now() - new Date(iso).getTime();
   if (d < 60_000) return 'just now';
@@ -260,15 +253,7 @@ function FilterDropdown<T extends string>({
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const handler = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener('mousedown', handler);
-    return () => document.removeEventListener('mousedown', handler);
-  }, [open]);
+  useClickOutside(ref, () => setOpen(false), open);
 
   const summary =
     selected.size === 0

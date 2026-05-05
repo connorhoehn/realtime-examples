@@ -307,8 +307,9 @@ typedDocumentsRouter.get('/:documentId', asyncHandler(async (req: Request, res: 
 }));
 
 // Phase 51 Phase G — bulk CSV import
-const MAX_BULK_IMPORT_ROWS = 10000;
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
+const MAX_BULK_IMPORT_ROWS = 10_000;
+const MAX_BODY_BYTES = 5 * 1024 * 1024;
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_BODY_BYTES } });
 typedDocumentsRouter.post(
   '/bulk-import',
   upload.single('file'),

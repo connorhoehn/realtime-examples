@@ -12,6 +12,7 @@ import { useEventStream } from './context/EventStreamContext';
 import type { WildcardEvent } from './context/EventStreamContext';
 import type { PipelineRun, RunStatus } from '../../types/pipeline';
 import { colors, chipStyle } from '../../constants/styles';
+import { formatDuration } from './utils/formatTime';
 
 // ---------------------------------------------------------------------------
 // Props
@@ -25,15 +26,6 @@ interface PipelineRunsPanelProps {
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-function formatDuration(ms?: number): string {
-  if (ms == null) return '--';
-  if (ms < 1000) return `${ms}ms`;
-  if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
-  const m = Math.floor(ms / 60_000);
-  const s = Math.floor((ms % 60_000) / 1000);
-  return `${m}m ${s}s`;
-}
 
 function formatCost(usd?: number): string {
   if (usd == null || usd === 0) return '--';

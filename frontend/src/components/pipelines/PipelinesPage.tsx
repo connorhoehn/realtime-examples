@@ -28,6 +28,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
+import { useClickOutside } from './hooks/useClickOutside';
 import {
   loadPipeline as loadPipelineLocal,
   createDemoPipeline,
@@ -65,6 +66,7 @@ import {
   cancelBtnStyle,
   menuBtn,
 } from '../../constants/styles';
+import { downloadJSON } from './utils/fileUtils';
 
 // ---------------------------------------------------------------------------
 // Types / filters
@@ -151,17 +153,6 @@ function triggerSummary(binding?: TriggerBinding): { icon: string; text: string 
   return { icon: '🗎', text: `On ${binding?.event}` };
 }
 
-function downloadJSON(filename: string, json: string): void {
-  const blob = new Blob([json], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
-}
 
 function slugify(name: string): string {
   return name
@@ -210,15 +201,7 @@ function PipelineCard({
   const [menuOpen, setMenuOpen] = useState(false);
   const [hovered, setHovered] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!menuOpen) return;
-    const onDocClick = (e: MouseEvent) => {
-      if (!menuRef.current?.contains(e.target as Node)) setMenuOpen(false);
-    };
-    document.addEventListener('mousedown', onDocClick);
-    return () => document.removeEventListener('mousedown', onDocClick);
-  }, [menuOpen]);
+  useClickOutside(menuRef, () => setMenuOpen(false), menuOpen);
 
   const isPublished = row.status === 'published';
   const isArchived = row.status === 'archived';

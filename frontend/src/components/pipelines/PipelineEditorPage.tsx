@@ -21,6 +21,7 @@ import {
 } from 'react';
 import type { CSSProperties } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router';
+import { useClickOutside } from './hooks/useClickOutside';
 
 import {
   PipelineEditorProvider,
@@ -69,22 +70,11 @@ import type {
   PipelineRunError,
   ValidationIssue,
 } from '../../types/pipeline';
+import { downloadJSON } from './utils/fileUtils';
 
 // ---------------------------------------------------------------------------
 // Small helpers
 // ---------------------------------------------------------------------------
-
-function downloadJSON(filename: string, json: string): void {
-  const blob = new Blob([json], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
-}
 
 function slugify(name: string): string {
   return (
@@ -856,25 +846,8 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
   }, []);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const validationRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (!menuOpen && !validationOpen) return;
-    const onDocClick = (e: MouseEvent) => {
-      const t = e.target as Node;
-      if (menuOpen && menuRef.current && !menuRef.current.contains(t)) {
-        setMenuOpen(false);
-      }
-      if (
-        validationOpen &&
-        validationRef.current &&
-        !validationRef.current.contains(t)
-      ) {
-        setValidationOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', onDocClick);
-    return () => document.removeEventListener('mousedown', onDocClick);
-  }, [menuOpen, validationOpen]);
+  useClickOutside(menuRef, () => setMenuOpen(false), menuOpen);
+  useClickOutside(validationRef, () => setValidationOpen(false), validationOpen);
 
   // ── Keyboard shortcuts ────────────────────────────────────────────────
   useEffect(() => {

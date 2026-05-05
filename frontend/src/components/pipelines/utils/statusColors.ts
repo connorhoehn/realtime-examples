@@ -1,66 +1,24 @@
-// frontend/src/components/pipelines/utils/statusColors.ts
-//
-// Status chip color mapping for pipeline runs and steps.
+import type { RunStatus } from '../../../types/pipeline';
 
-import type { ChipProps } from '@mui/joy';
-
-export type RunStatus =
-  | 'pending'
-  | 'running'
-  | 'succeeded'
-  | 'failed'
-  | 'canceled'
-  | 'awaiting_approval'
-  | 'paused_at_breakpoint';
-
-export type StepStatus = 'pending' | 'running' | 'completed' | 'failed' | 'skipped' | 'awaiting';
-
-/**
- * Map run/step status to MUI Joy Chip color variant.
- */
-export function statusChipVariant(status: string): ChipProps['color'] {
+export function statusChipVariant(
+  status: RunStatus,
+): { label: string; bg: string; fg: string } {
   switch (status) {
-    case 'succeeded':
     case 'completed':
-      return 'success';
+      return { label: 'Completed', bg: '#f0fdf4', fg: '#16a34a' };
     case 'failed':
-      return 'danger';
-    case 'running':
-      return 'primary';
-    case 'pending':
-    case 'awaiting':
+      return { label: 'Failed', bg: '#fef2f2', fg: '#dc2626' };
+    case 'cancelled':
+      return { label: 'Cancelled', bg: '#f1f5f9', fg: '#475569' };
     case 'awaiting_approval':
-    case 'paused_at_breakpoint':
-      return 'warning';
-    case 'canceled':
-    case 'skipped':
-      return 'neutral';
-    default:
-      return 'neutral';
-  }
-}
-
-/**
- * Map status to background color (for inline badges without MUI Chip).
- */
-export function statusColor(status: string): string {
-  switch (status) {
-    case 'succeeded':
-    case 'completed':
-      return '#10b981'; // green-500
-    case 'failed':
-      return '#ef4444'; // red-500
+      return { label: 'Awaiting approval', bg: '#fffbeb', fg: '#d97706' };
     case 'running':
-      return '#3b82f6'; // blue-500
+      return { label: 'Running', bg: '#eff6ff', fg: '#2563eb' };
     case 'pending':
-    case 'awaiting':
-    case 'awaiting_approval':
+      return { label: 'Pending', bg: '#f1f5f9', fg: '#475569' };
     case 'paused_at_breakpoint':
-      return '#f59e0b'; // amber-500
-    case 'canceled':
-    case 'skipped':
-      return '#6b7280'; // gray-500
+      return { label: 'Paused', bg: '#fffbeb', fg: '#d97706' };
     default:
-      return '#6b7280';
+      return { label: status, bg: '#f1f5f9', fg: '#475569' };
   }
 }

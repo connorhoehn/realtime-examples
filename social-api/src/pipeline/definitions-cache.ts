@@ -33,7 +33,10 @@
 // it (the route's PUT handler triggers a synchronous best-effort refresh
 // to shrink that window for the common "save then test" UX).
 
+import { withContext } from '../lib/logger';
 import { definitionsRepo, type PipelineDefinition } from './definitions-repository';
+
+const log = withContext({ module: 'pipelineDefinitionsCache' });
 
 export interface PipelineDefinitionsCacheOptions {
   /** Refresh interval in ms. Defaults to 60_000. */
@@ -86,11 +89,7 @@ export class PipelineDefinitionsCache {
       // Swallow errors — the periodic-refresh path logs and keeps the
       // last-known-good snapshot. Throwing here would crash the timer.
       void this.refresh().catch((err) => {
-        // Keep console.error for cache refresh failures — this is a
-        // single-line diagnostic that runs outside request context, and
-        // the refresh swallows the error (keeps last-known-good). Operators
-        // need visibility when the cache is stale.
-        console.error('[pipelineDefinitionsCache] periodic refresh failed', err);
+        log.error({ err }, 'periodic refresh failed');
       });
     }, this.intervalMs);
     if (typeof this.timer === 'object' && this.timer && 'unref' in this.timer) {

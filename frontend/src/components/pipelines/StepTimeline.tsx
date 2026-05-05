@@ -13,6 +13,7 @@ import { useMemo, useState } from 'react';
 import type { CSSProperties } from 'react';
 import type { NodeType, PipelineRun, StepExecution } from '../../types/pipeline';
 import { colors } from '../../constants/styles';
+import { formatDuration } from './utils/formatTime';
 
 // ---------------------------------------------------------------------------
 // Props
@@ -88,14 +89,6 @@ function inferNodeType(step: StepExecution): NodeType {
   return 'action';
 }
 
-function formatDuration(ms: number): string {
-  if (ms < 1) return '0ms';
-  if (ms < 1000) return `${Math.round(ms)}ms`;
-  if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
-  const m = Math.floor(ms / 60_000);
-  const s = Math.floor((ms % 60_000) / 1000);
-  return `${m}m ${s}s`;
-}
 
 function nodeTypeLabel(t: NodeType): string {
   return t.charAt(0).toUpperCase() + t.slice(1);

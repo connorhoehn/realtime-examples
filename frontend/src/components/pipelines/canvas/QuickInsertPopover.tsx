@@ -20,6 +20,7 @@ import {
 } from 'react';
 import type { NodeType } from '../../../types/pipeline';
 import { colors } from '../../../constants/styles';
+import { useClickOutside } from '../hooks/useClickOutside';
 
 // ---------------------------------------------------------------------------
 // Props
@@ -198,19 +199,7 @@ export default function QuickInsertPopover({
     return undefined;
   }, [anchor]);
 
-  // Close on outside mousedown.
-  useEffect(() => {
-    if (!anchor) return;
-    const onDown = (e: MouseEvent) => {
-      const node = e.target as Node | null;
-      if (popoverRef.current && node && popoverRef.current.contains(node)) {
-        return;
-      }
-      onClose();
-    };
-    window.addEventListener('mousedown', onDown);
-    return () => window.removeEventListener('mousedown', onDown);
-  }, [anchor, onClose]);
+  useClickOutside(popoverRef, onClose, !!anchor);
 
   if (!anchor) return null;
 

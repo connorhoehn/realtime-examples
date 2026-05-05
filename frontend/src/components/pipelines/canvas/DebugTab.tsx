@@ -5,6 +5,7 @@
 
 import type { CSSProperties } from 'react';
 import type { StepExecution } from '../../../types/pipeline';
+import { formatDuration } from '../utils/formatTime';
 
 export interface DebugTabProps {
   stepExecution: StepExecution | null | undefined;
@@ -79,11 +80,6 @@ const metricValueStyle: CSSProperties = {
   color: '#0f172a',
 };
 
-function formatDuration(ms: number | undefined): string {
-  if (!ms) return '—';
-  if (ms < 1000) return `${Math.round(ms)}ms`;
-  return `${(ms / 1000).toFixed(2)}s`;
-}
 
 function formatTimestamp(iso: string | undefined): string {
   if (!iso) return '—';

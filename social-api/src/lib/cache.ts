@@ -10,6 +10,9 @@
  *   social:group:{groupId}    — 2 min TTL
  */
 import { getRedisClient } from './redis-client';
+import { withContext } from './logger';
+
+const log = withContext({ module: 'cache' });
 
 const TTL_PROFILE = 300;  // 5 minutes
 const TTL_ROOM = 120;     // 2 minutes
@@ -26,7 +29,8 @@ async function cacheGet<T>(key: string): Promise<T | null> {
     const raw = await redis.get(key);
     if (!raw) return null;
     return JSON.parse(raw) as T;
-  } catch {
+  } catch (err) {
+    log.warn({ err, key }, 'cache read failed');
     return null;
   }
 }
@@ -36,8 +40,8 @@ async function cacheSet(key: string, value: unknown, ttlSeconds: number): Promis
     const redis = await getRedisClient();
     if (!redis) return;
     await redis.set(key, JSON.stringify(value), { EX: ttlSeconds });
-  } catch {
-    // non-fatal — cache write failures are silent
+  } catch (err) {
+    log.warn({ err, key }, 'cache write failed');
   }
 }
 
@@ -46,8 +50,8 @@ async function cacheDelete(key: string): Promise<void> {
     const redis = await getRedisClient();
     if (!redis) return;
     await redis.del(key);
-  } catch {
-    // non-fatal
+  } catch (err) {
+    log.warn({ err, key }, 'cache delete failed');
   }
 }
 

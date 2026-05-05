@@ -6,6 +6,7 @@
 
 import type { CSSProperties } from 'react';
 import type { StepExecution, PipelineRun } from '../../../types/pipeline';
+import { formatDuration } from '../utils/formatTime';
 
 export interface ExecutionTimelineProps {
   run: PipelineRun;
@@ -86,10 +87,6 @@ const labelStyle: CSSProperties = {
   marginBottom: 8,
 };
 
-function formatDuration(ms: number): string {
-  if (ms < 1000) return `${Math.round(ms)}ms`;
-  return `${(ms / 1000).toFixed(1)}s`;
-}
 
 function calculateRunBounds(run: PipelineRun): { minTime: number; maxTime: number } {
   const steps = Object.values(run.steps || {});
