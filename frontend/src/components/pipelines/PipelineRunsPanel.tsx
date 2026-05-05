@@ -6,6 +6,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
+import { useNavigate } from 'react-router';
 import { listPipelineRuns } from '../../api/pipelineRuns';
 import { useEventStream } from './context/EventStreamContext';
 import type { WildcardEvent } from './context/EventStreamContext';
@@ -32,6 +33,22 @@ function formatDuration(ms?: number): string {
   const m = Math.floor(ms / 60_000);
   const s = Math.floor((ms % 60_000) / 1000);
   return `${m}m ${s}s`;
+}
+
+function formatCost(usd?: number): string {
+  if (usd == null || usd === 0) return '--';
+  if (usd < 0.001) return '<$0.001';
+  if (usd < 0.01) return `$${usd.toFixed(4)}`;
+  if (usd < 1) return `$${usd.toFixed(3)}`;
+  return `$${usd.toFixed(2)}`;
+}
+
+function costColor(usd?: number): string {
+  if (usd == null || usd === 0) return colors.textTertiary;
+  if (usd < 0.01) return '#16a34a'; // green
+  if (usd < 0.10) return '#ca8a04'; // yellow
+  if (usd < 1.00) return '#ea580c'; // orange
+  return '#dc2626'; // red
 }
 
 function relativeTime(iso: string): string {
@@ -120,10 +137,13 @@ const detailOverlayStyle: CSSProperties = {
 // ---------------------------------------------------------------------------
 
 export default function PipelineRunsPanel({ pipelineId, onClose }: PipelineRunsPanelProps) {
+  const navigate = useNavigate();
   const [runs, setRuns] = useState<PipelineRun[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
+  const [compareMode, setCompareMode] = useState(false);
+  const [comparePair, setComparePair] = useState<string[]>([]);
   const fetchedRef = useRef<string | null>(null);
 
   // Fetch runs from API
@@ -225,6 +245,21 @@ export default function PipelineRunsPanel({ pipelineId, onClose }: PipelineRunsP
     [runs, selectedRunId],
   );
 
+  // Compare selection helpers
+  const toggleCompareSelection = useCallback((runId: string) => {
+    setComparePair((prev) => {
+      if (prev.includes(runId)) return prev.filter((id) => id !== runId);
+      if (prev.length >= 2) return [prev[1], runId];
+      return [...prev, runId];
+    });
+  }, []);
+
+  const handleCompare = useCallback(() => {
+    if (comparePair.length !== 2) return;
+    const [a, b] = comparePair;
+    navigate(`/pipelines/${pipelineId}/compare?a=${a}&b=${b}`);
+  }, [comparePair, navigate, pipelineId]);
+
   // ---- Render ----
 
   return (
@@ -233,23 +268,86 @@ export default function PipelineRunsPanel({ pipelineId, onClose }: PipelineRunsP
         <span style={{ fontSize: 14, fontWeight: 700, color: colors.textPrimary }}>
           Run History
         </span>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close runs panel"
-          style={{
-            background: 'none',
-            border: 'none',
-            cursor: 'pointer',
-            fontSize: 16,
-            color: colors.textTertiary,
-            padding: '2px 6px',
-            borderRadius: 4,
-          }}
-        >
-          x
-        </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginLeft: 'auto' }}>
+          <button
+            type="button"
+            onClick={() => {
+              setCompareMode(!compareMode);
+              if (compareMode) setComparePair([]);
+            }}
+            data-testid="runs-panel-compare-toggle"
+            style={{
+              padding: '3px 8px',
+              fontSize: 11,
+              fontWeight: 500,
+              border: `1px solid ${compareMode ? colors.primary : colors.border}`,
+              background: compareMode ? colors.primary : colors.surface,
+              color: compareMode ? '#fff' : colors.textSecondary,
+              borderRadius: 4,
+              cursor: 'pointer',
+              fontFamily: 'inherit',
+            }}
+          >
+            Compare
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close runs panel"
+            style={{
+              background: 'none',
+              border: 'none',
+              cursor: 'pointer',
+              fontSize: 16,
+              color: colors.textTertiary,
+              padding: '2px 6px',
+              borderRadius: 4,
+            }}
+          >
+            x
+          </button>
+        </div>
       </div>
+
+      {/* Compare action bar — visible when in compare mode */}
+      {compareMode && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+            padding: '8px 16px',
+            borderBottom: `1px solid ${colors.border}`,
+            background: colors.surfaceInset,
+            flexShrink: 0,
+          }}
+          data-testid="runs-panel-compare-bar"
+        >
+          <span style={{ fontSize: 11, color: colors.textSecondary }}>
+            {comparePair.length}/2 selected
+          </span>
+          <button
+            type="button"
+            disabled={comparePair.length !== 2}
+            onClick={handleCompare}
+            data-testid="runs-panel-compare-action"
+            style={{
+              padding: '3px 10px',
+              fontSize: 11,
+              fontWeight: 600,
+              border: `1px solid ${comparePair.length === 2 ? colors.primary : colors.border}`,
+              background: comparePair.length === 2 ? colors.primary : colors.surface,
+              color: comparePair.length === 2 ? '#fff' : colors.textDisabled,
+              borderRadius: 4,
+              cursor: comparePair.length === 2 ? 'pointer' : 'not-allowed',
+              fontFamily: 'inherit',
+              marginLeft: 'auto',
+            }}
+          >
+            Compare
+          </button>
+        </div>
+      )}
 
       <div style={{ position: 'relative', flex: 1, minHeight: 0 }}>
         {/* Run detail overlay */}
@@ -308,6 +406,69 @@ export default function PipelineRunsPanel({ pipelineId, onClose }: PipelineRunsP
                 <DetailRow label="Trigger type">
                   {selectedRun.triggeredBy.triggerType}
                 </DetailRow>
+                {selectedRun.estimatedCostUsd != null && selectedRun.estimatedCostUsd > 0 && (
+                  <DetailRow label="Est. Cost">
+                    <span style={{ color: costColor(selectedRun.estimatedCostUsd), fontWeight: 600 }}>
+                      {formatCost(selectedRun.estimatedCostUsd)}
+                    </span>
+                    {selectedRun.estimatedCostUsd > 1.0 && (
+                      <span
+                        style={{
+                          background: '#fef3c7',
+                          color: '#92400e',
+                          fontSize: 9,
+                          fontWeight: 700,
+                          padding: '1px 4px',
+                          borderRadius: 3,
+                          marginLeft: 6,
+                          textTransform: 'uppercase',
+                        }}
+                      >
+                        Budget Warning
+                      </span>
+                    )}
+                  </DetailRow>
+                )}
+                {selectedRun.tokenUsage && Object.keys(selectedRun.tokenUsage).length > 0 && (
+                  <div style={{ marginTop: 8 }}>
+                    <div
+                      style={{
+                        fontSize: 11,
+                        fontWeight: 600,
+                        color: colors.textSecondary,
+                        marginBottom: 6,
+                        textTransform: 'uppercase',
+                      }}
+                    >
+                      Cost Breakdown
+                    </div>
+                    {Object.entries(selectedRun.tokenUsage).map(([model, usage]) => (
+                      <div
+                        key={model}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 8,
+                          padding: '3px 0',
+                          fontSize: 11,
+                        }}
+                      >
+                        <span
+                          style={{
+                            fontFamily: 'monospace',
+                            color: colors.textSecondary,
+                            minWidth: 100,
+                          }}
+                        >
+                          {model}
+                        </span>
+                        <span style={{ color: colors.textTertiary }}>
+                          {usage.tokensIn.toLocaleString()} in / {usage.tokensOut.toLocaleString()} out
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
                 {selectedRun.error && (
                   <div style={{ marginTop: 8 }}>
                     <div
@@ -486,20 +647,43 @@ export default function PipelineRunsPanel({ pipelineId, onClose }: PipelineRunsP
           <ul style={listStyle}>
             {runs.map((run) => {
               const badge = statusBadge(run.status);
+              const isCompareSelected = comparePair.includes(run.id);
               return (
                 <li
                   key={run.id}
                   data-testid={`runs-panel-row-${run.id}`}
-                  onClick={() => setSelectedRunId(run.id)}
+                  onClick={() => {
+                    if (compareMode) {
+                      toggleCompareSelection(run.id);
+                    } else {
+                      setSelectedRunId(run.id);
+                    }
+                  }}
                   onMouseEnter={(e) => {
                     (e.currentTarget as HTMLElement).style.background = colors.surfaceHover;
                   }}
                   onMouseLeave={(e) => {
-                    (e.currentTarget as HTMLElement).style.background = 'transparent';
+                    (e.currentTarget as HTMLElement).style.background = isCompareSelected
+                      ? '#eff6ff'
+                      : 'transparent';
                   }}
-                  style={rowStyle}
+                  style={{
+                    ...rowStyle,
+                    background: isCompareSelected ? '#eff6ff' : undefined,
+                  }}
                 >
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    {compareMode && (
+                      <input
+                        type="checkbox"
+                        checked={isCompareSelected}
+                        onChange={() => toggleCompareSelection(run.id)}
+                        onClick={(e) => e.stopPropagation()}
+                        data-testid={`runs-panel-compare-check-${run.id}`}
+                        style={{ margin: 0, accentColor: colors.primary, flexShrink: 0 }}
+                        aria-label={`Select run ${run.id.slice(0, 8)} for comparison`}
+                      />
+                    )}
                     <span style={badge.style}>{badge.label}</span>
                     <span
                       style={{
@@ -531,6 +715,33 @@ export default function PipelineRunsPanel({ pipelineId, onClose }: PipelineRunsP
                     }}
                   >
                     <span>{formatDuration(run.durationMs)}</span>
+                    {run.estimatedCostUsd != null && run.estimatedCostUsd > 0 && (
+                      <span
+                        style={{
+                          color: costColor(run.estimatedCostUsd),
+                          fontWeight: 600,
+                          fontFamily: 'monospace',
+                        }}
+                        title={`Estimated cost: ${formatCost(run.estimatedCostUsd)}`}
+                      >
+                        {formatCost(run.estimatedCostUsd)}
+                      </span>
+                    )}
+                    {run.estimatedCostUsd != null && run.estimatedCostUsd > 1.0 && (
+                      <span
+                        style={{
+                          background: '#fef3c7',
+                          color: '#92400e',
+                          fontSize: 9,
+                          fontWeight: 700,
+                          padding: '1px 4px',
+                          borderRadius: 3,
+                          textTransform: 'uppercase',
+                        }}
+                      >
+                        High Cost
+                      </span>
+                    )}
                     <span style={{ marginLeft: 'auto' }}>{triggerLabel(run)}</span>
                   </div>
                   {run.error && (

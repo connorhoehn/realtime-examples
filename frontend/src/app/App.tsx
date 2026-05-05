@@ -65,6 +65,7 @@ const PipelinesPage = lazy(() => import('../components/pipelines/PipelinesPage')
 const PipelineEditorPage = lazy(() => import('../components/pipelines/PipelineEditorPage'));
 const PipelineRunReplayPage = lazy(() => import('../components/pipelines/PipelineRunReplayPage'));
 const PipelineRunComparePage = lazy(() => import('../components/pipelines/PipelineRunComparePage'));
+const PipelineRunDiffPage = lazy(() => import('../components/pipelines/PipelineRunDiff'));
 const PipelineRunsPage = lazy(() => import('../components/pipelines/PipelineRunsPage'));
 const PipelineStatsPage = lazy(() => import('../components/pipelines/PipelineStatsPage'));
 const PendingApprovalsPage = lazy(() => import('../components/pipelines/PendingApprovalsPage'));
@@ -469,6 +470,11 @@ function GatewayDemo({
               <Route path="/pipelines/:pipelineId/runs/compare/:runIdA/:runIdB" element={
                 <ErrorBoundary name="PipelineRunCompare">
                   <PipelineRunComparePage />
+                </ErrorBoundary>
+              } />
+              <Route path="/pipelines/:pipelineId/compare" element={
+                <ErrorBoundary name="PipelineRunDiff">
+                  <PipelineRunDiffPage />
                 </ErrorBoundary>
               } />
               <Route path="/pipelines/:pipelineId/runs/:runId" element={
