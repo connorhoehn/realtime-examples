@@ -264,15 +264,15 @@ export function usePendingApprovalsState(): PendingApprovalsState {
     const cleanups: Array<() => void> = [];
 
     cleanups.push(
-      eventStream.subscribe('pipeline:run:started', (raw) => {
-        const payload = raw as PipelineEventMap['pipeline:run:started'];
+      eventStream.subscribe('pipeline.run.started', (raw) => {
+        const payload = raw as PipelineEventMap['pipeline.run.started'];
         runToPipelineRef.current.set(payload.runId, payload.pipelineId);
       }),
     );
 
     cleanups.push(
-      eventStream.subscribe('pipeline:approval:requested', (raw) => {
-        const payload = raw as PipelineEventMap['pipeline:approval:requested'];
+      eventStream.subscribe('pipeline.approval.requested', (raw) => {
+        const payload = raw as PipelineEventMap['pipeline.approval.requested'];
         // Look up the run to resolve pipelineId — required for the page's
         // pipeline-name lookup. Tries the local map populated synchronously
         // from `run.started` first, then the PipelineRunsContext-derived ref
@@ -304,8 +304,8 @@ export function usePendingApprovalsState(): PendingApprovalsState {
     );
 
     cleanups.push(
-      eventStream.subscribe('pipeline:approval:recorded', (raw) => {
-        const payload = raw as PipelineEventMap['pipeline:approval:recorded'];
+      eventStream.subscribe('pipeline.approval.recorded', (raw) => {
+        const payload = raw as PipelineEventMap['pipeline.approval.recorded'];
         const key = approvalKey(payload.runId, payload.stepId);
 
         setApprovalsMap((prev) => {
