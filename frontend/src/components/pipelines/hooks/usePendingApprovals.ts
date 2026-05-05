@@ -12,8 +12,8 @@
 //      executors in `PipelineRunsContext` — used while
 //      `EventStreamContext.source === 'mock'` so the demo / Phase 1 path
 //      shows pending approvals without a real backend.
-//   3. Event stream — `pipeline.approval.requested` adds rows;
-//      `pipeline.approval.recorded` removes them when the recorded count
+//   3. Event stream — `pipeline:approval:requested` adds rows;
+//      `pipeline:approval:recorded` removes them when the recorded count
 //      meets the request's `requiredCount`.
 //
 // The hook keeps backward compatibility with existing call sites that read
@@ -46,7 +46,7 @@ export interface PendingApproval {
   message?: string;
   /** n-of-m threshold from the node config. Defaults to 1. */
   requiredCount?: number;
-  /** How many `pipeline.approval.recorded` events we've seen so far. */
+  /** How many `pipeline:approval:recorded` events we've seen so far. */
   recordedCount?: number;
 }
 
@@ -117,7 +117,7 @@ interface DashboardPendingApprovalsResponse {
 
 /**
  * Maintain the live pending-approvals list. Subscribes to
- * `pipeline.approval.requested` / `pipeline.approval.recorded` and keeps an
+ * `pipeline:approval:requested` / `pipeline:approval:recorded` and keeps an
  * internal map keyed on `(runId, stepId)`.
  */
 export function usePendingApprovalsState(): PendingApprovalsState {
@@ -172,7 +172,7 @@ export function usePendingApprovalsState(): PendingApprovalsState {
   }, [pipelineRuns.runs]);
 
   // Local runId → pipelineId map populated synchronously from the event
-  // stream. Needed because `pipeline.approval.requested` doesn't carry
+  // stream. Needed because `pipeline:approval:requested` doesn't carry
   // `pipelineId` and the PipelineRunsContext-derived `runsRef` only updates
   // after a React render — too late if `run.started` and `approval.requested`
   // are dispatched in the same tick.
@@ -264,15 +264,15 @@ export function usePendingApprovalsState(): PendingApprovalsState {
     const cleanups: Array<() => void> = [];
 
     cleanups.push(
-      eventStream.subscribe('pipeline.run.started', (raw) => {
-        const payload = raw as PipelineEventMap['pipeline.run.started'];
+      eventStream.subscribe('pipeline:run:started', (raw) => {
+        const payload = raw as PipelineEventMap['pipeline:run:started'];
         runToPipelineRef.current.set(payload.runId, payload.pipelineId);
       }),
     );
 
     cleanups.push(
-      eventStream.subscribe('pipeline.approval.requested', (raw) => {
-        const payload = raw as PipelineEventMap['pipeline.approval.requested'];
+      eventStream.subscribe('pipeline:approval:requested', (raw) => {
+        const payload = raw as PipelineEventMap['pipeline:approval:requested'];
         // Look up the run to resolve pipelineId — required for the page's
         // pipeline-name lookup. Tries the local map populated synchronously
         // from `run.started` first, then the PipelineRunsContext-derived ref
@@ -304,8 +304,8 @@ export function usePendingApprovalsState(): PendingApprovalsState {
     );
 
     cleanups.push(
-      eventStream.subscribe('pipeline.approval.recorded', (raw) => {
-        const payload = raw as PipelineEventMap['pipeline.approval.recorded'];
+      eventStream.subscribe('pipeline:approval:recorded', (raw) => {
+        const payload = raw as PipelineEventMap['pipeline:approval:recorded'];
         const key = approvalKey(payload.runId, payload.stepId);
 
         setApprovalsMap((prev) => {

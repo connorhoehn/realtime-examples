@@ -2,7 +2,7 @@
 //
 // Webhook-trigger relay (PIPELINES_PLAN.md §5.1, webhook variant).
 //
-// Subscribes to `pipeline.webhook.triggered` events on the EventStream,
+// Subscribes to `pipeline:webhook:triggered` events on the EventStream,
 // matches each event's `webhookPath` against published pipelines whose
 // triggerBinding is { event: 'webhook', webhookPath: '<same>' }, and fires a
 // run via `usePipelineRuns().triggerRun()` for every match.
@@ -27,7 +27,7 @@ import type { PipelineEventMap } from '../../../types/pipeline';
 // 500ms window used by useDocumentTriggers for symmetry.
 const DEDUP_WINDOW_MS = 500;
 
-type WebhookPayload = PipelineEventMap['pipeline.webhook.triggered'];
+type WebhookPayload = PipelineEventMap['pipeline:webhook:triggered'];
 
 /**
  * Subscribes to webhook events on the pipeline EventStream and fires runs
@@ -44,7 +44,7 @@ export function useWebhookTriggers(): void {
   // them as one trigger surface and dedupe at that level.
   const lastFireByPathRef = useRef<Map<string, number>>(new Map());
 
-  useEventStream('pipeline.webhook.triggered', (raw) => {
+  useEventStream('pipeline:webhook:triggered', (raw) => {
     // Wildcard subscribers receive `{ eventType, payload }`; typed
     // subscribers receive the payload directly. Narrow defensively so the
     // hook works either way.

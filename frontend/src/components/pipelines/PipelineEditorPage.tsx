@@ -428,11 +428,11 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
     [belongsToPipeline, setSelectedNodeId, toast],
   );
 
-  useEventStream('pipeline.run.started', handleRunStarted);
-  useEventStream('pipeline.run.completed', handleRunCompleted);
-  useEventStream('pipeline.run.failed', handleRunFailed);
-  useEventStream('pipeline.run.cancelled', handleRunCancelled);
-  useEventStream('pipeline.approval.requested', handleApprovalRequested);
+  useEventStream('pipeline:run:started', handleRunStarted);
+  useEventStream('pipeline:run:completed', handleRunCompleted);
+  useEventStream('pipeline:run:failed', handleRunFailed);
+  useEventStream('pipeline:run:cancelled', handleRunCancelled);
+  useEventStream('pipeline:approval:requested', handleApprovalRequested);
 
   // Which run the editor should visually "follow" — most recent active,
   // falling back to the most recent completed.
