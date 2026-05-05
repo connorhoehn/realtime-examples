@@ -81,36 +81,36 @@ export class RunPersistenceService {
     this.subscriptionActive = true;
 
     // Subscribe to run lifecycle events
-    this.eventBus.subscribe('pipeline:run:started', (event) => {
-      this.handleRunStarted(event).catch((err) => {
-        log.warn({ runId: event.runId, err: String(err) }, 'failed to persist run:started');
+    this.eventBus.subscribe('pipeline:run:started', async (event) => {
+      await this.handleRunStarted(event.payload).catch((err) => {
+        log.warn({ runId: event.payload.runId, err: String(err) }, 'failed to persist run:started');
       });
     });
 
-    this.eventBus.subscribe('pipeline:step:completed', (event) => {
-      this.handleStepCompleted(event).catch((err) => {
+    this.eventBus.subscribe('pipeline:step:completed', async (event) => {
+      await this.handleStepCompleted(event.payload).catch((err) => {
         log.warn(
-          { runId: event.runId, stepId: event.stepId, err: String(err) },
+          { runId: event.payload.runId, stepId: event.payload.stepId, err: String(err) },
           'failed to persist step:completed',
         );
       });
     });
 
-    this.eventBus.subscribe('pipeline:run:completed', (event) => {
-      this.handleRunCompleted(event).catch((err) => {
-        log.warn({ runId: event.runId, err: String(err) }, 'failed to persist run:completed');
+    this.eventBus.subscribe('pipeline:run:completed', async (event) => {
+      await this.handleRunCompleted(event.payload).catch((err) => {
+        log.warn({ runId: event.payload.runId, err: String(err) }, 'failed to persist run:completed');
       });
     });
 
-    this.eventBus.subscribe('pipeline:run:failed', (event) => {
-      this.handleRunFailed(event).catch((err) => {
-        log.warn({ runId: event.runId, err: String(err) }, 'failed to persist run:failed');
+    this.eventBus.subscribe('pipeline:run:failed', async (event) => {
+      await this.handleRunFailed(event.payload).catch((err) => {
+        log.warn({ runId: event.payload.runId, err: String(err) }, 'failed to persist run:failed');
       });
     });
 
-    this.eventBus.subscribe('pipeline:run:cancelled', (event) => {
-      this.handleRunCancelled(event).catch((err) => {
-        log.warn({ runId: event.runId, err: String(err) }, 'failed to persist run:cancelled');
+    this.eventBus.subscribe('pipeline:run:cancelled', async (event) => {
+      await this.handleRunCancelled(event.payload).catch((err) => {
+        log.warn({ runId: event.payload.runId, err: String(err) }, 'failed to persist run:cancelled');
       });
     });
 

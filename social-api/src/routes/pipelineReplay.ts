@@ -104,7 +104,7 @@ pipelineReplayRouter.post(
 
     // Trigger new run with original definition and payload (or override)
     const triggerPayload = body.triggerPayload ?? originalRun.stepsSummary ?? {};
-    let newRunId: string;
+    let newRunId: string = '';
 
     try {
       await tracer.startActiveSpan(
