@@ -26,6 +26,7 @@ import {
   pipelineCancelRouter,
   pipelinePendingApprovalsRouter,
 } from './pipelineTriggers';
+import { pipelineReplayRouter } from './pipelineReplay';
 import { pipelineValidationRouter } from './pipelineValidation';
 import { pipelineInspectorRouter } from './pipelineInspector';
 import { pipelineDLQRouter } from './pipelineDLQ';
@@ -93,6 +94,8 @@ router.use('/pipelines/llm/stream', pipelineLLMStreamRouter);
 // their specific paths match first (Express resolves mounts in
 // registration order — a `:pipelineId` mount would otherwise swallow them).
 router.use('/pipelines/:pipelineId/runs', pipelineTriggersRouter);
+// Replay — POST /api/pipelines/:pipelineId/runs/:runId/replay.
+router.use('/pipelines/:pipelineId/runs/:runId/replay', pipelineReplayRouter);
 // Cancel — POST /api/pipelines/:runId/cancel. Mounted at the same level
 // as approvals; both are run-scoped (not pipeline-scoped).
 router.use('/pipelines/:runId/cancel', pipelineCancelRouter);
