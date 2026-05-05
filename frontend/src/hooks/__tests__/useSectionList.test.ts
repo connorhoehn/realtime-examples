@@ -142,14 +142,18 @@ describe('useSectionList', () => {
       result.current.addSection(makeSection({ id: 's1' }));
     });
     // Wait for debounced observer
-    await new Promise((r) => setTimeout(r, 30));
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 30));
+    });
 
     // First call returns null but schedules creation
     let frag = result.current.getSectionFragment('s1');
     expect(frag).toBeNull();
 
     // Flush microtasks
-    await Promise.resolve();
+    await act(async () => {
+      await Promise.resolve();
+    });
 
     frag = result.current.getSectionFragment('s1');
     expect(frag).toBeInstanceOf(Y.XmlFragment);
