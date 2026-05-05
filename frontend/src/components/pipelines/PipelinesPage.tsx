@@ -275,11 +275,11 @@ function PipelineCard({
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => { setHovered(false); setMenuOpen(false); }}
       style={{
-        display: 'flex', flexDirection: 'column', gap: 10,
-        width: '100%', minHeight: 160,
-        padding: 14, background: colors.surface,
+        display: 'flex', flexDirection: 'column', gap: 8,
+        width: '100%',
+        padding: '12px 14px', background: colors.surface,
         border: `1px solid ${borderColor}`,
-        borderRadius: 10, cursor: 'pointer',
+        borderRadius: 8, cursor: 'pointer',
         transition: 'border-color 100ms, box-shadow 100ms',
         boxShadow,
         position: 'relative',
@@ -325,11 +325,11 @@ function PipelineCard({
       )}
 
       {/* Row 1: icon + name */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, paddingRight: checkboxVisible ? 28 : 0 }}>
-        <span style={{ fontSize: 22, flexShrink: 0 }} aria-hidden>{row.icon}</span>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, paddingRight: checkboxVisible ? 28 : 0 }}>
+        <span style={{ fontSize: 18, flexShrink: 0 }} aria-hidden>{row.icon}</span>
         <div
           style={{
-            flex: 1, minWidth: 0, fontSize: 14, fontWeight: 700,
+            flex: 1, minWidth: 0, fontSize: 13, fontWeight: 600,
             color: colors.textPrimary,
             overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
           }}
@@ -339,26 +339,19 @@ function PipelineCard({
         </div>
       </div>
 
-      {/* Row 2: status chip */}
-      <div>
+      {/* Row 2: status + trigger + meta in one line */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
         <span style={chipStyle(statusVariant)}>{statusLabel}</span>
-      </div>
-
-      {/* Row 3: trigger summary */}
-      <div style={{ fontSize: 12, color: colors.textSecondary, display: 'flex', alignItems: 'center', gap: 6 }}>
-        <span aria-hidden>{trigger.icon}</span>
-        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-          {trigger.text}
+        <span style={{ fontSize: 11, color: colors.textSecondary }}>
+          {trigger.icon} {trigger.text}
+        </span>
+        <span style={{ fontSize: 11, color: colors.textTertiary }}>
+          · {row.nodeCount} node{row.nodeCount === 1 ? '' : 's'}
         </span>
       </div>
 
-      {/* Row 4: meta */}
-      <div style={{ fontSize: 12, color: colors.textTertiary }}>
-        {row.nodeCount} node{row.nodeCount === 1 ? '' : 's'} · never run
-      </div>
-
-      {/* Row 5: actions */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 'auto' }}>
+      {/* Row 3: actions */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
         <button
           data-testid={`run-pipeline-${row.id}`}
           onClick={stop(onRun)}
@@ -1491,8 +1484,8 @@ export default function PipelinesPage() {
             data-testid="pipeline-grid"
             style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))',
-              gap: 16,
+              gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))',
+              gap: 12,
             }}
           >
             {visibleRows.map(row => (
