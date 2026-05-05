@@ -86,6 +86,7 @@ import {
   buildClusterConfig,
   resolveRegistryMode,
   resolvePubSubMode,
+  resolveRaftConfigOverrides,
   type PipelineRegistryMode,
   type PipelineTransportKind,
   type PipelinePubSubMode,
@@ -474,6 +475,10 @@ export async function bootstrapPipeline(opts: BootstrapOptions = {}): Promise<Pi
     keyManagerSecretsDir: raftSignerDir,
   });
 
+  // Resolve Raft config overrides from env vars (Phase 4.2). Only consulted
+  // when registryMode === 'raft'.
+  const raftConfigOverrides = registryMode === 'raft' ? resolveRaftConfigOverrides() : undefined;
+
   // --- Cluster: build config → create → start ---
   const clusterConfig = buildClusterConfig({
     nodeId,
@@ -486,6 +491,7 @@ export async function bootstrapPipeline(opts: BootstrapOptions = {}): Promise<Pi
     registryWalFilePath,
     raftDataDir,
     raftSigner,
+    raftConfigOverrides,
     fastTimers,
     metricsRegistry,
   });
