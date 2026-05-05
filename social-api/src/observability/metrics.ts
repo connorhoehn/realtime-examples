@@ -34,7 +34,10 @@ const connectionFailuresTotal = registry.counter('wsg_connection_failures_total'
 const pipelineTriggersTotal = registry.counter('pipeline_triggers_total', BASE_LABELS, 'Pipeline runs created via trigger or webhook.');
 const pipelineApprovalsTotal = registry.counter('pipeline_approvals_total', BASE_LABELS, 'Pipeline approval decisions resolved (approved or rejected).');
 const pipelineCancelsTotal = registry.counter('pipeline_cancels_total', BASE_LABELS, 'Pipeline runs explicitly cancelled by an operator.');
-const pipelineErrorsTotal = registry.counter('pipeline_errors_total', BASE_LABELS, 'Pipeline operations that failed (bridge throw, probe timeout, etc).');
+// Pipeline errors with category label for triage (NetworkError, TimeoutError, etc).
+// Pre-registered with error_category='_init' so the metric appears at zero before traffic;
+// per-category labels are minted lazily in recordPipelineError.
+registry.counter('pipeline_errors_total', { ...BASE_LABELS, error_category: '_init' }, 'Pipeline operations that failed, labeled by error category.');
 
 // Per-step execution metrics (task #371 - detailed pipeline telemetry).
 // Histogram tracks recent observations (maxObservations=1000) for percentile calculations.
@@ -144,8 +147,13 @@ export function recordPipelineCancel(): void {
   pipelineCancelsTotal.inc();
 }
 
-export function recordPipelineError(): void {
-  pipelineErrorsTotal.inc();
+/**
+ * Record a pipeline error with category label for operator triage.
+ * Expected categories: NetworkError, TimeoutError, ValidationError, LLMError,
+ * RegistryConflict, UnknownError (from classifyPipelineError).
+ */
+export function recordPipelineError(errorCategory = 'UnknownError'): void {
+  registry.counter('pipeline_errors_total', { ...BASE_LABELS, error_category: errorCategory }).inc();
 }
 
 /**
@@ -223,6 +231,51 @@ export function recordTypedDocumentBulkImported(): void {
 export function recordTypedDocumentValidationError(errorType: string): void {
   registry.counter('typed_documents_validation_errors_total', { ...BASE_LABELS, error_type: errorType }).inc();
 }
+
+/**
+ * Record bridge call duration histogram for latency monitoring.
+ * `operation` is the bridge method name: 'trigger', 'getRun', 'getHistory',
+ * 'resolveApproval', 'cancelRun', 'listRuns', 'listActiveRuns', 'getPendingApprovals'.
+ * `durationMs` is the elapsed time from call start to completion.
+ */
+export function recordPipelineBridgeLatency(operation: string, durationMs: number): void {
+  registry.histogram('pipeline_bridge_latency_ms', { ...BASE_LABELS, operation }, 1000).observe(durationMs);
+}
+
+// Pre-register histogram with operation='_init' so it appears at zero before traffic.
+registry.histogram('pipeline_bridge_latency_ms', { ...BASE_LABELS, operation: '_init' }, 1000, 'Pipeline bridge call latency in milliseconds, labeled by operation.');
+
+/**
+ * Record cache hit/miss for definitions-cache and lib/cache.
+ * `cache_name` is 'definitions' or 'idempotency', `hit` is true for hit, false for miss.
+ */
+export function recordCacheAccess(cacheName: string, hit: boolean): void {
+  const metric = hit ? 'cache_hits_total' : 'cache_misses_total';
+  registry.counter(metric, { ...BASE_LABELS, cache_name: cacheName }).inc();
+}
+
+// Pre-register cache metrics with cache_name='_init' so they appear at zero before traffic.
+registry.counter('cache_hits_total', { ...BASE_LABELS, cache_name: '_init' }, 'Cache hits, labeled by cache name.');
+registry.counter('cache_misses_total', { ...BASE_LABELS, cache_name: '_init' }, 'Cache misses, labeled by cache name.');
+
+/**
+ * Record cache eviction for LRU/TTL-based caches.
+ */
+export function recordCacheEviction(cacheName: string): void {
+  registry.counter('cache_evictions_total', { ...BASE_LABELS, cache_name: cacheName }).inc();
+}
+
+registry.counter('cache_evictions_total', { ...BASE_LABELS, cache_name: '_init' }, 'Cache evictions, labeled by cache name.');
+
+/**
+ * Record audit write latency for fireAndForgetAudit observability.
+ */
+export function recordAuditWriteLatency(durationMs: number, success: boolean): void {
+  const status = success ? 'success' : 'failure';
+  registry.histogram('audit_write_latency_ms', { ...BASE_LABELS, status }, 1000).observe(durationMs);
+}
+
+registry.histogram('audit_write_latency_ms', { ...BASE_LABELS, status: '_init' }, 1000, 'Audit write latency in milliseconds, labeled by success/failure.');
 
 // Renders the registry snapshot as Prometheus 0.0.4 text format.
 // Suitable for `Content-Type: text/plain; version=0.0.4; charset=utf-8`.
