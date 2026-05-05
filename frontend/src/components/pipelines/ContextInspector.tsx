@@ -49,6 +49,8 @@ interface StepContextSnapshot {
   resolvedPrompt?: string;
   /** Keys that were newly added to the context by this step. */
   newKeys: string[];
+  /** Full StepExecution for metadata access (LLM, error, approvals, duration). */
+  stepExecution: StepExecution;
 }
 
 // ---------------------------------------------------------------------------
@@ -135,6 +137,7 @@ function buildSnapshots(run: PipelineRun): StepContextSnapshot[] {
       outputContext,
       resolvedPrompt: resolvedPrompt || undefined,
       newKeys,
+      stepExecution: step,
     });
 
     currentContext = outputContext;
@@ -489,7 +492,7 @@ const emptyStateStyle: CSSProperties = {
 // Tabs
 // ---------------------------------------------------------------------------
 
-type TabId = 'input' | 'output' | 'prompt';
+type TabId = 'input' | 'output' | 'prompt' | 'details';
 
 // ---------------------------------------------------------------------------
 // Component
@@ -668,6 +671,13 @@ export default function ContextInspector({
             Resolved Prompt
           </button>
         )}
+        <button
+          type="button"
+          style={tabStyle(activeTab === 'details')}
+          onClick={() => setActiveTab('details')}
+        >
+          Details
+        </button>
       </div>
 
       {/* Body */}
@@ -753,6 +763,125 @@ export default function ContextInspector({
               </div>
               <div style={promptBoxStyle}>
                 {activeSnapshot.resolvedPrompt}
+              </div>
+            </div>
+          ) : activeTab === 'details' ? (
+            <div>
+              <div style={{ marginBottom: 8, fontSize: 10, color: '#6c7086', fontWeight: 600, textTransform: 'uppercase' }}>
+                Step execution details
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                {/* Duration */}
+                {activeSnapshot.stepExecution.startedAt && (
+                  <div>
+                    <div style={{ fontSize: 11, color: '#89b4fa', fontWeight: 600, marginBottom: 4 }}>
+                      Duration
+                    </div>
+                    <div style={{ fontSize: 11, color: '#cdd6f4' }}>
+                      Started: {activeSnapshot.stepExecution.startedAt}
+                      {activeSnapshot.stepExecution.completedAt && (
+                        <>
+                          <br />
+                          Completed: {activeSnapshot.stepExecution.completedAt}
+                          {activeSnapshot.stepExecution.durationMs != null && (
+                            <>
+                              <br />
+                              Duration: {activeSnapshot.stepExecution.durationMs}ms
+                            </>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* LLM details */}
+                {activeSnapshot.stepExecution.llm && (
+                  <div>
+                    <div style={{ fontSize: 11, color: '#89b4fa', fontWeight: 600, marginBottom: 4 }}>
+                      LLM Metrics
+                    </div>
+                    <div style={{ fontSize: 11, color: '#cdd6f4' }}>
+                      Tokens in: {activeSnapshot.stepExecution.llm.tokensIn}
+                      <br />
+                      Tokens out: {activeSnapshot.stepExecution.llm.tokensOut}
+                      {activeSnapshot.stepExecution.llm.firstTokenLatencyMs != null && (
+                        <>
+                          <br />
+                          First token latency: {activeSnapshot.stepExecution.llm.firstTokenLatencyMs}ms
+                        </>
+                      )}
+                    </div>
+                    {activeSnapshot.stepExecution.llm.response && (
+                      <>
+                        <div style={{ fontSize: 11, color: '#89b4fa', fontWeight: 600, marginTop: 8, marginBottom: 4 }}>
+                          Response Text
+                        </div>
+                        <div style={promptBoxStyle}>
+                          {activeSnapshot.stepExecution.llm.response}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
+
+                {/* Error details */}
+                {activeSnapshot.stepExecution.error && (
+                  <div>
+                    <div style={{ fontSize: 11, color: '#f38ba8', fontWeight: 600, marginBottom: 4 }}>
+                      Error
+                    </div>
+                    <div style={{ ...promptBoxStyle, borderColor: '#f38ba8', background: '#1a0f14' }}>
+                      <div style={{ color: '#f38ba8', fontWeight: 600, marginBottom: 4 }}>
+                        {activeSnapshot.stepExecution.error}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Approval records */}
+                {activeSnapshot.stepExecution.approvals && activeSnapshot.stepExecution.approvals.length > 0 && (
+                  <div>
+                    <div style={{ fontSize: 11, color: '#89b4fa', fontWeight: 600, marginBottom: 4 }}>
+                      Approvals ({activeSnapshot.stepExecution.approvals.length})
+                    </div>
+                    {activeSnapshot.stepExecution.approvals.map((approval, idx) => (
+                      <div key={idx} style={{ ...promptBoxStyle, marginBottom: 8 }}>
+                        <div style={{ display: 'flex', gap: 8, marginBottom: 4 }}>
+                          <span style={{
+                            padding: '2px 6px',
+                            borderRadius: 3,
+                            fontSize: 10,
+                            fontWeight: 600,
+                            background: approval.decision === 'approve' ? 'rgba(166, 227, 161, 0.15)' : 'rgba(243, 139, 168, 0.15)',
+                            color: approval.decision === 'approve' ? '#a6e3a1' : '#f38ba8'
+                          }}>
+                            {approval.decision.toUpperCase()}
+                          </span>
+                          <span style={{ fontSize: 11, color: '#cdd6f4' }}>{approval.userId}</span>
+                        </div>
+                        {approval.comment && (
+                          <div style={{ fontSize: 11, color: '#9399b2', fontStyle: 'italic' }}>
+                            "{approval.comment}"
+                          </div>
+                        )}
+                        <div style={{ fontSize: 10, color: '#6c7086', marginTop: 4 }}>
+                          {approval.at}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* Status */}
+                <div>
+                  <div style={{ fontSize: 11, color: '#89b4fa', fontWeight: 600, marginBottom: 4 }}>
+                    Status
+                  </div>
+                  <div style={{ fontSize: 11, color: '#cdd6f4' }}>
+                    {activeSnapshot.stepExecution.status}
+                  </div>
+                </div>
               </div>
             </div>
           ) : null}
