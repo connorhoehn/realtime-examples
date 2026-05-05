@@ -98,6 +98,16 @@ function asFiniteNumber(v: unknown): number | undefined {
   return typeof v === 'number' && Number.isFinite(v) ? v : undefined;
 }
 
+function parseStoredError(stored: string): { message: string; nodeId: string } {
+  const colonIdx = stored.indexOf(': ');
+  if (colonIdx > 0) {
+    const nodeId = stored.slice(0, colonIdx);
+    const message = stored.slice(colonIdx + 2);
+    return { message, nodeId };
+  }
+  return { message: stored, nodeId: 'unknown' };
+}
+
 // PipelineModule.getRun returns a `PipelineRun` shape from distributed-core's
 // types. The fields we care about for `PipelineRunSnapshot` (runId, pipelineId,
 // status, startedAt, finishedAt, error) line up; the unknown shape elsewhere
@@ -281,7 +291,7 @@ export function createBridge(
         completedAt: item.completedAt,
         // Hydrate steps from stepsSummary if available
         steps: item.stepsSummary ?? {},
-        error: item.error ? { message: item.error, nodeId: 'unknown' } : undefined,
+        error: item.error ? parseStoredError(item.error) : undefined,
         triggeredBy: item.triggeredBy,
         triggerType: item.triggerType,
       }));

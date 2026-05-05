@@ -608,27 +608,21 @@ export default function ContextInspector({
     return new Set(activeSnapshot.newKeys);
   }, [activeSnapshot]);
 
-  if (!run) {
+  if (!run || enrichedSnapshots.length === 0) {
     return (
       <div style={panelStyle} data-testid="context-inspector">
         <div style={headerStyle}>
           <span style={headerTitleStyle}>Context Inspector</span>
         </div>
-        <div style={{ ...contentAreaStyle, ...emptyStateStyle }}>
-          No run selected
-        </div>
-      </div>
-    );
-  }
-
-  if (enrichedSnapshots.length === 0) {
-    return (
-      <div style={panelStyle} data-testid="context-inspector">
-        <div style={headerStyle}>
-          <span style={headerTitleStyle}>Context Inspector</span>
-        </div>
-        <div style={{ ...contentAreaStyle, ...emptyStateStyle }}>
-          Waiting for step execution data...
+        <div style={{ ...contentAreaStyle, ...emptyStateStyle, flexDirection: 'column', gap: 8 }}>
+          <span style={{ fontSize: 13, color: '#6c7086' }}>
+            {!run ? 'Run a pipeline to inspect context flow' : 'Waiting for step execution data...'}
+          </span>
+          <span style={{ fontSize: 11, color: '#45475a' }}>
+            {!run
+              ? 'Trigger a run to see inputs, outputs, and context at each step.'
+              : 'Context data will appear as steps complete.'}
+          </span>
         </div>
       </div>
     );
@@ -639,9 +633,9 @@ export default function ContextInspector({
       {/* Header */}
       <div style={headerStyle}>
         <span style={headerTitleStyle}>Context Inspector</span>
-        {activeSnapshot && (
+        {activeSnapshot && activeSnapshot.stepId && (
           <span style={{ fontSize: 10, color: '#6c7086' }}>
-            Step: {activeSnapshot.stepId}
+            Step: {activeSnapshot.stepId.slice(0, 8)}
           </span>
         )}
       </div>
@@ -684,9 +678,9 @@ export default function ContextInspector({
       <div style={bodyStyle}>
         {/* Step list sidebar */}
         <div style={stepListStyle}>
-          {enrichedSnapshots.map((snapshot) => (
+          {enrichedSnapshots.map((snapshot, idx) => (
             <div
-              key={snapshot.stepId}
+              key={snapshot.stepId || idx}
               style={stepItemStyle(snapshot.stepId === (activeStepId ?? activeSnapshot?.stepId))}
               onClick={() => onStepSelect?.(snapshot.stepId)}
               role="button"
@@ -699,7 +693,8 @@ export default function ContextInspector({
               {snapshot.newKeys.length > 0 && (
                 <span style={{ color: '#a6e3a1', marginRight: 4, fontSize: 9 }}>+</span>
               )}
-              {snapshot.stepId}
+              <span style={{ fontSize: 10, color: '#9399b2', marginRight: 4 }}>{idx + 1}.</span>
+              {snapshot.stepId ? snapshot.stepId.slice(0, 8) : `step-${idx + 1}`}
             </div>
           ))}
         </div>
@@ -711,17 +706,23 @@ export default function ContextInspector({
           ) : activeTab === 'input' ? (
             <div>
               <div style={{ marginBottom: 8, fontSize: 10, color: '#6c7086', fontWeight: 600, textTransform: 'uppercase' }}>
-                Context received by "{activeSnapshot.stepId}"
+                Input context{activeSnapshot.stepId ? ` — step ${activeSnapshot.stepId.slice(0, 8)}` : ''}
               </div>
-              <JsonTree
-                data={activeSnapshot.inputContext}
-                highlightKeys={newKeysSet}
-              />
+              {Object.keys(activeSnapshot.inputContext).length === 0 ? (
+                <div style={{ color: '#6c7086', fontSize: 12, fontStyle: 'italic' }}>
+                  No input context (first step or no upstream output)
+                </div>
+              ) : (
+                <JsonTree
+                  data={activeSnapshot.inputContext}
+                  highlightKeys={newKeysSet}
+                />
+              )}
             </div>
           ) : activeTab === 'output' ? (
             <div>
               <div style={{ marginBottom: 8, fontSize: 10, color: '#6c7086', fontWeight: 600, textTransform: 'uppercase' }}>
-                Output produced by "{activeSnapshot.stepId}"
+                Output{activeSnapshot.stepId ? ` — step ${activeSnapshot.stepId.slice(0, 8)}` : ''}
               </div>
               <JsonTree data={activeSnapshot.output} />
               {activeSnapshot.newKeys.length > 0 && (

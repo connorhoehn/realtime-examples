@@ -11,6 +11,12 @@
 
 import type { LLMClient, LLMChunk, LLMStreamOptions } from './LLMClient';
 
+const MODEL_MAP: Record<string, string> = {
+  'claude-opus-4-7':           'us.anthropic.claude-opus-4-20250514-v1:0',
+  'claude-sonnet-4-6':         'us.anthropic.claude-sonnet-4-20250514-v1:0',
+  'claude-haiku-4-5-20251001': 'us.anthropic.claude-haiku-4-5-20251001-v1:0',
+};
+
 export class BedrockLLMClient implements LLMClient {
   readonly provider = 'bedrock' as const;
 
@@ -44,8 +50,9 @@ export class BedrockLLMClient implements LLMClient {
         };
         if (temperature !== undefined) body.temperature = temperature;
 
+        const resolvedModel = MODEL_MAP[model] ?? model;
         const command = new InvokeModelWithResponseStreamCommand({
-          modelId: model,
+          modelId: resolvedModel,
           body: JSON.stringify(body),
           contentType: 'application/json',
           accept: 'application/json',

@@ -504,7 +504,7 @@ export default function PipelineRunsPanel({ pipelineId, onClose }: PipelineRunsP
                     </div>
                   </div>
                 )}
-                {/* Replay button — navigate to the full animated replay page */}
+                {/* View full run detail page */}
                 <button
                   type="button"
                   onClick={() => navigate(`/pipelines/${pipelineId}/runs/${selectedRun.id}`)}
@@ -523,7 +523,7 @@ export default function PipelineRunsPanel({ pipelineId, onClose }: PipelineRunsP
                     fontFamily: 'inherit',
                   }}
                 >
-                  ▶ Replay Run
+                  View Full Run
                 </button>
                 {/* Steps summary */}
                 {Object.keys(selectedRun.steps).length > 0 && (
@@ -541,31 +541,74 @@ export default function PipelineRunsPanel({ pipelineId, onClose }: PipelineRunsP
                     </div>
                     {Object.entries(selectedRun.steps).map(([stepId, step]) => {
                       const badge = statusBadge(step.status as RunStatus);
+                      const output = step.output as Record<string, unknown> | undefined;
+                      const llmResponse = output?.response as string | undefined;
                       return (
-                        <div
-                          key={stepId}
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: 8,
-                            padding: '4px 0',
-                            fontSize: 12,
-                          }}
-                        >
-                          <span style={badge.style}>{badge.label}</span>
-                          <span
+                        <div key={stepId} style={{ marginBottom: 8 }}>
+                          <div
                             style={{
-                              fontFamily: 'monospace',
-                              color: colors.textSecondary,
-                              fontSize: 11,
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: 8,
+                              padding: '4px 0',
+                              fontSize: 12,
                             }}
                           >
-                            {stepId.slice(0, 10)}
-                          </span>
-                          {step.durationMs != null && (
-                            <span style={{ color: colors.textTertiary, fontSize: 11, marginLeft: 'auto' }}>
-                              {formatDuration(step.durationMs)}
+                            <span style={badge.style}>{badge.label}</span>
+                            <span
+                              style={{
+                                fontFamily: 'monospace',
+                                color: colors.textSecondary,
+                                fontSize: 11,
+                              }}
+                            >
+                              {stepId.slice(0, 10)}
                             </span>
+                            {step.durationMs != null && (
+                              <span style={{ color: colors.textTertiary, fontSize: 11, marginLeft: 'auto' }}>
+                                {formatDuration(step.durationMs)}
+                              </span>
+                            )}
+                          </div>
+                          {llmResponse && (
+                            <div
+                              style={{
+                                marginTop: 4,
+                                padding: '8px 10px',
+                                background: colors.surfaceInset,
+                                border: `1px solid ${colors.border}`,
+                                borderRadius: 6,
+                                fontSize: 12,
+                                color: colors.textPrimary,
+                                whiteSpace: 'pre-wrap',
+                                wordBreak: 'break-word',
+                                lineHeight: 1.5,
+                                maxHeight: 160,
+                                overflowY: 'auto',
+                              }}
+                            >
+                              {llmResponse}
+                            </div>
+                          )}
+                          {output && !llmResponse && Object.keys(output).length > 0 && (
+                            <div
+                              style={{
+                                marginTop: 4,
+                                padding: '6px 10px',
+                                background: colors.surfaceInset,
+                                border: `1px solid ${colors.border}`,
+                                borderRadius: 6,
+                                fontSize: 11,
+                                fontFamily: 'monospace',
+                                color: colors.textSecondary,
+                                whiteSpace: 'pre-wrap',
+                                wordBreak: 'break-word',
+                                maxHeight: 120,
+                                overflowY: 'auto',
+                              }}
+                            >
+                              {JSON.stringify(output, null, 2)}
+                            </div>
                           )}
                         </div>
                       );

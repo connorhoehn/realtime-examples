@@ -10,7 +10,7 @@
 //   - Top bar shows breadcrumb + "Run from <date> by <user>" + Re-run + ⋯.
 //   - Bottom is a scrubber strip placeholder (Phase 1 stubs, wired in Phase 5).
 
-import {
+import React, {
   useCallback,
   useEffect,
   useMemo,
@@ -30,21 +30,12 @@ import {
 } from './context/PipelineRunsContext';
 import { EventStreamProvider } from './context/EventStreamContext';
 import { usePipelineRunChannelSubscription } from './context/WebSocketEventAdapter';
-import PipelineCanvas from './canvas/PipelineCanvas';
-import ConfigPanel from './canvas/ConfigPanel';
-import ExecutionLog from './canvas/ExecutionLog';
-import { loadPipeline, duplicatePipeline } from './persistence/pipelineStorage';
-import { useReplayDriver } from './replay/useReplayDriver';
-import { useReplayKeyboard } from './replay/useReplayKeyboard';
-import { useReplayNodeStates } from './replay/useReplayNodeStates';
-import Scrubber from './replay/Scrubber';
+import { duplicatePipeline } from './persistence/pipelineStorage';
 import { useRunCost } from './cost/useRunCost';
 import { formatUsd } from './cost/llmPricing';
 import { getPipelineSource } from './hooks/usePipelineSource';
 import { colors } from '../../constants/styles';
-import StepTimeline from './StepTimeline';
-import ContextInspector from './ContextInspector';
-import type { NodeType, PipelineRun, RunStatus } from '../../types/pipeline';
+import type { NodeType, PipelineEdge, PipelineRun, RunStatus, StepExecution } from '../../types/pipeline';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -103,11 +94,14 @@ function statusChipVariant(
 const pageStyle: CSSProperties = {
   display: 'flex',
   flexDirection: 'column',
-  height: '100vh',
+  flex: 1,
+  height: 0,
   overflow: 'hidden',
   background: colors.surfaceInset,
   fontFamily: 'inherit',
   color: colors.textPrimary,
+  borderRadius: 8,
+  border: `1px solid ${colors.border}`,
 };
 
 const topBarStyle: CSSProperties = {
@@ -123,21 +117,6 @@ const topBarStyle: CSSProperties = {
   zIndex: 5,
 };
 
-const workspaceStyle: CSSProperties = {
-  flex: 1,
-  display: 'flex',
-  minHeight: 0,
-  position: 'relative',
-};
-
-const canvasAreaStyle: CSSProperties = {
-  flex: 1,
-  minWidth: 0,
-  minHeight: 0,
-  position: 'relative',
-  display: 'flex',
-  flexDirection: 'column',
-};
 
 const iconBtnStyle: CSSProperties = {
   width: 28,
@@ -221,12 +200,7 @@ export default function PipelineRunReplayPage() {
     runId: string;
   }>();
 
-  const exists = useMemo(() => {
-    if (!pipelineId) return false;
-    return loadPipeline(pipelineId) !== null;
-  }, [pipelineId]);
-
-  if (!pipelineId || !runId || !exists) {
+  if (!pipelineId || !runId) {
     return <Navigate to="/pipelines" replace />;
   }
 
@@ -254,106 +228,39 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
   const navigate = useNavigate();
   const editor = usePipelineEditor();
   const runs = usePipelineRuns();
-  const { definition, selectedNodeId } = editor;
+  const { definition } = editor;
 
-  const run: PipelineRun | undefined = runs.runs[runId];
+  // Fetch run from API if not in WebSocket context (historical runs)
+  const [fetchedRun, setFetchedRun] = useState<PipelineRun | null>(null);
+  useEffect(() => {
+    if (runs.runs[runId]) return;
+    let cancelled = false;
+    import('../../api/pipelineRuns').then(({ getPipelineRun }) => {
+      getPipelineRun(pipelineId, runId).then((r) => {
+        if (!cancelled && r) setFetchedRun(r);
+      });
+    });
+    return () => { cancelled = true; };
+  }, [pipelineId, runId, runs.runs]);
 
-  // ── Per-run gateway channel subscription ─────────────────────────────
-  // Distributed-core emits some lifecycle events (run:orphaned,
-  // run:reassigned, join:waiting, join:fired) on `pipeline:run:{runId}` in
-  // addition to the firehose. The global `usePipelineSource` only subscribes
-  // to `pipeline:all`, so this hook subscribes the user's currently-viewed
-  // run channel for the lifetime of the replay page. No-op when the source
-  // mode is `'mock'` (in-browser executor handles its own dispatch).
+  const run: PipelineRun | undefined = runs.runs[runId] ?? fetchedRun ?? undefined;
+
   usePipelineRunChannelSubscription(runId, {
     enabled: getPipelineSource() === 'websocket',
   });
 
-  // ── Replay driver ────────────────────────────────────────────────────
-  // The Phase-1 scrubber drives the canvas by deriving a best-effort wire-
-  // event timeline from the persisted `PipelineRun` snapshot (see
-  // `replay/deriveEvents.ts`) and dispatching it through EventStreamContext
-  // — the same pipe the live executor uses. Phase 5 will swap the source
-  // to a true WAL replay from distributed-core's EventBus, keeping the same
-  // scrubber UI.
-  const replay = useReplayDriver(run ?? null);
-
-  // ── Keyboard shortcuts ───────────────────────────────────────────────
-  // The driver is a no-op when `run` is missing (totalEvents === 0), so the
-  // hook safely short-circuits in the fallback view.
-  useReplayKeyboard(replay, run !== undefined);
-
-  // ── Replay node/edge state overlay ──────────────────────────────────
-  // Derive per-node and per-edge visual states from the replay cursor so the
-  // canvas shows animated highlights (blue glow = active, green = completed,
-  // red = failed, edge pulse = data flowing).
-  const edgeList = useMemo(() => {
-    if (!definition) return [];
-    return definition.edges.map((e) => ({
-      id: e.id,
-      source: e.source,
-      target: e.target,
-    }));
-  }, [definition]);
-
-  const replayStates = useReplayNodeStates(replay, edgeList);
-
-  // Convert node states to CSS class names for the canvas overlay.
-  const replayNodeClasses = useMemo<Record<string, string>>(() => {
-    const classes: Record<string, string> = {};
-    for (const [nodeId, state] of Object.entries(replayStates.nodeStates)) {
-      switch (state) {
-        case 'running':
-          classes[nodeId] = 'node-replay-active';
-          break;
-        case 'completed':
-          classes[nodeId] = 'node-replay-completed';
-          break;
-        case 'failed':
-          classes[nodeId] = 'node-replay-failed';
-          break;
-        default:
-          break;
-      }
-    }
-    return classes;
-  }, [replayStates.nodeStates]);
-
-  // ── Cost estimate ────────────────────────────────────────────────────
   const runCost = useRunCost(run ?? null);
 
-  // ── Node type map for StepTimeline ──────────────────────────────────
-  const nodeTypesMap = useMemo<Record<string, NodeType>>(() => {
-    const map: Record<string, NodeType> = {};
+  // ── Node data map — carries full config for each node ────────────────
+  const nodeDataMap = useMemo<Record<string, { type: NodeType; data: Record<string, unknown> }>>(() => {
+    const map: Record<string, { type: NodeType; data: Record<string, unknown> }> = {};
     if (!definition) return map;
     for (const node of definition.nodes) {
-      map[node.id] = node.data.type as NodeType;
+      map[node.id] = { type: node.data.type as NodeType, data: node.data as unknown as Record<string, unknown> };
     }
     return map;
   }, [definition]);
 
-  // Track which step is hovered in the timeline (for future canvas highlighting)
-  const [, setTimelineHoveredStep] = useState<string | null>(null);
-  const handleTimelineStepHover = useCallback((stepId: string | null) => {
-    setTimelineHoveredStep(stepId);
-    // Future: highlight the corresponding node on the canvas
-  }, []);
-
-  // Context inspector — shows context snapshots at each step boundary.
-  // When replaying, the inspected step follows the scrubber's active step
-  // (unless the user has manually selected a different step).
-  const [manualInspectedStepId, setManualInspectedStepId] = useState<string | null>(null);
-  const inspectedStepId = manualInspectedStepId ?? replayStates.activeStepId;
-  const setInspectedStepId = useCallback((stepId: string | null) => {
-    setManualInspectedStepId(stepId);
-  }, []);
-
-  // Clear manual selection when playback starts so the inspector auto-follows.
-  useEffect(() => {
-    if (replay.state.playing) {
-      setManualInspectedStepId(null);
-    }
-  }, [replay.state.playing]);
 
   // ── Overflow menu ────────────────────────────────────────────────────
   const [menuOpen, setMenuOpen] = useState(false);
@@ -598,48 +505,557 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
         </div>
       </div>
 
-      {/* ── Workspace (canvas + config panel, no palette) ────────── */}
-      <div style={workspaceStyle}>
-        <div style={canvasAreaStyle}>
-          {/*
-            The scrubber below drives the canvas by replaying events from the
-            persisted run history. Derivation happens in
-            `replay/deriveEvents.ts` and is a Phase-1 stand-in — Phase 5 will
-            migrate to real WAL replay from distributed-core's EventBus so
-            token cadence, approval ordering, and any ResourceRouter events
-            land verbatim instead of being synthesized.
-          */}
-          <PipelineCanvas
-            replayEdgeStates={replayStates.edgeStates}
-            replayNodeClasses={replayNodeClasses}
+      {/* ── Threaded step detail — fills workspace ─────────────────── */}
+      <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+        <div style={{ flex: 1, overflow: 'auto', padding: '20px 28px', background: colors.surface }}>
+          {/* Run summary header */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 20 }}>
+            <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: colors.textPrimary }}>
+              Steps ({Object.keys(run.steps).length})
+            </h3>
+            <span style={{ fontSize: 12, color: colors.textTertiary }}>
+              {run.startedAt ? new Date(run.startedAt).toLocaleTimeString() : ''} — {run.completedAt ? new Date(run.completedAt).toLocaleTimeString() : 'in progress'}
+            </span>
+            {run.durationMs != null && (
+              <span style={{ fontSize: 12, color: colors.textSecondary, marginLeft: 'auto' }}>
+                Total: {run.durationMs < 1000 ? `${run.durationMs}ms` : `${(run.durationMs / 1000).toFixed(1)}s`}
+              </span>
+            )}
+          </div>
+
+          {/* Run-level error (top) */}
+          {run.error && (
+            <div style={{
+              marginBottom: 16,
+              padding: '12px 16px',
+              background: '#fef2f2',
+              border: '1px solid #fecaca',
+              borderRadius: 8,
+              fontSize: 13,
+              color: '#991b1b',
+            }}>
+              <strong>Run failed:</strong> {run.error.message}
+              {run.error.nodeId && run.error.nodeId !== 'unknown' && (
+                <span style={{ marginLeft: 8, fontSize: 11, color: '#b91c1c' }}>
+                  at node {run.error.nodeId.slice(0, 8)}
+                </span>
+              )}
+            </div>
+          )}
+
+          {/* Threaded step list with fork nesting */}
+          <StepTree
+            steps={run.steps}
+            nodeDataMap={nodeDataMap}
+            edges={definition?.edges}
           />
-          {/* ── Execution log (historical events from replay) ────── */}
-          <ExecutionLog />
         </div>
-        {selectedNodeId !== null ? <ConfigPanel /> : null}
       </div>
 
-      {/* ── Step execution timeline ──────────────────────────────── */}
-      <div style={{ padding: '0 12px 8px', flexShrink: 0 }}>
-        <StepTimeline
-          run={run}
-          nodeTypes={nodeTypesMap}
-          onStepHover={handleTimelineStepHover}
-          onStepClick={setInspectedStepId}
-        />
-      </div>
-
-      {/* ── Context inspector ───────────────────────────────────── */}
-      <div style={{ padding: '0 12px 8px', flexShrink: 0 }}>
-        <ContextInspector
-          run={run ?? null}
-          activeStepId={inspectedStepId}
-          onStepSelect={setInspectedStepId}
-        />
-      </div>
-
-      {/* ── Scrubber strip (Phase 1 wired) ───────────────────────── */}
-      <Scrubber replay={replay} />
     </div>
   );
+}
+
+// ---------------------------------------------------------------------------
+// StepTree — builds a nested tree from steps + edges, fork children indented
+// ---------------------------------------------------------------------------
+
+interface StepTreeProps {
+  steps: Record<string, StepExecution>;
+  nodeDataMap: Record<string, { type: NodeType; data: Record<string, unknown> }>;
+  edges?: PipelineEdge[];
+}
+
+interface StepTreeNode {
+  stepId: string;
+  step: StepExecution;
+  branch?: string;
+  children: StepTreeNode[];
+}
+
+function StepTree({ steps, nodeDataMap, edges }: StepTreeProps) {
+  const tree = useMemo(() => {
+    const sorted = Object.entries(steps).sort(([, a], [, b]) => {
+      const aT = a.completedAt ? Date.parse(a.completedAt) - (a.durationMs ?? 0) : 0;
+      const bT = b.completedAt ? Date.parse(b.completedAt) - (b.durationMs ?? 0) : 0;
+      return aT - bT;
+    });
+
+    if (!edges || edges.length === 0) {
+      return sorted.map(([stepId, step]) => ({
+        stepId,
+        step,
+        children: [],
+      }));
+    }
+
+    // Resolve composite step keys like "llm-1:2" back to base nodeId "llm-1"
+    const baseNodeId = (key: string) => {
+      const colonIdx = key.lastIndexOf(':');
+      if (colonIdx > 0) {
+        const suffix = key.slice(colonIdx + 1);
+        if (/^\d+$/.test(suffix)) return key.slice(0, colonIdx);
+      }
+      return key;
+    };
+
+    // Find fork nodes present in this run
+    const forkNodes = new Set<string>();
+    for (const [id] of sorted) {
+      const base = baseNodeId(id);
+      if (nodeDataMap[base]?.type === 'fork') forkNodes.add(base);
+    }
+
+    // Build per-branch edges: forkId → [{branch, targetNodeId}]
+    // Each branch edge claims exactly ONE step execution from that target nodeId
+    const branchEdges: { forkId: string; branch: string; targetNodeId: string }[] = [];
+    for (const edge of edges) {
+      if (forkNodes.has(edge.source) && edge.sourceHandle.startsWith('branch-')) {
+        branchEdges.push({ forkId: edge.source, branch: edge.sourceHandle, targetNodeId: edge.target });
+      }
+    }
+
+    // Each branch edge claims exactly one step execution. When the same node
+    // executes multiple times (composite keys), each branch gets one; extras
+    // stay top-level. Steps are sorted by start time so earlier executions
+    // are claimed first.
+    const claimed = new Set<string>();
+    const forkChildren = new Map<string, StepTreeNode[]>();
+
+    for (const { forkId, branch, targetNodeId } of branchEdges) {
+      const forkKey = sorted.find(([id]) => baseNodeId(id) === forkId)?.[0] ?? forkId;
+      if (!forkChildren.has(forkKey)) forkChildren.set(forkKey, []);
+
+      // Find first unclaimed step whose baseNodeId matches this branch target
+      const match = sorted.find(([id]) => baseNodeId(id) === targetNodeId && !claimed.has(id));
+      if (!match) continue;
+
+      const [stepId, step] = match;
+      claimed.add(stepId);
+      forkChildren.get(forkKey)!.push({ stepId, step, branch, children: [] });
+    }
+
+    // Build tree: unclaimed steps are top-level roots
+    const rootNodes: StepTreeNode[] = [];
+    for (const [stepId, step] of sorted) {
+      if (claimed.has(stepId)) continue;
+      rootNodes.push({ stepId, step, children: [] });
+    }
+
+    // Attach children to their fork nodes
+    for (const node of rootNodes) {
+      const children = forkChildren.get(node.stepId);
+      if (children) node.children = children;
+    }
+
+    return rootNodes;
+  }, [steps, nodeDataMap, edges]);
+
+  // Resolve composite key to base nodeId for lookups
+  const resolveNode = (stepId: string) => {
+    if (nodeDataMap[stepId]) return nodeDataMap[stepId];
+    const colonIdx = stepId.lastIndexOf(':');
+    if (colonIdx > 0 && /^\d+$/.test(stepId.slice(colonIdx + 1))) {
+      return nodeDataMap[stepId.slice(0, colonIdx)];
+    }
+    return undefined;
+  };
+
+  return (
+    <div style={{ position: 'relative' }}>
+      {/* Thread line */}
+      <div style={{
+        position: 'absolute',
+        left: 15,
+        top: 24,
+        bottom: 24,
+        width: 2,
+        background: colors.border,
+        borderRadius: 1,
+      }} />
+
+      {tree.map((node, idx) => (
+        <React.Fragment key={node.stepId}>
+          <StepThread
+            stepId={node.stepId}
+            step={node.step}
+            index={idx}
+            nodeType={resolveNode(node.stepId)?.type ?? 'unknown'}
+            nodeConfig={resolveNode(node.stepId)?.data}
+          />
+          {/* Nested branch children — grouped by branch */}
+          {node.children.length > 0 && (() => {
+            const branches = new Map<string, StepTreeNode[]>();
+            for (const child of node.children) {
+              const key = child.branch ?? 'default';
+              if (!branches.has(key)) branches.set(key, []);
+              branches.get(key)!.push(child);
+            }
+            let childCounter = idx + 1;
+            return (
+              <div style={{ marginLeft: 36, paddingLeft: 20, borderLeft: `2px dashed ${colors.border}`, marginBottom: 4 }}>
+                {Array.from(branches.entries()).map(([branch, children], branchIdx) => (
+                  <div key={branch}>
+                    <div style={{
+                      fontSize: 10,
+                      fontWeight: 600,
+                      color: colors.textTertiary,
+                      textTransform: 'uppercase',
+                      padding: '4px 0 2px',
+                      marginTop: branchIdx === 0 ? 4 : 8,
+                    }}>
+                      {branch.replace('-', ' ')}
+                    </div>
+                    {children.map((child) => {
+                      const thisIdx = childCounter++;
+                      return (
+                        <StepThread
+                          key={child.stepId}
+                          stepId={child.stepId}
+                          step={child.step}
+                          index={thisIdx}
+                          nodeType={resolveNode(child.stepId)?.type ?? 'unknown'}
+                          nodeConfig={resolveNode(child.stepId)?.data}
+                        />
+                      );
+                    })}
+                  </div>
+                ))}
+              </div>
+            );
+          })()}
+        </React.Fragment>
+      ))}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// StepThread — expandable threaded step card
+// ---------------------------------------------------------------------------
+
+interface StepThreadProps {
+  stepId: string;
+  step: StepExecution;
+  index: number;
+  nodeType: string;
+  nodeConfig?: Record<string, unknown>;
+}
+
+function StepThread({ stepId, step, index, nodeType, nodeConfig }: StepThreadProps) {
+  const [expanded, setExpanded] = useState(false);
+
+  const output = step.output as Record<string, unknown> | undefined;
+  const llmResponse = output?.response as string | undefined;
+  const llmData = step.llm;
+  const input = step.input as Record<string, unknown> | undefined;
+  const statusColor = step.status === 'completed' ? '#16a34a'
+    : step.status === 'failed' ? '#dc2626'
+    : step.status === 'running' ? '#2563eb' : '#94a3b8';
+
+  return (
+    <div style={{ position: 'relative', paddingLeft: 36, marginBottom: 4 }}>
+      {/* Thread node dot */}
+      <div style={{
+        position: 'absolute',
+        left: 10,
+        top: 14,
+        width: 12,
+        height: 12,
+        borderRadius: '50%',
+        background: statusColor,
+        border: '2px solid #fff',
+        boxShadow: '0 0 0 1px ' + colors.border,
+        zIndex: 1,
+      }} />
+
+      {/* Collapsed row — always clickable */}
+      <div
+        onClick={() => setExpanded(!expanded)}
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 10,
+          padding: '10px 14px',
+          background: expanded ? colors.surfaceInset : colors.surface,
+          border: `1px solid ${expanded ? statusColor + '40' : colors.border}`,
+          borderRadius: expanded ? '8px 8px 0 0' : 8,
+          cursor: 'pointer',
+          transition: 'background 0.1s',
+        }}
+      >
+        <span style={{
+          fontSize: 10,
+          color: colors.textTertiary,
+          transform: expanded ? 'rotate(90deg)' : 'rotate(0deg)',
+          transition: 'transform 0.15s',
+          flexShrink: 0,
+        }}>
+          ▶
+        </span>
+        <span style={{
+          fontSize: 10, fontWeight: 700, color: '#fff', background: statusColor,
+          padding: '2px 6px', borderRadius: 3, textTransform: 'uppercase', flexShrink: 0,
+        }}>
+          {step.status}
+        </span>
+        <span style={{ fontSize: 13, fontWeight: 600, color: colors.textPrimary }}>
+          {index + 1}. {nodeType}
+        </span>
+        <span style={{ fontSize: 11, fontFamily: 'monospace', color: colors.textTertiary }}>
+          {stepId.slice(0, 8)}
+        </span>
+        {step.durationMs != null && (
+          <span style={{ fontSize: 11, color: colors.textTertiary, marginLeft: 'auto' }}>
+            {step.durationMs < 1000 ? `${step.durationMs}ms` : `${(step.durationMs / 1000).toFixed(1)}s`}
+          </span>
+        )}
+        {llmData && (
+          <span style={{ fontSize: 10, color: colors.textTertiary, fontFamily: 'monospace' }}>
+            {llmData.tokensIn + llmData.tokensOut} tok
+          </span>
+        )}
+        {output?.tokensIn != null && !llmData && (
+          <span style={{ fontSize: 10, color: colors.textTertiary, fontFamily: 'monospace' }}>
+            {Number(output.tokensIn) + Number(output.tokensOut)} tok
+          </span>
+        )}
+      </div>
+
+      {/* Expanded detail panel — always available */}
+      {expanded && (
+        <div style={{
+          border: `1px solid ${statusColor}40`,
+          borderTop: 'none',
+          borderRadius: '0 0 8px 8px',
+          background: colors.surface,
+          overflow: 'hidden',
+        }}>
+          {/* Event timeline table */}
+          <StepSection title="Execution Timeline">
+            <table style={{ width: '100%', fontSize: 11, borderCollapse: 'collapse', fontFamily: 'monospace' }}>
+              <thead>
+                <tr style={{ borderBottom: `1px solid ${colors.border}` }}>
+                  <th style={thStyle}>Event</th>
+                  <th style={thStyle}>Time</th>
+                  <th style={thStyle}>Detail</th>
+                </tr>
+              </thead>
+              <tbody>
+                {step.startedAt && (
+                  <tr style={{ borderBottom: `1px solid ${colors.border}` }}>
+                    <td style={tdStyle}><span style={eventChipStyle('#2563eb')}>started</span></td>
+                    <td style={tdStyle}>{new Date(step.startedAt).toLocaleTimeString()}</td>
+                    <td style={tdStyle}>Node {stepId.slice(0, 8)} ({nodeType}) began execution</td>
+                  </tr>
+                )}
+                {llmData?.streamOpened && (
+                  <tr style={{ borderBottom: `1px solid ${colors.border}` }}>
+                    <td style={tdStyle}><span style={eventChipStyle('#7c3aed')}>stream.opened</span></td>
+                    <td style={tdStyle}>—</td>
+                    <td style={tdStyle}>LLM stream connection established</td>
+                  </tr>
+                )}
+                {llmData?.firstTokenLatencyMs != null && (
+                  <tr style={{ borderBottom: `1px solid ${colors.border}` }}>
+                    <td style={tdStyle}><span style={eventChipStyle('#7c3aed')}>first.token</span></td>
+                    <td style={tdStyle}>+{llmData.firstTokenLatencyMs}ms</td>
+                    <td style={tdStyle}>First token received from LLM</td>
+                  </tr>
+                )}
+                {step.completedAt && step.status === 'completed' && (
+                  <tr style={{ borderBottom: `1px solid ${colors.border}` }}>
+                    <td style={tdStyle}><span style={eventChipStyle('#16a34a')}>completed</span></td>
+                    <td style={tdStyle}>{new Date(step.completedAt).toLocaleTimeString()}</td>
+                    <td style={tdStyle}>
+                      Finished in {step.durationMs != null ? (step.durationMs < 1000 ? `${step.durationMs}ms` : `${(step.durationMs / 1000).toFixed(1)}s`) : '—'}
+                    </td>
+                  </tr>
+                )}
+                {step.status === 'failed' && (
+                  <tr style={{ borderBottom: `1px solid ${colors.border}` }}>
+                    <td style={tdStyle}><span style={eventChipStyle('#dc2626')}>failed</span></td>
+                    <td style={tdStyle}>{step.completedAt ? new Date(step.completedAt).toLocaleTimeString() : '—'}</td>
+                    <td style={tdStyle}>{step.error ?? 'Unknown error'}</td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </StepSection>
+
+          {/* Node configuration — the actual inputs defined on the node */}
+          <StepSection title="Node Configuration">
+            {nodeConfig && Object.keys(nodeConfig).length > 1 ? (
+              <div style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '4px 16px', fontSize: 12 }}>
+                {Object.entries(nodeConfig)
+                  .filter(([k]) => k !== 'type')
+                  .map(([key, value]) => (
+                    <React.Fragment key={key}>
+                      <span style={{ color: colors.textTertiary, fontWeight: 500 }}>{key}</span>
+                      <span style={{
+                        fontFamily: typeof value === 'string' && value.length > 60 ? 'inherit' : 'monospace',
+                        color: colors.textSecondary,
+                        whiteSpace: typeof value === 'string' && value.length > 60 ? 'pre-wrap' : 'nowrap',
+                        wordBreak: 'break-word',
+                      }}>
+                        {typeof value === 'string' ? value : JSON.stringify(value)}
+                      </span>
+                    </React.Fragment>
+                  ))}
+              </div>
+            ) : (
+              <span style={{ fontSize: 12, color: colors.textTertiary, fontStyle: 'italic' }}>No configuration</span>
+            )}
+          </StepSection>
+
+          {/* Runtime input context passed to this step */}
+          {input && Object.keys(input).length > 0 && (
+            <StepSection title="Runtime Input">
+              <pre style={codeBlockStyle}>
+                {JSON.stringify(input, null, 2)}
+              </pre>
+            </StepSection>
+          )}
+
+          {/* LLM Prompt (actual resolved prompt sent) */}
+          {llmData?.prompt && (
+            <StepSection title="Resolved Prompt">
+              <div style={proseBlockStyle}>
+                {llmData.prompt}
+              </div>
+            </StepSection>
+          )}
+
+          {/* LLM Response / Output */}
+          {(llmResponse || llmData?.response) ? (
+            <StepSection title="Response">
+              <div style={proseBlockStyle}>
+                {llmResponse ?? llmData?.response}
+              </div>
+            </StepSection>
+          ) : (
+            <StepSection title="Output">
+              {output && Object.keys(output).length > 0 ? (
+                <pre style={codeBlockStyle}>
+                  {JSON.stringify(output, null, 2)}
+                </pre>
+              ) : (
+                <span style={{ fontSize: 12, color: colors.textTertiary, fontStyle: 'italic' }}>No output data</span>
+              )}
+            </StepSection>
+          )}
+
+          {/* Token usage / LLM stats */}
+          {(llmData || output?.tokensIn != null) && (
+            <StepSection title="Token Usage">
+              <div style={{ display: 'flex', gap: 20, flexWrap: 'wrap', fontSize: 12, color: colors.textSecondary }}>
+                <span>Tokens in: <strong>{String(llmData?.tokensIn ?? output?.tokensIn ?? '—')}</strong></span>
+                <span>Tokens out: <strong>{String(llmData?.tokensOut ?? output?.tokensOut ?? '—')}</strong></span>
+                {llmData?.firstTokenLatencyMs != null && (
+                  <span>First token: <strong>{llmData.firstTokenLatencyMs}ms</strong></span>
+                )}
+              </div>
+            </StepSection>
+          )}
+
+          {/* Error */}
+          {step.error && (
+            <StepSection title="Error">
+              <div style={{
+                padding: '8px 12px',
+                background: '#fef2f2',
+                border: '1px solid #fecaca',
+                borderRadius: 6,
+                fontSize: 12,
+                color: '#991b1b',
+                fontFamily: 'monospace',
+                whiteSpace: 'pre-wrap',
+              }}>
+                {step.error}
+              </div>
+            </StepSection>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// StepSection — labeled subsection within expanded step
+// ---------------------------------------------------------------------------
+
+function StepSection({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <div style={{ padding: '10px 16px', borderTop: `1px solid ${colors.border}` }}>
+      <div style={{
+        fontSize: 10,
+        fontWeight: 700,
+        color: colors.textTertiary,
+        textTransform: 'uppercase',
+        letterSpacing: '0.5px',
+        marginBottom: 6,
+      }}>
+        {title}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+const codeBlockStyle: CSSProperties = {
+  margin: 0,
+  padding: '8px 12px',
+  background: colors.surfaceInset,
+  border: `1px solid ${colors.border}`,
+  borderRadius: 6,
+  fontSize: 11,
+  fontFamily: 'monospace',
+  color: colors.textSecondary,
+  whiteSpace: 'pre-wrap',
+  wordBreak: 'break-word',
+  maxHeight: 300,
+  overflow: 'auto',
+};
+
+const proseBlockStyle: CSSProperties = {
+  padding: '10px 14px',
+  background: colors.surfaceInset,
+  border: `1px solid ${colors.border}`,
+  borderRadius: 6,
+  fontSize: 13,
+  color: colors.textPrimary,
+  whiteSpace: 'pre-wrap',
+  wordBreak: 'break-word',
+  lineHeight: 1.6,
+  maxHeight: 400,
+  overflow: 'auto',
+};
+
+const thStyle: CSSProperties = {
+  textAlign: 'left',
+  padding: '4px 8px',
+  fontSize: 10,
+  fontWeight: 600,
+  color: colors.textTertiary,
+  textTransform: 'uppercase',
+};
+
+const tdStyle: CSSProperties = {
+  padding: '5px 8px',
+  fontSize: 11,
+  color: colors.textSecondary,
+  verticalAlign: 'top',
+};
+
+function eventChipStyle(color: string): CSSProperties {
+  return {
+    display: 'inline-block',
+    padding: '1px 6px',
+    borderRadius: 3,
+    fontSize: 10,
+    fontWeight: 600,
+    background: color + '18',
+    color,
+  };
 }

@@ -277,6 +277,7 @@ function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdge
     addEdge: addDefEdge,
     removeEdge: removeDefEdge,
     removeNode,
+    duplicateNodes,
     selectedNodeId,
     setSelectedNodeId,
     updateNodeData,
@@ -304,6 +305,7 @@ function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdge
   const [showMiniMap, setShowMiniMap] = useState(true);
   const [showControls, setShowControls] = useState(true);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const clipboardRef = useRef<string | null>(null);
 
   // Quick-insert popover state (per §18.4.3 / §18.11). `anchor` is the screen
   // coord where the popover paints; `flowPosition` is the React-Flow-space
@@ -366,6 +368,13 @@ function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdge
     onToggleBreakpoint?.(nodeMenu.nodeId);
     setNodeMenu(null);
   }, [nodeMenu, onToggleBreakpoint]);
+
+  const handleDuplicateFromMenu = useCallback(() => {
+    if (!nodeMenu) return;
+    const newIds = duplicateNodes([nodeMenu.nodeId]);
+    if (newIds.length > 0) setSelectedNodeId(newIds[0]);
+    setNodeMenu(null);
+  }, [nodeMenu, duplicateNodes, setSelectedNodeId]);
 
   // Sync definition → React Flow state on load / upstream mutation. We only
   // overwrite fully when the id-set changes or positions drift; React Flow's
@@ -802,6 +811,29 @@ function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdge
         return;
       }
 
+      // ── Cmd+C — copy selected node to clipboard state ─────────────
+      if ((e.metaKey || e.ctrlKey) && e.key === 'c' && selectedNodeId) {
+        e.preventDefault();
+        clipboardRef.current = selectedNodeId;
+        return;
+      }
+
+      // ── Cmd+V — paste (duplicate) the copied node ─────────────────
+      if ((e.metaKey || e.ctrlKey) && e.key === 'v' && clipboardRef.current) {
+        e.preventDefault();
+        const newIds = duplicateNodes([clipboardRef.current]);
+        if (newIds.length > 0) setSelectedNodeId(newIds[0]);
+        return;
+      }
+
+      // ── Cmd+D — duplicate selected node in place ──────────────────
+      if ((e.metaKey || e.ctrlKey) && e.key === 'd' && selectedNodeId) {
+        e.preventDefault();
+        const newIds = duplicateNodes([selectedNodeId]);
+        if (newIds.length > 0) setSelectedNodeId(newIds[0]);
+        return;
+      }
+
       // ── Arrow keys — Shift nudges by 8px, plain arrows are swallowed
       // so React Flow's built-in arrow-key node-move (a11y default) doesn't
       // double-fire alongside our handler.
@@ -1148,6 +1180,27 @@ function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdge
             }}
           >
             📋 Copy node id
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={handleDuplicateFromMenu}
+            data-testid="ctx-duplicate"
+            style={{
+              display: 'block',
+              width: '100%',
+              textAlign: 'left',
+              padding: '8px 12px',
+              border: 'none',
+              background: 'transparent',
+              color: colors.textPrimary,
+              fontSize: 13,
+              cursor: 'pointer',
+              borderRadius: 4,
+              fontFamily: 'inherit',
+            }}
+          >
+            📑 Duplicate node
           </button>
           {onToggleBreakpoint ? (
             <button

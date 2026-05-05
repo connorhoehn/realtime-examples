@@ -39,10 +39,16 @@ export async function listPipelineRuns(
     const data = await res.json();
     // Backend returns `runId`; frontend type uses `id`. Map here at the boundary.
     if (Array.isArray(data.runs)) {
-      data.runs = data.runs.map((r: Record<string, unknown>) => ({
-        ...r,
-        id: r.id ?? r.runId,
-      }));
+      data.runs = data.runs
+        .map((r: Record<string, unknown>) => ({
+          ...r,
+          id: r.id ?? r.runId,
+        }))
+        .sort((a: Record<string, unknown>, b: Record<string, unknown>) => {
+          const aT = a.startedAt ? new Date(a.startedAt as string).getTime() : 0;
+          const bT = b.startedAt ? new Date(b.startedAt as string).getTime() : 0;
+          return bT - aT;
+        });
     }
     return data;
   } catch (err) {

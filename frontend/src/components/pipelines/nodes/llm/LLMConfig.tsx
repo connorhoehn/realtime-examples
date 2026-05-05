@@ -30,8 +30,9 @@ const MODELS_BY_PROVIDER: Record<LLMProvider, string[]> = {
     'claude-haiku-4-5-20251001',
   ],
   bedrock: [
-    'anthropic.claude-opus-4-7-v1:0',
-    'anthropic.claude-sonnet-4-6-v1:0',
+    'claude-opus-4-7',
+    'claude-sonnet-4-6',
+    'claude-haiku-4-5-20251001',
   ],
 };
 

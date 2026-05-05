@@ -1306,26 +1306,6 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
         </button>
 
 
-        <button
-          type="button"
-          onClick={() => navigate('/pipelines/dlq')}
-          title="Dead Letter Queue inspector"
-          style={{
-            padding: '6px 12px',
-            fontSize: 13,
-            fontWeight: 600,
-            background: 'transparent',
-            color: colors.textSecondary,
-            border: `1px solid ${colors.border}`,
-            borderRadius: 6,
-            cursor: 'pointer',
-            fontFamily: 'inherit',
-            flexShrink: 0,
-          }}
-          data-testid="dlq-button"
-        >
-          DLQ
-        </button>
 
         <button
           type="button"
