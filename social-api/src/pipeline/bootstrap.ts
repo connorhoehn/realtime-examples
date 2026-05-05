@@ -34,8 +34,17 @@
 //                                'udp'. Default 'in-memory'. Single-process
 //                                deploys must use 'in-memory'; the other
 //                                transports are reserved for Phase 4 multi-node.
-//   PIPELINE_CLUSTER_BASE_PORT  Local bind port for non-in-memory transports.
-//                                Default 0 (ephemeral).
+//   PIPELINE_TRANSPORT_PORT     Local bind port for non-in-memory transports.
+//                                Default 7100 (matches Phase 4 planning).
+//   SEED_NODES                  Comma-separated host:port list for TCP
+//                                transport discovery (e.g.
+//                                "social-api-0:7100,social-api-1:7100").
+//                                Only used when PIPELINE_CLUSTER_TRANSPORT=tcp.
+//   PIPELINE_PUBSUB_MODE        'memory' | 'redis'. Default 'memory'. Multi-node
+//                                deploys use 'redis' for cross-replica pubsub.
+//   REDIS_URL                   Redis connection string. Required when
+//                                PIPELINE_PUBSUB_MODE=redis (e.g.
+//                                "redis://localhost:6379").
 //   PIPELINE_WAL_PATH           EventBus WAL path. When set, pipeline run
 //                                state survives restart. Default:
 //                                  '/var/lib/social-api/pipeline-wal.log' (prod)
@@ -76,8 +85,10 @@ import {
 import {
   buildClusterConfig,
   resolveRegistryMode,
+  resolvePubSubMode,
   type PipelineRegistryMode,
   type PipelineTransportKind,
+  type PipelinePubSubMode,
 } from './config/cluster';
 import { buildPipelineModuleConfig } from './config/pipelineModule';
 import { buildAppLayerRegistries } from './config/registries';
@@ -205,6 +216,9 @@ export interface BootstrapOptions {
 interface ResolvedBootstrapOptions {
   transport: PipelineTransportKind;
   basePort: number;
+  seedNodes: string[];
+  pubsubMode: PipelinePubSubMode;
+  redisUrl: string | undefined;
   walFilePath: string | undefined;
   walExplicitlyDisabled: boolean;
   identityFilePath: string | undefined;
@@ -227,10 +241,22 @@ function resolveOptions(opts: BootstrapOptions): ResolvedBootstrapOptions {
   const transport = (opts.transport
     ?? (process.env.PIPELINE_CLUSTER_TRANSPORT as BootstrapOptions['transport'])
     ?? 'in-memory') as PipelineTransportKind;
-  const basePort = opts.basePort ?? Number(process.env.PIPELINE_CLUSTER_BASE_PORT ?? '0');
+  const basePort = opts.basePort ?? Number(process.env.PIPELINE_TRANSPORT_PORT ?? '7100');
   if (!Number.isFinite(basePort) || basePort < 0) {
-    throw new Error(`[pipeline] PIPELINE_CLUSTER_BASE_PORT must be >= 0, got: ${basePort}`);
+    throw new Error(`[pipeline] PIPELINE_TRANSPORT_PORT must be >= 0, got: ${basePort}`);
   }
+
+  // Seed nodes for TCP transport discovery. Parse SEED_NODES env var as a
+  // comma-separated list of host:port entries.
+  const seedNodes: string[] = [];
+  const rawSeedNodes = process.env.SEED_NODES;
+  if (rawSeedNodes && rawSeedNodes.trim() !== '') {
+    seedNodes.push(...rawSeedNodes.split(',').map(s => s.trim()).filter(s => s !== ''));
+  }
+
+  // Pubsub mode: env var → fallback to 'memory'.
+  const pubsubMode: PipelinePubSubMode = resolvePubSubMode();
+  const redisUrl = process.env.REDIS_URL;
 
   // WAL path resolution: opts > env > default. The magic value 'disabled'
   // (env only) opts out → in-memory mode.
@@ -351,6 +377,9 @@ function resolveOptions(opts: BootstrapOptions): ResolvedBootstrapOptions {
   return {
     transport,
     basePort,
+    seedNodes,
+    pubsubMode,
+    redisUrl,
     walFilePath,
     walExplicitlyDisabled,
     identityFilePath,
@@ -388,6 +417,9 @@ export async function bootstrapPipeline(opts: BootstrapOptions = {}): Promise<Pi
   const {
     transport,
     basePort,
+    seedNodes,
+    pubsubMode,
+    redisUrl,
     walFilePath,
     walExplicitlyDisabled,
     identityFilePath,
@@ -447,6 +479,9 @@ export async function bootstrapPipeline(opts: BootstrapOptions = {}): Promise<Pi
     nodeId,
     transport,
     basePort,
+    seedNodes,
+    pubsubMode,
+    redisUrl,
     registryMode,
     registryWalFilePath,
     raftDataDir,
