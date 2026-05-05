@@ -169,6 +169,29 @@ const controlsStyleOverrides = `
       box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.4);
     }
   }
+  @keyframes node-replay-active-pulse {
+    0%, 100% { box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.35); }
+    50%      { box-shadow: 0 0 0 6px rgba(37, 99, 235, 0.15); }
+  }
+  .react-flow__node.node-replay-active {
+    border-radius: 8px;
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.35);
+    animation: node-replay-active-pulse 1.5s ease-in-out infinite;
+  }
+  .react-flow__node.node-replay-completed {
+    border-radius: 8px;
+    box-shadow: 0 0 0 3px rgba(22, 163, 74, 0.3);
+  }
+  .react-flow__node.node-replay-failed {
+    border-radius: 8px;
+    box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.3);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .react-flow__node.node-replay-active {
+      animation: none;
+      box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.4);
+    }
+  }
 `;
 
 // Fallback catch-all if `nodes/index.ts` hasn't populated yet — keeps the
@@ -234,9 +257,17 @@ interface CanvasInnerProps {
   errorNodeId?: string | null;
   /** Called once the error node's screen-space bounding box is known. */
   onErrorNodePosition?: (pos: { x: number; y: number } | null) => void;
+  /** Replay overlay: per-edge visual state (edge id -> EdgeState string). */
+  replayEdgeStates?: Record<string, string>;
+  /** Replay overlay: per-node CSS class (node id -> class name). */
+  replayNodeClasses?: Record<string, string>;
+  /** Current debug breakpoint nodeIds — rendered as red dots on those nodes. */
+  breakpoints?: Set<string>;
+  /** Toggle a breakpoint on a node. */
+  onToggleBreakpoint?: (nodeId: string) => void;
 }
 
-function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition }: CanvasInnerProps) {
+function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdgeStates, replayNodeClasses, breakpoints, onToggleBreakpoint }: CanvasInnerProps) {
   const {
     definition,
     addNode,
@@ -328,6 +359,12 @@ function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition }: CanvasIn
     setNodeMenu(null);
   }, [nodeMenu]);
 
+  const handleToggleBreakpointFromMenu = useCallback(() => {
+    if (!nodeMenu) return;
+    onToggleBreakpoint?.(nodeMenu.nodeId);
+    setNodeMenu(null);
+  }, [nodeMenu, onToggleBreakpoint]);
+
   // Sync definition → React Flow state on load / upstream mutation. We only
   // overwrite fully when the id-set changes or positions drift; React Flow's
   // internal drag state is left alone within a gesture to prevent jank.
@@ -381,6 +418,38 @@ function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition }: CanvasIn
       onErrorNodePosition?.({ x: rect.right, y: rect.top + rect.height / 2 });
     });
   }, [errorNodeId, setNodes, onErrorNodePosition]);
+
+  // ── Replay overlay: node classes ─────────────────────────────────────────
+  // When the replay scrubber provides per-node CSS classes, apply them so
+  // nodes get glow/pulse animations corresponding to their execution state.
+  useEffect(() => {
+    if (!replayNodeClasses) return;
+    setNodes((curr) =>
+      curr.map((n) => {
+        const replayClass = replayNodeClasses[n.id] ?? '';
+        // Preserve errorNodeId highlight if it exists.
+        const errorClass = (n.id === errorNodeId) ? 'node-error' : '';
+        const combined = [errorClass, replayClass].filter(Boolean).join(' ') || undefined;
+        return { ...n, className: combined };
+      }),
+    );
+  }, [replayNodeClasses, errorNodeId, setNodes]);
+
+  // ── Replay overlay: edge states ──────────────────────────────────────────
+  // When the replay scrubber provides per-edge states, update edge data so
+  // the AnimatedEdge component renders the correct stroke/animation.
+  useEffect(() => {
+    if (!replayEdgeStates) return;
+    setEdges((curr) =>
+      curr.map((e) => {
+        const state = replayEdgeStates[e.id];
+        if (!state) return e;
+        const data = (e.data ?? {}) as Record<string, unknown>;
+        if (data.state === state) return e;
+        return { ...e, data: { ...data, state } };
+      }),
+    );
+  }, [replayEdgeStates, setEdges]);
 
   // -------------------------------------------------------------------------
   // Handlers
@@ -1042,6 +1111,29 @@ function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition }: CanvasIn
           >
             📋 Copy node id
           </button>
+          {onToggleBreakpoint ? (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={handleToggleBreakpointFromMenu}
+              data-testid="ctx-toggle-breakpoint"
+              style={{
+                display: 'block',
+                width: '100%',
+                textAlign: 'left',
+                padding: '8px 12px',
+                border: 'none',
+                background: 'transparent',
+                color: breakpoints?.has(nodeMenu.nodeId) ? '#dc2626' : colors.textPrimary,
+                fontSize: 13,
+                cursor: 'pointer',
+                borderRadius: 4,
+                fontFamily: 'inherit',
+              }}
+            >
+              {breakpoints?.has(nodeMenu.nodeId) ? '🔴 Remove Breakpoint' : '🔴 Toggle Breakpoint'}
+            </button>
+          ) : null}
         </div>
       ) : null}
     </div>
@@ -1063,12 +1155,34 @@ export interface PipelineCanvasProps {
   errorNodeId?: string | null;
   /** Called once the error node's screen-space bounding box is known. */
   onErrorNodePosition?: (pos: { x: number; y: number } | null) => void;
+  /**
+   * Replay overlay: per-edge visual state driven by the scrubber. When set,
+   * edges are updated each tick to reflect the replay cursor position.
+   */
+  replayEdgeStates?: Record<string, string>;
+  /**
+   * Replay overlay: per-node CSS class names (e.g. 'node-replay-active',
+   * 'node-replay-completed') driven by the scrubber cursor.
+   */
+  replayNodeClasses?: Record<string, string>;
+  /** Current debug breakpoint nodeIds. */
+  breakpoints?: Set<string>;
+  /** Toggle a breakpoint on a node (from context menu). */
+  onToggleBreakpoint?: (nodeId: string) => void;
 }
 
-export default function PipelineCanvas({ onFilterLog, errorNodeId, onErrorNodePosition }: PipelineCanvasProps = {}) {
+export default function PipelineCanvas({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdgeStates, replayNodeClasses, breakpoints, onToggleBreakpoint }: PipelineCanvasProps = {}) {
   return (
     <ReactFlowProvider>
-      <CanvasInner onFilterLog={onFilterLog} errorNodeId={errorNodeId} onErrorNodePosition={onErrorNodePosition} />
+      <CanvasInner
+        onFilterLog={onFilterLog}
+        errorNodeId={errorNodeId}
+        onErrorNodePosition={onErrorNodePosition}
+        replayEdgeStates={replayEdgeStates}
+        replayNodeClasses={replayNodeClasses}
+        breakpoints={breakpoints}
+        onToggleBreakpoint={onToggleBreakpoint}
+      />
     </ReactFlowProvider>
   );
 }

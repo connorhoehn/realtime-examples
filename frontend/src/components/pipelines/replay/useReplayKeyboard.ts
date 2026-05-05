@@ -17,13 +17,15 @@
 //   Home                Seek to start
 //   End                 Seek to end
 //   0–9                 Seek to 0% / 10% / … / 90%
+//   [                   Decrease playback speed
+//   ]                   Increase playback speed
 //
 // `?` (open shortcut help) is intentionally handled globally in
 // `AppLayout.tsx` — we don't duplicate it here, otherwise both handlers fire.
 
 import { useEffect } from 'react';
 
-import type { ReplayDriver } from './useReplayDriver';
+import type { ReplayDriver, ReplaySpeed } from './useReplayDriver';
 
 /**
  * Returns `true` if `el` is an editable surface that should swallow keys
@@ -121,6 +123,28 @@ export function useReplayKeyboard(
         case 'End': {
           e.preventDefault();
           driver.seek(total);
+          return;
+        }
+
+        case '[': {
+          // Decrease playback speed.
+          e.preventDefault();
+          const speeds: ReplaySpeed[] = [0.5, 1, 2, 4, 'instant'];
+          const currentIdx = speeds.indexOf(driver.state.speedMultiplier);
+          if (currentIdx > 0) {
+            driver.setSpeed(speeds[currentIdx - 1]);
+          }
+          return;
+        }
+
+        case ']': {
+          // Increase playback speed.
+          e.preventDefault();
+          const speeds: ReplaySpeed[] = [0.5, 1, 2, 4, 'instant'];
+          const currentIdx = speeds.indexOf(driver.state.speedMultiplier);
+          if (currentIdx < speeds.length - 1) {
+            driver.setSpeed(speeds[currentIdx + 1]);
+          }
           return;
         }
 

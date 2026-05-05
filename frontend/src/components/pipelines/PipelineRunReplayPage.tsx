@@ -36,6 +36,7 @@ import ExecutionLog from './canvas/ExecutionLog';
 import { loadPipeline, duplicatePipeline } from './persistence/pipelineStorage';
 import { useReplayDriver } from './replay/useReplayDriver';
 import { useReplayKeyboard } from './replay/useReplayKeyboard';
+import { useReplayNodeStates } from './replay/useReplayNodeStates';
 import Scrubber from './replay/Scrubber';
 import { useRunCost } from './cost/useRunCost';
 import { formatUsd } from './cost/llmPricing';
@@ -282,6 +283,42 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
   // hook safely short-circuits in the fallback view.
   useReplayKeyboard(replay, run !== undefined);
 
+  // ── Replay node/edge state overlay ──────────────────────────────────
+  // Derive per-node and per-edge visual states from the replay cursor so the
+  // canvas shows animated highlights (blue glow = active, green = completed,
+  // red = failed, edge pulse = data flowing).
+  const edgeList = useMemo(() => {
+    if (!definition) return [];
+    return definition.edges.map((e) => ({
+      id: e.id,
+      source: e.source,
+      target: e.target,
+    }));
+  }, [definition]);
+
+  const replayStates = useReplayNodeStates(replay, edgeList);
+
+  // Convert node states to CSS class names for the canvas overlay.
+  const replayNodeClasses = useMemo<Record<string, string>>(() => {
+    const classes: Record<string, string> = {};
+    for (const [nodeId, state] of Object.entries(replayStates.nodeStates)) {
+      switch (state) {
+        case 'running':
+          classes[nodeId] = 'node-replay-active';
+          break;
+        case 'completed':
+          classes[nodeId] = 'node-replay-completed';
+          break;
+        case 'failed':
+          classes[nodeId] = 'node-replay-failed';
+          break;
+        default:
+          break;
+      }
+    }
+    return classes;
+  }, [replayStates.nodeStates]);
+
   // ── Cost estimate ────────────────────────────────────────────────────
   const runCost = useRunCost(run ?? null);
 
@@ -303,7 +340,20 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
   }, []);
 
   // Context inspector — shows context snapshots at each step boundary.
-  const [inspectedStepId, setInspectedStepId] = useState<string | null>(null);
+  // When replaying, the inspected step follows the scrubber's active step
+  // (unless the user has manually selected a different step).
+  const [manualInspectedStepId, setManualInspectedStepId] = useState<string | null>(null);
+  const inspectedStepId = manualInspectedStepId ?? replayStates.activeStepId;
+  const setInspectedStepId = useCallback((stepId: string | null) => {
+    setManualInspectedStepId(stepId);
+  }, []);
+
+  // Clear manual selection when playback starts so the inspector auto-follows.
+  useEffect(() => {
+    if (replay.state.playing) {
+      setManualInspectedStepId(null);
+    }
+  }, [replay.state.playing]);
 
   // ── Overflow menu ────────────────────────────────────────────────────
   const [menuOpen, setMenuOpen] = useState(false);
@@ -559,7 +609,10 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
             token cadence, approval ordering, and any ResourceRouter events
             land verbatim instead of being synthesized.
           */}
-          <PipelineCanvas />
+          <PipelineCanvas
+            replayEdgeStates={replayStates.edgeStates}
+            replayNodeClasses={replayNodeClasses}
+          />
           {/* ── Execution log (historical events from replay) ────── */}
           <ExecutionLog />
         </div>
