@@ -37,6 +37,7 @@ import {
 import { getPipelineSource } from './hooks/usePipelineSource';
 import type { WildcardEvent } from './context/EventStreamContext';
 import PipelineCanvas from './canvas/PipelineCanvas';
+import ErrorOverlay from './canvas/ErrorOverlay';
 import NodePalette from './canvas/NodePalette';
 import ConfigPanel from './canvas/ConfigPanel';
 import ExecutionLog from './canvas/ExecutionLog';
@@ -55,12 +56,15 @@ import IconPicker from '../shared/IconPicker';
 import TagEditor from '../shared/TagEditor';
 import { useToast } from '../shared/ToastProvider';
 import SimulatorPanel from './dev/SimulatorPanel';
+import LiveOutputPanel from './LiveOutputPanel';
+import PipelineRunsPanel from './PipelineRunsPanel';
 import SourceDiagnosticBanner from './diagnostics/SourceDiagnosticBanner';
 import { colors } from '../../constants/styles';
 import type {
   NodeType,
   PipelineDefinition,
   PipelineEventMap,
+  PipelineRunError,
   ValidationIssue,
 } from '../../types/pipeline';
 
@@ -438,6 +442,29 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
   // falling back to the most recent completed.
   const [currentRunId, setCurrentRunId] = useState<string | null>(null);
 
+  // ── Error drill-down state ──────────────────────────────────────────────
+  // When a run fails, we capture the error and highlight the failed node.
+  const [activeError, setActiveError] = useState<PipelineRunError | null>(null);
+  const [errorNodeAnchor, setErrorNodeAnchor] = useState<{ x: number; y: number } | null>(null);
+
+  const handleDismissError = useCallback(() => {
+    setActiveError(null);
+    setErrorNodeAnchor(null);
+  }, []);
+
+  const handleErrorNodePosition = useCallback(
+    (pos: { x: number; y: number } | null) => {
+      setErrorNodeAnchor(pos);
+    },
+    [],
+  );
+
+  const handleRetryFromError = useCallback(() => {
+    if (!activeError?.nodeId) return;
+    runs.retryFromStep(activeError.nodeId);
+    handleDismissError();
+  }, [activeError, runs, handleDismissError]);
+
   // Transient saving indicator — flips on any dirty→clean transition.
   const [savingFlash, setSavingFlash] = useState(false);
   const savingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -557,6 +584,8 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [clearRunsConfirmOpen, setClearRunsConfirmOpen] = useState(false);
   const [versionDiffOpen, setVersionDiffOpen] = useState(false);
+  // Live output panel — visible when a run is active. User can toggle.
+  const [liveOutputVisible, setLiveOutputVisible] = useState(true);
   // Dev-only simulator panel (Vite dev mode). Gated on `import.meta.env.DEV`
   // so the state declaration is harmless in production — SimulatorPanel itself
   // is a no-op when !DEV.
@@ -1184,6 +1213,12 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
             : null
         }
         onClearFilter={clearLogFilter}
+      />
+
+      {/* ── Live LLM output panel (bottom drawer) ────────────────── */}
+      <LiveOutputPanel
+        runId={currentRunId}
+        visible={isRunActive && liveOutputVisible}
       />
 
       {/* ── Publish confirm modal ────────────────────────────────── */}

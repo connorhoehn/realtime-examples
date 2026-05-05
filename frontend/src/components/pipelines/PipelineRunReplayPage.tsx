@@ -41,7 +41,8 @@ import { useRunCost } from './cost/useRunCost';
 import { formatUsd } from './cost/llmPricing';
 import { getPipelineSource } from './hooks/usePipelineSource';
 import { colors } from '../../constants/styles';
-import type { PipelineRun, RunStatus } from '../../types/pipeline';
+import StepTimeline from './StepTimeline';
+import type { NodeType, PipelineRun, RunStatus } from '../../types/pipeline';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -282,6 +283,23 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
 
   // ── Cost estimate ────────────────────────────────────────────────────
   const runCost = useRunCost(run ?? null);
+
+  // ── Node type map for StepTimeline ──────────────────────────────────
+  const nodeTypesMap = useMemo<Record<string, NodeType>>(() => {
+    const map: Record<string, NodeType> = {};
+    if (!definition) return map;
+    for (const node of definition.nodes) {
+      map[node.id] = node.data.type as NodeType;
+    }
+    return map;
+  }, [definition]);
+
+  // Track which step is hovered in the timeline (for future canvas highlighting)
+  const [, setTimelineHoveredStep] = useState<string | null>(null);
+  const handleTimelineStepHover = useCallback((stepId: string | null) => {
+    setTimelineHoveredStep(stepId);
+    // Future: highlight the corresponding node on the canvas
+  }, []);
 
   // ── Overflow menu ────────────────────────────────────────────────────
   const [menuOpen, setMenuOpen] = useState(false);
@@ -542,6 +560,15 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
           <ExecutionLog />
         </div>
         {selectedNodeId !== null ? <ConfigPanel /> : null}
+      </div>
+
+      {/* ── Step execution timeline ──────────────────────────────── */}
+      <div style={{ padding: '0 12px 8px', flexShrink: 0 }}>
+        <StepTimeline
+          run={run}
+          nodeTypes={nodeTypesMap}
+          onStepHover={handleTimelineStepHover}
+        />
       </div>
 
       {/* ── Scrubber strip (Phase 1 wired) ───────────────────────── */}
