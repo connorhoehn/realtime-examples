@@ -1,0 +1,25 @@
+# ConfigMap for social-api non-sensitive configuration
+#
+# Contains environment-specific settings that vary between dev/staging/prod.
+# Sensitive values (Redis URL, Cognito pool ID, AWS credentials) live in
+# social-api-secrets.yaml (not checked into version control).
+
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: social-api-config
+  namespace: default
+data:
+  # Cognito region (non-sensitive, varies by deployment)
+  cognito-region: "us-east-1"
+
+  # DynamoDB endpoint: set for DDB-local in dev/staging, omit for prod AWS DDB
+  # Staging example: "http://dynamodb-local:8000"
+  # Prod: omit this key (StatefulSet env var uses optional: true)
+  dynamodb-endpoint: ""
+
+  # Raft tuning (optional overrides — defaults in distributed-core are usually fine)
+  # raft-snapshot-threshold: "10000"
+  # raft-election-timeout-min-ms: "150"
+  # raft-election-timeout-max-ms: "300"
+  # raft-heartbeat-interval-ms: "50"
