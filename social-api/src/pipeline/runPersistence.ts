@@ -1,0 +1,264 @@
+// social-api/src/pipeline/runPersistence.ts
+//
+// Pipeline run persistence service — subscribes to pipeline events and persists
+// full run state to DynamoDB for historical queries and checkpoint-based resume.
+//
+// Task hub#974 — durable storage for pipeline runs.
+//
+// Subscribes to:
+//   - pipeline:run:started        → create run record
+//   - pipeline:step:completed     → update step outputs
+//   - pipeline:run:completed      → mark terminal
+//   - pipeline:run:failed         → mark terminal with error
+//   - pipeline:run:cancelled      → mark terminal
+//
+// Storage:
+//   - Summary metadata in PipelineRunRepository (status, timestamps, trigger)
+//   - Full step outputs stored inline in stepsSummary JSONB column
+//   - EventBus WAL remains source of truth for replay
+//
+// Design decisions:
+//   - Fire-and-forget persistence: DynamoDB failures logged but don't block execution
+//   - Single-table design with GSI for querying by status/user
+//   - TTL on completed runs (configurable, default 90 days)
+//   - Full step outputs stored for replay, but limited to 100KB per step
+
+import type { EventBus, PipelineEventMap } from 'distributed-core';
+import { PipelineRunRepository, type PipelineRunItem } from '../repositories/PipelineRunRepository';
+import { withContext } from '../lib/logger';
+
+const log = withContext({ service: 'runPersistence' });
+
+export interface RunPersistenceOptions {
+  /** EventBus instance to subscribe to. */
+  eventBus: EventBus<PipelineEventMap>;
+  /** Repository for persisting run state. */
+  repository: PipelineRunRepository;
+  /** TTL in seconds for completed runs (default: 90 days). */
+  ttlSeconds?: number;
+  /** Maximum size of step output to persist (default: 100KB). */
+  maxStepOutputBytes?: number;
+}
+
+/**
+ * In-memory cache of run state before persistence. Accumulates step outputs
+ * across step:completed events until run reaches terminal state, then flushes
+ * to DynamoDB.
+ */
+interface RunState {
+  pipelineId: string;
+  runId: string;
+  status: string;
+  triggeredBy: string;
+  triggerType: string;
+  startedAt: string;
+  completedAt?: string;
+  steps: Record<string, unknown>;
+  error?: string;
+}
+
+export class RunPersistenceService {
+  private readonly eventBus: EventBus<PipelineEventMap>;
+  private readonly repository: PipelineRunRepository;
+  private readonly ttlSeconds: number;
+  private readonly maxStepOutputBytes: number;
+  private readonly runCache = new Map<string, RunState>();
+  private subscriptionActive = false;
+
+  constructor(options: RunPersistenceOptions) {
+    this.eventBus = options.eventBus;
+    this.repository = options.repository;
+    this.ttlSeconds = options.ttlSeconds ?? 90 * 24 * 60 * 60; // 90 days
+    this.maxStepOutputBytes = options.maxStepOutputBytes ?? 100 * 1024; // 100KB
+  }
+
+  /**
+   * Start subscribing to pipeline events and persisting run state.
+   * Safe to call multiple times (idempotent).
+   */
+  start(): void {
+    if (this.subscriptionActive) return;
+    this.subscriptionActive = true;
+
+    // Subscribe to run lifecycle events
+    this.eventBus.subscribe('pipeline:run:started', (event) => {
+      this.handleRunStarted(event).catch((err) => {
+        log.warn({ runId: event.runId, err: String(err) }, 'failed to persist run:started');
+      });
+    });
+
+    this.eventBus.subscribe('pipeline:step:completed', (event) => {
+      this.handleStepCompleted(event).catch((err) => {
+        log.warn(
+          { runId: event.runId, stepId: event.stepId, err: String(err) },
+          'failed to persist step:completed',
+        );
+      });
+    });
+
+    this.eventBus.subscribe('pipeline:run:completed', (event) => {
+      this.handleRunCompleted(event).catch((err) => {
+        log.warn({ runId: event.runId, err: String(err) }, 'failed to persist run:completed');
+      });
+    });
+
+    this.eventBus.subscribe('pipeline:run:failed', (event) => {
+      this.handleRunFailed(event).catch((err) => {
+        log.warn({ runId: event.runId, err: String(err) }, 'failed to persist run:failed');
+      });
+    });
+
+    this.eventBus.subscribe('pipeline:run:cancelled', (event) => {
+      this.handleRunCancelled(event).catch((err) => {
+        log.warn({ runId: event.runId, err: String(err) }, 'failed to persist run:cancelled');
+      });
+    });
+
+    log.info('run persistence service started');
+  }
+
+  /**
+   * Stop subscribing to events and flush any pending state.
+   * Safe to call multiple times.
+   */
+  async stop(): Promise<void> {
+    if (!this.subscriptionActive) return;
+    this.subscriptionActive = false;
+
+    // Flush any cached runs that haven't reached terminal state
+    const pending = Array.from(this.runCache.values());
+    for (const run of pending) {
+      try {
+        await this.persistRun(run);
+      } catch (err) {
+        log.warn({ runId: run.runId, err: String(err) }, 'failed to flush run on stop');
+      }
+    }
+
+    this.runCache.clear();
+    log.info('run persistence service stopped');
+  }
+
+  private async handleRunStarted(event: {
+    runId: string;
+    pipelineId: string;
+    triggeredBy: { triggerType: string; userId?: string };
+    at: string;
+  }): Promise<void> {
+    const userId = event.triggeredBy.userId ?? 'system';
+    const state: RunState = {
+      pipelineId: event.pipelineId,
+      runId: event.runId,
+      status: 'running',
+      triggeredBy: userId,
+      triggerType: event.triggeredBy.triggerType,
+      startedAt: event.at,
+      steps: {},
+    };
+
+    this.runCache.set(event.runId, state);
+    await this.persistRun(state);
+  }
+
+  private async handleStepCompleted(event: {
+    runId: string;
+    stepId: string;
+    output?: unknown;
+    durationMs: number;
+    at: string;
+  }): Promise<void> {
+    const state = this.runCache.get(event.runId);
+    if (!state) {
+      log.warn({ runId: event.runId }, 'step:completed for unknown run');
+      return;
+    }
+
+    // Truncate large outputs
+    let output = event.output;
+    const outputStr = JSON.stringify(output ?? {});
+    if (outputStr.length > this.maxStepOutputBytes) {
+      output = { truncated: true, size: outputStr.length };
+      log.warn(
+        { runId: event.runId, stepId: event.stepId, size: outputStr.length },
+        'step output truncated',
+      );
+    }
+
+    state.steps[event.stepId] = {
+      status: 'completed',
+      output,
+      durationMs: event.durationMs,
+      completedAt: event.at,
+    };
+
+    // Persist every 10 steps or on terminal event
+    if (Object.keys(state.steps).length % 10 === 0) {
+      await this.persistRun(state);
+    }
+  }
+
+  private async handleRunCompleted(event: { runId: string; durationMs: number; at: string }): Promise<void> {
+    const state = this.runCache.get(event.runId);
+    if (!state) {
+      log.warn({ runId: event.runId }, 'run:completed for unknown run');
+      return;
+    }
+
+    state.status = 'succeeded';
+    state.completedAt = event.at;
+    await this.persistRun(state);
+    this.runCache.delete(event.runId);
+  }
+
+  private async handleRunFailed(event: {
+    runId: string;
+    error: { nodeId: string; message: string; stack?: string };
+    at: string;
+  }): Promise<void> {
+    const state = this.runCache.get(event.runId);
+    if (!state) {
+      log.warn({ runId: event.runId }, 'run:failed for unknown run');
+      return;
+    }
+
+    state.status = 'failed';
+    state.completedAt = event.at;
+    state.error = `${event.error.nodeId}: ${event.error.message}`;
+    await this.persistRun(state);
+    this.runCache.delete(event.runId);
+  }
+
+  private async handleRunCancelled(event: { runId: string; at: string }): Promise<void> {
+    const state = this.runCache.get(event.runId);
+    if (!state) {
+      log.warn({ runId: event.runId }, 'run:cancelled for unknown run');
+      return;
+    }
+
+    state.status = 'canceled';
+    state.completedAt = event.at;
+    await this.persistRun(state);
+    this.runCache.delete(event.runId);
+  }
+
+  private async persistRun(state: RunState): Promise<void> {
+    const ttl = state.completedAt
+      ? Math.floor(Date.parse(state.completedAt) / 1000) + this.ttlSeconds
+      : undefined;
+
+    const item: PipelineRunItem = {
+      pipelineId: state.pipelineId,
+      runId: state.runId,
+      status: state.status,
+      triggeredBy: state.triggeredBy,
+      triggerType: state.triggerType,
+      startedAt: state.startedAt,
+      completedAt: state.completedAt,
+      stepsSummary: state.steps,
+      error: state.error,
+      ttl,
+    };
+
+    await this.repository.put(item);
+  }
+}

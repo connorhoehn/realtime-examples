@@ -742,7 +742,11 @@ export async function bootstrapPipeline(opts: BootstrapOptions = {}): Promise<Pi
   // Pipeline run persistence: when pipelineRunRepository is provided, subscribe
   // to pipeline:run:* events and persist state transitions to DDB. Fire-and-forget
   // — persistence failures are logged but do not block event handlers.
+  //
+  // In-memory cache tracks pipelineId for each runId (events don't carry pipelineId
+  // after run:started). Cache is cleared on terminal state (completed/failed/cancelled).
   const runRepo = opts.pipelineRunRepository;
+  const runPipelineIdCache = new Map<string, string>();
   if (runRepo) {
     runQueueSubIds.push(eventBus.subscribe('pipeline:run:started', async (event: BusEvent<{
       runId: string;
@@ -751,6 +755,7 @@ export async function bootstrapPipeline(opts: BootstrapOptions = {}): Promise<Pi
       at: string;
     }>) => {
       const payload = event.payload;
+      runPipelineIdCache.set(payload.runId, payload.pipelineId);
       const ttl = Math.floor(Date.now() / 1000) + 90 * 24 * 60 * 60; // 90 days
       await runRepo.put({
         pipelineId: payload.pipelineId,
@@ -769,13 +774,78 @@ export async function bootstrapPipeline(opts: BootstrapOptions = {}): Promise<Pi
       durationMs: number;
       at: string;
     }>) => {
-      // Query all runs to find pipelineId (DDB requires both keys).
-      // In production, the bridge or Raft state machine should carry pipelineId in the event.
-      // For now, this is a Phase 1 best-effort implementation.
-      console.warn('[pipeline] run:completed persistence requires pipelineId lookup — not implemented in Phase 1');
+      const payload = event.payload;
+      const pipelineId = runPipelineIdCache.get(payload.runId);
+      if (!pipelineId) {
+        logger.warn(`run:completed event for unknown run ${payload.runId} — skipping persistence`);
+        return;
+      }
+      runPipelineIdCache.delete(payload.runId);
+      const ttl = Math.floor(Date.parse(payload.at) / 1000) + 90 * 24 * 60 * 60;
+      await runRepo.put({
+        pipelineId,
+        runId: payload.runId,
+        status: 'succeeded',
+        triggeredBy: 'system', // Overwritten from run:started
+        triggerType: 'manual',
+        startedAt: new Date(Date.now() - payload.durationMs).toISOString(),
+        completedAt: payload.at,
+        ttl,
+      }).catch((err: unknown) => {
+        console.error('[pipeline] run persistence failed (completed)', { runId: payload.runId, err });
+      });
     }));
-    runQueueSubIds.push(eventBus.subscribe('pipeline:run:failed', async (event: BusEvent<unknown>) => {
-      console.warn('[pipeline] run:failed persistence requires pipelineId lookup — not implemented in Phase 1');
+    runQueueSubIds.push(eventBus.subscribe('pipeline:run:failed', async (event: BusEvent<{
+      runId: string;
+      error: { nodeId: string; message: string; stack?: string };
+      at: string;
+    }>) => {
+      const payload = event.payload;
+      const pipelineId = runPipelineIdCache.get(payload.runId);
+      if (!pipelineId) {
+        logger.warn(`run:failed event for unknown run ${payload.runId} — skipping persistence`);
+        return;
+      }
+      runPipelineIdCache.delete(payload.runId);
+      const ttl = Math.floor(Date.parse(payload.at) / 1000) + 90 * 24 * 60 * 60;
+      await runRepo.put({
+        pipelineId,
+        runId: payload.runId,
+        status: 'failed',
+        triggeredBy: 'system',
+        triggerType: 'manual',
+        startedAt: new Date(Date.now()).toISOString(), // Approximate
+        completedAt: payload.at,
+        error: `${payload.error.nodeId}: ${payload.error.message}`,
+        ttl,
+      }).catch((err: unknown) => {
+        console.error('[pipeline] run persistence failed (failed)', { runId: payload.runId, err });
+      });
+    }));
+    runQueueSubIds.push(eventBus.subscribe('pipeline:run:cancelled', async (event: BusEvent<{
+      runId: string;
+      at: string;
+    }>) => {
+      const payload = event.payload;
+      const pipelineId = runPipelineIdCache.get(payload.runId);
+      if (!pipelineId) {
+        logger.warn(`run:cancelled event for unknown run ${payload.runId} — skipping persistence`);
+        return;
+      }
+      runPipelineIdCache.delete(payload.runId);
+      const ttl = Math.floor(Date.parse(payload.at) / 1000) + 90 * 24 * 60 * 60;
+      await runRepo.put({
+        pipelineId,
+        runId: payload.runId,
+        status: 'canceled',
+        triggeredBy: 'system',
+        triggerType: 'manual',
+        startedAt: new Date(Date.now()).toISOString(),
+        completedAt: payload.at,
+        ttl,
+      }).catch((err: unknown) => {
+        console.error('[pipeline] run persistence failed (cancelled)', { runId: payload.runId, err });
+      });
     }));
   }
 

@@ -1,5 +1,6 @@
 import { defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
+import path from 'path'
 
 // https://vite.dev/config/
 export default defineConfig({
@@ -10,6 +11,7 @@ export default defineConfig({
       // Ensure collaboration-cursor's y-prosemirror imports resolve to the
       // same package that @tiptap/extension-collaboration uses internally.
       'y-prosemirror': '@tiptap/y-tiptap',
+      '@schemas': path.resolve(__dirname, '../schemas'),
     },
   },
   build: {

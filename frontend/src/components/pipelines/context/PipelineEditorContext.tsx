@@ -30,6 +30,7 @@ import {
   loadPipeline,
   publishPipeline as publishPipelineStorage,
   savePipeline,
+  savePipelinePositionsOnly,
 } from '../persistence/pipelineStorage';
 
 // ---------------------------------------------------------------------------
@@ -341,18 +342,21 @@ export function PipelineEditorProvider({
       updates: Array<{ id: string; position: { x: number; y: number } }>,
     ): void => {
       if (updates.length === 0) return;
-      commit((def) => {
+      setDefinition((prev) => {
+        if (!prev) return prev;
         const byId = new Map(updates.map((u) => [u.id, u.position]));
-        return {
-          ...def,
-          nodes: def.nodes.map((n) => {
+        const next = {
+          ...prev,
+          nodes: prev.nodes.map((n) => {
             const pos = byId.get(n.id);
             return pos ? { ...n, position: pos } : n;
           }),
         };
+        savePipelinePositionsOnly(next);
+        return next;
       });
     },
-    [commit],
+    [],
   );
 
   // -------------------------------------------------------------------------
