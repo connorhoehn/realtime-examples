@@ -75,7 +75,7 @@ import type {
   Envelope,
 } from 'distributed-core';
 
-import { createLLMClient } from './createLLMClient';
+import { createLLMClient } from './factories/LLMClientFactory';
 import { setupFailureDetectorBridge } from './config/failureDetectorBridge';
 import {
   getRegistry as getMetricsRegistry,
@@ -94,10 +94,12 @@ import {
 import { buildPipelineModuleConfig } from './config/pipelineModule';
 import { buildAppLayerRegistries } from './config/registries';
 import { resolveStableNodeId } from './config/identity';
-import { verifyWalParentWritable } from './config/walPreflight';
 import { setupHintedHandoffQueue } from './config/hintedHandoffQueue';
 import { buildRaftSigner } from './config/signer';
 import { RunPersistenceService } from './runPersistence';
+import { runWalPreflight } from './WalPreflight';
+import { createShutdown } from './ShutdownOrchestrator';
+import { withContext } from '../lib/logger';
 
 // ---------------------------------------------------------------------------
 // Test-mode helpers
@@ -435,28 +437,7 @@ export async function bootstrapPipeline(opts: BootstrapOptions = {}): Promise<Pi
   } = resolveOptions(opts);
 
   // --- Pre-flight: writability + identity ---
-  if (walFilePath) {
-    verifyWalParentWritable(walFilePath, 'PIPELINE_WAL_PATH', /* disableHint */ true);
-  }
-  if (registryWalFilePath) {
-    verifyWalParentWritable(registryWalFilePath, 'PIPELINE_REGISTRY_WAL_PATH', /* disableHint */ false);
-  }
-  // Raft mode requires a writable dataDir. Create it if missing (Raft itself
-  // expects it to exist) and fail fast on permission issues so the operator
-  // sees a clear error before the cluster comes up.
-  if (registryMode === 'raft' && raftDataDir) {
-    const fs = await import('fs');
-    try {
-      fs.mkdirSync(raftDataDir, { recursive: true });
-      fs.accessSync(raftDataDir, fs.constants.W_OK);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      throw new Error(
-        `[pipeline] PIPELINE_RAFT_DATA_DIR (${raftDataDir}) is not writable: ${message}. `
-        + `Fix the filesystem permission or set PIPELINE_RAFT_DATA_DIR to a writable path.`,
-      );
-    }
-  }
+  await runWalPreflight({ walFilePath, registryWalFilePath, registryMode, raftDataDir });
   const { nodeId, persistentNodeId } = await resolveStableNodeId(identityFilePath);
 
   // Hold the Node event loop open during cluster setup. Every internal cluster
@@ -775,45 +756,18 @@ export async function bootstrapPipeline(opts: BootstrapOptions = {}): Promise<Pi
   }
 
   // --- Coordinated shutdown ---
-  //
-  // Order matters:
-  //   1. moduleRegistry.stop() — stops every registered module in reverse
-  //                              dependency order.
-  //   2. resourceRegistry.stop() — closes the underlying entity registry.
-  //   3. sidecars (hintedHandoff, fdBridge) — LIFO of their construction.
-  //   4. cluster.stop() — facade tears down router → lock → clusterManager
-  //                       → registry → pubsub → transport in the correct
-  //                       reverse order.
-  // Any throw is logged but does not abort the rest of the chain — operators
-  // need every subsystem torn down even if one stage misbehaves.
-  const shutdown = async (): Promise<void> => {
-    clearInterval(keepAlive);
-    // T12: detach run-queue metrics subscriptions BEFORE stopping the module.
-    // EventBus.unsubscribe is sync + idempotent — best-effort, swallow on miss.
-    for (const subId of runQueueSubIds) {
-      try { eventBus.unsubscribe(subId); } catch { /* idempotent */ }
-    }
-    // Stop run persistence service to flush any pending state
-    try { if (runPersistence) await runPersistence.stop(); } catch (err) { bootstrapLog.error({ err: String(err) }, 'runPersistence.stop() failed'); }
-    try {
-      await moduleRegistry.stop();
-    } catch (err) {
-      bootstrapLog.error({ err: String(err) }, 'moduleRegistry.stop() failed');
-    }
-    try {
-      await resourceRegistry.stop();
-    } catch (err) {
-      bootstrapLog.error({ err: String(err) }, 'resourceRegistry.stop() failed');
-    }
-    // Sidecars torn down in reverse construction order (LIFO).
-    try { if (hintedHandoff) await hintedHandoff.stop(); } catch (err) { bootstrapLog.error({ err: String(err) }, 'hintedHandoff.stop() failed'); }
-    try { if (fdBridge) await fdBridge.stop(); } catch (err) { bootstrapLog.error({ err: String(err) }, 'fdBridge.stop() failed'); }
-    try {
-      await cluster.stop();
-    } catch (err) {
-      bootstrapLog.error({ err: String(err) }, 'cluster.stop() failed');
-    }
-  };
+  const shutdown = createShutdown({
+    keepAlive,
+    runQueueSubIds,
+    eventBus,
+    runPersistence,
+    moduleRegistry,
+    resourceRegistry,
+    hintedHandoff,
+    fdBridge,
+    cluster,
+    logger: bootstrapLog,
+  });
 
   return { module, nodeId, dlq, shutdown };
 }

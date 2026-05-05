@@ -34,6 +34,7 @@
 // to shrink that window for the common "save then test" UX).
 
 import { withContext } from '../lib/logger';
+import { recordCacheAccess } from '../observability/metrics';
 import { definitionsRepo, type PipelineDefinition } from './definitions-repository';
 
 const log = withContext({ module: 'pipelineDefinitionsCache' });
@@ -170,7 +171,9 @@ export class PipelineDefinitionsCache {
 
   /** O(1) lookup: webhookPath → { pipelineId, secret }. Returns undefined when no match. */
   getWebhookEntry(path: string): WebhookIndexEntry | undefined {
-    return this.webhookIndex.get(path);
+    const entry = this.webhookIndex.get(path);
+    recordCacheAccess('definitions', entry !== undefined);
+    return entry;
   }
 
   /** True after the first refresh has completed (success or failure). */

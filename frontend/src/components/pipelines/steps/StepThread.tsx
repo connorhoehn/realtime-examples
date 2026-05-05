@@ -42,6 +42,10 @@ export function StepThread({ stepId, step, index, nodeType, nodeConfig }: StepTh
       {/* Collapsed row — always clickable */}
       <div
         onClick={() => setExpanded(!expanded)}
+        aria-expanded={expanded}
+        role="button"
+        tabIndex={0}
+        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setExpanded(!expanded); } }}
         style={{
           display: 'flex',
           alignItems: 'center',
@@ -54,7 +58,9 @@ export function StepThread({ stepId, step, index, nodeType, nodeConfig }: StepTh
           transition: 'background 0.1s',
         }}
       >
-        <span style={{
+        <span
+          aria-hidden="true"
+          style={{
           fontSize: 10,
           color: colors.textTertiary,
           transform: expanded ? 'rotate(90deg)' : 'rotate(0deg)',
@@ -63,7 +69,9 @@ export function StepThread({ stepId, step, index, nodeType, nodeConfig }: StepTh
         }}>
           ▶
         </span>
-        <span style={{
+        <span
+          aria-label={`Status: ${step.status}`}
+          style={{
           fontSize: 10, fontWeight: 700, color: '#fff', background: statusColor,
           padding: '2px 6px', borderRadius: 3, textTransform: 'uppercase', flexShrink: 0,
         }}>
@@ -106,9 +114,9 @@ export function StepThread({ stepId, step, index, nodeType, nodeConfig }: StepTh
             <table style={{ width: '100%', fontSize: 11, borderCollapse: 'collapse', fontFamily: 'monospace' }}>
               <thead>
                 <tr style={{ borderBottom: `1px solid ${colors.border}` }}>
-                  <th style={thStyle}>Event</th>
-                  <th style={thStyle}>Time</th>
-                  <th style={thStyle}>Detail</th>
+                  <th scope="col" style={thStyle}>Event</th>
+                  <th scope="col" style={thStyle}>Time</th>
+                  <th scope="col" style={thStyle}>Detail</th>
                 </tr>
               </thead>
               <tbody>

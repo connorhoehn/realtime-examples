@@ -245,6 +245,12 @@ export function recordPipelineBridgeLatency(operation: string, durationMs: numbe
 // Pre-register histogram with operation='_init' so it appears at zero before traffic.
 registry.histogram('pipeline_bridge_latency_ms', { ...BASE_LABELS, operation: '_init' }, 1000, 'Pipeline bridge call latency in milliseconds, labeled by operation.');
 
+export function recordPipelineOperationDuration(operation: string, durationMs: number): void {
+  registry.histogram('pipeline_operation_duration_ms', { ...BASE_LABELS, operation }, 1000).observe(durationMs);
+}
+
+registry.histogram('pipeline_operation_duration_ms', { ...BASE_LABELS, operation: '_init' }, 1000, 'Pipeline operation duration in milliseconds, labeled by operation.');
+
 /**
  * Record cache hit/miss for definitions-cache and lib/cache.
  * `cache_name` is 'definitions' or 'idempotency', `hit` is true for hit, false for miss.

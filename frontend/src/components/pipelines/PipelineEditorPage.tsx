@@ -69,6 +69,8 @@ import type {
   ValidationIssue,
 } from '../../types/pipeline';
 import { downloadJSON } from './utils/fileUtils';
+import Button from './ui/Button';
+import IconButton from './ui/IconButton';
 
 // ---------------------------------------------------------------------------
 // Small helpers
@@ -162,19 +164,6 @@ const canvasAreaStyle: CSSProperties = {
   flexDirection: 'column',
 };
 
-const iconBtnStyle: CSSProperties = {
-  width: 28,
-  height: 28,
-  padding: 0,
-  background: 'transparent',
-  color: colors.textSecondary,
-  border: 'none',
-  borderRadius: 6,
-  cursor: 'pointer',
-  fontSize: 16,
-  lineHeight: 1,
-  fontFamily: 'inherit',
-};
 
 const nameButtonStyle: CSSProperties = {
   padding: '4px 8px',
@@ -1099,15 +1088,13 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
     <div style={pageStyle} data-testid="pipeline-editor">
       {/* ── Top bar ───────────────────────────────────────────────── */}
       <div style={topBarStyle}>
-        <button
-          type="button"
+        <IconButton
           onClick={() => navigate('/pipelines')}
-          style={iconBtnStyle}
           aria-label="Back to pipelines"
           title="Back to pipelines"
         >
           ←
-        </button>
+        </IconButton>
 
         <IconPicker
           value={definition.icon ?? '🔀'}
@@ -1255,49 +1242,23 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
 
         <div style={{ flex: 1 }} />
 
-        <button
-          type="button"
+        <Button
+          variant="secondary"
           onClick={() => navigate('/pipelines/metrics')}
           title="View pipeline metrics dashboard"
-          style={{
-            padding: '6px 12px',
-            fontSize: 13,
-            fontWeight: 600,
-            background: 'transparent',
-            color: colors.textSecondary,
-            border: `1px solid ${colors.border}`,
-            borderRadius: 6,
-            cursor: 'pointer',
-            fontFamily: 'inherit',
-            flexShrink: 0,
-          }}
           data-testid="metrics-button"
         >
           Metrics
-        </button>
+        </Button>
 
-
-
-        <button
-          type="button"
+        <Button
+          variant="secondary"
           onClick={handleExport}
           title="Export pipeline as JSON"
-          style={{
-            padding: '6px 12px',
-            fontSize: 13,
-            fontWeight: 600,
-            background: 'transparent',
-            color: colors.textSecondary,
-            border: `1px solid ${colors.border}`,
-            borderRadius: 6,
-            cursor: 'pointer',
-            fontFamily: 'inherit',
-            flexShrink: 0,
-          }}
           data-testid="export-button"
         >
           Export
-        </button>
+        </Button>
 
         <button
           type="button"
@@ -1366,22 +1327,21 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
         )}
 
         <div style={{ position: 'relative' }} ref={menuRef}>
-          <button
-            type="button"
+          <IconButton
             onClick={() => setMenuOpen((x) => !x)}
             aria-label="More actions"
-            style={iconBtnStyle}
             data-testid="overflow-menu-btn"
           >
             ⋯
-          </button>
+          </IconButton>
           {menuOpen ? (
-            <div style={{ ...popoverStyle, right: 0, minWidth: 200 }}>
-              <button style={menuBtnStyle} onClick={handleDuplicate}>
+            <div style={{ ...popoverStyle, right: 0, minWidth: 200 }} role="menu">
+              <button style={menuBtnStyle} role="menuitem" onClick={handleDuplicate}>
                 Duplicate
               </button>
               <button
                 style={menuBtnStyle}
+                role="menuitem"
                 onClick={handleCopyMermaid}
                 data-testid="copy-mermaid-btn"
               >
@@ -1389,6 +1349,7 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
               </button>
               <button
                 style={menuBtnStyle}
+                role="menuitem"
                 onClick={handleViewVersions}
                 data-testid="view-versions-btn"
               >
@@ -1396,6 +1357,7 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
               </button>
               <button
                 style={menuBtnStyle}
+                role="menuitem"
                 onClick={() => {
                   setMenuOpen(false);
                   revert();
@@ -1407,6 +1369,7 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
               <div style={{ borderTop: '1px solid #f1f5f9', margin: '4px 0' }} />
               <button
                 style={menuBtnStyle}
+                role="menuitem"
                 onClick={() => {
                   setMenuOpen(false);
                   toggleShowTags();
@@ -1417,6 +1380,7 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
               </button>
               <button
                 style={menuBtnStyle}
+                role="menuitem"
                 onClick={() => {
                   setMenuOpen(false);
                   setSidebarTab('runs');
@@ -1426,6 +1390,7 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
               </button>
               <button
                 style={{ ...menuBtnStyle, color: '#dc2626' }}
+                role="menuitem"
                 onClick={() => {
                   setMenuOpen(false);
                   setClearRunsConfirmOpen(true);
@@ -1438,6 +1403,7 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
                   <div style={{ borderTop: '1px solid #f1f5f9', margin: '4px 0' }} />
                   <button
                     style={menuBtnStyle}
+                    role="menuitem"
                     data-testid="sim-panel-open"
                     title="Dev-only event simulator"
                     onClick={() => {
@@ -1452,6 +1418,7 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
               <div style={{ borderTop: '1px solid #f1f5f9', margin: '4px 0' }} />
               <button
                 style={{ ...menuBtnStyle, color: '#dc2626' }}
+                role="menuitem"
                 onClick={() => {
                   setMenuOpen(false);
                   setDeleteConfirmOpen(true);

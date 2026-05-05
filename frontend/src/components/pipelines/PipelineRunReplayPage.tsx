@@ -41,6 +41,8 @@ import { formatDate } from './utils/formatTime';
 import { downloadJSON } from './utils/fileUtils';
 import { statusChipVariant } from './utils/statusColors';
 import { StepTree } from './steps/StepTree';
+import Button from './ui/Button';
+import IconButton from './ui/IconButton';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -77,19 +79,6 @@ const topBarStyle: CSSProperties = {
 };
 
 
-const iconBtnStyle: CSSProperties = {
-  width: 28,
-  height: 28,
-  padding: 0,
-  background: 'transparent',
-  color: colors.textSecondary,
-  border: 'none',
-  borderRadius: 6,
-  cursor: 'pointer',
-  fontSize: 16,
-  lineHeight: 1,
-  fontFamily: 'inherit',
-};
 
 const chipStyle = (bg: string, fg: string): CSSProperties => ({
   display: 'inline-flex',
@@ -133,18 +122,6 @@ const menuBtnStyle: CSSProperties = {
   color: colors.textPrimary,
 };
 
-const rerunBtnStyle: CSSProperties = {
-  padding: '6px 14px',
-  fontSize: 13,
-  fontWeight: 600,
-  background: colors.primary,
-  color: '#ffffff',
-  border: 'none',
-  borderRadius: 6,
-  cursor: 'pointer',
-  fontFamily: 'inherit',
-  flexShrink: 0,
-};
 
 // Scrubber styles live in `replay/Scrubber.tsx` — extracted to keep this page
 // under the 700-line guideline in PIPELINES_PLAN.md §18.5.
@@ -283,15 +260,13 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
     return (
       <div style={pageStyle} data-testid="pipeline-replay-missing">
         <div style={topBarStyle}>
-          <button
-            type="button"
+          <IconButton
             onClick={() => navigate(`/pipelines/${pipelineId}`)}
-            style={iconBtnStyle}
             aria-label="Back to pipeline"
             title="Back to pipeline"
           >
             ←
-          </button>
+          </IconButton>
           <div
             style={{
               fontSize: 13,
@@ -317,23 +292,11 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
           <div style={{ fontSize: 14, color: colors.textSecondary }}>
             Run not available — it may have been trimmed from history.
           </div>
-          <button
-            type="button"
+          <Button
             onClick={() => navigate(`/pipelines/${pipelineId}`)}
-            style={{
-              padding: '7px 16px',
-              fontSize: 13,
-              fontWeight: 600,
-              background: colors.primary,
-              color: '#fff',
-              border: 'none',
-              borderRadius: 7,
-              cursor: 'pointer',
-              fontFamily: 'inherit',
-            }}
           >
             Back to pipeline
-          </button>
+          </Button>
         </div>
       </div>
     );
@@ -347,15 +310,13 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
     <div style={pageStyle} data-testid="pipeline-replay">
       {/* ── Top bar ───────────────────────────────────────────────── */}
       <div style={topBarStyle}>
-        <button
-          type="button"
+        <IconButton
           onClick={() => navigate(`/pipelines/${pipelineId}`)}
-          style={iconBtnStyle}
           aria-label="Back to pipeline"
           title="Back to pipeline"
         >
           ←
-        </button>
+        </IconButton>
 
         <div
           style={{
@@ -394,7 +355,10 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
           · {costLabel}
         </span>
 
-        <span style={chipStyle(statusChip.bg, statusChip.fg)}>
+        <span
+          aria-label={`Status: ${statusChip.label}`}
+          style={chipStyle(statusChip.bg, statusChip.fg)}
+        >
           {statusChip.label}
         </span>
 
@@ -417,35 +381,31 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
 
         <div style={{ flex: 1 }} />
 
-        <button
-          type="button"
+        <Button
           onClick={handleReRun}
-          style={rerunBtnStyle}
           data-testid="rerun-button"
           title="Re-run with the original trigger payload"
         >
           ↻ Re-run
-        </button>
+        </Button>
 
         <div style={{ position: 'relative' }} ref={menuRef}>
-          <button
-            type="button"
+          <IconButton
             onClick={() => setMenuOpen((x) => !x)}
             aria-label="More actions"
-            style={iconBtnStyle}
             data-testid="replay-overflow-btn"
           >
             ⋯
-          </button>
+          </IconButton>
           {menuOpen ? (
-            <div style={popoverStyle}>
-              <button style={menuBtnStyle} onClick={handleCopyRunId}>
+            <div style={popoverStyle} role="menu">
+              <button style={menuBtnStyle} role="menuitem" onClick={handleCopyRunId}>
                 Copy runId
               </button>
-              <button style={menuBtnStyle} onClick={handleExportRun}>
+              <button style={menuBtnStyle} role="menuitem" onClick={handleExportRun}>
                 Export run JSON
               </button>
-              <button style={menuBtnStyle} onClick={handleOpenAsNewDraft}>
+              <button style={menuBtnStyle} role="menuitem" onClick={handleOpenAsNewDraft}>
                 Open as new draft
               </button>
             </div>

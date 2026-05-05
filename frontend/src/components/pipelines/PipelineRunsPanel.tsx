@@ -378,7 +378,10 @@ export default function PipelineRunsPanel({ pipelineId, onClose }: PipelineRunsP
             <div style={{ flex: 1, overflowY: 'auto', padding: 16 }}>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                 <DetailRow label="Status">
-                  <span style={statusBadge(selectedRun.status).style}>
+                  <span
+                    aria-label={`Status: ${statusBadge(selectedRun.status).label}`}
+                    style={statusBadge(selectedRun.status).style}
+                  >
                     {statusBadge(selectedRun.status).label}
                   </span>
                 </DetailRow>
@@ -546,7 +549,7 @@ export default function PipelineRunsPanel({ pipelineId, onClose }: PipelineRunsP
                               fontSize: 12,
                             }}
                           >
-                            <span style={badge.style}>{badge.label}</span>
+                            <span aria-label={`Status: ${badge.label}`} style={badge.style}>{badge.label}</span>
                             <span
                               style={{
                                 fontFamily: 'monospace',
@@ -741,7 +744,7 @@ export default function PipelineRunsPanel({ pipelineId, onClose }: PipelineRunsP
                         aria-label={`Select run ${run.id.slice(0, 8)} for comparison`}
                       />
                     )}
-                    <span style={badge.style}>{badge.label}</span>
+                    <span aria-label={`Status: ${badge.label}`} style={badge.style}>{badge.label}</span>
                     <span
                       style={{
                         fontSize: 12,

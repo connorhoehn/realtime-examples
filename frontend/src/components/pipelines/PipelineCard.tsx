@@ -148,7 +148,7 @@ export default function PipelineCard({
       </div>
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-        <span style={chipStyle(statusVariant)}>{statusLabel}</span>
+        <span aria-label={`Status: ${statusLabel}`} style={chipStyle(statusVariant)}>{statusLabel}</span>
         <span style={{ fontSize: 11, color: colors.textSecondary }}>
           {trigger.icon} {trigger.text}
         </span>
@@ -199,6 +199,7 @@ export default function PipelineCard({
           {menuOpen && (
             <div
               data-testid={`overflow-menu-${row.id}`}
+              role="menu"
               onClick={(e) => e.stopPropagation()}
               style={{
                 position: 'absolute', right: 0, top: '100%', marginTop: 4,
@@ -207,14 +208,15 @@ export default function PipelineCard({
                 minWidth: 160, zIndex: 10, overflow: 'hidden',
               }}
             >
-              <button style={menuBtn} onClick={stop(() => { setMenuOpen(false); onDuplicate(); })}>
+              <button style={menuBtn} role="menuitem" onClick={stop(() => { setMenuOpen(false); onDuplicate(); })}>
                 Duplicate
               </button>
-              <button style={menuBtn} onClick={stop(() => { setMenuOpen(false); onExport(); })}>
+              <button style={menuBtn} role="menuitem" onClick={stop(() => { setMenuOpen(false); onExport(); })}>
                 Export JSON
               </button>
               <button
                 style={{ ...menuBtn, color: '#dc2626' }}
+                role="menuitem"
                 onClick={stop(() => { setMenuOpen(false); onDelete(); })}
               >
                 Delete

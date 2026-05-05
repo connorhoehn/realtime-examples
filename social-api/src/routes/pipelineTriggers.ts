@@ -11,11 +11,12 @@ import {
   recordPipelineError,
   recordPipelineTrigger,
 } from '../observability/metrics';
+import { classifyPipelineError, type ErrorCategory } from '../pipeline/error-classification';
 import { auditRepo, type AuditAction, type AuditDecision } from '../pipeline/audit-repository';
 import { getPipelineBridge, type PendingApprovalRow } from '../pipeline/bridge-types';
 import { stubRunStore } from '../pipeline/stub-run-store';
 
-export { classifyPipelineError, type ErrorCategory } from '../pipeline/error-classification';
+export { classifyPipelineError, type ErrorCategory };
 export {
   getPipelineBridge,
   setPipelineBridge,
@@ -179,9 +180,10 @@ function respondBridgeError(params: {
   details?: Record<string, unknown>;
 }): void {
   const message = params.err instanceof Error ? params.err.message : String(params.err);
+  const stack = params.err instanceof Error ? params.err.stack : undefined;
   const status = params.bridgeMissing ? 503 : 500;
 
-  recordPipelineError();
+  recordPipelineError(classifyPipelineError(message, stack));
 
   fireAndForgetAudit({
     action: params.auditAction,

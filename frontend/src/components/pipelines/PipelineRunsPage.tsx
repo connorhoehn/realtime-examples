@@ -816,6 +816,7 @@ export default function PipelineRunsPage() {
           <thead>
             <tr style={{ background: colors.surfaceInset, textAlign: 'left' }}>
               <th
+                scope="col"
                 style={{
                   padding: '8px 12px',
                   width: 24,
@@ -836,6 +837,7 @@ export default function PipelineRunsPage() {
               {['Started', 'Status', 'Duration', 'Cost', 'Triggered by', 'Run ID', ''].map((h, i) => (
                 <th
                   key={`${h}-${i}`}
+                  scope="col"
                   style={{
                     padding: '8px 12px',
                     fontSize: 11,
@@ -916,7 +918,7 @@ export default function PipelineRunsPage() {
                     {relativeTime(r.startedAt)}
                   </td>
                   <td style={{ padding: '10px 12px' }}>
-                    <span style={chip}>{chip.label}</span>
+                    <span aria-label={`Status: ${chip.label}`} style={chip}>{chip.label}</span>
                     {r.status === 'failed' && r.error?.errorCategory && (
                       <span
                         style={errorCategoryChipStyle(r.error.errorCategory)}
