@@ -1485,7 +1485,7 @@ export default function PipelinesPage() {
             style={{
               display: 'grid',
               gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))',
-              gap: 16,
+              gap: 24,
             }}
           >
             {visibleRows.map(row => (
