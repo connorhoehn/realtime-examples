@@ -3,8 +3,8 @@ import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { EventBridgeClient, PutEventsCommand } from '@aws-sdk/client-eventbridge';
 import { SQSClient } from '@aws-sdk/client-sqs';
 
-const endpoint = process.env.LOCALSTACK_ENDPOINT;
-const localstackConfig = endpoint
+const endpoint = process.env.DYNAMODB_ENDPOINT || process.env.LOCALSTACK_ENDPOINT;
+const localConfig = endpoint
   ? {
       endpoint,
       credentials: { accessKeyId: 'test', secretAccessKey: 'test' },
@@ -13,12 +13,12 @@ const localstackConfig = endpoint
 
 const region = process.env.AWS_REGION ?? 'us-east-1';
 
-export const ddbClient = new DynamoDBClient({ region, ...localstackConfig });
+export const ddbClient = new DynamoDBClient({ region, ...localConfig });
 export const docClient = DynamoDBDocumentClient.from(ddbClient, {
   marshallOptions: { removeUndefinedValues: true },
 });
-export const eventBridgeClient = new EventBridgeClient({ region, ...localstackConfig });
-export const sqsClient = new SQSClient({ region, ...localstackConfig });
+export const eventBridgeClient = new EventBridgeClient({ region, ...localConfig });
+export const sqsClient = new SQSClient({ region, ...localConfig });
 
 const EVENT_BUS_NAME = process.env.EVENT_BUS_NAME ?? 'social-events';
 

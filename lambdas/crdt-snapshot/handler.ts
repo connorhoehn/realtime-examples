@@ -1,7 +1,7 @@
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient, PutCommand } from '@aws-sdk/lib-dynamodb';
 
-const endpoint = process.env.LOCALSTACK_ENDPOINT || process.env.AWS_ENDPOINT_URL;
+const endpoint = process.env.DYNAMODB_ENDPOINT || process.env.LOCALSTACK_ENDPOINT || process.env.AWS_ENDPOINT_URL;
 const localstackConfig = endpoint
   ? { endpoint, credentials: { accessKeyId: 'test', secretAccessKey: 'test' } }
   : {};

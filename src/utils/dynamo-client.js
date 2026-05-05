@@ -9,20 +9,17 @@ const { DynamoDBClient } = require('@aws-sdk/client-dynamodb');
  * Create a DynamoDB client configured from environment variables.
  *
  * - Production: uses default AWS credentials and AWS_REGION
- * - Local dev: uses LOCALSTACK_ENDPOINT or DYNAMODB_ENDPOINT with dummy credentials
+ * - Local dev: uses DYNAMODB_ENDPOINT (or legacy LOCALSTACK_ENDPOINT) with dummy credentials
  *
  * @returns {DynamoDBClient}
  */
 function createDynamoClient() {
     const opts = { region: process.env.AWS_REGION || 'us-east-1' };
 
-    const endpoint = process.env.LOCALSTACK_ENDPOINT || process.env.DYNAMODB_ENDPOINT;
+    const endpoint = process.env.DYNAMODB_ENDPOINT || process.env.LOCALSTACK_ENDPOINT;
     if (endpoint) {
         opts.endpoint = endpoint;
-        opts.credentials = {
-            accessKeyId: process.env.AWS_ACCESS_KEY_ID || 'local',
-            secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY || 'local',
-        };
+        opts.credentials = { accessKeyId: 'test', secretAccessKey: 'test' };
     }
 
     return new DynamoDBClient(opts);

@@ -11,5 +11,5 @@ data:
   {{ $key }}: {{ $value | quote }}
   {{- end }}
   REDIS_ENDPOINT: {{ include "websocket-gateway.fullname" . }}-redis
-  LOCALSTACK_ENDPOINT: http://{{ include "websocket-gateway.fullname" . }}-dynamodb:{{ .Values.dynamodb.port }}
+  DYNAMODB_ENDPOINT: http://{{ include "websocket-gateway.fullname" . }}-dynamodb:{{ .Values.dynamodb.port }}
 {{- end }}

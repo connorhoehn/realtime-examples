@@ -44,20 +44,19 @@ class CRDTService {
             this.dynamoClient = dynamoClient;
         } else {
             const dynamoOpts = { region: process.env.AWS_REGION || 'us-east-1' };
-            if (process.env.LOCALSTACK_ENDPOINT) {
-                dynamoOpts.endpoint = process.env.LOCALSTACK_ENDPOINT;
-                dynamoOpts.credentials = {
-                    accessKeyId: process.env.AWS_ACCESS_KEY_ID || 'local',
-                    secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY || 'local',
-                };
+            const ddbEndpoint = process.env.DYNAMODB_ENDPOINT || process.env.LOCALSTACK_ENDPOINT;
+            if (ddbEndpoint) {
+                dynamoOpts.endpoint = ddbEndpoint;
+                dynamoOpts.credentials = { accessKeyId: 'test', secretAccessKey: 'test' };
             }
             this.dynamoClient = new DynamoDBClient(dynamoOpts);
         }
 
+        const ebEndpoint = process.env.DYNAMODB_ENDPOINT || process.env.LOCALSTACK_ENDPOINT;
         this.eventBridgeClient = new EventBridgeClient({
             region: process.env.AWS_REGION || 'us-east-1',
-            ...(process.env.LOCALSTACK_ENDPOINT ? {
-                endpoint: process.env.LOCALSTACK_ENDPOINT,
+            ...(ebEndpoint ? {
+                endpoint: ebEndpoint,
                 credentials: { accessKeyId: 'test', secretAccessKey: 'test' }
             } : {})
         });
