@@ -1263,20 +1263,6 @@ export default function PipelinesPage() {
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <button
-            data-testid="select-toggle-btn"
-            onClick={handleToggleSelectMode}
-            aria-pressed={selectionMode}
-            style={{
-              padding: '7px 14px', fontSize: 13, fontWeight: 600,
-              background: selectionMode ? colors.primary : colors.surface,
-              color: selectionMode ? '#fff' : colors.textSecondary,
-              border: `1px solid ${selectionMode ? colors.primary : colors.borderField}`,
-              borderRadius: 7, cursor: 'pointer', fontFamily: 'inherit',
-            }}
-          >
-            {selectionMode ? '☑ Selecting' : '☑ Select'}
-          </button>
-          <button
             data-testid="metrics-btn"
             onClick={() => navigate('/pipelines/metrics')}
             style={{
@@ -1446,7 +1432,7 @@ export default function PipelinesPage() {
       )}
 
       {/* ── Body ── */}
-      <div style={{ flex: 1, overflowY: 'auto', padding: hasAnyPipelines ? 24 : 0 }}>
+      <div style={{ flex: 1, overflowY: 'auto', overflowX: 'hidden', minWidth: 0, padding: hasAnyPipelines ? 24 : 0 }}>
         {!hasAnyPipelines ? (
           <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
             <div style={{ flex: 1, minHeight: 0 }}>
@@ -1505,7 +1491,7 @@ export default function PipelinesPage() {
             data-testid="pipeline-grid"
             style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))',
+              gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))',
               gap: 16,
             }}
           >
