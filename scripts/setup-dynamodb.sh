@@ -117,4 +117,10 @@ ct --table-name "${PREFIX}pipeline-definitions" \
    --attribute-definitions AttributeName=userId,AttributeType=S AttributeName=pipelineId,AttributeType=S \
    --key-schema AttributeName=userId,KeyType=HASH AttributeName=pipelineId,KeyType=RANGE
 
+# Pipeline run history (Phase 4 — run persistence)
+ct --table-name "${PREFIX}pipeline-runs" \
+   --attribute-definitions AttributeName=pipelineId,AttributeType=S AttributeName=runId,AttributeType=S AttributeName=status,AttributeType=S \
+   --key-schema AttributeName=pipelineId,KeyType=HASH AttributeName=runId,KeyType=RANGE \
+   --global-secondary-indexes '[{"IndexName":"status-index","KeySchema":[{"AttributeName":"status","KeyType":"HASH"},{"AttributeName":"runId","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}}]'
+
 echo "All tables ready"
