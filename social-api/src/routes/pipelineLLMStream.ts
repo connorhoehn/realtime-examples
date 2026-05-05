@@ -39,8 +39,8 @@ interface LLMStreamRequest {
 }
 
 const BEDROCK_MODEL_MAP: Record<string, string> = {
-  'claude-opus-4-7':           'us.anthropic.claude-opus-4-7',
-  'claude-sonnet-4-6':         'us.anthropic.claude-sonnet-4-6',
+  'claude-opus-4-7':           'us.anthropic.claude-opus-4-20250514-v1:0',
+  'claude-sonnet-4-6':         'us.anthropic.claude-sonnet-4-20250514-v1:0',
   'claude-haiku-4-5-20251001': 'us.anthropic.claude-haiku-4-5-20251001-v1:0',
 };
 
