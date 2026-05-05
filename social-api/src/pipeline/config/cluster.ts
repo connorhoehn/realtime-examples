@@ -100,6 +100,14 @@ export interface BuildClusterConfigArgs {
    */
   raftSigner: RaftRpcSigner | undefined;
   /**
+   * Raft config overrides (Phase 4.2). Env-resolved knobs for snapshot
+   * threshold, election/heartbeat timers, max batch size, pre-vote, clock
+   * drift, proposal timeout, plus the Phase-4-specific fixed overrides
+   * (staleReadsAllowed=false, leaseReadEnabled=true). Only consulted when
+   * `registryMode === 'raft'`.
+   */
+  raftConfigOverrides: Partial<Omit<RaftConfig, 'dataDir' | 'metrics' | 'signer'>> | undefined;
+  /**
    * Whether to apply jest-fast failure-detection timers (100ms / 600ms vs
    * the prod 1s / 6s). Detected from NODE_ENV / JEST_WORKER_ID at the
    * bootstrap entry; passed through here so the builder stays env-agnostic.
@@ -164,6 +172,12 @@ export interface BuildRegistryConfigArgs {
   raftDataDir?: string;
   metrics?: MetricsRegistry;
   signer?: RaftRpcSigner;
+  /**
+   * Raft configuration overrides. When provided, these override the defaults
+   * from distributed-core's DEFAULT_RAFT_CONFIG. Only consulted when
+   * mode === 'raft'.
+   */
+  raftConfigOverrides?: Partial<Omit<RaftConfig, 'dataDir' | 'metrics' | 'signer'>>;
 }
 
 /**
@@ -202,6 +216,9 @@ export function buildRegistryConfig(args: BuildRegistryConfigArgs): RegistryConf
         // DEFAULT_RAFT_CONFIG is typed as Omit<RaftConfig, 'dataDir'> by design,
         // so we add `dataDir` explicitly below.
         ...DEFAULT_RAFT_CONFIG,
+        // Env-overridable config knobs from raftConfigOverrides (Phase 4.2).
+        ...(args.raftConfigOverrides ?? {}),
+        // Fixed overrides last — dataDir, metrics, signer always come from args.
         dataDir: args.raftDataDir,
         ...(args.metrics ? { metrics: args.metrics } : {}),
         ...(args.signer ? { signer: args.signer } : {}),
@@ -262,6 +279,132 @@ export function resolvePubSubMode(): PipelinePubSubMode {
 }
 
 /**
+ * Resolve Raft config overrides from env vars. Returns an object with only
+ * the fields that are explicitly set via env; unset vars are omitted so
+ * DEFAULT_RAFT_CONFIG defaults take precedence.
+ *
+ * Supported env vars (Phase 4.2):
+ *   RAFT_SNAPSHOT_THRESHOLD        — default 10000
+ *   RAFT_ELECTION_TIMEOUT_MIN      — default 150
+ *   RAFT_ELECTION_TIMEOUT_MAX      — default 300
+ *   RAFT_HEARTBEAT_INTERVAL        — default 50
+ *   RAFT_MAX_BATCH_SIZE            — default 100
+ *   RAFT_PRE_VOTE_ENABLED          — default true
+ *   RAFT_MAX_CLOCK_DRIFT_MS        — default 50
+ *   RAFT_PROPOSAL_TIMEOUT_MS       — default 5000
+ *   RAFT_STALE_READS_ALLOWED       — Phase 4.2 fixed: false (approvals must be linearizable)
+ *   RAFT_LEASE_READ_ENABLED        — Phase 4.2 fixed: true (~50ms-stale reads without quorum)
+ */
+export function resolveRaftConfigOverrides(): Partial<Omit<RaftConfig, 'dataDir' | 'metrics' | 'signer'>> {
+  const overrides: Partial<Omit<RaftConfig, 'dataDir' | 'metrics' | 'signer'>> = {};
+
+  // Snapshot threshold
+  const snapshotThreshold = process.env.RAFT_SNAPSHOT_THRESHOLD;
+  if (snapshotThreshold !== undefined && snapshotThreshold !== '') {
+    const parsed = Number(snapshotThreshold);
+    if (!Number.isFinite(parsed) || parsed <= 0 || !Number.isInteger(parsed)) {
+      throw new Error(
+        `[pipeline:config] RAFT_SNAPSHOT_THRESHOLD must be a positive integer, got: ${snapshotThreshold}`,
+      );
+    }
+    overrides.snapshotThreshold = parsed;
+  }
+
+  // Timer config knobs
+  const electionTimeoutMin = process.env.RAFT_ELECTION_TIMEOUT_MIN;
+  const electionTimeoutMax = process.env.RAFT_ELECTION_TIMEOUT_MAX;
+  const heartbeatInterval = process.env.RAFT_HEARTBEAT_INTERVAL;
+  if (electionTimeoutMin !== undefined || electionTimeoutMax !== undefined || heartbeatInterval !== undefined) {
+    overrides.timerConfig = {};
+    if (electionTimeoutMin !== undefined && electionTimeoutMin !== '') {
+      const parsed = Number(electionTimeoutMin);
+      if (!Number.isFinite(parsed) || parsed <= 0 || !Number.isInteger(parsed)) {
+        throw new Error(
+          `[pipeline:config] RAFT_ELECTION_TIMEOUT_MIN must be a positive integer, got: ${electionTimeoutMin}`,
+        );
+      }
+      overrides.timerConfig.electionTimeoutMinMs = parsed;
+    }
+    if (electionTimeoutMax !== undefined && electionTimeoutMax !== '') {
+      const parsed = Number(electionTimeoutMax);
+      if (!Number.isFinite(parsed) || parsed <= 0 || !Number.isInteger(parsed)) {
+        throw new Error(
+          `[pipeline:config] RAFT_ELECTION_TIMEOUT_MAX must be a positive integer, got: ${electionTimeoutMax}`,
+        );
+      }
+      overrides.timerConfig.electionTimeoutMaxMs = parsed;
+    }
+    if (heartbeatInterval !== undefined && heartbeatInterval !== '') {
+      const parsed = Number(heartbeatInterval);
+      if (!Number.isFinite(parsed) || parsed <= 0 || !Number.isInteger(parsed)) {
+        throw new Error(
+          `[pipeline:config] RAFT_HEARTBEAT_INTERVAL must be a positive integer, got: ${heartbeatInterval}`,
+        );
+      }
+      overrides.timerConfig.heartbeatIntervalMs = parsed;
+    }
+  }
+
+  // Max batch size
+  const maxBatchSize = process.env.RAFT_MAX_BATCH_SIZE;
+  if (maxBatchSize !== undefined && maxBatchSize !== '') {
+    const parsed = Number(maxBatchSize);
+    if (!Number.isFinite(parsed) || parsed <= 0 || !Number.isInteger(parsed)) {
+      throw new Error(
+        `[pipeline:config] RAFT_MAX_BATCH_SIZE must be a positive integer, got: ${maxBatchSize}`,
+      );
+    }
+    overrides.maxBatchSize = parsed;
+  }
+
+  // Pre-vote enabled
+  const preVoteEnabled = process.env.RAFT_PRE_VOTE_ENABLED;
+  if (preVoteEnabled !== undefined && preVoteEnabled !== '') {
+    const lower = preVoteEnabled.toLowerCase();
+    if (lower === 'true' || lower === '1') {
+      overrides.preVoteEnabled = true;
+    } else if (lower === 'false' || lower === '0') {
+      overrides.preVoteEnabled = false;
+    } else {
+      throw new Error(
+        `[pipeline:config] RAFT_PRE_VOTE_ENABLED must be 'true' or 'false', got: ${preVoteEnabled}`,
+      );
+    }
+  }
+
+  // Max clock drift
+  const maxClockDrift = process.env.RAFT_MAX_CLOCK_DRIFT_MS;
+  if (maxClockDrift !== undefined && maxClockDrift !== '') {
+    const parsed = Number(maxClockDrift);
+    if (!Number.isFinite(parsed) || parsed < 0 || !Number.isInteger(parsed)) {
+      throw new Error(
+        `[pipeline:config] RAFT_MAX_CLOCK_DRIFT_MS must be a non-negative integer, got: ${maxClockDrift}`,
+      );
+    }
+    overrides.maxClockDriftMs = parsed;
+  }
+
+  // Proposal timeout
+  const proposalTimeout = process.env.RAFT_PROPOSAL_TIMEOUT_MS;
+  if (proposalTimeout !== undefined && proposalTimeout !== '') {
+    const parsed = Number(proposalTimeout);
+    if (!Number.isFinite(parsed) || parsed <= 0 || !Number.isInteger(parsed)) {
+      throw new Error(
+        `[pipeline:config] RAFT_PROPOSAL_TIMEOUT_MS must be a positive integer, got: ${proposalTimeout}`,
+      );
+    }
+    overrides.proposalTimeoutMs = parsed;
+  }
+
+  // Phase 4.2 fixed overrides: staleReadsAllowed=false, leaseReadEnabled=true
+  // (approvals must be linearizable; lease reads give ~50ms-stale without quorum).
+  overrides.staleReadsAllowed = false;
+  overrides.leaseReadEnabled = true;
+
+  return overrides;
+}
+
+/**
  * Build the failure-detection config. Returns `undefined` outside test mode
  * so distributed-core falls back to its production defaults (1s / 6s).
  *
@@ -313,6 +456,7 @@ export function buildClusterConfig(args: BuildClusterConfigArgs): ClusterConfig 
       raftDataDir: args.raftDataDir,
       metrics: args.metricsRegistry,
       signer: args.raftSigner,
+      raftConfigOverrides: args.raftConfigOverrides,
     }),
     metrics: args.metricsRegistry,
     // No `logger` — the facade defaults to a NOOP logger, which is exactly
