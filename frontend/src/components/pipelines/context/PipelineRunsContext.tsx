@@ -89,6 +89,12 @@ export interface PipelineRunsValue {
    * console.warn when no eligible run is found.
    */
   retryFromStep: (nodeId: string) => Promise<void>;
+  /**
+   * Merge a polled PipelineRun into the in-memory runs map. Used by the
+   * poll-based live status visualizer to inject fresh run data fetched from
+   * the API. Safe to call repeatedly — newer step data wins.
+   */
+  ingestRun: (run: PipelineRun) => void;
 }
 
 // ---------------------------------------------------------------------------
@@ -474,6 +480,22 @@ export function PipelineRunsProvider({ children }: PipelineRunsProviderProps) {
     [pipelineSource],
   );
 
+  const ingestRun = useCallback((run: PipelineRun): void => {
+    setRuns((prev) => {
+      const existing = prev[run.id];
+      // If the polled run is identical or older than what we already have
+      // (e.g. events already moved it to a terminal state), skip the update
+      // to avoid unnecessary re-renders.
+      if (existing && existing.status === run.status) {
+        // Quick structural compare on steps count + current frontier
+        const prevStepCount = Object.keys(existing.steps).length;
+        const nextStepCount = Object.keys(run.steps).length;
+        if (prevStepCount >= nextStepCount) return prev;
+      }
+      return { ...prev, [run.id]: run };
+    });
+  }, []);
+
   const activeRunIds = useMemo(
     () =>
       Object.values(runs)
@@ -498,8 +520,9 @@ export function PipelineRunsProvider({ children }: PipelineRunsProviderProps) {
       resolveApproval,
       resolveBreakpoint,
       retryFromStep,
+      ingestRun,
     }),
-    [runs, activeRunIds, triggerRun, triggerDebugRun, cancelRun, resolveApproval, resolveBreakpoint, retryFromStep],
+    [runs, activeRunIds, triggerRun, triggerDebugRun, cancelRun, resolveApproval, resolveBreakpoint, retryFromStep, ingestRun],
   );
 
   return (

@@ -51,3 +51,42 @@ export async function listPipelineRuns(
     return { runs: [] };
   }
 }
+
+/**
+ * Fetch a single pipeline run by runId. Uses the list endpoint with limit=1
+ * and filters client-side since no dedicated single-run endpoint exists yet.
+ * Returns null when the run cannot be found or the endpoint is unavailable.
+ */
+export async function getPipelineRun(
+  pipelineId: string,
+  runId: string,
+): Promise<PipelineRun | null> {
+  const url = `/api/pipelines/${encodeURIComponent(pipelineId)}/runs?limit=10`;
+
+  try {
+    const res = await fetch(url, {
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      credentials: 'include',
+    });
+
+    if (!res.ok) {
+      throw new Error(`Failed to get run: ${res.status} ${res.statusText}`);
+    }
+
+    const data = await res.json();
+    if (!Array.isArray(data.runs)) return null;
+
+    // Backend returns `runId`; frontend uses `id`. Normalize at the boundary.
+    const runs: PipelineRun[] = data.runs.map((r: Record<string, unknown>) => ({
+      ...r,
+      id: r.id ?? r.runId,
+    }));
+
+    return runs.find((r) => r.id === runId) ?? null;
+  } catch (err) {
+    console.error('[pipelineRuns] Failed to fetch run:', err);
+    return null;
+  }
+}
