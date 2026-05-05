@@ -119,7 +119,7 @@ const SOCIAL_API_URL =
   (typeof import.meta !== 'undefined' &&
     (import.meta as { env?: { VITE_SOCIAL_API_URL?: string } }).env
       ?.VITE_SOCIAL_API_URL) ||
-  'http://localhost:3001';
+  '';
 
 const RECENT_EVENT_CAP = 50;
 

@@ -39,7 +39,7 @@ let pipelineShutdown: (() => Promise<void>) | null = null;
 // Pipeline run persistence — wire PipelineRunRepository into bootstrap so run
 // state is persisted to DDB. Opt-in via PIPELINE_RUN_PERSISTENCE_ENABLED=true.
 const runPersistenceEnabled =
-  (process.env.PIPELINE_RUN_PERSISTENCE_ENABLED ?? 'false').trim().toLowerCase() === 'true';
+  (process.env.PIPELINE_RUN_PERSISTENCE_ENABLED ?? 'true').trim().toLowerCase() !== 'false';
 const pipelineRunRepository = runPersistenceEnabled
   ? new PipelineRunRepository(docClient)
   : undefined;
@@ -47,7 +47,7 @@ const pipelineRunRepository = runPersistenceEnabled
 // DLQ persistence — wire DLQRepository so failed events survive restarts.
 // Opt-in via PIPELINE_DLQ_PERSISTENCE_ENABLED=true.
 const dlqPersistenceEnabled =
-  (process.env.PIPELINE_DLQ_PERSISTENCE_ENABLED ?? 'false').trim().toLowerCase() === 'true';
+  (process.env.PIPELINE_DLQ_PERSISTENCE_ENABLED ?? 'true').trim().toLowerCase() !== 'false';
 const dlqRepository = dlqPersistenceEnabled
   ? new DLQRepository(docClient)
   : undefined;

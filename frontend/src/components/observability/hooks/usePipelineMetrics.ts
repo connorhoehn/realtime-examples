@@ -24,7 +24,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useIdentityContext } from '../../../contexts/IdentityContext';
 
 const SOCIAL_API_URL =
-  import.meta.env.VITE_SOCIAL_API_URL || 'http://localhost:3001';
+  import.meta.env.VITE_SOCIAL_API_URL || '';
 const POLL_INTERVAL_MS = 10_000;
 
 // Exponential backoff curve used after a failed fetch, so a downed API

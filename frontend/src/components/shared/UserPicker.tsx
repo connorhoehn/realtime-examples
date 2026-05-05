@@ -154,7 +154,7 @@ function UserPicker({ value, onChange, placeholder, maxSelect }: UserPickerProps
   // below while the network round-trip is in flight.
   useEffect(() => {
     const trimmed = query.trim();
-    if (!trimmed || !idToken || !SOCIAL_API_URL) {
+    if (!trimmed || !idToken) {
       setRemoteProfiles([]);
       return;
     }
