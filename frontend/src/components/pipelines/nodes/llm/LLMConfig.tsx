@@ -6,11 +6,12 @@
 // clickable variable pills (insert at cursor), and a collapsible
 // Advanced section for temperature / maxTokens / streaming.
 
-import { useState } from 'react';
+import { useState, useCallback } from 'react';
 import type { CSSProperties } from 'react';
 import type { LLMNodeData, LLMProvider } from '../../../../types/pipeline';
 import { fieldStyle, saveBtnStyle, colors } from '../../../../constants/styles';
 import CodeEditor from '../../../shared/CodeEditor';
+import { ProxyLLMClient } from '../../llm/ProxyLLMClient';
 
 export interface LLMConfigProps {
   data: LLMNodeData;
@@ -44,6 +45,10 @@ const VARIABLES = [
 
 export default function LLMConfig({ data, onChange }: LLMConfigProps) {
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [previewRunning, setPreviewRunning] = useState(false);
+  const [previewOutput, setPreviewOutput] = useState('');
+  const [previewError, setPreviewError] = useState('');
+  const [abortController, setAbortController] = useState<AbortController | null>(null);
 
   const systemMissing = !data.systemPrompt?.trim();
   const userMissing   = !data.userPromptTemplate?.trim();
@@ -55,6 +60,62 @@ export default function LLMConfig({ data, onChange }: LLMConfigProps) {
     const model = models.includes(data.model) ? data.model : models[0];
     onChange({ provider, model });
   };
+
+  // Preview with sample context - streams real LLM output
+  const runPreview = useCallback(async () => {
+    if (systemMissing || userMissing) return;
+
+    setPreviewRunning(true);
+    setPreviewOutput('');
+    setPreviewError('');
+
+    const controller = new AbortController();
+    setAbortController(controller);
+
+    try {
+      const client = new ProxyLLMClient();
+      // Sample context for preview - in real execution this comes from upstream nodes
+      const sampleUserPrompt = data.userPromptTemplate
+        .replace(/\{\{\s*context\.doc\.body\s*\}\}/g, 'Sample document content')
+        .replace(/\{\{\s*context\.doc\.title\s*\}\}/g, 'Sample Document')
+        .replace(/\{\{\s*context\.trigger\.userId\s*\}\}/g, 'user-123')
+        .replace(/\{\{\s*context\.steps\s*\}\}/g, JSON.stringify({}));
+
+      let accumulated = '';
+      for await (const chunk of client.stream(
+        data.model,
+        data.systemPrompt,
+        sampleUserPrompt,
+        {
+          temperature: data.temperature,
+          maxTokens: data.maxTokens,
+          signal: controller.signal,
+        },
+      )) {
+        if (chunk.done) {
+          setPreviewOutput(accumulated + '\n\n[Complete]');
+        } else {
+          accumulated += chunk.token;
+          setPreviewOutput(accumulated);
+        }
+      }
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') {
+        setPreviewError('Cancelled');
+      } else {
+        setPreviewError(err instanceof Error ? err.message : String(err));
+      }
+    } finally {
+      setPreviewRunning(false);
+      setAbortController(null);
+    }
+  }, [data, systemMissing, userMissing]);
+
+  const cancelPreview = useCallback(() => {
+    if (abortController) {
+      abortController.abort();
+    }
+  }, [abortController]);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12, padding: '12px 16px' }}>
@@ -196,14 +257,42 @@ export default function LLMConfig({ data, onChange }: LLMConfigProps) {
         )}
       </div>
 
-      {/* Preview (stub) */}
-      <button
-        type="button"
-        onClick={() => { /* Phase 1 stub — wired in Phase 3 */ }}
-        style={saveBtnStyle(false)}
-      >
-        ▶ Preview with sample context
-      </button>
+      {/* Preview */}
+      <div>
+        <button
+          type="button"
+          onClick={previewRunning ? cancelPreview : runPreview}
+          disabled={systemMissing || userMissing}
+          style={{
+            ...saveBtnStyle(false),
+            opacity: (systemMissing || userMissing) ? 0.5 : 1,
+            cursor: (systemMissing || userMissing) ? 'not-allowed' : 'pointer',
+          }}
+        >
+          {previewRunning ? '⏹ Cancel preview' : '▶ Preview with sample context'}
+        </button>
+        {previewError && (
+          <div style={{ ...errorStyle, marginTop: 8 }}>
+            Preview error: {previewError}
+          </div>
+        )}
+        {previewOutput && (
+          <div style={{
+            marginTop: 8,
+            padding: 12,
+            background: colors.surfaceElevated,
+            borderRadius: 4,
+            fontSize: 12,
+            fontFamily: 'monospace',
+            whiteSpace: 'pre-wrap',
+            maxHeight: 300,
+            overflow: 'auto',
+            border: `1px solid ${colors.border}`,
+          }}>
+            {previewOutput}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
