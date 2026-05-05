@@ -30,6 +30,7 @@ import { MockExecutor } from '../mock/MockExecutor';
 import { ProxyLLMClient } from '../llm/ProxyLLMClient';
 import { loadPipeline } from '../persistence/pipelineStorage';
 import { appendRun, listRuns } from '../persistence/runHistory';
+import { listPipelineRuns } from '../../../api/pipelineRuns';
 import { PipelineEditorContext } from './PipelineEditorContext';
 import { getPipelineSource } from '../hooks/usePipelineSource';
 import { useTriggerRun } from '../hooks/useTriggerRun';
@@ -154,37 +155,43 @@ export function PipelineRunsProvider({ children }: PipelineRunsProviderProps) {
   // Seed the in-memory runs map with historical runs for the pipeline in
   // scope so reload doesn't wipe the list view. The seed only runs once on
   // mount to avoid clobbering live state; new runs are folded via events.
-  const [runs, setRuns] = useState<Record<string, PipelineRun>>(() => {
-    const pipelineId = editor?.definition?.id;
-    if (!pipelineId) return {};
-    const seeded: Record<string, PipelineRun> = {};
-    for (const r of listRuns(pipelineId)) seeded[r.id] = r;
-    return seeded;
-  });
+  const [runs, setRuns] = useState<Record<string, PipelineRun>>({});
+  const [loadingHistory, setLoadingHistory] = useState(false);
 
   const executorsRef = useRef<Map<string, MockExecutor>>(new Map());
   // Track which runs have already been persisted so we don't re-write the
   // same terminal state every time the reducer returns a new reference.
   const persistedRef = useRef<Set<string>>(new Set());
 
-  // Late-seed: the editor's PipelineDefinition loads via a useEffect, so on
-  // direct-URL navigation to /pipelines/:id/runs/:runId the initial useState
-  // above sees `editor.definition === null` and seeds with `{}`. Re-seed
-  // when the pipelineId becomes available so the replay page can resolve
-  // historical runs that aren't otherwise reachable.
+  // Seed from API instead of localStorage. Falls back to localStorage on error.
   useEffect(() => {
     const pipelineId = editor?.definition?.id;
-    if (!pipelineId) return;
-    setRuns((prev) => {
-      const alreadySeeded = Object.values(prev).some((r) => r.pipelineId === pipelineId);
-      if (alreadySeeded) return prev;
-      const next = { ...prev };
-      for (const r of listRuns(pipelineId)) {
-        if (!next[r.id]) next[r.id] = r;
-      }
-      return next;
-    });
-  }, [editor?.definition?.id]);
+    if (!pipelineId || loadingHistory) return;
+
+    setLoadingHistory(true);
+    listPipelineRuns(pipelineId, { limit: MAX_RUNS_PER_PIPELINE })
+      .then((response) => {
+        setRuns((prev) => {
+          const next = { ...prev };
+          for (const run of response.runs) {
+            if (!next[run.id]) next[run.id] = run;
+          }
+          return next;
+        });
+      })
+      .catch((err) => {
+        console.error('[PipelineRuns] Failed to load history from API', err);
+        // Fallback to localStorage on API failure
+        setRuns((prev) => {
+          const next = { ...prev };
+          for (const r of listRuns(pipelineId)) {
+            if (!next[r.id]) next[r.id] = r;
+          }
+          return next;
+        });
+      })
+      .finally(() => setLoadingHistory(false));
+  }, [editor?.definition?.id, loadingHistory]);
 
   // Fold every event into the runs state. Using the wildcard channel keeps
   // this a single subscription rather than 15 typed ones.
