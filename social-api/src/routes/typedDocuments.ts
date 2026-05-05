@@ -307,6 +307,7 @@ typedDocumentsRouter.get('/:documentId', asyncHandler(async (req: Request, res: 
 }));
 
 // Phase 51 Phase G — bulk CSV import
+const MAX_BULK_IMPORT_ROWS = 10000;
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
 typedDocumentsRouter.post(
   '/bulk-import',
@@ -334,6 +335,10 @@ typedDocumentsRouter.post(
 
     if (rows.length === 0) {
       return res.status(200).json({ imported: 0, failed: 0, errors: [] });
+    }
+
+    if (rows.length > MAX_BULK_IMPORT_ROWS) {
+      throw new ValidationError(`CSV contains ${rows.length} rows, which exceeds the limit of ${MAX_BULK_IMPORT_ROWS}`);
     }
 
     const startTime = Date.now();

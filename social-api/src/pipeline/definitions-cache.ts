@@ -44,6 +44,11 @@ export interface PipelineDefinitionsCacheOptions {
   now?: () => number;
 }
 
+export interface WebhookIndexEntry {
+  pipelineId: string;
+  secret?: string;
+}
+
 /**
  * Sync, refresh-on-interval snapshot of every pipeline definition across
  * every user. Intended for cross-user consumers that need an O(1)-ish
@@ -53,6 +58,7 @@ export interface PipelineDefinitionsCacheOptions {
  */
 export class PipelineDefinitionsCache {
   private snapshot: PipelineDefinition[] = [];
+  private webhookIndex: Map<string, WebhookIndexEntry> = new Map();
   private timer: ReturnType<typeof setInterval> | null = null;
   private readonly intervalMs: number;
   private readonly loader: () => Promise<PipelineDefinition[]>;
@@ -108,6 +114,7 @@ export class PipelineDefinitionsCache {
       try {
         const next = await this.loader();
         this.snapshot = next;
+        this.rebuildWebhookIndex(next);
         this.primed = true;
       } catch (err) {
         // Keep the previous snapshot — we'd rather serve slightly stale
@@ -126,9 +133,41 @@ export class PipelineDefinitionsCache {
     return this.inFlight;
   }
 
+  /**
+   * Build O(1) lookup map from webhookPath → { pipelineId, secret }.
+   * Called after each snapshot refresh.
+   */
+  private rebuildWebhookIndex(defs: PipelineDefinition[]): void {
+    const index = new Map<string, WebhookIndexEntry>();
+    for (const def of defs) {
+      const d = def as {
+        id?: string;
+        triggerBinding?: {
+          event?: string;
+          webhookPath?: string;
+          webhookSecret?: string;
+        };
+      };
+      const tb = d?.triggerBinding;
+      if (!tb || tb.event !== 'webhook') continue;
+      if (!tb.webhookPath || typeof d.id !== 'string') continue;
+      const entry: WebhookIndexEntry = { pipelineId: d.id };
+      if (typeof tb.webhookSecret === 'string' && tb.webhookSecret.length > 0) {
+        entry.secret = tb.webhookSecret;
+      }
+      index.set(tb.webhookPath, entry);
+    }
+    this.webhookIndex = index;
+  }
+
   /** Synchronous read of the latest snapshot. */
   all(): readonly PipelineDefinition[] {
     return this.snapshot;
+  }
+
+  /** O(1) lookup: webhookPath → { pipelineId, secret }. Returns undefined when no match. */
+  getWebhookEntry(path: string): WebhookIndexEntry | undefined {
+    return this.webhookIndex.get(path);
   }
 
   /** True after the first refresh has completed (success or failure). */
@@ -139,6 +178,7 @@ export class PipelineDefinitionsCache {
   /** Test helper — replace the snapshot directly without going through the loader. */
   __setSnapshotForTests(items: PipelineDefinition[]): void {
     this.snapshot = items;
+    this.rebuildWebhookIndex(items);
     this.primed = true;
   }
 }

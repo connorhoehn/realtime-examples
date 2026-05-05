@@ -483,6 +483,23 @@ export interface StubRunRecord {
 }
 
 const runRecords = new Map<string, StubRunRecord>(); // runId -> record
+const MAX_RUN_RECORDS = 1000; // LRU eviction threshold
+
+/**
+ * Evict oldest runs when the cache exceeds MAX_RUN_RECORDS. Oldest is defined
+ * by `triggeredAt` (the run that started earliest). This prevents unbounded
+ * memory growth after 10,000+ runs.
+ */
+function evictOldestIfNeeded(): void {
+  if (runRecords.size <= MAX_RUN_RECORDS) return;
+  const entries = Array.from(runRecords.entries()).sort((a, b) =>
+    a[1].triggeredAt.localeCompare(b[1].triggeredAt),
+  );
+  const toDelete = entries.slice(0, runRecords.size - MAX_RUN_RECORDS);
+  for (const [runId] of toDelete) {
+    runRecords.delete(runId);
+  }
+}
 
 const ACTIVE_STATUSES: ReadonlySet<StubRunStatus> = new Set([
   'pending',
@@ -494,6 +511,7 @@ export const stubRunStore = {
   /** Insert (used by the trigger route's stub branch). */
   put(record: StubRunRecord): void {
     runRecords.set(record.runId, record);
+    evictOldestIfNeeded();
   },
   get(runId: string): StubRunRecord | undefined {
     return runRecords.get(runId);

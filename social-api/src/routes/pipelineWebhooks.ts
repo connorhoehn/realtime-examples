@@ -81,34 +81,14 @@ export function pickSafeHeaders(
  * the first hit. Returning `undefined` means "no secret configured" and the
  * route falls through to the Phase-1 "accept unsigned" behavior.
  *
- * Backed by `pipelineDefinitionsCache` — a process-wide snapshot of every
- * pipeline definition, refreshed every 60s from DynamoDB via
- * `definitionsRepo.listAll()`. Reads are sync to keep webhook receipt off
- * the network hot path; the 60s refresh interval is the load-bearing
- * latency budget for "saved a new webhook secret, when does it take
- * effect" (the route's PUT handler also pokes the cache to shrink that
- * window for the common save-then-test UX).
+ * Backed by `pipelineDefinitionsCache.getWebhookEntry()` — O(1) index built
+ * on each cache refresh. Replaces the O(n) scan from earlier waves.
  *
  * Exported so the test suite can stub it out without coupling tests to the
  * full pipeline-definition upsert flow.
  */
 export function lookupWebhookSecret(path: string): string | undefined {
-  for (const def of pipelineDefinitionsCache.all()) {
-    const d = def as {
-      triggerBinding?: {
-        event?: string;
-        webhookPath?: string;
-        webhookSecret?: string;
-      };
-    };
-    const tb = d?.triggerBinding;
-    if (!tb || tb.event !== 'webhook') continue;
-    if (tb.webhookPath !== path) continue;
-    if (typeof tb.webhookSecret === 'string' && tb.webhookSecret.length > 0) {
-      return tb.webhookSecret;
-    }
-  }
-  return undefined;
+  return pipelineDefinitionsCache.getWebhookEntry(path)?.secret;
 }
 
 /**
@@ -119,11 +99,8 @@ export function lookupWebhookSecret(path: string): string | undefined {
  * key on. First match wins (paths are expected unique across the user
  * surface).
  *
- * Backed by the same `pipelineDefinitionsCache` snapshot as
- * `lookupWebhookSecret` so a single match traversal could serve both —
- * we keep them as separate functions for readability since both are
- * called per-request and the snapshot is small (single-digit thousands
- * at most).
+ * Backed by `pipelineDefinitionsCache.getWebhookEntry()` — O(1) index built
+ * on each cache refresh. Replaces the O(n) scan from earlier waves.
  *
  * Exported for tests so they can assert resolution without seeding the full
  * upsert flow.
@@ -131,17 +108,7 @@ export function lookupWebhookSecret(path: string): string | undefined {
 export function lookupPipelineIdByWebhookPath(
   path: string,
 ): string | undefined {
-  for (const def of pipelineDefinitionsCache.all()) {
-    const d = def as {
-      id?: string;
-      triggerBinding?: { event?: string; webhookPath?: string };
-    };
-    const tb = d?.triggerBinding;
-    if (!tb || tb.event !== 'webhook') continue;
-    if (tb.webhookPath !== path) continue;
-    if (typeof d.id === 'string' && d.id.length > 0) return d.id;
-  }
-  return undefined;
+  return pipelineDefinitionsCache.getWebhookEntry(path)?.pipelineId;
 }
 
 // ---------------------------------------------------------------------------
