@@ -58,6 +58,7 @@ export default function AnimatedEdge({
   targetPosition,
   data,
   markerEnd,
+  selected,
 }: EdgeProps) {
   const edgeData = (data ?? {}) as AnimatedEdgeData;
   const reduceMotion = usePrefersReducedMotion();
@@ -76,17 +77,30 @@ export default function AnimatedEdge({
   // difference between `default` and `active`.
   const animateFlow = spec.animate && !reduceMotion;
 
+  // When the edge is selected (clicked), show a highlight so the user knows
+  // they can press Delete/Backspace to remove it.
+  const strokeColor = selected ? '#646cff' : spec.stroke;
+  const strokeWidth = selected ? 2.5 : spec.strokeWidth;
+
   return (
     <>
+      {/* Invisible wider path for easier click/selection targeting */}
+      <path
+        d={edgePath}
+        fill="none"
+        stroke="transparent"
+        strokeWidth={12}
+        style={{ pointerEvents: 'stroke' }}
+      />
       <path
         id={id}
         d={edgePath}
         fill="none"
-        stroke={spec.stroke}
-        strokeWidth={spec.strokeWidth}
+        stroke={strokeColor}
+        strokeWidth={strokeWidth}
         strokeDasharray={animateFlow ? spec.strokeDasharray : undefined}
         markerEnd={markerEnd}
-        style={{ pointerEvents: 'stroke' }}
+        style={{ pointerEvents: 'none' }}
       >
         {animateFlow ? (
           <animate

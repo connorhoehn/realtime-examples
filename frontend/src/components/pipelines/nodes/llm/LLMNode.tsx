@@ -125,7 +125,13 @@ export default function LLMNode(props: NodeProps<LLMFlowNode>) {
   // it that way for run-level UI, see PipelineRunsContext.tsx step.cancelled).
   const liveState: NodeExecutionState | undefined =
     liveStep?.status === 'cancelled' ? 'failed' : (liveStep?.status as NodeExecutionState | undefined);
-  const state: NodeExecutionState = liveState ?? data._state ?? 'idle';
+  // During replay, the canvas stamps `data._state` with the cursor-relative
+  // execution state. When set to a non-idle value it takes priority over
+  // liveState (which reflects the persisted run's final state, not the
+  // scrubber position). Outside of replay, `data._state` is undefined so
+  // liveState continues to drive the visual as before.
+  const replayState = data._state && data._state !== 'idle' ? data._state : undefined;
+  const state: NodeExecutionState = replayState ?? liveState ?? data._state ?? 'idle';
 
   // Build a runtime LLMResponseInfo from the live step. Two visuals are
   // distinguished:

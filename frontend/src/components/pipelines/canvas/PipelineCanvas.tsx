@@ -428,9 +428,12 @@ function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdge
     });
   }, [errorNodeId, setNodes, onErrorNodePosition]);
 
-  // ── Replay overlay: node classes ─────────────────────────────────────────
+  // ── Replay overlay: node classes + data._state ───────────────────────────
   // When the replay scrubber provides per-node CSS classes, apply them so
   // nodes get glow/pulse animations corresponding to their execution state.
+  // Additionally stamp `data._state` so the node components' internal visuals
+  // (BaseNode border/background/dot) reflect the replay state — the CSS
+  // classes only provide a glow overlay but the node card itself reads _state.
   useEffect(() => {
     if (!replayNodeClasses) return;
     setNodes((curr) =>
@@ -439,7 +442,21 @@ function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdge
         // Preserve errorNodeId highlight if it exists.
         const errorClass = (n.id === errorNodeId) ? 'node-error' : '';
         const combined = [errorClass, replayClass].filter(Boolean).join(' ') || undefined;
-        return { ...n, className: combined };
+        // Derive the _state value from the CSS class name so BaseNode renders
+        // the correct border/background/dot color during replay.
+        let replayState: string | undefined;
+        if (replayClass === 'node-replay-active') replayState = 'running';
+        else if (replayClass === 'node-replay-completed') replayState = 'completed';
+        else if (replayClass === 'node-replay-failed') replayState = 'failed';
+        const data = { ...(n.data as Record<string, unknown>) };
+        if (replayState) {
+          data._state = replayState;
+        } else {
+          // Reset to idle when the replay cursor hasn't reached this node yet
+          // (or has been scrubbed back past it).
+          data._state = 'idle';
+        }
+        return { ...n, className: combined, data };
       }),
     );
   }, [replayNodeClasses, errorNodeId, setNodes]);
@@ -759,11 +776,22 @@ function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdge
         return;
       }
 
-      // ── Delete / Backspace — remove the selected node ──────────────
+      // ── Delete / Backspace — remove selected node or selected edges ─
       if (e.key === 'Delete' || e.key === 'Backspace') {
-        if (!selectedNodeId) return;
+        if (selectedNodeId) {
+          e.preventDefault();
+          removeNode(selectedNodeId);
+          return;
+        }
+        // No node selected — check if any edges are selected (clicked) in
+        // ReactFlow's internal state and delete those from the definition.
+        setEdges((curr) => {
+          const selected = curr.filter((edge) => edge.selected);
+          if (selected.length === 0) return curr;
+          for (const edge of selected) removeDefEdge(edge.id);
+          return curr.filter((edge) => !edge.selected);
+        });
         e.preventDefault();
-        removeNode(selectedNodeId);
         return;
       }
 
@@ -815,7 +843,7 @@ function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdge
 
     container.addEventListener('keydown', onKey);
     return () => container.removeEventListener('keydown', onKey);
-  }, [definition, selectedNodeId, setSelectedNodeId, removeNode, setNodes, setPositions]);
+  }, [definition, selectedNodeId, setSelectedNodeId, removeNode, removeDefEdge, setNodes, setEdges, setPositions]);
 
   const containerStyle = useMemo<CSSProperties>(
     () => ({
@@ -984,6 +1012,7 @@ function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdge
         fitView
         snapToGrid
         snapGrid={[16, 16]}
+        edgesFocusable
         defaultEdgeOptions={{ type: 'smoothstep' }}
         proOptions={{ hideAttribution: true }}
       >
