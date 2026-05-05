@@ -86,7 +86,7 @@ function buildDocumentSummary(createdBy: string): PipelineDefinition {
 
   const llmData: LLMNodeData = {
     type: 'llm',
-    provider: 'anthropic',
+    provider: 'bedrock',
     model: 'claude-sonnet-4-6',
     systemPrompt: 'Summarize the following document in 2-3 concise sentences.',
     userPromptTemplate: '{{context.documentBody}}',
@@ -160,7 +160,7 @@ function buildMeetingNotesAssistant(createdBy: string): PipelineDefinition {
 
   const actionItemsLlm: LLMNodeData = {
     type: 'llm',
-    provider: 'anthropic',
+    provider: 'bedrock',
     model: 'claude-sonnet-4-6',
     systemPrompt: 'Extract action items from these meeting notes. Respond as a JSON array of {assignee, task, dueDate?}.',
     userPromptTemplate: '{{context.documentBody}}',
@@ -182,7 +182,7 @@ function buildMeetingNotesAssistant(createdBy: string): PipelineDefinition {
 
   const summaryLlm: LLMNodeData = {
     type: 'llm',
-    provider: 'anthropic',
+    provider: 'bedrock',
     model: 'claude-sonnet-4-6',
     systemPrompt: 'Write a short team-friendly summary of this meeting.',
     userPromptTemplate: '{{context.documentBody}}',
@@ -270,7 +270,7 @@ function buildContentModeration(createdBy: string): PipelineDefinition {
 
   const classify: LLMNodeData = {
     type: 'llm',
-    provider: 'anthropic',
+    provider: 'bedrock',
     model: 'claude-sonnet-4-6',
     systemPrompt: 'Classify the safety of this content. Respond with JSON {"safe": boolean, "reason": string}.',
     userPromptTemplate: '{{context.commentBody}}',
@@ -396,7 +396,7 @@ function buildAutoTagDocument(createdBy: string): PipelineDefinition {
 
   const llmData: LLMNodeData = {
     type: 'llm',
-    provider: 'anthropic',
+    provider: 'bedrock',
     model: 'claude-sonnet-4-6',
     systemPrompt: 'Extract 3-8 relevant tags from this document. Respond with a JSON array of lowercase strings, no prose.',
     userPromptTemplate: '{{context.documentBody}}',
@@ -550,7 +550,7 @@ function buildWebhookTranslatePublish(createdBy: string): PipelineDefinition {
 
   const translate: LLMNodeData = {
     type: 'llm',
-    provider: 'anthropic',
+    provider: 'bedrock',
     model: 'claude-sonnet-4-6',
     systemPrompt: 'Translate the provided text into English. Respond with the translation only, no prose.',
     userPromptTemplate: '{{context.sourceText}}',
@@ -611,7 +611,7 @@ function buildDailyDocumentDigest(createdBy: string): PipelineDefinition {
     type: 'trigger', triggerType: 'schedule', schedule: '0 9 * * *',
   };
   const llmData: LLMNodeData = {
-    type: 'llm', provider: 'anthropic', model: 'claude-sonnet-4-6',
+    type: 'llm', provider: 'bedrock', model: 'claude-sonnet-4-6',
     systemPrompt: 'Summarize all documents updated in the last 24 hours into a concise daily digest with bullet points.',
     userPromptTemplate: '{{context.recentDocuments}}',
     temperature: 0.3, maxTokens: 1024, streaming: false,
@@ -654,7 +654,7 @@ function buildAutoTagOnCreation(createdBy: string): PipelineDefinition {
 
   const triggerData: TriggerNodeData = { type: 'trigger', triggerType: 'document.submit' };
   const llmData: LLMNodeData = {
-    type: 'llm', provider: 'anthropic', model: 'claude-sonnet-4-6',
+    type: 'llm', provider: 'bedrock', model: 'claude-sonnet-4-6',
     systemPrompt: 'Extract 3-6 relevant tags from this newly submitted document. Respond as a JSON array of lowercase strings, no prose.',
     userPromptTemplate: '{{context.documentBody}}',
     temperature: 0.2, maxTokens: 256, streaming: false,
@@ -703,7 +703,7 @@ function buildPrStyleReview(createdBy: string): PipelineDefinition {
     type: 'fork', branchCount: 2, branchLabels: ['llm-review', 'human-review'],
   };
   const reviewLlm: LLMNodeData = {
-    type: 'llm', provider: 'anthropic', model: 'claude-sonnet-4-6',
+    type: 'llm', provider: 'bedrock', model: 'claude-sonnet-4-6',
     systemPrompt: 'You are a code/document reviewer. Provide a PR-style review with comments, suggestions, and an approval recommendation.',
     userPromptTemplate: '{{context.documentBody}}',
     temperature: 0.3, maxTokens: 1024, streaming: false,
@@ -772,7 +772,7 @@ function buildIncidentResponse(createdBy: string): PipelineDefinition {
 
   const classify: LLMNodeData = {
     type: 'llm',
-    provider: 'anthropic',
+    provider: 'bedrock',
     model: 'claude-sonnet-4-6',
     systemPrompt:
       'You are an incident triage assistant. Read the alert payload (PagerDuty/Opsgenie shape) and respond with strict JSON {"severity": "critical"|"high"|"medium"|"low", "summary": string}. No prose.',
@@ -884,7 +884,7 @@ function buildCodeReview(createdBy: string): PipelineDefinition {
 
   const summarize: LLMNodeData = {
     type: 'llm',
-    provider: 'anthropic',
+    provider: 'bedrock',
     model: 'claude-sonnet-4-6',
     systemPrompt:
       'You are a senior code reviewer. Read the GitHub pull-request payload and produce a brief, structured summary of the diff (files touched, scope, intent). No prose preface.',
@@ -902,7 +902,7 @@ function buildCodeReview(createdBy: string): PipelineDefinition {
 
   const security: LLMNodeData = {
     type: 'llm',
-    provider: 'anthropic',
+    provider: 'bedrock',
     model: 'claude-sonnet-4-6',
     systemPrompt:
       'You are a security auditor. Review this diff for vulnerabilities (injection, secrets, authz, unsafe deserialization, SSRF). Output JSON {"findings": [{"severity": "high"|"med"|"low", "file": string, "issue": string}]}.',
@@ -914,7 +914,7 @@ function buildCodeReview(createdBy: string): PipelineDefinition {
 
   const style: LLMNodeData = {
     type: 'llm',
-    provider: 'anthropic',
+    provider: 'bedrock',
     model: 'claude-sonnet-4-6',
     systemPrompt:
       'You are a code-style reviewer. Flag naming, structure, readability, and idiom issues. Output JSON {"findings": [{"file": string, "line": number?, "issue": string}]}.',
@@ -926,7 +926,7 @@ function buildCodeReview(createdBy: string): PipelineDefinition {
 
   const coverage: LLMNodeData = {
     type: 'llm',
-    provider: 'anthropic',
+    provider: 'bedrock',
     model: 'claude-sonnet-4-6',
     systemPrompt:
       'You are a test-coverage reviewer. Identify untested branches, missing edge-case tests, and risky changes lacking tests. Output JSON {"gaps": [{"file": string, "concern": string}]}.',
@@ -944,7 +944,7 @@ function buildCodeReview(createdBy: string): PipelineDefinition {
 
   const synthesize: LLMNodeData = {
     type: 'llm',
-    provider: 'anthropic',
+    provider: 'bedrock',
     model: 'claude-sonnet-4-6',
     systemPrompt:
       'You are a lead reviewer. Combine the security, style, and test-coverage findings into a single PR comment in markdown with sections, prioritized actions, and a final approve/request-changes recommendation.',
@@ -1031,7 +1031,7 @@ function buildContentModerationPublishGate(createdBy: string): PipelineDefinitio
 
   const classify: LLMNodeData = {
     type: 'llm',
-    provider: 'anthropic',
+    provider: 'bedrock',
     model: 'claude-sonnet-4-6',
     systemPrompt:
       'Classify this newly created document for safety. Output strict JSON {"category": "clean"|"pii"|"policy_violation", "reason": string}. No prose.',
@@ -1122,7 +1122,7 @@ function buildSupportTriage(createdBy: string): PipelineDefinition {
 
   const classify: LLMNodeData = {
     type: 'llm',
-    provider: 'anthropic',
+    provider: 'bedrock',
     model: 'claude-sonnet-4-6',
     systemPrompt:
       'Read this helpdesk ticket. Extract intent and urgency. Output strict JSON {"intent": string, "urgency": "high"|"medium"|"low", "tags": string[]}. No prose.',
@@ -1159,7 +1159,7 @@ function buildSupportTriage(createdBy: string): PipelineDefinition {
 
   const draft: LLMNodeData = {
     type: 'llm',
-    provider: 'anthropic',
+    provider: 'bedrock',
     model: 'claude-sonnet-4-6',
     systemPrompt:
       'You are a customer-support agent. Draft a friendly, concise reply addressing the ticket intent. Sign off as "The Support Team". Plain text, no markdown.',

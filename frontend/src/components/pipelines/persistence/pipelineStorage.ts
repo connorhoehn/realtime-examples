@@ -237,7 +237,7 @@ export function createDemoPipeline(createdBy: string): PipelineDefinition {
   // templated prompt.
   const llmData: LLMNodeData = {
     type: 'llm',
-    provider: 'anthropic',
+    provider: 'bedrock',
     model: 'claude-sonnet-4-6',
     systemPrompt: 'Summarize this document',
     userPromptTemplate: '{{context.documentBody}}',

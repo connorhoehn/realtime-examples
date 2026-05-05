@@ -93,7 +93,7 @@ function defaultNodeData(type: NodeType): NodeData {
     case 'llm':
       return {
         type: 'llm',
-        provider: 'anthropic',
+        provider: 'bedrock',
         model: 'claude-sonnet-4-6',
         systemPrompt: '',
         userPromptTemplate: '',
