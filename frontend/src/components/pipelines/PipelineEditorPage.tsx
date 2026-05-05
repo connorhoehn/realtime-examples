@@ -159,6 +159,7 @@ const workspaceStyle: CSSProperties = {
   display: 'flex',
   minHeight: 0,
   position: 'relative',
+  overflow: 'hidden',
 };
 
 const canvasAreaStyle: CSSProperties = {
@@ -274,6 +275,87 @@ const menuBtnStyle: CSSProperties = {
 };
 
 // ---------------------------------------------------------------------------
+// Right sidebar styles
+// ---------------------------------------------------------------------------
+
+const sidebarWidth = 350;
+
+const sidebarStyle: CSSProperties = {
+  width: sidebarWidth,
+  flexShrink: 0,
+  borderLeft: `1px solid ${colors.border}`,
+  background: colors.surface,
+  display: 'flex',
+  flexDirection: 'column',
+  overflow: 'hidden',
+};
+
+const sidebarTabsRowStyle: CSSProperties = {
+  height: 38,
+  display: 'flex',
+  borderBottom: `1px solid ${colors.border}`,
+  flexShrink: 0,
+};
+
+const sidebarTabStyle = (active: boolean): CSSProperties => ({
+  flex: 1,
+  border: 'none',
+  background: 'transparent',
+  fontSize: 12,
+  fontWeight: 600,
+  color: active ? colors.textPrimary : colors.textSecondary,
+  borderBottom: active ? `2px solid ${colors.primary}` : '2px solid transparent',
+  cursor: 'pointer',
+  fontFamily: 'inherit',
+  padding: '0 8px',
+});
+
+const sidebarBodyStyle: CSSProperties = {
+  flex: 1,
+  overflowY: 'auto',
+  display: 'flex',
+  flexDirection: 'column',
+};
+
+const sidebarEmptyStyle: CSSProperties = {
+  flex: 1,
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  color: colors.textTertiary,
+  fontSize: 13,
+  padding: 20,
+  textAlign: 'center',
+};
+
+// ---------------------------------------------------------------------------
+// Run status in toolbar styles
+// ---------------------------------------------------------------------------
+
+const runStatusChipStyle: CSSProperties = {
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 6,
+  padding: '2px 10px',
+  borderRadius: 4,
+  fontSize: 12,
+  fontWeight: 600,
+  fontFamily: 'inherit',
+  lineHeight: 1.4,
+  whiteSpace: 'nowrap',
+};
+
+const spinnerStyle: CSSProperties = {
+  display: 'inline-block',
+  width: 12,
+  height: 12,
+  border: '2px solid #e2e8f0',
+  borderTopColor: colors.primary,
+  borderRadius: '50%',
+  animation: 'spin 0.6s linear infinite',
+};
+
+// ---------------------------------------------------------------------------
 // Outer page — providers + sanity check
 // ---------------------------------------------------------------------------
 
@@ -304,6 +386,8 @@ export default function PipelineEditorPage() {
 // ---------------------------------------------------------------------------
 // Inner frame — consumes editor + runs context
 // ---------------------------------------------------------------------------
+
+type SidebarTab = 'config' | 'runs' | 'context';
 
 interface EditorFrameProps {
   pipelineId: string;
@@ -706,6 +790,7 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
       return;
     }
     if (runDisabled) return;
+    setIsTriggering(true);
     try {
       const runId = await runs.triggerRun(pipelineId);
       setCurrentRunId(runId);
@@ -714,6 +799,8 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
     } catch (err) {
       console.error('[PipelineEditor] triggerRun failed', err);
       toast(`Trigger failed: ${(err as Error).message}`, { type: 'error' });
+    } finally {
+      setIsTriggering(false);
     }
   }, [isRunActive, currentRunId, runDisabled, runs, pipelineId, toast]);
 
@@ -726,11 +813,19 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
   const [versionDiffOpen, setVersionDiffOpen] = useState(false);
   // Live output panel — visible when a run is active. User can toggle.
   const [liveOutputVisible, setLiveOutputVisible] = useState(true);
-  // Context inspector panel — shows accumulated context at each step boundary.
-  const [contextInspectorVisible, setContextInspectorVisible] = useState(false);
+  // Context inspector — step selection for the sidebar Context tab.
   const [inspectedStepId, setInspectedStepId] = useState<string | null>(null);
-  // Runs history side panel — toggled by the "Runs" toolbar button.
-  const [runsPanelOpen, setRunsPanelOpen] = useState(false);
+  // Right sidebar tab state
+  const [sidebarTab, setSidebarTab] = useState<SidebarTab>('config');
+  // Triggering state — tracks async POST duration for button loading feedback.
+  const [isTriggering, setIsTriggering] = useState(false);
+
+  // Auto-switch sidebar to Config tab when a node is selected.
+  useEffect(() => {
+    if (selectedNodeId !== null) {
+      setSidebarTab('config');
+    }
+  }, [selectedNodeId]);
   // Dev-only simulator panel (Vite dev mode). Gated on `import.meta.env.DEV`
   // so the state declaration is harmless in production — SimulatorPanel itself
   // is a no-op when !DEV.
@@ -996,10 +1091,38 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
   // their payloads so the existing log already handles this implicitly.
 
   const runBtnLabel = isRunActive
-    ? '⏹ Cancel'
+    ? '⏹ Stop'
     : currentRun && currentRun.status !== 'running'
       ? '↻ Re-run'
       : '▶ Run';
+
+  // ── Toolbar run status computation ──────────────────────────────────
+  const totalSteps = definition ? definition.nodes.filter((n) => n.type !== 'trigger').length : 0;
+  const completedSteps = currentRun
+    ? Object.values(currentRun.steps).filter(
+        (s) => s.status === 'completed' || s.status === 'skipped',
+      ).length
+    : 0;
+  const elapsedMs = currentRun?.startedAt
+    ? Date.now() - new Date(currentRun.startedAt).getTime()
+    : 0;
+  const elapsedSec = (elapsedMs / 1000).toFixed(1);
+
+  // Determine what status to show in the toolbar
+  const toolbarRunStatus: { text: string; variant: 'running' | 'success' | 'error' | 'none' } =
+    isRunActive && currentRun
+      ? { text: `Running (${completedSteps}/${totalSteps} steps) · ${elapsedSec}s`, variant: 'running' }
+      : currentRun?.status === 'completed'
+        ? {
+            text: `Completed in ${currentRun.durationMs ? (currentRun.durationMs / 1000).toFixed(1) : '?'}s`,
+            variant: 'success',
+          }
+        : currentRun?.status === 'failed'
+          ? {
+              text: `Failed at ${lookupStepName(definition, currentRun.error?.nodeId)}`,
+              variant: 'error',
+            }
+          : { text: '', variant: 'none' };
 
   return (
     <div style={pageStyle} data-testid="pipeline-editor">
@@ -1130,6 +1253,35 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
           ) : null}
         </div>
 
+        {/* ── Run status indicator ──────────────────────────── */}
+        {toolbarRunStatus.variant !== 'none' && (
+          <span
+            style={{
+              ...runStatusChipStyle,
+              background:
+                toolbarRunStatus.variant === 'running'
+                  ? '#eff6ff'
+                  : toolbarRunStatus.variant === 'success'
+                    ? '#f0fdf4'
+                    : '#fef2f2',
+              color:
+                toolbarRunStatus.variant === 'running'
+                  ? '#2563eb'
+                  : toolbarRunStatus.variant === 'success'
+                    ? '#16a34a'
+                    : '#dc2626',
+            }}
+            data-testid="run-status-indicator"
+          >
+            {toolbarRunStatus.variant === 'running' && (
+              <span style={spinnerStyle} />
+            )}
+            {toolbarRunStatus.variant === 'success' && '✓ '}
+            {toolbarRunStatus.variant === 'error' && '✗ '}
+            {toolbarRunStatus.text}
+          </span>
+        )}
+
         <div style={{ flex: 1 }} />
 
         <button
@@ -1153,47 +1305,6 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
           Metrics
         </button>
 
-        <button
-          type="button"
-          onClick={() => setContextInspectorVisible((v) => !v)}
-          title="Toggle context inspector"
-          style={{
-            padding: '6px 12px',
-            fontSize: 13,
-            fontWeight: 600,
-            background: contextInspectorVisible ? colors.surfaceHover : 'transparent',
-            color: contextInspectorVisible ? colors.primary : colors.textSecondary,
-            border: `1px solid ${contextInspectorVisible ? colors.primary : colors.border}`,
-            borderRadius: 6,
-            cursor: 'pointer',
-            fontFamily: 'inherit',
-            flexShrink: 0,
-          }}
-          data-testid="context-inspector-button"
-        >
-          Context
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setRunsPanelOpen((v) => !v)}
-          title="Toggle run history panel"
-          style={{
-            padding: '6px 12px',
-            fontSize: 13,
-            fontWeight: 600,
-            background: runsPanelOpen ? colors.surfaceHover : 'transparent',
-            color: runsPanelOpen ? colors.primary : colors.textSecondary,
-            border: `1px solid ${runsPanelOpen ? colors.primary : colors.border}`,
-            borderRadius: 6,
-            cursor: 'pointer',
-            fontFamily: 'inherit',
-            flexShrink: 0,
-          }}
-          data-testid="runs-button"
-        >
-          Runs
-        </button>
 
         <button
           type="button"
@@ -1263,12 +1374,19 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
         <button
           type="button"
           onClick={handleRunClick}
-          disabled={runDisabled}
+          disabled={runDisabled || isTriggering}
           title={runTitle}
-          style={runBtnStyle(runDisabled, isRunActive)}
+          style={runBtnStyle(runDisabled || isTriggering, isRunActive)}
           data-testid="run-button"
         >
-          {runBtnLabel}
+          {isTriggering ? (
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <span style={{ ...spinnerStyle, borderTopColor: '#ffffff' }} />
+              Triggering…
+            </span>
+          ) : (
+            runBtnLabel
+          )}
         </button>
 
         {breakpoints.size > 0 && (
@@ -1350,7 +1468,7 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
                 style={menuBtnStyle}
                 onClick={() => {
                   setMenuOpen(false);
-                  setRunsPanelOpen(true);
+                  setSidebarTab('runs');
                 }}
               >
                 View run history
@@ -1428,7 +1546,7 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
         </div>
       ) : null}
 
-      {/* ── Workspace (palette + canvas + config panel + runs panel) ─ */}
+      {/* ── Workspace (palette + canvas + right sidebar) ────────── */}
       <div style={workspaceStyle}>
         <NodePalette disabledTypes={disabledTypes} />
         <div style={canvasAreaStyle}>
@@ -1441,13 +1559,60 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
             pausedAtNodeId={pausedBreakpoint?.stepId ?? null}
           />
         </div>
-        {selectedNodeId !== null ? <ConfigPanel /> : null}
-        {runsPanelOpen ? (
-          <PipelineRunsPanel
-            pipelineId={pipelineId}
-            onClose={() => setRunsPanelOpen(false)}
-          />
-        ) : null}
+
+        {/* ── Right sidebar with tabs ─────────────────────────── */}
+        <div style={sidebarStyle} data-testid="right-sidebar">
+          <div style={sidebarTabsRowStyle}>
+            <button
+              type="button"
+              style={sidebarTabStyle(sidebarTab === 'config')}
+              onClick={() => setSidebarTab('config')}
+              data-testid="sidebar-tab-config"
+            >
+              Config
+            </button>
+            <button
+              type="button"
+              style={sidebarTabStyle(sidebarTab === 'runs')}
+              onClick={() => setSidebarTab('runs')}
+              data-testid="sidebar-tab-runs"
+            >
+              Runs
+            </button>
+            <button
+              type="button"
+              style={sidebarTabStyle(sidebarTab === 'context')}
+              onClick={() => setSidebarTab('context')}
+              data-testid="sidebar-tab-context"
+            >
+              Context
+            </button>
+          </div>
+          <div style={sidebarBodyStyle}>
+            {sidebarTab === 'config' && (
+              selectedNodeId !== null ? (
+                <ConfigPanel />
+              ) : (
+                <div style={sidebarEmptyStyle}>
+                  Select a node to configure
+                </div>
+              )
+            )}
+            {sidebarTab === 'runs' && (
+              <PipelineRunsPanel
+                pipelineId={pipelineId}
+                onClose={() => setSidebarTab('config')}
+              />
+            )}
+            {sidebarTab === 'context' && (
+              <ContextInspector
+                run={currentRun ?? null}
+                activeStepId={inspectedStepId}
+                onStepSelect={setInspectedStepId}
+              />
+            )}
+          </div>
+        </div>
       </div>
 
       {/* ── Breakpoint pause overlay ──────────────────────────────── */}
@@ -1540,16 +1705,6 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
         visible={isRunActive && liveOutputVisible}
       />
 
-      {/* ── Context inspector (bottom drawer) ───────────────────── */}
-      {contextInspectorVisible && (
-        <div style={{ padding: '0 12px 8px', flexShrink: 0 }}>
-          <ContextInspector
-            run={currentRun ?? null}
-            activeStepId={inspectedStepId}
-            onStepSelect={setInspectedStepId}
-          />
-        </div>
-      )}
 
       {/* ── Publish confirm modal ────────────────────────────────── */}
       <Modal

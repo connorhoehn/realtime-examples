@@ -89,13 +89,14 @@ function triggerLabel(run: PipelineRun): string {
 // ---------------------------------------------------------------------------
 
 const panelStyle: CSSProperties = {
-  width: 360,
-  flexShrink: 0,
-  borderLeft: `1px solid ${colors.border}`,
+  // Fill parent sidebar container (no longer standalone side panel).
+  flex: 1,
+  minHeight: 0,
   background: colors.surface,
   display: 'flex',
   flexDirection: 'column',
   overflow: 'hidden',
+  position: 'relative',
 };
 
 const headerStyle: CSSProperties = {

@@ -89,27 +89,15 @@ export interface ConfigPanelProps {
 
 const panelWidth = 320;
 
-const wrapStyle = (open: boolean, reduceMotion: boolean): CSSProperties => ({
-  position: 'absolute',
-  top: 0,
-  right: 0,
-  bottom: 0,
-  width: panelWidth,
-  background: '#ffffff',
-  borderLeft: '1px solid #e2e8f0',
-  boxShadow: '0 8px 24px rgba(15, 23, 42, 0.08)',
+const wrapStyle = (_open: boolean, _reduceMotion: boolean): CSSProperties => ({
+  // When rendered inside the right sidebar, fill the parent flex container.
+  // The absolute positioning is no longer needed — the sidebar owns the
+  // width/height and border.
   display: 'flex',
   flexDirection: 'column',
-  transform: open ? 'translateX(0)' : `translateX(${panelWidth + 24}px)`,
-  // §18.12 reduced-motion: panel appears/disappears instantly instead of
-  // using the 200ms slide-over animation.
-  transition: reduceMotion
-    ? 'none'
-    : open
-      ? 'transform 200ms cubic-bezier(0.4, 0, 0.2, 1)'
-      : 'transform 160ms cubic-bezier(0.4, 0, 0.2, 1)',
-  zIndex: 20,
-  pointerEvents: open ? 'auto' : 'none',
+  flex: 1,
+  minHeight: 0,
+  background: '#ffffff',
 });
 
 const headerStyle: CSSProperties = {
