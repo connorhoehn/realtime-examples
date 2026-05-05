@@ -29,18 +29,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import {
+  loadPipeline as loadPipelineLocal,
+  createDemoPipeline,
+  duplicatePipeline,
+  exportPipelineJSON,
+  archivePipeline,
+  type PipelineIndexEntry,
+} from './persistence/pipelineStorage';
+import {
   listPipelines,
   loadPipeline,
   createPipeline,
-  createDemoPipeline,
   deletePipeline,
-  duplicatePipeline,
-  exportPipelineJSON,
   publishPipeline,
-  archivePipeline,
   savePipeline,
-  type PipelineIndexEntry,
-} from './persistence/pipelineStorage';
+} from './persistence/pipelineStorageRemote';
 import TemplatesModal from './TemplatesModal';
 import { useTriggerRun } from './hooks/useTriggerRun';
 import type { PipelineTemplate } from './templates';
@@ -120,11 +123,11 @@ function toRow(def: PipelineDefinition, fallbackIcon?: string): PipelineRow {
   return {
     id: def.id,
     name: def.name,
-    status: def.status,
+    status: def.status || 'draft',
     updatedAt: def.updatedAt,
     version: def.version,
     publishedVersion: def.publishedVersion,
-    nodeCount: def.nodes.length,
+    nodeCount: (def.nodes ?? []).length,
     triggerBinding: def.triggerBinding,
     createdAt: def.createdAt,
     icon: def.icon ?? fallbackIcon ?? '🔀',
@@ -809,17 +812,17 @@ export default function PipelinesPage() {
   const selectAllRef = useRef<HTMLInputElement>(null);
 
   // Load / refresh from storage.
-  const refresh = useCallback(() => {
-    const entries = listPipelines();
+  const refresh = useCallback(async () => {
+    const entries = await listPipelines();
     const enriched: PipelineRow[] = [];
     for (const e of entries) {
-      const def = loadPipeline(e.id);
+      const def = await loadPipeline(e.id);
       if (def) enriched.push(toRow(def, e.icon));
     }
     setRows(enriched);
   }, []);
 
-  useEffect(() => { refresh(); }, [refresh]);
+  useEffect(() => { void refresh(); }, [refresh]);
 
   // ─── Filter + sort pipeline (client-side) ─────────────────────────────────
 
@@ -947,21 +950,21 @@ export default function PipelinesPage() {
     }
   }, [someVisibleSelected]);
 
-  const handleCreate = (name: string) => {
-    const def = createPipeline({ name, createdBy: userId });
+  const handleCreate = async (name: string) => {
+    const def = await createPipeline({ name, createdBy: userId });
     setNewModalOpen(false);
     navigate(`/pipelines/${def.id}`);
   };
 
   const handleSpawnDemo = () => {
     const def = createDemoPipeline(userId);
-    refresh();
+    void savePipeline(def).then(() => refresh());
     navigate(`/pipelines/${def.id}`);
   };
 
   const handleSelectTemplate = (template: PipelineTemplate) => {
     const def = template.build(userId);
-    savePipeline(def);
+    void savePipeline(def);
     setTemplatesModalOpen(false);
     navigate(`/pipelines/${def.id}`);
   };
@@ -993,8 +996,10 @@ export default function PipelinesPage() {
 
   const handleDuplicate = (id: string) => {
     const clone = duplicatePipeline(id);
-    refresh();
-    if (clone) toast(`Duplicated as "${clone.name}"`, { type: 'success' });
+    if (clone) {
+      void savePipeline(clone).then(() => refresh());
+      toast(`Duplicated as "${clone.name}"`, { type: 'success' });
+    }
   };
 
   const handleExport = (row: PipelineRow) => {
@@ -1006,11 +1011,11 @@ export default function PipelinesPage() {
     downloadJSON(`${slugify(row.name)}.pipeline.json`, json);
   };
 
-  const handleDeleteConfirm = () => {
+  const handleDeleteConfirm = async () => {
     if (!deleteId) return;
-    deletePipeline(deleteId);
+    await deletePipeline(deleteId);
     setDeleteId(null);
-    refresh();
+    void refresh();
     toast('Pipeline deleted', { type: 'success' });
   };
 
@@ -1036,45 +1041,41 @@ export default function PipelinesPage() {
     toast(`Exported ${ids.length} pipeline${ids.length === 1 ? '' : 's'}`, { type: 'success' });
   };
 
-  const handleBulkAddTagSubmit = (tag: string) => {
+  const handleBulkAddTagSubmit = async (tag: string) => {
     const ids = Array.from(selected);
     for (const id of ids) {
-      const def = loadPipeline(id);
+      const def = await loadPipeline(id);
       if (!def) continue;
       const current = def.tags ?? [];
       if (current.includes(tag)) continue;
       def.tags = [...current, tag];
-      savePipeline(def);
+      await savePipeline(def);
     }
     setAddTagOpen(false);
-    refresh();
+    void refresh();
     toast(`Added tag "${tag}" to ${ids.length} pipeline${ids.length === 1 ? '' : 's'}`, { type: 'success' });
   };
 
-  const handleBulkRemoveTagSubmit = (tag: string) => {
+  const handleBulkRemoveTagSubmit = async (tag: string) => {
     const ids = Array.from(selected);
     for (const id of ids) {
-      const def = loadPipeline(id);
+      const def = await loadPipeline(id);
       if (!def) continue;
       const current = def.tags ?? [];
       if (!current.includes(tag)) continue;
       def.tags = current.filter(t => t !== tag);
-      savePipeline(def);
+      await savePipeline(def);
     }
-    refresh();
+    void refresh();
     toast(`Removed tag "${tag}" from ${ids.length} pipeline${ids.length === 1 ? '' : 's'}`, { type: 'success' });
-    // Leave the popover open so user can remove additional tags, but if no
-    // union tags remain for this selection, close it.
-    // (We compute union from `rows`, which is the pre-refresh state here; a
-    // re-render will pick up the updated set and hide chips appropriately.)
   };
 
-  const handleBulkDeleteConfirm = () => {
+  const handleBulkDeleteConfirm = async () => {
     const ids = Array.from(selected);
-    for (const id of ids) deletePipeline(id);
+    for (const id of ids) await deletePipeline(id);
     setBulkDeleteOpen(false);
     clearSelection();
-    refresh();
+    void refresh();
     toast(`Deleted ${ids.length} pipeline${ids.length === 1 ? '' : 's'}`, { type: 'success' });
   };
 
@@ -1085,23 +1086,22 @@ export default function PipelinesPage() {
   // since it's destructive. exportAsJSON downloads a single combined file
   // (distinct from the per-pipeline staggered Export-all path above).
 
-  const handleBulkPublish = () => {
+  const handleBulkPublish = async () => {
     const ids = Array.from(selected);
     if (ids.length === 0) return;
     let publishedCount = 0;
     let skippedCount = 0;
     for (const id of ids) {
-      const def = loadPipeline(id);
+      const def = await loadPipeline(id);
       if (!def) continue;
-      // Skip already-published pipelines (idempotent).
       if (def.status === 'published') {
         skippedCount += 1;
         continue;
       }
-      const res = publishPipeline(id);
+      const res = await publishPipeline(id);
       if (res) publishedCount += 1;
     }
-    refresh();
+    void refresh();
     if (skippedCount > 0) {
       toast(
         `Published ${publishedCount}; skipped ${skippedCount} already published`,
@@ -1115,41 +1115,43 @@ export default function PipelinesPage() {
     }
   };
 
-  const handleBulkArchive = () => {
+  const handleBulkArchive = async () => {
     const ids = Array.from(selected);
     if (ids.length === 0) return;
     let archivedCount = 0;
     let unarchivedCount = 0;
     for (const id of ids) {
-      const def = loadPipeline(id);
+      const def = await loadPipeline(id);
       if (!def) continue;
       const wasArchived = def.status === 'archived';
-      const res = archivePipeline(id);
-      if (!res) continue;
-      if (wasArchived) unarchivedCount += 1;
-      else archivedCount += 1;
+      if (wasArchived) {
+        def.status = 'draft';
+        unarchivedCount += 1;
+      } else {
+        def.status = 'archived';
+        archivedCount += 1;
+      }
+      await savePipeline(def);
     }
-    refresh();
+    void refresh();
     const parts: string[] = [];
     if (archivedCount > 0) parts.push(`Archived ${archivedCount}`);
     if (unarchivedCount > 0) parts.push(`Unarchived ${unarchivedCount}`);
     toast(parts.join(' · ') || 'No pipelines changed', { type: 'success' });
   };
 
-  const handleBulkExportAsJSON = () => {
+  const handleBulkExportAsJSON = async () => {
     const ids = Array.from(selected);
     if (ids.length === 0) return;
     const defs: PipelineDefinition[] = [];
     for (const id of ids) {
-      const def = loadPipeline(id);
+      const def = await loadPipeline(id);
       if (def) defs.push(def);
     }
     if (defs.length === 0) {
       toast('Export failed', { type: 'error' });
       return;
     }
-    // ISO timestamp with `:` and `.` swapped for filename safety on Windows
-    // (mirrors the runs-page export filename scheme).
     const ts = new Date().toISOString().replace(/[:.]/g, '-');
     downloadJSON(`pipelines-${ts}.json`, JSON.stringify(defs, null, 2));
     toast(
@@ -1158,16 +1160,16 @@ export default function PipelinesPage() {
     );
   };
 
-  const handleBulkDeleteWithConfirm = () => {
+  const handleBulkDeleteWithConfirm = async () => {
     const ids = Array.from(selected);
     if (ids.length === 0) return;
     const ok = window.confirm(
       `Delete ${ids.length} pipeline${ids.length === 1 ? '' : 's'}? This cannot be undone.`,
     );
     if (!ok) return;
-    for (const id of ids) deletePipeline(id);
+    for (const id of ids) await deletePipeline(id);
     clearSelection();
-    refresh();
+    void refresh();
     toast(
       `Deleted ${ids.length} pipeline${ids.length === 1 ? '' : 's'}`,
       { type: 'success' },

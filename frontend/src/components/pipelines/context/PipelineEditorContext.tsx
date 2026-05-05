@@ -27,11 +27,13 @@ import type {
   PipelineNode,
 } from '../../../types/pipeline';
 import {
+  savePipelinePositionsOnly,
+} from '../persistence/pipelineStorage';
+import {
   loadPipeline,
   publishPipeline as publishPipelineStorage,
   savePipeline,
-  savePipelinePositionsOnly,
-} from '../persistence/pipelineStorage';
+} from '../persistence/pipelineStorageRemote';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -154,16 +156,21 @@ export function PipelineEditorProvider({
 
   // Load on mount / pipelineId change.
   useEffect(() => {
-    const loaded = loadPipeline(pipelineId);
-    if (loaded) {
-      loaded.nodes = loaded.nodes ?? [];
-      loaded.edges = loaded.edges ?? [];
-    }
-    setDefinition(loaded);
+    let cancelled = false;
+    setDefinition(null);
     setDirty(false);
     setSelectedNodeId(null);
     setUndoStack([]);
     setRedoStack([]);
+    loadPipeline(pipelineId).then((loaded) => {
+      if (cancelled) return;
+      if (loaded) {
+        loaded.nodes = loaded.nodes ?? [];
+        loaded.edges = loaded.edges ?? [];
+      }
+      setDefinition(loaded);
+    });
+    return () => { cancelled = true; };
   }, [pipelineId]);
 
   // Debounced autosave. Cancels any pending timer on unmount / new edit.
@@ -171,8 +178,7 @@ export function PipelineEditorProvider({
     if (!dirty || !definition) return;
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     saveTimerRef.current = setTimeout(() => {
-      savePipeline(definition);
-      setDirty(false);
+      void savePipeline(definition).then(() => setDirty(false));
     }, SAVE_DEBOUNCE_MS);
     return () => {
       if (saveTimerRef.current) {
@@ -369,31 +375,33 @@ export function PipelineEditorProvider({
       clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
     }
-    savePipeline(definition);
-    setDirty(false);
+    void savePipeline(definition).then(() => setDirty(false));
   }, [definition]);
 
   const publish = useCallback((): void => {
     if (!definition) return;
-    // Flush any pending edits first so the published version matches the UI.
-    if (dirty) {
-      if (saveTimerRef.current) {
-        clearTimeout(saveTimerRef.current);
-        saveTimerRef.current = null;
-      }
-      savePipeline(definition);
-      setDirty(false);
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
     }
-    const published = publishPipelineStorage(definition.id);
-    if (published) setDefinition(published);
+    const doPublish = async () => {
+      if (dirty) {
+        await savePipeline(definition);
+        setDirty(false);
+      }
+      const published = await publishPipelineStorage(definition.id);
+      if (published) setDefinition(published);
+    };
+    void doPublish();
   }, [definition, dirty]);
 
   const revert = useCallback((): void => {
-    const loaded = loadPipeline(pipelineId);
-    setDefinition(loaded);
-    setDirty(false);
-    setUndoStack([]);
-    setRedoStack([]);
+    void loadPipeline(pipelineId).then((loaded) => {
+      setDefinition(loaded);
+      setDirty(false);
+      setUndoStack([]);
+      setRedoStack([]);
+    });
   }, [pipelineId]);
 
   // -------------------------------------------------------------------------

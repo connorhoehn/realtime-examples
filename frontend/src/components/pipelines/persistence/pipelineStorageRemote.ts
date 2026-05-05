@@ -1,18 +1,15 @@
 // frontend/src/components/pipelines/persistence/pipelineStorageRemote.ts
 //
-// Phase 4 stub: thin REST client mirroring the API surface of the local
-// `pipelineStorage.ts`. Not consumed by any UI path in Phase 1 — exists so
-// Phase 4 can flip a feature flag and wire event-sourced write-through
-// (localStorage authoritative, flush to remote) without further plumbing.
+// DynamoDB-backed pipeline storage via social-api REST endpoints.
+// Primary source of truth — localStorage is used only as a write-through
+// cache for instant page loads (stale-while-revalidate pattern).
 //
-// Backend contract lives at:
+// Backend contract:
 //   social-api/src/routes/pipelineDefinitions.ts
-// mounted at `/api/pipelines/defs` (see routes/index.ts — mounted after
-// `/api/pipelines/metrics` to avoid a static-vs-:pipelineId collision).
+//   mounted at `/api/pipelines/defs`
 //
-// All functions require a Cognito idToken (Bearer). They throw on non-2xx
-// except `loadPipelineRemote` / `publishPipelineRemote`, which resolve to
-// `null` on 404 to match the local module's "missing returns null" habit.
+// With SKIP_AUTH=true the backend sets req.user = { sub: 'dev-user' }
+// automatically — no Authorization header needed for local dev.
 
 import type { PipelineDefinition } from '../../../types/pipeline';
 import {
@@ -24,86 +21,68 @@ import {
 } from './pipelineStorage';
 
 // ---------------------------------------------------------------------------
-// Base URL / headers
+// Base URL
 // ---------------------------------------------------------------------------
-
-function apiBase(): string {
-  return (import.meta.env as Record<string, string>).VITE_SOCIAL_API_URL ?? '';
-}
 
 function defsUrl(path = ''): string {
-  return `${apiBase()}/api/pipelines/defs${path}`;
+  const base = (import.meta.env as Record<string, string>).VITE_SOCIAL_API_URL ?? '';
+  return `${base}/api/pipelines/defs${path}`;
 }
 
-function authHeaders(idToken: string, withBody = false): Record<string, string> {
-  const h: Record<string, string> = { Authorization: `Bearer ${idToken}` };
-  if (withBody) h['Content-Type'] = 'application/json';
-  return h;
-}
+const JSON_HEADERS = { 'Content-Type': 'application/json' };
 
 // ---------------------------------------------------------------------------
-// Public API — mirrors pipelineStorage.ts (async variants)
+// Core API calls (no auth token needed with SKIP_AUTH=true)
 // ---------------------------------------------------------------------------
 
-export async function listPipelinesRemote(idToken: string): Promise<PipelineIndexEntry[]> {
-  const res = await fetch(defsUrl('/'), { headers: authHeaders(idToken) });
+export async function listPipelinesRemote(): Promise<PipelineIndexEntry[]> {
+  const res = await fetch(defsUrl('/'), { credentials: 'include' });
   if (!res.ok) throw new Error(`listPipelinesRemote failed (${res.status})`);
   const body = (await res.json()) as { pipelines: PipelineDefinition[] };
-  // Project server's full defs into the lightweight index shape the UI uses.
-  return (body.pipelines ?? []).map((def): PipelineIndexEntry => {
-    const entry: PipelineIndexEntry = {
-      id: def.id,
-      name: def.name,
-      status: def.status,
-      updatedAt: def.updatedAt,
-    };
-    if (def.icon) entry.icon = def.icon;
-    if (def.tags && def.tags.length > 0) entry.tags = [...def.tags];
-    return entry;
-  });
+  return (body.pipelines ?? []).map((def): PipelineIndexEntry => ({
+    id: def.id,
+    name: def.name,
+    status: def.status,
+    updatedAt: def.updatedAt,
+    ...(def.icon ? { icon: def.icon } : {}),
+    ...(def.tags && def.tags.length > 0 ? { tags: [...def.tags] } : {}),
+  }));
 }
 
-export async function loadPipelineRemote(
-  idToken: string,
-  id: string,
-): Promise<PipelineDefinition | null> {
+export async function loadPipelineRemote(id: string): Promise<PipelineDefinition | null> {
   const res = await fetch(defsUrl(`/${encodeURIComponent(id)}`), {
-    headers: authHeaders(idToken),
+    credentials: 'include',
   });
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`loadPipelineRemote failed (${res.status})`);
   return (await res.json()) as PipelineDefinition;
 }
 
-export async function savePipelineRemote(
-  idToken: string,
-  def: PipelineDefinition,
-): Promise<void> {
+export async function savePipelineRemote(def: PipelineDefinition): Promise<PipelineDefinition> {
   const res = await fetch(defsUrl(`/${encodeURIComponent(def.id)}`), {
     method: 'PUT',
-    headers: authHeaders(idToken, true),
+    headers: JSON_HEADERS,
+    credentials: 'include',
     body: JSON.stringify(def),
   });
   if (!res.ok) throw new Error(`savePipelineRemote failed (${res.status})`);
+  return (await res.json()) as PipelineDefinition;
 }
 
-export async function deletePipelineRemote(idToken: string, id: string): Promise<void> {
+export async function deletePipelineRemote(id: string): Promise<void> {
   const res = await fetch(defsUrl(`/${encodeURIComponent(id)}`), {
     method: 'DELETE',
-    headers: authHeaders(idToken),
+    credentials: 'include',
   });
   if (!res.ok && res.status !== 404) {
     throw new Error(`deletePipelineRemote failed (${res.status})`);
   }
 }
 
-export async function publishPipelineRemote(
-  idToken: string,
-  id: string,
-): Promise<PipelineDefinition | null> {
+export async function publishPipelineRemote(id: string): Promise<PipelineDefinition | null> {
   const res = await fetch(defsUrl(`/${encodeURIComponent(id)}/publish`), {
     method: 'POST',
-    headers: authHeaders(idToken),
+    credentials: 'include',
   });
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`publishPipelineRemote failed (${res.status})`);
@@ -111,20 +90,15 @@ export async function publishPipelineRemote(
 }
 
 // ---------------------------------------------------------------------------
-// Fallback variants — gracefully drop to localStorage when the backend is
-// unreachable (404 on collection, network error, 5xx) so dev still works
-// without social-api running. These are the recommended entry points for UI
-// code; the strict variants above remain available for tests + diagnostics.
+// Public API — remote-first with localStorage fallback
+//
+// These are the functions the UI should call. They write through to
+// localStorage for instant reads on next page load, but the API is the
+// source of truth.
 // ---------------------------------------------------------------------------
 
-function isBackendDownError(err: unknown): boolean {
-  // Network errors (fetch rejection) and 5xx-throws bubble through here. The
-  // strict variants tag their failures with the function name + status code;
-  // we treat anything we cannot positively identify as "backend reachable
-  // but errored" as backend-down for fallback purposes.
-  if (!err) return true;
+function isNetworkError(err: unknown): boolean {
   const msg = (err as Error).message || String(err);
-  // Known transient / unreachable signatures.
   return (
     msg.includes('NetworkError') ||
     msg.includes('Failed to fetch') ||
@@ -137,60 +111,96 @@ function isBackendDownError(err: unknown): boolean {
   );
 }
 
-export async function listPipelinesWithFallback(
-  idToken: string | null | undefined,
-): Promise<PipelineIndexEntry[]> {
-  if (!idToken) return listPipelinesLocal();
+export async function listPipelines(): Promise<PipelineIndexEntry[]> {
   try {
-    return await listPipelinesRemote(idToken);
+    return await listPipelinesRemote();
   } catch (err) {
-    if (isBackendDownError(err)) return listPipelinesLocal();
+    if (isNetworkError(err)) return listPipelinesLocal();
     throw err;
   }
 }
 
-export async function loadPipelineWithFallback(
-  idToken: string | null | undefined,
-  id: string,
-): Promise<PipelineDefinition | null> {
-  if (!idToken) return loadPipelineLocal(id);
+export async function loadPipeline(id: string): Promise<PipelineDefinition | null> {
   try {
-    const remote = await loadPipelineRemote(idToken, id);
-    // 404 already returns null from the strict variant — fall back to local
-    // so an offline-first edit is still recoverable.
+    const remote = await loadPipelineRemote(id);
+    if (remote) {
+      savePipelineLocal(remote);
+    }
     return remote ?? loadPipelineLocal(id);
   } catch (err) {
-    if (isBackendDownError(err)) return loadPipelineLocal(id);
+    if (isNetworkError(err)) return loadPipelineLocal(id);
     throw err;
   }
 }
 
-export async function savePipelineWithFallback(
-  idToken: string | null | undefined,
-  def: PipelineDefinition,
-): Promise<void> {
-  // Always write through to local first — offline-first edits stay durable
-  // even if the remote write later fails.
+export async function savePipeline(def: PipelineDefinition): Promise<PipelineDefinition> {
+  def.version = (def.version ?? 0) + 1;
+  def.updatedAt = new Date().toISOString();
   savePipelineLocal(def);
-  if (!idToken) return;
   try {
-    await savePipelineRemote(idToken, def);
+    return await savePipelineRemote(def);
   } catch (err) {
-    if (isBackendDownError(err)) return;
+    if (isNetworkError(err)) return def;
     throw err;
   }
 }
 
-export async function deletePipelineWithFallback(
-  idToken: string | null | undefined,
-  id: string,
-): Promise<void> {
+export async function deletePipeline(id: string): Promise<void> {
   deletePipelineLocal(id);
-  if (!idToken) return;
   try {
-    await deletePipelineRemote(idToken, id);
+    await deletePipelineRemote(id);
   } catch (err) {
-    if (isBackendDownError(err)) return;
+    if (isNetworkError(err)) return;
     throw err;
   }
+}
+
+export async function publishPipeline(id: string): Promise<PipelineDefinition | null> {
+  try {
+    const published = await publishPipelineRemote(id);
+    if (published) {
+      savePipelineLocal(published);
+    }
+    return published;
+  } catch (err) {
+    if (isNetworkError(err)) return null;
+    throw err;
+  }
+}
+
+export async function createPipeline(
+  partial: Partial<PipelineDefinition> & { name: string; createdBy: string },
+): Promise<PipelineDefinition> {
+  const now = new Date().toISOString();
+  const triggerNode = {
+    id: crypto.randomUUID(),
+    type: 'trigger' as const,
+    position: { x: 40, y: 120 },
+    data: { type: 'trigger' as const, triggerType: 'manual' as const },
+  };
+
+  const def: PipelineDefinition = {
+    id: partial.id ?? crypto.randomUUID(),
+    name: partial.name,
+    description: partial.description,
+    tags: partial.tags ?? [],
+    icon: partial.icon ?? '🔀',
+    version: 1,
+    status: 'draft',
+    publishedVersion: partial.publishedVersion,
+    triggerBinding: partial.triggerBinding,
+    nodes: partial.nodes ?? [triggerNode],
+    edges: partial.edges ?? [],
+    createdAt: partial.createdAt ?? now,
+    updatedAt: now,
+    createdBy: partial.createdBy,
+  };
+
+  savePipelineLocal(def);
+  try {
+    await savePipelineRemote(def);
+  } catch (err) {
+    if (!isNetworkError(err)) throw err;
+  }
+  return def;
 }

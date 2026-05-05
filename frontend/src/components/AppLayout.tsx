@@ -36,7 +36,8 @@ import { useWebhookTriggers } from './pipelines/hooks/useWebhookTriggers';
 import { usePendingApprovals } from './pipelines/hooks/usePendingApprovals';
 import { usePipelineActivityRelay } from './pipelines/hooks/usePipelineActivityRelay';
 import { usePipelineSource } from './pipelines/hooks/usePipelineSource';
-import { listPipelines, type PipelineIndexEntry } from './pipelines/persistence/pipelineStorage';
+import { type PipelineIndexEntry } from './pipelines/persistence/pipelineStorage';
+import { listPipelines } from './pipelines/persistence/pipelineStorageRemote';
 import { ObservabilityProvider } from './observability/context/ObservabilityContext';
 import { useAlertToasts } from './observability/hooks/useAlertToasts';
 
@@ -258,9 +259,11 @@ function AppLayoutInner({
   // Pipeline index — read from localStorage. Phase 1 poll every 5s so
   // navigation back from /pipelines surfaces new/edited entries without
   // cross-tab wiring. Cheap enough for a short-lived loop.
-  const [pipelineIndex, setPipelineIndex] = useState<PipelineIndexEntry[]>(() => listPipelines());
+  const [pipelineIndex, setPipelineIndex] = useState<PipelineIndexEntry[]>([]);
   useEffect(() => {
-    const id = window.setInterval(() => setPipelineIndex(listPipelines()), 5000);
+    const poll = () => { void listPipelines().then(setPipelineIndex); };
+    poll();
+    const id = window.setInterval(poll, 5000);
     return () => window.clearInterval(id);
   }, []);
 
