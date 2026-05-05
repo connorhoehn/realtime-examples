@@ -11,15 +11,17 @@
 // The MockExecutor accepts an optional LLMClient; when provided, execLLM
 // uses it instead of the built-in fixture picker.
 
-export interface LLMChunk {
-  done: false;
-  token: string;
-} | {
-  done: true;
-  response: string;
-  tokensIn: number;
-  tokensOut: number;
-}
+export type LLMChunk =
+  | {
+      done: false;
+      token: string;
+    }
+  | {
+      done: true;
+      response: string;
+      tokensIn: number;
+      tokensOut: number;
+    };
 
 export interface LLMStreamOptions {
   temperature?: number;

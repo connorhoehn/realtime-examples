@@ -55,7 +55,12 @@ const dlqRepository = dlqPersistenceEnabled
 bootstrapPipeline({ pipelineRunRepository, dlqRepository })
   .then(({ module, nodeId, dlq, shutdown }) => {
     pipelineShutdown = shutdown;
-    setPipelineBridge(createBridge(module, dlq));
+    setPipelineBridge(
+      createBridge(module, {
+        dlq,
+        pipelineRunRepository,
+      }),
+    );
     log.info({
       nodeId,
       runPersistence: runPersistenceEnabled,

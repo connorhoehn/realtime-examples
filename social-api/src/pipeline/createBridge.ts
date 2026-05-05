@@ -44,6 +44,7 @@ import type {
   PendingApprovalRow,
 } from '../routes/pipelineTriggers';
 import { classifyPipelineError } from '../routes/pipelineTriggers';
+import type { PipelineRunRepository } from '../repositories/PipelineRunRepository';
 
 // ---------------------------------------------------------------------------
 // T1 (lib-expansion-3) boundary adapters — keep the wider pipeline shape
@@ -123,8 +124,13 @@ function toRunSnapshot(run: unknown): PipelineRunSnapshot | null {
 
 export function createBridge(
   module: PipelineModule,
-  dlq: DeadLetterQueue<DCBusEvent> | null = null,
+  options?: {
+    dlq?: DeadLetterQueue<DCBusEvent> | null;
+    pipelineRunRepository?: PipelineRunRepository;
+  },
 ): PipelineBridge {
+  const dlq = options?.dlq ?? null;
+  const pipelineRunRepository = options?.pipelineRunRepository;
   // Snapshot helper for the inspector — same shape the route's
   // `listActiveRuns` returns, but extracted here so the inspector closure
   // and the bridge method stay in sync.
@@ -227,6 +233,30 @@ export function createBridge(
       const asOf = m['asOf'];
       if (typeof asOf === 'string') out.asOf = asOf;
       return out;
+    },
+
+    async listRuns(
+      pipelineId: string,
+      opts: { limit: number; cursor?: string },
+    ): Promise<{ runs: PipelineRunSnapshot[]; nextCursor?: string }> {
+      if (!pipelineRunRepository) {
+        return { runs: [], nextCursor: undefined };
+      }
+
+      const items = await pipelineRunRepository.listByPipeline(pipelineId, {
+        limit: opts.limit,
+      });
+
+      const runs: PipelineRunSnapshot[] = items.map((item) => ({
+        runId: item.runId,
+        pipelineId: item.pipelineId,
+        status: item.status,
+        startedAt: item.startedAt,
+        completedAt: item.completedAt,
+        error: item.error ? { nodeId: 'unknown', message: item.error } : undefined,
+      }));
+
+      return { runs, nextCursor: undefined };
     },
 
     getInspector(): QueueInspector<PipelineRunSnapshot> {
