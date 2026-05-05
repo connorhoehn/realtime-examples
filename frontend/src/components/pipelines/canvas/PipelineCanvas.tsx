@@ -48,13 +48,14 @@ import QuickInsertPopover from './QuickInsertPopover';
 import { autoArrange } from './autoArrange';
 import { PALETTE_ITEMS } from './NodePalette';
 import { useDevEditorBridge } from '../dev/useDevEditorBridge';
+import { useCanvasKeyboard } from './useCanvasKeyboard';
 
 // ---------------------------------------------------------------------------
 // Keyboard helpers (lifted from `useReplayKeyboard.ts` so the canvas honours
 // the same bail-on-input rule the replay scrubber uses).
 // ---------------------------------------------------------------------------
 
-function isEditableTarget(el: EventTarget | null): boolean {
+export function isEditableTarget(el: EventTarget | null): boolean {
   if (!el || !(el instanceof HTMLElement)) return false;
   const tag = el.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
@@ -705,178 +706,19 @@ function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdge
     return () => window.removeEventListener('keydown', onKey);
   }, [addNode, definition, screenToFlowPosition]);
 
-  // ── Canvas keyboard navigation (a11y) ─────────────────────────────────
-  //
-  // Active only when focus is inside the canvas container so the global
-  // PipelineEditorPage shortcuts (⌘S, ⌘Enter, etc.) keep working from the
-  // top bar. Bail rule mirrors the replay scrubber's `isEditableTarget` —
-  // we never swallow keys destined for an input/textarea/contenteditable.
-  //
-  // Shortcut table (kept in sync with PIPELINES_PLAN.md §18.13):
-  //   Tab            cycle focus to next node (in topological order)
-  //   Shift+Tab      cycle focus to previous node
-  //   Enter / Space  select the focused node (same as click)
-  //   Delete / Bksp  remove the selected node (with the existing remove flow)
-  //   Shift+Arrows   nudge the selected node by 8px
-  //   Escape         clear selection
-  useEffect(() => {
-    const container = containerRef.current;
-    if (!container) return;
-
-    const focusNodeById = (id: string) => {
-      // React Flow wraps each rendered node in a `.react-flow__node` element
-      // with `data-id`. Walk into the wrapper and focus its inner BaseNode
-      // (`role="button"` + `data-pipeline-node`). When the inner card isn't
-      // there yet (jsdom render edge), fall back to focusing the wrapper.
-      const wrapper = container.querySelector<HTMLElement>(
-        `.react-flow__node[data-id="${CSS.escape(id)}"]`,
-      );
-      if (!wrapper) return false;
-      const inner = wrapper.querySelector<HTMLElement>('[data-pipeline-node="true"]');
-      (inner ?? wrapper).focus();
-      return true;
-    };
-
-    const onKey = (e: KeyboardEvent) => {
-      if (isEditableTarget(e.target)) return;
-      // Only act when focus is inside the canvas (or there's no focused element
-      // and the user pressed a node-targeting key — Tab still gets a chance to
-      // land on the first node).
-      const active = document.activeElement as HTMLElement | null;
-      const focusInCanvas = !!active && container.contains(active);
-
-      // ── Tab cycling ────────────────────────────────────────────────
-      if (e.key === 'Tab') {
-        if (!focusInCanvas) return;
-        if (!definition || definition.nodes.length === 0) return;
-        const order = topologicalNodeOrder(definition);
-        if (order.length === 0) return;
-        // Identify the currently focused node by its data-id (set by React
-        // Flow on the wrapper). The BaseNode card sits inside that wrapper.
-        const currentWrapper = active?.closest<HTMLElement>('.react-flow__node');
-        const currentId = currentWrapper?.getAttribute('data-id') ?? null;
-        const currentIdx = currentId !== null ? order.indexOf(currentId) : -1;
-        const delta = e.shiftKey ? -1 : 1;
-        const nextIdx = currentIdx === -1
-          ? (e.shiftKey ? order.length - 1 : 0)
-          : (currentIdx + delta + order.length) % order.length;
-        const nextId = order[nextIdx];
-        if (focusNodeById(nextId)) {
-          e.preventDefault();
-        }
-        return;
-      }
-
-      // The remaining shortcuts only fire when the canvas already has focus.
-      if (!focusInCanvas) return;
-
-      // Don't fight Alt combos — those belong to the page-level shortcut
-      // handler in PipelineEditorPage. Cmd/Ctrl combos are handled below
-      // (copy/paste/duplicate).
-      if (e.altKey) return;
-
-      // ── Enter / Space — select the focused node ────────────────────
-      if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
-        const wrapper = active?.closest<HTMLElement>('.react-flow__node');
-        const id = wrapper?.getAttribute('data-id');
-        if (id) {
-          e.preventDefault();
-          setSelectedNodeId(id);
-        }
-        return;
-      }
-
-      // ── Delete / Backspace — remove selected node or selected edges ─
-      if (e.key === 'Delete' || e.key === 'Backspace') {
-        if (selectedNodeId) {
-          e.preventDefault();
-          removeNode(selectedNodeId);
-          return;
-        }
-        // No node selected — check if any edges are selected (clicked) in
-        // ReactFlow's internal state and delete those from the definition.
-        setEdges((curr) => {
-          const selected = curr.filter((edge) => edge.selected);
-          if (selected.length === 0) return curr;
-          for (const edge of selected) removeDefEdge(edge.id);
-          return curr.filter((edge) => !edge.selected);
-        });
-        e.preventDefault();
-        return;
-      }
-
-      // ── Escape — clear selection ───────────────────────────────────
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        setSelectedNodeId(null);
-        return;
-      }
-
-      // ── Cmd+C — copy selected node to clipboard state ─────────────
-      if ((e.metaKey || e.ctrlKey) && e.key === 'c' && selectedNodeId) {
-        e.preventDefault();
-        clipboardRef.current = selectedNodeId;
-        return;
-      }
-
-      // ── Cmd+V — paste (duplicate) the copied node ─────────────────
-      if ((e.metaKey || e.ctrlKey) && e.key === 'v' && clipboardRef.current) {
-        e.preventDefault();
-        const newIds = duplicateNodes([clipboardRef.current]);
-        if (newIds.length > 0) setSelectedNodeId(newIds[0]);
-        return;
-      }
-
-      // ── Cmd+D — duplicate selected node in place ──────────────────
-      if ((e.metaKey || e.ctrlKey) && e.key === 'd' && selectedNodeId) {
-        e.preventDefault();
-        const newIds = duplicateNodes([selectedNodeId]);
-        if (newIds.length > 0) setSelectedNodeId(newIds[0]);
-        return;
-      }
-
-      // ── Arrow keys — Shift nudges by 8px, plain arrows are swallowed
-      // so React Flow's built-in arrow-key node-move (a11y default) doesn't
-      // double-fire alongside our handler.
-      if (
-        e.key === 'ArrowUp' ||
-        e.key === 'ArrowDown' ||
-        e.key === 'ArrowLeft' ||
-        e.key === 'ArrowRight'
-      ) {
-        e.preventDefault();
-        e.stopPropagation();
-        if (!e.shiftKey) return;
-        if (!selectedNodeId) return;
-        const NUDGE = 8;
-        const dx =
-          e.key === 'ArrowLeft' ? -NUDGE : e.key === 'ArrowRight' ? NUDGE : 0;
-        const dy =
-          e.key === 'ArrowUp' ? -NUDGE : e.key === 'ArrowDown' ? NUDGE : 0;
-        setNodes((curr) => {
-          const next = curr.map((n) =>
-            n.id === selectedNodeId
-              ? {
-                  ...n,
-                  position: {
-                    x: n.position.x + dx,
-                    y: n.position.y + dy,
-                  },
-                }
-              : n,
-          );
-          const moved = next.find((n) => n.id === selectedNodeId);
-          if (moved) {
-            setPositions([{ id: moved.id, position: moved.position }]);
-          }
-          return next;
-        });
-      }
-    };
-
-    container.addEventListener('keydown', onKey);
-    return () => container.removeEventListener('keydown', onKey);
-  }, [definition, selectedNodeId, setSelectedNodeId, removeNode, removeDefEdge, setNodes, setEdges, setPositions, duplicateNodes]);
+  useCanvasKeyboard({
+    definition,
+    selectedNodeId,
+    setSelectedNodeId,
+    removeNode,
+    removeDefEdge,
+    setNodes,
+    setEdges,
+    setPositions,
+    duplicateNodes,
+    clipboardRef,
+    containerRef,
+  });
 
   const containerStyle = useMemo<CSSProperties>(
     () => ({

@@ -52,12 +52,10 @@ import {
 import { getPipelineRun } from '../../api/pipelineRuns';
 import { clearRuns } from './persistence/runHistory';
 import { toMermaid } from './export/toMermaid';
-import VersionDiffModal from './versions/VersionDiffModal';
-import Modal from '../shared/Modal';
+import EditorModals from './EditorModals';
 import IconPicker from '../shared/IconPicker';
 import TagEditor from '../shared/TagEditor';
 import { useToast } from '../shared/ToastProvider';
-import SimulatorPanel from './dev/SimulatorPanel';
 import LiveOutputPanel from './LiveOutputPanel';
 import ContextInspector from './ContextInspector';
 import PipelineRunsPanel from './PipelineRunsPanel';
@@ -1659,173 +1657,27 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
       />
 
 
-      {/* ── Publish confirm modal ────────────────────────────────── */}
-      <Modal
-        open={publishConfirmOpen}
-        onClose={() => setPublishConfirmOpen(false)}
-        title="Publish pipeline?"
-        maxWidth={420}
-        footer={
-          <>
-            <button
-              onClick={() => setPublishConfirmOpen(false)}
-              style={{
-                padding: '6px 12px',
-                fontSize: 13,
-                background: 'none',
-                border: 'none',
-                color: colors.textSecondary,
-                cursor: 'pointer',
-                fontFamily: 'inherit',
-              }}
-            >
-              Cancel
-            </button>
-            <button
-              onClick={handlePublishConfirm}
-              disabled={hasErrors}
-              style={{
-                padding: '7px 16px',
-                fontSize: 13,
-                fontWeight: 600,
-                background: hasErrors ? colors.textDisabled : colors.primary,
-                color: '#fff',
-                border: 'none',
-                borderRadius: 7,
-                cursor: hasErrors ? 'not-allowed' : 'pointer',
-                fontFamily: 'inherit',
-              }}
-            >
-              Publish
-            </button>
-          </>
-        }
-      >
-        <p style={{ margin: 0 }}>
-          Publishing will make <strong>"{definition.name}"</strong> available
-          for runs and set the published version to
-          <strong> v{definition.version + 1}</strong>.
-          {hasErrors ? (
-            <>
-              <br />
-              <br />
-              <span style={{ color: '#dc2626' }}>
-                Pipeline has {validation?.errors.length ?? 0} validation error
-                {validation?.errors.length === 1 ? '' : 's'}. Fix them before
-                publishing.
-              </span>
-            </>
-          ) : null}
-        </p>
-      </Modal>
-
-      {/* ── Delete confirm modal ─────────────────────────────────── */}
-      <Modal
-        open={deleteConfirmOpen}
-        onClose={() => setDeleteConfirmOpen(false)}
-        title="Delete pipeline?"
-        maxWidth={400}
-        footer={
-          <>
-            <button
-              onClick={() => setDeleteConfirmOpen(false)}
-              style={{
-                padding: '6px 12px',
-                fontSize: 13,
-                background: 'none',
-                border: 'none',
-                color: colors.textSecondary,
-                cursor: 'pointer',
-                fontFamily: 'inherit',
-              }}
-            >
-              Cancel
-            </button>
-            <button
-              onClick={handleDeleteConfirm}
-              style={{
-                padding: '7px 16px',
-                fontSize: 13,
-                fontWeight: 600,
-                background: '#dc2626',
-                color: '#fff',
-                border: 'none',
-                borderRadius: 7,
-                cursor: 'pointer',
-                fontFamily: 'inherit',
-              }}
-            >
-              Delete
-            </button>
-          </>
-        }
-      >
-        <p style={{ margin: 0 }}>
-          <strong>"{definition.name}"</strong> will be permanently removed. Run
-          history for this pipeline will also be lost.
-        </p>
-      </Modal>
-
-      {/* ── Clear run history confirm modal ──────────────────────── */}
-      <Modal
-        open={clearRunsConfirmOpen}
-        onClose={() => setClearRunsConfirmOpen(false)}
-        title="Clear run history?"
-        maxWidth={400}
-        footer={
-          <>
-            <button
-              onClick={() => setClearRunsConfirmOpen(false)}
-              style={{
-                padding: '6px 12px',
-                fontSize: 13,
-                background: 'none',
-                border: 'none',
-                color: colors.textSecondary,
-                cursor: 'pointer',
-                fontFamily: 'inherit',
-              }}
-            >
-              Cancel
-            </button>
-            <button
-              onClick={handleClearRunsConfirm}
-              style={{
-                padding: '7px 16px',
-                fontSize: 13,
-                fontWeight: 600,
-                background: '#dc2626',
-                color: '#fff',
-                border: 'none',
-                borderRadius: 7,
-                cursor: 'pointer',
-                fontFamily: 'inherit',
-              }}
-            >
-              Clear history
-            </button>
-          </>
-        }
-      >
-        <p style={{ margin: 0 }}>
-          All stored run history for <strong>"{definition.name}"</strong> will
-          be permanently removed. This cannot be undone.
-        </p>
-      </Modal>
-
-      {/* ── Version diff modal ───────────────────────────────────── */}
-      <VersionDiffModal
-        open={versionDiffOpen}
-        onClose={() => setVersionDiffOpen(false)}
+      <EditorModals
+        publishConfirmOpen={publishConfirmOpen}
+        onPublishClose={() => setPublishConfirmOpen(false)}
+        onPublishConfirm={handlePublishConfirm}
+        hasErrors={hasErrors}
+        validationErrorCount={validation?.errors.length ?? 0}
+        definitionName={definition.name}
+        definitionVersion={definition.version}
+        deleteConfirmOpen={deleteConfirmOpen}
+        onDeleteClose={() => setDeleteConfirmOpen(false)}
+        onDeleteConfirm={handleDeleteConfirm}
+        clearRunsConfirmOpen={clearRunsConfirmOpen}
+        onClearRunsClose={() => setClearRunsConfirmOpen(false)}
+        onClearRunsConfirm={handleClearRunsConfirm}
+        versionDiffOpen={versionDiffOpen}
+        onVersionDiffClose={() => setVersionDiffOpen(false)}
         currentDef={definition}
         publishedDef={publishedSnapshotDef}
         onJumpToNode={setSelectedNodeId}
-      />
-
-      {/* ── Dev-only simulator panel (Vite dev builds only) ──────── */}
-      <SimulatorPanel
-        open={simPanelOpen}
-        onClose={() => setSimPanelOpen(false)}
+        simPanelOpen={simPanelOpen}
+        onSimPanelClose={() => setSimPanelOpen(false)}
       />
     </div>
   );

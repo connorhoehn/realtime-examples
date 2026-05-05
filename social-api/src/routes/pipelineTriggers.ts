@@ -12,17 +12,8 @@ import {
   recordPipelineTrigger,
 } from '../observability/metrics';
 import { auditRepo, type AuditAction, type AuditDecision } from '../pipeline/audit-repository';
-import { classifyPipelineError, type ErrorCategory } from '../pipeline/error-classification';
-import {
-  getPipelineBridge,
-  setPipelineBridge,
-  type BusEvent,
-  type PipelineBridge,
-  type PipelineBridgeMetrics,
-  type PipelineRunSnapshot,
-  type PendingApprovalRow,
-} from '../pipeline/bridge-types';
-import { stubRunStore, ACTIVE_STATUSES, type StubRunRecord, type StubRunStatus } from '../pipeline/stub-run-store';
+import { getPipelineBridge, type PendingApprovalRow } from '../pipeline/bridge-types';
+import { stubRunStore } from '../pipeline/stub-run-store';
 
 export { classifyPipelineError, type ErrorCategory } from '../pipeline/error-classification';
 export {
@@ -116,393 +107,6 @@ const triggerRateLimiter = createRateLimiter({
   key: (req) => req.user?.sub ?? req.ip ?? 'anon',
 });
 
-// ---------------------------------------------------------------------------
-// Bridge contract (matches `distributed-core` PipelineModule shape).
-//
-// As of distributed-core v0.5.7 the consumer-facing types `PipelineRunSnapshot`,
-// `PendingApprovalRow`, and `PublicBusEvent` are part of DC's public surface.
-// We import them here rather than redeclare so the contract stays in sync
-// across the social-api ↔ distributed-core boundary.
-//
-// Local extension shapes (`PipelineRunSnapshot`, `BusEvent`,
-// `PendingApprovalRow`) preserve the index-signature / extra fields the
-// social-api routes and tests have always relied on (e.g. `runId` alias,
-// `pipelineId`/`message` on approvals, `at`/`version` on history events).
-// They `extends` (or wrap) the DC type so callers still type-check against
-// DC where the shapes overlap.
-// ---------------------------------------------------------------------------
-
-export type ErrorCategory =
-  | 'NetworkError'
-  | 'TimeoutError'
-  | 'ValidationError'
-  | 'LLMError'
-  | 'RegistryConflict'
-  | 'UnknownError';
-
-/**
- * Classify a pipeline error message into a structured category for operator
- * triage. Inspects the error message and stack to determine the likely failure
- * mode. This is best-effort heuristic classification — when in doubt, returns
- * 'UnknownError'.
- */
-export function classifyPipelineError(message: string, stack?: string): ErrorCategory {
-  const lowerMsg = message.toLowerCase();
-  const lowerStack = (stack || '').toLowerCase();
-  const combined = lowerMsg + ' ' + lowerStack;
-
-  // Network / fetch errors
-  if (
-    combined.includes('econnrefused') ||
-    combined.includes('enotfound') ||
-    combined.includes('network') ||
-    combined.includes('fetch failed') ||
-    combined.includes('socket hang up')
-  ) {
-    return 'NetworkError';
-  }
-
-  // Registry / resource conflicts (check before generic timeout to catch "lock timeout")
-  if (
-    combined.includes('conflict') ||
-    combined.includes('lock') ||
-    combined.includes('lease') ||
-    combined.includes('registry') ||
-    combined.includes('version mismatch')
-  ) {
-    return 'RegistryConflict';
-  }
-
-  // Timeout errors
-  if (
-    combined.includes('timeout') ||
-    combined.includes('timed out') ||
-    combined.includes('etimedout')
-  ) {
-    return 'TimeoutError';
-  }
-
-  // LLM-specific errors (rate limits, model errors, API errors)
-  if (
-    combined.includes('rate limit') ||
-    combined.includes('rate_limit') ||
-    combined.includes('model_error') ||
-    combined.includes('anthropic') ||
-    combined.includes('bedrock') ||
-    combined.includes('overloaded') ||
-    combined.includes('quota exceeded')
-  ) {
-    return 'LLMError';
-  }
-
-  // Validation errors (schema, required fields, type mismatches)
-  if (
-    combined.includes('validation') ||
-    combined.includes('required field') ||
-    combined.includes('invalid') ||
-    combined.includes('schema') ||
-    combined.includes('type mismatch')
-  ) {
-    return 'ValidationError';
-  }
-
-  return 'UnknownError';
-}
-
-/**
- * Run snapshot consumed by social-api routes. Extends DC's public
- * `PipelineRunSnapshot` (= `Omit<PipelineRun, 'ownerNodeId' | 'currentStepIds'>`)
- * with a `runId` alias for the canonical `id` field — the bridge and stub
- * routes have historically read `runId` and the resource registry exposes
- * `applicationData.runId`, so we expose both. Index signature retained for
- * forward-compat with future DC fields the route doesn't model.
- */
-export interface PipelineRunSnapshot extends Omit<Partial<DCPipelineRunSnapshot>, 'status'> {
-  /**
-   * Resource-registry / bridge-side run id. Mirrors DC's `id` field on
-   * `PipelineRun` for legacy callers that read `runId`.
-   */
-  runId: string;
-  pipelineId?: string;
-  /**
-   * DC narrows status to a `RunStatus` enum; we widen to `string` so legacy
-   * stub branches (which set 'running'/'pending'/...) still type-check
-   * without forcing every caller to import the enum. Forward-compatible —
-   * any DC-emitted status remains a valid string.
-   */
-  status?: string;
-  [k: string]: unknown;
-}
-
-/**
- * History event shape consumed by the GET `/:runId/history` route. We treat
- * DC's `PublicBusEvent` (`{ type, payload, timestamp }`) as the canonical
- * envelope and add the optional `at` / `version` fields the route has long
- * exposed for replay tooling. Tests pass plain `{ type, version }` shapes
- * so `payload`/`timestamp` stay optional locally.
- */
-export interface BusEvent<T = unknown> extends Partial<PublicBusEvent<T>> {
-  type: string;
-  payload?: T;
-  /** Monotonic event sequence — populated when the bus exposes a WAL. */
-  version?: number;
-  /** ISO 8601 timestamp string. */
-  at?: string;
-  [k: string]: unknown;
-}
-
-export interface PipelineBridge {
-  /** Trigger a new run; returns the freshly-minted runId. */
-  trigger?(args: {
-    pipelineId: string;
-    definition?: unknown;
-    triggerPayload?: unknown;
-    triggeredBy: { userId: string };
-    /** Debug breakpoint nodeIds — execution pauses before each listed node. */
-    breakpoints?: string[];
-  }): Promise<{ runId: string }>;
-  /** Resolve a debug breakpoint, resuming execution from the paused node. */
-  resolveBreakpoint?(
-    runId: string,
-    stepId: string,
-    action?: 'continue' | 'resume_all',
-  ): void;
-  getRun(runId: string): Promise<PipelineRunSnapshot | null> | PipelineRunSnapshot | null;
-  /**
-   * Returns BusEvent[] for replay. Per the handoff contract: returns [] (NO
-   * throw) when the underlying bus has no walFilePath configured.
-   */
-  getHistory(runId: string, fromVersion: number): Promise<BusEvent[]> | BusEvent[];
-  resolveApproval(
-    runId: string,
-    stepId: string,
-    userId: string,
-    decision: 'approve' | 'reject',
-    comment?: string,
-  ): Promise<void> | void;
-  /**
-   * (Phase 4) List past runs for a pipeline. Optional — when absent, the
-   * route falls back to the in-memory stubRunStore so MCP / UI still work.
-   */
-  listRuns?(
-    pipelineId: string,
-    opts: { limit: number; cursor?: string },
-  ): Promise<{ runs: PipelineRunSnapshot[]; nextCursor?: string }>
-    | { runs: PipelineRunSnapshot[]; nextCursor?: string };
-  /**
-   * (Phase 4) List runs whose status is pending / running / awaiting-approval.
-   * Optional — falls back to filtering the in-memory store when absent.
-   */
-  listActiveRuns?(): Promise<PipelineRunSnapshot[]> | PipelineRunSnapshot[];
-  /**
-   * (Phase 4) Cancel an active run. Optional — the stub branch flips the
-   * in-memory store entry's status to 'canceled'.
-   */
-  cancelRun?(runId: string, userId: string): Promise<void> | void;
-  /**
-   * (Phase 4) Pending-approval queue across all in-flight runs on this node.
-   * Maps to `PipelineModule.getPendingApprovals()`. Optional — the stub
-   * approvals route returns an empty array when the bridge isn't wired.
-   */
-  getPendingApprovals?(): Promise<PendingApprovalRow[]> | PendingApprovalRow[];
-  /**
-   * (Phase 4) Runtime metrics for the pipeline subsystem. Maps to
-   * `PipelineModule.getMetrics()`. Every numeric field is optional — the
-   * bridge forwards whatever the underlying module exposes today and the
-   * route renders missing fields as `null` rather than fabricating values.
-   *
-   * Fields exposed by distributed-core ≥ v0.3.7:
-   *   - runsStarted / runsCompleted / runsFailed / runsActive / runsAwaitingApproval
-   *   - avgDurationMs
-   *   - llmTokensIn / llmTokensOut
-   *   - avgFirstTokenLatencyMs (v0.3.7+)
-   *   - asOf (ISO timestamp the module stamped the snapshot)
-   *
-   * `estimatedCostUsd` is NOT tracked by distributed-core yet — it is always
-   * absent here and surfaces as `null` to clients.
-   */
-  /**
-   * (Phase 4) Epoch-ms timestamp of the most recent event the bridge relayed,
-   * or null if no events have been relayed yet.
-   */
-  getLastEventAt?(): number | null;
-  getMetrics?(): Promise<PipelineBridgeMetrics> | PipelineBridgeMetrics;
-  /**
-   * (Phase 50, T13 — lib-expansion-3) Operator introspection over the
-   * run-queue. Pending entries are derived from
-   * `PipelineModule.listActiveRuns()` mapped through a `T1` Envelope
-   * adapter at this boundary only — the wider pipeline state machine is
-   * unchanged. Optional: when absent, the route returns 503 so callers
-   * fall back gracefully if the bridge isn't wired yet.
-   */
-  getInspector?(): QueueInspector<PipelineRunSnapshot>;
-  /**
-   * (Phase 50, T9 — lib-expansion-3) Operator surface for the pipeline
-   * EventBus dead-letter queue. Populated by the bootstrap's
-   * `eventBusDeadLetterHandler`. Optional: when absent, the dlq route
-   * returns 503 so dashboards stay coherent during the bridge-not-wired
-   * window. `null` is the legitimate "DLQ disabled" return value.
-   */
-  getDLQ?(): DeadLetterQueue<DCBusEvent> | null;
-}
-
-/**
- * Loose mirror of `PipelineModule.getMetrics()`'s return shape. Every field is
- * optional so older module versions (which only emit `runsAwaitingApproval`)
- * still type-check; the route normalizes missing fields to `null`.
- */
-export interface PipelineBridgeMetrics {
-  runsStarted?: number;
-  runsCompleted?: number;
-  runsFailed?: number;
-  runsActive?: number;
-  runsAwaitingApproval?: number;
-  avgDurationMs?: number;
-  llmTokensIn?: number;
-  llmTokensOut?: number;
-  /** First-token latency averaged across LLM steps (distributed-core ≥ v0.3.7). */
-  avgFirstTokenLatencyMs?: number;
-  /** ISO timestamp the underlying module stamped the snapshot. */
-  asOf?: string;
-  // Permit forward-compat fields from distributed-core without TS churn here.
-  [k: string]: unknown;
-}
-
-/**
- * Pending-approval row consumed by the social-api approvals route.
- *
- * distributed-core v0.6.x converged the public `PendingApprovalRow` shape
- * (FR-4) to match what `PipelineModule.getPendingApprovals()` actually
- * returns at runtime — `{ runId, stepId, pipelineId, approvers, message?,
- * requestedAt }` with `Approver = { type, value, userId?, role?, teamId? }`.
- * The local extension we previously needed (intersecting the broken public
- * shape with the runtime fields) is no longer required — the upstream type
- * carries everything the social-api filter depends on.
- */
-export type PendingApprovalRow = DCPendingApprovalRow;
-
-let bridge: PipelineBridge | null = null;
-
-/**
- * Wire a live PipelineModule bridge. Called once from server bootstrap when
- * distributed-core is mounted. Until set, the stub paths below take over.
- */
-export function setPipelineBridge(b: PipelineBridge | null): void {
-  bridge = b;
-}
-
-/** Test/inspection helper. */
-export function getPipelineBridge(): PipelineBridge | null {
-  return bridge;
-}
-
-// ---------------------------------------------------------------------------
-// In-memory run store (Phase 1 stub).
-//
-// Independent of the pipelineDefinitions store. Keyed by runId for
-// O(1) cancel lookups; we also index by pipelineId for the history endpoint.
-// Per-user — the runs list is filtered against `req.user.sub` on read so two
-// users in the same process don't see each other's stubs.
-//
-// Phase 4 swap-out: replace these reads with `bridge.listRuns()` /
-// `bridge.listActiveRuns()` / `bridge.cancelRun()` calls. The route shapes
-// are deliberately compatible with what those bridge methods return.
-// ---------------------------------------------------------------------------
-
-export type StubRunStatus =
-  | 'pending'
-  | 'running'
-  | 'awaiting-approval'
-  | 'succeeded'
-  | 'failed'
-  | 'canceled';
-
-export interface StubRunRecord {
-  runId: string;
-  pipelineId: string;
-  userId: string;
-  status: StubRunStatus;
-  triggeredAt: string; // ISO
-  updatedAt: string; // ISO
-  triggerPayload?: unknown;
-  /** Optional reason for status transitions (e.g. cancel reason). */
-  reason?: string;
-}
-
-const runRecords = new Map<string, StubRunRecord>(); // runId -> record
-const MAX_STUB_RUNS = 1000;
-
-function evictOldestIfNeeded(): void {
-  if (runRecords.size <= MAX_STUB_RUNS) return;
-  const entries = Array.from(runRecords.entries()).sort((a, b) =>
-    a[1].triggeredAt.localeCompare(b[1].triggeredAt),
-  );
-  const toDelete = entries.slice(0, runRecords.size - MAX_STUB_RUNS);
-  for (const [runId] of toDelete) {
-    runRecords.delete(runId);
-  }
-}
-
-const ACTIVE_STATUSES: ReadonlySet<StubRunStatus> = new Set([
-  'pending',
-  'running',
-  'awaiting-approval',
-]);
-
-export const stubRunStore = {
-  /** Insert (used by the trigger route's stub branch). */
-  put(record: StubRunRecord): void {
-    runRecords.set(record.runId, record);
-    evictOldestIfNeeded();
-  },
-  get(runId: string): StubRunRecord | undefined {
-    return runRecords.get(runId);
-  },
-  /** List runs for a pipeline (newest first), filtered to `userId`. */
-  listForPipeline(
-    pipelineId: string,
-    userId: string,
-    opts: { limit?: number; cursor?: string } = {},
-  ): { runs: StubRunRecord[]; nextCursor?: string } {
-    const limit = Math.max(1, Math.min(100, opts.limit ?? 20));
-    const all = Array.from(runRecords.values())
-      .filter((r) => r.pipelineId === pipelineId && r.userId === userId)
-      .sort((a, b) => (a.triggeredAt < b.triggeredAt ? 1 : -1));
-    let startIdx = 0;
-    if (opts.cursor) {
-      const idx = all.findIndex((r) => r.runId === opts.cursor);
-      startIdx = idx >= 0 ? idx + 1 : 0;
-    }
-    const page = all.slice(startIdx, startIdx + limit);
-    const nextCursor =
-      startIdx + limit < all.length ? page[page.length - 1]?.runId : undefined;
-    return { runs: page, nextCursor };
-  },
-  /** All active runs for `userId`. */
-  listActive(userId: string): StubRunRecord[] {
-    return Array.from(runRecords.values())
-      .filter((r) => r.userId === userId && ACTIVE_STATUSES.has(r.status))
-      .sort((a, b) => (a.triggeredAt < b.triggeredAt ? 1 : -1));
-  },
-  /**
-   * Mark a run as canceled. Returns the updated record, or null when the run
-   * isn't owned by `userId` (or doesn't exist), or when it's already in a
-   * terminal state.
-   */
-  cancel(runId: string, userId: string, reason?: string): StubRunRecord | null {
-    const r = runRecords.get(runId);
-    if (!r || r.userId !== userId) return null;
-    if (!ACTIVE_STATUSES.has(r.status)) return null;
-    r.status = 'canceled';
-    r.updatedAt = new Date().toISOString();
-    if (reason) r.reason = reason;
-    return r;
-  },
-  /** Test helper — wipe everything between cases. */
-  __resetForTests(): void {
-    runRecords.clear();
-  },
-};
 
 // ---------------------------------------------------------------------------
 // Request/response shapes.
@@ -634,6 +238,8 @@ pipelineTriggersRouter.post(
         );
       }
 
+      const bridge = getPipelineBridge();
+
       let runId: string;
       if (bridge?.trigger) {
         try {
@@ -674,10 +280,6 @@ pipelineTriggersRouter.post(
 
       const at = new Date().toISOString();
 
-      // Record into the in-memory stub store so the list/active/cancel routes
-      // (and their MCP tools) have something real to read. Phase 4 swaps the
-      // reads to the bridge; the writes here become a no-op once bridge.trigger
-      // is wired (the bridge owns its own state).
       if (!bridge?.trigger) {
         stubRunStore.put({
           runId,
@@ -745,6 +347,7 @@ pipelineTriggersRouter.get(
     }
     const cursor = req.query.cursor ? String(req.query.cursor) : undefined;
 
+    const bridge = getPipelineBridge();
     if (bridge?.listRuns) {
       try {
         const out = await withSpan(
@@ -787,6 +390,7 @@ pipelineTriggersRouter.get(
       runId,
     });
 
+    const bridge = getPipelineBridge();
     if (!bridge) {
       throw new NotFoundError('run not found');
     }
@@ -840,6 +444,7 @@ pipelineTriggersRouter.get(
       if (!Number.isFinite(fromVersion) || fromVersion < 0) {
         throw new ValidationError('fromVersion must be a non-negative integer');
       }
+      const bridge = getPipelineBridge();
       if (!bridge) {
         // Per handoff contract: [] when bus has no walFilePath configured.
         res.json([]);
@@ -887,6 +492,7 @@ pipelineActiveRunsRouter.get(
       userId,
     });
 
+    const bridge = getPipelineBridge();
     if (bridge?.listActiveRuns) {
       try {
         const runs = await withSpan(
@@ -904,8 +510,6 @@ pipelineActiveRunsRouter.get(
           reqLog,
           err,
           action: 'listActiveRuns',
-          // No specific pipelineId on this endpoint; use a sentinel so the
-          // audit row is still queryable by actor.
           auditAction: 'pipeline.trigger',
           actorUserId: userId,
           pipelineId: '*',
@@ -948,6 +552,7 @@ pipelineCancelRouter.post(
       throw new ValidationError('reason must be a string when present');
     }
 
+    const bridge = getPipelineBridge();
     if (bridge?.cancelRun) {
       // Best-effort pipelineId derivation for audit/metrics: if the bridge
       // can hand us the snapshot we read it AFTER the cancel so we know
@@ -1107,6 +712,7 @@ pipelinePendingApprovalsRouter.get(
         userId,
       });
 
+      const bridge = getPipelineBridge();
       if (!bridge || !bridge.getPendingApprovals) {
         res.json({ approvals: [] });
         return;
@@ -1173,6 +779,7 @@ pipelineApprovalsRouter.post(
       throw new ValidationError('comment must be a string when present');
     }
 
+    const bridge = getPipelineBridge();
     if (!bridge) {
       reqLog.info(
         {
@@ -1187,9 +794,6 @@ pipelineApprovalsRouter.post(
       return;
     }
 
-    // Best-effort pipelineId derivation for audit. We try `getRun` BEFORE
-    // resolveApproval so even a failed resolution audit row carries the
-    // pipelineId. Snapshot fetch failures are non-fatal — fall back to '*'.
     let pipelineIdForAudit = '*';
     if (bridge.getRun) {
       try {
@@ -1300,6 +904,7 @@ pipelineBreakpointRouter.post(
       throw new ValidationError("action must be 'continue' or 'resume_all'");
     }
 
+    const bridge = getPipelineBridge();
     if (!bridge?.resolveBreakpoint) {
       respondBridgeError({
         res: res as unknown as {
