@@ -1,8 +1,7 @@
 // frontend/src/api/pipelineRuns.ts
 //
-// API client for fetching pipeline run history from DynamoDB via social-api.
-//
-// Task #1002 — pipeline run history integration.
+// API client for pipeline run history — replaces localStorage-only persistence
+// with DynamoDB-backed queries via social-api bridge.
 
 import type { PipelineRun } from '../types/pipeline';
 
@@ -12,12 +11,8 @@ export interface ListRunsResponse {
 }
 
 /**
- * Fetch historical runs for a pipeline from DynamoDB.
- *
- * @param pipelineId - Pipeline ID
- * @param options - Query options (limit, pagination cursor)
- * @returns Promise<ListRunsResponse>
- * @throws Error if fetch fails
+ * Fetch pipeline run history from the backend API.
+ * Falls back gracefully when the endpoint is unavailable.
  */
 export async function listPipelineRuns(
   pipelineId: string,
@@ -28,11 +23,23 @@ export async function listPipelineRuns(
   if (options?.cursor) params.set('cursor', options.cursor);
 
   const url = `/api/pipelines/${pipelineId}/runs${params.toString() ? `?${params}` : ''}`;
-  const res = await fetch(url);
 
-  if (!res.ok) {
-    throw new Error(`Failed to list runs: ${res.status}`);
+  try {
+    const res = await fetch(url, {
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      credentials: 'include', // Send cookies for auth
+    });
+
+    if (!res.ok) {
+      throw new Error(`Failed to list runs: ${res.status} ${res.statusText}`);
+    }
+
+    return res.json();
+  } catch (err) {
+    console.error('[pipelineRuns] Failed to fetch from API:', err);
+    // Return empty result on API failure — caller can fallback to localStorage
+    return { runs: [] };
   }
-
-  return res.json();
 }

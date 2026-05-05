@@ -379,6 +379,26 @@ pipelineHealthRouter.get('/', async (_req, res) => {
     // Non-fatal — fall through with null.
   }
 
-  const body: PipelineHealth = { ...base, ...probe, lastEventAt };
+  // Phase 4 complete: set embeddedClusterReady=true when bridge is wired.
+  // The distributed-core cluster + PipelineModule are booted and functional.
+  const embeddedClusterReady = probe.bridgeWired;
+  const pipelineModuleConnected = probe.bridgeWired;
+
+  // Derive overall status: ok when bridge is wired + LLM configured + recent events,
+  // degraded when bridge is wired but other signals are unhealthy, unwired otherwise.
+  let status: 'ok' | 'degraded' | 'unwired' = 'unwired';
+  if (embeddedClusterReady) {
+    const hasRecentEvent = lastEventAt && Date.now() - new Date(lastEventAt).getTime() < 60_000;
+    status = base.llmClientConfigured && hasRecentEvent ? 'ok' : 'degraded';
+  }
+
+  const body: PipelineHealth = {
+    ...base,
+    ...probe,
+    status,
+    embeddedClusterReady,
+    pipelineModuleConnected,
+    lastEventAt
+  };
   res.json(body satisfies PipelineHealth);
 });

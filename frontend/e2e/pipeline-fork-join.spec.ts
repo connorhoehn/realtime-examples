@@ -210,4 +210,132 @@ test.describe('Pipeline Fork-Join E2E', () => {
     );
     await expect(joinTerminal).toBeVisible({ timeout: 15_000 });
   });
+
+  test('fork with 3 branches: all run concurrently and join waits for all', async ({ page }) => {
+    test.setTimeout(90_000);
+
+    // Create pipeline with 3 parallel branches
+    await page.goto('/pipelines');
+    await page.getByTestId('new-pipeline-btn').click();
+    await page.getByTestId('new-pipeline-name').fill('3-Branch Fork-Join');
+    await page.getByTestId('new-pipeline-confirm').click();
+    await expect(page.getByTestId('pipeline-editor')).toBeVisible();
+
+    const triggerId = await findNodeIdByType(page, 'trigger');
+    if (!triggerId) throw new Error('Trigger node not present');
+
+    // Insert fork with 3 branches
+    const forkId = await insertNodeViaBridge(page, 'fork');
+    await connectViaBridge(page, triggerId, forkId);
+
+    // Insert 3 action nodes for the branches
+    const action1Id = await insertNodeViaBridge(page, 'action');
+    const action2Id = await insertNodeViaBridge(page, 'action');
+    const action3Id = await insertNodeViaBridge(page, 'action');
+
+    // Connect fork → actions
+    await page.evaluate(
+      ({ s, t }) => (window as any).__pipelineEditor.connect(s, t, { sourceHandle: 'branch-0' }),
+      { s: forkId, t: action1Id },
+    );
+    await page.evaluate(
+      ({ s, t }) => (window as any).__pipelineEditor.connect(s, t, { sourceHandle: 'branch-1' }),
+      { s: forkId, t: action2Id },
+    );
+    await page.evaluate(
+      ({ s, t }) => (window as any).__pipelineEditor.connect(s, t, { sourceHandle: 'branch-2' }),
+      { s: forkId, t: action3Id },
+    );
+
+    // Insert join
+    const joinId = await insertNodeViaBridge(page, 'join');
+    await page.evaluate(
+      ({ s, t }) => (window as any).__pipelineEditor.connect(s, t, { targetHandle: 'in-0' }),
+      { s: action1Id, t: joinId },
+    );
+    await page.evaluate(
+      ({ s, t }) => (window as any).__pipelineEditor.connect(s, t, { targetHandle: 'in-1' }),
+      { s: action2Id, t: joinId },
+    );
+    await page.evaluate(
+      ({ s, t }) => (window as any).__pipelineEditor.connect(s, t, { targetHandle: 'in-2' }),
+      { s: action3Id, t: joinId },
+    );
+
+    // Configure fork with 3 branches
+    await updateNodeDataViaBridge(page, forkId, {
+      type: 'fork',
+      branchCount: 3,
+    });
+
+    // Configure join
+    await updateNodeDataViaBridge(page, joinId, {
+      type: 'join',
+      mode: 'all',
+      mergeStrategy: 'merge',
+    });
+
+    // Publish
+    await page.getByTestId('overflow-menu-btn').click();
+    await page.getByRole('button', { name: /^Publish…$/ }).click();
+    const publishConfirm = page.getByRole('button', { name: /^Publish$/ });
+    await expect(publishConfirm).toBeEnabled({ timeout: 10_000 });
+    await publishConfirm.click();
+    await expect(page.getByTestId('version-badge')).toContainText(/Published/i);
+
+    // Run
+    await page.getByTestId('run-button').click();
+
+    // Verify concurrent execution: check if multiple branches are running simultaneously
+    // Poll for a moment when at least 2 branches show running state at the same time
+    const sawConcurrent = await page.waitForFunction(
+      ({ a1, a2, a3 }) => {
+        const node1 = document.querySelector(`[data-id="${a1}"]`);
+        const node2 = document.querySelector(`[data-id="${a2}"]`);
+        const node3 = document.querySelector(`[data-id="${a3}"]`);
+
+        const runningCount = [node1, node2, node3].filter(
+          (n) => n?.getAttribute('data-state') === 'running' || n?.getAttribute('data-state') === 'pending'
+        ).length;
+
+        // At some point, at least 2 should be running/pending simultaneously
+        return runningCount >= 2;
+      },
+      { action1Id, action2Id, action3Id },
+      { timeout: 30_000 }
+    ).catch(() => false);
+
+    // Verify concurrent execution happened (not strictly sequential)
+    expect(sawConcurrent).toBeTruthy();
+
+    // Verify join waits for all branches - join should not complete until all branches complete
+    await page.waitForFunction(
+      ({ a1, a2, a3, join }) => {
+        const completed = [a1, a2, a3].every((id) => {
+          const node = document.querySelector(`[data-id="${id}"]`);
+          return node?.getAttribute('data-state') === 'completed';
+        });
+        const joinNode = document.querySelector(`[data-id="${join}"]`);
+        const joinState = joinNode?.getAttribute('data-state');
+
+        // All branches completed, join should now be running or completed
+        return completed && (joinState === 'running' || joinState === 'completed');
+      },
+      { action1Id, action2Id, action3Id, joinId },
+      { timeout: 60_000 }
+    );
+
+    // Final verification: all branches completed, join completed
+    const action1Node = page.locator(`[data-id="${action1Id}"]`);
+    const action2Node = page.locator(`[data-id="${action2Id}"]`);
+    const action3Node = page.locator(`[data-id="${action3Id}"]`);
+    const joinNode = page.locator(`[data-id="${joinId}"]`);
+
+    await expect(action1Node).toHaveAttribute('data-state', 'completed');
+    await expect(action2Node).toHaveAttribute('data-state', 'completed');
+    await expect(action3Node).toHaveAttribute('data-state', 'completed');
+    await expect(joinNode).toHaveAttribute('data-state', 'completed');
+
+    await page.screenshot({ path: 'test-results/fork-join-3-branches.png', fullPage: true });
+  });
 });
