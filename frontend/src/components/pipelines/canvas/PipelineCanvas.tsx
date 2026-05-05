@@ -770,9 +770,10 @@ function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdge
       // The remaining shortcuts only fire when the canvas already has focus.
       if (!focusInCanvas) return;
 
-      // Don't fight ⌘/Ctrl/Alt combos — those belong to the page-level
-      // shortcut handler in PipelineEditorPage.
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      // Don't fight Alt combos — those belong to the page-level shortcut
+      // handler in PipelineEditorPage. Cmd/Ctrl combos are handled below
+      // (copy/paste/duplicate).
+      if (e.altKey) return;
 
       // ── Enter / Space — select the focused node ────────────────────
       if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
@@ -875,7 +876,7 @@ function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdge
 
     container.addEventListener('keydown', onKey);
     return () => container.removeEventListener('keydown', onKey);
-  }, [definition, selectedNodeId, setSelectedNodeId, removeNode, removeDefEdge, setNodes, setEdges, setPositions]);
+  }, [definition, selectedNodeId, setSelectedNodeId, removeNode, removeDefEdge, setNodes, setEdges, setPositions, duplicateNodes]);
 
   const containerStyle = useMemo<CSSProperties>(
     () => ({
