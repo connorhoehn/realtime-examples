@@ -46,13 +46,8 @@ export function createApp(): express.Application {
   app.use(requireAuth);
 
   // Pipeline READ rate limit — applied at the mount level so we don't have
-  // to touch any individual pipeline route file (those are owned by other
-  // agents in this wave). Method-aware: only GETs are limited; POST/PUT/etc
-  // pass straight through to their own per-route limiters (trigger/cancel/
-  // approval each have their own budget). Mounted AFTER `requireAuth` so
-  // `req.user.sub` is available as the bucket key. The webhook path
-  // (`/hooks/pipeline/*`) is mounted ABOVE `requireAuth` and is NOT
-  // affected by this limiter.
+  // to touch any individual pipeline route file. Method-aware: only GETs are
+  // limited; POST/PUT/etc pass through to their own per-route limiters.
   const pipelineGetLimiter = pipelineReadRateLimit();
   app.use('/api/pipelines', (req, res, next) => {
     if (req.method !== 'GET') { next(); return; }

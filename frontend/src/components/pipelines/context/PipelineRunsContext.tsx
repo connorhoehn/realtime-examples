@@ -164,10 +164,12 @@ export function PipelineRunsProvider({ children }: PipelineRunsProviderProps) {
   const persistedRef = useRef<Set<string>>(new Set());
 
   // Seed from API instead of localStorage. Falls back to localStorage on error.
+  const historyFetchedRef = useRef<string | null>(null);
   useEffect(() => {
     const pipelineId = editor?.definition?.id;
-    if (!pipelineId || loadingHistory) return;
+    if (!pipelineId || historyFetchedRef.current === pipelineId) return;
 
+    historyFetchedRef.current = pipelineId;
     setLoadingHistory(true);
     listPipelineRuns(pipelineId, { limit: MAX_RUNS_PER_PIPELINE })
       .then((response) => {
@@ -181,7 +183,6 @@ export function PipelineRunsProvider({ children }: PipelineRunsProviderProps) {
       })
       .catch((err) => {
         console.error('[PipelineRuns] Failed to load history from API', err);
-        // Fallback to localStorage on API failure
         setRuns((prev) => {
           const next = { ...prev };
           for (const r of listRuns(pipelineId)) {
@@ -191,7 +192,7 @@ export function PipelineRunsProvider({ children }: PipelineRunsProviderProps) {
         });
       })
       .finally(() => setLoadingHistory(false));
-  }, [editor?.definition?.id, loadingHistory]);
+  }, [editor?.definition?.id]);
 
   // Fold every event into the runs state. Using the wildcard channel keeps
   // this a single subscription rather than 15 typed ones.
