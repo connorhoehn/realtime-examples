@@ -48,6 +48,7 @@ import {
   exportPipelineJSON,
   loadPipeline,
 } from './persistence/pipelineStorage';
+import { getPipelineRun } from '../../api/pipelineRuns';
 import { clearRuns } from './persistence/runHistory';
 import { toMermaid } from './export/toMermaid';
 import VersionDiffModal from './versions/VersionDiffModal';
@@ -447,6 +448,8 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
   // Which run the editor should visually "follow" — most recent active,
   // falling back to the most recent completed.
   const [currentRunId, setCurrentRunId] = useState<string | null>(null);
+  // Track whether the current run was triggered by this session (enables polling).
+  const [pollRunId, setPollRunId] = useState<string | null>(null);
 
   // ── Error drill-down state ──────────────────────────────────────────────
   // When a run fails, we capture the error and highlight the failed node.
@@ -631,6 +634,59 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
       currentRun.status === 'pending' ||
       currentRun.status === 'awaiting_approval');
 
+  // ── Poll-based live run status ────────────────────────────────────────
+  // After a run is triggered, poll the backend every 500ms to pick up
+  // step-level status updates. This drives node visual states on the canvas
+  // (idle -> running -> completed/failed) when events aren't arriving via WS.
+  // Polling stops automatically when the run reaches a terminal state.
+  useEffect(() => {
+    if (!pollRunId || !pipelineId) return;
+
+    let stopped = false;
+
+    const poll = async () => {
+      if (stopped) return;
+      try {
+        const freshRun = await getPipelineRun(pipelineId, pollRunId);
+        if (stopped || !freshRun) return;
+        runs.ingestRun(freshRun);
+
+        const terminalStatus = freshRun.status;
+        if (
+          terminalStatus === 'completed' ||
+          terminalStatus === 'failed' ||
+          terminalStatus === 'cancelled'
+        ) {
+          stopped = true;
+          setPollRunId(null);
+          if (terminalStatus === 'completed') {
+            const seconds = freshRun.durationMs
+              ? Math.round(freshRun.durationMs / 100) / 10
+              : 0;
+            toast(`Run completed in ${seconds}s`, { type: 'success' });
+          } else if (terminalStatus === 'failed') {
+            const failedNodeId = freshRun.error?.nodeId;
+            const stepName = lookupStepName(definition ?? null, failedNodeId);
+            toast(`Run failed at ${stepName}`, { type: 'error', durationMs: 8000 });
+          } else {
+            toast('Run cancelled', { type: 'warning' });
+          }
+        }
+      } catch (err) {
+        console.debug('[PipelineEditor] poll failed', err);
+      }
+    };
+
+    const intervalId = setInterval(poll, 500);
+    void poll();
+
+    return () => {
+      stopped = true;
+      clearInterval(intervalId);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pollRunId, pipelineId]);
+
   // ── Run controls ──────────────────────────────────────────────────────
   const isPublished = definition?.status === 'published';
   const hasErrors = (validation?.errors.length ?? 0) > 0;
@@ -653,6 +709,7 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
     try {
       const runId = await runs.triggerRun(pipelineId);
       setCurrentRunId(runId);
+      setPollRunId(runId);
       toast(`Pipeline triggered — run ${runId.slice(0, 8)}…`, { type: 'success' });
     } catch (err) {
       console.error('[PipelineEditor] triggerRun failed', err);

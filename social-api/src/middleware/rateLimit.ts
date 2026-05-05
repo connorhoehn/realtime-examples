@@ -283,9 +283,9 @@ export function pipelineReadRateLimit(
   storeOverride?: RateLimitStore | null,
 ): RequestHandler {
   return createRateLimiter({
-    // 60 / min, full burst allowed (capacity == per-minute budget).
-    capacity: 60,
-    refillRate: 60,
+    // 200 / min — high enough for 500ms polling during active runs.
+    capacity: 200,
+    refillRate: 200,
     refillIntervalMs: 60_000,
     scope: 'pipeline:read',
     key: (req) => req.user?.sub ?? req.ip ?? 'anon',
