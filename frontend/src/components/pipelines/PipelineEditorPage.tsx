@@ -57,6 +57,7 @@ import TagEditor from '../shared/TagEditor';
 import { useToast } from '../shared/ToastProvider';
 import SimulatorPanel from './dev/SimulatorPanel';
 import LiveOutputPanel from './LiveOutputPanel';
+import ContextInspector from './ContextInspector';
 import PipelineRunsPanel from './PipelineRunsPanel';
 import SourceDiagnosticBanner from './diagnostics/SourceDiagnosticBanner';
 import { colors } from '../../constants/styles';
@@ -591,6 +592,9 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
   const [versionDiffOpen, setVersionDiffOpen] = useState(false);
   // Live output panel — visible when a run is active. User can toggle.
   const [liveOutputVisible, setLiveOutputVisible] = useState(true);
+  // Context inspector panel — shows accumulated context at each step boundary.
+  const [contextInspectorVisible, setContextInspectorVisible] = useState(false);
+  const [inspectedStepId, setInspectedStepId] = useState<string | null>(null);
   // Runs history side panel — toggled by the "Runs" toolbar button.
   const [runsPanelOpen, setRunsPanelOpen] = useState(false);
   // Dev-only simulator panel (Vite dev mode). Gated on `import.meta.env.DEV`
@@ -996,6 +1000,48 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
 
         <button
           type="button"
+          onClick={() => navigate('/pipelines/metrics')}
+          title="View pipeline metrics dashboard"
+          style={{
+            padding: '6px 12px',
+            fontSize: 13,
+            fontWeight: 600,
+            background: 'transparent',
+            color: colors.textSecondary,
+            border: `1px solid ${colors.border}`,
+            borderRadius: 6,
+            cursor: 'pointer',
+            fontFamily: 'inherit',
+            flexShrink: 0,
+          }}
+          data-testid="metrics-button"
+        >
+          Metrics
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setContextInspectorVisible((v) => !v)}
+          title="Toggle context inspector"
+          style={{
+            padding: '6px 12px',
+            fontSize: 13,
+            fontWeight: 600,
+            background: contextInspectorVisible ? colors.surfaceHover : 'transparent',
+            color: contextInspectorVisible ? colors.primary : colors.textSecondary,
+            border: `1px solid ${contextInspectorVisible ? colors.primary : colors.border}`,
+            borderRadius: 6,
+            cursor: 'pointer',
+            fontFamily: 'inherit',
+            flexShrink: 0,
+          }}
+          data-testid="context-inspector-button"
+        >
+          Context
+        </button>
+
+        <button
+          type="button"
           onClick={() => setRunsPanelOpen((v) => !v)}
           title="Toggle run history panel"
           style={{
@@ -1013,6 +1059,27 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
           data-testid="runs-button"
         >
           Runs
+        </button>
+
+        <button
+          type="button"
+          onClick={() => navigate('/pipelines/dlq')}
+          title="Dead Letter Queue inspector"
+          style={{
+            padding: '6px 12px',
+            fontSize: 13,
+            fontWeight: 600,
+            background: 'transparent',
+            color: colors.textSecondary,
+            border: `1px solid ${colors.border}`,
+            borderRadius: 6,
+            cursor: 'pointer',
+            fontFamily: 'inherit',
+            flexShrink: 0,
+          }}
+          data-testid="dlq-button"
+        >
+          DLQ
         </button>
 
         <button
@@ -1247,6 +1314,17 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
         runId={currentRunId}
         visible={isRunActive && liveOutputVisible}
       />
+
+      {/* ── Context inspector (bottom drawer) ───────────────────── */}
+      {contextInspectorVisible && (
+        <div style={{ padding: '0 12px 8px', flexShrink: 0 }}>
+          <ContextInspector
+            run={currentRun ?? null}
+            activeStepId={inspectedStepId}
+            onStepSelect={setInspectedStepId}
+          />
+        </div>
+      )}
 
       {/* ── Publish confirm modal ────────────────────────────────── */}
       <Modal

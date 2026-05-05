@@ -68,6 +68,8 @@ const PipelineRunComparePage = lazy(() => import('../components/pipelines/Pipeli
 const PipelineRunsPage = lazy(() => import('../components/pipelines/PipelineRunsPage'));
 const PipelineStatsPage = lazy(() => import('../components/pipelines/PipelineStatsPage'));
 const PendingApprovalsPage = lazy(() => import('../components/pipelines/PendingApprovalsPage'));
+const DLQInspector = lazy(() => import('../components/pipelines/DLQInspector'));
+const PipelineMetrics = lazy(() => import('../components/pipelines/PipelineMetrics'));
 const ObservabilityLayout = lazy(() => import('../components/observability/ObservabilityLayout'));
 const DashboardPage = lazy(() => import('../components/observability/DashboardPage'));
 const NodesPage = lazy(() => import('../components/observability/NodesPage'));
@@ -433,6 +435,16 @@ function GatewayDemo({
               <Route path="/pipelines/approvals" element={
                 <ErrorBoundary name="PendingApprovals">
                   <PendingApprovalsPage />
+                </ErrorBoundary>
+              } />
+              <Route path="/pipelines/dlq" element={
+                <ErrorBoundary name="DLQInspector">
+                  <DLQInspector />
+                </ErrorBoundary>
+              } />
+              <Route path="/pipelines/metrics" element={
+                <ErrorBoundary name="PipelineMetrics">
+                  <PipelineMetrics />
                 </ErrorBoundary>
               } />
               <Route path="/pipelines/:pipelineId" element={

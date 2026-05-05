@@ -1277,6 +1277,18 @@ export default function PipelinesPage() {
             {selectionMode ? '☑ Selecting' : '☑ Select'}
           </button>
           <button
+            data-testid="metrics-btn"
+            onClick={() => navigate('/pipelines/metrics')}
+            style={{
+              padding: '7px 16px', fontSize: 13, fontWeight: 600,
+              background: colors.surface, color: colors.textSecondary,
+              border: `1px solid ${colors.borderField}`, borderRadius: 7,
+              cursor: 'pointer', fontFamily: 'inherit',
+            }}
+          >
+            Metrics
+          </button>
+          <button
             data-testid="templates-btn"
             onClick={() => setTemplatesModalOpen(true)}
             style={{
