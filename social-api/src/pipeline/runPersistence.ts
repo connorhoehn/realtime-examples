@@ -203,7 +203,15 @@ export class RunPersistenceService {
       );
     }
 
-    state.steps[event.stepId] = {
+    // Use a unique key when the same node executes multiple times (fork branches)
+    let stepKey = event.stepId;
+    if (state.steps[stepKey]) {
+      let suffix = 2;
+      while (state.steps[`${event.stepId}:${suffix}`]) suffix++;
+      stepKey = `${event.stepId}:${suffix}`;
+    }
+
+    state.steps[stepKey] = {
       status: 'completed',
       output,
       durationMs: event.durationMs,
@@ -242,7 +250,10 @@ export class RunPersistenceService {
 
     state.status = 'failed';
     state.completedAt = event.at;
-    state.error = `${event.error.nodeId}: ${event.error.message}`;
+    const failedNodeId = event.error.nodeId;
+    const model = state.stepModelMap[failedNodeId];
+    const modelSuffix = model ? ` (model: ${model})` : '';
+    state.error = `${failedNodeId}: ${event.error.message}${modelSuffix}`;
     await this.persistRun(state);
     this.runCache.delete(event.runId);
   }
