@@ -227,6 +227,7 @@ export type RunStatus =
   | 'pending'
   | 'running'
   | 'awaiting_approval'
+  | 'paused_at_breakpoint'
   | 'completed'
   | 'failed'
   | 'cancelled';
@@ -292,6 +293,11 @@ export interface PipelineRunError {
   errorCategory?: ErrorCategory;
 }
 
+export interface TokenUsageByModel {
+  tokensIn: number;
+  tokensOut: number;
+}
+
 export interface PipelineRun {
   id: string;
   pipelineId: string;
@@ -309,6 +315,10 @@ export interface PipelineRun {
   /** Accumulated as the run progresses. */
   context: Record<string, unknown>;
   error?: PipelineRunError;
+  /** Per-model token usage accumulated during the run. */
+  tokenUsage?: Record<string, TokenUsageByModel>;
+  /** Estimated total cost in USD for this run. */
+  estimatedCostUsd?: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -379,6 +389,13 @@ export type PipelineEventMap = {
     at: string;
   };
   'pipeline.step.cancelled': {
+    runId: string;
+    stepId: string;
+    at: string;
+  };
+
+  // Debug breakpoint
+  'pipeline.step.breakpoint': {
     runId: string;
     stepId: string;
     at: string;

@@ -24,8 +24,9 @@
 //   - Full step outputs stored for replay, but limited to 100KB per step
 
 import type { EventBus, PipelineEventMap } from 'distributed-core';
-import { PipelineRunRepository, type PipelineRunItem } from '../repositories/PipelineRunRepository';
+import { PipelineRunRepository, type PipelineRunItem, type TokenUsageByModel } from '../repositories/PipelineRunRepository';
 import { withContext } from '../lib/logger';
+import { computeCost } from './llm-pricing';
 
 const log = withContext({ service: 'runPersistence' });
 
@@ -55,6 +56,12 @@ interface RunState {
   completedAt?: string;
   steps: Record<string, unknown>;
   error?: string;
+  /** Per-model token usage accumulated across LLM steps. */
+  tokenUsage: Record<string, TokenUsageByModel>;
+  /** Estimated total cost in USD. */
+  estimatedCostUsd: number;
+  /** Maps stepId → model for correlating llm:prompt with llm:response. */
+  stepModelMap: Record<string, string>;
 }
 
 export class RunPersistenceService {
@@ -114,6 +121,15 @@ export class RunPersistenceService {
       });
     });
 
+    // LLM cost tracking — correlate prompt (has model) with response (has tokens)
+    this.eventBus.subscribe('pipeline:llm:prompt', async (event) => {
+      this.handleLLMPrompt(event.payload);
+    });
+
+    this.eventBus.subscribe('pipeline:llm:response', async (event) => {
+      this.handleLLMResponse(event.payload);
+    });
+
     log.info('run persistence service started');
   }
 
@@ -154,6 +170,9 @@ export class RunPersistenceService {
       triggerType: event.triggeredBy.triggerType,
       startedAt: event.at,
       steps: {},
+      tokenUsage: {},
+      estimatedCostUsd: 0,
+      stepModelMap: {},
     };
 
     this.runCache.set(event.runId, state);
@@ -241,6 +260,40 @@ export class RunPersistenceService {
     this.runCache.delete(event.runId);
   }
 
+  private handleLLMPrompt(event: { runId: string; stepId: string; model: string }): void {
+    const state = this.runCache.get(event.runId);
+    if (!state) return;
+    // Store the model for this step so we can look it up when the response arrives
+    state.stepModelMap[event.stepId] = event.model;
+  }
+
+  private handleLLMResponse(event: {
+    runId: string;
+    stepId: string;
+    tokensIn: number;
+    tokensOut: number;
+  }): void {
+    const state = this.runCache.get(event.runId);
+    if (!state) return;
+
+    // Resolve model from the prompt event; fall back to 'unknown' if prompt was missed
+    const model = state.stepModelMap[event.stepId] ?? 'unknown';
+
+    // Accumulate token usage for this model
+    if (!state.tokenUsage[model]) {
+      state.tokenUsage[model] = { tokensIn: 0, tokensOut: 0 };
+    }
+    state.tokenUsage[model].tokensIn += event.tokensIn;
+    state.tokenUsage[model].tokensOut += event.tokensOut;
+
+    // Recompute total estimated cost across all models
+    let totalCost = 0;
+    for (const [m, usage] of Object.entries(state.tokenUsage)) {
+      totalCost += computeCost(m, usage.tokensIn, usage.tokensOut);
+    }
+    state.estimatedCostUsd = Math.round(totalCost * 1_000_000) / 1_000_000; // 6 decimal places
+  }
+
   private async persistRun(state: RunState): Promise<void> {
     const ttl = state.completedAt
       ? Math.floor(Date.parse(state.completedAt) / 1000) + this.ttlSeconds
@@ -256,6 +309,8 @@ export class RunPersistenceService {
       completedAt: state.completedAt,
       stepsSummary: state.steps,
       error: state.error,
+      tokenUsage: Object.keys(state.tokenUsage).length > 0 ? state.tokenUsage : undefined,
+      estimatedCostUsd: state.estimatedCostUsd > 0 ? state.estimatedCostUsd : undefined,
       ttl,
     };
 

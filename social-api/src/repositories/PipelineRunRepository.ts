@@ -8,6 +8,11 @@ import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { BaseRepository } from './BaseRepository';
 import { tableName } from '../lib/ddb-table-name';
 
+export interface TokenUsageByModel {
+  tokensIn: number;
+  tokensOut: number;
+}
+
 export interface PipelineRunItem {
   pipelineId: string;
   runId: string;
@@ -18,6 +23,10 @@ export interface PipelineRunItem {
   completedAt?: string; // ISO timestamp
   stepsSummary?: Record<string, unknown>; // opaque step state
   error?: string;
+  /** Per-model token usage accumulated from pipeline:llm:response events. */
+  tokenUsage?: Record<string, TokenUsageByModel>;
+  /** Estimated total cost in USD based on the pricing table. */
+  estimatedCostUsd?: number;
   /** Epoch seconds — set by application for auto-expiry of old runs. */
   ttl?: number;
 }

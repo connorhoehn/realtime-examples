@@ -503,6 +503,27 @@ export default function PipelineRunsPanel({ pipelineId, onClose }: PipelineRunsP
                     </div>
                   </div>
                 )}
+                {/* Replay button — navigate to the full animated replay page */}
+                <button
+                  type="button"
+                  onClick={() => navigate(`/pipelines/${pipelineId}/runs/${selectedRun.id}`)}
+                  data-testid="runs-panel-replay-btn"
+                  style={{
+                    marginTop: 12,
+                    width: '100%',
+                    padding: '8px 14px',
+                    fontSize: 13,
+                    fontWeight: 600,
+                    background: colors.primary,
+                    color: '#ffffff',
+                    border: 'none',
+                    borderRadius: 6,
+                    cursor: 'pointer',
+                    fontFamily: 'inherit',
+                  }}
+                >
+                  ▶ Replay Run
+                </button>
                 {/* Steps summary */}
                 {Object.keys(selectedRun.steps).length > 0 && (
                   <div style={{ marginTop: 8 }}>

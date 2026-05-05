@@ -25,6 +25,7 @@ interface BridgeMetrics {
   llmTokensIn: number;
   llmTokensOut: number;
   avgFirstTokenLatencyMs: number;
+  estimatedCostUsd?: number | null;
   tokenRate?: number;
   asOf: string;
 }
@@ -61,6 +62,30 @@ function latencyColor(ms: number): string {
   if (ms <= 500) return colors.state.completed;
   if (ms <= 2000) return colors.state.awaiting;
   return colors.state.failed;
+}
+
+function formatCostUsd(usd: number | null | undefined): string {
+  if (usd == null || usd === 0) return '$0.00';
+  if (usd < 0.01) return `$${usd.toFixed(4)}`;
+  if (usd < 1) return `$${usd.toFixed(3)}`;
+  return `$${usd.toFixed(2)}`;
+}
+
+function costPerRun(totalCost: number | null | undefined, runsCompleted: number): string {
+  if (totalCost == null || totalCost === 0 || runsCompleted === 0) return '$0.00';
+  const avg = totalCost / runsCompleted;
+  if (avg < 0.001) return '<$0.001';
+  if (avg < 0.01) return `$${avg.toFixed(4)}`;
+  if (avg < 1) return `$${avg.toFixed(3)}`;
+  return `$${avg.toFixed(2)}`;
+}
+
+function costValueColor(usd: number | null | undefined): string {
+  if (usd == null || usd === 0) return colors.textTertiary;
+  if (usd < 1) return '#16a34a'; // green
+  if (usd < 10) return '#ca8a04'; // yellow
+  if (usd < 100) return '#ea580c'; // orange
+  return '#dc2626'; // red
 }
 
 function failureRateColor(started: number, failed: number): string {
@@ -447,6 +472,31 @@ export default function PipelineMetrics() {
           valueColor={latencyColor(m.avgFirstTokenLatencyMs)}
           sub="Time to first token"
           testId="metric-first-token-latency"
+        />
+      </div>
+
+      {/* Cost KPI Row */}
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+          gap: 12,
+        }}
+        data-testid="metrics-cost-cards"
+      >
+        <StatCard
+          label="Total Cost"
+          value={formatCostUsd(m.estimatedCostUsd)}
+          valueColor={costValueColor(m.estimatedCostUsd)}
+          sub="Estimated LLM spend"
+          testId="metric-total-cost"
+        />
+        <StatCard
+          label="Cost per Run"
+          value={costPerRun(m.estimatedCostUsd, m.runsCompleted)}
+          valueColor={costValueColor(m.estimatedCostUsd != null && m.runsCompleted > 0 ? (m.estimatedCostUsd ?? 0) / m.runsCompleted : null)}
+          sub="Average per completed run"
+          testId="metric-cost-per-run"
         />
       </div>
 

@@ -25,6 +25,7 @@ import {
   pipelineActiveRunsRouter,
   pipelineCancelRouter,
   pipelinePendingApprovalsRouter,
+  pipelineBreakpointRouter,
 } from './pipelineTriggers';
 import { pipelineReplayRouter } from './pipelineReplay';
 import { pipelineRetryRouter } from './pipelineRetry';
@@ -32,6 +33,7 @@ import { pipelineValidationRouter } from './pipelineValidation';
 import { pipelineInspectorRouter } from './pipelineInspector';
 import { pipelineDLQRouter } from './pipelineDLQ';
 import { pipelineLLMStreamRouter } from './pipelineLLMStream';
+import { pipelineCostRouter } from './pipelineCost';
 import { documentTypesRouter } from './documentTypes';
 import { typedDocumentsRouter } from './typedDocuments';
 import { approvalsRouter } from './approvals';
@@ -90,6 +92,9 @@ router.use('/pipelines/dlq', pipelineDLQRouter);
 // LLM streaming proxy — POST /api/pipelines/llm/stream. Static segment,
 // must precede the `:pipelineId` mount so `llm` doesn't get captured.
 router.use('/pipelines/llm/stream', pipelineLLMStreamRouter);
+// Per-pipeline cost aggregation — GET /api/pipelines/:pipelineId/cost.
+// Mounted alongside other :pipelineId routes, after static segments.
+router.use('/pipelines/:pipelineId/cost', pipelineCostRouter);
 // Per-pipeline run trigger. Mounted AFTER the static `/metrics`, `/defs`,
 // `/health`, `/validate`, `/runs/active`, and `/approvals` segments so
 // their specific paths match first (Express resolves mounts in
@@ -99,6 +104,8 @@ router.use('/pipelines/:pipelineId/runs', pipelineTriggersRouter);
 router.use('/pipelines/:pipelineId/runs/:runId/replay', pipelineReplayRouter);
 // Retry from node — POST /api/pipelines/:pipelineId/runs/:runId/retry/:nodeId.
 router.use('/pipelines/:pipelineId/runs/:runId/retry', pipelineRetryRouter);
+// Debug breakpoint resolve — POST /api/pipelines/:pipelineId/runs/:runId/breakpoint/:stepId/resolve.
+router.use('/pipelines/:pipelineId/runs/:runId/breakpoint/:stepId/resolve', pipelineBreakpointRouter);
 // Cancel — POST /api/pipelines/:runId/cancel. Mounted at the same level
 // as approvals; both are run-scoped (not pipeline-scoped).
 router.use('/pipelines/:runId/cancel', pipelineCancelRouter);
