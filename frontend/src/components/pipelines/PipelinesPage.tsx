@@ -277,7 +277,6 @@ function PipelineCard({
       style={{
         display: 'flex', flexDirection: 'column', gap: 8,
         width: '100%',
-        margin: 12,
         padding: '12px 14px', background: colors.surface,
         border: `1px solid ${borderColor}`,
         borderRadius: 8, cursor: 'pointer',
@@ -1486,6 +1485,7 @@ export default function PipelinesPage() {
             style={{
               display: 'grid',
               gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))',
+              gap: 50,
             }}
           >
             {visibleRows.map(row => (
