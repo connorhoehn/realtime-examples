@@ -101,7 +101,7 @@ function messageFor(health: PipelineHealth | null): string {
     return 'LLM key missing — set ANTHROPIC_API_KEY (or PIPELINE_LLM_PROVIDER=bedrock with AWS creds) on the social-api process.';
   }
   if (!health.embeddedClusterReady) {
-    return 'WebSocket source enabled but the embedded distributed-core cluster is not ready (Phase 4 wiring pending).';
+    return 'WebSocket source enabled but the embedded cluster is not ready. Backend may be starting up or requires service restart.';
   }
   if (!health.pipelineModuleConnected) {
     return 'WebSocket source enabled but the pipelineModule bridge is not connected — cancel/approval handlers are not installed.';
