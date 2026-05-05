@@ -97,6 +97,7 @@ import { resolveStableNodeId } from './config/identity';
 import { verifyWalParentWritable } from './config/walPreflight';
 import { setupHintedHandoffQueue } from './config/hintedHandoffQueue';
 import { buildRaftSigner } from './config/signer';
+import { RunPersistenceService } from './runPersistence';
 
 // ---------------------------------------------------------------------------
 // Test-mode helpers
@@ -739,114 +740,19 @@ export async function bootstrapPipeline(opts: BootstrapOptions = {}): Promise<Pi
     runQueueMetrics.recordFailed();
   }));
 
-  // Pipeline run persistence: when pipelineRunRepository is provided, subscribe
-  // to pipeline:run:* events and persist state transitions to DDB. Fire-and-forget
-  // — persistence failures are logged but do not block event handlers.
-  //
-  // In-memory cache tracks pipelineId for each runId (events don't carry pipelineId
-  // after run:started). Cache is cleared on terminal state (completed/failed/cancelled).
-  const runRepo = opts.pipelineRunRepository;
-  const runPipelineIdCache = new Map<string, string>();
-  if (runRepo) {
-    runQueueSubIds.push(eventBus.subscribe('pipeline:run:started', async (event: BusEvent<{
-      runId: string;
-      pipelineId: string;
-      triggeredBy: { triggerType: string; payload?: unknown };
-      at: string;
-    }>) => {
-      const payload = event.payload;
-      runPipelineIdCache.set(payload.runId, payload.pipelineId);
-      const ttl = Math.floor(Date.now() / 1000) + 90 * 24 * 60 * 60; // 90 days
-      await runRepo.put({
-        pipelineId: payload.pipelineId,
-        runId: payload.runId,
-        status: 'running',
-        triggeredBy: (payload.triggeredBy?.payload as { userId?: string })?.userId ?? 'system',
-        triggerType: payload.triggeredBy?.triggerType ?? 'manual',
-        startedAt: payload.at,
-        ttl,
-      }).catch((err: unknown) => {
-        console.error('[pipeline] run persistence failed (started)', { runId: payload.runId, err });
-      });
-    }));
-    runQueueSubIds.push(eventBus.subscribe('pipeline:run:completed', async (event: BusEvent<{
-      runId: string;
-      durationMs: number;
-      at: string;
-    }>) => {
-      const payload = event.payload;
-      const pipelineId = runPipelineIdCache.get(payload.runId);
-      if (!pipelineId) {
-        logger.warn(`run:completed event for unknown run ${payload.runId} — skipping persistence`);
-        return;
-      }
-      runPipelineIdCache.delete(payload.runId);
-      const ttl = Math.floor(Date.parse(payload.at) / 1000) + 90 * 24 * 60 * 60;
-      await runRepo.put({
-        pipelineId,
-        runId: payload.runId,
-        status: 'succeeded',
-        triggeredBy: 'system', // Overwritten from run:started
-        triggerType: 'manual',
-        startedAt: new Date(Date.now() - payload.durationMs).toISOString(),
-        completedAt: payload.at,
-        ttl,
-      }).catch((err: unknown) => {
-        console.error('[pipeline] run persistence failed (completed)', { runId: payload.runId, err });
-      });
-    }));
-    runQueueSubIds.push(eventBus.subscribe('pipeline:run:failed', async (event: BusEvent<{
-      runId: string;
-      error: { nodeId: string; message: string; stack?: string };
-      at: string;
-    }>) => {
-      const payload = event.payload;
-      const pipelineId = runPipelineIdCache.get(payload.runId);
-      if (!pipelineId) {
-        logger.warn(`run:failed event for unknown run ${payload.runId} — skipping persistence`);
-        return;
-      }
-      runPipelineIdCache.delete(payload.runId);
-      const ttl = Math.floor(Date.parse(payload.at) / 1000) + 90 * 24 * 60 * 60;
-      await runRepo.put({
-        pipelineId,
-        runId: payload.runId,
-        status: 'failed',
-        triggeredBy: 'system',
-        triggerType: 'manual',
-        startedAt: new Date(Date.now()).toISOString(), // Approximate
-        completedAt: payload.at,
-        error: `${payload.error.nodeId}: ${payload.error.message}`,
-        ttl,
-      }).catch((err: unknown) => {
-        console.error('[pipeline] run persistence failed (failed)', { runId: payload.runId, err });
-      });
-    }));
-    runQueueSubIds.push(eventBus.subscribe('pipeline:run:cancelled', async (event: BusEvent<{
-      runId: string;
-      at: string;
-    }>) => {
-      const payload = event.payload;
-      const pipelineId = runPipelineIdCache.get(payload.runId);
-      if (!pipelineId) {
-        logger.warn(`run:cancelled event for unknown run ${payload.runId} — skipping persistence`);
-        return;
-      }
-      runPipelineIdCache.delete(payload.runId);
-      const ttl = Math.floor(Date.parse(payload.at) / 1000) + 90 * 24 * 60 * 60;
-      await runRepo.put({
-        pipelineId,
-        runId: payload.runId,
-        status: 'canceled',
-        triggeredBy: 'system',
-        triggerType: 'manual',
-        startedAt: new Date(Date.now()).toISOString(),
-        completedAt: payload.at,
-        ttl,
-      }).catch((err: unknown) => {
-        console.error('[pipeline] run persistence failed (cancelled)', { runId: payload.runId, err });
-      });
-    }));
+  // Pipeline run persistence: when pipelineRunRepository is provided, use
+  // RunPersistenceService to subscribe to pipeline events and persist full
+  // run state (including per-step input/output) to DDB. Fire-and-forget —
+  // persistence failures are logged but do not block execution.
+  let runPersistence: RunPersistenceService | null = null;
+  if (opts.pipelineRunRepository) {
+    runPersistence = new RunPersistenceService({
+      eventBus,
+      repository: opts.pipelineRunRepository,
+      ttlSeconds: 90 * 24 * 60 * 60, // 90 days
+      maxStepOutputBytes: 100 * 1024, // 100KB per step
+    });
+    runPersistence.start();
   }
 
   // T9 (lib-expansion-3): construct the bus-event DLQ and assign into the
@@ -886,6 +792,8 @@ export async function bootstrapPipeline(opts: BootstrapOptions = {}): Promise<Pi
     for (const subId of runQueueSubIds) {
       try { eventBus.unsubscribe(subId); } catch { /* idempotent */ }
     }
+    // Stop run persistence service to flush any pending state
+    try { if (runPersistence) await runPersistence.stop(); } catch (err) { console.error('[pipeline] runPersistence.stop() failed', err); }
     try {
       await moduleRegistry.stop();
     } catch (err) {
