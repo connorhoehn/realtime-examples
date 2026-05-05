@@ -32,6 +32,7 @@ import { EventStreamProvider } from './context/EventStreamContext';
 import { usePipelineRunChannelSubscription } from './context/WebSocketEventAdapter';
 import PipelineCanvas from './canvas/PipelineCanvas';
 import ConfigPanel from './canvas/ConfigPanel';
+import ExecutionLog from './canvas/ExecutionLog';
 import { loadPipeline, duplicatePipeline } from './persistence/pipelineStorage';
 import { useReplayDriver } from './replay/useReplayDriver';
 import { useReplayKeyboard } from './replay/useReplayKeyboard';
@@ -99,7 +100,7 @@ function statusChipVariant(
 const pageStyle: CSSProperties = {
   display: 'flex',
   flexDirection: 'column',
-  height: '100%',
+  height: '100vh',
   overflow: 'hidden',
   background: colors.surfaceInset,
   fontFamily: 'inherit',
@@ -537,6 +538,8 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
             land verbatim instead of being synthesized.
           */}
           <PipelineCanvas />
+          {/* ── Execution log (historical events from replay) ────── */}
+          <ExecutionLog />
         </div>
         {selectedNodeId !== null ? <ConfigPanel /> : null}
       </div>
