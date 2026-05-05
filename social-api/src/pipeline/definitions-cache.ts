@@ -86,6 +86,10 @@ export class PipelineDefinitionsCache {
       // Swallow errors — the periodic-refresh path logs and keeps the
       // last-known-good snapshot. Throwing here would crash the timer.
       void this.refresh().catch((err) => {
+        // Keep console.error for cache refresh failures — this is a
+        // single-line diagnostic that runs outside request context, and
+        // the refresh swallows the error (keeps last-known-good). Operators
+        // need visibility when the cache is stale.
         console.error('[pipelineDefinitionsCache] periodic refresh failed', err);
       });
     }, this.intervalMs);

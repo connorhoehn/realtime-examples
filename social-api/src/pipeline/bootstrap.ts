@@ -527,13 +527,14 @@ export async function bootstrapPipeline(opts: BootstrapOptions = {}): Promise<Pi
   });
 
   // --- Bootstrap-level logger (separate from the per-module logger below) ---
+  const bootstrapLog = withContext({ service: 'pipeline-bootstrap', nodeId });
   const quietInfo = fastTimers;
   const logger = {
     info:  quietInfo
       ? (_msg: string, _meta?: unknown) => { /* suppressed in test mode */ }
-      : (msg: string, meta?: unknown) => console.log(`[pipeline:${nodeId}] ${msg}`, meta ?? ''),
-    warn:  (msg: string, meta?: unknown) => console.warn(`[pipeline:${nodeId}] WARN ${msg}`, meta ?? ''),
-    error: (msg: string, meta?: unknown) => console.error(`[pipeline:${nodeId}] ERROR ${msg}`, meta ?? ''),
+      : (msg: string, meta?: unknown) => bootstrapLog.info(meta ?? {}, msg),
+    warn:  (msg: string, meta?: unknown) => bootstrapLog.warn(meta ?? {}, msg),
+    error: (msg: string, meta?: unknown) => bootstrapLog.error(meta ?? {}, msg),
   };
 
   // Identity decision logging.
@@ -645,7 +646,7 @@ export async function bootstrapPipeline(opts: BootstrapOptions = {}): Promise<Pi
               totalAttempts: 1,
             })
             .catch((err: unknown) => {
-              console.error('[pipeline] DLQ.put failed', err);
+              bootstrapLog.error({ err: String(err) }, 'DLQ.put failed');
             });
         }
         // Also persist to DDB when dlqRepository is provided.
@@ -660,18 +661,18 @@ export async function bootstrapPipeline(opts: BootstrapOptions = {}): Promise<Pi
             totalAttempts: 1,
             ttl,
           }).catch((err: unknown) => {
-            console.error('[pipeline] DLQ persistence to DDB failed', err);
+            bootstrapLog.error({ err: String(err) }, 'DLQ persistence to DDB failed');
           });
         }
         // BusEvent (v0.7.2) does not carry a `topic` field — that lives on
         // the EventBus instance, not the envelope. Surface `type` (the
         // user-facing event name) and `sourceNodeId` (which node emitted it)
         // so operators can correlate dead letters with publishers.
-        console.error('[pipeline] event bus dead letter', {
+        bootstrapLog.error({
           type: event.type,
           sourceNodeId: event.sourceNodeId,
-          error,
-        });
+          error: String(error),
+        }, 'event bus dead letter');
       }
     : undefined;
 
@@ -793,24 +794,24 @@ export async function bootstrapPipeline(opts: BootstrapOptions = {}): Promise<Pi
       try { eventBus.unsubscribe(subId); } catch { /* idempotent */ }
     }
     // Stop run persistence service to flush any pending state
-    try { if (runPersistence) await runPersistence.stop(); } catch (err) { console.error('[pipeline] runPersistence.stop() failed', err); }
+    try { if (runPersistence) await runPersistence.stop(); } catch (err) { bootstrapLog.error({ err: String(err) }, 'runPersistence.stop() failed'); }
     try {
       await moduleRegistry.stop();
     } catch (err) {
-      console.error('[pipeline] moduleRegistry.stop() failed', err);
+      bootstrapLog.error({ err: String(err) }, 'moduleRegistry.stop() failed');
     }
     try {
       await resourceRegistry.stop();
     } catch (err) {
-      console.error('[pipeline] resourceRegistry.stop() failed', err);
+      bootstrapLog.error({ err: String(err) }, 'resourceRegistry.stop() failed');
     }
     // Sidecars torn down in reverse construction order (LIFO).
-    try { if (hintedHandoff) await hintedHandoff.stop(); } catch (err) { console.error('[pipeline] hintedHandoff.stop() failed', err); }
-    try { if (fdBridge) await fdBridge.stop(); } catch (err) { console.error('[pipeline] fdBridge.stop() failed', err); }
+    try { if (hintedHandoff) await hintedHandoff.stop(); } catch (err) { bootstrapLog.error({ err: String(err) }, 'hintedHandoff.stop() failed'); }
+    try { if (fdBridge) await fdBridge.stop(); } catch (err) { bootstrapLog.error({ err: String(err) }, 'fdBridge.stop() failed'); }
     try {
       await cluster.stop();
     } catch (err) {
-      console.error('[pipeline] cluster.stop() failed', err);
+      bootstrapLog.error({ err: String(err) }, 'cluster.stop() failed');
     }
   };
 
