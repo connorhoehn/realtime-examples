@@ -36,7 +36,15 @@ export async function listPipelineRuns(
       throw new Error(`Failed to list runs: ${res.status} ${res.statusText}`);
     }
 
-    return res.json();
+    const data = await res.json();
+    // Backend returns `runId`; frontend type uses `id`. Map here at the boundary.
+    if (Array.isArray(data.runs)) {
+      data.runs = data.runs.map((r: Record<string, unknown>) => ({
+        ...r,
+        id: r.id ?? r.runId,
+      }));
+    }
+    return data;
   } catch (err) {
     console.error('[pipelineRuns] Failed to fetch from API:', err);
     // Return empty result on API failure — caller can fallback to localStorage
