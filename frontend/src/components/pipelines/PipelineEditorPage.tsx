@@ -361,6 +361,9 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
       // can show the toast even before the runs map has been updated.
       if (payload.pipelineId !== pipelineId) return;
       toast('Run started', { type: 'info' });
+      // Clear any active error overlay when a new run starts.
+      setActiveError(null);
+      setErrorNodeAnchor(null);
     },
     [pipelineId, toast],
   );
@@ -395,6 +398,8 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
         actionLabel: 'View',
         onAction: () => setSelectedNodeId(failedNodeId),
       });
+      // Activate error drill-down: highlight the failed node and show overlay.
+      setActiveError(payload.error);
     },
     [belongsToPipeline, setSelectedNodeId, toast],
   );
@@ -586,6 +591,8 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
   const [versionDiffOpen, setVersionDiffOpen] = useState(false);
   // Live output panel — visible when a run is active. User can toggle.
   const [liveOutputVisible, setLiveOutputVisible] = useState(true);
+  // Runs history side panel — toggled by the "Runs" toolbar button.
+  const [runsPanelOpen, setRunsPanelOpen] = useState(false);
   // Dev-only simulator panel (Vite dev mode). Gated on `import.meta.env.DEV`
   // so the state declaration is harmless in production — SimulatorPanel itself
   // is a no-op when !DEV.
@@ -989,15 +996,15 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
 
         <button
           type="button"
-          onClick={() => navigate(`/pipelines/${pipelineId}/runs`)}
-          title="View run history"
+          onClick={() => setRunsPanelOpen((v) => !v)}
+          title="Toggle run history panel"
           style={{
             padding: '6px 12px',
             fontSize: 13,
             fontWeight: 600,
-            background: 'transparent',
-            color: colors.textSecondary,
-            border: `1px solid ${colors.border}`,
+            background: runsPanelOpen ? colors.surfaceHover : 'transparent',
+            color: runsPanelOpen ? colors.primary : colors.textSecondary,
+            border: `1px solid ${runsPanelOpen ? colors.primary : colors.border}`,
             borderRadius: 6,
             cursor: 'pointer',
             fontFamily: 'inherit',
@@ -1117,7 +1124,7 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
                 style={menuBtnStyle}
                 onClick={() => {
                   setMenuOpen(false);
-                  navigate(`/pipelines/${pipelineId}/runs`);
+                  setRunsPanelOpen(true);
                 }}
               >
                 View run history
@@ -1195,14 +1202,34 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
         </div>
       ) : null}
 
-      {/* ── Workspace (palette + canvas + config panel) ──────────── */}
+      {/* ── Workspace (palette + canvas + config panel + runs panel) ─ */}
       <div style={workspaceStyle}>
         <NodePalette disabledTypes={disabledTypes} />
         <div style={canvasAreaStyle}>
-          <PipelineCanvas onFilterLog={setLogFilterNodeId} />
+          <PipelineCanvas
+            onFilterLog={setLogFilterNodeId}
+            errorNodeId={activeError?.nodeId ?? null}
+            onErrorNodePosition={handleErrorNodePosition}
+          />
         </div>
         {selectedNodeId !== null ? <ConfigPanel /> : null}
+        {runsPanelOpen ? (
+          <PipelineRunsPanel
+            pipelineId={pipelineId}
+            onClose={() => setRunsPanelOpen(false)}
+          />
+        ) : null}
       </div>
+
+      {/* ── Error drill-down overlay ────────────────────────────── */}
+      {activeError && errorNodeAnchor && (
+        <ErrorOverlay
+          error={activeError}
+          anchor={errorNodeAnchor}
+          onDismiss={handleDismissError}
+          onRetry={handleRetryFromError}
+        />
+      )}
 
       {/* ── Execution log (bottom strip) ─────────────────────────── */}
       <ExecutionLog

@@ -154,6 +154,21 @@ const controlsStyleOverrides = `
   .react-flow__controls-interactive.active {
     color: ${colors.primary};
   }
+  @keyframes node-error-pulse {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.5); }
+    50%      { box-shadow: 0 0 0 8px rgba(220, 38, 38, 0); }
+  }
+  .react-flow__node.node-error {
+    border-radius: 8px;
+    box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.3);
+    animation: node-error-pulse 2s ease-in-out infinite;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .react-flow__node.node-error {
+      animation: none;
+      box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.4);
+    }
+  }
 `;
 
 // Fallback catch-all if `nodes/index.ts` hasn't populated yet — keeps the
@@ -215,9 +230,13 @@ interface NodeContextMenuState {
 
 interface CanvasInnerProps {
   onFilterLog?: (nodeId: string) => void;
+  /** When set, the node with this id receives a pulsing red error highlight. */
+  errorNodeId?: string | null;
+  /** Called once the error node's screen-space bounding box is known. */
+  onErrorNodePosition?: (pos: { x: number; y: number } | null) => void;
 }
 
-function CanvasInner({ onFilterLog }: CanvasInnerProps) {
+function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition }: CanvasInnerProps) {
   const {
     definition,
     addNode,
@@ -330,6 +349,38 @@ function CanvasInner({ onFilterLog }: CanvasInnerProps) {
     });
     setEdges(() => definition.edges.map(toRFEdge));
   }, [definition, setNodes, setEdges]);
+
+  // ── Error node highlight ──────────────────────────────────────────────────
+  // When `errorNodeId` is set, apply a `className` to the matching React Flow
+  // node so CSS can render a pulsing red glow. Also compute its screen position
+  // and report it upstream for the ErrorOverlay anchor.
+  useEffect(() => {
+    if (!errorNodeId) {
+      onErrorNodePosition?.(null);
+      return;
+    }
+    setNodes((curr) =>
+      curr.map((n) => ({
+        ...n,
+        className: n.id === errorNodeId ? 'node-error' : (n.className?.replace('node-error', '').trim() || undefined),
+      })),
+    );
+    // Compute screen position of the error node after a tick (so React Flow
+    // has rendered the updated className).
+    requestAnimationFrame(() => {
+      const container = containerRef.current;
+      if (!container) return;
+      const wrapper = container.querySelector<HTMLElement>(
+        `.react-flow__node[data-id="${CSS.escape(errorNodeId)}"]`,
+      );
+      if (!wrapper) {
+        onErrorNodePosition?.(null);
+        return;
+      }
+      const rect = wrapper.getBoundingClientRect();
+      onErrorNodePosition?.({ x: rect.right, y: rect.top + rect.height / 2 });
+    });
+  }, [errorNodeId, setNodes, onErrorNodePosition]);
 
   // -------------------------------------------------------------------------
   // Handlers
@@ -1008,12 +1059,16 @@ export interface PipelineCanvasProps {
    * log on a single node (§18.4.6).
    */
   onFilterLog?: (nodeId: string) => void;
+  /** When set, the node with this id receives a pulsing red error highlight. */
+  errorNodeId?: string | null;
+  /** Called once the error node's screen-space bounding box is known. */
+  onErrorNodePosition?: (pos: { x: number; y: number } | null) => void;
 }
 
-export default function PipelineCanvas({ onFilterLog }: PipelineCanvasProps = {}) {
+export default function PipelineCanvas({ onFilterLog, errorNodeId, onErrorNodePosition }: PipelineCanvasProps = {}) {
   return (
     <ReactFlowProvider>
-      <CanvasInner onFilterLog={onFilterLog} />
+      <CanvasInner onFilterLog={onFilterLog} errorNodeId={errorNodeId} onErrorNodePosition={onErrorNodePosition} />
     </ReactFlowProvider>
   );
 }
