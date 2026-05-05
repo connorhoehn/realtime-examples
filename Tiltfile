@@ -28,6 +28,7 @@ docker_build(
     'websocket-gateway',
     '.',
     dockerfile='Dockerfile',
+    ssh='default',
     live_update=[
         # Sync server source files into running container
         sync('./src', '/app'),
@@ -53,6 +54,7 @@ docker_build(
     'social-api',
     './social-api',
     dockerfile='social-api/Dockerfile',
+    ssh='default',
     live_update=[
         sync('./social-api/src', '/app/src'),
         run('cd /app && npx tsc', trigger=['./social-api/src']),

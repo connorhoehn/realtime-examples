@@ -137,6 +137,20 @@ create_table document-video-sessions \
     AttributeName=documentId,KeyType=HASH \
     AttributeName=sessionId,KeyType=RANGE
 
+# ── social-api: Phase 51 typed documents ────────────────────────────────────
+
+create_table document-types \
+  --attribute-definitions \
+    AttributeName=typeId,AttributeType=S \
+  --key-schema \
+    AttributeName=typeId,KeyType=HASH
+
+create_table typed-documents \
+  --attribute-definitions \
+    AttributeName=documentId,AttributeType=S \
+  --key-schema \
+    AttributeName=documentId,KeyType=HASH
+
 # ── social-api: social graph & profiles ─────────────────────────────────────
 
 create_table social-profiles \

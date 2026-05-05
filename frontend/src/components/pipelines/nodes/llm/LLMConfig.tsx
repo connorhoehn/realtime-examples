@@ -6,12 +6,11 @@
 // clickable variable pills (insert at cursor), and a collapsible
 // Advanced section for temperature / maxTokens / streaming.
 
-import { useState, useCallback } from 'react';
+import { useState } from 'react';
 import type { CSSProperties } from 'react';
 import type { LLMNodeData, LLMProvider } from '../../../../types/pipeline';
 import { fieldStyle, saveBtnStyle, colors } from '../../../../constants/styles';
 import CodeEditor from '../../../shared/CodeEditor';
-import { ProxyLLMClient } from '../../llm/ProxyLLMClient';
 
 export interface LLMConfigProps {
   data: LLMNodeData;
@@ -43,12 +42,22 @@ const VARIABLES = [
   'context.steps',
 ];
 
+const SAMPLE_CONTEXT: Record<string, string> = {
+  'context.doc.body': 'Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.',
+  'context.doc.title': 'Sample Document Title',
+  'context.trigger.userId': 'user_abc123',
+  'context.steps': '["step-1: fetched document", "step-2: validated schema"]',
+};
+
+function resolveTemplate(template: string): string {
+  return template.replace(/\{\{\s*([\w.]+)\s*\}\}/g, (_, key) => {
+    return SAMPLE_CONTEXT[key] ?? `{{${key}}}`;
+  });
+}
+
 export default function LLMConfig({ data, onChange }: LLMConfigProps) {
   const [advancedOpen, setAdvancedOpen] = useState(false);
-  const [previewRunning, setPreviewRunning] = useState(false);
-  const [previewOutput, setPreviewOutput] = useState('');
-  const [previewError, setPreviewError] = useState('');
-  const [abortController, setAbortController] = useState<AbortController | null>(null);
+  const [previewOpen, setPreviewOpen] = useState(false);
 
   const systemMissing = !data.systemPrompt?.trim();
   const userMissing   = !data.userPromptTemplate?.trim();
@@ -60,62 +69,6 @@ export default function LLMConfig({ data, onChange }: LLMConfigProps) {
     const model = models.includes(data.model) ? data.model : models[0];
     onChange({ provider, model });
   };
-
-  // Preview with sample context - streams real LLM output
-  const runPreview = useCallback(async () => {
-    if (systemMissing || userMissing) return;
-
-    setPreviewRunning(true);
-    setPreviewOutput('');
-    setPreviewError('');
-
-    const controller = new AbortController();
-    setAbortController(controller);
-
-    try {
-      const client = new ProxyLLMClient();
-      // Sample context for preview - in real execution this comes from upstream nodes
-      const sampleUserPrompt = data.userPromptTemplate
-        .replace(/\{\{\s*context\.doc\.body\s*\}\}/g, 'Sample document content')
-        .replace(/\{\{\s*context\.doc\.title\s*\}\}/g, 'Sample Document')
-        .replace(/\{\{\s*context\.trigger\.userId\s*\}\}/g, 'user-123')
-        .replace(/\{\{\s*context\.steps\s*\}\}/g, JSON.stringify({}));
-
-      let accumulated = '';
-      for await (const chunk of client.stream(
-        data.model,
-        data.systemPrompt,
-        sampleUserPrompt,
-        {
-          temperature: data.temperature,
-          maxTokens: data.maxTokens,
-          signal: controller.signal,
-        },
-      )) {
-        if (chunk.done) {
-          setPreviewOutput(accumulated + '\n\n[Complete]');
-        } else {
-          accumulated += chunk.token;
-          setPreviewOutput(accumulated);
-        }
-      }
-    } catch (err) {
-      if (err instanceof Error && err.name === 'AbortError') {
-        setPreviewError('Cancelled');
-      } else {
-        setPreviewError(err instanceof Error ? err.message : String(err));
-      }
-    } finally {
-      setPreviewRunning(false);
-      setAbortController(null);
-    }
-  }, [data, systemMissing, userMissing]);
-
-  const cancelPreview = useCallback(() => {
-    if (abortController) {
-      abortController.abort();
-    }
-  }, [abortController]);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12, padding: '12px 16px' }}>
@@ -258,41 +211,69 @@ export default function LLMConfig({ data, onChange }: LLMConfigProps) {
       </div>
 
       {/* Preview */}
-      <div>
-        <button
-          type="button"
-          onClick={previewRunning ? cancelPreview : runPreview}
-          disabled={systemMissing || userMissing}
-          style={{
-            ...saveBtnStyle(false),
-            opacity: (systemMissing || userMissing) ? 0.5 : 1,
-            cursor: (systemMissing || userMissing) ? 'not-allowed' : 'pointer',
-          }}
-        >
-          {previewRunning ? '⏹ Cancel preview' : '▶ Preview with sample context'}
-        </button>
-        {previewError && (
-          <div style={{ ...errorStyle, marginTop: 8 }}>
-            Preview error: {previewError}
+      <button
+        type="button"
+        onClick={() => setPreviewOpen((v) => !v)}
+        style={saveBtnStyle(false)}
+      >
+        {previewOpen ? '▾' : '▶'} Preview with sample context
+      </button>
+
+      {previewOpen && (
+        <div style={{
+          background: colors.surfaceInset,
+          border: `1px solid ${colors.border}`,
+          borderRadius: 8,
+          padding: 12,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 10,
+        }}>
+          <div>
+            <div style={{ fontSize: 11, fontWeight: 600, color: colors.textSecondary, marginBottom: 4 }}>
+              Resolved system prompt
+            </div>
+            <pre style={{
+              fontSize: 12,
+              whiteSpace: 'pre-wrap',
+              wordBreak: 'break-word',
+              margin: 0,
+              color: colors.textPrimary,
+              background: colors.surface,
+              padding: 8,
+              borderRadius: 6,
+              border: `1px solid ${colors.border}`,
+              maxHeight: 120,
+              overflow: 'auto',
+            }}>
+              {resolveTemplate(data.systemPrompt || '(empty)')}
+            </pre>
           </div>
-        )}
-        {previewOutput && (
-          <div style={{
-            marginTop: 8,
-            padding: 12,
-            background: colors.surfaceElevated,
-            borderRadius: 4,
-            fontSize: 12,
-            fontFamily: 'monospace',
-            whiteSpace: 'pre-wrap',
-            maxHeight: 300,
-            overflow: 'auto',
-            border: `1px solid ${colors.border}`,
-          }}>
-            {previewOutput}
+          <div>
+            <div style={{ fontSize: 11, fontWeight: 600, color: colors.textSecondary, marginBottom: 4 }}>
+              Resolved user prompt
+            </div>
+            <pre style={{
+              fontSize: 12,
+              whiteSpace: 'pre-wrap',
+              wordBreak: 'break-word',
+              margin: 0,
+              color: colors.textPrimary,
+              background: colors.surface,
+              padding: 8,
+              borderRadius: 6,
+              border: `1px solid ${colors.border}`,
+              maxHeight: 200,
+              overflow: 'auto',
+            }}>
+              {resolveTemplate(data.userPromptTemplate || '(empty)')}
+            </pre>
           </div>
-        )}
-      </div>
+          <div style={{ fontSize: 11, color: colors.textTertiary }}>
+            Sample values: {Object.keys(SAMPLE_CONTEXT).map(k => `{{${k}}}`).join(', ')}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -8,6 +8,10 @@
     "types": ["vite/client"],
     "skipLibCheck": true,
     "resolveJsonModule": true,
+    "baseUrl": ".",
+    "paths": {
+      "@schemas/*": ["../schemas/*"]
+    },
 
     /* Bundler mode */
     "moduleResolution": "bundler",

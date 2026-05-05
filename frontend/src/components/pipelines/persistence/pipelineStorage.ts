@@ -9,7 +9,7 @@
 
 import Ajv from 'ajv';
 import type { ValidateFunction } from 'ajv';
-import pipelineSchema from '../../../../../schemas/pipeline.schema.json';
+import pipelineSchema from '@schemas/pipeline.schema.json';
 import type {
   ActionNodeData,
   ApprovalNodeData,
@@ -142,6 +142,10 @@ export function savePipeline(def: PipelineDefinition): void {
   def.updatedAt = new Date().toISOString();
   safeWrite(pipelineKey(def.id), JSON.stringify(def));
   upsertIndexEntry(def);
+}
+
+export function savePipelinePositionsOnly(def: PipelineDefinition): void {
+  safeWrite(pipelineKey(def.id), JSON.stringify(def));
 }
 
 export function deletePipeline(id: string): void {

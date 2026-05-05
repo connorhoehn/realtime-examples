@@ -960,6 +960,71 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
 
         <button
           type="button"
+          onClick={() => navigate(`/pipelines/${pipelineId}/runs`)}
+          title="View run history"
+          style={{
+            padding: '6px 12px',
+            fontSize: 13,
+            fontWeight: 600,
+            background: 'transparent',
+            color: colors.textSecondary,
+            border: `1px solid ${colors.border}`,
+            borderRadius: 6,
+            cursor: 'pointer',
+            fontFamily: 'inherit',
+            flexShrink: 0,
+          }}
+          data-testid="runs-button"
+        >
+          Runs
+        </button>
+
+        <button
+          type="button"
+          onClick={handleExport}
+          title="Export pipeline as JSON"
+          style={{
+            padding: '6px 12px',
+            fontSize: 13,
+            fontWeight: 600,
+            background: 'transparent',
+            color: colors.textSecondary,
+            border: `1px solid ${colors.border}`,
+            borderRadius: 6,
+            cursor: 'pointer',
+            fontFamily: 'inherit',
+            flexShrink: 0,
+          }}
+          data-testid="export-button"
+        >
+          Export
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setPublishConfirmOpen(true)}
+          title={isPublished ? 'Already published at this version' : 'Publish pipeline to enable runs'}
+          disabled={isPublished}
+          style={{
+            padding: '6px 12px',
+            fontSize: 13,
+            fontWeight: 600,
+            background: isPublished ? colors.surfaceHover : '#16a34a',
+            color: isPublished ? colors.textTertiary : '#ffffff',
+            border: 'none',
+            borderRadius: 6,
+            cursor: isPublished ? 'default' : 'pointer',
+            opacity: isPublished ? 0.7 : 1,
+            fontFamily: 'inherit',
+            flexShrink: 0,
+          }}
+          data-testid="publish-button"
+        >
+          {isPublished ? 'Published' : 'Publish'}
+        </button>
+
+        <button
+          type="button"
           onClick={handleRunClick}
           disabled={runDisabled}
           title={runTitle}
@@ -984,24 +1049,12 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
               <button style={menuBtnStyle} onClick={handleDuplicate}>
                 Duplicate
               </button>
-              <button style={menuBtnStyle} onClick={handleExport}>
-                Export JSON
-              </button>
               <button
                 style={menuBtnStyle}
                 onClick={handleCopyMermaid}
                 data-testid="copy-mermaid-btn"
               >
                 Copy Mermaid
-              </button>
-              <button
-                style={menuBtnStyle}
-                onClick={() => {
-                  setMenuOpen(false);
-                  setPublishConfirmOpen(true);
-                }}
-              >
-                Publish…
               </button>
               <button
                 style={menuBtnStyle}

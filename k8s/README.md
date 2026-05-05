@@ -111,3 +111,93 @@ Tilt Dashboard (:10350)
 | Multi-replica | Manual | `replicaCount: 3` |
 | Logs | `docker logs` | Tilt UI (unified) |
 | Prod parity | Docker only | K8s (closer to ECS) |
+
+---
+
+## Phase 4: Raft Multi-Node Deployment (Task #964)
+
+This directory contains K8s manifests for deploying social-api as a 3-node Raft cluster for linearizable consensus on pipeline approvals/cancellations.
+
+### Manifest Files
+
+- `social-api-raft-statefulset.yaml` — 3-node StatefulSet with PVCs for Raft dataDir
+- `social-api-headless-service.yaml` — Headless Service for stable pod DNS
+- `social-api-service.yaml` — LoadBalancer for HTTP API (port 80 → 3001)
+- `social-api-pdb.yaml` — PodDisruptionBudget (minAvailable=2 for quorum)
+- `social-api-configmap.yaml` — Non-sensitive config (Cognito region, DDB endpoint)
+- `social-api-secrets.yaml.example` — Secret template (DO NOT commit real secrets)
+
+### Prerequisites
+
+1. Kubernetes cluster (1.20+) with PersistentVolume provisioner
+2. Redis (for pubsub event fan-out)
+3. DynamoDB (DDB-local for staging, AWS DDB for prod)
+4. **distributed-core task #956 complete** (TCP transport node ID discovery fix)
+
+### Quick Start (Staging)
+
+```bash
+# Create secrets
+kubectl create secret generic social-api-secrets \
+  --from-literal=redis-url='redis://redis-service:6379' \
+  --from-literal=cognito-user-pool-id='us-east-1_ABC123XYZ'
+
+# Deploy Raft cluster
+kubectl apply -f k8s/social-api-configmap.yaml
+kubectl apply -f k8s/social-api-headless-service.yaml
+kubectl apply -f k8s/social-api-pdb.yaml
+kubectl apply -f k8s/social-api-raft-statefulset.yaml
+kubectl apply -f k8s/social-api-service.yaml
+
+# Verify
+kubectl get pods -l app=social-api
+kubectl logs social-api-0 | grep "Raft mode active"
+```
+
+### Architecture
+
+- **3 replicas** (social-api-0, social-api-1, social-api-2)
+- **TCP transport** on port 7100 for Raft RPCs
+- **Stable pod DNS** via headless Service for peer discovery
+- **PersistentVolume** per pod (5GB) for Raft WAL + persistent-state
+- **No HPA** — scaling requires joint-consensus (not automated yet)
+
+### Local Dev with 3-Node Raft
+
+**Option A: In-memory transport (fast iteration)**
+```bash
+# Modify social-api-raft-statefulset.yaml:
+#   PIPELINE_CLUSTER_TRANSPORT: in-memory
+#   PIPELINE_RAFT_DATA_DIR: /tmp/raft  # ephemeral
+kubectl apply -f k8s/social-api-raft-statefulset.yaml
+```
+
+**Option B: TCP transport (production-like)**
+```bash
+# Use manifests as-is with TCP transport
+# Note: requires distributed-core task #956 (TCP peer discovery fix)
+kubectl apply -f k8s/social-api-*.yaml
+```
+
+### Monitoring
+
+Raft metrics appear at `/internal/metrics`:
+```bash
+kubectl port-forward social-api-0 3001:3001
+curl http://localhost:3001/internal/metrics | grep raft
+```
+
+See `.planning/RAFT-OBSERVABILITY.md` for Grafana dashboard + alert rules.
+
+### Troubleshooting
+
+- **No leader elected:** Check `raft_elections_started` metric. Verify 2+ pods healthy.
+- **Writes rejected (not_leader):** RaftRpcRouter auto-forwards. Check logs for forwarding.
+- **WAL grows unbounded:** Lower `PIPELINE_RAFT_SNAPSHOT_THRESHOLD` (default 10k).
+- **PV Pending:** Verify PV provisioner (`kubectl get storageclass`).
+
+### References
+
+- `.planning/PHASE-4-MULTI-NODE-RAFT.md` — Full deployment plan
+- `.planning/RAFT-OBSERVABILITY.md` — Observability guide
+- Handoff #196 — distributed-core Raft API validation
