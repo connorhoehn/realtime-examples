@@ -389,6 +389,23 @@ export default function ExecutionLog({
     setOpenRowId(null);
   };
 
+  const exportLog = () => {
+    const data = {
+      events: rows,
+      exportedAt: new Date().toISOString(),
+      totalEvents: rows.length,
+    };
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `pipeline-execution-log-${Date.now()}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
   // ─────────────────────────────────────────────────────────────────────────
   // Render helpers
   // ─────────────────────────────────────────────────────────────────────────
@@ -490,6 +507,17 @@ export default function ExecutionLog({
         </button>
       ) : null}
       <div style={statusStyle}>{statusLabel}</div>
+
+      {/* Export button */}
+      <button
+        type="button"
+        style={controlBtnStyle}
+        onClick={exportLog}
+        disabled={rows.length === 0}
+        title="Download event log as JSON"
+      >
+        Export
+      </button>
 
       {/* Filter dropdown */}
       <div style={{ position: 'relative' }}>
