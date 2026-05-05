@@ -24,6 +24,8 @@ export interface StepTimelineProps {
   nodeTypes?: Record<string, NodeType>;
   /** Called when user hovers a step bar — parent can highlight the canvas node. */
   onStepHover?: (stepId: string | null) => void;
+  /** Called when user clicks a step bar — can drive context inspector selection. */
+  onStepClick?: (stepId: string) => void;
 }
 
 // ---------------------------------------------------------------------------
@@ -174,6 +176,7 @@ export default function StepTimeline({
   run,
   nodeTypes,
   onStepHover,
+  onStepClick,
 }: StepTimelineProps) {
   const [hoveredStep, setHoveredStep] = useState<string | null>(null);
 
@@ -281,7 +284,7 @@ export default function StepTimeline({
         return (
           <div
             key={step.stepId}
-            style={rowStyle}
+            style={{ ...rowStyle, cursor: onStepClick ? 'pointer' : undefined }}
             onMouseEnter={() => {
               setHoveredStep(step.stepId);
               onStepHover?.(step.stepId);
@@ -290,6 +293,7 @@ export default function StepTimeline({
               setHoveredStep(null);
               onStepHover?.(null);
             }}
+            onClick={() => onStepClick?.(step.stepId)}
           >
             {/* Step label */}
             <div style={labelColStyle} title={step.stepId}>

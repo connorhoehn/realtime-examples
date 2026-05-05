@@ -42,6 +42,7 @@ import { formatUsd } from './cost/llmPricing';
 import { getPipelineSource } from './hooks/usePipelineSource';
 import { colors } from '../../constants/styles';
 import StepTimeline from './StepTimeline';
+import ContextInspector from './ContextInspector';
 import type { NodeType, PipelineRun, RunStatus } from '../../types/pipeline';
 
 // ---------------------------------------------------------------------------
@@ -300,6 +301,9 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
     setTimelineHoveredStep(stepId);
     // Future: highlight the corresponding node on the canvas
   }, []);
+
+  // Context inspector — shows context snapshots at each step boundary.
+  const [inspectedStepId, setInspectedStepId] = useState<string | null>(null);
 
   // ── Overflow menu ────────────────────────────────────────────────────
   const [menuOpen, setMenuOpen] = useState(false);
@@ -568,6 +572,16 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
           run={run}
           nodeTypes={nodeTypesMap}
           onStepHover={handleTimelineStepHover}
+          onStepClick={setInspectedStepId}
+        />
+      </div>
+
+      {/* ── Context inspector ───────────────────────────────────── */}
+      <div style={{ padding: '0 12px 8px', flexShrink: 0 }}>
+        <ContextInspector
+          run={run ?? null}
+          activeStepId={inspectedStepId}
+          onStepSelect={setInspectedStepId}
         />
       </div>
 
