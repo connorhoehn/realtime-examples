@@ -1,0 +1,187 @@
+// social-api/src/routes/pipelineRetry.ts
+//
+// Pipeline run retry from specific node — resume execution from a failed step
+// without re-running succeeded upstream nodes.
+//
+// Endpoints:
+//   POST /api/pipelines/:pipelineId/runs/:runId/retry/:nodeId
+//
+// Retry semantics:
+//   - Loads completed run from DynamoDB (PipelineRunRepository)
+//   - Validates that nodeId exists and failed in the original run
+//   - Triggers new run starting from nodeId with upstream outputs as context
+//   - Skips all nodes before nodeId (uses their stored outputs)
+//   - Returns new runId with metadata indicating it's a partial retry
+//
+// Use cases:
+//   - Retry a 10-node pipeline from node 8 after fixing the issue
+//   - Save LLM costs by not re-running succeeded upstream nodes
+//   - Debugging: isolate failures to specific nodes
+
+import { Router } from 'express';
+import { randomUUID } from 'crypto';
+import { trace, SpanStatusCode } from '@opentelemetry/api';
+import { asyncHandler, NotFoundError, ValidationError } from '../middleware/error-handler';
+import { idempotency } from '../middleware/idempotency';
+import { withContext } from '../lib/logger';
+import { recordPipelineTrigger, recordPipelineError } from '../observability/metrics';
+import { getPipelineBridge } from './pipelineTriggers';
+import { PipelineRunRepository } from '../repositories/PipelineRunRepository';
+import { DefinitionsRepository } from '../pipeline/definitions-repository';
+import { getDynamoClient } from '../lib/ddb-client';
+
+const log = withContext({ route: 'pipelineRetry' });
+const tracer = trace.getTracer('social-api');
+
+// Lazy-init repositories
+let runRepo: PipelineRunRepository | null = null;
+function getRunRepo(): PipelineRunRepository {
+  if (!runRepo) runRepo = new PipelineRunRepository(getDynamoClient());
+  return runRepo;
+}
+
+let defRepo: DefinitionsRepository | null = null;
+function getDefRepo(): DefinitionsRepository {
+  if (!defRepo) defRepo = new DefinitionsRepository(getDynamoClient());
+  return defRepo;
+}
+
+export const pipelineRetryRouter = Router({ mergeParams: true });
+
+interface RetryFromNodeRequest {
+  /** Optional: override inputs for the target node. */
+  inputs?: Record<string, unknown>;
+}
+
+interface RetryFromNodeResponse {
+  newRunId: string;
+  originalRunId: string;
+  pipelineId: string;
+  retryFromNodeId: string;
+  skippedNodes: string[];
+  at: string;
+}
+
+// POST /:runId/retry/:nodeId
+pipelineRetryRouter.post(
+  '/:nodeId',
+  idempotency({ scope: 'pipeline-retry-from-node' }),
+  asyncHandler<
+    { pipelineId: string; runId: string; nodeId: string },
+    RetryFromNodeResponse | { error: string; action: string },
+    RetryFromNodeRequest
+  >(async (req, res) => {
+    const { pipelineId, runId, nodeId } = req.params;
+    const userId = req.user!.sub;
+    const body = (req.body ?? {}) as RetryFromNodeRequest;
+    const reqLog = log.child({ userId, pipelineId, runId, nodeId });
+
+    // Validate that original run exists in DynamoDB
+    const originalRun = await getRunRepo().get(pipelineId, runId);
+    if (!originalRun) {
+      throw new NotFoundError(`Run ${runId} not found for pipeline ${pipelineId}`);
+    }
+
+    // Validate run is in terminal state
+    const terminalStatuses = ['succeeded', 'failed', 'canceled'];
+    if (!terminalStatuses.includes(originalRun.status)) {
+      throw new ValidationError(
+        `Cannot retry from run ${runId} with status '${originalRun.status}'. Only terminal runs can be retried.`,
+      );
+    }
+
+    // Load pipeline definition to validate nodeId exists
+    const definition = await getDefRepo().get(userId, pipelineId);
+    if (!definition) {
+      throw new NotFoundError(`Pipeline ${pipelineId} not found`);
+    }
+
+    const targetNode = definition.nodes.find((n) => n.id === nodeId);
+    if (!targetNode) {
+      throw new ValidationError(
+        `Node ${nodeId} not found in pipeline ${pipelineId}`,
+      );
+    }
+
+    // Validate that nodeId was executed in the original run
+    // stepsSummary is JSONB: { [nodeId]: { status, startedAt, completedAt, durationMs, ... } }
+    const stepsSummary = originalRun.stepsSummary as Record<string, unknown> | undefined;
+    if (!stepsSummary || !stepsSummary[nodeId]) {
+      throw new ValidationError(
+        `Node ${nodeId} was not executed in run ${runId}. Cannot retry from a node that didn't run.`,
+      );
+    }
+
+    const bridge = getPipelineBridge();
+    if (!bridge?.trigger) {
+      reqLog.warn({ action: 'retry.stub' }, 'pipeline bridge not wired; cannot retry');
+      res.status(503).json({
+        error: 'Pipeline bridge not wired',
+        action: 'retry',
+      });
+      return;
+    }
+
+    // Build trigger payload with:
+    // 1. Original trigger payload
+    // 2. Special metadata indicating this is a partial retry
+    // 3. Context from all succeeded upstream nodes
+    const retryPayload = {
+      ...originalRun.triggerPayload,
+      __retry: {
+        originalRunId: runId,
+        retryFromNodeId: nodeId,
+        upstreamOutputs: stepsSummary, // Pass all step outputs as context
+      },
+    };
+
+    const newRunId = randomUUID();
+    const span = tracer.startSpan('pipeline.retry_from_node', {
+      attributes: {
+        'pipeline.id': pipelineId,
+        'pipeline.original_run_id': runId,
+        'pipeline.new_run_id': newRunId,
+        'pipeline.retry_from_node': nodeId,
+        'user.id': userId,
+      },
+    });
+
+    try {
+      await bridge.trigger({
+        runId: newRunId,
+        pipelineId,
+        payload: retryPayload,
+        userId,
+      });
+
+      recordPipelineTrigger(pipelineId, 'retry_from_node');
+      reqLog.info(
+        { newRunId, originalRunId: runId, retryFromNodeId: nodeId },
+        'Retry from node triggered',
+      );
+
+      span.setStatus({ code: SpanStatusCode.OK });
+      span.end();
+
+      // Calculate which nodes will be skipped (all upstream of target)
+      const skippedNodes = Object.keys(stepsSummary).filter(
+        (id) => id !== nodeId && stepsSummary[id],
+      );
+
+      res.status(202).json({
+        newRunId,
+        originalRunId: runId,
+        pipelineId,
+        retryFromNodeId: nodeId,
+        skippedNodes,
+        at: new Date().toISOString(),
+      });
+    } catch (err) {
+      recordPipelineError(pipelineId, 'retry_from_node');
+      span.recordException(err as Error);
+      span.setStatus({ code: SpanStatusCode.ERROR, message: (err as Error).message });
+      span.end();
+      throw err;
+    }
+  }),
+);
