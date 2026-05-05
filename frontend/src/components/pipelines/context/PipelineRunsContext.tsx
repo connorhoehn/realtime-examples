@@ -28,6 +28,7 @@ import {
 } from './EventStreamContext';
 import { MockExecutor } from '../mock/MockExecutor';
 import { ProxyLLMClient } from '../llm/ProxyLLMClient';
+import { retryFromNode } from '../../../api/pipelineRetry';
 import { loadPipeline } from '../persistence/pipelineStorage';
 import { appendRun, listRuns } from '../persistence/runHistory';
 import { PipelineEditorContext } from './PipelineEditorContext';
@@ -67,7 +68,7 @@ export interface PipelineRunsValue {
    * `nodeId` and emit `pipeline.step.skipped` for the upstream nodes. No-op +
    * console.warn when no eligible run is found.
    */
-  retryFromStep: (nodeId: string) => void;
+  retryFromStep: (nodeId: string) => Promise<void>;
 }
 
 // ---------------------------------------------------------------------------
@@ -360,7 +361,7 @@ export function PipelineRunsProvider({ children }: PipelineRunsProviderProps) {
   }, [runs]);
 
   const retryFromStep = useCallback(
-    (nodeId: string): void => {
+    async (nodeId: string): Promise<void> => {
       // Find the most recent run that:
       //   - actually executed `nodeId` (steps[nodeId] exists)
       //   - has step status 'failed' (the node itself failed)
@@ -379,13 +380,27 @@ export function PipelineRunsProvider({ children }: PipelineRunsProviderProps) {
         );
         return;
       }
+
+      // Phase 4+: when source is 'websocket', call the retry API endpoint
+      if (pipelineSource === 'websocket') {
+        try {
+          await retryFromNode(lastFailed.pipelineId, lastFailed.id, nodeId);
+          // New run will appear via WebSocket events
+        } catch (err) {
+          // eslint-disable-next-line no-console
+          console.error('[PipelineRuns] retryFromNode API failed', err);
+        }
+        return;
+      }
+
+      // Phase 1-3: in-browser MockExecutor path
       const ctx = lastFailed.context ?? {};
       void triggerRun(lastFailed.pipelineId, {
         ...ctx,
         _resumeFromStep: nodeId,
       });
     },
-    [triggerRun],
+    [triggerRun, pipelineSource],
   );
 
   const activeRunIds = useMemo(
@@ -748,9 +763,9 @@ export function usePipelineRuns(): PipelineRunsValue {
  * standalone visual renders (storybook, isolated unit tests) don't throw just
  * for asking for the retry handler.
  */
-export function useRetryFromStep(): (nodeId: string) => void {
+export function useRetryFromStep(): (nodeId: string) => Promise<void> {
   const ctx = useContext(PipelineRunsContext);
-  return ctx?.retryFromStep ?? (() => {});
+  return ctx?.retryFromStep ?? (async () => {});
 }
 
 /**
