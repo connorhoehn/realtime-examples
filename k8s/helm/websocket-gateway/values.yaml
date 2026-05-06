@@ -27,9 +27,14 @@ gateway:
     DIRECT_DYNAMO_WRITE: "true"
     DYNAMODB_CRDT_TABLE: crdt-snapshots
     SNAPSHOT_INTERVAL_MS: "30000"
-    AWS_ACCESS_KEY_ID: DUMMYIDEXAMPLE
-    AWS_SECRET_ACCESS_KEY: DUMMYEXAMPLEKEY000000000000000000000000000
     AWS_REGION: us-east-1
+    AWS_PROFILE: bedrock
+    PIPELINE_LLM_AWS_REGION: us-west-2
+  extraVolumes: []
+  extraVolumeMounts:
+    - name: aws-creds
+      mountPath: /home/websocket/.aws
+      readOnly: true
 
 socialApi:
   enabled: true

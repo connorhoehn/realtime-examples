@@ -82,6 +82,9 @@ k8s_yaml(helm(
         'socialApi.extraVolumes[1].name=aws-creds',
         'socialApi.extraVolumes[1].hostPath.path=' + os.getenv('HOME', '/root') + '/.aws',
         'socialApi.extraVolumes[1].hostPath.type=DirectoryOrCreate',
+        'gateway.extraVolumes[0].name=aws-creds',
+        'gateway.extraVolumes[0].hostPath.path=' + os.getenv('HOME', '/root') + '/.aws',
+        'gateway.extraVolumes[0].hostPath.type=DirectoryOrCreate',
     ],
 ))
 

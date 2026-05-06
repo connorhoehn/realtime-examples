@@ -8,4 +8,6 @@
   "replicas" .Values.gateway.replicaCount
   "resources" .Values.gateway.resources
   "probes" (dict "livenessPath" "/health" "readinessPath" "/health")
+  "extraVolumes" .Values.gateway.extraVolumes
+  "extraVolumeMounts" .Values.gateway.extraVolumeMounts
 ) }}

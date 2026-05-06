@@ -1157,13 +1157,14 @@ class DistributedWebSocketServer {
                     },
                 };
 
+                const { BedrockLLMClient } = require('./pipeline-bridge/bedrock-llm-client');
                 const pipelineModule = new PipelineModule({
                     moduleId: 'pipeline',
                     moduleName: 'Pipeline',
                     version: '1.0.0',
                     resourceTypes: ['pipeline-run'],
                     configuration: {},
-                    llmClient: new FixtureLLMClient([]),
+                    llmClient: new BedrockLLMClient(),
                     walFilePath: path.join(dataDir, 'pipeline-wal'),
                     checkpointEveryN: 10,
                 });
