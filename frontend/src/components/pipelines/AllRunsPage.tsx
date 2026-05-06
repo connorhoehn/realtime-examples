@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { listPipelines } from './persistence/pipelineStorage';
 import { listRuns } from './persistence/runHistory';
+import { listPipelineRuns } from '../../api/pipelineRuns';
 import { usePipelineRuns } from './context/PipelineRunsContext';
 import { aggregateCost, formatUsd } from './cost/llmPricing';
 import EmptyState from '../shared/EmptyState';
@@ -39,16 +40,39 @@ export default function AllRunsPage() {
   const { runs: liveRunsMap } = usePipelineRuns();
 
   useEffect(() => {
-    const pipelines = listPipelines();
-    const runs: RunWithMeta[] = [];
-    for (const p of pipelines) {
-      for (const r of listRuns(p.id)) {
-        if (!r.id) continue;
-        runs.push({ ...r, pipelineName: p.name });
-      }
-    }
-    runs.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
-    setStoredRuns(runs);
+    // Authoritative source is the backend (DDB pipeline-runs). localStorage
+    // is only a fallback for pipelines whose API call returns nothing — that
+    // way stale rows from prior DDB recreations don't surface as clickable
+    // entries that 404 on the run-detail page.
+    let cancelled = false;
+    (async () => {
+      const pipelines = listPipelines();
+      const collected: RunWithMeta[] = [];
+      await Promise.all(
+        pipelines.map(async (p) => {
+          try {
+            const { runs } = await listPipelineRuns(p.id, { limit: 50 });
+            if (runs.length > 0) {
+              for (const r of runs) {
+                if (!r.id) continue;
+                collected.push({ ...r, pipelineName: p.name });
+              }
+              return;
+            }
+          } catch {
+            // fall through to localStorage
+          }
+          for (const r of listRuns(p.id)) {
+            if (!r.id) continue;
+            collected.push({ ...r, pipelineName: p.name });
+          }
+        }),
+      );
+      if (cancelled) return;
+      collected.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+      setStoredRuns(collected);
+    })();
+    return () => { cancelled = true; };
   }, []);
 
   const allRuns = useMemo(() => {
