@@ -27,6 +27,17 @@ import type {
 // Public type
 // ---------------------------------------------------------------------------
 
+export interface DocumentTypePrerequisite {
+  name: string;
+  icon: string;
+  fields: Array<{
+    name: string;
+    fieldType: 'text' | 'long_text' | 'number' | 'date' | 'boolean' | 'enum';
+    required?: boolean;
+    options?: string[];
+  }>;
+}
+
 export interface PipelineTemplate {
   id: string;
   name: string;
@@ -34,6 +45,9 @@ export interface PipelineTemplate {
   icon: string;
   tags: string[];
   build(createdBy: string): PipelineDefinition;
+  prerequisites?: {
+    documentTypes?: DocumentTypePrerequisite[];
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -1261,6 +1275,17 @@ export const pipelineTemplates: PipelineTemplate[] = [
     icon: '🛡️',
     tags: ['llm', 'moderation', 'approval', 'condition'],
     build: buildContentModeration,
+    prerequisites: {
+      documentTypes: [{
+        name: 'Moderated Comment',
+        icon: '💬',
+        fields: [
+          { name: 'commentBody', fieldType: 'long_text', required: true },
+          { name: 'commentStatus', fieldType: 'enum', options: ['pending', 'approved', 'rejected', 'deleted'] },
+          { name: 'author', fieldType: 'text' },
+        ],
+      }],
+    },
   },
   {
     id: 'auto-tag-document',
@@ -1269,6 +1294,17 @@ export const pipelineTemplates: PipelineTemplate[] = [
     icon: '🏷️',
     tags: ['llm', 'tags', 'transform'],
     build: buildAutoTagDocument,
+    prerequisites: {
+      documentTypes: [{
+        name: 'Taggable Document',
+        icon: '🏷️',
+        fields: [
+          { name: 'title', fieldType: 'text', required: true },
+          { name: 'body', fieldType: 'long_text', required: true },
+          { name: 'tags', fieldType: 'text' },
+        ],
+      }],
+    },
   },
   {
     id: 'approval-chain',
@@ -1277,6 +1313,17 @@ export const pipelineTemplates: PipelineTemplate[] = [
     icon: '✅',
     tags: ['approval', 'governance'],
     build: buildApprovalChain,
+    prerequisites: {
+      documentTypes: [{
+        name: 'Publishable Document',
+        icon: '📄',
+        fields: [
+          { name: 'title', fieldType: 'text', required: true },
+          { name: 'body', fieldType: 'long_text', required: true },
+          { name: 'status', fieldType: 'enum', options: ['draft', 'review', 'published'] },
+        ],
+      }],
+    },
   },
   {
     id: 'webhook-translate-publish',

@@ -283,6 +283,68 @@ export function recordAuditWriteLatency(durationMs: number, success: boolean): v
 
 registry.histogram('audit_write_latency_ms', { ...BASE_LABELS, status: '_init' }, 1000, 'Audit write latency in milliseconds, labeled by success/failure.');
 
+// ---------------------------------------------------------------------------
+// Ingest Subsystem Metrics (Task #2136)
+// ---------------------------------------------------------------------------
+//
+// Observability for the ingest subsystem: source syncs, item processing,
+// queue depth, mapping confidence distribution, and dead-letter queue.
+// Provides operators visibility into ingestion pipeline health and performance.
+
+/**
+ * Total ingest items processed, labeled by status (queued, mapping, materializing,
+ * triggering, done, failed). Pre-registered with status='_init' so the metric
+ * appears at zero before the first item is processed.
+ */
+registry.counter('ingest_items_total', { ...BASE_LABELS, status: '_init' }, 'Ingest items processed, labeled by status.');
+
+/**
+ * Sync duration histogram tracks time from sync.started to sync.completed.
+ * Helps identify slow source adapters or large sync batches.
+ */
+registry.histogram('ingest_sync_duration_seconds', BASE_LABELS, 1000, 'Ingest sync duration in seconds, from start to completion.');
+
+/**
+ * Current queue depth gauge (items in 'queued' status waiting for processing).
+ * Updated on item enqueue (+1) and dequeue (-1).
+ */
+const ingestQueueDepthGauge = registry.gauge('ingest_queue_depth', BASE_LABELS, 'Ingest items currently queued for processing.');
+
+/**
+ * Mapping confidence histogram tracks the confidence score (0.0-1.0) of
+ * rule-based and LLM-based type mappings. Helps identify weak mappings that
+ * may benefit from rule tuning or human review.
+ */
+registry.histogram('ingest_mapping_confidence', BASE_LABELS, 1000, 'Ingest mapping confidence score (0.0-1.0).');
+
+/**
+ * Dead-letter queue depth gauge (items in 'failed' status after exhausting retries).
+ * High DLQ depth indicates persistent mapping or materialization failures.
+ */
+const ingestDlqDepthGauge = registry.gauge('ingest_dlq_depth', BASE_LABELS, 'Ingest items in dead-letter queue (failed after retries).');
+
+export function recordIngestItem(status: string): void {
+  registry.counter('ingest_items_total', { ...BASE_LABELS, status }).inc();
+}
+
+export function recordIngestSyncDuration(durationSeconds: number): void {
+  registry.histogram('ingest_sync_duration_seconds', BASE_LABELS, 1000).observe(durationSeconds);
+}
+
+export function recordIngestQueueDepthDelta(delta: number): void {
+  if (delta > 0) ingestQueueDepthGauge.inc(delta);
+  else if (delta < 0) ingestQueueDepthGauge.dec(-delta);
+}
+
+export function recordIngestMappingConfidence(confidence: number): void {
+  registry.histogram('ingest_mapping_confidence', BASE_LABELS, 1000).observe(confidence);
+}
+
+export function recordIngestDlqDepthDelta(delta: number): void {
+  if (delta > 0) ingestDlqDepthGauge.inc(delta);
+  else if (delta < 0) ingestDlqDepthGauge.dec(-delta);
+}
+
 // Renders the registry snapshot as Prometheus 0.0.4 text format.
 // Suitable for `Content-Type: text/plain; version=0.0.4; charset=utf-8`.
 export function renderPrometheusText(): string {

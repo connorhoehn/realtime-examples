@@ -35,18 +35,41 @@ const ACTION_OPTIONS: Array<{ value: ActionType; label: string }> = [
   { value: 'mcp-tool',        label: 'MCP tool' },
 ];
 
-// Default field names per subtype — just placeholders; Phase 2 will
-// replace this with real typed forms.
-const SUBTYPE_FIELDS: Record<ActionType, string[]> = {
-  'update-document': ['documentId', 'field', 'value'],
-  'post-comment':    ['documentId', 'body'],
-  'notify':          ['userId', 'message'],
-  'webhook':         ['url', 'method', 'body'],
-  'mcp-tool':        ['toolName', 'input'],
+interface FieldDef {
+  key: string;
+  label: string;
+  placeholder: string;
+  help?: string;
+  multiline?: boolean;
+}
+
+const SUBTYPE_FIELD_DEFS: Record<ActionType, FieldDef[]> = {
+  'update-document': [
+    { key: 'documentId', label: 'Document ID', placeholder: '{{current}}', help: 'Use {{current}} for the triggering document' },
+    { key: 'field', label: 'Field name', placeholder: 'e.g. status, tags' },
+    { key: 'value', label: 'New value', placeholder: '{{context.steps.<id>.response}}', help: 'Supports {{context.*}} template variables' },
+  ],
+  'post-comment': [
+    { key: 'documentId', label: 'Document ID', placeholder: '{{current}}', help: 'Use {{current}} for the triggering document' },
+    { key: 'body', label: 'Comment body', placeholder: '{{context.steps.<id>.response}}', multiline: true, help: 'Supports {{context.*}} template variables' },
+  ],
+  'notify': [
+    { key: 'channel', label: 'Channel / Room', placeholder: 'e.g. general, moderation', help: 'Room ID where the notification is posted' },
+    { key: 'message', label: 'Message', placeholder: 'Flagged: {{context.steps.<id>.output.reason}}', multiline: true, help: 'Supports {{context.*}} template variables' },
+  ],
+  'webhook': [
+    { key: 'url', label: 'URL', placeholder: 'https://...' },
+    { key: 'method', label: 'Method', placeholder: 'POST' },
+    { key: 'body', label: 'Body (JSON)', placeholder: '{"key": "{{context.value}}"}', multiline: true },
+  ],
+  'mcp-tool': [
+    { key: 'toolName', label: 'Tool name', placeholder: 'e.g. search, summarize' },
+    { key: 'input', label: 'Input (JSON)', placeholder: '{}', multiline: true },
+  ],
 };
 
 export default function ActionConfig({ data, onChange }: ActionConfigProps) {
-  const fields = SUBTYPE_FIELDS[data.actionType];
+  const fieldDefs = SUBTYPE_FIELD_DEFS[data.actionType];
   const config = data.config ?? {};
   const retryCount = typeof config.retryCount === 'number' ? config.retryCount : 3;
 
@@ -88,19 +111,31 @@ export default function ActionConfig({ data, onChange }: ActionConfigProps) {
         </select>
       </div>
 
-      {/* Per-subtype fields (simple name/value pairs) */}
+      {/* Per-subtype fields */}
       <div>
         <label style={labelStyle}>Configuration</label>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 4 }}>
-          {fields.map(name => (
-            <div key={name}>
-              <label style={{ ...labelStyle, fontSize: 11 }}>{name}</label>
-              <input
-                type="text"
-                style={{ ...fieldStyle, marginTop: 2 }}
-                value={typeof config[name] === 'string' ? (config[name] as string) : ''}
-                onChange={(e) => setConfigField(name, e.target.value)}
-              />
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 4 }}>
+          {fieldDefs.map(fd => (
+            <div key={fd.key}>
+              <label style={{ ...labelStyle, fontSize: 11 }}>{fd.label}</label>
+              {fd.multiline ? (
+                <textarea
+                  style={{ ...fieldStyle, marginTop: 2, resize: 'vertical', minHeight: 48, fontFamily: 'inherit' }}
+                  rows={2}
+                  placeholder={fd.placeholder}
+                  value={typeof config[fd.key] === 'string' ? (config[fd.key] as string) : ''}
+                  onChange={(e) => setConfigField(fd.key, e.target.value)}
+                />
+              ) : (
+                <input
+                  type="text"
+                  style={{ ...fieldStyle, marginTop: 2 }}
+                  placeholder={fd.placeholder}
+                  value={typeof config[fd.key] === 'string' ? (config[fd.key] as string) : ''}
+                  onChange={(e) => setConfigField(fd.key, e.target.value)}
+                />
+              )}
+              {fd.help && <div style={helpStyle}>{fd.help}</div>}
             </div>
           ))}
         </div>

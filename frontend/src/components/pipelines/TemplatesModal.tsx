@@ -26,6 +26,7 @@ import { colors, fieldStyle } from '../../constants/styles';
 import { savePipeline } from './persistence/pipelineStorage';
 import { useIdentityContext } from '../../contexts/IdentityContext';
 import { pipelineTemplates, type PipelineTemplate } from './templates';
+import { scaffoldPrerequisites } from './templates/scaffoldPrerequisites';
 import type {
   PipelineDefinition,
   PipelineEdge,
@@ -221,6 +222,16 @@ export default function TemplatesModal({
       savePipeline(def);
       onClose();
       onCreated(def.id);
+
+      // Scaffold prerequisite document types in the background
+      if (template.prerequisites) {
+        scaffoldPrerequisites(template.prerequisites).then((result) => {
+          if (result.errors.length > 0) {
+            // eslint-disable-next-line no-console
+            console.warn('[TemplatesModal] scaffold errors:', result.errors);
+          }
+        });
+      }
       return;
     }
     // Legacy fallback: caller handles persistence.

@@ -24,6 +24,13 @@ import type {
 } from './types';
 import { createAdapter } from './adapters/adapter';
 import { matchByRules } from './mapping/rule-matcher';
+import {
+  recordIngestItem,
+  recordIngestSyncDuration,
+  recordIngestQueueDepthDelta,
+  recordIngestMappingConfidence,
+  recordIngestDlqDepthDelta,
+} from '../observability/metrics';
 // Materializer — will resolve once the file is created. Imported for forward
 // compatibility; fallback inline materialization is used if import fails at
 // runtime.
@@ -225,6 +232,8 @@ export class IngestEngine {
 
           // Enqueue for processing
           this.queue.push(ingestId);
+          recordIngestItem('queued');
+          recordIngestQueueDepthDelta(1);
 
           this.eventBus.emit({
             type: 'sync.file.fetched',
@@ -248,6 +257,8 @@ export class IngestEngine {
         lastSyncStats: stats,
         updatedAt: new Date().toISOString(),
       });
+
+      recordIngestSyncDuration(stats.durationMs / 1000);
 
       this.eventBus.emit({
         type: 'sync.completed',
@@ -329,6 +340,9 @@ export class IngestEngine {
       item.mappingConfidence = mappingResult.confidence;
       item.mappingMethod = mappingResult.method;
 
+      recordIngestItem('mapping');
+      recordIngestMappingConfidence(mappingResult.confidence);
+
       this.eventBus.emit({
         type: 'item.mapped',
         ingestId,
@@ -388,12 +402,20 @@ export class IngestEngine {
 
       // --- Done ---
       await this.transitionStatus(item, 'done');
+      recordIngestItem('done');
+      recordIngestQueueDepthDelta(-1);
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : String(err);
       await this.itemRepo.updateStatus(ingestId, 'failed', {
         error: errorMessage,
         attempts: (item.attempts ?? 0) + 1,
       });
+
+      recordIngestItem('failed');
+      recordIngestQueueDepthDelta(-1);
+      if ((item.attempts ?? 0) + 1 >= 3) {
+        recordIngestDlqDepthDelta(1);
+      }
 
       this.eventBus.emit({
         type: 'item.failed',

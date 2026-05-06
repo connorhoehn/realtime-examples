@@ -1207,6 +1207,7 @@ class DistributedWebSocketServer {
                     llmClient,
                     walFilePath: path.join(dataDir, 'pipeline-wal'),
                     checkpointEveryN: 10,
+                    actionApiBaseUrl: process.env.ACTION_API_BASE_URL || 'http://localhost:3001',
                 });
 
                 await pipelineModule.initialize(context);

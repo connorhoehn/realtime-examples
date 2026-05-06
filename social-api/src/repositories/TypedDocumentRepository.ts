@@ -59,6 +59,18 @@ export class TypedDocumentRepository extends BaseRepository {
     return (result.Items ?? []) as TypedDocumentItem[];
   }
 
+  async update(documentId: string, values: Record<string, TypedDocumentValue>): Promise<TypedDocumentItem | null> {
+    const existing = await this.get(documentId);
+    if (!existing) return null;
+    const updated: TypedDocumentItem = {
+      ...existing,
+      values: { ...existing.values, ...values },
+      updatedAt: new Date().toISOString(),
+    };
+    await this.putItem(updated as unknown as Record<string, unknown>);
+    return updated;
+  }
+
   async delete(documentId: string): Promise<void> {
     return this.deleteItem({ documentId });
   }

@@ -314,6 +314,33 @@ typedDocumentsRouter.get('/:documentId', asyncHandler(async (req: Request, res: 
   res.status(200).json(item);
 }));
 
+// PATCH /api/typed-documents/:documentId — update field values
+typedDocumentsRouter.patch('/:documentId', asyncHandler(async (req: Request, res: Response) => {
+  const { documentId } = req.params;
+  const body = (req.body ?? {}) as Record<string, unknown>;
+
+  const existing = await typedDocumentRepo.get(documentId);
+  if (!existing) throw new NotFoundError(`typed document ${documentId} not found`);
+
+  const type = await documentTypeRepo.get(existing.typeId);
+  if (!type) throw new NotFoundError(`document type ${existing.typeId} not found`);
+
+  // Accept either { values: { field: val } } or { field, value } shorthand
+  let rawValues: Record<string, unknown>;
+  if (body.values && typeof body.values === 'object') {
+    rawValues = body.values as Record<string, unknown>;
+  } else if (typeof body.field === 'string') {
+    rawValues = { [body.field]: body.value };
+  } else {
+    throw new ValidationError('Either "values" object or "field"+"value" pair is required');
+  }
+
+  const values = validateValuesAgainstSchema(type.fields, { ...existing.values, ...rawValues });
+  const updated = await typedDocumentRepo.update(documentId, values);
+  log.info({ documentId, typeId: existing.typeId, userId: req.user?.sub }, 'update');
+  res.status(200).json(updated);
+}));
+
 // Phase 51 Phase G — bulk CSV import
 const MAX_BULK_IMPORT_ROWS = 10_000;
 const MAX_BODY_BYTES = 5 * 1024 * 1024;
