@@ -30,7 +30,7 @@ import type { IngestSourceRepository } from './repositories/IngestSourceReposito
 import type { IngestItemRepository } from './repositories/IngestItemRepository';
 import type { SyncCursorRepository } from './repositories/SyncCursorRepository';
 import type { TypedDocumentRepository } from '../repositories/TypedDocumentRepository';
-import type { SyncTask, IngestItem, IngestEvent } from './types';
+import type { SyncTask, IngestItem } from './types';
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -71,16 +71,10 @@ export interface IngestBootstrapHandle {
 }
 
 export interface IngestBootstrapOptions {
-  /** Sync worker concurrency (default: 2). */
-  syncWorkerConcurrency?: number;
-  /** Ingest worker concurrency (default: 4). */
-  ingestWorkerConcurrency?: number;
   /** Deduplication window for sync tasks (ms, default: 60000). */
   syncDedupWindowMs?: number;
   /** Deduplication window for ingest items (ms, default: 300000). */
   ingestDedupWindowMs?: number;
-  /** Max retry attempts (default: 3). */
-  maxRetries?: number;
   /** DLQ attempt history cap (default: 10). */
   dlqCapacity?: number;
 }

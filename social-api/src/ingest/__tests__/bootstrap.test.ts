@@ -152,13 +152,10 @@ describe('bootstrapIngest — shutdown', () => {
 // ─── options ──────────────────────────────────────────────────────────────
 
 describe('bootstrapIngest — options', () => {
-    test('accepts custom concurrency and window options without throwing', async () => {
+    test('accepts custom window and dlq options without throwing', async () => {
         const handle = await bootstrapIngest(makeDeps(), {
-            syncWorkerConcurrency: 1,
-            ingestWorkerConcurrency: 2,
             syncDedupWindowMs: 1000,
             ingestDedupWindowMs: 5000,
-            maxRetries: 2,
             dlqCapacity: 5,
         });
         expect(handle.syncQueue).toBeDefined();
