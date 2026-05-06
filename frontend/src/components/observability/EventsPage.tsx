@@ -9,17 +9,11 @@
 // the mock executor (or sibling tests) appears here. A local cap of 500 keeps
 // memory bounded — oldest trimmed first. Live/Paused toggle freezes prepends.
 //
-// The page mounts its own <EventStreamProvider> as a safety net so it renders
-// even when no parent provider is installed; real app routes should provide
-// their own upstream so all dashboards share the same stream.
-
 import { useCallback, useMemo, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import {
-  EventStreamProvider,
   useEventStream,
 } from '../pipelines/context/EventStreamContext';
-import { getPipelineSource } from '../pipelines/hooks/usePipelineSource';
 import type { WildcardEvent } from '../pipelines/context/EventStreamContext';
 import EventTimeline, { type EventItem } from './components/EventTimeline';
 import EventDetailPane from './components/EventDetailPane';
@@ -446,15 +440,9 @@ function EventsPageInner() {
 }
 
 // ---------------------------------------------------------------------------
-// Exported page — wrapped in a local EventStreamProvider so the page renders
-// standalone (the hook throws without one). When the app installs a shared
-// upstream provider in Phase 2+, this wrapper can be lifted out.
+// Exported page — uses EventStreamProvider from AppLayout (guaranteed).
 // ---------------------------------------------------------------------------
 
 export default function EventsPage() {
-  return (
-    <EventStreamProvider source={getPipelineSource()}>
-      <EventsPageInner />
-    </EventStreamProvider>
-  );
+  return <EventsPageInner />;
 }
