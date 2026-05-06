@@ -351,6 +351,32 @@ describe('ClaudeCodeLLMClient.stream() — spawn args', () => {
     expect(args[idx + 1]).toBe('claude-haiku-4-5-20251001');
   });
 
+  it('resolves short alias "sonnet" to full model ID', async () => {
+    mockSpawn.mockReturnValue(makeMockChild([
+      resultLine({ input_tokens: 2, output_tokens: 1 }),
+    ]) as ReturnType<typeof mockSpawn>);
+
+    const client = new ClaudeCodeLLMClient();
+    for await (const _ of client.stream('sonnet', 'sys', 'hi')) { /* drain */ }
+
+    const args = (mockSpawn.mock.calls[0] as [string, string[]])[1];
+    const idx = args.indexOf('--model');
+    expect(args[idx + 1]).toBe('claude-sonnet-4-6');
+  });
+
+  it('resolves short alias "opus" to full model ID', async () => {
+    mockSpawn.mockReturnValue(makeMockChild([
+      resultLine({ input_tokens: 2, output_tokens: 1 }),
+    ]) as ReturnType<typeof mockSpawn>);
+
+    const client = new ClaudeCodeLLMClient();
+    for await (const _ of client.stream('opus', 'sys', 'hi')) { /* drain */ }
+
+    const args = (mockSpawn.mock.calls[0] as [string, string[]])[1];
+    const idx = args.indexOf('--model');
+    expect(args[idx + 1]).toBe('claude-opus-4-7');
+  });
+
   it('includes --output-format stream-json and --include-partial-messages', async () => {
     mockSpawn.mockReturnValue(makeMockChild([
       resultLine({ input_tokens: 2, output_tokens: 1 }),

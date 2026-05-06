@@ -24,6 +24,12 @@ import type { LLMClient, LLMChunk, LLMStreamOptions } from './LLMClient';
 const CLAUDE_BIN = process.env['CLAUDE_CLI_PATH'] ?? 'claude';
 const KILL_GRACE_MS = 500;
 
+const MODEL_ALIAS: Record<string, string> = {
+  'opus':   'claude-opus-4-7',
+  'sonnet': 'claude-sonnet-4-6',
+  'haiku':  'claude-haiku-4-5-20251001',
+};
+
 export class ClaudeCodeLLMClient implements LLMClient {
   readonly provider = 'claude-code' as const;
 
@@ -52,7 +58,7 @@ export class ClaudeCodeLLMClient implements LLMClient {
           args.push('--append-system-prompt', systemPrompt);
         }
         if (model?.trim()) {
-          args.push('--model', model);
+          args.push('--model', MODEL_ALIAS[model] ?? model);
         }
         args.push(userPrompt);
 
