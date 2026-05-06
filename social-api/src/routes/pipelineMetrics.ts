@@ -141,6 +141,19 @@ function numOrNull(v: unknown): number | null {
   return typeof v === 'number' && Number.isFinite(v) ? v : null;
 }
 
+/**
+ * Derive an estimated cost from aggregate token counts using a blended rate.
+ * AUDIT-05 ask #2: compute on the gateway side once the bridge exposes tokens;
+ * distributed-core does not track pricing directly. Formula mirrors the stub.
+ *
+ * Rates: $3/Mtok input, $15/Mtok output (Claude Sonnet class default).
+ * Returns `null` when either count is unavailable so the frontend renders "—".
+ */
+function derivedCostUsd(tokensIn: number | null, tokensOut: number | null): number | null {
+  if (tokensIn === null || tokensOut === null) return null;
+  return Math.round(((tokensIn / 1_000_000) * 3 + (tokensOut / 1_000_000) * 15) * 1_000_000) / 1_000_000;
+}
+
 pipelineMetricsRouter.get('/', async (_req, res) => {
   const bridge = getPipelineBridge();
   if (bridge && typeof bridge.getMetrics === 'function') {
@@ -151,6 +164,8 @@ pipelineMetricsRouter.get('/', async (_req, res) => {
       // "—" / "n/a" instead of fake numbers. `estimatedCostUsd` is genuinely
       // not tracked by distributed-core yet — always `null` here.
       const asOfRaw = real['asOf'];
+      const bridgeTokensIn = numOrNull(real['llmTokensIn']);
+      const bridgeTokensOut = numOrNull(real['llmTokensOut']);
       const body: PipelineMetricsResponse = {
         source: 'bridge',
         runsStarted: numOrNull(real['runsStarted']),
@@ -159,10 +174,11 @@ pipelineMetricsRouter.get('/', async (_req, res) => {
         runsActive: numOrNull(real['runsActive']),
         runsAwaitingApproval: numOrNull(real['runsAwaitingApproval']),
         avgDurationMs: numOrNull(real['avgDurationMs']),
-        llmTokensIn: numOrNull(real['llmTokensIn']),
-        llmTokensOut: numOrNull(real['llmTokensOut']),
+        llmTokensIn: bridgeTokensIn,
+        llmTokensOut: bridgeTokensOut,
         avgFirstTokenLatencyMs: numOrNull(real['avgFirstTokenLatencyMs']),
-        estimatedCostUsd: null,
+        // Derived from token counts (AUDIT-05 ask #2). Null when tokens unavailable.
+        estimatedCostUsd: derivedCostUsd(bridgeTokensIn, bridgeTokensOut),
         asOf: typeof asOfRaw === 'string' ? asOfRaw : new Date().toISOString(),
       };
       res.json(body);

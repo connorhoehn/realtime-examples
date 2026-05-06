@@ -224,8 +224,9 @@ describe('GET /pipelines/metrics', () => {
       expect(body.llmTokensOut).toBe(90_000);
       // distributed-core v0.3.7+: avg first-token latency forwarded.
       expect(body.avgFirstTokenLatencyMs).toBe(420);
-      // Genuinely not tracked by distributed-core yet — stays null.
-      expect(body.estimatedCostUsd).toBeNull();
+      // estimatedCostUsd is derived from token counts on the gateway side
+      // (AUDIT-05 ask #2): (250000/1M)*3 + (90000/1M)*15 = 0.75 + 1.35 = 2.1
+      expect(body.estimatedCostUsd).toBeCloseTo(2.1, 5);
       // Bridge-supplied asOf preserved (not regenerated to "now").
       expect(body.asOf).toBe('2026-04-28T12:00:00.000Z');
     } finally {
@@ -262,6 +263,28 @@ describe('GET /pipelines/metrics', () => {
       expect(body.avgFirstTokenLatencyMs).toBeNull();
       expect(body.estimatedCostUsd).toBeNull();
       expect(typeof body.asOf).toBe('string');
+    } finally {
+      triggers.setPipelineBridge(prev);
+    }
+  });
+
+  test('estimatedCostUsd is null when only one token side is available', async () => {
+    const triggers = await import('../pipelineTriggers');
+    const fake = {
+      getMetrics: async () => ({
+        runsAwaitingApproval: 3,
+        llmTokensIn: 100_000,
+        // llmTokensOut absent — cost cannot be derived
+      }),
+    } as unknown as Parameters<typeof triggers.setPipelineBridge>[0];
+    const prev = triggers.getPipelineBridge();
+    triggers.setPipelineBridge(fake);
+    try {
+      const app = buildApp();
+      const res = await run(app, 'GET', '/pipelines/metrics');
+      expect(res.statusCode).toBe(200);
+      const body = res.body as { estimatedCostUsd: number | null };
+      expect(body.estimatedCostUsd).toBeNull();
     } finally {
       triggers.setPipelineBridge(prev);
     }
