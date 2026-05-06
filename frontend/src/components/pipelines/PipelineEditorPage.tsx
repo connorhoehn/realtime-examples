@@ -56,7 +56,6 @@ import IconPicker from '../shared/IconPicker';
 import TagEditor from '../shared/TagEditor';
 import { useToast } from '../shared/ToastProvider';
 import LiveOutputPanel from './LiveOutputPanel';
-import ContextInspector from './ContextInspector';
 import PipelineRunsPanel from './PipelineRunsPanel';
 import SourceDiagnosticBanner from './diagnostics/SourceDiagnosticBanner';
 import { colors } from '../../constants/styles';
@@ -361,7 +360,7 @@ export default function PipelineEditorPage() {
 // Inner frame — consumes editor + runs context
 // ---------------------------------------------------------------------------
 
-type SidebarTab = 'config' | 'runs' | 'context';
+type SidebarTab = 'config' | 'runs';
 
 interface EditorFrameProps {
   pipelineId: string;
@@ -799,8 +798,6 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
   const [versionDiffOpen, setVersionDiffOpen] = useState(false);
   // Live output panel — visible when a run is active. User can toggle.
   const [liveOutputVisible, setLiveOutputVisible] = useState(true);
-  // Context inspector — step selection for the sidebar Context tab.
-  const [inspectedStepId, setInspectedStepId] = useState<string | null>(null);
   // Right sidebar tab state
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>('config');
   // Triggering state — tracks async POST duration for button loading feedback.
@@ -1507,14 +1504,6 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
               >
                 Runs
               </button>
-              <button
-                type="button"
-                style={sidebarTabStyle(sidebarTab === 'context')}
-                onClick={() => setSidebarTab('context')}
-                data-testid="sidebar-tab-context"
-              >
-                Context
-              </button>
             </div>
           )}
           <div style={sidebarBodyStyle}>
@@ -1531,13 +1520,6 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
               <PipelineRunsPanel
                 pipelineId={pipelineId}
                 onClose={() => setSidebarTab('config')}
-              />
-            )}
-            {sidebarTab === 'context' && (
-              <ContextInspector
-                run={currentRun ?? null}
-                activeStepId={inspectedStepId}
-                onStepSelect={setInspectedStepId}
               />
             )}
           </div>
