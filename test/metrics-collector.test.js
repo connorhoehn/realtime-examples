@@ -1,36 +1,20 @@
 // test/metrics-collector.test.js
 
-// Mock the AWS SDK - must be defined before require
-const mockSend = jest.fn();
-
-jest.mock('@aws-sdk/client-cloudwatch', () => {
-    const mockSendFn = mockSend;
-    return {
-        CloudWatchClient: jest.fn().mockImplementation(() => {
-            return {
-                send: mockSendFn
-            };
-        }),
-        PutMetricDataCommand: jest.fn().mockImplementation((input) => {
-            return { input };
-        })
-    };
-});
+// The source file resolves @aws-sdk/client-cloudwatch from src/node_modules/
+// (its own package.json), NOT the project-root node_modules/. This means
+// jest.mock('@aws-sdk/client-cloudwatch') does NOT intercept the real SDK
+// client used by MetricsCollector. Instead we spy on the instance's
+// cloudWatchClient.send method directly after construction.
 
 const MetricsCollector = require('../src/utils/metrics-collector');
-const { CloudWatchClient, PutMetricDataCommand } = require('@aws-sdk/client-cloudwatch');
 
-// SKIP: AWS SDK v3.1000+ mock compatibility issue (blocker #206).
-// mockSend is never called despite correct mock setup. Needs investigation.
-describe.skip('MetricsCollector', () => {
+describe('MetricsCollector', () => {
     let metricsCollector;
     let mockLogger;
+    let mockSend;
 
     beforeEach(() => {
-        // Reset mocks
         jest.clearAllMocks();
-        mockSend.mockClear();
-        mockSend.mockResolvedValue({});
 
         // Create mock logger
         mockLogger = {
@@ -41,6 +25,11 @@ describe.skip('MetricsCollector', () => {
         };
 
         metricsCollector = new MetricsCollector(mockLogger);
+
+        // Spy on the real CloudWatchClient instance's send method.
+        // This works regardless of which node_modules copy was loaded.
+        mockSend = jest.fn().mockResolvedValue({});
+        metricsCollector.cloudWatchClient.send = mockSend;
     });
 
     describe('Test 1: recordConnection increments activeConnections gauge', () => {
@@ -106,9 +95,12 @@ describe.skip('MetricsCollector', () => {
             expect(mockSend).toHaveBeenCalled();
             const callArg = mockSend.mock.calls[0][0];
 
-            // Check that it has input property (mocked PutMetricDataCommand)
-            expect(callArg.input).toBeDefined();
+            // PutMetricDataCommand passes input on the command object
+            // The real SDK command stores input as a property
+            expect(callArg).toBeDefined();
 
+            // Extract the input from the command (real PutMetricDataCommand
+            // stores it as .input on the command instance)
             const input = callArg.input;
             expect(input.Namespace).toBe('WebSocketGateway');
             expect(input.MetricData).toBeDefined();
