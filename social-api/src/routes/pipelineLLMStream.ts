@@ -38,6 +38,12 @@ interface LLMStreamRequest {
   maxTokens?: number;
 }
 
+const MODEL_ALIAS: Record<string, string> = {
+  'opus':   'claude-opus-4-7',
+  'sonnet': 'claude-sonnet-4-6',
+  'haiku':  'claude-haiku-4-5-20251001',
+};
+
 const BEDROCK_MODEL_MAP: Record<string, string> = {
   'claude-opus-4-7':           'us.anthropic.claude-opus-4-20250514-v1:0',
   'claude-sonnet-4-6':         'us.anthropic.claude-sonnet-4-20250514-v1:0',
@@ -45,11 +51,12 @@ const BEDROCK_MODEL_MAP: Record<string, string> = {
 };
 
 function resolveModelId(model: string): string {
+  const resolved = MODEL_ALIAS[model] ?? model;
   const provider = process.env['PIPELINE_LLM_PROVIDER'] ?? 'anthropic';
-  if (provider === 'bedrock' && BEDROCK_MODEL_MAP[model]) {
-    return BEDROCK_MODEL_MAP[model]!;
+  if (provider === 'bedrock' && BEDROCK_MODEL_MAP[resolved]) {
+    return BEDROCK_MODEL_MAP[resolved]!;
   }
-  return model;
+  return resolved;
 }
 
 export const pipelineLLMStreamRouter = Router();

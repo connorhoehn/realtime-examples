@@ -75,6 +75,14 @@ k8s_yaml(helm(
     'k8s/helm/websocket-gateway',
     name='wsg',
     values=HELM_VALUES,
+    set=[
+        'socialApi.extraVolumes[0].name=claude-creds',
+        'socialApi.extraVolumes[0].hostPath.path=' + os.getcwd() + '/.tilt-claude',
+        'socialApi.extraVolumes[0].hostPath.type=DirectoryOrCreate',
+        'socialApi.extraVolumes[1].name=aws-creds',
+        'socialApi.extraVolumes[1].hostPath.path=' + os.getenv('HOME', '/root') + '/.aws',
+        'socialApi.extraVolumes[1].hostPath.type=DirectoryOrCreate',
+    ],
 ))
 
 # --- Resource configuration ---

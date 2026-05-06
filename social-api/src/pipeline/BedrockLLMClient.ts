@@ -38,8 +38,9 @@ export class BedrockLLMClient implements LLMClient {
         const { BedrockRuntimeClient, InvokeModelWithResponseStreamCommand } =
           require('@aws-sdk/client-bedrock-runtime');
 
+        const llmRegion = process.env['PIPELINE_LLM_AWS_REGION'] ?? process.env.AWS_REGION ?? 'us-east-1';
         const client = new BedrockRuntimeClient({
-          region: process.env.AWS_REGION ?? 'us-east-1',
+          region: llmRegion,
         });
 
         const body: Record<string, unknown> = {

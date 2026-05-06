@@ -848,8 +848,9 @@ function AppLayoutInner({
                     background: '#f8fafc',
                   }}>
                     {([
-                      ['/pipelines',           'All pipelines',     (p: string) => p === '/pipelines' || (p.startsWith('/pipelines/') && p !== '/pipelines/approvals')],
+                      ['/pipelines',           'All pipelines',     (p: string) => p === '/pipelines' || (p.startsWith('/pipelines/') && p !== '/pipelines/approvals' && p !== '/pipelines/runs')],
                       ['/pipelines/approvals', 'Pending approvals', (p: string) => p === '/pipelines/approvals'],
+                      ['/pipelines/runs',      'Runs',              (p: string) => p === '/pipelines/runs'],
                     ] as const).map(([path, label, isActiveFn]) => {
                       const isActive = isActiveFn(location.pathname);
                       const showBadge = path === '/pipelines/approvals' && pendingApprovalsCount > 0;

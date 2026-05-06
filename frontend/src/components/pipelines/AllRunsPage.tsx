@@ -1,0 +1,183 @@
+import { useEffect, useMemo, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router';
+import { listPipelines } from './persistence/pipelineStorage';
+import { listRuns } from './persistence/runHistory';
+import { aggregateCost, formatUsd } from './cost/llmPricing';
+import EmptyState from '../shared/EmptyState';
+import RunsFilterBar from './RunsFilterBar';
+import Chip from '../shared/Chip';
+import { colors, pageContainerStyle, tableCellStyle } from '../../constants/styles';
+import type { PipelineRun } from '../../types/pipeline';
+import { formatDuration } from './utils/formatTime';
+import { statusChipVariant } from './utils/statusColors';
+import {
+  filterRuns,
+  parseFilterParams,
+  type StatusKey,
+  type TriggerKindKey,
+  type DateRangeKey,
+} from './runsUtils';
+
+interface RunWithMeta extends PipelineRun {
+  pipelineName: string;
+}
+
+function relativeTime(iso: string): string {
+  const d = Date.now() - new Date(iso).getTime();
+  if (d < 60_000) return 'just now';
+  if (d < 3_600_000) return `${Math.floor(d / 60_000)}m ago`;
+  if (d < 86_400_000) return `${Math.floor(d / 3_600_000)}h ago`;
+  if (d < 259_200_000) return `${Math.floor(d / 86_400_000)}d ago`;
+  return new Date(iso).toLocaleDateString();
+}
+
+export default function AllRunsPage() {
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [allRuns, setAllRuns] = useState<RunWithMeta[]>([]);
+
+  useEffect(() => {
+    const pipelines = listPipelines();
+    const runs: RunWithMeta[] = [];
+    for (const p of pipelines) {
+      for (const r of listRuns(p.id)) {
+        runs.push({ ...r, pipelineName: p.name });
+      }
+    }
+    runs.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+    setAllRuns(runs);
+  }, []);
+
+  const { query, statuses, triggerKinds, range } = useMemo(
+    () => parseFilterParams(searchParams),
+    [searchParams],
+  );
+
+  const updateParam = (key: string, value: string | null) => {
+    const next = new URLSearchParams(searchParams);
+    if (!value) next.delete(key);
+    else next.set(key, value);
+    setSearchParams(next, { replace: true });
+  };
+
+  const toggleStatus = (s: StatusKey) => {
+    const next = new Set(statuses);
+    if (next.has(s)) next.delete(s);
+    else next.add(s);
+    updateParam('status', next.size === 0 ? null : Array.from(next).join(','));
+  };
+
+  const toggleTriggerKind = (k: TriggerKindKey) => {
+    const next = new Set(triggerKinds);
+    if (next.has(k)) next.delete(k);
+    else next.add(k);
+    updateParam('trigger', next.size === 0 ? null : Array.from(next).join(','));
+  };
+
+  const setRange = (r: DateRangeKey) => {
+    updateParam('range', r === '7d' ? null : r);
+  };
+
+  const setQuery = (q: string) => {
+    updateParam('q', q.length === 0 ? null : q);
+  };
+
+  const filtered = useMemo(
+    () => filterRuns(allRuns, { query, statuses, triggerKinds, range }),
+    [allRuns, query, statuses, triggerKinds, range],
+  );
+
+  const costByRunId = useMemo(() => {
+    const out: Record<string, string> = {};
+    for (const r of filtered) {
+      const steps = Object.values(r.steps)
+        .filter((s) => !!s.llm)
+        .map((s) => ({
+          model: undefined,
+          tokensIn: s.llm?.tokensIn ?? 0,
+          tokensOut: s.llm?.tokensOut ?? 0,
+        }));
+      const c = aggregateCost(steps);
+      if (c.total > 0) out[r.id] = formatUsd(c.total);
+    }
+    return out;
+  }, [filtered]);
+
+  return (
+    <div data-testid="all-runs-page" style={pageContainerStyle}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
+        <h2 style={{ margin: 0, fontSize: 22, fontWeight: 700, color: colors.textPrimary }}>
+          Runs
+        </h2>
+        <span style={{ fontSize: 13, color: colors.textTertiary }}>
+          {filtered.length} run{filtered.length !== 1 ? 's' : ''}
+        </span>
+      </div>
+
+      <RunsFilterBar
+        query={query}
+        onQueryChange={setQuery}
+        statuses={statuses}
+        onStatusToggle={toggleStatus}
+        triggerKinds={triggerKinds}
+        onTriggerToggle={toggleTriggerKind}
+        range={range}
+        onRangeChange={setRange}
+        onClearFilters={() => setSearchParams(new URLSearchParams(), { replace: true })}
+      />
+
+      {filtered.length === 0 ? (
+        <EmptyState
+          icon="📋"
+          title="No runs yet"
+          body="Run a pipeline to see execution history here."
+        />
+      ) : (
+        <div style={{ overflowX: 'auto' }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+            <thead>
+              <tr style={{ borderBottom: `1px solid ${colors.border}` }}>
+                <th style={{ ...tableCellStyle, fontWeight: 600, textAlign: 'left' }}>Pipeline</th>
+                <th style={{ ...tableCellStyle, fontWeight: 600, textAlign: 'left' }}>Run ID</th>
+                <th style={{ ...tableCellStyle, fontWeight: 600, textAlign: 'left' }}>Status</th>
+                <th style={{ ...tableCellStyle, fontWeight: 600, textAlign: 'left' }}>Trigger</th>
+                <th style={{ ...tableCellStyle, fontWeight: 600, textAlign: 'left' }}>Started</th>
+                <th style={{ ...tableCellStyle, fontWeight: 600, textAlign: 'right' }}>Duration</th>
+                <th style={{ ...tableCellStyle, fontWeight: 600, textAlign: 'right' }}>Cost</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filtered.map((run) => (
+                <tr
+                  key={run.id}
+                  onClick={() => navigate(`/pipelines/${run.pipelineId}/runs/${run.id}`)}
+                  style={{ borderBottom: `1px solid ${colors.border}`, cursor: 'pointer' }}
+                  onMouseEnter={e => (e.currentTarget.style.background = colors.surfaceHover ?? '#f8fafc')}
+                  onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}
+                >
+                  <td style={{ ...tableCellStyle, fontWeight: 500 }}>
+                    {(run as RunWithMeta).pipelineName}
+                  </td>
+                  <td style={{ ...tableCellStyle, fontFamily: 'monospace', fontSize: 12 }}>
+                    {run.id.slice(0, 11)}
+                  </td>
+                  <td style={tableCellStyle}>
+                    <Chip variant={statusChipVariant(run.status)} size="sm">{run.status}</Chip>
+                  </td>
+                  <td style={tableCellStyle}>{run.triggerType}</td>
+                  <td style={tableCellStyle}>{relativeTime(run.startedAt)}</td>
+                  <td style={{ ...tableCellStyle, textAlign: 'right', fontFamily: 'monospace', fontSize: 12 }}>
+                    {run.completedAt ? formatDuration(new Date(run.completedAt).getTime() - new Date(run.startedAt).getTime()) : '—'}
+                  </td>
+                  <td style={{ ...tableCellStyle, textAlign: 'right', fontFamily: 'monospace', fontSize: 12 }}>
+                    {costByRunId[run.id] ?? '—'}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
