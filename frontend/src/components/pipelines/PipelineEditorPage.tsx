@@ -4,8 +4,7 @@
 //
 // Layout:
 //   top bar (44px)
-//   ├── palette 220px │ canvas │ config panel 320px (when node selected)
-//   └── execution log (bottom, collapsible)
+//   └── palette 220px │ canvas │ config panel 320px (when node selected)
 //
 // The page is wrapped in EventStream → PipelineRuns → PipelineEditor providers
 // so child components read state from context. The inner `EditorFrame`
@@ -40,7 +39,6 @@ import PipelineCanvas from './canvas/PipelineCanvas';
 import ErrorOverlay from './canvas/ErrorOverlay';
 import NodePalette from './canvas/NodePalette';
 import ConfigPanel from './canvas/ConfigPanel';
-import ExecutionLog from './canvas/ExecutionLog';
 import { validatePipeline } from './validation/validatePipeline';
 import {
   deletePipeline,
@@ -349,9 +347,7 @@ export default function PipelineEditorPage() {
 
   return (
     <PipelineEditorProvider pipelineId={pipelineId}>
-      <PipelineRunsProvider>
-        <EditorFrame pipelineId={pipelineId} />
-      </PipelineRunsProvider>
+      <EditorFrame pipelineId={pipelineId} />
     </PipelineEditorProvider>
   );
 }
@@ -632,10 +628,6 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
     };
   }, [dirty]);
 
-  // Execution-log node filter — set by PipelineCanvas's right-click menu, the
-  // chip above the log clears it. See §18.4.6.
-  const [logFilterNodeId, setLogFilterNodeId] = useState<string | null>(null);
-  const clearLogFilter = useCallback(() => setLogFilterNodeId(null), []);
 
   // Inline name editor.
   const [nameEditing, setNameEditing] = useState(false);
@@ -1050,11 +1042,6 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
     );
   }
 
-  // Filter runs to the current run so ExecutionLog focuses on it.
-  // Note: ExecutionLog itself subscribes to the wildcard event stream; it
-  // does not need runs as a prop. The `currentRunId` lives here for the
-  // Run/Cancel button. Events emitted by the MockExecutor carry runId in
-  // their payloads so the existing log already handles this implicitly.
 
   const runBtnLabel = isRunActive
     ? '⏹ Stop'
@@ -1475,7 +1462,6 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
         <NodePalette disabledTypes={disabledTypes} />
         <div style={canvasAreaStyle}>
           <PipelineCanvas
-            onFilterLog={setLogFilterNodeId}
             errorNodeId={activeError?.nodeId ?? null}
             onErrorNodePosition={handleErrorNodePosition}
             breakpoints={breakpoints}
@@ -1617,16 +1603,6 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
         />
       )}
 
-      {/* ── Execution log (bottom strip) ─────────────────────────── */}
-      <ExecutionLog
-        filterByNodeId={logFilterNodeId}
-        filterNodeLabel={
-          logFilterNodeId
-            ? lookupStepName(definition, logFilterNodeId)
-            : null
-        }
-        onClearFilter={clearLogFilter}
-      />
 
       {/* ── Live LLM output panel (bottom drawer) ────────────────── */}
       <LiveOutputPanel
