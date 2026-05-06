@@ -30,7 +30,10 @@ function EmptyState({
       data-testid={testId}
       style={{
         display: 'flex', flexDirection: 'column', alignItems: 'center',
-        justifyContent: 'center', height: '100%', color: '#94a3b8', gap: 8,
+        // minHeight gives the empty state visual weight without forcing it
+        // to overflow short parents. (height: 100% used to over-fill — e.g.
+        // the 278px Recent Activity card got a 308px child.)
+        justifyContent: 'center', minHeight: 220, color: '#94a3b8', gap: 8,
         padding: '32px', fontFamily: 'inherit',
       }}
     >
