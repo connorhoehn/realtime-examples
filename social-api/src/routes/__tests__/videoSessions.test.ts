@@ -138,6 +138,14 @@ beforeEach(() => {
 
 afterEach(() => jest.restoreAllMocks());
 
+describe('POST /api/video/sessions — non-AppError outer catch', () => {
+  it('returns 500 when fetch itself throws (network error)', async () => {
+    mockFetch.mockRejectedValue(new Error('ECONNREFUSED'));
+    const res = await run(buildApp(), 'POST', '/api/video/sessions', { body: {} });
+    expect(res.statusCode).toBe(500);
+  });
+});
+
 describe('POST /api/video/sessions', () => {
   it('returns 201 on successful VNL create', async () => {
     mockFetch.mockResolvedValue(vnlOk({ sessionId: 'vs-1' }));
@@ -187,6 +195,21 @@ describe('POST /api/video/sessions/:sessionId/join', () => {
     const res = await run(buildApp(), 'POST', '/api/video/sessions/vs-1/join', { body: {} });
     expect(res.statusCode).toBe(404);
   });
+
+  it('still returns 200 when addParticipant throws (non-fatal DB failure)', async () => {
+    mockFetch.mockResolvedValue(vnlOk({ token: 'ivs-token' }));
+    mockAddParticipant.mockRejectedValue(new Error('DDB write failed'));
+    const res = await run(buildApp(), 'POST', '/api/video/sessions/vs-1/join', {
+      body: { documentId: 'doc-1', displayName: 'Bob' },
+    });
+    expect(res.statusCode).toBe(200);
+  });
+
+  it('returns 500 when fetch throws (non-AppError outer catch)', async () => {
+    mockFetch.mockRejectedValue(new Error('network down'));
+    const res = await run(buildApp(), 'POST', '/api/video/sessions/vs-1/join', { body: {} });
+    expect(res.statusCode).toBe(500);
+  });
 });
 
 describe('POST /api/video/sessions/:sessionId/end', () => {
@@ -204,6 +227,22 @@ describe('POST /api/video/sessions/:sessionId/end', () => {
     const res = await run(buildApp(), 'POST', '/api/video/sessions/vs-1/end', { body: {} });
     expect(res.statusCode).toBe(503);
   });
+
+  it('still returns 200 when endSession throws (non-fatal DB failure)', async () => {
+    mockFetch.mockResolvedValue(vnlOk({ ended: true }));
+    mockEndSession.mockRejectedValue(new Error('DDB write failed'));
+    const res = await run(buildApp(), 'POST', '/api/video/sessions/vs-1/end', {
+      body: { documentId: 'doc-1' },
+      userId: 'tester',
+    });
+    expect(res.statusCode).toBe(200);
+  });
+
+  it('returns 500 when fetch throws (non-AppError outer catch)', async () => {
+    mockFetch.mockRejectedValue(new Error('network error'));
+    const res = await run(buildApp(), 'POST', '/api/video/sessions/vs-1/end', { body: {} });
+    expect(res.statusCode).toBe(500);
+  });
 });
 
 describe('GET /api/video/sessions/document/:documentId', () => {
@@ -212,6 +251,12 @@ describe('GET /api/video/sessions/document/:documentId', () => {
     const res = await run(buildApp(), 'GET', '/api/video/sessions/document/doc-1');
     expect(res.statusCode).toBe(200);
     expect((res.body as { sessions: unknown[] }).sessions).toHaveLength(1);
+  });
+
+  it('returns 500 when repo throws (non-AppError)', async () => {
+    mockGetSessionsByDocument.mockRejectedValue(new Error('DDB scan failed'));
+    const res = await run(buildApp(), 'GET', '/api/video/sessions/document/doc-1');
+    expect(res.statusCode).toBe(500);
   });
 });
 
@@ -232,5 +277,11 @@ describe('GET /api/video/sessions/:sessionId', () => {
     mockGetSession.mockResolvedValue(null);
     const res = await run(buildApp(), 'GET', '/api/video/sessions/vs-1?documentId=doc-1');
     expect(res.statusCode).toBe(404);
+  });
+
+  it('returns 500 when repo throws (non-AppError)', async () => {
+    mockGetSession.mockRejectedValue(new Error('DDB get failed'));
+    const res = await run(buildApp(), 'GET', '/api/video/sessions/vs-1?documentId=doc-1');
+    expect(res.statusCode).toBe(500);
   });
 });

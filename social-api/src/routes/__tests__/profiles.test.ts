@@ -246,4 +246,96 @@ describe('GET /api/profiles?q=<search>', () => {
     const res = await run(buildApp(), 'GET', `/api/profiles?q=${'x'.repeat(101)}`);
     expect(res.statusCode).toBe(400);
   });
+
+  it('excludes private profiles of non-mutual users from results', async () => {
+    mockSearchProfiles.mockResolvedValue([
+      { userId: 'alice', displayName: 'Alice', visibility: 'public' },
+      { userId: 'bob', displayName: 'Bob', visibility: 'private' }, // not a mutual
+    ]);
+
+    // docClient.send for following query returns empty (tester follows nobody)
+    const { docClient } = await import('../../lib/aws-clients');
+    (docClient.send as jest.Mock).mockResolvedValue({ Items: [] });
+
+    const res = await run(buildApp(), 'GET', '/api/profiles?q=bob', { userId: 'tester' });
+    expect(res.statusCode).toBe(200);
+    const body = res.body as { profiles: Array<{ userId: string }> };
+    expect(body.profiles.every((p) => p.userId !== 'bob')).toBe(true);
+    expect(body.profiles.some((p) => p.userId === 'alice')).toBe(true);
+  });
+
+  it('includes private profile when requester is the owner', async () => {
+    mockSearchProfiles.mockResolvedValue([
+      { userId: 'tester', displayName: 'Me', visibility: 'private' },
+    ]);
+
+    const { docClient } = await import('../../lib/aws-clients');
+    (docClient.send as jest.Mock).mockResolvedValue({ Items: [] });
+
+    const res = await run(buildApp(), 'GET', '/api/profiles?q=me', { userId: 'tester' });
+    expect(res.statusCode).toBe(200);
+    const body = res.body as { profiles: Array<{ userId: string }> };
+    expect(body.profiles.some((p) => p.userId === 'tester')).toBe(true);
+  });
+
+  it('includes private profile when requester and owner mutually follow each other', async () => {
+    mockSearchProfiles.mockResolvedValue([
+      { userId: 'charlie', displayName: 'Charlie', visibility: 'private' },
+    ]);
+
+    const { docClient } = await import('../../lib/aws-clients');
+    // First call: query for who tester follows → charlie is in the list
+    // Second call: get-command to verify charlie follows tester back → Item present
+    (docClient.send as jest.Mock)
+      .mockResolvedValueOnce({ Items: [{ followeeId: 'charlie' }] }) // tester follows charlie
+      .mockResolvedValueOnce({ Item: { followerId: 'charlie', followeeId: 'tester' } }); // charlie follows tester
+
+    const res = await run(buildApp(), 'GET', '/api/profiles?q=charlie', { userId: 'tester' });
+    expect(res.statusCode).toBe(200);
+    const body = res.body as { profiles: Array<{ userId: string }> };
+    expect(body.profiles.some((p) => p.userId === 'charlie')).toBe(true);
+  });
+
+  it('excludes private profile when requester follows them but they do not follow back', async () => {
+    mockSearchProfiles.mockResolvedValue([
+      { userId: 'dave', displayName: 'Dave', visibility: 'private' },
+    ]);
+
+    const { docClient } = await import('../../lib/aws-clients');
+    // tester follows dave, but dave does not follow back
+    (docClient.send as jest.Mock)
+      .mockResolvedValueOnce({ Items: [{ followeeId: 'dave' }] }) // tester follows dave
+      .mockResolvedValueOnce({ Item: undefined }); // dave does NOT follow tester
+
+    const res = await run(buildApp(), 'GET', '/api/profiles?q=dave', { userId: 'tester' });
+    expect(res.statusCode).toBe(200);
+    const body = res.body as { profiles: Array<{ userId: string }> };
+    expect(body.profiles.every((p) => p.userId !== 'dave')).toBe(true);
+  });
+});
+
+describe('PUT /api/profiles — displayName / bio validation', () => {
+  it('returns 400 when displayName is empty string', async () => {
+    mockGetProfile.mockResolvedValue({ userId: 'tester', displayName: 'Old' });
+    const res = await run(buildApp(), 'PUT', '/api/profiles', {
+      body: { displayName: '' },
+    });
+    expect(res.statusCode).toBe(400);
+  });
+
+  it('returns 400 when displayName exceeds 50 chars', async () => {
+    mockGetProfile.mockResolvedValue({ userId: 'tester', displayName: 'Old' });
+    const res = await run(buildApp(), 'PUT', '/api/profiles', {
+      body: { displayName: 'a'.repeat(51) },
+    });
+    expect(res.statusCode).toBe(400);
+  });
+
+  it('returns 400 when bio exceeds 160 chars', async () => {
+    mockGetProfile.mockResolvedValue({ userId: 'tester', displayName: 'Old' });
+    const res = await run(buildApp(), 'PUT', '/api/profiles', {
+      body: { bio: 'x'.repeat(161) },
+    });
+    expect(res.statusCode).toBe(400);
+  });
 });
