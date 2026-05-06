@@ -97,6 +97,7 @@ import { resolveStableNodeId } from './config/identity';
 import { setupHintedHandoffQueue } from './config/hintedHandoffQueue';
 import { buildRaftSigner } from './config/signer';
 import { RunPersistenceService } from './runPersistence';
+import { scanOrphanedRuns } from './scanOrphanedRuns';
 import { runWalPreflight } from './WalPreflight';
 import { createShutdown } from './ShutdownOrchestrator';
 import { withContext } from '../lib/logger';
@@ -735,6 +736,27 @@ export async function bootstrapPipeline(opts: BootstrapOptions = {}): Promise<Pi
       maxStepOutputBytes: 100 * 1024, // 100KB per step
     });
     runPersistence.start();
+
+    // Hub#1282 (ADR D2): single-node restart recovery. Find runs left in
+    // 'running' status by a previous process crash and transition them to
+    // 'interrupted' so the operator UI can surface a "Resume" button. The
+    // scan is bounded by PIPELINE_RESUME_WINDOW_MS (default 4h) so old
+    // already-known-broken rows aren't silently stomped on every restart.
+    const resumeWindowEnv = process.env.PIPELINE_RESUME_WINDOW_MS;
+    const resumeWindowMs = resumeWindowEnv ? Number(resumeWindowEnv) : undefined;
+    if (resumeWindowMs !== undefined && (!Number.isFinite(resumeWindowMs) || resumeWindowMs < 0)) {
+      logger.warn(
+        `Invalid PIPELINE_RESUME_WINDOW_MS="${resumeWindowEnv}" — falling back to default 4h window`,
+      );
+    }
+    void scanOrphanedRuns({
+      repository: opts.pipelineRunRepository,
+      ...(Number.isFinite(resumeWindowMs) && (resumeWindowMs ?? 0) >= 0
+        ? { resumeWindowMs: resumeWindowMs as number }
+        : {}),
+    }).catch((err) => {
+      bootstrapLog.warn({ err: String(err) }, 'orphan-scan failed at bootstrap');
+    });
   }
 
   // T9 (lib-expansion-3): construct the bus-event DLQ and assign into the

@@ -54,6 +54,8 @@ export interface PipelineRunItem {
   triggerType: string; // 'manual' | 'schedule' | 'webhook' | 'document-event'
   startedAt: string; // ISO timestamp
   completedAt?: string; // ISO timestamp
+  /** ISO timestamp set by the orphan-scan when transitioning `running` → `interrupted`. */
+  interruptedAt?: string;
   stepsSummary?: Record<string, StepSummary>;
   error?: string;
   /** Per-model token usage accumulated from pipeline:llm:response events. */

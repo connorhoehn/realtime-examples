@@ -325,6 +325,8 @@ export function createBridge(
         status: item.status,
         startedAt: item.startedAt,
         completedAt: item.completedAt,
+        // Hub#1282: surface interruptedAt so the UI can render a "Resume" affordance.
+        ...(item.interruptedAt ? { interruptedAt: item.interruptedAt } : {}),
         steps: summariesToStepExecutions(item.stepsSummary, item.runId),
         error: item.error ? parseStoredError(item.error) : undefined,
         triggeredBy: {
