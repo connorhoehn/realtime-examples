@@ -223,3 +223,81 @@ describe('PipelineService action surface', () => {
         expect(frame.message.emittedAt).toBeUndefined();
     });
 });
+
+describe('PipelineService — resolveBreakpoint action', () => {
+    let router;
+    let service;
+
+    beforeEach(() => {
+        router = new MockMessageRouter();
+        service = new PipelineService(router, new NoopLogger(), null, { eventSource: new EventEmitter() });
+    });
+
+    test('missing runId returns error', async () => {
+        await service.handleAction('client-1', 'resolveBreakpoint', {
+            stepId: 'step-a', action: 'continue', correlationId: 'cid-1',
+        });
+        const err = findFrame(router, (m) => m.type === 'error');
+        expect(err).toBeDefined();
+        expect(err.message).toMatch(/requires runId \+ stepId/i);
+        expect(err.correlationId).toBe('cid-1');
+    });
+
+    test('missing stepId returns error', async () => {
+        await service.handleAction('client-1', 'resolveBreakpoint', {
+            runId: 'run-1', action: 'continue', correlationId: 'cid-2',
+        });
+        const err = findFrame(router, (m) => m.type === 'error');
+        expect(err).toBeDefined();
+        expect(err.message).toMatch(/requires runId \+ stepId/i);
+    });
+
+    test('invalid action returns error listing valid values', async () => {
+        await service.handleAction('client-1', 'resolveBreakpoint', {
+            runId: 'run-1', stepId: 'step-a', action: 'jump', correlationId: 'cid-3',
+        });
+        const err = findFrame(router, (m) => m.type === 'error');
+        expect(err).toBeDefined();
+        expect(err.message).toMatch(/continue.*step_over.*resume_all/i);
+    });
+
+    test('valid call with pipelineModule sends ack and forwards to module', async () => {
+        const resolveBreakpointFn = jest.fn();
+        service.setPipelineModule({ resolveBreakpoint: resolveBreakpointFn });
+
+        await service.handleAction('client-1', 'resolveBreakpoint', {
+            runId: 'run-42', stepId: 'step-b', action: 'step_over', correlationId: 'cid-4',
+        });
+
+        expect(resolveBreakpointFn).toHaveBeenCalledWith('run-42', 'step-b', 'step_over');
+
+        const ack = findFrame(router, (m) => m.type === 'pipeline:ack' && m.action === 'resolveBreakpoint');
+        expect(ack).toBeDefined();
+        expect(ack.runId).toBe('run-42');
+        expect(ack.stepId).toBe('step-b');
+        expect(ack.resolvedAction).toBe('step_over');
+        expect(ack.correlationId).toBe('cid-4');
+    });
+
+    test('undefined action defaults to "continue"', async () => {
+        const resolveBreakpointFn = jest.fn();
+        service.setPipelineModule({ resolveBreakpoint: resolveBreakpointFn });
+
+        await service.handleAction('client-1', 'resolveBreakpoint', {
+            runId: 'run-5', stepId: 'step-c',
+        });
+
+        expect(resolveBreakpointFn).toHaveBeenCalledWith('run-5', 'step-c', 'continue');
+        const ack = findFrame(router, (m) => m.type === 'pipeline:ack');
+        expect(ack.resolvedAction).toBe('continue');
+    });
+
+    test('no pipelineModule returns "not available" error', async () => {
+        await service.handleAction('client-1', 'resolveBreakpoint', {
+            runId: 'run-6', stepId: 'step-d', action: 'resume_all', correlationId: 'cid-5',
+        });
+        const err = findFrame(router, (m) => m.type === 'error');
+        expect(err).toBeDefined();
+        expect(err.message).toMatch(/not available/i);
+    });
+});
