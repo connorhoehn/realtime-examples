@@ -19,7 +19,6 @@
 //   - Debugging: isolate failures to specific nodes
 
 import { Router } from 'express';
-
 import { trace, SpanStatusCode } from '@opentelemetry/api';
 import { asyncHandler, NotFoundError, ValidationError } from '../middleware/error-handler';
 import { idempotency } from '../middleware/idempotency';
@@ -27,6 +26,7 @@ import { withContext } from '../lib/logger';
 import { recordPipelineTrigger, recordPipelineError } from '../observability/metrics';
 import { getPipelineBridge } from './pipelineTriggers';
 import { PipelineRunRepository } from '../repositories/PipelineRunRepository';
+import { readAttempts } from '../repositories/PipelineRunRepository';
 import { DefinitionsRepository } from '../pipeline/definitions-repository';
 import { getDynamoClient } from '../lib/ddb-client';
 
@@ -51,6 +51,8 @@ export const pipelineRetryRouter = Router({ mergeParams: true });
 interface RetryFromNodeRequest {
   /** Optional: override inputs for the target node. */
   inputs?: Record<string, unknown>;
+  /** When true, use the persisted input snapshot from the original attempt instead of recomputing. */
+  snapshotInput?: boolean;
 }
 
 interface RetryFromNodeResponse {
@@ -129,12 +131,28 @@ pipelineRetryRouter.post(
     // 1. Original trigger payload
     // 2. Special metadata indicating this is a partial retry
     // 3. Context from all succeeded upstream nodes
+    // Build the trigger payload: optionally use the persisted input snapshot
+    // (hub#1283) so replay produces the same downstream context for non-deterministic
+    // upstream nodes (LLM with temperature > 0, time-based transforms).
+    const nodeStepSummary = stepsSummary?.[nodeId] as { attempts?: unknown[] } | undefined;
+    const nodeAttempts = readAttempts(
+      nodeStepSummary as Parameters<typeof readAttempts>[0],
+      runId,
+      nodeId,
+    );
+    const snapshotInput =
+      body.snapshotInput && nodeAttempts.length > 0
+        ? nodeAttempts[nodeAttempts.length - 1].input
+        : undefined;
+
     const retryPayload = {
+      ...(snapshotInput !== undefined ? { __snapshotInput: snapshotInput } : {}),
       ...(body.inputs ?? {}),
       __retry: {
         originalRunId: runId,
         retryFromNodeId: nodeId,
-        upstreamOutputs: stepsSummary, // Pass all step outputs as context
+        upstreamOutputs: stepsSummary,
+        usedSnapshotInput: snapshotInput !== undefined,
       },
     };
 

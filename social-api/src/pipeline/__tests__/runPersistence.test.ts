@@ -18,7 +18,7 @@ describe('RunPersistenceService', () => {
   let cleanup: () => Promise<void>;
 
   beforeEach(async () => {
-    mockRepository = { put: jest.fn<(item: PipelineRunItem) => Promise<void>>().mockResolvedValue() };
+    mockRepository = { put: jest.fn().mockImplementation(() => Promise.resolve()) };
     const fixture = new FixtureLLMClient(['ok']);
     const { shutdown } = await bootstrapPipeline({
       llmClient: fixture,
@@ -112,7 +112,7 @@ describe('RunPersistenceService writes attempts[] on step:completed (hub#1280)',
   }
 
   it('persists a single synthetic attempt entry per completed step', async () => {
-    const repo = { put: jest.fn<(item: PipelineRunItem) => Promise<void>>().mockResolvedValue() };
+    const repo = { put: jest.fn().mockImplementation(() => Promise.resolve()) };
     const bus = makeMockBus();
     const service = new RunPersistenceService({
       eventBus: bus as unknown as ConstructorParameters<typeof RunPersistenceService>[0]['eventBus'],
@@ -158,7 +158,7 @@ describe('RunPersistenceService writes attempts[] on step:completed (hub#1280)',
   });
 
   it('keeps fork-branch step keys distinct, each with its own attempts[]', async () => {
-    const repo = { put: jest.fn<(item: PipelineRunItem) => Promise<void>>().mockResolvedValue() };
+    const repo = { put: jest.fn().mockImplementation(() => Promise.resolve()) };
     const bus = makeMockBus();
     const service = new RunPersistenceService({
       eventBus: bus as unknown as ConstructorParameters<typeof RunPersistenceService>[0]['eventBus'],
