@@ -55,7 +55,7 @@ describe('createIngestBridge — event forwarding', () => {
         const bus = makeEventBus();
         const broadcast = makeBroadcast();
         createIngestBridge({ eventBus: bus as never, broadcast: broadcast.fn });
-        const event = makeEvent({ type: 'file.ingested', sourceId: 'src-99' });
+        const event = makeEvent({ sourceId: 'src-99' });
         bus.emit(event);
         expect(broadcast.calls[0].message).toBe(event);
     });
@@ -65,8 +65,8 @@ describe('createIngestBridge — event forwarding', () => {
         const broadcast = makeBroadcast();
         createIngestBridge({ eventBus: bus as never, broadcast: broadcast.fn });
         bus.emit(makeEvent({ type: 'sync.started' }));
-        bus.emit(makeEvent({ type: 'sync.completed' }));
-        bus.emit(makeEvent({ type: 'file.ingested' }));
+        bus.emit(makeEvent());
+        bus.emit(makeEvent());
         expect(broadcast.calls).toHaveLength(3);
     });
 });

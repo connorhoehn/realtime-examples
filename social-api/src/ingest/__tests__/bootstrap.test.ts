@@ -57,7 +57,7 @@ describe('bootstrapIngest — returned handle', () => {
 describe('bootstrapIngest — syncProducer deduplication', () => {
     test('sending same dedupKey twice deduplicates within window', async () => {
         const handle = await bootstrapIngest(makeDeps(), { syncDedupWindowMs: 60_000 });
-        const task = { sourceId: 'src-1', trigger: 'manual' as const, requestedAt: new Date().toISOString() };
+        const task = { sourceId: 'src-1', triggeredBy: 'manual' as const, requestedAt: new Date().toISOString() };
         const env1 = wrap(task, { dedupKey: task.sourceId });
         const env2 = wrap(task, { dedupKey: task.sourceId });
         const r1 = await handle.syncProducer.send(env1);
@@ -69,8 +69,8 @@ describe('bootstrapIngest — syncProducer deduplication', () => {
 
     test('different sourceIds are not deduplicated', async () => {
         const handle = await bootstrapIngest(makeDeps());
-        const t1 = { sourceId: 'src-1', trigger: 'manual' as const, requestedAt: new Date().toISOString() };
-        const t2 = { sourceId: 'src-2', trigger: 'manual' as const, requestedAt: new Date().toISOString() };
+        const t1 = { sourceId: 'src-1', triggeredBy: 'manual' as const, requestedAt: new Date().toISOString() };
+        const t2 = { sourceId: 'src-2', triggeredBy: 'manual' as const, requestedAt: new Date().toISOString() };
         const r1 = await handle.syncProducer.send(wrap(t1, { dedupKey: t1.sourceId }));
         const r2 = await handle.syncProducer.send(wrap(t2, { dedupKey: t2.sourceId }));
         expect(r1.accepted).toBe(true);

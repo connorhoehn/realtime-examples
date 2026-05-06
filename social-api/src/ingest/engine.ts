@@ -33,10 +33,6 @@ import {
   recordIngestMappingConfidence,
   recordIngestDlqDepthDelta,
 } from '../observability/metrics';
-// Materializer — will resolve once the file is created. Imported for forward
-// compatibility; fallback inline materialization is used if import fails at
-// runtime.
-// import { materialize } from './materialization/materializer';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -603,11 +599,8 @@ export class IngestEngine {
   // -------------------------------------------------------------------------
 
   /**
-   * Materialize an ingest item into a TypedDocument. Uses the mapping result's
-   * field mapping to construct document values from the file content.
-   *
-   * Future: delegate to ./materialization/materializer.ts for content-aware
-   * extraction (parsing CSVs, extracting metadata from images, etc.).
+   * Materialize an ingest item into a TypedDocument using the mapping result's
+   * field mapping to construct document values from file metadata.
    */
   private async materializeDocument(
     item: IngestItem,
@@ -618,9 +611,6 @@ export class IngestEngine {
     const documentId = randomUUID();
 
     // Build document values from field mapping + file metadata.
-    // The field mapping maps source fields → document type fields.
-    // For now, populate from available metadata; content-based extraction
-    // is deferred to the materializer module.
     const values: Record<string, string | string[] | number | number[] | boolean> = {};
 
     for (const [sourceField, docField] of Object.entries(mapping.fieldMapping)) {

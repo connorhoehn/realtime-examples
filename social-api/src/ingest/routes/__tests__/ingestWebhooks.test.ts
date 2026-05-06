@@ -14,7 +14,7 @@ function makeSource(overrides: Partial<IngestSource> = {}): IngestSource {
     return {
         sourceId: 'src-1',
         name: 'Test Source',
-        type: 'filesystem',
+        type: 'webhook',
         config: {},
         syncSchedule: null,
         mappingRules: [],
@@ -123,7 +123,7 @@ describe('POST /:sourceId — source not found', () => {
 
 describe('POST /:sourceId — signature validation', () => {
     test('passes through when no x-webhook-signature header', async () => {
-        const source = makeSource({ type: 'filesystem', config: {} });
+        const source = makeSource({ type: 'local', config: {} });
         const app = buildApp(source);
         const res = await run(app, '/api/ingest/webhooks/src-1', { files: [{ path: '/a.txt', action: 'modified' }] });
         expect(res.statusCode).toBe(200);
@@ -160,14 +160,14 @@ describe('POST /:sourceId — signature validation', () => {
 
 describe('POST /:sourceId — no changes', () => {
     test('returns no_changes when payload produces no files', async () => {
-        const app = buildApp(makeSource({ type: 'filesystem' }));
+        const app = buildApp(makeSource({ type: 'local' }));
         const res = await run(app, '/api/ingest/webhooks/src-1', {});
         expect(res.statusCode).toBe(200);
         expect((res.body as { status: string }).status).toBe('no_changes');
     });
 
     test('returns no_changes for empty files array', async () => {
-        const app = buildApp(makeSource({ type: 'filesystem' }));
+        const app = buildApp(makeSource({ type: 'local' }));
         const res = await run(app, '/api/ingest/webhooks/src-1', { files: [] });
         expect((res.body as { status: string }).status).toBe('no_changes');
     });
@@ -225,7 +225,7 @@ describe('POST /:sourceId — S3 event payload', () => {
 
 describe('POST /:sourceId — generic payload', () => {
     test('uses files array from generic payload', async () => {
-        const app = buildApp(makeSource({ type: 'filesystem', config: {} }));
+        const app = buildApp(makeSource({ type: 'local', config: {} }));
         const payload = { files: [{ path: '/report.csv', action: 'modified' }] };
         const res = await run(app, '/api/ingest/webhooks/src-1', payload);
         const body = res.body as { files: Array<{ path: string }> };
@@ -237,21 +237,21 @@ describe('POST /:sourceId — generic payload', () => {
 
 describe('POST /:sourceId — sync trigger', () => {
     test('returns sync_triggered when not deduped', async () => {
-        const source = makeSource({ type: 'filesystem', config: {} });
+        const source = makeSource({ type: 'local', config: {} });
         const app = buildApp(source, false);
         const res = await run(app, '/api/ingest/webhooks/src-1', { files: [{ path: '/a.txt', action: 'modified' }] });
         expect((res.body as { status: string }).status).toBe('sync_triggered');
     });
 
     test('returns sync_in_progress when deduped', async () => {
-        const source = makeSource({ type: 'filesystem', config: {} });
+        const source = makeSource({ type: 'local', config: {} });
         const app = buildApp(source, true);
         const res = await run(app, '/api/ingest/webhooks/src-1', { files: [{ path: '/a.txt', action: 'modified' }] });
         expect((res.body as { status: string }).status).toBe('sync_in_progress');
     });
 
     test('includes filesChanged count in response', async () => {
-        const source = makeSource({ type: 'filesystem', config: {} });
+        const source = makeSource({ type: 'local', config: {} });
         const app = buildApp(source, false);
         const payload = { files: [{ path: '/a.txt', action: 'modified' }, { path: '/b.txt', action: 'modified' }] };
         const res = await run(app, '/api/ingest/webhooks/src-1', payload);

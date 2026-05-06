@@ -8,11 +8,11 @@ import type { MockDriveFile } from '../mock-drive';
 import type { SyncCursor } from '../../types';
 
 function emptyCursor(): SyncCursor {
-    return { sourceId: 'src-1', lastSyncAt: null };
+    return { lastSyncAt: null };
 }
 
 function makeCursor(lastSyncAt: string): SyncCursor {
-    return { sourceId: 'src-1', lastSyncAt };
+    return { lastSyncAt };
 }
 
 async function collectList(

@@ -18,7 +18,7 @@ function makeSource(type: string): IngestSource {
         createdBy: 'test',
         createdAt: '2026-01-01T00:00:00Z',
         updatedAt: '2026-01-01T00:00:00Z',
-    } as IngestSource;
+    } as unknown as IngestSource;
 }
 
 describe('createAdapter', () => {

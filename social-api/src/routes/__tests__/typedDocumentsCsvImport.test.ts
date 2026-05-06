@@ -473,4 +473,3 @@ describe('bulk-import — NaN and Infinity in number fields', () => {
     expect(errors[0].reason).toMatch(/not a valid number/i);
   });
 });
-});

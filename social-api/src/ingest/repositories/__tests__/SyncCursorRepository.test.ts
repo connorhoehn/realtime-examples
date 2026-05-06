@@ -19,7 +19,9 @@ function makeEntry(sourceId: string, filePath: string): SyncCursorEntry {
         sourceId,
         filePath,
         fileHash: 'abc',
-        syncedAt: '2026-01-01T00:00:00Z',
+        lastModified: '2026-01-01T00:00:00Z',
+        lastIngestId: 'ingest-1',
+        documentId: null,
     };
 }
 

@@ -144,6 +144,7 @@ export async function bootstrapIngest(
   // EventBus for progress events (bridged to WebSocket). Uses
   // EventBusFactory.createLocal() for the in-process single-node posture.
   const eventBus: EventBus = EventBusFactory.createLocal('ingest', {
+    topic: 'ingest',
     autoCompactOptions: { keepLastNPerType: 100 },
   });
 

@@ -237,7 +237,9 @@ describe('IngestEngine — triggerSync happy path', () => {
             sourceId: 'src-1',
             filePath: '/docs/a.txt',
             fileHash: 'same-hash',
-            syncedAt: '2026-01-01T00:00:00Z',
+            lastModified: '2026-01-01T00:00:00Z',
+            lastIngestId: 'ingest-1',
+            documentId: null,
         };
         (createAdapter as jest.Mock).mockReturnValue(makeAdapter([fd]));
 
@@ -256,7 +258,9 @@ describe('IngestEngine — triggerSync happy path', () => {
             sourceId: 'src-1',
             filePath: '/docs/a.txt',
             fileHash: 'old-hash',
-            syncedAt: '2026-01-01T00:00:00Z',
+            lastModified: '2026-01-01T00:00:00Z',
+            lastIngestId: 'ingest-0',
+            documentId: null,
         };
         (createAdapter as jest.Mock).mockReturnValue(makeAdapter([fd]));
 
