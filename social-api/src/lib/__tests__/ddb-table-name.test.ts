@@ -41,3 +41,5 @@ describe('tableName', () => {
         expect(tableName('events')).toBe('dev-events');
     });
 });
+
+export {};

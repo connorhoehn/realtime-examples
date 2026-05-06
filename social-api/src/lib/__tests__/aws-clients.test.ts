@@ -106,3 +106,5 @@ describe('publishSocialEvent — error handling', () => {
         await expect(publishSocialEvent('Test', {})).resolves.toBeUndefined();
     });
 });
+
+export {};

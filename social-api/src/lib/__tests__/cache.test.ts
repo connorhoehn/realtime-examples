@@ -92,7 +92,7 @@ describe('getCachedProfile', () => {
   });
 
   it('returns null when Redis is unavailable', async () => {
-    mockGetRedisClient.mockResolvedValue(null as unknown as Parameters<typeof mockGetRedisClient>[0] extends never ? never : ReturnType<typeof mockGetRedisClient> extends Promise<infer T> ? T : never);
+    mockGetRedisClient.mockResolvedValue(null);
     const result = await getCachedProfile('u-1');
     expect(result).toBeNull();
     expect(mockRedisGet).not.toHaveBeenCalled();
@@ -116,7 +116,7 @@ describe('setCachedProfile', () => {
   });
 
   it('does not call redis.set when Redis is unavailable', async () => {
-    mockGetRedisClient.mockResolvedValue(null as unknown as Parameters<typeof mockGetRedisClient>[0] extends never ? never : ReturnType<typeof mockGetRedisClient> extends Promise<infer T> ? T : never);
+    mockGetRedisClient.mockResolvedValue(null);
     await setCachedProfile('u-1', { userId: 'u-1' });
     expect(mockRedisSet).not.toHaveBeenCalled();
   });

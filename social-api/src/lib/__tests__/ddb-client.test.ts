@@ -131,3 +131,5 @@ describe('getDynamoClient', () => {
     expect(mockDocClientFrom.mock.calls[0][0]).toBe(fakeRaw);
   });
 });
+
+export {};

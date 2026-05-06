@@ -114,3 +114,5 @@ describe('VNL_API_URL export', () => {
         expect(VNL_API_URL).toBe('');
     });
 });
+
+export {};
