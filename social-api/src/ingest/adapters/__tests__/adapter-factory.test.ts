@@ -6,7 +6,8 @@
 import { createAdapter } from '../adapter';
 import { MockLocalAdapter } from '../mock-local';
 import { MockWebhookAdapter } from '../mock-webhook';
-import { MockDriveAdapter } from '../mock-drive';
+import { S3Adapter } from '../s3';
+import { GoogleDriveAdapter } from '../google-drive';
 import type { IngestSource } from '../../types';
 
 function makeSource(type: string): IngestSource {
@@ -30,12 +31,16 @@ describe('createAdapter', () => {
         expect(createAdapter(makeSource('webhook'))).toBeInstanceOf(MockWebhookAdapter);
     });
 
-    test('returns MockDriveAdapter for type="google-drive"', () => {
-        expect(createAdapter(makeSource('google-drive'))).toBeInstanceOf(MockDriveAdapter);
+    test('returns S3Adapter for type="s3"', () => {
+        expect(createAdapter(makeSource('s3'))).toBeInstanceOf(S3Adapter);
+    });
+
+    test('returns GoogleDriveAdapter for type="google-drive"', () => {
+        expect(createAdapter(makeSource('google-drive'))).toBeInstanceOf(GoogleDriveAdapter);
     });
 
     test('throws for unsupported type', () => {
-        expect(() => createAdapter(makeSource('s3'))).toThrow('Unsupported source type: s3');
+        expect(() => createAdapter(makeSource('sharepoint'))).toThrow('Unsupported source type: sharepoint');
     });
 
     test('each call returns a new instance', () => {
