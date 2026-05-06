@@ -157,4 +157,26 @@ ct --table-name "${PREFIX}ingest-sync-state" \
    --attribute-definitions AttributeName=sourceId,AttributeType=S AttributeName=filePath,AttributeType=S \
    --key-schema AttributeName=sourceId,KeyType=HASH AttributeName=filePath,KeyType=RANGE
 
+# Mapping engine v2 — per-item audit log. Key = decisionId; GSIs let the UI
+# list decisions per ingest item or per source timeline (newest first via
+# ScanIndexForward=false on the createdAt sort key).
+ct --table-name "${PREFIX}ingest-mapping-decisions" \
+   --attribute-definitions AttributeName=decisionId,AttributeType=S AttributeName=ingestId,AttributeType=S AttributeName=sourceId,AttributeType=S AttributeName=createdAt,AttributeType=S \
+   --key-schema AttributeName=decisionId,KeyType=HASH \
+   --global-secondary-indexes '[{"IndexName":"ingestId-createdAt-index","KeySchema":[{"AttributeName":"ingestId","KeyType":"HASH"},{"AttributeName":"createdAt","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}},{"IndexName":"sourceId-createdAt-index","KeySchema":[{"AttributeName":"sourceId","KeyType":"HASH"},{"AttributeName":"createdAt","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}}]'
+
+# Mapping needs-review queue — one entry per low-confidence item awaiting
+# operator triage. PK ingestId so a re-mapping replaces the previous entry.
+ct --table-name "${PREFIX}ingest-mapping-review-queue" \
+   --attribute-definitions AttributeName=ingestId,AttributeType=S AttributeName=sourceId,AttributeType=S AttributeName=status,AttributeType=S AttributeName=createdAt,AttributeType=S \
+   --key-schema AttributeName=ingestId,KeyType=HASH \
+   --global-secondary-indexes '[{"IndexName":"sourceId-status-index","KeySchema":[{"AttributeName":"sourceId","KeyType":"HASH"},{"AttributeName":"status","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}},{"IndexName":"status-createdAt-index","KeySchema":[{"AttributeName":"status","KeyType":"HASH"},{"AttributeName":"createdAt","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}}]'
+
+# DocType proposal queue — generative-tier output. The signature GSI lets
+# the engine cheaply check "have we already proposed this cluster?".
+ct --table-name "${PREFIX}ingest-doctype-proposals" \
+   --attribute-definitions AttributeName=proposalId,AttributeType=S AttributeName=sourceId,AttributeType=S AttributeName=status,AttributeType=S AttributeName=signature,AttributeType=S \
+   --key-schema AttributeName=proposalId,KeyType=HASH \
+   --global-secondary-indexes '[{"IndexName":"sourceId-status-index","KeySchema":[{"AttributeName":"sourceId","KeyType":"HASH"},{"AttributeName":"status","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}},{"IndexName":"sourceId-signature-index","KeySchema":[{"AttributeName":"sourceId","KeyType":"HASH"},{"AttributeName":"signature","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}}]'
+
 echo "All tables ready"
