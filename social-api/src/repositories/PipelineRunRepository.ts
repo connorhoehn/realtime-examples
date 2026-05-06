@@ -56,6 +56,8 @@ export interface PipelineRunItem {
   completedAt?: string; // ISO timestamp
   /** ISO timestamp set by the orphan-scan when transitioning `running` → `interrupted`. */
   interruptedAt?: string;
+  /** ISO timestamp set by StuckRunDetector when a heartbeat threshold is exceeded. */
+  stuckAt?: string;
   stepsSummary?: Record<string, StepSummary>;
   error?: string;
   /** Per-model token usage accumulated from pipeline:llm:response events. */

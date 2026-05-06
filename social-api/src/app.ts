@@ -11,12 +11,17 @@ import { renderPrometheusText } from './observability/metrics';
 export function createApp(): express.Application {
   const app = express();
 
-  // CORS — allow frontend dev server
-  app.use((_req, res, next) => {
-    res.header('Access-Control-Allow-Origin', '*');
+  // CORS — allow frontend dev server. Echoes the request Origin so the
+  // response is compatible with `credentials: include` fetches (browsers
+  // reject the wildcard `*` when credentials are sent).
+  app.use((req, res, next) => {
+    const origin = req.headers.origin;
+    if (origin) res.header('Access-Control-Allow-Origin', origin);
+    res.header('Vary', 'Origin');
+    res.header('Access-Control-Allow-Credentials', 'true');
     res.header('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
     res.header('Access-Control-Allow-Headers', 'Content-Type,Authorization');
-    if (_req.method === 'OPTIONS') { res.sendStatus(204); return; }
+    if (req.method === 'OPTIONS') { res.sendStatus(204); return; }
     next();
   });
 

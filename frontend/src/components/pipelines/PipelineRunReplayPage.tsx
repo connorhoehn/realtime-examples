@@ -204,26 +204,38 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
   const menuRef = useRef<HTMLDivElement | null>(null);
   useClickOutside(menuRef, () => setMenuOpen(false), menuOpen);
 
-  // ── Retry from failed step (hub#1288) ───────────────────────────────
+  // ── Retry from step — modal state (hub#1288) ────────────────────────
+  interface RetryModalState { nodeId: string; skippedNodes: string[]; snapshotInput: boolean; }
+  const [retryModal, setRetryModal] = useState<RetryModalState | null>(null);
   const [retryError, setRetryError] = useState<string | null>(null);
   const [retryInFlight, setRetryInFlight] = useState(false);
   const failedNodeId = run?.status === 'failed' ? run.error?.nodeId : undefined;
 
-  const handleRetryFromFailedStep = useCallback(async () => {
-    if (!run || !failedNodeId) return;
-    if (!window.confirm(
-      `Retry from "${failedNodeId}"?\n\nThis starts a new run that re-executes from the failed step using the original upstream context. The current failed run is preserved for inspection.`,
-    )) return;
+  const openRetryModal = useCallback((nodeId: string) => {
+    if (!run) return;
+    const skippedNodes = Object.entries(run.steps)
+      .filter(([id, s]) => id !== nodeId && s.status === 'completed')
+      .map(([id]) => id);
+    setRetryModal({ nodeId, skippedNodes, snapshotInput: false });
+    setRetryError(null);
+  }, [run]);
+
+  const confirmRetry = useCallback(async () => {
+    if (!retryModal || !run) return;
     setRetryError(null);
     setRetryInFlight(true);
     try {
-      const resp = await retryFromNode(pipelineId, run.id, failedNodeId);
+      const resp = await retryFromNode(
+        pipelineId, run.id, retryModal.nodeId,
+        undefined, retryModal.snapshotInput || undefined,
+      );
+      setRetryModal(null);
       navigate(`/pipelines/${pipelineId}/runs/${resp.newRunId}`);
     } catch (err) {
       setRetryError(err instanceof Error ? err.message : String(err));
       setRetryInFlight(false);
     }
-  }, [run, failedNodeId, pipelineId, navigate]);
+  }, [retryModal, run, pipelineId, navigate]);
 
   // ── Re-run ───────────────────────────────────────────────────────────
   const handleReRun = useCallback(async () => {
@@ -407,12 +419,12 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
             have a known failing nodeId. */}
         {failedNodeId && (
           <Button
-            onClick={handleRetryFromFailedStep}
+            onClick={() => openRetryModal(failedNodeId)}
             disabled={retryInFlight}
             data-testid="retry-from-failed-step-button"
             title={`Retry from "${failedNodeId}" with the original upstream context`}
           >
-            {retryInFlight ? '… retrying' : `↻ Retry from ${failedNodeId.slice(0, 12)}${failedNodeId.length > 12 ? '…' : ''}`}
+            ↻ Retry from failure
           </Button>
         )}
 
@@ -447,6 +459,86 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
           ) : null}
         </div>
       </div>
+
+      {/* ── Retry-from-step confirmation modal (hub#1288) ───────────── */}
+      {retryModal && (
+        <div
+          data-testid="retry-from-step-modal"
+          style={{
+            position: 'fixed', inset: 0, zIndex: 100,
+            background: 'rgba(15,23,42,0.45)',
+            display: 'flex', alignItems: 'center', justifyContent: 'center',
+          }}
+          onClick={() => { if (!retryInFlight) setRetryModal(null); }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              background: '#fff', borderRadius: 10, padding: '24px 28px',
+              width: 420, maxWidth: '90vw', boxShadow: '0 20px 48px rgba(15,23,42,0.22)',
+              display: 'flex', flexDirection: 'column', gap: 16,
+            }}
+          >
+            <div style={{ fontSize: 15, fontWeight: 700, color: colors.textPrimary }}>
+              Retry from step
+            </div>
+            <div style={{ fontSize: 13, color: colors.textSecondary }}>
+              A new run will start from{' '}
+              <code style={{ background: colors.surfaceInset, padding: '1px 4px', borderRadius: 3, fontSize: 12 }}>
+                {retryModal.nodeId.slice(0, 12)}{retryModal.nodeId.length > 12 ? '…' : ''}
+              </code>
+              {' '}using the original upstream context.
+            </div>
+            {retryModal.skippedNodes.length > 0 && (
+              <div>
+                <div style={{ fontSize: 11, fontWeight: 600, color: colors.textTertiary, textTransform: 'uppercase', marginBottom: 6 }}>
+                  Steps that will be skipped ({retryModal.skippedNodes.length})
+                </div>
+                <div style={{ maxHeight: 80, overflowY: 'auto', display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                  {retryModal.skippedNodes.map((id) => (
+                    <span key={id} style={{ background: colors.surfaceInset, border: `1px solid ${colors.border}`, borderRadius: 3, padding: '1px 6px', fontSize: 11, fontFamily: 'monospace', color: colors.textSecondary }}>
+                      {id.slice(0, 10)}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: colors.textSecondary, cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={retryModal.snapshotInput}
+                onChange={(e) => setRetryModal((m) => m ? { ...m, snapshotInput: e.target.checked } : m)}
+                style={{ accentColor: colors.primary }}
+              />
+              Use persisted input snapshot
+            </label>
+            {retryError && (
+              <div data-testid="retry-modal-error" style={{ padding: '8px 12px', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 6, fontSize: 12, color: '#991b1b' }}>
+                {retryError}
+              </div>
+            )}
+            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+              <button
+                type="button"
+                disabled={retryInFlight}
+                onClick={() => setRetryModal(null)}
+                style={{ padding: '7px 16px', fontSize: 13, border: `1px solid ${colors.border}`, background: colors.surface, color: colors.textSecondary, borderRadius: 6, cursor: 'pointer', fontFamily: 'inherit' }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                data-testid="retry-modal-confirm"
+                disabled={retryInFlight}
+                onClick={confirmRetry}
+                style={{ padding: '7px 16px', fontSize: 13, border: 'none', background: colors.primary, color: '#fff', borderRadius: 6, cursor: retryInFlight ? 'not-allowed' : 'pointer', fontFamily: 'inherit', fontWeight: 600, opacity: retryInFlight ? 0.7 : 1 }}
+              >
+                {retryInFlight ? 'Starting…' : 'Confirm retry'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ── Threaded step detail — fills workspace ─────────────────── */}
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
@@ -509,6 +601,7 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
             steps={run.steps}
             nodeDataMap={nodeDataMap}
             edges={definition?.edges}
+            onRetryFromStep={openRetryModal}
           />
         </div>
       </div>

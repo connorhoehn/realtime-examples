@@ -13,7 +13,7 @@
 // Bulk actions operate on the current `selected` set (independent of the
 // 2-cap Compare selection — Compare still uses two of the same checkboxes).
 
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useMemo, useRef, useState, useCallback, type CSSProperties } from 'react';
 import { useParams, useNavigate, Navigate, useSearchParams } from 'react-router';
 import { useClickOutside } from './hooks/useClickOutside';
 import { loadPipeline } from './persistence/pipelineStorage';
@@ -23,6 +23,7 @@ import EmptyState from '../shared/EmptyState';
 import { colors, chipStyle, fieldStyle } from '../../constants/styles';
 import type { ErrorCategory, PipelineDefinition, PipelineRun, RunStatus } from '../../types/pipeline';
 import { formatDuration } from './utils/formatTime';
+import { retryFromNode } from '../../api/pipelineRetry';
 
 // ---------------------------------------------------------------------------
 // Error category badge helpers
@@ -382,27 +383,38 @@ export default function PipelineRunsPage() {
   // Stashed shiftKey from the most recent mousedown — onChange can't see it
   // synthetically, so we read it here when the change fires.
   const pendingShiftRef = useRef(false);
-  // Hub#1288: per-run retry-from-failed-step in-flight marker.
-  const [retryInFlightRunId, setRetryInFlightRunId] = useState<string | null>(null);
+  // Hub#1288: retry-from-failed-step modal state.
+  interface RetryTarget { run: PipelineRun; nodeId: string; skippedNodes: string[]; snapshotInput: boolean; }
+  const [retryTarget, setRetryTarget] = useState<RetryTarget | null>(null);
+  const [retryInFlight, setRetryInFlight] = useState(false);
   const [retryError, setRetryError] = useState<string | null>(null);
 
-  const handleRetryFromFailedStep = async (r: PipelineRun) => {
-    const failedNodeId = r.error?.nodeId;
-    if (!failedNodeId || failedNodeId === 'unknown') return;
-    if (!window.confirm(
-      `Retry run ${r.id.slice(0, 8)} from "${failedNodeId}"?\n\nThis starts a new run that re-executes from the failed step using the original upstream context. The current failed run is preserved for inspection.`,
-    )) return;
+  const openRetryModal = useCallback((r: PipelineRun) => {
+    const nodeId = r.error?.nodeId;
+    if (!nodeId || nodeId === 'unknown') return;
+    const skippedNodes = Object.entries(r.steps)
+      .filter(([id, s]) => id !== nodeId && s.status === 'completed')
+      .map(([id]) => id);
+    setRetryTarget({ run: r, nodeId, skippedNodes, snapshotInput: false });
     setRetryError(null);
-    setRetryInFlightRunId(r.id);
+  }, []);
+
+  const confirmRetry = useCallback(async () => {
+    if (!retryTarget) return;
+    setRetryError(null);
+    setRetryInFlight(true);
     try {
-      const { retryFromNode } = await import('../../api/pipelineRetry');
-      const resp = await retryFromNode(r.pipelineId, r.id, failedNodeId);
-      navigate(`/pipelines/${r.pipelineId}/runs/${resp.newRunId}`);
+      const resp = await retryFromNode(
+        retryTarget.run.pipelineId, retryTarget.run.id, retryTarget.nodeId,
+        undefined, retryTarget.snapshotInput || undefined,
+      );
+      setRetryTarget(null);
+      navigate(`/pipelines/${retryTarget.run.pipelineId}/runs/${resp.newRunId}`);
     } catch (err) {
       setRetryError(err instanceof Error ? err.message : String(err));
-      setRetryInFlightRunId(null);
+      setRetryInFlight(false);
     }
-  };
+  }, [retryTarget, navigate]);
 
   // Decode current params on every render (cheap — small URLs).
   const { query, statuses, triggerKinds, range } = useMemo(
@@ -588,6 +600,51 @@ export default function PipelineRunsPage() {
 
   return (
     <div data-testid="pipeline-runs-page" style={{ padding: 24, display: 'flex', flexDirection: 'column', gap: 12 }}>
+      {/* Hub#1288: retry-from-failure confirmation modal. */}
+      {retryTarget && (
+        <div
+          data-testid="retry-from-step-modal"
+          style={{ position: 'fixed', inset: 0, zIndex: 100, background: 'rgba(15,23,42,0.45)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+          onClick={() => { if (!retryInFlight) setRetryTarget(null); }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{ background: '#fff', borderRadius: 10, padding: '24px 28px', width: 420, maxWidth: '90vw', boxShadow: '0 20px 48px rgba(15,23,42,0.22)', display: 'flex', flexDirection: 'column', gap: 16 }}
+          >
+            <div style={{ fontSize: 15, fontWeight: 700, color: colors.textPrimary }}>Retry from failure</div>
+            <div style={{ fontSize: 13, color: colors.textSecondary }}>
+              Run <code style={{ background: colors.surfaceInset, padding: '1px 4px', borderRadius: 3, fontSize: 12 }}>{retryTarget.run.id.slice(0, 8)}</code> will restart from step{' '}
+              <code style={{ background: colors.surfaceInset, padding: '1px 4px', borderRadius: 3, fontSize: 12 }}>{retryTarget.nodeId.slice(0, 12)}{retryTarget.nodeId.length > 12 ? '…' : ''}</code>
+              {' '}using the original upstream context.
+            </div>
+            {retryTarget.skippedNodes.length > 0 && (
+              <div>
+                <div style={{ fontSize: 11, fontWeight: 600, color: colors.textTertiary, textTransform: 'uppercase', marginBottom: 6 }}>
+                  Steps skipped ({retryTarget.skippedNodes.length})
+                </div>
+                <div style={{ maxHeight: 80, overflowY: 'auto', display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                  {retryTarget.skippedNodes.map((id) => (
+                    <span key={id} style={{ background: colors.surfaceInset, border: `1px solid ${colors.border}`, borderRadius: 3, padding: '1px 6px', fontSize: 11, fontFamily: 'monospace', color: colors.textSecondary }}>{id.slice(0, 10)}</span>
+                  ))}
+                </div>
+              </div>
+            )}
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: colors.textSecondary, cursor: 'pointer' }}>
+              <input type="checkbox" checked={retryTarget.snapshotInput} onChange={(e) => setRetryTarget((t) => t ? { ...t, snapshotInput: e.target.checked } : t)} style={{ accentColor: colors.primary }} />
+              Use persisted input snapshot
+            </label>
+            {retryError && (
+              <div data-testid="retry-modal-error" style={{ padding: '8px 12px', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 6, fontSize: 12, color: '#991b1b' }}>{retryError}</div>
+            )}
+            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+              <button type="button" disabled={retryInFlight} onClick={() => setRetryTarget(null)} style={{ padding: '7px 16px', fontSize: 13, border: `1px solid ${colors.border}`, background: colors.surface, color: colors.textSecondary, borderRadius: 6, cursor: 'pointer', fontFamily: 'inherit' }}>Cancel</button>
+              <button type="button" data-testid="retry-modal-confirm" disabled={retryInFlight} onClick={confirmRetry} style={{ padding: '7px 16px', fontSize: 13, border: 'none', background: colors.primary, color: '#fff', borderRadius: 6, cursor: retryInFlight ? 'not-allowed' : 'pointer', fontFamily: 'inherit', fontWeight: 600, opacity: retryInFlight ? 0.7 : 1 }}>
+                {retryInFlight ? 'Starting…' : 'Confirm retry'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {/* Hub#1288: retry-call error banner. Auto-dismissible. */}
       {retryError && (
         <div
@@ -1033,8 +1090,7 @@ export default function PipelineRunsPage() {
                       <button
                         type="button"
                         data-testid={`retry-from-failed-step-${r.id}`}
-                        onClick={() => handleRetryFromFailedStep(r)}
-                        disabled={retryInFlightRunId === r.id}
+                        onClick={(e) => { e.stopPropagation(); openRetryModal(r); }}
                         title={`Retry from "${r.error.nodeId}" with the original upstream context`}
                         style={{
                           fontSize: 11,
@@ -1044,11 +1100,11 @@ export default function PipelineRunsPage() {
                           color: '#ea580c',
                           border: `1px solid #fed7aa`,
                           borderRadius: 4,
-                          cursor: retryInFlightRunId === r.id ? 'wait' : 'pointer',
+                          cursor: 'pointer',
                           fontFamily: 'inherit',
                         }}
                       >
-                        {retryInFlightRunId === r.id ? '…' : '↻ Retry from failed'}
+                        ↻ Retry from failed
                       </button>
                     )}
                     <span style={{ fontSize: 12, color: colors.primary }}>View →</span>

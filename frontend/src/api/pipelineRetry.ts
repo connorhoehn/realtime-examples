@@ -17,6 +17,7 @@ export async function retryFromNode(
   runId: string,
   nodeId: string,
   inputs?: Record<string, unknown>,
+  snapshotInput?: boolean,
 ): Promise<RetryFromNodeResponse> {
   const url = `/api/pipelines/${pipelineId}/runs/${runId}/retry/${nodeId}`;
 
@@ -25,7 +26,7 @@ export async function retryFromNode(
     headers: {
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify({ inputs }),
+    body: JSON.stringify({ inputs, ...(snapshotInput ? { snapshotInput } : {}) }),
   });
 
   if (!res.ok) {

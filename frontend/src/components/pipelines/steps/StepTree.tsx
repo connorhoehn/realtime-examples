@@ -7,6 +7,8 @@ export interface StepTreeProps {
   steps: Record<string, StepExecution>;
   nodeDataMap: Record<string, { type: NodeType; data: Record<string, unknown> }>;
   edges?: PipelineEdge[];
+  /** When provided, each step renders a "Retry from here" action. */
+  onRetryFromStep?: (stepId: string) => void;
 }
 
 export interface StepTreeNode {
@@ -16,7 +18,7 @@ export interface StepTreeNode {
   children: StepTreeNode[];
 }
 
-export function StepTree({ steps, nodeDataMap, edges }: StepTreeProps) {
+export function StepTree({ steps, nodeDataMap, edges, onRetryFromStep }: StepTreeProps) {
   const tree = useMemo(() => {
     const sorted = Object.entries(steps).sort(([, a], [, b]) => {
       const aT = a.completedAt ? Date.parse(a.completedAt) - (a.durationMs ?? 0) : 0;
@@ -113,6 +115,7 @@ export function StepTree({ steps, nodeDataMap, edges }: StepTreeProps) {
             index={idx}
             nodeType={resolveNode(node.stepId)?.type ?? 'unknown'}
             nodeConfig={resolveNode(node.stepId)?.data}
+            onRetryFromStep={onRetryFromStep}
           />
           {/* Nested branch children — grouped by branch */}
           {node.children.length > 0 && (() => {
@@ -147,6 +150,7 @@ export function StepTree({ steps, nodeDataMap, edges }: StepTreeProps) {
                           index={thisIdx}
                           nodeType={resolveNode(child.stepId)?.type ?? 'unknown'}
                           nodeConfig={resolveNode(child.stepId)?.data}
+                          onRetryFromStep={onRetryFromStep}
                         />
                       );
                     })}
