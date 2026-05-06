@@ -351,3 +351,126 @@ describe('error message quality — enum and empty-required', () => {
     expect(errors[0].reason).toMatch(/cannot be empty/i);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Mixed valid + invalid rows — partial success
+// ---------------------------------------------------------------------------
+
+describe('bulk-import — mixed valid and invalid rows', () => {
+  let server: http.Server;
+  beforeAll((done) => { server = buildServer().on('listening', done); });
+  afterAll((done) => { server.close(done); });
+
+  const SCORE_TYPE = {
+    typeId: 'type-score',
+    name: 'Score',
+    fields: [
+      { fieldId: 'f-name',  name: 'Name',  fieldType: 'text',   cardinality: 1, required: true  },
+      { fieldId: 'f-score', name: 'Score', fieldType: 'number', cardinality: 1, required: false },
+    ],
+  };
+
+  it('imports valid rows and collects per-row errors for invalid rows', async () => {
+    mockDocTypeGet.mockResolvedValue(SCORE_TYPE);
+    // 3 valid rows, then 1 with a bad number value
+    const csv = [
+      'Name,Score',
+      'Alice,10',
+      'Bob,20',
+      'Carol,30',
+      'Dave,oops',
+    ].join('\n') + '\n';
+
+    const res = await postCsv(server, '/api/typed-documents/bulk-import?typeId=type-score', csv);
+    expect(res.status).toBe(200);
+    expect(res.json).toMatchObject({ imported: 3, failed: 1 });
+
+    const errors = res.json.errors as Array<{ row: number; reason: string }>;
+    expect(errors).toHaveLength(1);
+    expect(errors[0].row).toBe(5); // header=1, Alice=2, Bob=3, Carol=4, Dave=5
+    expect(errors[0].reason).toMatch(/not a valid number/i);
+
+    // Valid items must have been persisted
+    expect(mockTypedDocBulkCreate).toHaveBeenCalledTimes(1);
+    const saved = mockTypedDocBulkCreate.mock.calls[0][0] as Array<{ values: Record<string, unknown> }>;
+    expect(saved).toHaveLength(3);
+    const names = saved.map((d) => d.values['f-name']);
+    expect(names).toEqual(expect.arrayContaining(['Alice', 'Bob', 'Carol']));
+  });
+
+  it('reports correct row number when the invalid row is not the first data row', async () => {
+    mockDocTypeGet.mockResolvedValue(SCORE_TYPE);
+    // Row 3 (0-indexed: index 1) is invalid; rows 2 and 4 are valid
+    const csv = [
+      'Name,Score',
+      'Alice,10',
+      'BadRow,notanumber',
+      'Carol,30',
+    ].join('\n') + '\n';
+
+    const res = await postCsv(server, '/api/typed-documents/bulk-import?typeId=type-score', csv);
+    expect(res.status).toBe(200);
+    expect(res.json).toMatchObject({ imported: 2, failed: 1 });
+
+    const errors = res.json.errors as Array<{ row: number; reason: string }>;
+    expect(errors[0].row).toBe(3); // header=1, Alice=2, BadRow=3
+  });
+
+  it('returns imported:0 failed:N with full errors array when all rows are invalid', async () => {
+    mockDocTypeGet.mockResolvedValue(SCORE_TYPE);
+    const csv = [
+      'Name,Score',
+      'Alice,bad1',
+      'Bob,bad2',
+    ].join('\n') + '\n';
+
+    const res = await postCsv(server, '/api/typed-documents/bulk-import?typeId=type-score', csv);
+    expect(res.status).toBe(200);
+    expect(res.json).toMatchObject({ imported: 0, failed: 2 });
+    expect(mockTypedDocBulkCreate).not.toHaveBeenCalled();
+
+    const errors = res.json.errors as Array<{ row: number }>;
+    expect(errors.map((e) => e.row)).toEqual([2, 3]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// NaN and Infinity strings in number fields
+// ---------------------------------------------------------------------------
+
+describe('bulk-import — NaN and Infinity in number fields', () => {
+  let server: http.Server;
+  beforeAll((done) => { server = buildServer().on('listening', done); });
+  afterAll((done) => { server.close(done); });
+
+  it('rejects row with "NaN" string in a number field', async () => {
+    mockDocTypeGet.mockResolvedValue(FULL_TYPE);
+    const csv = 'Name,Qty\nAlice,NaN\n';
+    const res = await postCsv(server, '/api/typed-documents/bulk-import?typeId=type-full', csv);
+    expect(res.status).toBe(200);
+    expect(res.json).toMatchObject({ imported: 0, failed: 1 });
+    const errors = res.json.errors as Array<{ reason: string }>;
+    expect(errors[0].reason).toMatch(/not a valid number/i);
+  });
+
+  it('rejects row with "Infinity" string in a number field', async () => {
+    mockDocTypeGet.mockResolvedValue(FULL_TYPE);
+    const csv = 'Name,Qty\nAlice,Infinity\n';
+    const res = await postCsv(server, '/api/typed-documents/bulk-import?typeId=type-full', csv);
+    expect(res.status).toBe(200);
+    expect(res.json).toMatchObject({ imported: 0, failed: 1 });
+    const errors = res.json.errors as Array<{ reason: string }>;
+    expect(errors[0].reason).toMatch(/not a valid number/i);
+  });
+
+  it('rejects row with "-Infinity" string in a number field', async () => {
+    mockDocTypeGet.mockResolvedValue(FULL_TYPE);
+    const csv = 'Name,Qty\nAlice,-Infinity\n';
+    const res = await postCsv(server, '/api/typed-documents/bulk-import?typeId=type-full', csv);
+    expect(res.status).toBe(200);
+    expect(res.json).toMatchObject({ imported: 0, failed: 1 });
+    const errors = res.json.errors as Array<{ reason: string }>;
+    expect(errors[0].reason).toMatch(/not a valid number/i);
+  });
+});
+});
