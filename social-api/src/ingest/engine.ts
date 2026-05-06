@@ -1,0 +1,558 @@
+// social-api/src/ingest/engine.ts
+//
+// Core orchestration logic for the ingest subsystem. Manages the lifecycle of
+// syncing sources and processing ingest items through the pipeline:
+//   fetch → map type → materialize document → update status
+//
+// Sequential processing for now — can be parallelized later with
+// distributed-core's ConsumerGroup or InMemoryBatchedQueue.
+
+import { randomUUID } from 'crypto';
+import type { IngestEventBus } from './bootstrap';
+import type { IngestSourceRepository } from './repositories/IngestSourceRepository';
+import type { IngestItemRepository } from './repositories/IngestItemRepository';
+import type { SyncCursorRepository } from './repositories/SyncCursorRepository';
+import type { TypedDocumentRepository, TypedDocumentItem } from '../repositories/TypedDocumentRepository';
+import type {
+  IngestSource,
+  IngestItem,
+  IngestItemStatus,
+  FileDescriptor,
+  SyncStats,
+  SyncCursor,
+  MappingResult,
+} from './types';
+import { createAdapter } from './adapters/adapter';
+import { matchByRules } from './mapping/rule-matcher';
+// Materializer — will resolve once the file is created. Imported for forward
+// compatibility; fallback inline materialization is used if import fails at
+// runtime.
+// import { materialize } from './materialization/materializer';
+
+// ---------------------------------------------------------------------------
+// Types
+// ---------------------------------------------------------------------------
+
+export interface IngestEngineDeps {
+  sourceRepository: IngestSourceRepository;
+  itemRepository: IngestItemRepository;
+  cursorRepository: SyncCursorRepository;
+  documentRepository: TypedDocumentRepository;
+  eventBus: IngestEventBus;
+}
+
+// ---------------------------------------------------------------------------
+// Engine
+// ---------------------------------------------------------------------------
+
+export class IngestEngine {
+  private readonly sourceRepo: IngestSourceRepository;
+  private readonly itemRepo: IngestItemRepository;
+  private readonly cursorRepo: SyncCursorRepository;
+  private readonly documentRepo: TypedDocumentRepository;
+  private readonly eventBus: IngestEventBus;
+
+  private running = false;
+  private scheduleTimer: ReturnType<typeof setInterval> | null = null;
+
+  // In-memory processing queue (intended DC primitive: InMemoryBatchedQueue)
+  private readonly queue: string[] = [];
+  private processingPromise: Promise<void> | null = null;
+
+  constructor(deps: IngestEngineDeps) {
+    this.sourceRepo = deps.sourceRepository;
+    this.itemRepo = deps.itemRepository;
+    this.cursorRepo = deps.cursorRepository;
+    this.documentRepo = deps.documentRepository;
+    this.eventBus = deps.eventBus;
+  }
+
+  // -------------------------------------------------------------------------
+  // Lifecycle
+  // -------------------------------------------------------------------------
+
+  async start(): Promise<void> {
+    if (this.running) return;
+    this.running = true;
+
+    // Start the schedule checker — evaluates cron expressions every 60s.
+    // For now this is a simple interval; a proper cron evaluator (e.g.
+    // node-cron or croner) can be plugged in later.
+    this.scheduleTimer = setInterval(() => {
+      void this.evaluateSchedules();
+    }, 60_000);
+    // Don't hold the event loop open just for scheduling
+    this.scheduleTimer.unref();
+
+    // Kick off the processing loop
+    this.processingPromise = this.processingLoop();
+  }
+
+  async stop(): Promise<void> {
+    if (!this.running) return;
+    this.running = false;
+
+    if (this.scheduleTimer) {
+      clearInterval(this.scheduleTimer);
+      this.scheduleTimer = null;
+    }
+
+    // Wait for the processing loop to drain
+    if (this.processingPromise) {
+      await this.processingPromise;
+      this.processingPromise = null;
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Public API
+  // -------------------------------------------------------------------------
+
+  /**
+   * Trigger a sync for a given source. Lists files from the source adapter,
+   * compares against the cursor repository for changes, and enqueues
+   * new/changed files as IngestItems.
+   */
+  async triggerSync(
+    sourceId: string,
+    triggeredBy: 'manual' | 'schedule' | 'webhook',
+  ): Promise<void> {
+    const source = await this.sourceRepo.getById(sourceId);
+    if (!source) {
+      throw new Error(`Source not found: ${sourceId}`);
+    }
+
+    if (source.status === 'paused') {
+      throw new Error(`Source is paused: ${sourceId}`);
+    }
+
+    const startTime = Date.now();
+    const stats: SyncStats = {
+      filesFound: 0,
+      filesNew: 0,
+      filesUpdated: 0,
+      filesSkipped: 0,
+      errors: 0,
+      durationMs: 0,
+    };
+
+    try {
+      const adapter = createAdapter(source);
+      const cursor: SyncCursor = {
+        lastSyncAt: source.lastSyncAt,
+        checkpoint: undefined,
+      };
+
+      // Collect file descriptors from the adapter
+      const files: FileDescriptor[] = [];
+      for await (const file of adapter.list(source.config, cursor)) {
+        files.push(file);
+      }
+      stats.filesFound = files.length;
+
+      // Emit sync started
+      this.eventBus.emit({
+        type: 'sync.started',
+        sourceId,
+        sourceName: source.name,
+        fileCount: files.length,
+        timestamp: new Date().toISOString(),
+      });
+
+      // Compare each file against cursor state
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
+        try {
+          const existingCursor = await this.cursorRepo.get(sourceId, file.path);
+
+          if (existingCursor && existingCursor.fileHash === file.hash) {
+            // File unchanged — skip
+            stats.filesSkipped++;
+            continue;
+          }
+
+          const isNew = !existingCursor;
+          if (isNew) {
+            stats.filesNew++;
+          } else {
+            stats.filesUpdated++;
+          }
+
+          // Create an IngestItem for this file
+          const ingestId = randomUUID();
+          const item: IngestItem = {
+            ingestId,
+            sourceId,
+            filePath: file.path,
+            fileHash: file.hash,
+            mimeType: file.mimeType,
+            fileSize: file.size,
+            status: 'queued',
+            mappedTypeId: null,
+            mappingConfidence: null,
+            mappingMethod: null,
+            documentId: null,
+            pipelineRunId: null,
+            error: null,
+            attempts: 0,
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+          };
+
+          await this.itemRepo.put(item);
+
+          // Update the cursor entry
+          await this.cursorRepo.put({
+            sourceId,
+            filePath: file.path,
+            fileHash: file.hash,
+            lastModified: file.lastModified,
+            lastIngestId: ingestId,
+            documentId: null,
+          });
+
+          // Enqueue for processing
+          this.queue.push(ingestId);
+
+          this.eventBus.emit({
+            type: 'sync.file.fetched',
+            sourceId,
+            filePath: file.path,
+            index: i + 1,
+            total: files.length,
+            timestamp: new Date().toISOString(),
+          });
+        } catch (err) {
+          stats.errors++;
+          // Continue processing remaining files
+        }
+      }
+
+      stats.durationMs = Date.now() - startTime;
+
+      // Update source with sync stats
+      await this.sourceRepo.updateSource(sourceId, {
+        lastSyncAt: new Date().toISOString(),
+        lastSyncStats: stats,
+        updatedAt: new Date().toISOString(),
+      });
+
+      this.eventBus.emit({
+        type: 'sync.completed',
+        sourceId,
+        stats,
+        timestamp: new Date().toISOString(),
+      });
+    } catch (err) {
+      stats.durationMs = Date.now() - startTime;
+      stats.errors++;
+
+      // Mark source as errored
+      await this.sourceRepo.updateSource(sourceId, {
+        status: 'error',
+        lastSyncStats: stats,
+        updatedAt: new Date().toISOString(),
+      });
+
+      this.eventBus.emit({
+        type: 'source.status',
+        sourceId,
+        status: 'error',
+        timestamp: new Date().toISOString(),
+      });
+    }
+  }
+
+  /**
+   * Process a single ingest item through the pipeline:
+   *   queued → mapping → materializing → triggering → done
+   *
+   * On failure, the item is marked 'failed' with the error message.
+   */
+  async processItem(ingestId: string): Promise<void> {
+    const item = await this.itemRepo.getById(ingestId);
+    if (!item) {
+      return; // Item may have been deleted — skip silently
+    }
+
+    if (item.status !== 'queued') {
+      return; // Already processed or in-progress
+    }
+
+    try {
+      // --- Stage 1: Mapping ---
+      await this.transitionStatus(item, 'mapping');
+
+      const source = await this.sourceRepo.getById(item.sourceId);
+      if (!source) {
+        throw new Error(`Source not found for item: ${item.sourceId}`);
+      }
+
+      // Build a FileDescriptor from the item for rule matching
+      const fileDescriptor: FileDescriptor = {
+        path: item.filePath,
+        name: item.filePath.split('/').pop() || item.filePath,
+        hash: item.fileHash,
+        size: item.fileSize,
+        mimeType: item.mimeType,
+        lastModified: item.createdAt,
+      };
+
+      const mappingResult = matchByRules(fileDescriptor, source.mappingRules);
+
+      if (!mappingResult) {
+        // No mapping rule matched — mark as failed (future: fall back to LLM)
+        throw new Error(
+          `No mapping rule matched for file: ${item.filePath} (mimeType=${item.mimeType})`,
+        );
+      }
+
+      // Update item with mapping result
+      await this.itemRepo.updateStatus(ingestId, 'mapping', {
+        mappedTypeId: mappingResult.targetTypeId,
+        mappingConfidence: mappingResult.confidence,
+        mappingMethod: mappingResult.method,
+      });
+      item.mappedTypeId = mappingResult.targetTypeId;
+      item.mappingConfidence = mappingResult.confidence;
+      item.mappingMethod = mappingResult.method;
+
+      this.eventBus.emit({
+        type: 'item.mapped',
+        ingestId,
+        typeId: mappingResult.targetTypeId,
+        typeName: mappingResult.targetTypeId, // type name resolution deferred
+        method: mappingResult.method,
+        confidence: mappingResult.confidence,
+        timestamp: new Date().toISOString(),
+      });
+
+      // --- Stage 2: Materialization ---
+      await this.transitionStatus(item, 'materializing');
+
+      const documentId = await this.materializeDocument(
+        item,
+        source,
+        fileDescriptor,
+        mappingResult,
+      );
+
+      // Update item and cursor with document reference
+      await this.itemRepo.updateStatus(ingestId, 'materializing', {
+        documentId,
+      });
+      item.documentId = documentId;
+
+      await this.cursorRepo.put({
+        sourceId: item.sourceId,
+        filePath: item.filePath,
+        fileHash: item.fileHash,
+        lastModified: fileDescriptor.lastModified,
+        lastIngestId: ingestId,
+        documentId,
+      });
+
+      this.eventBus.emit({
+        type: 'item.materialized',
+        ingestId,
+        documentId,
+        timestamp: new Date().toISOString(),
+      });
+
+      // --- Stage 3: Pipeline trigger (optional) ---
+      if (source.defaultPipelineId) {
+        await this.transitionStatus(item, 'triggering');
+        // Pipeline triggering is a future integration point — for now, just
+        // transition to done. When pipeline execution integration is wired,
+        // this will call PipelineModule.triggerRun() and store the runId.
+        this.eventBus.emit({
+          type: 'item.pipeline.spawned',
+          ingestId,
+          runId: 'pending', // placeholder until pipeline integration
+          pipelineName: source.defaultPipelineId,
+          timestamp: new Date().toISOString(),
+        });
+      }
+
+      // --- Done ---
+      await this.transitionStatus(item, 'done');
+    } catch (err) {
+      const errorMessage = err instanceof Error ? err.message : String(err);
+      await this.itemRepo.updateStatus(ingestId, 'failed', {
+        error: errorMessage,
+        attempts: (item.attempts ?? 0) + 1,
+      });
+
+      this.eventBus.emit({
+        type: 'item.failed',
+        ingestId,
+        error: errorMessage,
+        retriable: (item.attempts ?? 0) + 1 < 3,
+        timestamp: new Date().toISOString(),
+      });
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Private — schedule evaluation
+  // -------------------------------------------------------------------------
+
+  private async evaluateSchedules(): Promise<void> {
+    if (!this.running) return;
+
+    try {
+      const sources = await this.sourceRepo.listByStatus('active');
+      const now = new Date();
+
+      for (const source of sources) {
+        if (!source.syncSchedule) continue;
+
+        // Simple schedule evaluation: check if enough time has elapsed since
+        // last sync based on a basic interval interpretation of the schedule.
+        // Full cron parsing (e.g. via croner or node-cron) is a future
+        // enhancement — for now, this supports manual + webhook triggers as
+        // the primary sync paths.
+        if (this.shouldSync(source, now)) {
+          void this.triggerSync(source.sourceId, 'schedule').catch(() => {
+            // Schedule-triggered sync errors are surfaced via events, not thrown
+          });
+        }
+      }
+    } catch {
+      // Schedule evaluation errors are non-fatal
+    }
+  }
+
+  private shouldSync(source: IngestSource, now: Date): boolean {
+    if (!source.lastSyncAt) return true;
+
+    // Parse simple interval from cron-like schedule. For now, support:
+    //   "*/N * * * *" → every N minutes
+    // Full cron support deferred to a library integration.
+    const match = source.syncSchedule?.match(/^\*\/(\d+)\s/);
+    if (!match) return false;
+
+    const intervalMinutes = parseInt(match[1], 10);
+    const lastSync = new Date(source.lastSyncAt);
+    const elapsedMs = now.getTime() - lastSync.getTime();
+
+    return elapsedMs >= intervalMinutes * 60_000;
+  }
+
+  // -------------------------------------------------------------------------
+  // Private — processing loop
+  // -------------------------------------------------------------------------
+
+  private async processingLoop(): Promise<void> {
+    while (this.running) {
+      const ingestId = this.queue.shift();
+      if (!ingestId) {
+        // No items to process — wait briefly before checking again.
+        // (Intended DC primitive: blockingReceive / InMemoryNotifier)
+        await this.sleep(500);
+        continue;
+      }
+
+      await this.processItem(ingestId);
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Private — materialization
+  // -------------------------------------------------------------------------
+
+  /**
+   * Materialize an ingest item into a TypedDocument. Uses the mapping result's
+   * field mapping to construct document values from the file content.
+   *
+   * Future: delegate to ./materialization/materializer.ts for content-aware
+   * extraction (parsing CSVs, extracting metadata from images, etc.).
+   */
+  private async materializeDocument(
+    item: IngestItem,
+    source: IngestSource,
+    file: FileDescriptor,
+    mapping: MappingResult,
+  ): Promise<string> {
+    const documentId = randomUUID();
+
+    // Build document values from field mapping + file metadata.
+    // The field mapping maps source fields → document type fields.
+    // For now, populate from available metadata; content-based extraction
+    // is deferred to the materializer module.
+    const values: Record<string, string | string[] | number | number[] | boolean> = {};
+
+    for (const [sourceField, docField] of Object.entries(mapping.fieldMapping)) {
+      const value = this.extractFieldValue(sourceField, file, item);
+      if (value !== undefined) {
+        values[docField] = value;
+      }
+    }
+
+    const document: TypedDocumentItem = {
+      documentId,
+      typeId: mapping.targetTypeId,
+      values,
+      createdBy: `ingest:${source.sourceId}`,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+
+    await this.documentRepo.create(document);
+    return documentId;
+  }
+
+  private extractFieldValue(
+    sourceField: string,
+    file: FileDescriptor,
+    item: IngestItem,
+  ): string | string[] | number | boolean | undefined {
+    // Map known source fields to file/item metadata
+    switch (sourceField) {
+      case 'name': return file.name;
+      case 'path': return file.path;
+      case 'mimeType': return file.mimeType;
+      case 'size': return file.size;
+      case 'hash': return file.hash;
+      case 'lastModified': return file.lastModified;
+      case 'tags': return file.tags ?? [];
+      case 'filePath': return item.filePath;
+      default:
+        // Check file metadata for custom fields
+        if (file.metadata && sourceField in file.metadata) {
+          const val = file.metadata[sourceField];
+          if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean') {
+            return val;
+          }
+          if (Array.isArray(val)) {
+            return val as string[];
+          }
+        }
+        return undefined;
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Private — helpers
+  // -------------------------------------------------------------------------
+
+  private async transitionStatus(item: IngestItem, status: IngestItemStatus): Promise<void> {
+    await this.itemRepo.updateStatus(item.ingestId, status);
+    item.status = status;
+
+    this.eventBus.emit({
+      type: 'item.status',
+      ingestId: item.ingestId,
+      status,
+      timestamp: new Date().toISOString(),
+    });
+  }
+
+  private sleep(ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      const timer = setTimeout(resolve, ms);
+      // Don't hold the event loop open during shutdown
+      timer.unref();
+    });
+  }
+}
