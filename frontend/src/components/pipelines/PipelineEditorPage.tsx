@@ -780,6 +780,7 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
       const runId = await runs.triggerRun(pipelineId);
       setCurrentRunId(runId);
       setPollRunId(runId);
+      setSidebarTab('runs');
       toast(`Pipeline triggered — run ${runId.slice(0, 8)}…`, { type: 'success' });
     } catch (err) {
       console.error('[PipelineEditor] triggerRun failed', err);
@@ -1488,32 +1489,34 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
 
         {/* ── Right sidebar with tabs ─────────────────────────── */}
         <div style={sidebarStyle} data-testid="right-sidebar">
-          <div style={sidebarTabsRowStyle}>
-            <button
-              type="button"
-              style={sidebarTabStyle(sidebarTab === 'config')}
-              onClick={() => setSidebarTab('config')}
-              data-testid="sidebar-tab-config"
-            >
-              Config
-            </button>
-            <button
-              type="button"
-              style={sidebarTabStyle(sidebarTab === 'runs')}
-              onClick={() => setSidebarTab('runs')}
-              data-testid="sidebar-tab-runs"
-            >
-              Runs
-            </button>
-            <button
-              type="button"
-              style={sidebarTabStyle(sidebarTab === 'context')}
-              onClick={() => setSidebarTab('context')}
-              data-testid="sidebar-tab-context"
-            >
-              Context
-            </button>
-          </div>
+          {!(selectedNodeId !== null && sidebarTab === 'config') && (
+            <div style={sidebarTabsRowStyle}>
+              <button
+                type="button"
+                style={sidebarTabStyle(sidebarTab === 'config')}
+                onClick={() => setSidebarTab('config')}
+                data-testid="sidebar-tab-config"
+              >
+                Config
+              </button>
+              <button
+                type="button"
+                style={sidebarTabStyle(sidebarTab === 'runs')}
+                onClick={() => setSidebarTab('runs')}
+                data-testid="sidebar-tab-runs"
+              >
+                Runs
+              </button>
+              <button
+                type="button"
+                style={sidebarTabStyle(sidebarTab === 'context')}
+                onClick={() => setSidebarTab('context')}
+                data-testid="sidebar-tab-context"
+              >
+                Context
+              </button>
+            </div>
+          )}
           <div style={sidebarBodyStyle}>
             {sidebarTab === 'config' && (
               selectedNodeId !== null ? (
