@@ -157,4 +157,21 @@ ct --table-name "${PREFIX}ingest-sync-state" \
    --attribute-definitions AttributeName=sourceId,AttributeType=S AttributeName=filePath,AttributeType=S \
    --key-schema AttributeName=sourceId,KeyType=HASH AttributeName=filePath,KeyType=RANGE
 
+# Bidirectional sync — write-back event log (Agent F).
+# PK: eventId. status-index supports list-pending / list-failed (oldest first
+# for FIFO retry); documentId-index supports the operator's per-document
+# Conflicts page + activity timeline.
+ct --table-name "${PREFIX}pipeline-writeback-events" \
+   --attribute-definitions AttributeName=eventId,AttributeType=S AttributeName=status,AttributeType=S AttributeName=statusUpdatedAt,AttributeType=S AttributeName=documentId,AttributeType=S AttributeName=at,AttributeType=S \
+   --key-schema AttributeName=eventId,KeyType=HASH \
+   --global-secondary-indexes '[{"IndexName":"status-index","KeySchema":[{"AttributeName":"status","KeyType":"HASH"},{"AttributeName":"statusUpdatedAt","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}},{"IndexName":"documentId-index","KeySchema":[{"AttributeName":"documentId","KeyType":"HASH"},{"AttributeName":"at","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}}]'
+
+# Bidirectional sync — operator conflict queue (Agent F).
+# Drivers that detect a version mismatch return a `conflict` push result;
+# the dispatcher writes a row here for operator resolution.
+ct --table-name "${PREFIX}pipeline-writeback-conflicts" \
+   --attribute-definitions AttributeName=conflictId,AttributeType=S AttributeName=status,AttributeType=S AttributeName=detectedAt,AttributeType=S AttributeName=documentId,AttributeType=S \
+   --key-schema AttributeName=conflictId,KeyType=HASH \
+   --global-secondary-indexes '[{"IndexName":"status-index","KeySchema":[{"AttributeName":"status","KeyType":"HASH"},{"AttributeName":"detectedAt","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}},{"IndexName":"documentId-index","KeySchema":[{"AttributeName":"documentId","KeyType":"HASH"},{"AttributeName":"detectedAt","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}}]'
+
 echo "All tables ready"
