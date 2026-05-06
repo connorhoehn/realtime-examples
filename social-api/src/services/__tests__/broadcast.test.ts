@@ -145,6 +145,42 @@ describe('broadcastService.emit() — successful publish', () => {
 });
 
 // ---------------------------------------------------------------------------
+// Redis error event handler (lines 44-47)
+// ---------------------------------------------------------------------------
+
+describe('broadcastService.emit() — Redis error event handler', () => {
+  it('marks service unavailable and does not publish after an error event fires', async () => {
+    // Capture the 'error' handler registered via c.on('error', fn)
+    let errorHandler: ((err: Error) => void) | null = null;
+    mockRedisClient.on.mockImplementation((event: string, fn: (err: Error) => void) => {
+      if (event === 'error') errorHandler = fn;
+      return mockRedisClient;
+    });
+
+    // Connect succeeds initially
+    mockIsReady.value = false;
+    mockConnect.mockImplementation(async () => { mockIsReady.value = true; });
+    mockSMembers.mockResolvedValue(['node-1']);
+    mockPublish.mockResolvedValue(1);
+
+    // First emit connects and publishes
+    await broadcastService.emit('ch-1', 'ev:type', {});
+    expect(mockPublish).toHaveBeenCalledTimes(1);
+
+    // Simulate the Redis client firing an error event
+    expect(errorHandler).not.toBeNull();
+    errorHandler!(new Error('connection reset by peer'));
+
+    // After the error event the service marks itself unavailable;
+    // connect() won't be retried (unavailable guard), so publish won't be called
+    mockPublish.mockClear();
+    mockSMembers.mockClear();
+    await broadcastService.emit('ch-1', 'ev:type', {});
+    expect(mockPublish).not.toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------
 // Non-fatal emit error
 // ---------------------------------------------------------------------------
 

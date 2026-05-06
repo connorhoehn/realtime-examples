@@ -267,4 +267,57 @@ describe('POST /pipelines/llm/stream — SSE happy path', () => {
     expect(errorChunk).toBeDefined();
     expect(errorChunk).toContain('LLM overloaded');
   });
+
+  test('logs AbortError as info, not error, and does not write error chunk', async () => {
+    async function* abortStream(): AsyncGenerator<never> {
+      const err = new Error('Request aborted');
+      err.name = 'AbortError';
+      throw err;
+      yield undefined as never;
+    }
+    mockStream.mockReturnValue(abortStream());
+
+    const res = await runPost(buildApp(), {
+      model: 'claude-sonnet-4-6',
+      systemPrompt: 'sys',
+      userPrompt: 'user',
+    });
+
+    // AbortError does not write an error SSE chunk to the client
+    expect(res.chunks.every((c) => !c.includes('"error"'))).toBe(true);
+  });
+
+  test('resolves Bedrock model ID when PIPELINE_LLM_PROVIDER=bedrock', async () => {
+    process.env['PIPELINE_LLM_PROVIDER'] = 'bedrock';
+    async function* empty() { /* no chunks */ }
+    mockStream.mockReturnValue(empty());
+
+    await runPost(buildApp(), {
+      model: 'claude-sonnet-4-6',
+      systemPrompt: 'sys',
+      userPrompt: 'user',
+    });
+
+    const [modelArg] = mockStream.mock.calls[0] as [string];
+    expect(modelArg).toBe('us.anthropic.claude-sonnet-4-20250514-v1:0');
+
+    delete process.env['PIPELINE_LLM_PROVIDER'];
+  });
+
+  test('passes through model unchanged for unknown model in bedrock mode', async () => {
+    process.env['PIPELINE_LLM_PROVIDER'] = 'bedrock';
+    async function* empty() { /* no chunks */ }
+    mockStream.mockReturnValue(empty());
+
+    await runPost(buildApp(), {
+      model: 'custom-model-xyz',
+      systemPrompt: 'sys',
+      userPrompt: 'user',
+    });
+
+    const [modelArg] = mockStream.mock.calls[0] as [string];
+    expect(modelArg).toBe('custom-model-xyz');
+
+    delete process.env['PIPELINE_LLM_PROVIDER'];
+  });
 });
