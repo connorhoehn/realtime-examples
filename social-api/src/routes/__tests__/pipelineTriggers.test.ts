@@ -717,6 +717,28 @@ describe('POST /pipelines/:runId/cancel', () => {
     }
   });
 
+  test('404 when a different user tries to cancel a run they do not own', async () => {
+    // Ownership is enforced in the stub path: stubRunStore.cancel() returns null
+    // when userId !== run.userId, and the route then re-checks and throws 404.
+    // This pins the behavior so a user cannot cancel another user's run.
+    const logSpy = jest.spyOn(console, 'log').mockImplementation(() => undefined);
+    try {
+      const app = buildApp();
+      // user-1 (the default) triggers a run
+      const trig = await run(app, 'POST', '/pipelines/p1/runs', { body: {} });
+      const runId = (trig.body as { runId: string }).runId;
+      // user-2 tries to cancel it — must get 404 (not 403, to avoid leaking run existence)
+      const res = await run(app, 'POST', `/pipelines/${runId}/cancel`, {
+        body: {},
+        userId: 'user-2',
+      });
+      expect(res.statusCode).toBe(404);
+      expect((res.body as { error: string }).error).toMatch(/run not found/);
+    } finally {
+      logSpy.mockRestore();
+    }
+  });
+
   test('forwards to bridge.cancelRun when wired', async () => {
     const cancelRun = jest.fn(async () => {});
     const getRun = jest.fn(async (runId: string) => ({ runId, status: 'canceled' }));
