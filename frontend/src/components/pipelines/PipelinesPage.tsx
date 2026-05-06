@@ -1156,7 +1156,7 @@ export default function PipelinesPage() {
           onAddTag={() => { setAddTagOpen(v => !v); setRemoveTagOpen(false); }}
           onRemoveTag={() => { setRemoveTagOpen(v => !v); setAddTagOpen(false); }}
           onDelete={() => setBulkDeleteOpen(true)}
-          onDeleteWithConfirm={handleBulkDeleteWithConfirm}
+          onDeleteWithConfirm={() => setBulkDeleteOpen(true)}
           addTagOpen={addTagOpen}
           removeTagOpen={removeTagOpen}
           onSubmitAddTag={handleBulkAddTagSubmit}

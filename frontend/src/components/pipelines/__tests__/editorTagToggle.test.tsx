@@ -9,7 +9,7 @@
 // rendering path without spinning up a full React Flow surface.
 
 import { describe, test, expect, beforeEach, vi } from 'vitest';
-import { render, screen, fireEvent, cleanup } from '@testing-library/react';
+import { render, screen, fireEvent, cleanup, act } from '@testing-library/react';
 import { MemoryRouter, Routes, Route } from 'react-router';
 import type { ReactNode } from 'react';
 
@@ -62,6 +62,24 @@ vi.mock('../canvas/ExecutionLog', () => ({
   default: () => <div data-testid="log-stub" />,
 }));
 
+// Delegate remote storage to local localStorage so the editor loads pipelines
+// seeded via createPipeline() without spinning up a real API server.
+vi.mock('../persistence/pipelineStorageRemote', async () => {
+  const local = await import('../persistence/pipelineStorage');
+  return {
+    listPipelines: () => Promise.resolve(local.listPipelines()),
+    loadPipeline: (id: string) => Promise.resolve(local.loadPipeline(id)),
+    createPipeline: (...args: Parameters<typeof local.createPipeline>) =>
+      Promise.resolve(local.createPipeline(...args)),
+    savePipeline: (def: Parameters<typeof local.savePipeline>[0]) => {
+      local.savePipeline(def);
+      return Promise.resolve(def);
+    },
+    deletePipeline: (id: string) => Promise.resolve(local.deletePipeline(id)),
+    publishPipeline: (id: string) => Promise.resolve(local.publishPipeline(id)),
+  };
+});
+
 // SUT and test helpers — imported AFTER mocks so the mocks apply.
 import PipelineEditorPage from '../PipelineEditorPage';
 import { ToastProvider } from '../../shared/ToastProvider';
@@ -69,16 +87,20 @@ import { createPipeline } from '../persistence/pipelineStorage';
 
 const STORAGE_KEY = 'ws_pipelines_v1_show_tags';
 
-function renderEditorAt(pipelineId: string) {
-  return render(
-    <MemoryRouter initialEntries={[`/pipelines/${pipelineId}`]}>
-      <ToastProvider>
-        <Routes>
-          <Route path="/pipelines/:pipelineId" element={<PipelineEditorPage />} />
-        </Routes>
-      </ToastProvider>
-    </MemoryRouter>,
-  );
+async function renderEditorAt(pipelineId: string) {
+  let result!: ReturnType<typeof render>;
+  await act(async () => {
+    result = render(
+      <MemoryRouter initialEntries={[`/pipelines/${pipelineId}`]}>
+        <ToastProvider>
+          <Routes>
+            <Route path="/pipelines/:pipelineId" element={<PipelineEditorPage />} />
+          </Routes>
+        </ToastProvider>
+      </MemoryRouter>,
+    );
+  });
+  return result;
 }
 
 describe('PipelineEditorPage — TAGS row toggle', () => {
@@ -92,9 +114,9 @@ describe('PipelineEditorPage — TAGS row toggle', () => {
     cleanup();
   });
 
-  test('hides TAGS row by default and exposes a "Show tags" toggle', () => {
+  test('hides TAGS row by default and exposes a "Show tags" toggle', async () => {
     const def = createPipeline({ name: 'Tag Pipeline', createdBy: 'test-user' });
-    renderEditorAt(def.id);
+    await renderEditorAt(def.id);
 
     // Default: hidden — neither the row nor the TAGS label should be present.
     expect(screen.queryByTestId('tags-row')).toBeNull();
@@ -105,9 +127,9 @@ describe('PipelineEditorPage — TAGS row toggle', () => {
     expect(toggle).toHaveTextContent(/show tags/i);
   });
 
-  test('clicking the toggle reveals the row and persists the choice', () => {
+  test('clicking the toggle reveals the row and persists the choice', async () => {
     const def = createPipeline({ name: 'Tag Pipeline', createdBy: 'test-user' });
-    const { unmount } = renderEditorAt(def.id);
+    const { unmount } = await renderEditorAt(def.id);
 
     fireEvent.click(screen.getByTestId('overflow-menu-btn'));
     fireEvent.click(screen.getByTestId('toggle-tags-row'));
@@ -118,15 +140,15 @@ describe('PipelineEditorPage — TAGS row toggle', () => {
 
     // Reload by remounting — preference should survive.
     unmount();
-    renderEditorAt(def.id);
+    await renderEditorAt(def.id);
     expect(screen.getByTestId('tags-row')).toBeInTheDocument();
   });
 
-  test('toggling off persists hidden state across remounts', () => {
+  test('toggling off persists hidden state across remounts', async () => {
     const def = createPipeline({ name: 'Tag Pipeline', createdBy: 'test-user' });
     localStorage.setItem(STORAGE_KEY, 'true');
 
-    const { unmount } = renderEditorAt(def.id);
+    const { unmount } = await renderEditorAt(def.id);
     expect(screen.getByTestId('tags-row')).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('overflow-menu-btn'));
@@ -135,7 +157,7 @@ describe('PipelineEditorPage — TAGS row toggle', () => {
     expect(localStorage.getItem(STORAGE_KEY)).toBe('false');
 
     unmount();
-    renderEditorAt(def.id);
+    await renderEditorAt(def.id);
     expect(screen.queryByTestId('tags-row')).toBeNull();
   });
 });

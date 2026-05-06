@@ -71,7 +71,7 @@ afterEach(() => {
 // ---------------------------------------------------------------------------
 
 describe('listPipelinesRemote', () => {
-  test('fetches /api/pipelines/defs with Bearer auth and maps server shape', async () => {
+  test('fetches /api/pipelines/defs with credentials:include and maps server shape', async () => {
     const serverBody = {
       pipelines: [
         makeDef({ id: 'a', name: 'A', icon: 'star', tags: ['x', 'y'] }),
@@ -80,11 +80,11 @@ describe('listPipelinesRemote', () => {
     };
     fetchSpy.mockResolvedValueOnce(mockFetchResponse(serverBody));
 
-    const entries = await listPipelinesRemote('tok-123');
+    const entries = await listPipelinesRemote();
 
     const [url, init] = lastCallArgs(fetchSpy);
     expect(url).toContain('/api/pipelines/defs');
-    expect((init?.headers as Record<string, string>).Authorization).toBe('Bearer tok-123');
+    expect(init?.credentials).toBe('include');
 
     expect(entries).toHaveLength(2);
     expect(entries[0]).toEqual({
@@ -108,18 +108,18 @@ describe('listPipelinesRemote', () => {
 
   test('tolerates missing `pipelines` key by returning an empty array', async () => {
     fetchSpy.mockResolvedValueOnce(mockFetchResponse({}));
-    const entries = await listPipelinesRemote('tok');
+    const entries = await listPipelinesRemote();
     expect(entries).toEqual([]);
   });
 
   test('throws on non-2xx', async () => {
     fetchSpy.mockResolvedValueOnce(mockFetchResponse({ error: 'boom' }, { status: 500 }));
-    await expect(listPipelinesRemote('tok')).rejects.toThrow(/listPipelinesRemote failed \(500\)/);
+    await expect(listPipelinesRemote()).rejects.toThrow(/listPipelinesRemote failed \(500\)/);
   });
 
   test('propagates network errors rather than crashing silently', async () => {
     fetchSpy.mockRejectedValueOnce(new Error('network down'));
-    await expect(listPipelinesRemote('tok')).rejects.toThrow('network down');
+    await expect(listPipelinesRemote()).rejects.toThrow('network down');
   });
 });
 
@@ -132,36 +132,36 @@ describe('loadPipelineRemote', () => {
     const def = makeDef({ id: 'p-77' });
     fetchSpy.mockResolvedValueOnce(mockFetchResponse(def));
 
-    const result = await loadPipelineRemote('tok', 'p-77');
+    const result = await loadPipelineRemote('p-77');
 
     const [url, init] = lastCallArgs(fetchSpy);
     expect(url).toContain('/api/pipelines/defs/p-77');
     expect(init?.method).toBeUndefined(); // GET is default
-    expect((init?.headers as Record<string, string>).Authorization).toBe('Bearer tok');
+    expect(init?.credentials).toBe('include');
     expect(result).toEqual(def);
   });
 
   test('URL-encodes the id', async () => {
     fetchSpy.mockResolvedValueOnce(mockFetchResponse(makeDef()));
-    await loadPipelineRemote('tok', 'hello world/slash');
+    await loadPipelineRemote('hello world/slash');
     const [url] = lastCallArgs(fetchSpy);
     expect(url).toContain('hello%20world%2Fslash');
   });
 
   test('returns null on 404', async () => {
     fetchSpy.mockResolvedValueOnce(mockFetchResponse({}, { status: 404 }));
-    const result = await loadPipelineRemote('tok', 'missing');
+    const result = await loadPipelineRemote('missing');
     expect(result).toBeNull();
   });
 
   test('throws on other non-2xx', async () => {
     fetchSpy.mockResolvedValueOnce(mockFetchResponse({}, { status: 500 }));
-    await expect(loadPipelineRemote('tok', 'x')).rejects.toThrow(/loadPipelineRemote failed \(500\)/);
+    await expect(loadPipelineRemote('x')).rejects.toThrow(/loadPipelineRemote failed \(500\)/);
   });
 
   test('propagates network errors', async () => {
     fetchSpy.mockRejectedValueOnce(new Error('offline'));
-    await expect(loadPipelineRemote('tok', 'x')).rejects.toThrow('offline');
+    await expect(loadPipelineRemote('x')).rejects.toThrow('offline');
   });
 });
 
@@ -170,24 +170,24 @@ describe('loadPipelineRemote', () => {
 // ---------------------------------------------------------------------------
 
 describe('savePipelineRemote', () => {
-  test('PUTs with JSON body and correct auth + content-type', async () => {
+  test('PUTs with JSON body, content-type, and credentials:include', async () => {
     const def = makeDef({ id: 'save-me' });
     fetchSpy.mockResolvedValueOnce(mockFetchResponse({}));
 
-    await savePipelineRemote('tok-abc', def);
+    await savePipelineRemote(def);
 
     const [url, init] = lastCallArgs(fetchSpy);
     expect(url).toContain('/api/pipelines/defs/save-me');
     expect(init?.method).toBe('PUT');
     const headers = init?.headers as Record<string, string>;
-    expect(headers.Authorization).toBe('Bearer tok-abc');
     expect(headers['Content-Type']).toBe('application/json');
+    expect(init?.credentials).toBe('include');
     expect(init?.body).toBe(JSON.stringify(def));
   });
 
   test('throws on non-2xx', async () => {
     fetchSpy.mockResolvedValueOnce(mockFetchResponse({}, { status: 400 }));
-    await expect(savePipelineRemote('tok', makeDef())).rejects.toThrow(/savePipelineRemote failed \(400\)/);
+    await expect(savePipelineRemote(makeDef())).rejects.toThrow(/savePipelineRemote failed \(400\)/);
   });
 });
 
@@ -196,28 +196,29 @@ describe('savePipelineRemote', () => {
 // ---------------------------------------------------------------------------
 
 describe('deletePipelineRemote', () => {
-  test('sends DELETE with bearer auth and resolves on 200', async () => {
+  test('sends DELETE with credentials:include and resolves on 200', async () => {
     fetchSpy.mockResolvedValueOnce(mockFetchResponse({}, { status: 200 }));
-    await expect(deletePipelineRemote('tok', 'id-1')).resolves.toBeUndefined();
+    await expect(deletePipelineRemote('id-1')).resolves.toBeUndefined();
 
     const [url, init] = lastCallArgs(fetchSpy);
     expect(url).toContain('/api/pipelines/defs/id-1');
     expect(init?.method).toBe('DELETE');
+    expect(init?.credentials).toBe('include');
   });
 
   test('tolerates 204 No Content', async () => {
     fetchSpy.mockResolvedValueOnce(mockFetchResponse('', { status: 204 }));
-    await expect(deletePipelineRemote('tok', 'id-2')).resolves.toBeUndefined();
+    await expect(deletePipelineRemote('id-2')).resolves.toBeUndefined();
   });
 
   test('tolerates 404 (idempotent delete)', async () => {
     fetchSpy.mockResolvedValueOnce(mockFetchResponse({}, { status: 404 }));
-    await expect(deletePipelineRemote('tok', 'gone')).resolves.toBeUndefined();
+    await expect(deletePipelineRemote('gone')).resolves.toBeUndefined();
   });
 
   test('throws on 500', async () => {
     fetchSpy.mockResolvedValueOnce(mockFetchResponse({}, { status: 500 }));
-    await expect(deletePipelineRemote('tok', 'bad')).rejects.toThrow(/deletePipelineRemote failed \(500\)/);
+    await expect(deletePipelineRemote('bad')).rejects.toThrow(/deletePipelineRemote failed \(500\)/);
   });
 });
 
@@ -226,27 +227,27 @@ describe('deletePipelineRemote', () => {
 // ---------------------------------------------------------------------------
 
 describe('publishPipelineRemote', () => {
-  test('POSTs to /:id/publish and returns the updated def', async () => {
+  test('POSTs to /:id/publish with credentials:include and returns the updated def', async () => {
     const def = makeDef({ id: 'to-publish', status: 'published' });
     fetchSpy.mockResolvedValueOnce(mockFetchResponse(def));
 
-    const result = await publishPipelineRemote('tok', 'to-publish');
+    const result = await publishPipelineRemote('to-publish');
 
     const [url, init] = lastCallArgs(fetchSpy);
     expect(url).toContain('/api/pipelines/defs/to-publish/publish');
     expect(init?.method).toBe('POST');
-    expect((init?.headers as Record<string, string>).Authorization).toBe('Bearer tok');
+    expect(init?.credentials).toBe('include');
     expect(result).toEqual(def);
   });
 
   test('returns null on 404', async () => {
     fetchSpy.mockResolvedValueOnce(mockFetchResponse({}, { status: 404 }));
-    const result = await publishPipelineRemote('tok', 'nope');
+    const result = await publishPipelineRemote('nope');
     expect(result).toBeNull();
   });
 
   test('throws on other non-2xx', async () => {
     fetchSpy.mockResolvedValueOnce(mockFetchResponse({}, { status: 502 }));
-    await expect(publishPipelineRemote('tok', 'x')).rejects.toThrow(/publishPipelineRemote failed \(502\)/);
+    await expect(publishPipelineRemote('x')).rejects.toThrow(/publishPipelineRemote failed \(502\)/);
   });
 });

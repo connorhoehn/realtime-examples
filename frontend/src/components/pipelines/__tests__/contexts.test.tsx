@@ -15,6 +15,25 @@
 import React from 'react';
 import { describe, test, expect, beforeEach, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
+
+// Delegate remote pipeline storage to localStorage so tests don't spin up a
+// real API server. PipelineEditorContext uses pipelineStorageRemote for all
+// async loads/saves; this mock resolves immediately from local storage.
+vi.mock('../persistence/pipelineStorageRemote', async () => {
+  const local = await import('../persistence/pipelineStorage');
+  return {
+    listPipelines: () => Promise.resolve(local.listPipelines()),
+    loadPipeline: (id: string) => Promise.resolve(local.loadPipeline(id)),
+    savePipeline: (def: Parameters<typeof local.savePipeline>[0]) => {
+      local.savePipeline(def);
+      return Promise.resolve(def);
+    },
+    deletePipeline: (id: string) => Promise.resolve(local.deletePipeline(id)),
+    publishPipeline: (id: string) => Promise.resolve(local.publishPipeline(id)),
+    createPipeline: (...args: Parameters<typeof local.createPipeline>) =>
+      Promise.resolve(local.createPipeline(...args)),
+  };
+});
 import {
   EventStreamProvider,
   useEventStreamContext,
@@ -505,11 +524,12 @@ describe('PipelineEditorContext', () => {
     vi.clearAllMocks();
   });
 
-  test('on mount, definition is loaded from localStorage when a pipeline exists', () => {
+  test('on mount, definition is loaded from localStorage when a pipeline exists', async () => {
     seedDefinition('p-load');
     const { result } = renderHook(() => usePipelineEditor(), {
       wrapper: makeEditorWrapper('p-load'),
     });
+    await act(async () => {});
     expect(result.current.definition).not.toBeNull();
     expect(result.current.definition?.id).toBe('p-load');
     expect(result.current.definition?.nodes.length).toBe(1);
@@ -525,11 +545,12 @@ describe('PipelineEditorContext', () => {
     expect(result.current.canRedo).toBe(false);
   });
 
-  test("addNode('llm', { x: 100, y: 100 }) appends a node and marks dirty", () => {
+  test("addNode('llm', { x: 100, y: 100 }) appends a node and marks dirty", async () => {
     seedDefinition('p-add');
     const { result } = renderHook(() => usePipelineEditor(), {
       wrapper: makeEditorWrapper('p-add'),
     });
+    await act(async () => {});
     let newId = '';
     act(() => {
       newId = result.current.addNode('llm', { x: 100, y: 100 });
@@ -541,16 +562,17 @@ describe('PipelineEditorContext', () => {
     expect(added?.position).toEqual({ x: 100, y: 100 });
     // Default LLM data has the right discriminator and sensible defaults.
     expect((added?.data as LLMNodeData).type).toBe('llm');
-    expect((added?.data as LLMNodeData).provider).toBe('anthropic');
+    expect((added?.data as LLMNodeData).provider).toBe('bedrock');
     expect(result.current.dirty).toBe(true);
     expect(result.current.canUndo).toBe(true);
   });
 
-  test('updateNode(id, { position }) patches the node', () => {
+  test('updateNode(id, { position }) patches the node', async () => {
     seedDefinition('p-upd');
     const { result } = renderHook(() => usePipelineEditor(), {
       wrapper: makeEditorWrapper('p-upd'),
     });
+    await act(async () => {});
     const firstId = result.current.definition!.nodes[0].id;
     act(() => {
       result.current.updateNode(firstId, { position: { x: 500, y: 500 } });
@@ -562,11 +584,12 @@ describe('PipelineEditorContext', () => {
     expect(result.current.dirty).toBe(true);
   });
 
-  test("updateNodeData(id, { systemPrompt: '...' }) shallowly merges node.data", () => {
+  test("updateNodeData(id, { systemPrompt: '...' }) shallowly merges node.data", async () => {
     seedDefinition('p-upd-data');
     const { result } = renderHook(() => usePipelineEditor(), {
       wrapper: makeEditorWrapper('p-upd-data'),
     });
+    await act(async () => {});
     let llmId = '';
     act(() => {
       llmId = result.current.addNode('llm', { x: 0, y: 0 });
@@ -585,11 +608,12 @@ describe('PipelineEditorContext', () => {
     expect(data.streaming).toBe(true);
   });
 
-  test('removeNode drops the node and every edge connected to it', () => {
+  test('removeNode drops the node and every edge connected to it', async () => {
     seedDefinition('p-rm');
     const { result } = renderHook(() => usePipelineEditor(), {
       wrapper: makeEditorWrapper('p-rm'),
     });
+    await act(async () => {});
     const triggerId = result.current.definition!.nodes[0].id;
     let llmId = '';
     act(() => {
@@ -613,11 +637,12 @@ describe('PipelineEditorContext', () => {
     expect(result.current.definition?.edges.length).toBe(0);
   });
 
-  test('addEdge returns an id; removeEdge drops the edge by id', () => {
+  test('addEdge returns an id; removeEdge drops the edge by id', async () => {
     seedDefinition('p-edge');
     const { result } = renderHook(() => usePipelineEditor(), {
       wrapper: makeEditorWrapper('p-edge'),
     });
+    await act(async () => {});
     const triggerId = result.current.definition!.nodes[0].id;
     let llmId = '';
     act(() => {
@@ -642,11 +667,12 @@ describe('PipelineEditorContext', () => {
     expect(result.current.definition?.edges.length).toBe(0);
   });
 
-  test('undo reverts the last node/edge change; redo re-applies it', () => {
+  test('undo reverts the last node/edge change; redo re-applies it', async () => {
     seedDefinition('p-hist');
     const { result } = renderHook(() => usePipelineEditor(), {
       wrapper: makeEditorWrapper('p-hist'),
     });
+    await act(async () => {});
     const startCount = result.current.definition!.nodes.length;
 
     act(() => {
@@ -683,11 +709,12 @@ describe('PipelineEditorContext', () => {
     expect(result.current.canUndo).toBe(false);
   });
 
-  test('save() commits the current definition and resets dirty', () => {
+  test('save() commits the current definition and resets dirty', async () => {
     seedDefinition('p-save');
     const { result } = renderHook(() => usePipelineEditor(), {
       wrapper: makeEditorWrapper('p-save'),
     });
+    await act(async () => {});
     act(() => {
       result.current.addNode('llm', { x: 0, y: 0 });
     });
@@ -696,6 +723,7 @@ describe('PipelineEditorContext', () => {
     act(() => {
       result.current.save();
     });
+    await act(async () => {}); // flush the void promise.then(setDirty) microtask
     expect(result.current.dirty).toBe(false);
 
     // Stored definition reflects the commit (has 2 nodes now).
@@ -703,11 +731,12 @@ describe('PipelineEditorContext', () => {
     expect(stored?.nodes.length).toBe(2);
   });
 
-  test("rename / setIcon / setTags mark dirty but don't push onto the undo history stack", () => {
+  test("rename / setIcon / setTags mark dirty but don't push onto the undo history stack", async () => {
     seedDefinition('p-meta');
     const { result } = renderHook(() => usePipelineEditor(), {
       wrapper: makeEditorWrapper('p-meta'),
     });
+    await act(async () => {});
     expect(result.current.canUndo).toBe(false);
 
     act(() => {
@@ -724,11 +753,12 @@ describe('PipelineEditorContext', () => {
     expect(result.current.canUndo).toBe(false);
   });
 
-  test('revert() reloads the definition from localStorage and clears dirty', () => {
+  test('revert() reloads the definition from localStorage and clears dirty', async () => {
     seedDefinition('p-revert');
     const { result } = renderHook(() => usePipelineEditor(), {
       wrapper: makeEditorWrapper('p-revert'),
     });
+    await act(async () => {});
     act(() => {
       result.current.addNode('llm', { x: 0, y: 0 });
       result.current.addNode('transform', { x: 50, y: 50 });
@@ -738,6 +768,7 @@ describe('PipelineEditorContext', () => {
     act(() => {
       result.current.revert();
     });
+    await act(async () => {}); // flush the void promise.then(setDefinition) microtask
     // Storage still holds the original 1-node seed.
     expect(result.current.definition?.nodes.length).toBe(1);
     expect(result.current.dirty).toBe(false);

@@ -52,6 +52,23 @@ vi.mock('../../../contexts/WebSocketContext', () => ({
   WebSocketProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
 }));
 
+// Use local synchronous storage so tests don't spin up real network fetches.
+vi.mock('../persistence/pipelineStorageRemote', async () => {
+  const local = await import('../persistence/pipelineStorage');
+  return {
+    listPipelines: () => Promise.resolve(local.listPipelines()),
+    loadPipeline: (id: string) => Promise.resolve(local.loadPipeline(id)),
+    createPipeline: (...args: Parameters<typeof local.createPipeline>) =>
+      Promise.resolve(local.createPipeline(...args)),
+    savePipeline: (def: Parameters<typeof local.savePipeline>[0]) => {
+      local.savePipeline(def);
+      return Promise.resolve(def);
+    },
+    deletePipeline: (id: string) => Promise.resolve(local.deletePipeline(id)),
+    publishPipeline: (id: string) => Promise.resolve(local.publishPipeline(id)),
+  };
+});
+
 import PipelinesPage from '../PipelinesPage';
 import { ToastProvider } from '../../shared/ToastProvider';
 import {
@@ -64,14 +81,36 @@ import {
 // Helpers
 // ---------------------------------------------------------------------------
 
-function renderPage() {
-  return render(
-    <MemoryRouter>
-      <ToastProvider>
-        <PipelinesPage />
-      </ToastProvider>
-    </MemoryRouter>,
-  );
+async function renderPage() {
+  let result!: ReturnType<typeof render>;
+  await act(async () => {
+    result = render(
+      <MemoryRouter>
+        <ToastProvider>
+          <PipelinesPage />
+        </ToastProvider>
+      </MemoryRouter>,
+    );
+  });
+  return result;
+}
+
+/**
+ * Enter selection mode without pre-selecting anything.
+ *
+ * The old "Select" toggle button was removed (hub commit f00d573). The header
+ * "select-all-visible" checkbox is the sole way to arm selectionMode=true.
+ * First click: selects all visible rows AND sets selectionMode=true.
+ * Second click: deselects all rows, but selectionMode stays true (the clear
+ * handlers — Escape / bulk-clear — are the only things that turn it off).
+ * After two clicks the card checkboxes are visible (selectionMode=true) with
+ * nothing pre-selected, which matches the old toggle-button behaviour.
+ */
+async function enterSelectionMode() {
+  await act(async () => {
+    fireEvent.click(screen.getByTestId('pipeline-select-all'));
+    fireEvent.click(screen.getByTestId('pipeline-select-all'));
+  });
 }
 
 function seedThreePipelines(): string[] {
@@ -103,9 +142,9 @@ describe('PipelinesPage — multi-select + bulk actions', () => {
     vi.restoreAllMocks();
   });
 
-  test('clicking Select toggles selection mode and reveals checkboxes', () => {
+  test('clicking Select toggles selection mode and reveals checkboxes', async () => {
     const [idA, idB, idC] = seedThreePipelines();
-    renderPage();
+    await renderPage();
 
     // All three cards rendered.
     expect(screen.getByTestId(`pipeline-card-${idA}`)).toBeInTheDocument();
@@ -113,20 +152,20 @@ describe('PipelinesPage — multi-select + bulk actions', () => {
     expect(screen.getByTestId(`pipeline-card-${idC}`)).toBeInTheDocument();
 
     // Before entering selection mode there may be no checkboxes visible
-    // (they only appear on hover / when selected). Verify at least one is
-    // present after the toggle.
-    fireEvent.click(screen.getByTestId('select-toggle-btn'));
+    // (they only appear on hover / when selected). Verify they appear after
+    // entering selection mode.
+    await enterSelectionMode();
 
     expect(screen.getByTestId(`pipeline-select-${idA}`)).toBeInTheDocument();
     expect(screen.getByTestId(`pipeline-select-${idB}`)).toBeInTheDocument();
     expect(screen.getByTestId(`pipeline-select-${idC}`)).toBeInTheDocument();
   });
 
-  test('selecting two cards shows the bulk action bar with "2 selected"', () => {
+  test('selecting two cards shows the bulk action bar with "2 selected"', async () => {
     const [idA, idB] = seedThreePipelines();
-    renderPage();
+    await renderPage();
 
-    fireEvent.click(screen.getByTestId('select-toggle-btn'));
+    await enterSelectionMode();
     fireEvent.click(screen.getByTestId(`pipeline-select-${idA}`));
     fireEvent.click(screen.getByTestId(`pipeline-select-${idB}`));
 
@@ -135,19 +174,19 @@ describe('PipelinesPage — multi-select + bulk actions', () => {
     expect(screen.getByTestId('bulk-count')).toHaveTextContent('2 selected');
   });
 
-  test('bulk delete removes exactly the selected pipelines', () => {
+  test('bulk delete removes exactly the selected pipelines', async () => {
     const [idA, idB, idC] = seedThreePipelines();
-    renderPage();
+    await renderPage();
 
     expect(listPipelines()).toHaveLength(3);
 
-    fireEvent.click(screen.getByTestId('select-toggle-btn'));
+    await enterSelectionMode();
     fireEvent.click(screen.getByTestId(`pipeline-select-${idA}`));
     fireEvent.click(screen.getByTestId(`pipeline-select-${idB}`));
 
     fireEvent.click(screen.getByTestId('bulk-delete'));
-    // Modal opens with confirm button.
-    fireEvent.click(screen.getByTestId('bulk-delete-confirm'));
+    // Modal opens with confirm button. Handler is async so flush promises.
+    await act(async () => { fireEvent.click(screen.getByTestId('bulk-delete-confirm')); });
 
     const remaining = listPipelines().map(e => e.id);
     expect(remaining).toHaveLength(1);
@@ -161,11 +200,11 @@ describe('PipelinesPage — multi-select + bulk actions', () => {
     expect(screen.getByTestId(`pipeline-card-${idC}`)).toBeInTheDocument();
   });
 
-  test('Clear button empties the selection without deleting', () => {
+  test('Clear button empties the selection without deleting', async () => {
     const [idA, idB] = seedThreePipelines();
-    renderPage();
+    await renderPage();
 
-    fireEvent.click(screen.getByTestId('select-toggle-btn'));
+    await enterSelectionMode();
     fireEvent.click(screen.getByTestId(`pipeline-select-${idA}`));
     fireEvent.click(screen.getByTestId(`pipeline-select-${idB}`));
     expect(screen.getByTestId('bulk-count')).toHaveTextContent('2 selected');
@@ -175,7 +214,7 @@ describe('PipelinesPage — multi-select + bulk actions', () => {
     expect(listPipelines()).toHaveLength(3);
   });
 
-  test('Export all builds a blob per selected pipeline', () => {
+  test('Export all builds a blob per selected pipeline', async () => {
     vi.useFakeTimers();
     const createSpy = vi.fn(() => 'blob:mock-url');
     const revokeSpy = vi.fn();
@@ -186,9 +225,9 @@ describe('PipelinesPage — multi-select + bulk actions', () => {
     (URL as any).revokeObjectURL = revokeSpy;
 
     const [idA, idB] = seedThreePipelines();
-    renderPage();
+    await renderPage();
 
-    fireEvent.click(screen.getByTestId('select-toggle-btn'));
+    await enterSelectionMode();
     fireEvent.click(screen.getByTestId(`pipeline-select-${idA}`));
     fireEvent.click(screen.getByTestId(`pipeline-select-${idB}`));
 
@@ -205,18 +244,18 @@ describe('PipelinesPage — multi-select + bulk actions', () => {
     vi.useRealTimers();
   });
 
-  test('Add tag writes the tag to every selected pipeline (dedupe)', () => {
+  test('Add tag writes the tag to every selected pipeline (dedupe)', async () => {
     const [idA, idB, idC] = seedThreePipelines();
-    renderPage();
+    await renderPage();
 
-    fireEvent.click(screen.getByTestId('select-toggle-btn'));
+    await enterSelectionMode();
     fireEvent.click(screen.getByTestId(`pipeline-select-${idA}`));
     fireEvent.click(screen.getByTestId(`pipeline-select-${idB}`));
 
     fireEvent.click(screen.getByTestId('bulk-add-tag-btn'));
     const input = screen.getByTestId('bulk-add-tag-input') as HTMLInputElement;
     fireEvent.change(input, { target: { value: 'finance' } });
-    fireEvent.click(screen.getByTestId('bulk-add-tag-submit'));
+    await act(async () => { fireEvent.click(screen.getByTestId('bulk-add-tag-submit')); });
 
     expect(loadPipeline(idA)?.tags).toContain('finance');
     expect(loadPipeline(idB)?.tags).toContain('finance');
@@ -227,25 +266,25 @@ describe('PipelinesPage — multi-select + bulk actions', () => {
     fireEvent.click(screen.getByTestId('bulk-add-tag-btn'));
     const input2 = screen.getByTestId('bulk-add-tag-input') as HTMLInputElement;
     fireEvent.change(input2, { target: { value: 'finance' } });
-    fireEvent.click(screen.getByTestId('bulk-add-tag-submit'));
+    await act(async () => { fireEvent.click(screen.getByTestId('bulk-add-tag-submit')); });
 
     expect(loadPipeline(idA)?.tags?.filter(t => t === 'finance')).toHaveLength(1);
     expect(loadPipeline(idB)?.tags?.filter(t => t === 'finance')).toHaveLength(1);
   });
 
-  test('Remove tag round-trip: chip click drops the tag from all selected', () => {
+  test('Remove tag round-trip: chip click drops the tag from all selected', async () => {
     const [idA, idB] = seedThreePipelines();
-    renderPage();
+    await renderPage();
 
     // Select + add the tag first (via the bulk path).
-    fireEvent.click(screen.getByTestId('select-toggle-btn'));
+    await enterSelectionMode();
     fireEvent.click(screen.getByTestId(`pipeline-select-${idA}`));
     fireEvent.click(screen.getByTestId(`pipeline-select-${idB}`));
 
     fireEvent.click(screen.getByTestId('bulk-add-tag-btn'));
     const input = screen.getByTestId('bulk-add-tag-input') as HTMLInputElement;
     fireEvent.change(input, { target: { value: 'urgent' } });
-    fireEvent.click(screen.getByTestId('bulk-add-tag-submit'));
+    await act(async () => { fireEvent.click(screen.getByTestId('bulk-add-tag-submit')); });
 
     // Both have the tag.
     expect(loadPipeline(idA)?.tags).toContain('urgent');
@@ -253,17 +292,17 @@ describe('PipelinesPage — multi-select + bulk actions', () => {
 
     // Open the Remove tag popover and click the chip.
     fireEvent.click(screen.getByTestId('bulk-remove-tag-btn'));
-    fireEvent.click(screen.getByTestId('bulk-remove-tag-chip-urgent'));
+    await act(async () => { fireEvent.click(screen.getByTestId('bulk-remove-tag-chip-urgent')); });
 
     expect(loadPipeline(idA)?.tags ?? []).not.toContain('urgent');
     expect(loadPipeline(idB)?.tags ?? []).not.toContain('urgent');
   });
 
-  test('Escape clears selection and exits selection mode', () => {
+  test('Escape clears selection and exits selection mode', async () => {
     const [idA] = seedThreePipelines();
-    renderPage();
+    await renderPage();
 
-    fireEvent.click(screen.getByTestId('select-toggle-btn'));
+    await enterSelectionMode();
     fireEvent.click(screen.getByTestId(`pipeline-select-${idA}`));
     expect(screen.getByTestId('bulk-count')).toHaveTextContent('1 selected');
 
@@ -272,25 +311,25 @@ describe('PipelinesPage — multi-select + bulk actions', () => {
     expect(screen.queryByTestId('bulk-action-bar')).not.toBeInTheDocument();
   });
 
-  test('Cmd+A selects all filtered cards when selection mode is on', () => {
+  test('Cmd+A selects all filtered cards when selection mode is on', async () => {
     seedThreePipelines();
-    renderPage();
+    await renderPage();
 
     // Without selection mode Cmd+A should be a no-op.
     fireEvent.keyDown(window, { key: 'a', metaKey: true });
     expect(screen.queryByTestId('bulk-action-bar')).not.toBeInTheDocument();
 
-    // Turn on selection mode, then Cmd+A selects everything.
-    fireEvent.click(screen.getByTestId('select-toggle-btn'));
+    // Enter selection mode with nothing selected, then Cmd+A selects everything.
+    await enterSelectionMode();
     fireEvent.keyDown(window, { key: 'a', metaKey: true });
     expect(screen.getByTestId('bulk-count')).toHaveTextContent('3 selected');
   });
 
-  test('Delete key opens the bulk delete modal when selected.size > 0', () => {
+  test('Delete key opens the bulk delete modal when selected.size > 0', async () => {
     const [idA] = seedThreePipelines();
-    renderPage();
+    await renderPage();
 
-    fireEvent.click(screen.getByTestId('select-toggle-btn'));
+    await enterSelectionMode();
     fireEvent.click(screen.getByTestId(`pipeline-select-${idA}`));
 
     fireEvent.keyDown(window, { key: 'Delete' });

@@ -9,7 +9,7 @@
 // runs-page bulk pattern). See PipelinesPage.tsx for the implementation.
 
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, act } from '@testing-library/react';
 import { MemoryRouter, Routes, Route } from 'react-router';
 import type { ReactNode } from 'react';
 
@@ -50,6 +50,24 @@ vi.mock('../../../contexts/WebSocketContext', () => ({
   WebSocketProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
 }));
 
+// Delegate remote pipeline storage to localStorage so PipelinesPage loads
+// without spinning up a real API server.
+vi.mock('../persistence/pipelineStorageRemote', async () => {
+  const local = await import('../persistence/pipelineStorage');
+  return {
+    listPipelines: () => Promise.resolve(local.listPipelines()),
+    loadPipeline: (id: string) => Promise.resolve(local.loadPipeline(id)),
+    savePipeline: (def: Parameters<typeof local.savePipeline>[0]) => {
+      local.savePipeline(def);
+      return Promise.resolve(def);
+    },
+    deletePipeline: (id: string) => Promise.resolve(local.deletePipeline(id)),
+    publishPipeline: (id: string) => Promise.resolve(local.publishPipeline(id)),
+    createPipeline: (...args: Parameters<typeof local.createPipeline>) =>
+      Promise.resolve(local.createPipeline(...args)),
+  };
+});
+
 import PipelinesPage, {
   parseStatusParam,
   STATUS_KEYS,
@@ -67,23 +85,32 @@ import {
 // Helpers
 // ---------------------------------------------------------------------------
 
-function renderPage(initialEntry = '/pipelines') {
+async function renderPage(initialEntry = '/pipelines') {
   // Inline route mount so `useSearchParams` and `useNavigate` work normally.
   // The catch-all `/pipelines/:rest*` route absorbs navigations triggered by
   // row clicks (we don't render the editor, just need the URL to update).
-  return render(
-    <MemoryRouter initialEntries={[initialEntry]}>
-      <ToastProvider>
-        <Routes>
-          <Route path="/pipelines" element={<PipelinesPage />} />
-          <Route
-            path="/pipelines/:id"
-            element={<div data-testid="navigated-to-editor" />}
-          />
-        </Routes>
-      </ToastProvider>
-    </MemoryRouter>,
-  );
+  await act(async () => {
+    render(
+      <MemoryRouter initialEntries={[initialEntry]}>
+        <ToastProvider>
+          <Routes>
+            <Route path="/pipelines" element={<PipelinesPage />} />
+            <Route
+              path="/pipelines/:id"
+              element={<div data-testid="navigated-to-editor" />}
+            />
+          </Routes>
+        </ToastProvider>
+      </MemoryRouter>,
+    );
+  });
+}
+
+async function enterSelectionMode() {
+  await act(async () => {
+    fireEvent.click(screen.getByTestId('pipeline-select-all'));
+    fireEvent.click(screen.getByTestId('pipeline-select-all'));
+  });
 }
 
 function seedThree(): string[] {
@@ -147,9 +174,9 @@ describe('<PipelinesPage/> bulk actions (new toolbar)', () => {
   // Master select-all-visible checkbox + indeterminate state
   // -------------------------------------------------------------------------
 
-  test('header select-all-visible toggles every visible row in one click', () => {
+  test('header select-all-visible toggles every visible row in one click', async () => {
     const [idA, idB, idC] = seedThree();
-    renderPage();
+    await renderPage();
 
     const master = screen.getByTestId('pipeline-select-all') as HTMLInputElement;
 
@@ -177,12 +204,12 @@ describe('<PipelinesPage/> bulk actions (new toolbar)', () => {
     expect(screen.queryByTestId('bulk-action-bar')).not.toBeInTheDocument();
   });
 
-  test('master checkbox shows indeterminate when only some rows are selected', () => {
+  test('master checkbox shows indeterminate when only some rows are selected', async () => {
     const [idA] = seedThree();
-    renderPage();
+    await renderPage();
 
-    // Pick exactly one row through its individual checkbox.
-    fireEvent.click(screen.getByTestId('select-toggle-btn'));
+    // Enter selection mode so per-row checkboxes are visible, then pick one row.
+    await enterSelectionMode();
     fireEvent.click(screen.getByTestId(`pipeline-select-${idA}`));
 
     const master = screen.getByTestId('pipeline-select-all') as HTMLInputElement;
@@ -194,11 +221,11 @@ describe('<PipelinesPage/> bulk actions (new toolbar)', () => {
   // Shift-click range select
   // -------------------------------------------------------------------------
 
-  test('shift-clicking a row checkbox selects the inclusive range from the last click', () => {
+  test('shift-clicking a row checkbox selects the inclusive range from the last click', async () => {
     seedThree();
-    renderPage();
+    await renderPage();
 
-    fireEvent.click(screen.getByTestId('select-toggle-btn'));
+    await enterSelectionMode();
 
     // Sort visible row order: cards default-sort by `updatedAt desc`. Pulling
     // ids from the DOM order keeps the test robust against ordering changes.
@@ -226,35 +253,35 @@ describe('<PipelinesPage/> bulk actions (new toolbar)', () => {
   // Bulk publish — only flips drafts; skips already-published
   // -------------------------------------------------------------------------
 
-  test('Publish selected sets every selected draft to status="published"', () => {
+  test('Publish selected sets every selected draft to status="published"', async () => {
     const [idA, idB] = seedThree();
-    renderPage();
+    await renderPage();
 
     expect(loadPipeline(idA)?.status).toBe('draft');
     expect(loadPipeline(idB)?.status).toBe('draft');
 
-    fireEvent.click(screen.getByTestId('select-toggle-btn'));
+    await enterSelectionMode();
     fireEvent.click(screen.getByTestId(`pipeline-select-${idA}`));
     fireEvent.click(screen.getByTestId(`pipeline-select-${idB}`));
 
-    fireEvent.click(screen.getByTestId('bulk-publish'));
+    await act(async () => { fireEvent.click(screen.getByTestId('bulk-publish')); });
 
     expect(loadPipeline(idA)?.status).toBe('published');
     expect(loadPipeline(idB)?.status).toBe('published');
   });
 
-  test('Publish selected skips already-published and reflects the count in the toast', () => {
+  test('Publish selected skips already-published and reflects the count in the toast', async () => {
     const [idA, idB, idC] = seedThree();
     publishPipeline(idA); // pre-publish A so the bulk action skips it.
 
-    renderPage();
+    await renderPage();
 
-    fireEvent.click(screen.getByTestId('select-toggle-btn'));
+    await enterSelectionMode();
     fireEvent.click(screen.getByTestId(`pipeline-select-${idA}`));
     fireEvent.click(screen.getByTestId(`pipeline-select-${idB}`));
     fireEvent.click(screen.getByTestId(`pipeline-select-${idC}`));
 
-    fireEvent.click(screen.getByTestId('bulk-publish'));
+    await act(async () => { fireEvent.click(screen.getByTestId('bulk-publish')); });
 
     // Pre-published A is left alone; B and C become published.
     expect(loadPipeline(idA)?.status).toBe('published');
@@ -269,60 +296,60 @@ describe('<PipelinesPage/> bulk actions (new toolbar)', () => {
   // Bulk archive — toggles
   // -------------------------------------------------------------------------
 
-  test('Archive selected flips drafts to "archived"; running again unarchives back to draft', () => {
+  test('Archive selected flips drafts to "archived"; running again unarchives back to draft', async () => {
     const [idA, idB] = seedThree();
-    renderPage();
+    await renderPage();
 
-    fireEvent.click(screen.getByTestId('select-toggle-btn'));
+    await enterSelectionMode();
     fireEvent.click(screen.getByTestId(`pipeline-select-${idA}`));
     fireEvent.click(screen.getByTestId(`pipeline-select-${idB}`));
 
     // First archive: draft → archived.
-    fireEvent.click(screen.getByTestId('bulk-archive'));
+    await act(async () => { fireEvent.click(screen.getByTestId('bulk-archive')); });
     expect(loadPipeline(idA)?.status).toBe('archived');
     expect(loadPipeline(idB)?.status).toBe('archived');
 
     // Selection persists across archive (the persistence layer changes
     // status; the in-memory selected set is untouched). The bulk-action bar
     // is therefore still visible — click Archive again to toggle back.
-    fireEvent.click(screen.getByTestId('bulk-archive'));
+    await act(async () => { fireEvent.click(screen.getByTestId('bulk-archive')); });
 
     expect(loadPipeline(idA)?.status).toBe('draft');
     expect(loadPipeline(idB)?.status).toBe('draft');
   });
 
   // -------------------------------------------------------------------------
-  // Bulk delete with window.confirm
+  // Bulk delete with confirmation modal
   // -------------------------------------------------------------------------
 
-  test('Delete selected with confirm denied is a no-op (storage untouched)', () => {
+  test('Delete selected with confirm denied is a no-op (storage untouched)', async () => {
     const [idA, idB] = seedThree();
-    renderPage();
+    await renderPage();
 
-    fireEvent.click(screen.getByTestId('select-toggle-btn'));
+    await enterSelectionMode();
     fireEvent.click(screen.getByTestId(`pipeline-select-${idA}`));
     fireEvent.click(screen.getByTestId(`pipeline-select-${idB}`));
 
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
     fireEvent.click(screen.getByTestId('bulk-delete-confirm-prompt'));
-    confirmSpy.mockRestore();
+    // Modal opens — click Cancel to abort.
+    fireEvent.click(screen.getByTestId('bulk-delete-cancel'));
 
     expect(listPipelines()).toHaveLength(3);
     // Selection bar is still visible (action was cancelled).
     expect(screen.getByTestId('bulk-action-bar')).toBeInTheDocument();
   });
 
-  test('Delete selected with confirm accepted removes them from storage and the list', () => {
+  test('Delete selected with confirm accepted removes them from storage and the list', async () => {
     const [idA, idB, idC] = seedThree();
-    renderPage();
+    await renderPage();
 
-    fireEvent.click(screen.getByTestId('select-toggle-btn'));
+    await enterSelectionMode();
     fireEvent.click(screen.getByTestId(`pipeline-select-${idA}`));
     fireEvent.click(screen.getByTestId(`pipeline-select-${idC}`));
 
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
     fireEvent.click(screen.getByTestId('bulk-delete-confirm-prompt'));
-    confirmSpy.mockRestore();
+    // Modal opens — confirm the deletion.
+    await act(async () => { fireEvent.click(screen.getByTestId('bulk-delete-confirm')); });
 
     const remaining = listPipelines().map((e) => e.id);
     expect(remaining).toEqual([idB]);
@@ -336,11 +363,11 @@ describe('<PipelinesPage/> bulk actions (new toolbar)', () => {
   // Export selected as JSON — single combined file
   // -------------------------------------------------------------------------
 
-  test('Export selected as JSON downloads pipelines-{ts}.json with full PipelineDefinition objects', () => {
+  test('Export selected as JSON downloads pipelines-{ts}.json with full PipelineDefinition objects', async () => {
     const [idA, idB] = seedThree();
-    renderPage();
+    await renderPage();
 
-    fireEvent.click(screen.getByTestId('select-toggle-btn'));
+    await enterSelectionMode();
     fireEvent.click(screen.getByTestId(`pipeline-select-${idA}`));
     fireEvent.click(screen.getByTestId(`pipeline-select-${idB}`));
 
@@ -370,7 +397,7 @@ describe('<PipelinesPage/> bulk actions (new toolbar)', () => {
         return el;
       });
 
-    fireEvent.click(screen.getByTestId('bulk-export-json'));
+    await act(async () => { fireEvent.click(screen.getByTestId('bulk-export-json')); });
 
     expect(downloadName).toMatch(/^pipelines-.+\.json$/);
     expect(captured).not.toBeNull();
@@ -396,12 +423,12 @@ describe('<PipelinesPage/> bulk actions (new toolbar)', () => {
   // URL-bound status filter
   // -------------------------------------------------------------------------
 
-  test('status URL param filters down to matching rows on first mount', () => {
+  test('status URL param filters down to matching rows on first mount', async () => {
     const [idA] = seedThree();
     publishPipeline(idA);
 
     // ?status=published — A is published; B/C are draft and should be hidden.
-    renderPage('/pipelines?status=published');
+    await renderPage('/pipelines?status=published');
 
     expect(screen.getByTestId(`pipeline-card-${idA}`)).toBeInTheDocument();
     // Drafts are hidden.
@@ -409,9 +436,9 @@ describe('<PipelinesPage/> bulk actions (new toolbar)', () => {
     expect(grid.querySelectorAll('[data-testid^="pipeline-card-"]').length).toBe(1);
   });
 
-  test('toggling a status chip writes ?status= to the URL (multi-select round-trip)', () => {
+  test('toggling a status chip writes ?status= to the URL (multi-select round-trip)', async () => {
     seedThree();
-    renderPage();
+    await renderPage();
 
     // The default (no param) hides archived. Click the Archived chip → it
     // flips on, the URL gets ?status=draft,published,archived encoded.
@@ -433,7 +460,7 @@ describe('<PipelinesPage/> bulk actions (new toolbar)', () => {
       .toBe('false');
   });
 
-  test('default URL hides archived pipelines from the list', () => {
+  test('default URL hides archived pipelines from the list', async () => {
     const [idA, idB, idC] = seedThree();
     // Manually set status for the third pipeline to archived (skip the
     // bulk-archive flow to keep this test focused on rendering).
@@ -445,7 +472,7 @@ describe('<PipelinesPage/> bulk actions (new toolbar)', () => {
       savePipeline(def);
     }
 
-    renderPage();
+    await renderPage();
 
     expect(screen.getByTestId(`pipeline-card-${idA}`)).toBeInTheDocument();
     expect(screen.getByTestId(`pipeline-card-${idB}`)).toBeInTheDocument();
@@ -456,9 +483,9 @@ describe('<PipelinesPage/> bulk actions (new toolbar)', () => {
   // Existing per-row click navigation must still work outside selection mode
   // -------------------------------------------------------------------------
 
-  test('row click still navigates to the editor when no checkbox is selected', () => {
+  test('row click still navigates to the editor when no checkbox is selected', async () => {
     const [idA] = seedThree();
-    renderPage();
+    await renderPage();
 
     // No selection mode toggled, no rows selected → clicking the card body
     // routes to the editor.
@@ -471,11 +498,11 @@ describe('<PipelinesPage/> bulk actions (new toolbar)', () => {
   // Clear selection
   // -------------------------------------------------------------------------
 
-  test('Clear button empties the selection without touching storage', () => {
+  test('Clear button empties the selection without touching storage', async () => {
     const [idA, idB] = seedThree();
-    renderPage();
+    await renderPage();
 
-    fireEvent.click(screen.getByTestId('select-toggle-btn'));
+    await enterSelectionMode();
     fireEvent.click(screen.getByTestId(`pipeline-select-${idA}`));
     fireEvent.click(screen.getByTestId(`pipeline-select-${idB}`));
     expect(screen.getByTestId('bulk-count')).toHaveTextContent('2 selected');

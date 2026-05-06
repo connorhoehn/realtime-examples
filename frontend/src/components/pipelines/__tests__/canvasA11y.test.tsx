@@ -35,6 +35,24 @@ vi.mock('../context/PipelineRunsContext', async () => {
   };
 });
 
+// Delegate remote pipeline storage to localStorage so PipelineEditorProvider
+// can resolve the definition without spinning up a real API server.
+vi.mock('../persistence/pipelineStorageRemote', async () => {
+  const local = await import('../persistence/pipelineStorage');
+  return {
+    listPipelines: () => Promise.resolve(local.listPipelines()),
+    loadPipeline: (id: string) => Promise.resolve(local.loadPipeline(id)),
+    savePipeline: (def: Parameters<typeof local.savePipeline>[0]) => {
+      local.savePipeline(def);
+      return Promise.resolve(def);
+    },
+    deletePipeline: (id: string) => Promise.resolve(local.deletePipeline(id)),
+    publishPipeline: (id: string) => Promise.resolve(local.publishPipeline(id)),
+    createPipeline: (...args: Parameters<typeof local.createPipeline>) =>
+      Promise.resolve(local.createPipeline(...args)),
+  };
+});
+
 import PipelineCanvas, {
   topologicalNodeOrder,
 } from '../canvas/PipelineCanvas';
@@ -96,13 +114,15 @@ function makeDef(): PipelineDefinition {
   };
 }
 
-function renderCanvas(def: PipelineDefinition): ReactNode {
+async function renderCanvas(def: PipelineDefinition) {
   savePipeline(def);
-  return render(
-    <PipelineEditorProvider pipelineId={def.id}>
-      <PipelineCanvas />
-    </PipelineEditorProvider>,
-  ) as unknown as ReactNode;
+  await act(async () => {
+    render(
+      <PipelineEditorProvider pipelineId={def.id}>
+        <PipelineCanvas />
+      </PipelineEditorProvider>,
+    );
+  });
 }
 
 // Convenience getter — the wrapper div React Flow assigns `data-id` to.
@@ -176,17 +196,17 @@ describe('topologicalNodeOrder', () => {
 });
 
 describe('Pipeline canvas — ARIA attributes', () => {
-  test('canvas wrapper has role="application" and a descriptive aria-label', () => {
-    renderCanvas(makeDef());
+  test('canvas wrapper has role="application" and a descriptive aria-label', async () => {
+    await renderCanvas(makeDef());
     const canvas = screen.getByTestId('pipeline-canvas');
     expect(canvas).toHaveAttribute('role', 'application');
     expect(canvas).toHaveAttribute('aria-label', 'Pipeline editor canvas');
     expect(canvas).toHaveAttribute('tabindex', '0');
   });
 
-  test('each node carries role="button", aria-label, aria-selected, data-node-state', () => {
+  test('each node carries role="button", aria-label, aria-selected, data-node-state', async () => {
     const def = makeDef();
-    renderCanvas(def);
+    await renderCanvas(def);
     // The BaseNode renders inside the React Flow wrapper. Find the inner
     // a11y-marked div via its data-pipeline-node attribute.
     const cards = document.querySelectorAll('[data-pipeline-node="true"]');
@@ -200,8 +220,8 @@ describe('Pipeline canvas — ARIA attributes', () => {
     });
   });
 
-  test('LLM node aria-label includes model + system prompt summary', () => {
-    renderCanvas(makeDef());
+  test('LLM node aria-label includes model + system prompt summary', async () => {
+    await renderCanvas(makeDef());
     // Only one LLM node in the fixture — query by its model name in the label.
     const llmCard = document.querySelector(
       '[data-pipeline-node="true"][aria-label*="claude-opus-4"]',
@@ -216,8 +236,8 @@ describe('Pipeline canvas — ARIA attributes', () => {
 });
 
 describe('Pipeline canvas — keyboard navigation', () => {
-  test('Enter on a focused node selects it; Escape clears selection', () => {
-    renderCanvas(makeDef());
+  test('Enter on a focused node selects it; Escape clears selection', async () => {
+    await renderCanvas(makeDef());
     const llmWrapper = rfNodeWrapper('llm-1');
     expect(llmWrapper).not.toBeNull();
     const inner = llmWrapper!.querySelector<HTMLElement>('[data-pipeline-node="true"]');
@@ -244,8 +264,8 @@ describe('Pipeline canvas — keyboard navigation', () => {
     expect(llmInnerCleared?.getAttribute('aria-selected')).toBe('false');
   });
 
-  test('Space behaves like Enter for selection', () => {
-    renderCanvas(makeDef());
+  test('Space behaves like Enter for selection', async () => {
+    await renderCanvas(makeDef());
     const wrapper = rfNodeWrapper('action-1');
     const inner = wrapper!.querySelector<HTMLElement>('[data-pipeline-node="true"]');
     act(() => {
@@ -256,9 +276,9 @@ describe('Pipeline canvas — keyboard navigation', () => {
     expect(after?.getAttribute('aria-selected')).toBe('true');
   });
 
-  test('Delete on the selected node removes it from the definition', () => {
+  test('Delete on the selected node removes it from the definition', async () => {
     const def = makeDef();
-    renderCanvas(def);
+    await renderCanvas(def);
     const llmWrapper = rfNodeWrapper('llm-1');
     const inner = llmWrapper!.querySelector<HTMLElement>('[data-pipeline-node="true"]');
     act(() => {
@@ -270,9 +290,9 @@ describe('Pipeline canvas — keyboard navigation', () => {
     expect(rfNodeWrapper('llm-1')).toBeNull();
   });
 
-  test('Backspace also removes the selected node', () => {
+  test('Backspace also removes the selected node', async () => {
     const def = makeDef();
-    renderCanvas(def);
+    await renderCanvas(def);
     const wrapper = rfNodeWrapper('action-1');
     const inner = wrapper!.querySelector<HTMLElement>('[data-pipeline-node="true"]');
     act(() => {
@@ -283,9 +303,9 @@ describe('Pipeline canvas — keyboard navigation', () => {
     expect(rfNodeWrapper('action-1')).toBeNull();
   });
 
-  test('Shift+ArrowRight nudges the selected node 8px to the right', () => {
+  test('Shift+ArrowRight nudges the selected node 8px to the right', async () => {
     const def = makeDef();
-    renderCanvas(def);
+    await renderCanvas(def);
     const wrapper = rfNodeWrapper('llm-1');
     const inner = wrapper!.querySelector<HTMLElement>('[data-pipeline-node="true"]');
     act(() => {
@@ -307,9 +327,9 @@ describe('Pipeline canvas — keyboard navigation', () => {
     expect(updatedTransform).toMatch(/translate\(328/);
   });
 
-  test('arrow keys without Shift do not nudge', () => {
+  test('arrow keys without Shift do not nudge', async () => {
     const def = makeDef();
-    renderCanvas(def);
+    await renderCanvas(def);
     const wrapper = rfNodeWrapper('llm-1');
     const inner = wrapper!.querySelector<HTMLElement>('[data-pipeline-node="true"]');
     act(() => {
@@ -322,9 +342,9 @@ describe('Pipeline canvas — keyboard navigation', () => {
     expect(afterX).toBe(beforeX);
   });
 
-  test('canvas keyboard handler bails when target is an input', () => {
+  test('canvas keyboard handler bails when target is an input', async () => {
     const def = makeDef();
-    renderCanvas(def);
+    await renderCanvas(def);
     // Mount an input inside the canvas and dispatch a keypress from it.
     const canvas = screen.getByTestId('pipeline-canvas');
     const input = document.createElement('input');
