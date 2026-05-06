@@ -10,6 +10,7 @@ import type { CSSProperties } from 'react';
 import type { TransformNodeData, TransformType } from '../../../../types/pipeline';
 import { fieldStyle, colors } from '../../../../constants/styles';
 import CodeEditor from '../../../shared/CodeEditor';
+import RetryPolicyEditor from '../RetryPolicyEditor';
 
 export interface TransformConfigProps {
   data: TransformNodeData;
@@ -98,6 +99,12 @@ export default function TransformConfig({ data, onChange }: TransformConfigProps
           Otherwise merges into root context.
         </div>
       </div>
+
+      {/* Retry policy (hub#1289) */}
+      <RetryPolicyEditor
+        value={data.retryPolicy}
+        onChange={(next) => onChange({ retryPolicy: next })}
+      />
 
       {/* Preview area (inert Phase 1) */}
       <div>

@@ -11,6 +11,7 @@ import type { CSSProperties } from 'react';
 import type { LLMNodeData, LLMProvider } from '../../../../types/pipeline';
 import { fieldStyle, saveBtnStyle, colors } from '../../../../constants/styles';
 import CodeEditor from '../../../shared/CodeEditor';
+import RetryPolicyEditor from '../RetryPolicyEditor';
 
 export interface LLMConfigProps {
   data: LLMNodeData;
@@ -215,6 +216,13 @@ export default function LLMConfig({ data, onChange }: LLMConfigProps) {
               </label>
               <div style={helpStyle}>Stream tokens as they are generated.</div>
             </div>
+
+            {/* Retry policy (hub#1289). Currently consulted only by action
+                nodes in distributed-core; LLM auto-retry awaits hub#1686. */}
+            <RetryPolicyEditor
+              value={data.retryPolicy}
+              onChange={(next) => onChange({ retryPolicy: next })}
+            />
           </div>
         )}
       </div>

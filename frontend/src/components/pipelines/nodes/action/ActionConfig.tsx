@@ -16,6 +16,7 @@
 import type { CSSProperties } from 'react';
 import type { ActionNodeData, ActionType } from '../../../../types/pipeline';
 import { fieldStyle, colors } from '../../../../constants/styles';
+import RetryPolicyEditor from '../RetryPolicyEditor';
 
 export interface ActionConfigProps {
   data: ActionNodeData;
@@ -117,6 +118,13 @@ export default function ActionConfig({ data, onChange }: ActionConfigProps) {
         </label>
         <div style={helpStyle}>This action is safe to retry.</div>
       </div>
+
+      {/* Retry policy (hub#1289) — canonical retryPolicy field, separate from
+          the legacy config.retryCount UI below. */}
+      <RetryPolicyEditor
+        value={data.retryPolicy}
+        onChange={(next) => onChange({ retryPolicy: next })}
+      />
 
       {/* On error */}
       <div>
