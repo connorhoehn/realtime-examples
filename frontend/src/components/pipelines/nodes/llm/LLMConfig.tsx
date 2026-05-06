@@ -34,6 +34,14 @@ const MODELS_BY_PROVIDER: Record<LLMProvider, string[]> = {
     'claude-sonnet-4-6',
     'claude-haiku-4-5-20251001',
   ],
+  'claude-code': [
+    'opus',
+    'sonnet',
+    'haiku',
+    'claude-opus-4-7',
+    'claude-sonnet-4-6',
+    'claude-haiku-4-5-20251001',
+  ],
 };
 
 const VARIABLES = [
@@ -83,6 +91,7 @@ export default function LLMConfig({ data, onChange }: LLMConfigProps) {
         >
           <option value="anthropic">Anthropic</option>
           <option value="bedrock">Bedrock</option>
+          <option value="claude-code">Claude Code (subprocess)</option>
         </select>
       </div>
 

@@ -40,7 +40,7 @@ export interface TriggerNodeData {
   webhookPath?: string;
 }
 
-export type LLMProvider = 'anthropic' | 'bedrock';
+export type LLMProvider = 'anthropic' | 'bedrock' | 'claude-code';
 
 export interface LLMNodeData {
   type: 'llm';

@@ -132,3 +132,7 @@ data/
 # agent-hub shard transients
 .agent-hub/*.db-wal
 .agent-hub/*.db-shm
+
+# Claude Code OAuth creds extracted from Keychain by Tiltfile;
+# mounted into social-api pod for the `claude-code` provider.
+.tilt-claude/

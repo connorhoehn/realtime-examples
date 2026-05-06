@@ -18,7 +18,7 @@ RUN npx tsc --project tsconfig.build.json; test -f dist/index.js
 
 # Stage 2: Runtime
 FROM node:20-alpine
-RUN apk add --no-cache curl git openssh-client python3 make g++
+RUN apk add --no-cache curl git openssh-client python3 make g++ ripgrep
 RUN addgroup -g 1001 -S nodejs && adduser -S socialapi -u 1001 -G nodejs
 WORKDIR /app
 COPY package*.json tsconfig.json tsconfig.build.json ./
@@ -27,6 +27,9 @@ RUN mkdir -p -m 0700 ~/.ssh && ssh-keyscan github.com >> ~/.ssh/known_hosts
 RUN --mount=type=ssh \
     npm config set strict-ssl false && \
     npm ci && npm cache clean --force
+# Claude Code CLI for the 'claude-code' LLM provider — shells out to
+# `claude -p` using OAuth creds mounted at /root/.claude in dev.
+RUN npm install -g @anthropic-ai/claude-code && npm cache clean --force
 COPY --from=build /app/dist ./dist/
 COPY src/ ./src/
 RUN chown -R socialapi:nodejs /app

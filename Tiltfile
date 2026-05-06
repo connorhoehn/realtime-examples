@@ -119,6 +119,27 @@ local_resource(
     auto_init=True,
 )
 
+# --- Claude Code OAuth credential extraction (macOS host only) ---
+# The `claude-code` LLM provider in social-api shells out to `claude -p`,
+# which on Linux reads OAuth tokens from ~/.claude/.credentials.json. On
+# macOS the same tokens live in Keychain instead. This local_resource
+# extracts the Keychain entry once at tilt-up and writes the credentials
+# into ./.tilt-claude/.credentials.json (gitignored). The Helm chart
+# mounts that directory into the social-api pod at /root/.claude. Run
+# `tilt trigger claude-creds-extract` to refresh after token rotation.
+local_resource(
+    'claude-creds-extract',
+    cmd=(
+        'mkdir -p .tilt-claude && '
+        'security find-generic-password -s "Claude Code-credentials" -w '
+        '> .tilt-claude/.credentials.json && '
+        'chmod 600 .tilt-claude/.credentials.json && '
+        'echo "[claude-creds] extracted to .tilt-claude/.credentials.json"'
+    ),
+    labels=['setup'],
+    auto_init=True,
+)
+
 # --- DynamoDB table setup (runs once after DynamoDB is ready) ---
 # DDB_TABLE_PREFIX defaults to empty in standalone mode; values-shared-local.yaml
 # sets it to "gateway_" so multiple projects can share one DynamoDB-local

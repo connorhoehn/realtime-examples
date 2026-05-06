@@ -9,5 +9,8 @@
   "replicas" .Values.socialApi.replicaCount
   "resources" .Values.socialApi.resources
   "probes" (dict "livenessPath" "/health" "readinessPath" "/health")
+  "extraVolumes" .Values.socialApi.extraVolumes
+  "extraVolumeMounts" .Values.socialApi.extraVolumeMounts
+  "podSecurityContext" .Values.socialApi.podSecurityContext
 ) }}
 {{- end }}

@@ -1,8 +1,9 @@
 import type { LLMClient } from '../LLMClient';
 import { AnthropicLLMClient } from '../AnthropicLLMClient';
 import { BedrockLLMClient } from '../BedrockLLMClient';
+import { ClaudeCodeLLMClient } from '../ClaudeCodeLLMClient';
 
-export type LLMProvider = 'anthropic' | 'bedrock';
+export type LLMProvider = 'anthropic' | 'bedrock' | 'claude-code';
 
 export function createLLMClient(provider?: LLMProvider): LLMClient {
   const resolved: LLMProvider =
@@ -13,6 +14,8 @@ export function createLLMClient(provider?: LLMProvider): LLMClient {
   switch (resolved) {
     case 'bedrock':
       return new BedrockLLMClient();
+    case 'claude-code':
+      return new ClaudeCodeLLMClient();
     case 'anthropic':
     default:
       return new AnthropicLLMClient();

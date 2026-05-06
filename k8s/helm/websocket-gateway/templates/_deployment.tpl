@@ -14,6 +14,9 @@ Expected dict keys:
   probes      - dict: { livenessPath, readinessPath }  (optional; omitted if nil)
   terminationGracePeriodSeconds - optional int (default 30)
   preStopSleepSeconds - optional int (default 10; set to 0 to omit lifecycle)
+  extraVolumes - optional list, rendered into spec.template.spec.volumes
+  extraVolumeMounts - optional list, rendered into the container's volumeMounts
+  podSecurityContext - optional dict, rendered into spec.template.spec.securityContext
 */}}
 {{- define "websocket-gateway.deployment" -}}
 {{- $root := .root -}}
@@ -40,6 +43,14 @@ spec:
         app.kubernetes.io/component: {{ .component }}
     spec:
       terminationGracePeriodSeconds: {{ $grace }}
+      {{- with .podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .extraVolumes }}
+      volumes:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       containers:
         - name: {{ .name }}
           image: "{{ .image.repository }}:{{ .image.tag }}"
@@ -51,6 +62,10 @@ spec:
           envFrom:
             - configMapRef:
                 name: {{ include "websocket-gateway.fullname" $root }}-{{ .envFromConfigMap }}
+          {{- with .extraVolumeMounts }}
+          volumeMounts:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           {{- if gt (int $preStop) 0 }}
           lifecycle:
             preStop:

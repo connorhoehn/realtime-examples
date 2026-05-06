@@ -54,11 +54,33 @@ socialApi:
     AWS_ACCESS_KEY_ID: DUMMYIDEXAMPLE
     AWS_SECRET_ACCESS_KEY: DUMMYEXAMPLEKEY000000000000000000000000000
     AWS_REGION: us-east-1
-    PIPELINE_LLM_PROVIDER: bedrock
+    PIPELINE_LLM_PROVIDER: claude-code
     PIPELINE_RUN_PERSISTENCE_ENABLED: "true"
     COGNITO_REGION: us-east-1
     COGNITO_USER_POOL_ID: us-east-1_localdev000
     EVENT_BUS_NAME: social-events
+    HOME: /root
+  # Local-dev only: run as root so the hostPath-mounted ~/.claude creds
+  # (whose owner uid is the host user, typically 501) are readable. The
+  # production overlay (values-production.yaml) disables socialApi entirely.
+  podSecurityContext:
+    runAsUser: 0
+    runAsGroup: 0
+    fsGroup: 0
+  # Mounts the host's Claude Code OAuth credentials into the pod so the
+  # `claude-code` provider can shell out to `claude -p` using the operator's
+  # subscription. The Tilt local_resource `claude-creds-extract` writes the
+  # credentials.json into ./.tilt-claude on `tilt up`. Colima exposes the
+  # macOS home dir to the VM at the same path, so hostPath works directly.
+  extraVolumes:
+    - name: claude-creds
+      hostPath:
+        path: /Users/dev/Projects/websocket-gateway/.tilt-claude
+        type: DirectoryOrCreate
+  extraVolumeMounts:
+    - name: claude-creds
+      mountPath: /root/.claude
+      readOnly: false
 
 redis:
   enabled: true

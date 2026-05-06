@@ -99,12 +99,15 @@ export interface PipelineHealth {
  *
  *  - `anthropic` (default): requires `ANTHROPIC_API_KEY`.
  *  - `bedrock`: requires `AWS_REGION` (or relies on the AWS SDK default chain).
+ *  - `claude-code`: assumes the host CLI session is mounted; presence of
+ *    the credentials file is checked at call time, not here.
  *  - anything else: not configured.
  */
 export function hasLLMConfig(): boolean {
   const provider = process.env.PIPELINE_LLM_PROVIDER ?? 'anthropic';
-  if (provider === 'anthropic') return !!process.env.ANTHROPIC_API_KEY;
-  if (provider === 'bedrock')   return !!(process.env.AWS_REGION ?? true);
+  if (provider === 'anthropic')   return !!process.env.ANTHROPIC_API_KEY;
+  if (provider === 'bedrock')     return !!(process.env.AWS_REGION ?? true);
+  if (provider === 'claude-code') return true;
   return false;
 }
 
