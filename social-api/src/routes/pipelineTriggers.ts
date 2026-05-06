@@ -880,7 +880,7 @@ pipelineApprovalsRouter.post(
 export const pipelineBreakpointRouter = Router({ mergeParams: true });
 
 interface ResolveBreakpointRequest {
-  action?: 'continue' | 'resume_all';
+  action?: 'continue' | 'step_over' | 'resume_all';
 }
 
 pipelineBreakpointRouter.post(
@@ -902,8 +902,8 @@ pipelineBreakpointRouter.post(
     });
 
     const action = body.action ?? 'continue';
-    if (action !== 'continue' && action !== 'resume_all') {
-      throw new ValidationError("action must be 'continue' or 'resume_all'");
+    if (action !== 'continue' && action !== 'step_over' && action !== 'resume_all') {
+      throw new ValidationError("action must be 'continue', 'step_over', or 'resume_all'");
     }
 
     const bridge = getPipelineBridge();

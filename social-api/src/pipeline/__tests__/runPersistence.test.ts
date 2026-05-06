@@ -18,7 +18,7 @@ describe('RunPersistenceService', () => {
     const fixture = new FixtureLLMClient(['ok']);
     const { shutdown } = await bootstrapPipeline({
       llmClient: fixture,
-      runRepository: mockRepository as unknown as PipelineRunRepository,
+      pipelineRunRepository: mockRepository as unknown as PipelineRunRepository,
     });
     cleanup = shutdown;
   });

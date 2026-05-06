@@ -19,7 +19,7 @@
 //   - Debugging: isolate failures to specific nodes
 
 import { Router } from 'express';
-import { randomUUID } from 'crypto';
+
 import { trace, SpanStatusCode } from '@opentelemetry/api';
 import { asyncHandler, NotFoundError, ValidationError } from '../middleware/error-handler';
 import { idempotency } from '../middleware/idempotency';
@@ -96,7 +96,10 @@ pipelineRetryRouter.post(
       throw new NotFoundError(`Pipeline ${pipelineId} not found`);
     }
 
-    const targetNode = definition.nodes.find((n) => n.id === nodeId);
+    const nodes = Array.isArray(definition.nodes)
+      ? (definition.nodes as Array<{ id: string }>)
+      : [];
+    const targetNode = nodes.find((n) => n.id === nodeId);
     if (!targetNode) {
       throw new ValidationError(
         `Node ${nodeId} not found in pipeline ${pipelineId}`,
@@ -127,7 +130,7 @@ pipelineRetryRouter.post(
     // 2. Special metadata indicating this is a partial retry
     // 3. Context from all succeeded upstream nodes
     const retryPayload = {
-      ...originalRun.triggerPayload,
+      ...(body.inputs ?? {}),
       __retry: {
         originalRunId: runId,
         retryFromNodeId: nodeId,
@@ -135,26 +138,24 @@ pipelineRetryRouter.post(
       },
     };
 
-    const newRunId = randomUUID();
     const span = tracer.startSpan('pipeline.retry_from_node', {
       attributes: {
         'pipeline.id': pipelineId,
         'pipeline.original_run_id': runId,
-        'pipeline.new_run_id': newRunId,
         'pipeline.retry_from_node': nodeId,
         'user.id': userId,
       },
     });
 
     try {
-      await bridge.trigger({
-        runId: newRunId,
+      const { runId: newRunId } = await bridge.trigger({
         pipelineId,
-        payload: retryPayload,
-        userId,
+        triggerPayload: retryPayload,
+        triggeredBy: { userId },
       });
+      span.setAttribute('pipeline.new_run_id', newRunId);
 
-      recordPipelineTrigger(pipelineId, 'retry_from_node');
+      recordPipelineTrigger();
       reqLog.info(
         { newRunId, originalRunId: runId, retryFromNodeId: nodeId },
         'Retry from node triggered',
@@ -177,7 +178,7 @@ pipelineRetryRouter.post(
         at: new Date().toISOString(),
       });
     } catch (err) {
-      recordPipelineError(pipelineId, 'retry_from_node');
+      recordPipelineError('retry_from_node');
       span.recordException(err as Error);
       span.setStatus({ code: SpanStatusCode.ERROR, message: (err as Error).message });
       span.end();

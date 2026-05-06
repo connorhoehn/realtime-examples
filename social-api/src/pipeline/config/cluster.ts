@@ -315,7 +315,7 @@ export function resolveRaftConfigOverrides(): Partial<Omit<RaftConfig, 'dataDir'
   const electionTimeoutMax = process.env.RAFT_ELECTION_TIMEOUT_MAX;
   const heartbeatInterval = process.env.RAFT_HEARTBEAT_INTERVAL;
   if (electionTimeoutMin !== undefined || electionTimeoutMax !== undefined || heartbeatInterval !== undefined) {
-    overrides.timerConfig = {};
+    overrides.timerConfig = { ...DEFAULT_RAFT_CONFIG.timerConfig };
     if (electionTimeoutMin !== undefined && electionTimeoutMin !== '') {
       const parsed = Number(electionTimeoutMin);
       if (!Number.isFinite(parsed) || parsed <= 0 || !Number.isInteger(parsed)) {

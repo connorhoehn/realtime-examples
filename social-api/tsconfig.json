@@ -9,7 +9,10 @@
     "strict": true,
     "esModuleInterop": true,
     "skipLibCheck": true,
-    "resolveJsonModule": true
+    "resolveJsonModule": true,
+    "paths": {
+      "distributed-core/testing": ["./node_modules/distributed-core/dist/testing/index"]
+    }
   },
   "ts-node": {
     "files": true

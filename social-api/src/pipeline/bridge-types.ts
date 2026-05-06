@@ -33,7 +33,7 @@ export interface PipelineBridge {
   resolveBreakpoint?(
     runId: string,
     stepId: string,
-    action?: 'continue' | 'resume_all',
+    action?: 'continue' | 'step_over' | 'resume_all',
   ): void;
   getRun(runId: string): Promise<PipelineRunSnapshot | null> | PipelineRunSnapshot | null;
   getHistory(runId: string, fromVersion: number): Promise<BusEvent[]> | BusEvent[];

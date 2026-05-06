@@ -129,13 +129,7 @@ local_resource(
 # `tilt trigger claude-creds-extract` to refresh after token rotation.
 local_resource(
     'claude-creds-extract',
-    cmd=(
-        'mkdir -p .tilt-claude && '
-        'security find-generic-password -s "Claude Code-credentials" -w '
-        '> .tilt-claude/.credentials.json && '
-        'chmod 600 .tilt-claude/.credentials.json && '
-        'echo "[claude-creds] extracted to .tilt-claude/.credentials.json"'
-    ),
+    cmd='mkdir -p .tilt-claude && security find-generic-password -s "Claude Code-credentials" -w > .tilt-claude/.credentials.json && chmod 600 .tilt-claude/.credentials.json && echo "[claude-creds] extracted to .tilt-claude/.credentials.json"',
     labels=['setup'],
     auto_init=True,
 )

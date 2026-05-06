@@ -34,6 +34,7 @@ import type {
   DLQEntryLike,
   QueueInspector,
   DeadLetterQueue,
+  StepExecution,
 } from 'distributed-core';
 import { wrap, InMemoryQueueInspector } from 'distributed-core';
 import type {
@@ -203,7 +204,7 @@ export function createBridge(
       module.cancelRun(runId);
     },
 
-    resolveBreakpoint(runId: string, stepId: string, action: 'continue' | 'resume_all' = 'continue'): void {
+    resolveBreakpoint(runId: string, stepId: string, action: 'continue' | 'step_over' | 'resume_all' = 'continue'): void {
       module.resolveBreakpoint(runId, stepId, action);
     },
 
@@ -289,10 +290,13 @@ export function createBridge(
         status: item.status,
         startedAt: item.startedAt,
         completedAt: item.completedAt,
-        // Hydrate steps from stepsSummary if available
-        steps: item.stepsSummary ?? {},
+        steps: (item.stepsSummary ?? {}) as Record<string, StepExecution>,
         error: item.error ? parseStoredError(item.error) : undefined,
-        triggeredBy: item.triggeredBy,
+        triggeredBy: {
+          userId: item.triggeredBy === 'system' ? undefined : item.triggeredBy,
+          triggerType: item.triggerType ?? 'manual',
+          payload: {},
+        },
         triggerType: item.triggerType,
       }));
 
