@@ -33,6 +33,7 @@ import { EventStreamProvider } from './context/EventStreamContext';
 import { usePipelineRunChannelSubscription } from './context/WebSocketEventAdapter';
 import { duplicatePipeline } from './persistence/pipelineStorage';
 import { retryFromNode } from '../../api/pipelineRetry';
+import Banner from '../shared/Banner';
 import ConfirmDialog from '../shared/ConfirmDialog';
 import { useRunCost } from './cost/useRunCost';
 import { formatUsd } from './cost/llmPricing';
@@ -528,42 +529,21 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
             )}
           </div>
 
-          {/* Hub#1288: retry-call error banner. */}
           {retryError && (
-            <div
-              data-testid="retry-from-step-error"
-              style={{
-                marginBottom: 16,
-                padding: '10px 14px',
-                background: '#fef2f2',
-                border: '1px solid #fecaca',
-                borderRadius: 8,
-                fontSize: 13,
-                color: '#991b1b',
-              }}
-            >
-              <strong>Retry failed:</strong> {retryError}
-            </div>
+            <Banner title="Retry failed:" style={{ marginBottom: 16 }}>
+              {retryError}
+            </Banner>
           )}
 
-          {/* Run-level error (top) */}
           {run.error && (
-            <div style={{
-              marginBottom: 16,
-              padding: '12px 16px',
-              background: '#fef2f2',
-              border: '1px solid #fecaca',
-              borderRadius: 8,
-              fontSize: 13,
-              color: '#991b1b',
-            }}>
-              <strong>Run failed:</strong> {run.error.message}
+            <Banner title="Run failed:" style={{ marginBottom: 16 }}>
+              {run.error.message}
               {run.error.nodeId && run.error.nodeId !== 'unknown' && (
                 <span style={{ marginLeft: 8, fontSize: 11, color: '#b91c1c' }}>
                   at node {run.error.nodeId.slice(0, 8)}
                 </span>
               )}
-            </div>
+            </Banner>
           )}
 
           {/* Threaded step list with fork nesting */}

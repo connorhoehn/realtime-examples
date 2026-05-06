@@ -20,6 +20,7 @@ import { loadPipeline } from './persistence/pipelineStorage';
 import { listRuns, clearRuns, appendRun } from './persistence/runHistory';
 import { aggregateCost, formatUsd } from './cost/llmPricing';
 import EmptyState from '../shared/EmptyState';
+import Banner from '../shared/Banner';
 import ConfirmDialog from '../shared/ConfirmDialog';
 import { colors, chipStyle, fieldStyle } from '../../constants/styles';
 import type { ErrorCategory, PipelineDefinition, PipelineRun, RunStatus } from '../../types/pipeline';
@@ -644,32 +645,10 @@ export default function PipelineRunsPage() {
         confirmLabel={`Delete ${selected.size}`}
         tone="destructive"
       />
-      {/* Hub#1288: retry-call error banner. Auto-dismissible. */}
       {retryError && (
-        <div
-          data-testid="retry-from-step-error"
-          style={{
-            padding: '10px 14px',
-            background: '#fef2f2',
-            border: '1px solid #fecaca',
-            borderRadius: 8,
-            fontSize: 13,
-            color: '#991b1b',
-            display: 'flex',
-            alignItems: 'center',
-            gap: 12,
-          }}
-        >
-          <strong>Retry failed:</strong>
-          <span style={{ flex: 1 }}>{retryError}</span>
-          <button
-            onClick={() => setRetryError(null)}
-            style={{ background: 'none', border: 'none', color: '#991b1b', cursor: 'pointer', fontSize: 16, padding: 0 }}
-            aria-label="Dismiss retry error"
-          >
-            ×
-          </button>
-        </div>
+        <Banner title="Retry failed:" onDismiss={() => setRetryError(null)}>
+          {retryError}
+        </Banner>
       )}
       <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
         <button
