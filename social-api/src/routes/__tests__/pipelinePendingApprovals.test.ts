@@ -312,4 +312,54 @@ describe('GET /pipelines/approvals (pending-approvals queue)', () => {
     expect(res.statusCode).toBe(200);
     expect(res.body).toEqual({ approvals: [] });
   });
+
+  test('?userId= filter matches approver with only value set (no userId alias)', async () => {
+    // Approver rows created without the optional `userId` convenience alias —
+    // only the canonical `value` field is set. Prior to the fix the filter
+    // used `a.userId === filterUserId`, which would miss these rows entirely.
+    const valueOnlyRows: PendingApprovalRow[] = [
+      {
+        runId: 'run-3',
+        stepId: 'approval-C',
+        pipelineId: 'pipe-2',
+        approvers: [{ type: 'user', value: 'diana' }], // no userId alias
+        requestedAt: '2026-04-26T10:00:00.000Z',
+      },
+    ];
+    setPipelineBridge(makeBridge({ getPendingApprovals: async () => valueOnlyRows }));
+    const app = buildApp();
+
+    const res = await run(app, 'GET', '/pipelines/approvals?userId=diana');
+    expect(res.statusCode).toBe(200);
+    const body = res.body as { approvals: PendingApprovalRow[] };
+    expect(body.approvals).toHaveLength(1);
+    expect(body.approvals[0]!.runId).toBe('run-3');
+
+    // A different userId should NOT match this row.
+    const otherRes = await run(app, 'GET', '/pipelines/approvals?userId=eve');
+    expect((otherRes.body as { approvals: PendingApprovalRow[] }).approvals).toHaveLength(0);
+  });
+
+  test('?userId= filter does not match role-type approvers by value', async () => {
+    // Role-type approvers cannot be resolved without a role-membership service.
+    // The filter must only match user-type approvers; a role named "diana"
+    // should NOT match a ?userId=diana query.
+    const roleRow: PendingApprovalRow[] = [
+      {
+        runId: 'run-4',
+        stepId: 'approval-D',
+        pipelineId: 'pipe-3',
+        approvers: [{ type: 'role', value: 'diana' }], // role named "diana"
+        requestedAt: '2026-04-26T11:00:00.000Z',
+      },
+    ];
+    setPipelineBridge(makeBridge({ getPendingApprovals: async () => roleRow }));
+    const app = buildApp();
+
+    const res = await run(app, 'GET', '/pipelines/approvals?userId=diana');
+    expect(res.statusCode).toBe(200);
+    const body = res.body as { approvals: PendingApprovalRow[] };
+    // Role-type approver with value="diana" must NOT surface for ?userId=diana.
+    expect(body.approvals).toHaveLength(0);
+  });
 });

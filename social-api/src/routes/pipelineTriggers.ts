@@ -744,7 +744,11 @@ pipelinePendingApprovalsRouter.get(
 
       const filterUserId = req.query.userId ? String(req.query.userId) : undefined;
       const approvals = filterUserId
-        ? rows.filter((row) => row.approvers.some((a) => a.userId === filterUserId))
+        ? rows.filter((row) =>
+            row.approvers.some(
+              (a) => a.type === 'user' && (a.value === filterUserId || a.userId === filterUserId),
+            ),
+          )
         : rows;
       res.json({ approvals });
     },
