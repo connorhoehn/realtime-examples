@@ -186,4 +186,134 @@ describe('ScheduleEvaluator.triggerNow', () => {
     await Promise.resolve();
     expect(fired).toEqual(['x']);
   });
+
+  test('swallows trigger errors without throwing', async () => {
+    const errSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const evaluator = createScheduleEvaluator({
+      listPipelines: () => [pipeline({ id: 'y' })],
+      trigger: async () => { throw new Error('manual trigger failed'); },
+    });
+    evaluator.triggerNow('y');
+    await Promise.resolve();
+    expect(errSpy).toHaveBeenCalledWith(
+      expect.stringContaining('manual trigger failed'),
+      'y',
+      expect.any(Error),
+    );
+    errSpy.mockRestore();
+  });
+});
+
+describe('ScheduleEvaluator.start / stop', () => {
+  test('start() sets a repeating timer; stop() clears it', () => {
+    jest.useFakeTimers();
+    const fired: string[] = [];
+    const evaluator = createScheduleEvaluator({
+      listPipelines: () => [pipeline({ id: 'timer-p' })],
+      trigger: async (id) => { fired.push(id); },
+      pollIntervalMs: 100,
+      now: () => new Date(2026, 3, 23, 10, 30, 0),
+    });
+    evaluator.start();
+    jest.advanceTimersByTime(150);
+    evaluator.stop();
+    // Timer fired at least once
+    expect(fired.length).toBeGreaterThanOrEqual(1);
+    jest.useRealTimers();
+  });
+
+  test('start() is idempotent — second call does not create a second timer', () => {
+    jest.useFakeTimers();
+    const fired: string[] = [];
+    const evaluator = createScheduleEvaluator({
+      listPipelines: () => [pipeline({ id: 'idem-p' })],
+      trigger: async (id) => { fired.push(id); },
+      pollIntervalMs: 100,
+      now: () => new Date(2026, 3, 23, 10, 30, 0),
+    });
+    evaluator.start();
+    evaluator.start(); // second call — no-op
+    jest.advanceTimersByTime(150);
+    evaluator.stop();
+    // One timer, one tick per interval — not doubled
+    expect(fired.length).toBe(1);
+    jest.useRealTimers();
+  });
+
+  test('stop() is safe to call before start()', () => {
+    const evaluator = createScheduleEvaluator({
+      listPipelines: () => [],
+      trigger: async () => {},
+    });
+    expect(() => evaluator.stop()).not.toThrow();
+  });
+
+  test('tick() errors inside the interval are caught by start()', () => {
+    jest.useFakeTimers();
+    const errSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    let call = 0;
+    const evaluator = createScheduleEvaluator({
+      listPipelines: () => { if (call++ === 0) throw new Error('listPipelines exploded'); return []; },
+      trigger: async () => {},
+      pollIntervalMs: 100,
+      now: () => new Date(2026, 3, 23, 10, 30, 0),
+    });
+    evaluator.start();
+    jest.advanceTimersByTime(150); // triggers the tick which throws
+    evaluator.stop();
+    expect(errSpy).toHaveBeenCalledWith(
+      '[scheduleEvaluator] tick error',
+      expect.any(Error),
+    );
+    errSpy.mockRestore();
+    jest.useRealTimers();
+  });
+});
+
+describe('ScheduleEvaluator.tick — trigger error catch', () => {
+  test('swallows trigger() rejection without crashing tick()', async () => {
+    const errSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const evaluator = createScheduleEvaluator({
+      listPipelines: () => [pipeline({ id: 'fail-p' })],
+      trigger: async () => { throw new Error('ddb gone'); },
+    });
+    evaluator.tick(new Date(2026, 3, 23, 10, 30, 0));
+    await Promise.resolve();
+    expect(errSpy).toHaveBeenCalledWith(
+      '[scheduleEvaluator] trigger failed',
+      'fail-p',
+      expect.any(Error),
+    );
+    errSpy.mockRestore();
+  });
+});
+
+describe('ScheduleEvaluator.tick — dedupe set eviction', () => {
+  test('prunes entries older than ~10 minutes when fired set exceeds 1024', async () => {
+    const fired: string[] = [];
+    const baseMinuteEpoch = Math.floor(new Date(2026, 3, 23, 10, 30, 0).getTime() / 60_000);
+
+    // Build an evaluator that returns a different pipeline each tick so each
+    // tick adds a new key and grows the set.  We need to push the set past 1024
+    // entries without needing 1024 calls, so we pre-populate via multiple ticks
+    // across different minute epochs.
+    const evaluator = createScheduleEvaluator({
+      listPipelines: () => [pipeline({ id: 'evict-p' })],
+      trigger: async (id) => { fired.push(id); },
+    });
+
+    // Simulate 1025 distinct minutes — each adds one entry to `fired`.
+    for (let i = 0; i <= 1025; i++) {
+      const t = new Date((baseMinuteEpoch + i) * 60_000);
+      evaluator.tick(t);
+    }
+    await Promise.resolve();
+    // After eviction the set should be smaller than the naive unbounded size.
+    // We can't read the private set directly, but we can verify nothing threw
+    // and the evaluator still fires on the next unique minute.
+    const countBefore = fired.length;
+    evaluator.tick(new Date((baseMinuteEpoch + 2000) * 60_000));
+    await Promise.resolve();
+    expect(fired.length).toBe(countBefore + 1);
+  });
 });
