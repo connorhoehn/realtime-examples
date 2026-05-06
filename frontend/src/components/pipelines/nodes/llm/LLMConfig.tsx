@@ -34,13 +34,12 @@ const MODELS_BY_PROVIDER: Record<LLMProvider, string[]> = {
     'claude-sonnet-4-6',
     'claude-haiku-4-5-20251001',
   ],
+  // CLI aliases — `claude --model sonnet` resolves to the latest of each tier
+  // server-side, so we don't have to chase model-ID bumps in the frontend.
   'claude-code': [
     'opus',
     'sonnet',
     'haiku',
-    'claude-opus-4-7',
-    'claude-sonnet-4-6',
-    'claude-haiku-4-5-20251001',
   ],
 };
 
