@@ -224,6 +224,17 @@ class PipelineService {
           triggeredBy,
         );
         runId = result?.runId || result?.id;
+      } else if (this.pipelineModule && typeof this.pipelineModule.createResource === 'function') {
+        const resource = await this.pipelineModule.createResource({
+          applicationData: {
+            definition,
+            triggerPayload,
+            triggeredBy: triggeredBy || { userId: 'unknown', triggerType: 'manual' },
+            pipelineId,
+          },
+        });
+        const data = (resource && resource.applicationData) || {};
+        runId = data.runId || data.id || (resource && resource.id);
       } else {
         runId = this._mockTrigger({ pipelineId, definition, triggerPayload, triggeredBy });
       }

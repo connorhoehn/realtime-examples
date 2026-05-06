@@ -13,6 +13,7 @@
 
 # --- Configuration ---
 allow_k8s_contexts('colima')
+k8s_namespace('websocket-gateway')
 
 # --- Shared-services auto-detect ---
 HUB_ROOT = os.getenv('AGENT_HUB_ROOT', '')

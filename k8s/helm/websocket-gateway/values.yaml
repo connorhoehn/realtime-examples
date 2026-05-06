@@ -1,5 +1,6 @@
 # Default values for LOCAL development.
 # This is a YAML-formatted file.
+# Namespace: websocket-gateway (set via Tiltfile k8s_namespace directive)
 
 gateway:
   replicaCount: 1
@@ -19,7 +20,7 @@ gateway:
     NODE_ENV: development
     LOG_LEVEL: debug
     PORT: "8080"
-    ENABLED_SERVICES: "chat,presence,cursor,reaction,crdt"
+    ENABLED_SERVICES: "chat,presence,cursor,reaction,crdt,pipeline"
     SKIP_AUTH: "true"
     COGNITO_REGION: us-east-1
     COGNITO_USER_POOL_ID: us-east-1_localdev000
@@ -29,7 +30,11 @@ gateway:
     SNAPSHOT_INTERVAL_MS: "30000"
     AWS_REGION: us-east-1
     AWS_PROFILE: bedrock
+    PIPELINE_LLM_PROVIDER: claude-code
     PIPELINE_LLM_AWS_REGION: us-west-2
+    PIPELINE_PUBSUB_MODE: redis
+    CLAUDE_CODE_USE_BEDROCK: "1"
+    HOME: /home/websocket
   extraVolumes: []
   extraVolumeMounts:
     - name: aws-creds
@@ -58,8 +63,10 @@ socialApi:
     REDIS_PORT: "6379"
     AWS_REGION: us-east-1
     AWS_PROFILE: bedrock
-    PIPELINE_LLM_PROVIDER: bedrock
+    PIPELINE_LLM_PROVIDER: claude-code
     PIPELINE_LLM_AWS_REGION: us-west-2
+    PIPELINE_PUBSUB_MODE: redis
+    CLAUDE_CODE_USE_BEDROCK: "1"
     PIPELINE_RUN_PERSISTENCE_ENABLED: "true"
     COGNITO_REGION: us-east-1
     COGNITO_USER_POOL_ID: us-east-1_localdev000

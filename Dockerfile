@@ -12,6 +12,7 @@ RUN npx vite build
 # Stage 2: Production server
 FROM node:20-alpine
 RUN apk add --no-cache curl git openssh-client python3 make g++
+RUN npm install -g @anthropic-ai/claude-code
 RUN addgroup -g 1001 -S nodejs && adduser -S websocket -u 1001 -G nodejs
 WORKDIR /app
 COPY src/package*.json ./

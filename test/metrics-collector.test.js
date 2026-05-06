@@ -1,34 +1,30 @@
 // test/metrics-collector.test.js
 
-// Mock the AWS SDK - must be defined before require
-const mockSend = jest.fn();
+// Mock the AWS SDK - create mocks that will be accessible in tests
+let mockSend;
+let mockCloudWatchClient;
 
-jest.mock('@aws-sdk/client-cloudwatch', () => {
-    const mockSendFn = mockSend;
-    return {
-        CloudWatchClient: jest.fn().mockImplementation(() => {
-            return {
-                send: mockSendFn
-            };
-        }),
-        PutMetricDataCommand: jest.fn().mockImplementation((input) => {
-            return { input };
-        })
-    };
-});
+jest.mock('@aws-sdk/client-cloudwatch');
 
-const MetricsCollector = require('../src/utils/metrics-collector');
 const { CloudWatchClient, PutMetricDataCommand } = require('@aws-sdk/client-cloudwatch');
+const MetricsCollector = require('../src/utils/metrics-collector');
 
 describe('MetricsCollector', () => {
     let metricsCollector;
     let mockLogger;
 
     beforeEach(() => {
-        // Reset mocks
+        // Reset and setup mocks
         jest.clearAllMocks();
-        mockSend.mockClear();
-        mockSend.mockResolvedValue({});
+
+        mockSend = jest.fn().mockResolvedValue({});
+        mockCloudWatchClient = { send: mockSend };
+
+        CloudWatchClient.mockImplementation(() => mockCloudWatchClient);
+        PutMetricDataCommand.mockImplementation((input) => ({ input }));
+
+        // Ensure METRICS_ENABLED is set to true for tests
+        process.env.METRICS_ENABLED = 'true';
 
         // Create mock logger
         mockLogger = {

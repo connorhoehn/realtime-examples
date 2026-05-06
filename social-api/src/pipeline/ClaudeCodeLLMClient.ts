@@ -25,9 +25,12 @@ const CLAUDE_BIN = process.env['CLAUDE_CLI_PATH'] ?? 'claude';
 const KILL_GRACE_MS = 500;
 
 const MODEL_ALIAS: Record<string, string> = {
-  'opus':   'claude-opus-4-7',
-  'sonnet': 'claude-sonnet-4-6',
-  'haiku':  'claude-haiku-4-5-20251001',
+  'opus':   'us.anthropic.claude-opus-4-20250514-v1:0',
+  'sonnet': 'us.anthropic.claude-sonnet-4-20250514-v1:0',
+  'haiku':  'us.anthropic.claude-haiku-4-5-20251001-v1:0',
+  'claude-opus-4-7':           'us.anthropic.claude-opus-4-20250514-v1:0',
+  'claude-sonnet-4-6':         'us.anthropic.claude-sonnet-4-20250514-v1:0',
+  'claude-haiku-4-5-20251001': 'us.anthropic.claude-haiku-4-5-20251001-v1:0',
 };
 
 export class ClaudeCodeLLMClient implements LLMClient {
@@ -49,6 +52,7 @@ export class ClaudeCodeLLMClient implements LLMClient {
 
         const args = [
           '-p',
+          '--bare',
           '--output-format', 'stream-json',
           '--include-partial-messages',
           '--no-session-persistence',

@@ -36,6 +36,7 @@ import { PipelineEditorContext } from './PipelineEditorContext';
 import { getPipelineSource } from '../hooks/usePipelineSource';
 import { useTriggerRun } from '../hooks/useTriggerRun';
 import { usePipelineWsCommands } from './WebSocketEventAdapter';
+import { useWebSocketContext } from '../../../contexts/WebSocketContext';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -178,6 +179,7 @@ export function PipelineRunsProvider({ children }: PipelineRunsProviderProps) {
   // Phase 4: WebSocket-sourced triggers when VITE_PIPELINE_SOURCE=websocket.
   const { triggerRun: triggerViaHttp } = useTriggerRun();
   const wsCommands = usePipelineWsCommands();
+  const { onMessage } = useWebSocketContext();
   const pipelineSource = getPipelineSource();
 
   // Seed the in-memory runs map with historical runs for the pipeline in
@@ -270,13 +272,42 @@ export function PipelineRunsProvider({ children }: PipelineRunsProviderProps) {
       pipelineId: string,
       payload?: Record<string, unknown>,
     ): Promise<string> => {
-      // Phase 4: when source is 'websocket', POST to the gateway and let
-      // pipeline events arrive via WebSocket → EventStreamContext.
+      // Phase 4: when source is 'websocket', trigger via WS to the gateway's
+      // PipelineModule which executes the run and emits events on pipeline:all.
       if (pipelineSource === 'websocket') {
-        const runId = await triggerViaHttp(pipelineId, payload);
-        if (!runId) {
-          throw new Error('Trigger via HTTP failed (see useTriggerRun.lastError)');
-        }
+        const definition =
+          (editor?.definition && editor.definition.id === pipelineId
+            ? editor.definition
+            : null) ?? loadPipeline(pipelineId);
+        const correlationId = wsCommands.triggerRun(pipelineId, {
+          definition: definition ?? undefined,
+          triggerPayload: payload,
+        });
+        // Wait for the gateway's pipeline:ack with the runId.
+        const runId = await new Promise<string>((resolve, reject) => {
+          const timeout = setTimeout(() => {
+            unregister();
+            reject(new Error('Trigger timed out waiting for gateway ack'));
+          }, 10000);
+          const unregister = onMessage((msg: Record<string, unknown>) => {
+            if (
+              msg.type === 'pipeline:ack' &&
+              msg.action === 'trigger' &&
+              msg.correlationId === correlationId
+            ) {
+              clearTimeout(timeout);
+              unregister();
+              resolve(msg.runId as string);
+            } else if (
+              msg.type === 'pipeline:error' &&
+              msg.correlationId === correlationId
+            ) {
+              clearTimeout(timeout);
+              unregister();
+              reject(new Error((msg.error as string) ?? 'Trigger failed'));
+            }
+          });
+        });
         return runId;
       }
 
@@ -313,7 +344,7 @@ export function PipelineRunsProvider({ children }: PipelineRunsProviderProps) {
       });
       return executor.runId;
     },
-    [editor, eventStream, pipelineSource, triggerViaHttp],
+    [editor, eventStream, pipelineSource, triggerViaHttp, wsCommands, onMessage],
   );
 
   const cancelRun = useCallback(

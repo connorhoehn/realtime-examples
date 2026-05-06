@@ -124,3 +124,8 @@ exports.handler = async (event) => {
     };
   }
 };
+
+// Test helper to reset Redis client singleton
+exports._resetClient = () => {
+  redisClient = null;
+};

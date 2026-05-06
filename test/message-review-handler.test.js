@@ -1,18 +1,18 @@
-// Mock Redis client
+// Mock Redis client - define mocks that will be used by the factory
 const mockConnect = jest.fn();
 const mockPublish = jest.fn();
-const mockCreateClient = jest.fn();
+let mockRedisClient;
 
 jest.mock('redis', () => ({
-  createClient: mockCreateClient
+  createClient: jest.fn(() => mockRedisClient)
 }));
 
-// Import handler after mocking
-const { handler } = require('../src/lambda/message-review-handler');
+// Import handler and redis after mocking
+const messageReviewHandler = require('../src/lambda/message-review-handler');
+const { handler } = messageReviewHandler;
+const { createClient } = require('redis');
 
 describe('Lambda Message Review Handler', () => {
-  let mockRedisClient;
-
   beforeEach(() => {
     // Reset mocks
     jest.clearAllMocks();
@@ -25,7 +25,6 @@ describe('Lambda Message Review Handler', () => {
       publish: mockPublish
     };
 
-    mockCreateClient.mockReturnValue(mockRedisClient);
     mockConnect.mockResolvedValue(undefined);
     mockPublish.mockResolvedValue(1);
 
@@ -33,8 +32,8 @@ describe('Lambda Message Review Handler', () => {
     process.env.REDIS_ENDPOINT = 'localhost';
     process.env.REDIS_PORT = '6379';
 
-    // Clear any cached Redis client
-    delete require.cache[require.resolve('../src/lambda/message-review-handler')];
+    // Reset Redis client singleton
+    messageReviewHandler._resetClient();
   });
 
   afterEach(() => {
@@ -124,12 +123,8 @@ describe('Lambda Message Review Handler', () => {
         }
       };
 
-      // Need to re-require handler to get fresh instance
-      delete require.cache[require.resolve('../src/lambda/message-review-handler')];
-      const { handler: freshHandler } = require('../src/lambda/message-review-handler');
-
       // Act
-      const result = await freshHandler(event);
+      const result = await handler(event);
 
       // Assert
       expect(result.ReviewResult).toBe('ALLOW');
@@ -164,11 +159,8 @@ describe('Lambda Message Review Handler', () => {
         Attributes: {}
       };
 
-      delete require.cache[require.resolve('../src/lambda/message-review-handler')];
-      const { handler: freshHandler } = require('../src/lambda/message-review-handler');
-
       // Act
-      await freshHandler(event);
+      await handler(event);
 
       // Assert
       expect(mockPublish).toHaveBeenCalledWith(
@@ -194,11 +186,8 @@ describe('Lambda Message Review Handler', () => {
         }
       };
 
-      delete require.cache[require.resolve('../src/lambda/message-review-handler')];
-      const { handler: freshHandler } = require('../src/lambda/message-review-handler');
-
       // Act
-      const result = await freshHandler(event);
+      const result = await handler(event);
 
       // Assert - Should still allow message even though Redis failed
       expect(result.ReviewResult).toBe('ALLOW');
@@ -220,11 +209,8 @@ describe('Lambda Message Review Handler', () => {
         }
       };
 
-      delete require.cache[require.resolve('../src/lambda/message-review-handler')];
-      const { handler: freshHandler } = require('../src/lambda/message-review-handler');
-
       // Act
-      const result = await freshHandler(event);
+      const result = await handler(event);
 
       // Assert - Should still allow message
       expect(result.ReviewResult).toBe('ALLOW');

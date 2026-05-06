@@ -688,8 +688,11 @@ class DistributedWebSocketServer {
             }
 
             try {
-                // Pass correlationId to service handlers for cross-service tracing
-                data.correlationId = correlationId;
+                // Preserve client-supplied correlationId for request/reply matching;
+                // fall back to the server-generated one for tracing.
+                if (!data.correlationId) {
+                    data.correlationId = correlationId;
+                }
 
                 // Call service method
                 await serviceInstance.handleAction(clientId, action, data);
@@ -1040,7 +1043,7 @@ class DistributedWebSocketServer {
      */
     _wirePipelineModule(pipelineService) {
         // Ensure the WAL data directory exists (gitignored).
-        const dataDir = path.join(__dirname, '..', 'data');
+        const dataDir = path.join(__dirname, 'data');
         try {
             if (!fs.existsSync(dataDir)) {
                 fs.mkdirSync(dataDir, { recursive: true });
@@ -1157,14 +1160,24 @@ class DistributedWebSocketServer {
                     },
                 };
 
-                const { BedrockLLMClient } = require('./pipeline-bridge/bedrock-llm-client');
+                const llmProvider = process.env.PIPELINE_LLM_PROVIDER || 'bedrock';
+                let llmClient;
+                if (llmProvider === 'claude-code') {
+                    const { ClaudeCodeLLMClient } = require('./pipeline-bridge/claude-code-llm-client');
+                    llmClient = new ClaudeCodeLLMClient();
+                    this.logger.info('[Pipeline] Using claude-code LLM provider');
+                } else {
+                    const { BedrockLLMClient } = require('./pipeline-bridge/bedrock-llm-client');
+                    llmClient = new BedrockLLMClient();
+                    this.logger.info('[Pipeline] Using bedrock LLM provider');
+                }
                 const pipelineModule = new PipelineModule({
                     moduleId: 'pipeline',
                     moduleName: 'Pipeline',
                     version: '1.0.0',
                     resourceTypes: ['pipeline-run'],
                     configuration: {},
-                    llmClient: new BedrockLLMClient(),
+                    llmClient,
                     walFilePath: path.join(dataDir, 'pipeline-wal'),
                     checkpointEveryN: 10,
                 });
