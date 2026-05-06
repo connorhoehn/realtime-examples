@@ -4,7 +4,7 @@
 //
 // Radio for transform type (JSONPath / Template / JavaScript), a mono
 // expression textarea, an optional outputKey, and a visual-only
-// "sample input | sample output" preview area (inert for Phase 1).
+// "sample input | sample output" preview area (not yet implemented).
 
 import type { CSSProperties } from 'react';
 import type { TransformNodeData, TransformType } from '../../../../types/pipeline';
@@ -106,7 +106,7 @@ export default function TransformConfig({ data, onChange }: TransformConfigProps
         onChange={(next) => onChange({ retryPolicy: next })}
       />
 
-      {/* Preview area (inert Phase 1) */}
+      {/* Preview area (not yet implemented) */}
       <div>
         <label style={labelStyle}>Preview</label>
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginTop: 4 }}>
@@ -139,7 +139,7 @@ export default function TransformConfig({ data, onChange }: TransformConfigProps
                 color: colors.textTertiary,
                 resize: 'vertical',
               }}
-              placeholder="(preview available in Phase 3)"
+              placeholder="(preview not yet available)"
             />
           </div>
         </div>

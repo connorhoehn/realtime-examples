@@ -1,10 +1,10 @@
 // frontend/src/components/pipelines/context/PipelineRunsContext.tsx
 //
 // Per-pipeline active + recent runs. Subscribes to `EventStreamContext`
-// via the wildcard channel and folds every event into a `runs` map. In
-// Phase 1 the source is a `MockExecutor` created on `triggerRun`; Phase
-// 4+ the same events arrive from the gateway WS bridge and the folding
-// logic here is unchanged. See PIPELINES_PLAN.md §13.1 / §14.4.
+// via the wildcard channel and folds every event into a `runs` map.
+// Events arrive from the gateway WS bridge (default) or MockExecutor
+// (dev fallback when VITE_PIPELINE_SOURCE=mock). Folding logic is
+// source-agnostic. See PIPELINES_PLAN.md §13.1 / §14.4.
 
 import React, {
   createContext,
@@ -378,8 +378,8 @@ export function PipelineRunsProvider({ children }: PipelineRunsProviderProps) {
     ): void => {
       const exec = executorsRef.current.get(runId);
       if (exec) {
-        // MockExecutor doesn't accept comments in Phase 1; dispatch a
-        // `recorded` event tail with the comment so the UI can render it.
+        // MockExecutor doesn't accept comments; dispatch a `recorded` event
+        // tail with the comment so the UI can render it.
         exec.resolveApproval(runId, stepId, 'local-user', decision);
         if (comment) {
           setRuns((prev) => {
@@ -461,7 +461,7 @@ export function PipelineRunsProvider({ children }: PipelineRunsProviderProps) {
         return;
       }
 
-      // Phase 1-3: in-browser MockExecutor path
+      // Mock path: in-browser executor uses _resumeFromStep marker
       const ctx = lastFailed.context ?? {};
       void triggerRun(lastFailed.pipelineId, {
         ...ctx,
@@ -506,7 +506,7 @@ export function PipelineRunsProvider({ children }: PipelineRunsProviderProps) {
         });
         return;
       }
-      // Phase 1-3: local MockExecutor has no breakpoint support; no-op.
+      // MockExecutor has no breakpoint support; no-op.
       // eslint-disable-next-line no-console
       console.debug('[PipelineRuns] resolveBreakpoint — no local executor support', runId, stepId);
     },

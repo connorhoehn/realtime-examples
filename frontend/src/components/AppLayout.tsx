@@ -256,9 +256,9 @@ function AppLayoutInner({
     connectionState,
   });
 
-  // Pipeline index — read from localStorage. Phase 1 poll every 5s so
-  // navigation back from /pipelines surfaces new/edited entries without
-  // cross-tab wiring. Cheap enough for a short-lived loop.
+  // Pipeline index — read from localStorage. Poll every 5s so navigation
+  // back from /pipelines surfaces new/edited entries without cross-tab
+  // wiring. Cheap enough for a short-lived loop.
   const [pipelineIndex, setPipelineIndex] = useState<PipelineIndexEntry[]>([]);
   useEffect(() => {
     const poll = () => { void listPipelines().then(setPipelineIndex); };
@@ -274,7 +274,6 @@ function AppLayoutInner({
 
   // Webhook variant — listens for `pipeline.webhook.triggered` events on the
   // EventStream and fires runs whose triggerBinding matches by webhookPath.
-  // Phase 1: dormant (no producer wired). TODO Phase 4: wire bridge.
   useWebhookTriggers();
 
   // Phase 4 WebSocket pipeline source. Dormant unless VITE_PIPELINE_SOURCE=

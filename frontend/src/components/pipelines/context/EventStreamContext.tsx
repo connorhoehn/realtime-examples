@@ -1,10 +1,9 @@
 // frontend/src/components/pipelines/context/EventStreamContext.tsx
 //
 // Single dispatcher for pipeline events. The editor canvas, observability
-// dashboard, and approvals panel all subscribe here. The Phase 1 source is
-// the in-browser MockExecutor, which calls `dispatch(type, payload)` from
-// its `onEvent` callback; Phase 4+ swaps the source to a WebSocket frame
-// handler without touching any subscriber. See PIPELINES_PLAN.md §13.2.
+// dashboard, and approvals panel all subscribe here. Source is the WebSocket
+// frame handler (default) or MockExecutor (dev fallback). Swapping sources
+// requires no changes to subscribers. See PIPELINES_PLAN.md §13.2.
 //
 // The provider owns a mutable `listeners` ref so subscribe/dispatch don't
 // trigger re-renders. `'*'` subscribers see every event tagged with its
@@ -110,7 +109,7 @@ function buildDedupeKey(env: PipelineWireEvent): string {
 
 export interface EventStreamProviderProps {
   children: React.ReactNode;
-  /** Optional — defaults to 'mock' for Phase 1. */
+  /** Event source: 'websocket' (default) or 'mock' (dev fallback). */
   source?: 'mock' | 'websocket';
 }
 
@@ -225,8 +224,8 @@ export function EventStreamProvider({
   );
 
   const subscribeToRun = useCallback((runId: string): (() => void) => {
-    // Phase 1 no-op — Phase 4 uses WebSocketEventAdapter for real subscriptions.
-    // These stubs are only called during brief initialization before WS adapter takes over.
+    // No-op stub — WebSocketEventAdapter provides real subscriptions.
+    // Only called during brief initialization before WS adapter takes over.
     return () => {}; // unsubscribe no-op
   }, []);
 
