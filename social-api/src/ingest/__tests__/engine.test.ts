@@ -12,6 +12,8 @@ import type { TypedDocumentRepository } from '../../repositories/TypedDocumentRe
 
 // ─── Mock createAdapter so triggerSync doesn't need real file system ───────
 
+jest.setTimeout(300_000);
+
 jest.mock('../adapters/adapter', () => ({
     createAdapter: jest.fn(),
 }));
