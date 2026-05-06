@@ -379,12 +379,8 @@ function valueStyle(t: ValueType): CSSProperties {
 const panelStyle: CSSProperties = {
   display: 'flex',
   flexDirection: 'column',
-  background: '#1e1e2e',
-  border: '1px solid #313244',
-  borderRadius: 8,
   overflow: 'hidden',
-  maxHeight: 500,
-  minHeight: 200,
+  height: '100%',
 };
 
 const headerStyle: CSSProperties = {
@@ -392,15 +388,14 @@ const headerStyle: CSSProperties = {
   alignItems: 'center',
   justifyContent: 'space-between',
   padding: '8px 14px',
-  background: '#181825',
-  borderBottom: '1px solid #313244',
+  borderBottom: `1px solid ${colors.border}`,
   flexShrink: 0,
 };
 
 const headerTitleStyle: CSSProperties = {
   fontSize: 12,
   fontWeight: 700,
-  color: '#cdd6f4',
+  color: colors.textPrimary,
   letterSpacing: '0.04em',
   textTransform: 'uppercase',
 };
@@ -415,19 +410,18 @@ const bodyStyle: CSSProperties = {
 const stepListStyle: CSSProperties = {
   width: 140,
   flexShrink: 0,
-  borderRight: '1px solid #313244',
+  borderRight: `1px solid ${colors.border}`,
   overflowY: 'auto',
-  background: '#181825',
 };
 
 const stepItemStyle = (active: boolean): CSSProperties => ({
   padding: '6px 10px',
   fontSize: 11,
   fontFamily: '"JetBrains Mono", "Fira Code", "SF Mono", Menlo, Consolas, monospace',
-  color: active ? '#cdd6f4' : '#6c7086',
-  background: active ? '#313244' : 'transparent',
+  color: active ? colors.textPrimary : colors.textTertiary,
+  background: active ? colors.surfaceInset : 'transparent',
   cursor: 'pointer',
-  borderBottom: '1px solid #313244',
+  borderBottom: `1px solid ${colors.border}`,
   overflow: 'hidden',
   textOverflow: 'ellipsis',
   whiteSpace: 'nowrap',
@@ -445,19 +439,18 @@ const contentAreaStyle: CSSProperties = {
 const tabBarStyle: CSSProperties = {
   display: 'flex',
   gap: 0,
-  borderBottom: '1px solid #313244',
+  borderBottom: `1px solid ${colors.border}`,
   flexShrink: 0,
-  background: '#181825',
 };
 
 const tabStyle = (active: boolean): CSSProperties => ({
   padding: '6px 14px',
   fontSize: 11,
   fontWeight: 600,
-  color: active ? '#89b4fa' : '#6c7086',
-  background: active ? '#1e1e2e' : 'transparent',
+  color: active ? colors.primary : colors.textTertiary,
+  background: 'transparent',
   border: 'none',
-  borderBottom: active ? '2px solid #89b4fa' : '2px solid transparent',
+  borderBottom: active ? `2px solid ${colors.primary}` : '2px solid transparent',
   cursor: 'pointer',
   fontFamily: 'inherit',
   textTransform: 'uppercase',
@@ -466,11 +459,11 @@ const tabStyle = (active: boolean): CSSProperties => ({
 
 const promptBoxStyle: CSSProperties = {
   padding: '10px 12px',
-  background: '#11111b',
-  border: '1px solid #313244',
+  background: colors.surfaceInset,
+  border: `1px solid ${colors.border}`,
   borderRadius: 6,
   fontSize: 12,
-  color: '#cdd6f4',
+  color: colors.textPrimary,
   whiteSpace: 'pre-wrap',
   wordBreak: 'break-word',
   lineHeight: 1.6,
@@ -483,7 +476,7 @@ const emptyStateStyle: CSSProperties = {
   alignItems: 'center',
   justifyContent: 'center',
   height: '100%',
-  color: '#6c7086',
+  color: colors.textTertiary,
   fontSize: 12,
   fontStyle: 'italic',
 };
