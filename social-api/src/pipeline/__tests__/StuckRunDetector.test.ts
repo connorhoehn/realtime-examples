@@ -2,7 +2,7 @@
 //
 // Hub#1285 (self-driven hub#1809): unit tests for StuckRunDetector.
 
-import { describe, it, expect, jest, beforeEach } from '@jest/globals';
+import { describe, it, expect, jest, beforeEach, afterEach } from '@jest/globals';
 import { StuckRunDetector } from '../StuckRunDetector';
 import type { PipelineRunRepository, PipelineRunItem } from '../../repositories/PipelineRunRepository';
 import type { RunPersistenceService } from '../runPersistence';
@@ -150,9 +150,76 @@ describe('StuckRunDetector (hub#1285)', () => {
     });
   });
 
+  describe('resolveIntervalMs()', () => {
+    const ENV_KEY = 'PIPELINE_STUCK_CHECK_INTERVAL_MS';
+
+    afterEach(() => {
+      delete process.env[ENV_KEY];
+    });
+
+    it('returns 60s by default when env var is absent', () => {
+      delete process.env[ENV_KEY];
+      expect(StuckRunDetector.resolveIntervalMs()).toBe(60_000);
+    });
+
+    it('returns the env value when it is a valid positive number', () => {
+      process.env[ENV_KEY] = '30000';
+      expect(StuckRunDetector.resolveIntervalMs()).toBe(30_000);
+    });
+
+    it('falls back to default when env value is not a positive finite number', () => {
+      process.env[ENV_KEY] = 'bad';
+      expect(StuckRunDetector.resolveIntervalMs()).toBe(60_000);
+    });
+  });
+
   describe('resolveThresholdMs()', () => {
-    it('returns 5 min by default', () => {
+    const ENV_KEY = 'PIPELINE_STUCK_THRESHOLD_MS';
+
+    afterEach(() => {
+      delete process.env[ENV_KEY];
+    });
+
+    it('returns 5 min by default when env var is absent', () => {
+      delete process.env[ENV_KEY];
       expect(StuckRunDetector.resolveThresholdMs()).toBe(5 * 60_000);
+    });
+
+    it('returns the env value when it is a valid positive number', () => {
+      process.env[ENV_KEY] = '120000';
+      expect(StuckRunDetector.resolveThresholdMs()).toBe(120_000);
+    });
+
+    it('falls back to default when env value is not a positive finite number', () => {
+      process.env[ENV_KEY] = '-100';
+      expect(StuckRunDetector.resolveThresholdMs()).toBe(5 * 60_000);
+    });
+  });
+
+  describe('start() — error path', () => {
+    it('swallows check() errors without crashing the interval', async () => {
+      const { repo } = stubRepo(null);
+      // Make check() reject by having getStaleRunIds throw
+      const badPersistence = {
+        getStaleRunIds: jest.fn(() => { throw new Error('persistence exploded'); }),
+      } as unknown as RunPersistenceService;
+
+      const detector = new StuckRunDetector({
+        runPersistence: badPersistence,
+        repository: repo,
+        checkIntervalMs: 10,
+        now: () => NOW,
+      });
+
+      jest.useFakeTimers();
+      detector.start();
+      // Advance past one interval tick
+      jest.advanceTimersByTime(20);
+      // Give the microtask queue a tick to settle
+      await Promise.resolve();
+      detector.stop();
+      jest.useRealTimers();
+      // No throw — the catch swallowed it
     });
   });
 });

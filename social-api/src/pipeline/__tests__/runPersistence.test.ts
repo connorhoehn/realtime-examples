@@ -188,6 +188,351 @@ describe('RunPersistenceService writes attempts[] on step:completed (hub#1280)',
 });
 
 // ---------------------------------------------------------------------------
+// RunPersistenceService — edge cases and uncovered paths
+// ---------------------------------------------------------------------------
+
+describe('RunPersistenceService — event paths not yet covered', () => {
+  type Subscriber<P> = (event: { payload: P }) => unknown | Promise<unknown>;
+
+  function makeMockBus() {
+    const subs = new Map<string, Subscriber<unknown>>();
+    return {
+      subscribe: jest.fn((event: string, fn: Subscriber<unknown>) => {
+        subs.set(event, fn);
+      }),
+      async publish<P>(event: string, payload: P): Promise<void> {
+        const fn = subs.get(event);
+        if (fn) await fn({ payload: payload as unknown });
+      },
+    };
+  }
+
+  function makeService(repo: { put: jest.Mock }) {
+    const bus = makeMockBus();
+    const service = new RunPersistenceService({
+      eventBus: bus as unknown as ConstructorParameters<typeof RunPersistenceService>[0]['eventBus'],
+      repository: repo as unknown as PipelineRunRepository,
+    });
+    return { service, bus };
+  }
+
+  it('handles pipeline:run:cancelled — sets status=canceled and persists', async () => {
+    const repo = { put: jest.fn().mockResolvedValue(undefined) };
+    const { service, bus } = makeService(repo);
+    service.start();
+
+    await bus.publish('pipeline:run:started', {
+      runId: 'rc1', pipelineId: 'pc1',
+      triggeredBy: { triggerType: 'manual', userId: 'u1' },
+      at: 't0',
+    });
+    await bus.publish('pipeline:run:cancelled', { runId: 'rc1', at: 't1' });
+
+    const lastItem = repo.put.mock.calls.at(-1)![0] as PipelineRunItem;
+    expect(lastItem.status).toBe('canceled');
+    expect(lastItem.completedAt).toBe('t1');
+  });
+
+  it('warns but does not throw when run:cancelled arrives for unknown run', async () => {
+    const repo = { put: jest.fn().mockResolvedValue(undefined) };
+    const { service, bus } = makeService(repo);
+    service.start();
+
+    // No run:started first — should just warn and return
+    await expect(bus.publish('pipeline:run:cancelled', { runId: 'unknown', at: 't0' }))
+      .resolves.toBeUndefined();
+    expect(repo.put).not.toHaveBeenCalled();
+  });
+
+  it('warns but does not throw when step:completed arrives for unknown run', async () => {
+    const repo = { put: jest.fn().mockResolvedValue(undefined) };
+    const { service, bus } = makeService(repo);
+    service.start();
+
+    await expect(bus.publish('pipeline:step:completed', {
+      runId: 'missing', stepId: 'n1', output: {}, durationMs: 1, at: 't0',
+    })).resolves.toBeUndefined();
+    expect(repo.put).not.toHaveBeenCalled();
+  });
+
+  it('warns but does not throw when run:completed arrives for unknown run', async () => {
+    const repo = { put: jest.fn().mockResolvedValue(undefined) };
+    const { service, bus } = makeService(repo);
+    service.start();
+
+    await expect(bus.publish('pipeline:run:completed', { runId: 'missing', durationMs: 1, at: 't0' }))
+      .resolves.toBeUndefined();
+  });
+
+  it('warns but does not throw when run:failed arrives for unknown run', async () => {
+    const repo = { put: jest.fn().mockResolvedValue(undefined) };
+    const { service, bus } = makeService(repo);
+    service.start();
+
+    await expect(bus.publish('pipeline:run:failed', {
+      runId: 'missing', error: { nodeId: 'n1', message: 'boom' }, at: 't0',
+    })).resolves.toBeUndefined();
+  });
+
+  it('swallows repo error in run:started catch path', async () => {
+    const repo = { put: jest.fn().mockRejectedValue(new Error('ddb down')) };
+    const { service, bus } = makeService(repo);
+    service.start();
+
+    await expect(bus.publish('pipeline:run:started', {
+      runId: 'rx', pipelineId: 'px',
+      triggeredBy: { triggerType: 'manual', userId: 'u1' },
+      at: 't0',
+    })).resolves.toBeUndefined();
+  });
+
+  it('swallows repo error in run:completed catch path', async () => {
+    let callCount = 0;
+    const repo = {
+      put: jest.fn().mockImplementation(() => {
+        if (++callCount === 1) return Promise.resolve(); // run:started ok
+        return Promise.reject(new Error('ddb error'));   // run:completed fails
+      }),
+    };
+    const { service, bus } = makeService(repo);
+    service.start();
+
+    await bus.publish('pipeline:run:started', {
+      runId: 'ry', pipelineId: 'py',
+      triggeredBy: { triggerType: 'manual', userId: 'u1' }, at: 't0',
+    });
+    await expect(bus.publish('pipeline:run:completed', { runId: 'ry', durationMs: 1, at: 't1' }))
+      .resolves.toBeUndefined();
+  });
+
+  it('swallows repo error in run:failed catch path', async () => {
+    let callCount = 0;
+    const repo = {
+      put: jest.fn().mockImplementation(() => {
+        if (++callCount === 1) return Promise.resolve();
+        return Promise.reject(new Error('ddb error'));
+      }),
+    };
+    const { service, bus } = makeService(repo);
+    service.start();
+
+    await bus.publish('pipeline:run:started', {
+      runId: 'rz', pipelineId: 'pz',
+      triggeredBy: { triggerType: 'manual', userId: 'u1' }, at: 't0',
+    });
+    await expect(bus.publish('pipeline:run:failed', {
+      runId: 'rz', error: { nodeId: 'n1', message: 'boom' }, at: 't1',
+    })).resolves.toBeUndefined();
+  });
+
+  it('swallows repo error in step:completed catch path', async () => {
+    let callCount = 0;
+    const repo = {
+      put: jest.fn().mockImplementation(() => {
+        if (callCount++ === 0) return Promise.resolve(); // run:started ok
+        return Promise.reject(new Error('ddb error'));
+      }),
+    };
+    const { service, bus } = makeService(repo);
+    // Use maxStepOutputBytes=1 to force truncation + periodic flush
+    const svc = new RunPersistenceService({
+      eventBus: bus as unknown as ConstructorParameters<typeof RunPersistenceService>[0]['eventBus'],
+      repository: repo as unknown as PipelineRunRepository,
+      maxStepOutputBytes: 1, // forces truncation path
+    });
+    svc.start();
+
+    await bus.publish('pipeline:run:started', {
+      runId: 'ra', pipelineId: 'pa',
+      triggeredBy: { triggerType: 'manual', userId: 'u1' }, at: 't0',
+    });
+    // Publish 10 steps to trigger the periodic flush (which will fail, but be swallowed)
+    for (let i = 1; i <= 10; i++) {
+      await bus.publish('pipeline:step:completed', {
+        runId: 'ra', stepId: `step-${i}`, output: { v: i }, durationMs: i, at: `t${i}`,
+      });
+    }
+  });
+
+  it('truncates step output that exceeds maxStepOutputBytes', async () => {
+    const repo = { put: jest.fn().mockResolvedValue(undefined) };
+    const bus = makeMockBus();
+    const service = new RunPersistenceService({
+      eventBus: bus as unknown as ConstructorParameters<typeof RunPersistenceService>[0]['eventBus'],
+      repository: repo as unknown as PipelineRunRepository,
+      maxStepOutputBytes: 10, // very small so any non-trivial output is truncated
+    });
+    service.start();
+
+    await bus.publish('pipeline:run:started', {
+      runId: 'rt', pipelineId: 'pt',
+      triggeredBy: { triggerType: 'manual', userId: 'u1' }, at: 't0',
+    });
+    await bus.publish('pipeline:step:completed', {
+      runId: 'rt', stepId: 'big-step',
+      output: { data: 'a'.repeat(100) }, // well beyond 10 bytes
+      durationMs: 1, at: 't1',
+    });
+    await bus.publish('pipeline:run:completed', { runId: 'rt', durationMs: 1, at: 't2' });
+
+    const item = repo.put.mock.calls.at(-1)![0] as PipelineRunItem;
+    const step = item.stepsSummary?.['big-step'];
+    expect(step?.output).toMatchObject({ truncated: true });
+  });
+
+  it('records LLM prompt and response — accumulates token usage and cost', async () => {
+    const repo = { put: jest.fn().mockResolvedValue(undefined) };
+    const bus = makeMockBus();
+    const service = new RunPersistenceService({
+      eventBus: bus as unknown as ConstructorParameters<typeof RunPersistenceService>[0]['eventBus'],
+      repository: repo as unknown as PipelineRunRepository,
+    });
+    service.start();
+
+    await bus.publish('pipeline:run:started', {
+      runId: 'rllm', pipelineId: 'pllm',
+      triggeredBy: { triggerType: 'manual', userId: 'u1' }, at: 't0',
+    });
+    await bus.publish('pipeline:llm:prompt', {
+      runId: 'rllm', stepId: 'llm-step', model: 'claude-sonnet-4-6', prompt: 'hello',
+    });
+    await bus.publish('pipeline:llm:response', {
+      runId: 'rllm', stepId: 'llm-step', tokensIn: 100, tokensOut: 50,
+    });
+    await bus.publish('pipeline:step:completed', {
+      runId: 'rllm', stepId: 'llm-step', output: { result: 'ok' }, durationMs: 500, at: 't1',
+    });
+    await bus.publish('pipeline:run:completed', { runId: 'rllm', durationMs: 500, at: 't1' });
+
+    const item = repo.put.mock.calls.at(-1)![0] as PipelineRunItem;
+    expect(item.tokenUsage?.['claude-sonnet-4-6']).toMatchObject({ tokensIn: 100, tokensOut: 50 });
+    expect(item.estimatedCostUsd).toBeGreaterThan(0);
+  });
+
+  it('stores prompt as step input snapshot for LLM steps', async () => {
+    const repo = { put: jest.fn().mockResolvedValue(undefined) };
+    const bus = makeMockBus();
+    const service = new RunPersistenceService({
+      eventBus: bus as unknown as ConstructorParameters<typeof RunPersistenceService>[0]['eventBus'],
+      repository: repo as unknown as PipelineRunRepository,
+    });
+    service.start();
+
+    await bus.publish('pipeline:run:started', {
+      runId: 'rinput', pipelineId: 'pinput',
+      triggeredBy: { triggerType: 'manual', userId: 'u1' }, at: 't0',
+    });
+    await bus.publish('pipeline:llm:prompt', {
+      runId: 'rinput', stepId: 'llm-node', model: 'claude-haiku-4-5', prompt: 'what is 2+2?',
+    });
+    await bus.publish('pipeline:step:completed', {
+      runId: 'rinput', stepId: 'llm-node', output: { answer: '4' }, durationMs: 100, at: 't1',
+    });
+    await bus.publish('pipeline:run:completed', { runId: 'rinput', durationMs: 100, at: 't1' });
+
+    const item = repo.put.mock.calls.at(-1)![0] as PipelineRunItem;
+    const step = item.stepsSummary?.['llm-node'];
+    expect(step?.attempts?.[0]?.input).toMatchObject({ prompt: 'what is 2+2?' });
+  });
+
+  it('stop() flushes pending in-flight runs to the repository', async () => {
+    const repo = { put: jest.fn().mockResolvedValue(undefined) };
+    const bus = makeMockBus();
+    const service = new RunPersistenceService({
+      eventBus: bus as unknown as ConstructorParameters<typeof RunPersistenceService>[0]['eventBus'],
+      repository: repo as unknown as PipelineRunRepository,
+    });
+    service.start();
+
+    await bus.publish('pipeline:run:started', {
+      runId: 'rflushed', pipelineId: 'pflushed',
+      triggeredBy: { triggerType: 'manual', userId: 'u1' }, at: 't0',
+    });
+
+    const beforeStop = repo.put.mock.calls.length;
+    await service.stop();
+    // stop() should have triggered at least one additional put() for the in-flight run
+    expect(repo.put.mock.calls.length).toBeGreaterThan(beforeStop);
+  });
+
+  it('stop() swallows flush errors for individual runs', async () => {
+    let callCount = 0;
+    const repo = {
+      put: jest.fn().mockImplementation(() => {
+        if (callCount++ === 0) return Promise.resolve(); // run:started ok
+        return Promise.reject(new Error('ddb gone'));    // flush on stop fails
+      }),
+    };
+    const bus = makeMockBus();
+    const service = new RunPersistenceService({
+      eventBus: bus as unknown as ConstructorParameters<typeof RunPersistenceService>[0]['eventBus'],
+      repository: repo as unknown as PipelineRunRepository,
+    });
+    service.start();
+
+    await bus.publish('pipeline:run:started', {
+      runId: 'rerr', pipelineId: 'perr',
+      triggeredBy: { triggerType: 'manual', userId: 'u1' }, at: 't0',
+    });
+    await expect(service.stop()).resolves.toBeUndefined();
+  });
+
+  it('stop() is idempotent — second call is a no-op', async () => {
+    const repo = { put: jest.fn().mockResolvedValue(undefined) };
+    const bus = makeMockBus();
+    const service = new RunPersistenceService({
+      eventBus: bus as unknown as ConstructorParameters<typeof RunPersistenceService>[0]['eventBus'],
+      repository: repo as unknown as PipelineRunRepository,
+    });
+    service.start();
+    await service.stop();
+    const countAfterFirst = repo.put.mock.calls.length;
+    await service.stop(); // second call — should do nothing
+    expect(repo.put.mock.calls.length).toBe(countAfterFirst);
+  });
+
+  it('start() is idempotent — second call does not add duplicate subscribers', async () => {
+    const repo = { put: jest.fn().mockResolvedValue(undefined) };
+    const bus = makeMockBus();
+    const service = new RunPersistenceService({
+      eventBus: bus as unknown as ConstructorParameters<typeof RunPersistenceService>[0]['eventBus'],
+      repository: repo as unknown as PipelineRunRepository,
+    });
+    service.start();
+    service.start();
+    // subscribe should have been called exactly once per event type (9 events)
+    expect(bus.subscribe.mock.calls.length).toBe(9);
+  });
+
+  it('getStaleRunIds returns runs whose lastEventAt is before the cutoff', async () => {
+    const repo = { put: jest.fn().mockResolvedValue(undefined) };
+    const bus = makeMockBus();
+    const service = new RunPersistenceService({
+      eventBus: bus as unknown as ConstructorParameters<typeof RunPersistenceService>[0]['eventBus'],
+      repository: repo as unknown as PipelineRunRepository,
+    });
+    service.start();
+
+    const oldTs = new Date(Date.now() - 10 * 60_000).toISOString(); // 10 min ago
+    const newTs = new Date().toISOString();
+
+    await bus.publish('pipeline:run:started', {
+      runId: 'rold', pipelineId: 'p1',
+      triggeredBy: { triggerType: 'manual', userId: 'u1' }, at: oldTs,
+    });
+    await bus.publish('pipeline:run:started', {
+      runId: 'rnew', pipelineId: 'p1',
+      triggeredBy: { triggerType: 'manual', userId: 'u1' }, at: newTs,
+    });
+
+    const cutoff = Date.now() - 5 * 60_000; // 5 min ago
+    const stale = service.getStaleRunIds(cutoff);
+    expect(stale.some((s) => s.runId === 'rold')).toBe(true);
+    expect(stale.some((s) => s.runId === 'rnew')).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // hub#1281 — step-level retry executor with per-attempt events (DC-15)
 // ---------------------------------------------------------------------------
 
