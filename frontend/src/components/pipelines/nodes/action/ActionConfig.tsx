@@ -119,6 +119,26 @@ export default function ActionConfig({ data, onChange }: ActionConfigProps) {
         <div style={helpStyle}>This action is safe to retry.</div>
       </div>
 
+      {/* Idempotency mode — visible only when idempotent is checked */}
+      {data.idempotent && (
+        <div>
+          <label style={labelStyle}>Dedup scope</label>
+          <select
+            style={{ ...fieldStyle, marginTop: 4 }}
+            value={data.idempotencyMode ?? 'per-step'}
+            onChange={(e) => onChange({ idempotencyMode: e.target.value as 'per-attempt' | 'per-step' })}
+          >
+            <option value="per-step">Per step — fire once regardless of retries</option>
+            <option value="per-attempt">Per attempt — fire once per retry window</option>
+          </select>
+          <div style={helpStyle}>
+            {(data.idempotencyMode ?? 'per-step') === 'per-step'
+              ? 'Retries skip this action if it already succeeded. Best for post-comment, notify.'
+              : 'Each retry attempt can execute the action. Best for idempotent PUTs/webhooks.'}
+          </div>
+        </div>
+      )}
+
       {/* Retry policy (hub#1289) — canonical retryPolicy field, separate from
           the legacy config.retryCount UI below. */}
       <RetryPolicyEditor

@@ -22,7 +22,9 @@ import type {
   MetricsRegistry,
   BusEvent,
   EventBusCompactionOptions,
+  OnBeforeActionHook,
 } from 'distributed-core';
+import { InMemoryDedupStore } from 'distributed-core';
 
 // PipelineModule's config interface lives in the applications/pipeline
 // barrel; the gateway reaches it through the top-level `distributed-core`
@@ -67,6 +69,8 @@ export interface PipelineModuleConstructorConfig {
    * be set independently. (distributed-core v0.7.2+.)
    */
   eventBusMetrics?: MetricsRegistry;
+  /** T2 idempotency hook — see distributed-core `PipelineModuleConfig.onBeforeAction`. */
+  onBeforeAction?: OnBeforeActionHook;
 }
 
 export interface BuildPipelineModuleConfigArgs {
@@ -102,6 +106,30 @@ export interface BuildPipelineModuleConfigArgs {
  * process get distinct identities (matches the same convention used for the
  * cluster topic in `config/cluster.ts`).
  */
+// 24-hour dedup window — long enough to cover all retry backoffs for any run.
+// Per-step keys live in the window even across process restarts once Redis is
+// wired; the in-memory store resets on restart, which is acceptable for now
+// (worst case: a retry fires a second side-effect after a crash-restart).
+const ACTION_DEDUP_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+// Module-level singleton so the same store survives across multiple bootstrap
+// calls in the same process (test helpers can reconstruct the whole bootstrap
+// multiple times). In production there is exactly one bootstrap per process.
+let actionDedupStore: InMemoryDedupStore | null = null;
+
+function getActionDedupStore(): InMemoryDedupStore {
+  if (!actionDedupStore) {
+    actionDedupStore = new InMemoryDedupStore();
+  }
+  return actionDedupStore;
+}
+
+export const onBeforeActionHook: OnBeforeActionHook = async (ctx) => {
+  const store = getActionDedupStore();
+  const result = store.putIfAbsent(ctx.idempotencyKey, ctx.idempotencyKey, ACTION_DEDUP_WINDOW_MS);
+  return result.reserved ? 'proceed' : 'skip';
+};
+
 export function buildPipelineModuleConfig(
   args: BuildPipelineModuleConfigArgs,
 ): PipelineModuleConstructorConfig {
@@ -113,6 +141,7 @@ export function buildPipelineModuleConfig(
     configuration: {},
     llmClient:     args.llmClient,
     metrics:       args.metricsRegistry,
+    onBeforeAction: onBeforeActionHook,
   };
   if (args.walFilePath) {
     config.walFilePath = args.walFilePath;

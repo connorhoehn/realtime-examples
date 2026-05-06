@@ -90,6 +90,12 @@ export interface ActionNodeData {
   /** Shape varies per `actionType`; refined in Phase 2. */
   config: Record<string, unknown>;
   idempotent?: boolean;
+  /**
+   * Dedup scope when `idempotent: true`.
+   * - `per-step` (default): fire at most once per step across all retries.
+   * - `per-attempt`: fire once per attempt; retries get a fresh dedup window.
+   */
+  idempotencyMode?: 'per-attempt' | 'per-step';
   onError?: 'route-error' | 'fail-run';
   retryPolicy?: RetryPolicy;
 }
