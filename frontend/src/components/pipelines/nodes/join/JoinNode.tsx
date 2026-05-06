@@ -13,7 +13,7 @@ import {
 import BaseNode, { type NodeExecutionState } from '../BaseNode';
 import type { JoinNodeData } from '../../../../types/pipeline';
 import { colors } from '../../../../constants/styles';
-import { useRetryFromStep } from '../../context/PipelineRunsContext';
+import { useRetryFromStep, useLatestStepForNode } from '../../context/PipelineRunsContext';
 
 type JoinData = JoinNodeData & {
   _state?: NodeExecutionState;
@@ -40,7 +40,10 @@ function mergeLabel(strategy: JoinData['mergeStrategy']): string {
 
 export default function JoinNode(props: NodeProps<JoinFlowNode>) {
   const { id, data, selected } = props;
-  const state: NodeExecutionState = data._state ?? 'idle';
+  const liveStep = useLatestStepForNode(id);
+  const liveState = liveStep?.status === 'cancelled' ? 'failed' : (liveStep?.status as NodeExecutionState | undefined);
+  const replayState = data._state && data._state !== 'idle' ? data._state : undefined;
+  const state: NodeExecutionState = replayState ?? liveState ?? data._state ?? 'idle';
 
   // §17.6 retry-from-here — see TriggerNode for the rationale.
   const retry = useRetryFromStep();

@@ -10,7 +10,7 @@ import { Handle, Position, type NodeProps, type Node } from '@xyflow/react';
 import BaseNode, { type NodeExecutionState } from '../BaseNode';
 import type { ForkNodeData } from '../../../../types/pipeline';
 import { colors } from '../../../../constants/styles';
-import { useRetryFromStep } from '../../context/PipelineRunsContext';
+import { useRetryFromStep, useLatestStepForNode } from '../../context/PipelineRunsContext';
 
 type ForkData = ForkNodeData & {
   _state?: NodeExecutionState;
@@ -24,7 +24,10 @@ const BRANCH_HANDLE_COLOR = '#2563eb'; // blue per §18.4.4 handles spec
 
 export default function ForkNode(props: NodeProps<ForkFlowNode>) {
   const { id, data, selected } = props;
-  const state: NodeExecutionState = data._state ?? 'idle';
+  const liveStep = useLatestStepForNode(id);
+  const liveState = liveStep?.status === 'cancelled' ? 'failed' : (liveStep?.status as NodeExecutionState | undefined);
+  const replayState = data._state && data._state !== 'idle' ? data._state : undefined;
+  const state: NodeExecutionState = replayState ?? liveState ?? data._state ?? 'idle';
 
   // §17.6 retry-from-here — see TriggerNode for the rationale.
   const retry = useRetryFromStep();

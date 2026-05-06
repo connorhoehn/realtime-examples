@@ -197,4 +197,29 @@ describe('PipelineService action surface', () => {
         await service.handleAction('client-1', 'unsubscribe', { channel: 'pipeline:run:abc' });
         expect(router.subs.find((s) => s.op === 'unsub')).toBeDefined();
     });
+
+    test('emitEvent includes seq, sourceNodeId, emittedAt from envelope on wire frame', async () => {
+        const envelope = {
+            seq: 42,
+            sourceNodeId: 'node-123',
+            emittedAt: '2026-05-06T16:00:00Z',
+        };
+        await service.emitEvent('pipeline:run:r1', 'pipeline.step.completed', { stepId: 's1' }, envelope);
+        const frame = router.channelSends.find((s) => s.channel === 'pipeline:run:r1');
+        expect(frame).toBeDefined();
+        expect(frame.message.type).toBe('pipeline:event');
+        expect(frame.message.eventType).toBe('pipeline.step.completed');
+        expect(frame.message.seq).toBe(42);
+        expect(frame.message.sourceNodeId).toBe('node-123');
+        expect(frame.message.emittedAt).toBe('2026-05-06T16:00:00Z');
+    });
+
+    test('emitEvent without envelope omits seq/sourceNodeId/emittedAt (undefined)', async () => {
+        await service.emitEvent('pipeline:run:r2', 'pipeline.run.started', { runId: 'r2' });
+        const frame = router.channelSends.find((s) => s.channel === 'pipeline:run:r2');
+        expect(frame).toBeDefined();
+        expect(frame.message.seq).toBeUndefined();
+        expect(frame.message.sourceNodeId).toBeUndefined();
+        expect(frame.message.emittedAt).toBeUndefined();
+    });
 });

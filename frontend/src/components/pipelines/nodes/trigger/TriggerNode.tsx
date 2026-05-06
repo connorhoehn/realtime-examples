@@ -8,7 +8,7 @@ import { Handle, Position, type NodeProps, type Node } from '@xyflow/react';
 import BaseNode, { type NodeExecutionState } from '../BaseNode';
 import type { TriggerNodeData } from '../../../../types/pipeline';
 import { colors } from '../../../../constants/styles';
-import { useRetryFromStep } from '../../context/PipelineRunsContext';
+import { useRetryFromStep, useLatestStepForNode } from '../../context/PipelineRunsContext';
 
 // Some runs tag data with an ephemeral `_state` — use it if present.
 // The `& Record<string, unknown>` intersection satisfies @xyflow/react's
@@ -43,7 +43,10 @@ function bodyFor(data: TriggerData): string {
 
 export default function TriggerNode(props: NodeProps<TriggerFlowNode>) {
   const { id, data, selected } = props;
-  const state: NodeExecutionState = data._state ?? 'idle';
+  const liveStep = useLatestStepForNode(id);
+  const liveState = liveStep?.status === 'cancelled' ? 'failed' : (liveStep?.status as NodeExecutionState | undefined);
+  const replayState = data._state && data._state !== 'idle' ? data._state : undefined;
+  const state: NodeExecutionState = replayState ?? liveState ?? data._state ?? 'idle';
 
   // §17.6 — when this node is in `failed`, wire the BaseNode retry pill to
   // PipelineRunsContext.retryFromStep. The pill itself only renders inside

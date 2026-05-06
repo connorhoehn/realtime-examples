@@ -97,8 +97,10 @@ function defaultNodeData(type: NodeType): NodeData {
         type: 'llm',
         provider: 'bedrock',
         model: 'claude-sonnet-4-6',
-        systemPrompt: '',
-        userPromptTemplate: '',
+        systemPrompt: 'You are a helpful assistant.',
+        userPromptTemplate: '{{context.input}}',
+        temperature: 0.7,
+        maxTokens: 4096,
         streaming: true,
       };
     case 'transform':

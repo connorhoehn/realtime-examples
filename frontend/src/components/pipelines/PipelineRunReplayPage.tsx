@@ -29,7 +29,6 @@ import {
   PipelineRunsProvider,
   usePipelineRuns,
 } from './context/PipelineRunsContext';
-import { EventStreamProvider } from './context/EventStreamContext';
 import { usePipelineRunChannelSubscription } from './context/WebSocketEventAdapter';
 import { duplicatePipeline } from './persistence/pipelineStorage';
 import { retryFromNode } from '../../api/pipelineRetry';
@@ -131,13 +130,11 @@ export default function PipelineRunReplayPage() {
   }
 
   return (
-    <EventStreamProvider source={getPipelineSource()}>
-      <PipelineEditorProvider pipelineId={pipelineId}>
-        <PipelineRunsProvider>
-          <ReplayFrame pipelineId={pipelineId} runId={runId} />
-        </PipelineRunsProvider>
-      </PipelineEditorProvider>
-    </EventStreamProvider>
+    <PipelineEditorProvider pipelineId={pipelineId}>
+      <PipelineRunsProvider>
+        <ReplayFrame pipelineId={pipelineId} runId={runId} />
+      </PipelineRunsProvider>
+    </PipelineEditorProvider>
   );
 }
 

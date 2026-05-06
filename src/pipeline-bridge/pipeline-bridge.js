@@ -333,17 +333,19 @@ class PipelineBridge {
       this._finalizeInterTokenHistogram(runId);
     }
 
+    const envelope = { seq: evt.seq, sourceNodeId: evt.sourceNodeId, emittedAt: evt.emittedAt };
+
     // 1) run-specific channel (only when we have a runId)
     if (runId) {
-      this._emit(`pipeline:run:${runId}`, eventType, safePayload);
+      this._emit(`pipeline:run:${runId}`, eventType, safePayload, envelope);
     }
 
     // 2) firehose channel — every event
-    this._emit('pipeline:all', eventType, safePayload);
+    this._emit('pipeline:all', eventType, safePayload, envelope);
 
     // 3) approvals channel — only approval.* events
     if (eventType.startsWith('pipeline.approval.')) {
-      this._emit('pipeline:approvals', eventType, safePayload);
+      this._emit('pipeline:approvals', eventType, safePayload, envelope);
     }
   }
 
@@ -600,10 +602,11 @@ class PipelineBridge {
    * @param {string} channel
    * @param {string} eventType
    * @param {object} payload
+   * @param {{ seq?: number, sourceNodeId?: string, emittedAt?: number }} [envelope]
    */
-  _emit(channel, eventType, payload) {
+  _emit(channel, eventType, payload, envelope) {
     try {
-      const maybePromise = this.pipelineService.emitEvent(channel, eventType, payload);
+      const maybePromise = this.pipelineService.emitEvent(channel, eventType, payload, envelope);
       if (maybePromise && typeof maybePromise.catch === 'function') {
         maybePromise.catch((err) => {
           this.logger.error?.(

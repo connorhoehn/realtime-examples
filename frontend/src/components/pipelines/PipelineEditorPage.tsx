@@ -32,7 +32,6 @@ import {
   usePipelineRuns,
 } from './context/PipelineRunsContext';
 import {
-  EventStreamProvider,
   useEventStream,
 } from './context/EventStreamContext';
 import { getPipelineSource } from './hooks/usePipelineSource';
@@ -350,13 +349,11 @@ export default function PipelineEditorPage() {
   }
 
   return (
-    <EventStreamProvider source={getPipelineSource()}>
-      <PipelineEditorProvider pipelineId={pipelineId}>
-        <PipelineRunsProvider>
-          <EditorFrame pipelineId={pipelineId} />
-        </PipelineRunsProvider>
-      </PipelineEditorProvider>
-    </EventStreamProvider>
+    <PipelineEditorProvider pipelineId={pipelineId}>
+      <PipelineRunsProvider>
+        <EditorFrame pipelineId={pipelineId} />
+      </PipelineRunsProvider>
+    </PipelineEditorProvider>
   );
 }
 
@@ -500,11 +497,11 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
     [belongsToPipeline, setSelectedNodeId, toast],
   );
 
-  useEventStream('pipeline:run:started', handleRunStarted);
-  useEventStream('pipeline:run:completed', handleRunCompleted);
-  useEventStream('pipeline:run:failed', handleRunFailed);
-  useEventStream('pipeline:run:cancelled', handleRunCancelled);
-  useEventStream('pipeline:approval:requested', handleApprovalRequested);
+  useEventStream('pipeline.run.started', handleRunStarted);
+  useEventStream('pipeline.run.completed', handleRunCompleted);
+  useEventStream('pipeline.run.failed', handleRunFailed);
+  useEventStream('pipeline.run.cancelled', handleRunCancelled);
+  useEventStream('pipeline.approval.requested', handleApprovalRequested);
 
   // Which run the editor should visually "follow" — most recent active,
   // falling back to the most recent completed.
@@ -601,7 +598,7 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
     },
     [belongsToPipeline, toast],
   );
-  useEventStream('pipeline:step:breakpoint', handleBreakpointHit);
+  useEventStream('pipeline.step.breakpoint', handleBreakpointHit);
 
   // Clear breakpoint pause when the run terminates.
   const handleClearBreakpointOnTerminal = useCallback(
@@ -613,9 +610,9 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
     },
     [pausedBreakpoint],
   );
-  useEventStream('pipeline:run:completed', handleClearBreakpointOnTerminal);
-  useEventStream('pipeline:run:failed', handleClearBreakpointOnTerminal);
-  useEventStream('pipeline:run:cancelled', handleClearBreakpointOnTerminal);
+  useEventStream('pipeline.run.completed', handleClearBreakpointOnTerminal);
+  useEventStream('pipeline.run.failed', handleClearBreakpointOnTerminal);
+  useEventStream('pipeline.run.cancelled', handleClearBreakpointOnTerminal);
 
   // Transient saving indicator — flips on any dirty→clean transition.
   const [savingFlash, setSavingFlash] = useState(false);
@@ -706,8 +703,13 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
   // step-level status updates. This drives node visual states on the canvas
   // (idle -> running -> completed/failed) when events aren't arriving via WS.
   // Polling stops automatically when the run reaches a terminal state.
+  // Skip when source is 'websocket' — live events handle state via reduceEvent.
   useEffect(() => {
     if (!pollRunId || !pipelineId) return;
+    if (getPipelineSource() === 'websocket') {
+      setPollRunId(null);
+      return;
+    }
 
     let stopped = false;
 

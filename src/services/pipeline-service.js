@@ -550,7 +550,7 @@ class PipelineService {
    * PipelineModule's EventBus emits a BusEvent. Broadcasts a `pipeline:event` frame
    * (shape: see PIPELINES_PLAN.md §14.3) to all subscribers of the given channel.
    */
-  async emitEvent(channel, eventType, payload) {
+  async emitEvent(channel, eventType, payload, envelope) {
     if (!channel || !eventType) {
       this.logger.warn('[pipeline] emitEvent called with missing channel/eventType', { channel, eventType });
       return;
@@ -561,6 +561,9 @@ class PipelineService {
       eventType,
       payload,
       channel,
+      seq: envelope?.seq,
+      sourceNodeId: envelope?.sourceNodeId,
+      emittedAt: envelope?.emittedAt,
     };
 
     if (this.messageRouter) {

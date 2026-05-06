@@ -1,4 +1,5 @@
 // server.js - Distributed WebSocket Gateway with Node Sharding
+// v2 — GatewayRunPersistence wired
 const WebSocket = require("ws");
 const redis = require("redis");
 const http = require("http");
@@ -1233,6 +1234,21 @@ class DistributedWebSocketServer {
                     // Stash unsubscribe for shutdown.
                     this._pipelineEventBridgeUnsubscribe = unsubscribe;
                     this.logger.info('[pipeline] EventBus → pipelineEventSource bridge wired');
+                }
+
+                // Gateway-side run persistence — write run state to DDB so the
+                // social-api REST endpoint can serve historical runs.
+                try {
+                    const { GatewayRunPersistence } = require('./pipeline-bridge/run-persistence-gateway');
+                    this._gatewayRunPersistence = new GatewayRunPersistence({
+                        eventSource: this.pipelineEventSource,
+                        logger: this.logger,
+                    });
+                    this._gatewayRunPersistence.start();
+                } catch (persistErr) {
+                    this.logger.warn('[pipeline] GatewayRunPersistence failed to start; runs won\'t persist to DDB', {
+                        error: persistErr && persistErr.message,
+                    });
                 }
 
                 // Stash reference for shutdown.
