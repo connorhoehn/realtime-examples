@@ -48,6 +48,10 @@ export interface BaseNodeProps {
    * Per PIPELINES_PLAN.md §18.4.4 / §17.6.
    */
   onRetry?: () => void;
+  /** Show a red breakpoint dot in the top-left corner of the card. */
+  hasBreakpoint?: boolean;
+  /** Highlight the card with an orange border/glow (run is paused here). */
+  pausedAtBreakpoint?: boolean;
   /**
    * Optional override for the accessible name. When omitted we synthesize one
    * from `subtitle` + `state`. Callers (per node-type) can pass a richer
@@ -85,7 +89,7 @@ const STATE_STYLES: Record<NodeExecutionState, StateStyle> = {
 // ---------------------------------------------------------------------------
 
 export default function BaseNode(props: BaseNodeProps) {
-  const { icon, subtitle, state, body, footer, selected, onRetry, ariaLabel, children } = props;
+  const { icon, subtitle, state, body, footer, selected, onRetry, hasBreakpoint, pausedAtBreakpoint, ariaLabel, children } = props;
   const tokens = STATE_STYLES[state];
   const reduceMotion = usePrefersReducedMotion();
   const [retryHover, setRetryHover] = useState(false);
@@ -115,12 +119,14 @@ export default function BaseNode(props: BaseNodeProps) {
   const cardStyle: CSSProperties = {
     width: 200,
     borderRadius: 8,
-    border: tokens.border,
-    background: tokens.background,
+    border: pausedAtBreakpoint ? '2px solid #d97706' : tokens.border,
+    background: pausedAtBreakpoint ? '#fffbeb' : tokens.background,
     opacity: tokens.opacity,
-    boxShadow: selected
-      ? '0 0 0 4px rgba(100, 108, 255, 0.18), 0 1px 2px rgba(15, 23, 42, 0.06)'
-      : '0 1px 2px rgba(15, 23, 42, 0.06)',
+    boxShadow: pausedAtBreakpoint
+      ? '0 0 0 3px rgba(217, 119, 6, 0.25), 0 1px 2px rgba(15, 23, 42, 0.06)'
+      : selected
+        ? '0 0 0 4px rgba(100, 108, 255, 0.18), 0 1px 2px rgba(15, 23, 42, 0.06)'
+        : '0 1px 2px rgba(15, 23, 42, 0.06)',
     position: 'relative',
     fontFamily: 'inherit',
     color: colors.textPrimary,
@@ -227,6 +233,19 @@ export default function BaseNode(props: BaseNodeProps) {
           outline-offset: 2px;
         }
       `}</style>
+      {hasBreakpoint && (
+        <span
+          aria-label="breakpoint"
+          data-testid="breakpoint-dot"
+          style={{
+            position: 'absolute', top: -4, left: -4,
+            width: 10, height: 10, borderRadius: '50%',
+            background: '#ef4444',
+            border: '1.5px solid #ffffff',
+            zIndex: 1,
+          }}
+        />
+      )}
       <div style={headerStyle}>
         <span style={iconStyle} aria-hidden="true">{icon}</span>
         <span style={subtitleStyle}>{subtitle}</span>

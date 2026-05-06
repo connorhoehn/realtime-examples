@@ -574,6 +574,12 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
     setPausedBreakpoint(null);
   }, [pausedBreakpoint, runs]);
 
+  const handleBreakpointStepOver = useCallback(() => {
+    if (!pausedBreakpoint) return;
+    runs.resolveBreakpoint(pausedBreakpoint.runId, pausedBreakpoint.stepId, 'step_over');
+    setPausedBreakpoint(null);
+  }, [pausedBreakpoint, runs]);
+
   const handleBreakpointResumeAll = useCallback(() => {
     if (!pausedBreakpoint) return;
     runs.resolveBreakpoint(pausedBreakpoint.runId, pausedBreakpoint.stepId, 'resume_all');
@@ -1574,6 +1580,24 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
             data-testid="breakpoint-continue-btn"
           >
             Continue
+          </button>
+          <button
+            type="button"
+            onClick={handleBreakpointStepOver}
+            style={{
+              padding: '4px 12px',
+              fontSize: 12,
+              fontWeight: 600,
+              background: 'transparent',
+              color: '#d97706',
+              border: `1px solid #d97706`,
+              borderRadius: 4,
+              cursor: 'pointer',
+              fontFamily: 'inherit',
+            }}
+            data-testid="breakpoint-step-over-btn"
+          >
+            Step Over
           </button>
           <button
             type="button"
