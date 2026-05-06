@@ -123,4 +123,31 @@ ct --table-name "${PREFIX}pipeline-runs" \
    --key-schema AttributeName=pipelineId,KeyType=HASH AttributeName=runId,KeyType=RANGE \
    --global-secondary-indexes '[{"IndexName":"status-index","KeySchema":[{"AttributeName":"status","KeyType":"HASH"},{"AttributeName":"runId","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}}]'
 
+# Pipeline audit log — actor + pipeline timeline GSIs.
+ct --table-name "${PREFIX}pipeline-audit" \
+   --attribute-definitions AttributeName=auditId,AttributeType=S AttributeName=actorUserId,AttributeType=S AttributeName=pipelineId,AttributeType=S AttributeName=timestamp,AttributeType=S \
+   --key-schema AttributeName=auditId,KeyType=HASH \
+   --global-secondary-indexes '[{"IndexName":"actor-time-index","KeySchema":[{"AttributeName":"actorUserId","KeyType":"HASH"},{"AttributeName":"timestamp","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}},{"IndexName":"pipeline-time-index","KeySchema":[{"AttributeName":"pipelineId","KeyType":"HASH"},{"AttributeName":"timestamp","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}}]'
+
+# Pipeline DLQ — failed-event durable store. GSI keyed by partitionKey/failedAt
+# so DLQRepository.list() can scan the whole DLQ in reverse-chronological order.
+ct --table-name "${PREFIX}pipeline-dlq" \
+   --attribute-definitions AttributeName=messageId,AttributeType=S AttributeName=partitionKey,AttributeType=S AttributeName=failedAt,AttributeType=S \
+   --key-schema AttributeName=messageId,KeyType=HASH \
+   --global-secondary-indexes '[{"IndexName":"failedAt-index","KeySchema":[{"AttributeName":"partitionKey","KeyType":"HASH"},{"AttributeName":"failedAt","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}}]'
+
+# Ingest subsystem
+ct --table-name "${PREFIX}ingest-sources" \
+   --attribute-definitions AttributeName=sourceId,AttributeType=S \
+   --key-schema AttributeName=sourceId,KeyType=HASH
+
+ct --table-name "${PREFIX}ingest-items" \
+   --attribute-definitions AttributeName=ingestId,AttributeType=S AttributeName=sourceId,AttributeType=S AttributeName=status,AttributeType=S \
+   --key-schema AttributeName=ingestId,KeyType=HASH \
+   --global-secondary-indexes '[{"IndexName":"sourceId-status-index","KeySchema":[{"AttributeName":"sourceId","KeyType":"HASH"},{"AttributeName":"status","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}}]'
+
+ct --table-name "${PREFIX}ingest-sync-state" \
+   --attribute-definitions AttributeName=sourceId,AttributeType=S AttributeName=filePath,AttributeType=S \
+   --key-schema AttributeName=sourceId,KeyType=HASH AttributeName=filePath,KeyType=RANGE
+
 echo "All tables ready"

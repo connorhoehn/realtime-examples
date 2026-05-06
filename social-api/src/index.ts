@@ -63,7 +63,16 @@ bootstrapPipeline({ pipelineRunRepository, dlqRepository })
     }, 'PipelineModule bootstrapped');
   })
   .catch((err: unknown) => {
-    log.error({ err }, 'PipelineModule bootstrap failed (continuing with stub paths)');
+    const e = err as { message?: string; stack?: string; name?: string };
+    log.error(
+      {
+        errName: e?.name,
+        errMessage: e?.message,
+        errStack: e?.stack,
+      },
+      'PipelineModule bootstrap FAILED — pipeline bridge is NOT wired; ' +
+        'all triggers will fall back to in-memory stub and runs will NOT persist',
+    );
   });
 
 // ---------------------------------------------------------------------------
