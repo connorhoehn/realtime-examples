@@ -348,7 +348,7 @@ describe('ClaudeCodeLLMClient.stream() — spawn args', () => {
     const args = (mockSpawn.mock.calls[0] as [string, string[]])[1];
     expect(args).toContain('--model');
     const idx = args.indexOf('--model');
-    expect(args[idx + 1]).toBe('claude-haiku-4-5-20251001');
+    expect(args[idx + 1]).toBe('us.anthropic.claude-haiku-4-5-20251001-v1:0');
   });
 
   it('resolves short alias "sonnet" to full model ID', async () => {
@@ -361,7 +361,7 @@ describe('ClaudeCodeLLMClient.stream() — spawn args', () => {
 
     const args = (mockSpawn.mock.calls[0] as [string, string[]])[1];
     const idx = args.indexOf('--model');
-    expect(args[idx + 1]).toBe('claude-sonnet-4-6');
+    expect(args[idx + 1]).toBe('us.anthropic.claude-sonnet-4-20250514-v1:0');
   });
 
   it('resolves short alias "opus" to full model ID', async () => {
@@ -374,7 +374,7 @@ describe('ClaudeCodeLLMClient.stream() — spawn args', () => {
 
     const args = (mockSpawn.mock.calls[0] as [string, string[]])[1];
     const idx = args.indexOf('--model');
-    expect(args[idx + 1]).toBe('claude-opus-4-7');
+    expect(args[idx + 1]).toBe('us.anthropic.claude-opus-4-20250514-v1:0');
   });
 
   it('includes --output-format stream-json and --include-partial-messages', async () => {
