@@ -7,6 +7,7 @@
 import { Router, type Request } from 'express';
 import { PipelineRunRepository, type TokenUsageByModel } from '../repositories/PipelineRunRepository';
 import { getDynamoClient } from '../lib/ddb-client';
+import { asyncHandler } from '../middleware/error-handler';
 
 export const pipelineCostRouter = Router({ mergeParams: true });
 
@@ -18,7 +19,7 @@ export interface PipelineCostResponse {
   runCount: number;
 }
 
-pipelineCostRouter.get('/', async (req: Request<{ pipelineId: string }>, res) => {
+pipelineCostRouter.get('/', asyncHandler(async (req: Request<{ pipelineId: string }>, res) => {
   const { pipelineId } = req.params;
   if (!pipelineId) {
     res.status(400).json({ error: 'pipelineId is required' });
@@ -72,4 +73,4 @@ pipelineCostRouter.get('/', async (req: Request<{ pipelineId: string }>, res) =>
   };
 
   res.json(body);
-});
+}));

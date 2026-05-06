@@ -179,6 +179,14 @@ describe('GET /pipelines/:pipelineId/cost', () => {
     expect(body.byModel['claude-3-haiku'].tokensOut).toBe(200);
   });
 
+  test('500 when listByPipeline rejects (asyncHandler forwards to errorHandler)', async () => {
+    mockListByPipeline.mockRejectedValueOnce(new Error('DDB unavailable'));
+
+    const res = await run(app, 'GET', '/pipelines/p1/cost');
+
+    expect(res.statusCode).toBe(500);
+  });
+
   test('per-model costUsd is computed from aggregated tokens', async () => {
     mockListByPipeline.mockResolvedValueOnce([
       {
