@@ -82,7 +82,8 @@ export type ActionType =
   | 'post-comment'
   | 'notify'
   | 'webhook'
-  | 'mcp-tool';
+  | 'mcp-tool'
+  | 'sync-back';
 
 export interface ActionNodeData {
   type: 'action';

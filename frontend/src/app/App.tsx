@@ -79,6 +79,9 @@ const EventsPage = lazy(() => import('../components/observability/EventsPage'));
 const MetricsPage = lazy(() => import('../components/observability/MetricsPage'));
 const IngestDashboard = lazy(() => import('../components/ingest/IngestDashboard'));
 const IngestSourcesPage = lazy(() => import('../components/ingest/SourcesPage'));
+const IngestSourceDetailPage = lazy(() => import('../components/ingest/SourceDetailPage'));
+const IngestItemsPage = lazy(() => import('../components/ingest/IngestItemsPage'));
+const SyncMonitorPage = lazy(() => import('../components/ingest/SyncMonitorPage'));
 
 // ---------------------------------------------------------------------------
 // Identity helper
@@ -515,6 +518,21 @@ function GatewayDemo({
               <Route path="/ingest/sources" element={
                 <ErrorBoundary name="IngestSources">
                   <IngestSourcesPage />
+                </ErrorBoundary>
+              } />
+              <Route path="/ingest/sources/:id" element={
+                <ErrorBoundary name="IngestSourceDetail">
+                  <IngestSourceDetailPage />
+                </ErrorBoundary>
+              } />
+              <Route path="/ingest/items" element={
+                <ErrorBoundary name="IngestItems">
+                  <IngestItemsPage />
+                </ErrorBoundary>
+              } />
+              <Route path="/ingest/monitor" element={
+                <ErrorBoundary name="SyncMonitor">
+                  <SyncMonitorPage />
                 </ErrorBoundary>
               } />
               <Route index element={<Navigate to="/previews" replace />} />

@@ -33,6 +33,7 @@ const ACTION_OPTIONS: Array<{ value: ActionType; label: string }> = [
   { value: 'notify',          label: 'Notify user' },
   { value: 'webhook',         label: 'Webhook' },
   { value: 'mcp-tool',        label: 'MCP tool' },
+  { value: 'sync-back',       label: 'Sync back to source' },
 ];
 
 interface FieldDef {
@@ -65,6 +66,10 @@ const SUBTYPE_FIELD_DEFS: Record<ActionType, FieldDef[]> = {
   'mcp-tool': [
     { key: 'toolName', label: 'Tool name', placeholder: 'e.g. search, summarize' },
     { key: 'input', label: 'Input (JSON)', placeholder: '{}', multiline: true },
+  ],
+  'sync-back': [
+    { key: 'sourceId', label: 'Source ID', placeholder: '{{document.metadata.sourceId}}', help: 'Ingest source to sync back to' },
+    { key: 'documentId', label: 'Document ID', placeholder: '{{document.id}}', help: 'Document to push back to source' },
   ],
 };
 

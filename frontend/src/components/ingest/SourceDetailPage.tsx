@@ -1,207 +1,505 @@
 // frontend/src/components/ingest/SourceDetailPage.tsx
 //
-// Source configuration detail page: edit source settings, manage mapping rules,
-// view sync history and stats.
+// Detail page for a single ingest source. Shows config, mapping rules, sync
+// history, and settings. Available at /ingest/sources/:id.
 
-import React, { useState, useEffect } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import type { CSSProperties } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { useNavigate, useParams } from 'react-router';
+import { useIdentityContext } from '../../contexts/IdentityContext';
+import Chip from '../shared/Chip';
+import type { ChipTone } from '../shared/Chip';
+import SkeletonCard from '../shared/SkeletonCard';
+import MappingRuleEditor from './MappingRuleEditor';
+import { colors, pageContainerStyle, fieldStyle, saveBtnStyle } from '../../constants/styles';
+import type { IngestSource, IngestSourceStatus, IngestSourceType, MappingRule } from '../../types/ingest';
 
-interface IngestSource {
-  sourceId: string;
-  name: string;
-  type: string;
-  config: Record<string, unknown>;
-  syncSchedule: string | null;
-  mappingRules: Array<{
-    ruleId: string;
-    condition: { field: string; op: string; value: string };
-    targetTypeId: string;
-    fieldMapping: Record<string, string>;
-    priority: number;
-  }>;
-  defaultPipelineId: string | null;
-  status: string;
-  lastSyncAt: string | null;
-  lastSyncStats: any;
+const BASE_URL = (import.meta.env as Record<string, string>).VITE_SOCIAL_API_URL ?? '';
+
+// ---------------------------------------------------------------------------
+// Static styles
+// ---------------------------------------------------------------------------
+
+const styles: Record<string, CSSProperties> = {
+  header: {
+    display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16,
+    flexWrap: 'wrap', gap: 12,
+  },
+  headerLeft: {
+    display: 'flex', alignItems: 'center', gap: 10,
+  },
+  title: {
+    margin: 0, fontSize: 22, fontWeight: 700, color: colors.textPrimary,
+  },
+  backLink: {
+    fontSize: 13, color: colors.primary, cursor: 'pointer', background: 'none',
+    border: 'none', fontFamily: 'inherit', padding: 0, textDecoration: 'underline',
+  },
+  editBtn: {
+    padding: '6px 14px', fontSize: 13, fontWeight: 500, border: `1px solid ${colors.border}`,
+    borderRadius: 6, background: colors.surface, cursor: 'pointer', fontFamily: 'inherit',
+    color: colors.textSecondary,
+  },
+  section: {
+    background: colors.surface, border: `1px solid ${colors.border}`, borderRadius: 10,
+    padding: 16, marginBottom: 0,
+  },
+  sectionTitle: {
+    fontSize: 14, fontWeight: 600, color: colors.textPrimary, marginBottom: 12,
+  },
+  kvRow: {
+    display: 'flex', alignItems: 'center', gap: 12, padding: '6px 0',
+    borderBottom: `1px solid ${colors.border}`,
+  },
+  kvLabel: {
+    fontSize: 12, fontWeight: 600, color: colors.textTertiary, minWidth: 130,
+    textTransform: 'uppercase' as const, letterSpacing: '0.03em',
+  },
+  kvValue: {
+    fontSize: 13, color: colors.textSecondary, fontFamily: 'monospace', wordBreak: 'break-all',
+  },
+  statsGrid: {
+    display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: 10,
+  },
+  statCard: {
+    padding: 12, background: colors.surfaceInset, border: `1px solid ${colors.border}`,
+    borderRadius: 8, textAlign: 'center',
+  },
+  statValue: {
+    fontSize: 20, fontWeight: 700, color: colors.textPrimary, lineHeight: 1,
+  },
+  statLabel: {
+    fontSize: 11, color: colors.textTertiary, marginTop: 4,
+    textTransform: 'uppercase' as const, letterSpacing: '0.03em',
+  },
+  syncBtn: {
+    padding: '6px 14px', fontSize: 13, fontWeight: 500, border: `1px solid ${colors.primary}`,
+    borderRadius: 6, background: '#eff6ff', cursor: 'pointer', fontFamily: 'inherit',
+    color: colors.primary,
+  },
+  syncingBtn: {
+    padding: '6px 14px', fontSize: 13, fontWeight: 500, border: `1px solid ${colors.border}`,
+    borderRadius: 6, background: colors.surfaceInset, cursor: 'not-allowed', fontFamily: 'inherit',
+    color: colors.textTertiary, opacity: 0.7,
+  },
+  formRow: {
+    display: 'flex', alignItems: 'center', gap: 12, marginBottom: 10,
+  },
+  formLabel: {
+    fontSize: 12, fontWeight: 600, color: colors.textTertiary, minWidth: 140,
+  },
+  toggleBtn: {
+    padding: '6px 14px', fontSize: 12, fontWeight: 500, borderRadius: 6,
+    cursor: 'pointer', fontFamily: 'inherit', border: 'none',
+  },
+  errorBanner: {
+    padding: '12px 16px', background: '#fef2f2', border: `1px solid ${colors.state.failed}`,
+    color: colors.state.failed, borderRadius: 8, display: 'flex', alignItems: 'center',
+    justifyContent: 'space-between', gap: 12,
+  },
+  retryBtn: {
+    padding: '6px 14px', fontSize: 13, fontWeight: 500, background: '#fff',
+    color: colors.state.failed, border: `1px solid ${colors.state.failed}`,
+    borderRadius: 6, cursor: 'pointer', fontFamily: 'inherit',
+  },
+  actionsRow: {
+    display: 'flex', gap: 10, alignItems: 'center',
+  },
+};
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+function statusTone(status: IngestSourceStatus): ChipTone {
+  switch (status) {
+    case 'active': return 'success';
+    case 'paused': return 'warning';
+    case 'error':  return 'danger';
+    default:       return 'neutral';
+  }
 }
 
-export const SourceDetailPage: React.FC = () => {
+function typeLabel(type: IngestSourceType): string {
+  switch (type) {
+    case 'local':        return 'Local';
+    case 's3':           return 'S3';
+    case 'google-drive': return 'Google Drive';
+    case 'sharepoint':   return 'SharePoint';
+    case 'webhook':      return 'Webhook';
+    default:             return type;
+  }
+}
+
+function typeTone(type: IngestSourceType): ChipTone {
+  switch (type) {
+    case 's3':           return 'info';
+    case 'google-drive': return 'purple';
+    case 'sharepoint':   return 'info';
+    case 'webhook':      return 'caution';
+    case 'local':        return 'neutral';
+    default:             return 'neutral';
+  }
+}
+
+function formatDuration(ms: number): string {
+  if (ms < 1000) return `${ms}ms`;
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
+  return `${(ms / 60_000).toFixed(1)}m`;
+}
+
+function relativeTime(iso: string): string {
+  const d = Date.now() - new Date(iso).getTime();
+  if (d < 60_000) return 'just now';
+  if (d < 3_600_000) return `${Math.floor(d / 60_000)}m ago`;
+  if (d < 86_400_000) return `${Math.floor(d / 3_600_000)}h ago`;
+  if (d < 259_200_000) return `${Math.floor(d / 86_400_000)}d ago`;
+  return new Date(iso).toLocaleDateString();
+}
+
+// ---------------------------------------------------------------------------
+// Component
+// ---------------------------------------------------------------------------
+
+export default function SourceDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const { idToken } = useIdentityContext();
+
   const [source, setSource] = useState<IngestSource | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [saving, setSaving] = useState(false);
 
-  useEffect(() => {
-    if (id) {
-      fetchSource(id);
-    }
-  }, [id]);
+  // Editable fields (only used when editing === true)
+  const [editConfig, setEditConfig] = useState<Record<string, unknown>>({});
+  const [editRules, setEditRules] = useState<MappingRule[]>([]);
+  const [editSchedule, setEditSchedule] = useState<string>('');
+  const [editPipelineId, setEditPipelineId] = useState<string>('');
 
-  const fetchSource = async (sourceId: string) => {
+  const headers = useCallback((): Record<string, string> => {
+    const h: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (idToken) h['Authorization'] = `Bearer ${idToken}`;
+    return h;
+  }, [idToken]);
+
+  const fetchSource = useCallback(async () => {
+    if (!id) return;
+    setLoading(true);
+    setError(null);
     try {
-      const response = await fetch(`/api/ingest/sources/${sourceId}`);
-      const data = await response.json();
-      setSource(data);
+      const res = await fetch(`${BASE_URL}/api/ingest/sources/${id}`, { headers: headers() });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const body = await res.json() as IngestSource;
+      setSource(body);
     } catch (err) {
-      console.error('Failed to fetch source:', err);
+      setError(err instanceof Error ? err.message : String(err));
     } finally {
       setLoading(false);
     }
-  };
+  }, [id, headers]);
 
-  const handleSave = async () => {
+  useEffect(() => {
+    void fetchSource();
+  }, [fetchSource]);
+
+  const enterEditMode = useCallback(() => {
     if (!source) return;
+    setEditConfig({ ...source.config });
+    setEditRules([...source.mappingRules]);
+    setEditSchedule(source.syncSchedule ?? '');
+    setEditPipelineId(source.defaultPipelineId ?? '');
+    setEditing(true);
+  }, [source]);
+
+  const cancelEdit = useCallback(() => {
+    setEditing(false);
+  }, []);
+
+  const saveChanges = useCallback(async () => {
+    if (!source || !id) return;
+    setSaving(true);
     try {
-      await fetch(`/api/ingest/sources/${source.sourceId}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(source),
+      const body = {
+        config: editConfig,
+        mappingRules: editRules,
+        syncSchedule: editSchedule.trim() || null,
+        defaultPipelineId: editPipelineId.trim() || null,
+      };
+      const res = await fetch(`${BASE_URL}/api/ingest/sources/${id}`, {
+        method: 'PATCH',
+        headers: headers(),
+        body: JSON.stringify(body),
       });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const updated = await res.json() as IngestSource;
+      setSource(updated);
       setEditing(false);
-      alert('Source updated');
     } catch (err) {
-      console.error('Failed to update source:', err);
-      alert('Failed to update source');
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSaving(false);
     }
-  };
+  }, [source, id, editConfig, editRules, editSchedule, editPipelineId, headers]);
 
-  const handleDelete = async () => {
-    if (!source || !confirm('Delete this source?')) return;
+  const handleSync = useCallback(async () => {
+    if (!id) return;
+    setSyncing(true);
     try {
-      await fetch(`/api/ingest/sources/${source.sourceId}`, { method: 'DELETE' });
-      navigate('/ingest/sources');
+      const res = await fetch(`${BASE_URL}/api/ingest/sources/${id}/sync`, {
+        method: 'POST',
+        headers: headers(),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      // Refresh source to get updated sync stats
+      await fetchSource();
     } catch (err) {
-      console.error('Failed to delete source:', err);
-      alert('Failed to delete source');
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSyncing(false);
     }
-  };
+  }, [id, headers, fetchSource]);
 
-  if (loading) return <div className="container mx-auto p-6">Loading...</div>;
-  if (!source) return <div className="container mx-auto p-6">Source not found</div>;
+  const handleTogglePause = useCallback(async () => {
+    if (!source || !id) return;
+    const newStatus: IngestSourceStatus = source.status === 'paused' ? 'active' : 'paused';
+    try {
+      const res = await fetch(`${BASE_URL}/api/ingest/sources/${id}`, {
+        method: 'PATCH',
+        headers: headers(),
+        body: JSON.stringify({ status: newStatus }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const updated = await res.json() as IngestSource;
+      setSource(updated);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }, [source, id, headers]);
+
+  // Loading state
+  if (loading && !source) {
+    return (
+      <div data-testid="source-detail-page" style={pageContainerStyle}>
+        <div style={styles.header}>
+          <h2 style={styles.title}>Source Detail</h2>
+        </div>
+        <SkeletonCard height={120} />
+        <SkeletonCard height={200} />
+        <SkeletonCard height={100} />
+      </div>
+    );
+  }
+
+  // Error state with no source loaded
+  if (error && !source) {
+    return (
+      <div data-testid="source-detail-page" style={pageContainerStyle}>
+        <div style={styles.header}>
+          <button style={styles.backLink} onClick={() => navigate('/ingest/sources')}>
+            Back to Sources
+          </button>
+        </div>
+        <div style={styles.errorBanner} role="alert">
+          <span style={{ fontSize: 13, fontWeight: 500 }}>Failed to load source: {error}</span>
+          <button onClick={() => void fetchSource()} style={styles.retryBtn}>Retry</button>
+        </div>
+      </div>
+    );
+  }
+
+  if (!source) return null;
 
   return (
-    <div className="container mx-auto p-6">
-      <div className="flex justify-between items-center mb-6">
-        <h1 className="text-3xl font-bold">{source.name}</h1>
-        <div className="flex gap-2">
+    <div data-testid="source-detail-page" style={pageContainerStyle}>
+      {/* Header */}
+      <div style={styles.header}>
+        <div style={styles.headerLeft}>
+          <button style={styles.backLink} onClick={() => navigate('/ingest/sources')}>
+            Back to Sources
+          </button>
+        </div>
+      </div>
+      <div style={styles.header}>
+        <div style={styles.headerLeft}>
+          <h2 style={styles.title}>{source.name}</h2>
+          <Chip tone={typeTone(source.type)} size="sm">{typeLabel(source.type)}</Chip>
+          <Chip tone={statusTone(source.status)} size="sm">{source.status}</Chip>
+        </div>
+        <div style={styles.actionsRow}>
           {editing ? (
             <>
-              <button
-                onClick={handleSave}
-                className="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700"
-              >
-                Save
-              </button>
-              <button
-                onClick={() => setEditing(false)}
-                className="px-4 py-2 bg-gray-200 text-gray-800 rounded hover:bg-gray-300"
-              >
-                Cancel
+              <button style={styles.editBtn} onClick={cancelEdit}>Cancel</button>
+              <button style={saveBtnStyle(saving)} onClick={() => void saveChanges()} disabled={saving}>
+                {saving ? 'Saving...' : 'Save Changes'}
               </button>
             </>
           ) : (
-            <>
-              <button
-                onClick={() => setEditing(true)}
-                className="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700"
-              >
-                Edit
-              </button>
-              <button
-                onClick={handleDelete}
-                className="px-4 py-2 bg-red-600 text-white rounded hover:bg-red-700"
-              >
-                Delete
-              </button>
-            </>
+            <button style={styles.editBtn} onClick={enterEditMode}>Edit</button>
           )}
         </div>
       </div>
 
-      {/* Configuration */}
-      <div className="bg-white rounded-lg shadow p-6 mb-6">
-        <h2 className="text-xl font-semibold mb-4">Configuration</h2>
-        <div className="space-y-4">
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Name</label>
-            {editing ? (
-              <input
-                type="text"
-                value={source.name}
-                onChange={(e) => setSource({ ...source, name: e.target.value })}
-                className="w-full border border-gray-300 rounded px-3 py-2"
-              />
-            ) : (
-              <div className="text-gray-900">{source.name}</div>
-            )}
-          </div>
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Type</label>
-            <div className="text-gray-900">{source.type}</div>
-          </div>
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Sync Schedule</label>
-            {editing ? (
-              <input
-                type="text"
-                value={source.syncSchedule || ''}
-                onChange={(e) => setSource({ ...source, syncSchedule: e.target.value || null })}
-                placeholder="Cron expression (e.g., 0 * * * *)"
-                className="w-full border border-gray-300 rounded px-3 py-2"
-              />
-            ) : (
-              <div className="text-gray-900">{source.syncSchedule || 'Manual only'}</div>
-            )}
-          </div>
+      {/* Error banner (non-blocking) */}
+      {error && (
+        <div style={styles.errorBanner} role="alert">
+          <span style={{ fontSize: 13, fontWeight: 500 }}>{error}</span>
+          <button onClick={() => setError(null)} style={styles.retryBtn}>Dismiss</button>
         </div>
-      </div>
+      )}
 
-      {/* Mapping Rules */}
-      <div className="bg-white rounded-lg shadow p-6 mb-6">
-        <h2 className="text-xl font-semibold mb-4">Mapping Rules</h2>
-        {source.mappingRules.length === 0 ? (
-          <p className="text-gray-500">No mapping rules configured</p>
-        ) : (
-          <div className="space-y-2">
-            {source.mappingRules.map((rule) => (
-              <div key={rule.ruleId} className="border border-gray-200 rounded p-3">
-                <div className="text-sm">
-                  <span className="font-medium">If {rule.condition.field}</span>{' '}
-                  <span className="text-gray-600">{rule.condition.op}</span>{' '}
-                  <span className="font-mono">&quot;{rule.condition.value}&quot;</span>
-                  {' → '}
-                  <span className="font-medium">Type: {rule.targetTypeId}</span>
-                </div>
+      {/* Config section */}
+      <div style={styles.section}>
+        <div style={styles.sectionTitle}>Configuration</div>
+        {editing ? (
+          <div>
+            {Object.entries(editConfig).map(([key, value]) => (
+              <div key={key} style={styles.formRow}>
+                <span style={styles.formLabel}>{key}</span>
+                <input
+                  style={fieldStyle}
+                  value={typeof value === 'string' ? value : JSON.stringify(value)}
+                  onChange={(e) => setEditConfig({ ...editConfig, [key]: e.target.value })}
+                />
               </div>
             ))}
+          </div>
+        ) : (
+          <div>
+            {Object.entries(source.config).map(([key, value]) => (
+              <div key={key} style={styles.kvRow}>
+                <span style={styles.kvLabel}>{key}</span>
+                <span style={styles.kvValue}>
+                  {typeof value === 'string' ? value : JSON.stringify(value)}
+                </span>
+              </div>
+            ))}
+            {Object.keys(source.config).length === 0 && (
+              <span style={{ fontSize: 13, color: colors.textTertiary }}>No configuration fields.</span>
+            )}
           </div>
         )}
       </div>
 
-      {/* Sync Stats */}
-      <div className="bg-white rounded-lg shadow p-6">
-        <h2 className="text-xl font-semibold mb-4">Sync History</h2>
+      {/* Mapping Rules section */}
+      <div style={styles.section}>
+        <div style={styles.sectionTitle}>Mapping Rules</div>
+        {editing ? (
+          <MappingRuleEditor rules={editRules} onChange={setEditRules} />
+        ) : (
+          <MappingRuleEditor rules={source.mappingRules} onChange={() => { /* read-only when not editing */ }} />
+        )}
+      </div>
+
+      {/* Sync History section */}
+      <div style={styles.section}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
+          <div style={styles.sectionTitle}>Sync History</div>
+          <button
+            style={syncing || source.status === 'paused' ? styles.syncingBtn : styles.syncBtn}
+            disabled={syncing || source.status === 'paused'}
+            onClick={() => void handleSync()}
+            data-testid="sync-now-btn"
+          >
+            {syncing ? 'Syncing...' : 'Sync Now'}
+          </button>
+        </div>
         {source.lastSyncAt ? (
-          <div className="space-y-2">
-            <div>
-              <span className="text-sm font-medium text-gray-600">Last Sync:</span>{' '}
-              <span className="text-gray-900">
-                {new Date(source.lastSyncAt).toLocaleString()}
-              </span>
+          <>
+            <div style={{ fontSize: 12, color: colors.textTertiary, marginBottom: 10 }}>
+              Last synced: {relativeTime(source.lastSyncAt)} ({new Date(source.lastSyncAt).toLocaleString()})
             </div>
             {source.lastSyncStats && (
-              <div className="text-sm text-gray-600">
-                {source.lastSyncStats.filesFound || 0} files found,{' '}
-                {source.lastSyncStats.filesNew || 0} new,{' '}
-                {source.lastSyncStats.errors || 0} errors
+              <div style={styles.statsGrid}>
+                <div style={styles.statCard}>
+                  <div style={styles.statValue}>{source.lastSyncStats.filesDiscovered}</div>
+                  <div style={styles.statLabel}>Found</div>
+                </div>
+                <div style={styles.statCard}>
+                  <div style={{ ...styles.statValue, color: colors.state.completed }}>{source.lastSyncStats.filesIngested}</div>
+                  <div style={styles.statLabel}>Ingested</div>
+                </div>
+                <div style={styles.statCard}>
+                  <div style={styles.statValue}>{source.lastSyncStats.filesSkipped}</div>
+                  <div style={styles.statLabel}>Skipped</div>
+                </div>
+                <div style={styles.statCard}>
+                  <div style={{ ...styles.statValue, color: source.lastSyncStats.filesFailed > 0 ? colors.state.failed : colors.textPrimary }}>
+                    {source.lastSyncStats.filesFailed}
+                  </div>
+                  <div style={styles.statLabel}>Errors</div>
+                </div>
+                <div style={styles.statCard}>
+                  <div style={styles.statValue}>{formatDuration(source.lastSyncStats.durationMs)}</div>
+                  <div style={styles.statLabel}>Duration</div>
+                </div>
               </div>
             )}
+          </>
+        ) : (
+          <span style={{ fontSize: 13, color: colors.textTertiary }}>No sync history yet.</span>
+        )}
+      </div>
+
+      {/* Settings section */}
+      <div style={styles.section}>
+        <div style={styles.sectionTitle}>Settings</div>
+        {editing ? (
+          <div>
+            <div style={styles.formRow}>
+              <span style={styles.formLabel}>Sync Schedule</span>
+              <input
+                style={fieldStyle}
+                value={editSchedule}
+                onChange={(e) => setEditSchedule(e.target.value)}
+                placeholder="Cron expression (e.g. 0 */6 * * *) or leave empty for manual"
+              />
+            </div>
+            <div style={styles.formRow}>
+              <span style={styles.formLabel}>Default Pipeline ID</span>
+              <input
+                style={fieldStyle}
+                value={editPipelineId}
+                onChange={(e) => setEditPipelineId(e.target.value)}
+                placeholder="Pipeline ID (optional)"
+              />
+            </div>
           </div>
         ) : (
-          <p className="text-gray-500">No sync history</p>
+          <div>
+            <div style={styles.kvRow}>
+              <span style={styles.kvLabel}>Sync Schedule</span>
+              <span style={styles.kvValue}>
+                {source.syncSchedule ?? 'Manual (no schedule)'}
+              </span>
+            </div>
+            <div style={styles.kvRow}>
+              <span style={styles.kvLabel}>Default Pipeline</span>
+              <span style={styles.kvValue}>
+                {source.defaultPipelineId ?? '—'}
+              </span>
+            </div>
+            <div style={{ ...styles.kvRow, borderBottom: 'none' }}>
+              <span style={styles.kvLabel}>Status</span>
+              <span style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <Chip tone={statusTone(source.status)} size="sm">{source.status}</Chip>
+                <button
+                  style={{
+                    ...styles.toggleBtn,
+                    background: source.status === 'paused' ? colors.state.completed : colors.state.awaiting,
+                    color: '#fff',
+                  }}
+                  onClick={() => void handleTogglePause()}
+                >
+                  {source.status === 'paused' ? 'Resume' : 'Pause'}
+                </button>
+              </span>
+            </div>
+          </div>
         )}
       </div>
     </div>
   );
-};
+}

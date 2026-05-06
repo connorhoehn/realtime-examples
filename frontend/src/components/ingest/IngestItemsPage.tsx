@@ -1,184 +1,290 @@
 // frontend/src/components/ingest/IngestItemsPage.tsx
 //
-// Filterable table of ingest items with real-time status updates via WebSocket.
-// Shows retry/skip actions and links to resulting documents.
+// Table of ingest items flowing through the pipeline, with source and status
+// filters, action buttons (retry/skip), and color-coded status badges.
 
-import React, { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
+import type { CSSProperties } from 'react';
+import { useCallback, useMemo, useState } from 'react';
+import { useIngestItems } from '../../hooks/useIngestItems';
+import { useIngestSources } from '../../hooks/useIngestSources';
+import Chip from '../shared/Chip';
+import type { ChipTone } from '../shared/Chip';
+import EmptyState from '../shared/EmptyState';
+import SkeletonCard from '../shared/SkeletonCard';
+import { colors, pageContainerStyle, tableCellStyle, saveBtnStyle } from '../../constants/styles';
+import type { IngestItemStatus, IngestMappingMethod } from '../../types/ingest';
 
-interface IngestItem {
-  ingestId: string;
-  sourceId: string;
-  filePath: string;
-  status: 'queued' | 'mapping' | 'materializing' | 'triggering' | 'done' | 'failed';
-  mappedTypeId: string | null;
-  documentId: string | null;
-  error: string | null;
-  createdAt: string;
+// ---------------------------------------------------------------------------
+// Static styles
+// ---------------------------------------------------------------------------
+
+const styles: Record<string, CSSProperties> = {
+  header: {
+    display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16,
+  },
+  title: {
+    margin: 0, fontSize: 22, fontWeight: 700, color: colors.textPrimary,
+  },
+  count: {
+    fontSize: 13, color: colors.textTertiary,
+  },
+  filtersRow: {
+    display: 'flex', gap: 10, alignItems: 'center', marginBottom: 12, flexWrap: 'wrap',
+  },
+  select: {
+    padding: '6px 10px', fontSize: 13, fontFamily: 'inherit', border: `1px solid ${colors.borderField}`,
+    borderRadius: 6, background: colors.surface, color: colors.textPrimary, cursor: 'pointer',
+    outline: 'none',
+  },
+  tableWrap: {
+    overflowX: 'auto',
+  },
+  table: {
+    width: '100%', borderCollapse: 'collapse', fontSize: 13,
+  },
+  th: {
+    ...tableCellStyle, fontWeight: 600, textAlign: 'left' as const,
+  },
+  row: {
+    borderBottom: `1px solid ${colors.border}`, cursor: 'default',
+  },
+  pathCell: {
+    ...tableCellStyle, fontWeight: 500, color: colors.textPrimary, maxWidth: 260,
+    overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+  },
+  actionsCell: {
+    ...tableCellStyle, display: 'flex', gap: 6, alignItems: 'center',
+  },
+  actionBtn: {
+    padding: '4px 10px', fontSize: 11, fontWeight: 500, border: `1px solid ${colors.border}`,
+    borderRadius: 5, background: colors.surface, cursor: 'pointer', fontFamily: 'inherit',
+    color: colors.textSecondary,
+  },
+  actionBtnDanger: {
+    padding: '4px 10px', fontSize: 11, fontWeight: 500, border: `1px solid ${colors.state.failed}`,
+    borderRadius: 5, background: '#fef2f2', cursor: 'pointer', fontFamily: 'inherit',
+    color: colors.state.failed,
+  },
+  errorBanner: {
+    padding: '12px 16px', background: '#fef2f2', border: `1px solid ${colors.state.failed}`,
+    color: colors.state.failed, borderRadius: 8, display: 'flex', alignItems: 'center',
+    justifyContent: 'space-between', gap: 12, marginBottom: 16,
+  },
+  retryBtn: {
+    padding: '6px 14px', fontSize: 13, fontWeight: 500, background: '#fff',
+    color: colors.state.failed, border: `1px solid ${colors.state.failed}`,
+    borderRadius: 6, cursor: 'pointer', fontFamily: 'inherit',
+  },
+  link: {
+    color: colors.primary, textDecoration: 'none', fontWeight: 500, fontSize: 12,
+  },
+};
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+const ALL_STATUSES: IngestItemStatus[] = ['queued', 'mapping', 'materializing', 'triggering', 'done', 'failed'];
+
+function statusTone(status: IngestItemStatus): ChipTone {
+  switch (status) {
+    case 'queued':         return 'neutral';
+    case 'mapping':        return 'info';
+    case 'materializing':  return 'purple';
+    case 'triggering':     return 'caution';
+    case 'done':           return 'success';
+    case 'failed':         return 'danger';
+    default:               return 'neutral';
+  }
 }
 
-export const IngestItemsPage: React.FC = () => {
-  const [items, setItems] = useState<IngestItem[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [statusFilter, setStatusFilter] = useState<string>('all');
-  const [sourceFilter, setSourceFilter] = useState<string>('all');
+function methodTone(method: IngestMappingMethod): ChipTone {
+  switch (method) {
+    case 'rule':          return 'neutral';
+    case 'llm-match':     return 'info';
+    case 'llm-generate':  return 'purple';
+    default:              return 'neutral';
+  }
+}
 
-  useEffect(() => {
-    fetchItems();
-    // TODO: Subscribe to ingest:progress WebSocket channel for live updates
-  }, []);
+function truncatePath(path: string, max = 50): string {
+  if (path.length <= max) return path;
+  return '...' + path.slice(path.length - max + 3);
+}
 
-  const fetchItems = async () => {
-    try {
-      const params = new URLSearchParams();
-      if (sourceFilter !== 'all') params.append('sourceId', sourceFilter);
-      if (statusFilter !== 'all') params.append('status', statusFilter);
+// ---------------------------------------------------------------------------
+// Component
+// ---------------------------------------------------------------------------
 
-      const response = await fetch(`/api/ingest/items?${params}`);
-      const data = await response.json();
-      setItems(data.items || []);
-    } catch (err) {
-      console.error('Failed to fetch items:', err);
-    } finally {
-      setLoading(false);
+export default function IngestItemsPage() {
+  const [sourceFilter, setSourceFilter] = useState<string | null>(null);
+  const [statusFilter, setStatusFilter] = useState<IngestItemStatus | null>(null);
+
+  const { sources } = useIngestSources();
+  const { items, loading, error, refresh, retryItem, skipItem } = useIngestItems({
+    sourceId: sourceFilter,
+    status: statusFilter,
+  });
+
+  // Build a sourceId -> name lookup
+  const sourceNameMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const s of sources) {
+      map.set(s.sourceId, s.name);
     }
-  };
+    return map;
+  }, [sources]);
 
-  const handleRetry = async (ingestId: string) => {
-    try {
-      await fetch(`/api/ingest/items/${ingestId}/retry`, { method: 'POST' });
-      alert('Item queued for retry');
-      fetchItems();
-    } catch (err) {
-      console.error('Failed to retry item:', err);
-      alert('Failed to retry item');
-    }
-  };
+  const handleRetry = useCallback(async (itemId: string) => {
+    await retryItem(itemId);
+  }, [retryItem]);
 
-  const handleSkip = async (ingestId: string) => {
-    if (!confirm('Skip this item permanently?')) return;
-    try {
-      await fetch(`/api/ingest/items/${ingestId}/skip`, { method: 'POST' });
-      alert('Item skipped');
-      fetchItems();
-    } catch (err) {
-      console.error('Failed to skip item:', err);
-      alert('Failed to skip item');
-    }
-  };
+  const handleSkip = useCallback(async (itemId: string) => {
+    await skipItem(itemId);
+  }, [skipItem]);
 
-  const getStatusBadge = (status: IngestItem['status']) => {
-    const colors = {
-      queued: 'bg-gray-100 text-gray-800',
-      mapping: 'bg-blue-100 text-blue-800',
-      materializing: 'bg-purple-100 text-purple-800',
-      triggering: 'bg-yellow-100 text-yellow-800',
-      done: 'bg-green-100 text-green-800',
-      failed: 'bg-red-100 text-red-800',
-    };
+  if (loading && items.length === 0) {
     return (
-      <span className={`px-2 py-1 text-xs font-medium rounded ${colors[status]}`}>
-        {status}
-      </span>
+      <div data-testid="ingest-items-page" style={pageContainerStyle}>
+        <div style={styles.header}>
+          <h2 style={styles.title}>Ingest Items</h2>
+        </div>
+        <SkeletonCard height={48} />
+        <SkeletonCard height={48} />
+        <SkeletonCard height={48} />
+      </div>
     );
-  };
-
-  if (loading) return <div className="container mx-auto p-6">Loading...</div>;
+  }
 
   return (
-    <div className="container mx-auto p-6">
-      <div className="mb-6">
-        <h1 className="text-3xl font-bold mb-2">Ingest Items</h1>
-        <p className="text-gray-600">Track file processing status</p>
-      </div>
-
-      {/* Filters */}
-      <div className="bg-white rounded-lg shadow p-4 mb-6 flex gap-4">
+    <div data-testid="ingest-items-page" style={pageContainerStyle}>
+      {/* Header */}
+      <div style={styles.header}>
         <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1">Status</label>
-          <select
-            value={statusFilter}
-            onChange={(e) => {
-              setStatusFilter(e.target.value);
-              setLoading(true);
-              fetchItems();
-            }}
-            className="border border-gray-300 rounded px-3 py-2"
-          >
-            <option value="all">All</option>
-            <option value="queued">Queued</option>
-            <option value="mapping">Mapping</option>
-            <option value="materializing">Materializing</option>
-            <option value="done">Done</option>
-            <option value="failed">Failed</option>
-          </select>
+          <h2 style={styles.title}>Ingest Items</h2>
+          <span style={styles.count}>
+            {items.length} item{items.length !== 1 ? 's' : ''}
+          </span>
         </div>
       </div>
 
-      {/* Items Table */}
-      {items.length === 0 ? (
-        <div className="bg-white rounded-lg shadow p-6 text-center">
-          <p className="text-gray-500">No items found</p>
+      {/* Filters row */}
+      <div style={styles.filtersRow}>
+        <select
+          style={styles.select}
+          value={sourceFilter ?? ''}
+          onChange={(e) => setSourceFilter(e.target.value || null)}
+          data-testid="source-filter"
+        >
+          <option value="">All Sources</option>
+          {sources.map((s) => (
+            <option key={s.sourceId} value={s.sourceId}>{s.name}</option>
+          ))}
+        </select>
+
+        <select
+          style={styles.select}
+          value={statusFilter ?? ''}
+          onChange={(e) => setStatusFilter((e.target.value || null) as IngestItemStatus | null)}
+          data-testid="status-filter"
+        >
+          <option value="">All</option>
+          {ALL_STATUSES.map((st) => (
+            <option key={st} value={st}>{st}</option>
+          ))}
+        </select>
+
+        <button
+          style={saveBtnStyle(false)}
+          onClick={() => void refresh()}
+          data-testid="refresh-btn"
+        >
+          Refresh
+        </button>
+      </div>
+
+      {/* Error banner */}
+      {error && (
+        <div style={styles.errorBanner} role="alert">
+          <span style={{ fontSize: 13, fontWeight: 500 }}>Failed to load ingest items.</span>
+          <button onClick={() => void refresh()} style={styles.retryBtn}>Retry</button>
         </div>
-      ) : (
-        <div className="bg-white rounded-lg shadow overflow-hidden">
-          <table className="min-w-full divide-y divide-gray-200">
-            <thead className="bg-gray-50">
-              <tr>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">
-                  File Path
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">
-                  Status
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">
-                  Type
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">
-                  Document
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">
-                  Actions
-                </th>
+      )}
+
+      {/* Empty state */}
+      {!error && items.length === 0 ? (
+        <EmptyState
+          icon="📋"
+          title="No items found"
+          body="No ingest items match the current filters."
+        />
+      ) : !error && (
+        <div style={styles.tableWrap}>
+          <table style={styles.table}>
+            <thead>
+              <tr style={{ borderBottom: `1px solid ${colors.border}` }}>
+                <th style={styles.th}>File Path</th>
+                <th style={styles.th}>Source</th>
+                <th style={styles.th}>Status</th>
+                <th style={styles.th}>Type</th>
+                <th style={styles.th}>Method</th>
+                <th style={styles.th}>Document</th>
+                <th style={{ ...styles.th, textAlign: 'right' }}>Actions</th>
               </tr>
             </thead>
-            <tbody className="bg-white divide-y divide-gray-200">
+            <tbody>
               {items.map((item) => (
-                <tr key={item.ingestId}>
-                  <td className="px-6 py-4 text-sm text-gray-900">{item.filePath}</td>
-                  <td className="px-6 py-4">{getStatusBadge(item.status)}</td>
-                  <td className="px-6 py-4 text-sm text-gray-500">
-                    {item.mappedTypeId || '-'}
+                <tr
+                  key={item.itemId}
+                  style={styles.row}
+                  onMouseEnter={(e) => (e.currentTarget.style.background = colors.surfaceHover ?? '#f8fafc')}
+                  onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
+                >
+                  <td style={styles.pathCell} title={item.sourcePath}>
+                    {truncatePath(item.sourcePath)}
                   </td>
-                  <td className="px-6 py-4 text-sm">
+                  <td style={tableCellStyle}>
+                    {sourceNameMap.get(item.sourceId) ?? item.sourceId.slice(0, 8)}
+                  </td>
+                  <td style={tableCellStyle}>
+                    <Chip tone={statusTone(item.status)} size="sm">{item.status}</Chip>
+                  </td>
+                  <td style={{ ...tableCellStyle, fontFamily: 'monospace', fontSize: 11 }}>
+                    {item.documentTypeId ?? '—'}
+                  </td>
+                  <td style={tableCellStyle}>
+                    {item.mappingMethod ? (
+                      <Chip tone={methodTone(item.mappingMethod)} size="xs">{item.mappingMethod}</Chip>
+                    ) : '—'}
+                  </td>
+                  <td style={tableCellStyle}>
                     {item.documentId ? (
-                      <Link
-                        to={`/documents/${item.documentId}`}
-                        className="text-blue-600 hover:underline"
-                      >
-                        View
-                      </Link>
-                    ) : (
-                      '-'
-                    )}
+                      <a href={`/documents/${item.documentId}`} style={styles.link}>
+                        {item.documentId.slice(0, 8)}...
+                      </a>
+                    ) : '—'}
                   </td>
-                  <td className="px-6 py-4 text-sm">
-                    {item.status === 'failed' && (
-                      <div className="flex gap-2">
+                  <td style={{ ...tableCellStyle, textAlign: 'right' }}>
+                    <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
+                      {item.status === 'failed' && (
                         <button
-                          onClick={() => handleRetry(item.ingestId)}
-                          className="px-2 py-1 bg-blue-100 text-blue-700 rounded text-xs hover:bg-blue-200"
+                          style={styles.actionBtn}
+                          onClick={() => void handleRetry(item.itemId)}
+                          data-testid={`retry-${item.itemId}`}
                         >
                           Retry
                         </button>
+                      )}
+                      {item.status !== 'done' && (
                         <button
-                          onClick={() => handleSkip(item.ingestId)}
-                          className="px-2 py-1 bg-gray-100 text-gray-700 rounded text-xs hover:bg-gray-200"
+                          style={styles.actionBtnDanger}
+                          onClick={() => void handleSkip(item.itemId)}
+                          data-testid={`skip-${item.itemId}`}
                         >
                           Skip
                         </button>
-                      </div>
-                    )}
+                      )}
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -188,4 +294,4 @@ export const IngestItemsPage: React.FC = () => {
       )}
     </div>
   );
-};
+}

@@ -58,6 +58,8 @@ export interface IngestSource {
 
 export type IngestItemStatus = 'queued' | 'mapping' | 'materializing' | 'triggering' | 'done' | 'failed';
 
+export type IngestMappingMethod = 'rule' | 'llm-match' | 'llm-generate';
+
 export interface IngestItem {
   itemId: string;
   sourceId: string;
@@ -66,6 +68,7 @@ export interface IngestItem {
   documentTypeId: string | null;
   documentId: string | null;
   pipelineRunId: string | null;
+  mappingMethod: IngestMappingMethod | null;
   error: string | null;
   createdAt: string;
   updatedAt: string;
