@@ -26,7 +26,6 @@ import {
   useEventStreamContext,
   type WildcardEvent,
 } from './EventStreamContext';
-import { MockExecutor } from '../mock/MockExecutor';
 import { ProxyLLMClient } from '../llm/ProxyLLMClient';
 import { retryFromNode } from '../../../api/pipelineRetry';
 import { loadPipeline } from '../persistence/pipelineStorage';
@@ -188,7 +187,7 @@ export function PipelineRunsProvider({ children }: PipelineRunsProviderProps) {
   const [runs, setRuns] = useState<Record<string, PipelineRun>>({});
   const [loadingHistory, setLoadingHistory] = useState(false);
 
-  const executorsRef = useRef<Map<string, MockExecutor>>(new Map());
+  const executorsRef = useRef<Map<string, any>>(new Map());
   // Track which runs have already been persisted so we don't re-write the
   // same terminal state every time the reducer returns a new reference.
   const persistedRef = useRef<Set<string>>(new Set());
@@ -311,7 +310,10 @@ export function PipelineRunsProvider({ children }: PipelineRunsProviderProps) {
         return runId;
       }
 
-      // Phase 1-3: in-browser MockExecutor path.
+      // Phase 1-3: in-browser MockExecutor path (dev-only fallback).
+      // Lazy-import to avoid bundling in production where websocket is default.
+      const { MockExecutor } = await import('../mock/MockExecutor');
+
       // Prefer the in-memory definition from the editor so unsaved edits
       // are reflected in the run; fall back to localStorage otherwise.
       const definition =
