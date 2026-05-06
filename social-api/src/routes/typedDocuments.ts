@@ -32,11 +32,16 @@ const log = withContext({ route: 'typedDocuments' });
 export const typedDocumentsRouter = Router();
 
 // Classify ValidationError messages into bounded error types for metrics labeling.
-function classifyValidationError(message: string): string {
+// Exported so it can be unit-tested directly; the set of labels is the contract
+// for the typed_document_validation_error metric.
+export function classifyValidationError(message: string): string {
   if (/is required/.test(message)) return 'required_field';
-  if (/expects a|expects an|type mismatch/i.test(message)) return 'type_mismatch';
+  if (/expects a|expects an|type mismatch|cannot have unlimited cardinality/i.test(message)) return 'type_mismatch';
+  if (/is type .+, expected/.test(message)) return 'reference_type_mismatch';
   if (/not found|does not exist/.test(message)) return 'reference_not_found';
   if (/not in the configured options/.test(message)) return 'enum_invalid';
+  // schema_invalid before validation_rule: "must be an object keyed" contains "must be"
+  if (/unknown field|must be an object keyed/.test(message)) return 'schema_invalid';
   if (/length|below min|above max|does not match|must be/.test(message)) return 'validation_rule';
   return 'other';
 }
