@@ -27,7 +27,6 @@ import {
   usePipelineEditor,
 } from './context/PipelineEditorContext';
 import {
-  PipelineRunsProvider,
   usePipelineRuns,
 } from './context/PipelineRunsContext';
 import {
