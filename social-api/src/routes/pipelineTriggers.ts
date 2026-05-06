@@ -834,6 +834,10 @@ pipelineApprovalsRouter.post(
             (a) => a.value === userId || a.userId === userId,
           );
           if (!isAuthorized) {
+            reqLog.warn(
+              { runId, stepId: body.stepId, action: 'approval.authz.denied' },
+              'user not in approvers list — 403',
+            );
             res.status(403).json({ error: 'not authorized to resolve this approval step' });
             return;
           }
