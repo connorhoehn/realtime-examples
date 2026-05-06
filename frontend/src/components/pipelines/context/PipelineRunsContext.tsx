@@ -41,7 +41,7 @@ import { useWebSocketContext } from '../../../contexts/WebSocketContext';
 // Constants
 // ---------------------------------------------------------------------------
 
-const MAX_RUNS_PER_PIPELINE = 20;
+const MAX_RUNS_PER_PIPELINE = Number(import.meta.env.VITE_MAX_RUNS_PER_PIPELINE) || 20;
 
 // ---------------------------------------------------------------------------
 // Types

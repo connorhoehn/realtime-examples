@@ -23,7 +23,7 @@
 
 // Token-rate ring buffer constants (see Part 1, Phase 4 wiring prep).
 // 5000 entries ~= 2 minutes at 40 tok/s — enough for the 1s/10s/60s windows.
-const TOKEN_RING_CAPACITY = 5000;
+const TOKEN_RING_CAPACITY = Number(process.env.TOKEN_RING_CAPACITY) || 5000;
 const TOKEN_EVENT_TYPE = 'pipeline.llm.token';
 
 // Inter-token-arrival histogram bucket upper bounds (ms, exclusive on right
@@ -54,10 +54,10 @@ const TERMINAL_RUN_EVENTS = new Set([
 // Interpretation thresholds for the per-run histogram summary. Tuned against
 // the "steady stream ≈ 40 tok/s" assumption; tighten once real histogram data
 // is available.
-const STEADY_MEDIAN_MAX_MS = 25;
-const STEADY_P95_MAX_MS = 100;
-const BURSTY_MEDIAN_MIN_MS = 100;
-const BURSTY_P95_MIN_MS = 500;
+const STEADY_MEDIAN_MAX_MS = Number(process.env.STEADY_MEDIAN_MAX_MS) || 25;
+const STEADY_P95_MAX_MS = Number(process.env.STEADY_P95_MAX_MS) || 100;
+const BURSTY_MEDIAN_MIN_MS = Number(process.env.BURSTY_MEDIAN_MIN_MS) || 100;
+const BURSTY_P95_MIN_MS = Number(process.env.BURSTY_P95_MIN_MS) || 500;
 
 /**
  * True when `o` looks like a distributed-core `BusEvent<T>`:

@@ -23,7 +23,7 @@ import { colors, fieldStyle, cancelBtnStyle } from '../../constants/styles';
 // Constants
 // ---------------------------------------------------------------------------
 
-const MAX_EVENTS = 500;
+const MAX_EVENTS = Number(import.meta.env.VITE_MAX_EVENTS) || 500;
 
 type EventGroup = 'All' | 'Errors' | 'LLM' | 'Approvals' | 'Lifecycle';
 type TimeRange = '15m' | '1h' | '6h' | '24h' | 'custom';

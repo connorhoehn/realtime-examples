@@ -80,7 +80,7 @@ type AnyHandler = (payload: unknown) => void;
 // Upper bound on the dedupe memory — enough to cover the replay window of a
 // crash/failover on a mid-sized run without unbounded growth. Oldest entries
 // are evicted on insert (insertion-order LRU via Set iteration order).
-const DEDUPE_CAPACITY = 2048;
+const DEDUPE_CAPACITY = Number(import.meta.env.VITE_DEDUPE_CAPACITY) || 2048;
 
 /**
  * Build the dedupe key for a wire event.
