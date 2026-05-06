@@ -124,6 +124,7 @@ export type IngestEvent =
   | { type: 'item.materialized'; ingestId: string; documentId: string; timestamp: string }
   | { type: 'item.pipeline.spawned'; ingestId: string; runId: string; pipelineName: string; timestamp: string }
   | { type: 'item.failed'; ingestId: string; error: string; retriable: boolean; timestamp: string }
+  | { type: 'item.review.triggered'; ingestId: string; documentId: string; pipelineRunId: string; timestamp: string }
   | { type: 'sync.completed'; sourceId: string; stats: SyncStats; timestamp: string }
   | { type: 'source.status'; sourceId: string; status: IngestSource['status']; timestamp: string };
 

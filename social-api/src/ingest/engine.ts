@@ -18,12 +18,14 @@ import type {
   IngestItemStatus,
   IngestEvent,
   FileDescriptor,
+  SourceConfig,
   SyncStats,
   SyncCursor,
   MappingResult,
 } from './types';
 import { createAdapter } from './adapters/adapter';
 import { matchByRules } from './mapping/rule-matcher';
+import { getPipelineBridge } from '../pipeline/bridge-types';
 import {
   recordIngestItem,
   recordIngestSyncDuration,
@@ -77,6 +79,9 @@ export class IngestEngine {
   // In-memory processing queue (intended DC primitive: InMemoryBatchedQueue)
   private readonly queue: string[] = [];
   private processingPromise: Promise<void> | null = null;
+
+  // Cache of file tags by ingestId — populated during sync, consumed during processItem
+  private readonly fileTags: Map<string, string[]> = new Map();
 
   constructor(deps: IngestEngineDeps) {
     this.sourceRepo = deps.sourceRepository;
@@ -232,6 +237,9 @@ export class IngestEngine {
 
           // Enqueue for processing
           this.queue.push(ingestId);
+          if (file.tags && file.tags.length > 0) {
+            this.fileTags.set(ingestId, [...file.tags]);
+          }
           recordIngestItem('queued');
           recordIngestQueueDepthDelta(1);
 
@@ -287,6 +295,83 @@ export class IngestEngine {
   }
 
   /**
+   * Check tag-based sync triggers for a source. If the source has
+   * config.triggerOnTag set, lists files matching that tag that have changed
+   * since the last sync, and enqueues them for processing with a tag-triggered
+   * flag.
+   */
+  async checkTagTriggers(sourceId: string): Promise<void> {
+    const source = await this.sourceRepo.getById(sourceId);
+    if (!source) {
+      throw new Error(`Source not found: ${sourceId}`);
+    }
+
+    const triggerTag = source.config.triggerOnTag as string | undefined;
+    if (!triggerTag) {
+      return; // No tag trigger configured
+    }
+
+    const adapter = createAdapter(source);
+    const cursor: SyncCursor = {
+      lastSyncAt: source.lastSyncAt,
+      checkpoint: undefined,
+    };
+
+    // List files that have the trigger tag and changed since last sync
+    const configWithTag: SourceConfig = { ...source.config, tagFilter: triggerTag };
+    const files: FileDescriptor[] = [];
+    for await (const file of adapter.list(configWithTag, cursor)) {
+      files.push(file);
+    }
+
+    // Enqueue matching files that have changed
+    for (const file of files) {
+      const existingCursor = await this.cursorRepo.get(sourceId, file.path);
+      if (existingCursor && existingCursor.fileHash === file.hash) {
+        continue; // File unchanged — skip
+      }
+
+      const ingestId = randomUUID();
+      const item: IngestItem = {
+        ingestId,
+        sourceId,
+        filePath: file.path,
+        fileHash: file.hash,
+        mimeType: file.mimeType,
+        fileSize: file.size,
+        status: 'queued',
+        mappedTypeId: null,
+        mappingConfidence: null,
+        mappingMethod: null,
+        documentId: null,
+        pipelineRunId: null,
+        error: null,
+        attempts: 0,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+
+      await this.itemRepo.put(item);
+
+      await this.cursorRepo.put({
+        sourceId,
+        filePath: file.path,
+        fileHash: file.hash,
+        lastModified: file.lastModified,
+        lastIngestId: ingestId,
+        documentId: null,
+      });
+
+      this.queue.push(ingestId);
+      if (file.tags && file.tags.length > 0) {
+        this.fileTags.set(ingestId, [...file.tags]);
+      }
+      recordIngestItem('queued');
+      recordIngestQueueDepthDelta(1);
+    }
+  }
+
+  /**
    * Process a single ingest item through the pipeline:
    *   queued → mapping → materializing → triggering → done
    *
@@ -312,6 +397,7 @@ export class IngestEngine {
       }
 
       // Build a FileDescriptor from the item for rule matching
+      const cachedTags = this.fileTags.get(ingestId);
       const fileDescriptor: FileDescriptor = {
         path: item.filePath,
         name: item.filePath.split('/').pop() || item.filePath,
@@ -319,6 +405,7 @@ export class IngestEngine {
         size: item.fileSize,
         mimeType: item.mimeType,
         lastModified: item.createdAt,
+        tags: cachedTags,
       };
 
       const mappingResult = matchByRules(fileDescriptor, source.mappingRules);
@@ -400,8 +487,27 @@ export class IngestEngine {
         });
       }
 
+      // --- Stage 3b: Agentic review trigger (optional) ---
+      const agenticReviewTag = source.config.agenticReviewTag as string | undefined;
+      const reviewPipelineId = source.config.reviewPipelineId as string | undefined;
+      if (agenticReviewTag && reviewPipelineId && fileDescriptor.tags?.includes(agenticReviewTag)) {
+        const pipelineRunId = await this.triggerReviewPipeline(reviewPipelineId, ingestId, documentId);
+        item.pipelineRunId = pipelineRunId;
+        await this.itemRepo.updateStatus(ingestId, item.status, {
+          pipelineRunId,
+        });
+        this.eventBus.emit({
+          type: 'item.review.triggered',
+          ingestId,
+          documentId,
+          pipelineRunId,
+          timestamp: new Date().toISOString(),
+        });
+      }
+
       // --- Done ---
       await this.transitionStatus(item, 'done');
+      this.fileTags.delete(ingestId);
       recordIngestItem('done');
       recordIngestQueueDepthDelta(-1);
     } catch (err) {
@@ -411,6 +517,7 @@ export class IngestEngine {
         attempts: (item.attempts ?? 0) + 1,
       });
 
+      this.fileTags.delete(ingestId);
       recordIngestItem('failed');
       recordIngestQueueDepthDelta(-1);
       if ((item.attempts ?? 0) + 1 >= 3) {
@@ -564,6 +671,32 @@ export class IngestEngine {
         }
         return undefined;
     }
+  }
+
+  // -------------------------------------------------------------------------
+  // Private — review pipeline trigger
+  // -------------------------------------------------------------------------
+
+  /**
+   * Trigger a review pipeline for a document that has the agentic review tag.
+   * Uses the PipelineBridge if available; otherwise generates a stub runId.
+   */
+  private async triggerReviewPipeline(
+    pipelineId: string,
+    ingestId: string,
+    documentId: string,
+  ): Promise<string> {
+    const bridge = getPipelineBridge();
+    if (bridge?.trigger) {
+      const result = await bridge.trigger({
+        pipelineId,
+        triggerPayload: { ingestId, documentId, triggerType: 'agentic-review' },
+        triggeredBy: { userId: `ingest:${ingestId}` },
+      });
+      return result.runId;
+    }
+    // No bridge wired — generate a stub runId
+    return `review-${randomUUID()}`;
   }
 
   // -------------------------------------------------------------------------

@@ -1,170 +1,120 @@
 // social-api/src/ingest/routes/ingestWebhooks.ts
 //
-// Webhook listener for source change notifications. Accepts push notifications
-// from external sources (Drive, S3, etc.) and triggers immediate sync for
-// changed files, bypassing scheduled sync.
+// Public webhook endpoint for ingest source change notifications.
+// Accepts push notifications from external sources (S3, Drive, etc.) and
+// triggers an immediate sync. Mounted at /api/ingest/webhooks in app.ts
+// BEFORE the auth middleware so external systems can call without a JWT.
 
-import { Router, Request, Response } from 'express';
-import * as crypto from 'crypto';
-import type { IngestSourceRepository } from '../repositories/IngestSourceRepository';
-import type { IngestBootstrapHandle } from '../bootstrap';
-import type { SyncTask } from '../types';
+import express, { Router, type Request, type Response } from 'express';
+import { createHmac, timingSafeEqual } from 'crypto';
+import { withContext } from '../../lib/logger';
+import { ingestSourceRepo } from '../repositories';
+import { getIngestEngine } from '../engine-singleton';
 
-export interface IngestWebhookRoutesConfig {
-  sourceRepository: IngestSourceRepository;
-  ingestHandle: IngestBootstrapHandle;
-}
+const log = withContext({ route: 'ingestWebhooks' });
 
-// Webhook payload formats (simplified for mock implementations)
-interface DriveNotification {
-  kind: 'drive#change';
-  changes: Array<{
-    fileId: string;
-    file: {
-      name: string;
-      mimeType: string;
-    };
-    removed: boolean;
-  }>;
-}
+export const ingestWebhooksRouter = Router();
 
-interface S3Event {
-  Records: Array<{
-    eventName: string;
-    s3: {
-      bucket: { name: string };
-      object: { key: string; eTag: string };
-    };
-  }>;
-}
-
-export function createIngestWebhookRoutes(config: IngestWebhookRoutesConfig): Router {
-  const { sourceRepository, ingestHandle } = config;
-  const router = Router();
-
-  /**
-   * POST /api/ingest/webhooks/:sourceId
-   *
-   * Generic webhook endpoint accepting source-specific payloads.
-   * Validates signature (mock HMAC), parses changed files, enqueues immediate sync.
-   */
-  router.post('/:sourceId', async (req: Request, res: Response) => {
-    try {
-      const sourceId = req.params.sourceId;
-
-      // Fetch source config
-      const source = await sourceRepository.get(sourceId);
-      if (!source) {
-        return res.status(404).json({ error: 'Source not found' });
-      }
-
-      // Mock signature validation (Phase 3: implement real HMAC verification)
-      const signature = req.headers['x-webhook-signature'] as string;
-      if (signature) {
-        const isValid = validateWebhookSignature(signature, req.body, source.config.webhookSecret as string);
-        if (!isValid) {
-          return res.status(403).json({ error: 'Invalid webhook signature' });
-        }
-      }
-
-      // Parse payload based on source type
-      const changedFiles = parseWebhookPayload(source.type, req.body);
-
-      if (changedFiles.length === 0) {
-        return res.json({ status: 'no_changes', message: 'No files changed' });
-      }
-
-      // Trigger immediate sync for this source
-      const syncTask: SyncTask = {
-        sourceId,
-        triggeredBy: 'webhook',
-        requestedAt: new Date().toISOString(),
-      };
-
-      const result = await ingestHandle.syncProducer.send(syncTask);
-
-      res.json({
-        status: result.deduped ? 'sync_in_progress' : 'sync_triggered',
-        filesChanged: changedFiles.length,
-        files: changedFiles,
-      });
-    } catch (err: any) {
-      console.error('[ingest-webhooks] Error:', err);
-      res.status(500).json({ error: err.message });
-    }
-  });
-
-  return router;
-}
+// Capture raw body for HMAC verification — same technique as pipelineWebhooks.
+// Scoped to this router only; the rest of the API continues to use express.json().
+const captureRawBody = express.raw({ type: '*/*', limit: '1mb' });
 
 /**
- * Mock HMAC signature validation.
- * Phase 3: implement proper HMAC-SHA256 verification per source type.
+ * Verify HMAC-SHA256 signature. The caller sends the hex digest in the
+ * `X-Webhook-Signature` header. Returns true when the digest matches or
+ * when no secret is configured (skip validation).
  */
-function validateWebhookSignature(
-  signature: string,
-  payload: any,
-  secret: string | undefined,
-): boolean {
-  if (!secret) {
-    console.warn('[ingest-webhooks] No webhook secret configured, skipping validation');
-    return true; // Allow unsigned webhooks for testing
-  }
-
+function verifyHmac(secret: string, rawBody: Buffer, headerValue: string | undefined): boolean {
+  if (!headerValue || typeof headerValue !== 'string') return false;
+  const expected = createHmac('sha256', secret).update(rawBody).digest('hex');
+  if (expected.length !== headerValue.length) return false;
   try {
-    const payloadString = JSON.stringify(payload);
-    const expectedSignature = crypto
-      .createHmac('sha256', secret)
-      .update(payloadString)
-      .digest('hex');
-
-    return crypto.timingSafeEqual(
-      Buffer.from(signature),
-      Buffer.from(`sha256=${expectedSignature}`)
-    );
-  } catch (err) {
-    console.error('[ingest-webhooks] Signature validation error:', err);
+    return timingSafeEqual(Buffer.from(expected), Buffer.from(headerValue));
+  } catch {
     return false;
   }
 }
 
 /**
- * Parse webhook payload into changed file list.
- * Supports Google Drive change notifications and S3 event format.
+ * Extract file paths from the webhook payload.
+ * Supports two formats:
+ *   - S3 event: { Records: [{ s3: { object: { key } } }] }
+ *   - Generic:  { files: ["path1", "path2"] }
  */
-function parseWebhookPayload(sourceType: string, payload: any): Array<{ path: string; action: string }> {
-  const files: Array<{ path: string; action: string }> = [];
+function extractFilePaths(body: unknown): string[] {
+  if (!body || typeof body !== 'object') return [];
+  const obj = body as Record<string, unknown>;
 
-  try {
-    if (sourceType === 'google-drive') {
-      const notification = payload as DriveNotification;
-      if (notification.changes) {
-        for (const change of notification.changes) {
-          files.push({
-            path: change.file.name,
-            action: change.removed ? 'deleted' : 'modified',
-          });
-        }
-      }
-    } else if (sourceType === 's3') {
-      const event = payload as S3Event;
-      if (event.Records) {
-        for (const record of event.Records) {
-          files.push({
-            path: record.s3.object.key,
-            action: record.eventName.includes('Delete') ? 'deleted' : 'modified',
-          });
-        }
-      }
-    } else {
-      // Generic format: { files: [{ path, action }] }
-      if (payload.files && Array.isArray(payload.files)) {
-        files.push(...payload.files);
-      }
+  // S3 event format
+  if (Array.isArray(obj.Records)) {
+    const paths: string[] = [];
+    for (const record of obj.Records) {
+      const key = (record as any)?.s3?.object?.key;
+      if (typeof key === 'string') paths.push(key);
     }
-  } catch (err) {
-    console.error('[ingest-webhooks] Failed to parse payload:', err);
+    return paths;
   }
 
-  return files;
+  // Generic format
+  if (Array.isArray(obj.files)) {
+    return obj.files.filter((f): f is string => typeof f === 'string');
+  }
+
+  return [];
 }
+
+// POST /api/ingest/webhooks/:sourceId
+ingestWebhooksRouter.post(
+  '/:sourceId',
+  captureRawBody,
+  async (req: Request, res: Response) => {
+    const sourceId = req.params.sourceId;
+
+    // 1. Look up source
+    const source = await ingestSourceRepo.getById(sourceId);
+    if (!source) {
+      return res.status(404).json({ error: `source ${sourceId} not found` });
+    }
+
+    // Raw body buffer (express.raw puts a Buffer on req.body)
+    const rawBody: Buffer = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+
+    // 2. Validate webhook signature if source has a webhookSecret configured
+    const webhookSecret = source.config.webhookSecret;
+    if (typeof webhookSecret === 'string' && webhookSecret.length > 0) {
+      const signature = req.headers['x-webhook-signature'] as string | undefined;
+      if (!verifyHmac(webhookSecret, rawBody, signature)) {
+        log.error({ sourceId }, 'ingest webhook signature verification failed');
+        return res.status(401).json({ error: 'invalid webhook signature' });
+      }
+    }
+
+    // 3. Parse body to extract changed file paths
+    let parsedBody: unknown;
+    try {
+      parsedBody = rawBody.length > 0 ? JSON.parse(rawBody.toString('utf8')) : {};
+    } catch {
+      parsedBody = {};
+    }
+
+    const filesHinted = extractFilePaths(parsedBody);
+
+    // 4. Trigger sync
+    const engine = getIngestEngine();
+    if (!engine) {
+      return res.status(503).json({ error: 'ingest engine not available' });
+    }
+
+    void engine.triggerSync(sourceId, 'webhook').catch((err) => {
+      log.error(
+        { err: err instanceof Error ? err.message : String(err), sourceId },
+        'webhook-triggered sync failed',
+      );
+    });
+
+    log.info({ sourceId, filesHinted: filesHinted.length }, 'ingest webhook accepted');
+
+    // 5. Return 202 Accepted
+    return res.status(202).json({ accepted: true, filesHinted: filesHinted.length });
+  },
+);

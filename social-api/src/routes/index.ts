@@ -40,6 +40,7 @@ import { approvalsRouter } from './approvals';
 import { ingestSourcesRouter } from '../ingest/routes/ingestSources';
 import { ingestItemsRouter } from '../ingest/routes/ingestItems';
 import { ingestMappingRouter } from '../ingest/routes/ingestMapping';
+import { ingestTemplatesRouter } from '../ingest/routes/ingestTemplates';
 
 const router = Router();
 
@@ -127,9 +128,10 @@ router.use('/typed-documents', typedDocumentsRouter);
 // decisions renderer into the approval-workflows DDB table.
 router.use('/approvals', approvalsRouter);
 
-// Ingest subsystem — source management, item tracking, mapping preview.
+// Ingest subsystem — source management, item tracking, mapping preview, templates.
 router.use('/ingest/sources', ingestSourcesRouter);
 router.use('/ingest/items', ingestItemsRouter);
 router.use('/ingest/mapping', ingestMappingRouter);
+router.use('/ingest/templates', ingestTemplatesRouter);
 
 export default router;
