@@ -377,3 +377,96 @@ describe('Bulk delete (operation=delete)', () => {
     expect(docStore['doc-delete-2']).toBeUndefined();
   });
 });
+
+// ---------------------------------------------------------------------------
+// Missing / unknown operation
+// ---------------------------------------------------------------------------
+
+describe('Missing or unknown operation', () => {
+  test('400 when operation field is absent', async () => {
+    const res = await run(buildApp(), 'POST', '/api/typed-documents/bulk', {
+      body: { typeId: 'type-x', items: [] },
+    });
+    expect(res.statusCode).toBe(400);
+    expect((res.body as { error: string }).error).toMatch(/operation is required/);
+  });
+
+  test('400 when operation is an unsupported string', async () => {
+    const res = await run(buildApp(), 'POST', '/api/typed-documents/bulk', {
+      body: { operation: 'upsert' },
+    });
+    expect(res.statusCode).toBe(400);
+    expect((res.body as { error: string }).error).toMatch(/unsupported operation: upsert/);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Bulk create — empty items array
+// ---------------------------------------------------------------------------
+
+describe('Bulk create — empty items', () => {
+  test('400 when items array is empty', async () => {
+    typeStore['type-simple'] = {
+      typeId: 'type-simple', name: 'Simple', version: 1,
+      fields: [{ fieldId: 'f-text', name: 'Text', fieldType: 'text', widget: 'text_field', cardinality: 1, required: false, helpText: '' }],
+      createdBy: 'admin', createdAt: '2026-05-04T10:00:00Z', updatedAt: '2026-05-04T10:00:00Z',
+    };
+    const res = await run(buildApp(), 'POST', '/api/typed-documents/bulk', {
+      body: { operation: 'create', typeId: 'type-simple', items: [] },
+    });
+    expect(res.statusCode).toBe(400);
+    expect((res.body as { error: string }).error).toMatch(/items cannot be empty/);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Bulk update — empty array + malformed item edge cases
+// ---------------------------------------------------------------------------
+
+describe('Bulk update — empty / malformed inputs', () => {
+  test('400 when updates array is empty', async () => {
+    const res = await run(buildApp(), 'POST', '/api/typed-documents/bulk', {
+      body: { operation: 'update', updates: [] },
+    });
+    expect(res.statusCode).toBe(400);
+    expect((res.body as { error: string }).error).toMatch(/updates cannot be empty/);
+  });
+
+  test('400 when an update item is null', async () => {
+    const res = await run(buildApp(), 'POST', '/api/typed-documents/bulk', {
+      body: { operation: 'update', updates: [null] },
+    });
+    expect(res.statusCode).toBe(400);
+    expect((res.body as { error: string }).error).toMatch(/update 0: must be an object/);
+  });
+
+  test('400 when an update item is missing documentId', async () => {
+    const res = await run(buildApp(), 'POST', '/api/typed-documents/bulk', {
+      body: { operation: 'update', updates: [{ values: { 'f-title': 'x' } }] },
+    });
+    expect(res.statusCode).toBe(400);
+    expect((res.body as { error: string }).error).toMatch(/update 0: documentId is required/);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Bulk delete — empty array + non-string ID edge cases
+// ---------------------------------------------------------------------------
+
+describe('Bulk delete — empty / malformed inputs', () => {
+  test('400 when documentIds array is empty', async () => {
+    const res = await run(buildApp(), 'POST', '/api/typed-documents/bulk', {
+      body: { operation: 'delete', documentIds: [] },
+    });
+    expect(res.statusCode).toBe(400);
+    expect((res.body as { error: string }).error).toMatch(/documentIds cannot be empty/);
+  });
+
+  test('400 when documentIds contains a non-string element', async () => {
+    const res = await run(buildApp(), 'POST', '/api/typed-documents/bulk', {
+      body: { operation: 'delete', documentIds: ['doc-1', 42, 'doc-3'] },
+    });
+    expect(res.statusCode).toBe(400);
+    expect((res.body as { error: string }).error).toMatch(/all documentIds must be strings/);
+  });
+});
