@@ -57,7 +57,7 @@ docker_build(
     ssh='default',
     live_update=[
         sync('./social-api/src', '/app/src'),
-        run('cd /app && npx tsc', trigger=['./social-api/src']),
+        run('cd /app && npx tsc && kill -HUP 1 || true', trigger=['./social-api/src']),
     ],
     ignore=[
         'node_modules',
