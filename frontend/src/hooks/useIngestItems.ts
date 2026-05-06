@@ -5,9 +5,50 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useIdentityContext } from '../contexts/IdentityContext';
-import type { IngestItem, IngestItemStatus } from '../types/ingest';
+import type { IngestItem, IngestItemStatus, IngestMappingMethod } from '../types/ingest';
 
 const BASE_URL = (import.meta.env as Record<string, string>).VITE_SOCIAL_API_URL ?? '';
+
+// Backend wire shape (from social-api/src/ingest/types.ts). The backend uses
+// `ingestId` / `filePath` / `mappedTypeId`; the frontend type uses
+// `itemId` / `sourcePath` / `documentTypeId`. Normalize here so the rest of
+// the UI can stay on a single shape.
+interface BackendIngestItem {
+  ingestId?: string;
+  itemId?: string;
+  sourceId: string;
+  filePath?: string;
+  sourcePath?: string;
+  status: IngestItemStatus;
+  mappedTypeId?: string | null;
+  documentTypeId?: string | null;
+  mappingConfidence?: number | null;
+  mappingMethod?: IngestMappingMethod | null;
+  documentId?: string | null;
+  pipelineRunId?: string | null;
+  attempts?: number;
+  error?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+function normalizeItem(raw: BackendIngestItem): IngestItem {
+  return {
+    itemId:            raw.itemId ?? raw.ingestId ?? '',
+    sourceId:          raw.sourceId,
+    sourcePath:        raw.sourcePath ?? raw.filePath ?? '',
+    status:            raw.status,
+    documentTypeId:    raw.documentTypeId ?? raw.mappedTypeId ?? null,
+    documentId:        raw.documentId ?? null,
+    pipelineRunId:     raw.pipelineRunId ?? null,
+    mappingMethod:     raw.mappingMethod ?? null,
+    mappingConfidence: raw.mappingConfidence ?? null,
+    attempts:          raw.attempts,
+    error:             raw.error ?? null,
+    createdAt:         raw.createdAt,
+    updatedAt:         raw.updatedAt,
+  };
+}
 
 export interface UseIngestItemsOptions {
   sourceId?: string | null;
@@ -48,9 +89,9 @@ export function useIngestItems(options: UseIngestItemsOptions = {}): UseIngestIt
       const url = `${BASE_URL}/api/ingest/items${qs ? `?${qs}` : ''}`;
       const res = await fetch(url, { headers: headers() });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const body = await res.json() as { items?: IngestItem[] };
+      const body = await res.json() as { items?: BackendIngestItem[] };
       if (!cancelledRef.current) {
-        setItems(body.items ?? []);
+        setItems((body.items ?? []).map(normalizeItem));
       }
     } catch (err) {
       if (!cancelledRef.current) {

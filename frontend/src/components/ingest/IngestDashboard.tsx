@@ -160,6 +160,19 @@ export default function IngestDashboard() {
             All Sources
           </button>
           <button
+            style={styles.linkBtn}
+            onClick={() => navigate('/ingest/items')}
+          >
+            Items
+          </button>
+          <button
+            style={styles.linkBtn}
+            onClick={() => navigate('/ingest/conflicts')}
+            data-testid="conflicts-link"
+          >
+            Conflicts
+          </button>
+          <button
             style={saveBtnStyle(false)}
             onClick={() => navigate('/ingest/sources')}
             data-testid="add-source-btn"

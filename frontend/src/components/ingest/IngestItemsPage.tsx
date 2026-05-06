@@ -12,7 +12,8 @@ import type { ChipTone } from '../shared/Chip';
 import EmptyState from '../shared/EmptyState';
 import SkeletonCard from '../shared/SkeletonCard';
 import { colors, pageContainerStyle, tableCellStyle, saveBtnStyle } from '../../constants/styles';
-import type { IngestItemStatus, IngestMappingMethod } from '../../types/ingest';
+import type { IngestItem, IngestItemStatus, IngestMappingMethod } from '../../types/ingest';
+import IngestItemDrawer from './IngestItemDrawer';
 
 // ---------------------------------------------------------------------------
 // Static styles
@@ -119,12 +120,19 @@ function truncatePath(path: string, max = 50): string {
 export default function IngestItemsPage() {
   const [sourceFilter, setSourceFilter] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<IngestItemStatus | null>(null);
+  const [drawerItem, setDrawerItem] = useState<IngestItem | null>(null);
 
   const { sources } = useIngestSources();
   const { items, loading, error, refresh, retryItem, skipItem } = useIngestItems({
     sourceId: sourceFilter,
     status: statusFilter,
   });
+
+  // Keep the drawer in sync with the latest item state when items refresh
+  // (e.g. after a status update via WebSocket → useIngestItems → here).
+  const drawerItemFresh = drawerItem
+    ? items.find((it) => it.itemId === drawerItem.itemId) ?? drawerItem
+    : null;
 
   // Build a sourceId -> name lookup
   const sourceNameMap = useMemo(() => {
@@ -236,9 +244,11 @@ export default function IngestItemsPage() {
               {items.map((item) => (
                 <tr
                   key={item.itemId}
-                  style={styles.row}
+                  style={{ ...styles.row, cursor: 'pointer' }}
                   onMouseEnter={(e) => (e.currentTarget.style.background = colors.surfaceHover ?? '#f8fafc')}
                   onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
+                  onClick={() => setDrawerItem(item)}
+                  data-testid={`item-row-${item.itemId}`}
                 >
                   <td style={styles.pathCell} title={item.sourcePath}>
                     {truncatePath(item.sourcePath)}
@@ -259,12 +269,19 @@ export default function IngestItemsPage() {
                   </td>
                   <td style={tableCellStyle}>
                     {item.documentId ? (
-                      <a href={`/documents/${item.documentId}`} style={styles.link}>
+                      <a
+                        href={`/documents/${item.documentId}`}
+                        style={styles.link}
+                        onClick={(e) => e.stopPropagation()}
+                      >
                         {item.documentId.slice(0, 8)}...
                       </a>
                     ) : '—'}
                   </td>
-                  <td style={{ ...tableCellStyle, textAlign: 'right' }}>
+                  <td
+                    style={{ ...tableCellStyle, textAlign: 'right' }}
+                    onClick={(e) => e.stopPropagation()}
+                  >
                     <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
                       {item.status === 'failed' && (
                         <button
@@ -292,6 +309,15 @@ export default function IngestItemsPage() {
           </table>
         </div>
       )}
+
+      {/* Per-item details drawer */}
+      <IngestItemDrawer
+        item={drawerItemFresh}
+        sourceName={drawerItemFresh ? sourceNameMap.get(drawerItemFresh.sourceId) : undefined}
+        onClose={() => setDrawerItem(null)}
+        onRetry={async (id) => { await handleRetry(id); }}
+        onSkip={async (id) => { await handleSkip(id); }}
+      />
     </div>
   );
 }

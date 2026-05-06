@@ -69,7 +69,73 @@ export interface IngestItem {
   documentId: string | null;
   pipelineRunId: string | null;
   mappingMethod: IngestMappingMethod | null;
+  /** Confidence in the mapping decision (0..1). Null when no mapping attempted. */
+  mappingConfidence?: number | null;
+  /** Retry attempts so far. Optional — backend may omit. */
+  attempts?: number;
   error: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+// ---------------------------------------------------------------------------
+// Write-back conflicts
+//
+// These types describe the operator queue for sync conflicts that surfaced
+// when a CRDT edit collides with a remote change in the source-of-record
+// system (e.g. someone edited a Drive doc from Drive while the platform
+// was syncing an edit out). Operator picks left, right, or merged.
+//
+// Backend endpoint shape (Agent F to implement):
+//   GET    /api/sync/conflicts                  -> { conflicts: SyncConflict[] }
+//   GET    /api/sync/conflicts/:id              -> SyncConflict
+//   POST   /api/sync/conflicts/:id/resolve      body: ConflictResolution
+//          -> { conflict: SyncConflict }   (status flips to 'resolved')
+// ---------------------------------------------------------------------------
+
+export type SyncConflictStatus = 'pending' | 'resolved' | 'discarded';
+
+export type ConflictSide = 'source' | 'platform' | 'merged';
+
+export interface ConflictField {
+  /** Field key (path within the typed document — e.g. "title", "body.text"). */
+  field: string;
+  /** Value as it currently exists in the source system. */
+  sourceValue: unknown;
+  /** Value as it currently exists in the platform CRDT. */
+  platformValue: unknown;
+  /** Optional auto-merge proposal (if the engine produced one). */
+  mergedValue?: unknown;
+}
+
+export interface SyncConflict {
+  conflictId: string;
+  sourceId: string;
+  documentId: string;
+  documentTypeId: string | null;
+  /** Stable identity in the source system (e.g. Drive file id). */
+  sourceRef: string;
+  /** Free-form short summary, e.g. "title and body changed remotely". */
+  summary: string;
+  fields: ConflictField[];
+  status: SyncConflictStatus;
+  /** Last edit time from the platform side. */
+  platformUpdatedAt: string;
+  /** Last edit time from the source side. */
+  sourceUpdatedAt: string;
+  detectedAt: string;
+  resolvedAt?: string | null;
+}
+
+export interface ConflictResolution {
+  /** Which side wins as a whole — used when fieldChoices is empty. */
+  pick: ConflictSide;
+  /**
+   * Optional per-field override map. Keys are field paths matching
+   * ConflictField.field; values are 'source' | 'platform' | 'merged' or a
+   * literal value supplied by the operator.
+   */
+  fieldChoices?: Record<string, ConflictSide | { custom: unknown }>;
+  /** Operator note explaining the pick. */
+  note?: string;
 }

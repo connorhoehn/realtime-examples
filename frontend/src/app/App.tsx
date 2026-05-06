@@ -82,6 +82,7 @@ const IngestSourcesPage = lazy(() => import('../components/ingest/SourcesPage'))
 const IngestSourceDetailPage = lazy(() => import('../components/ingest/SourceDetailPage'));
 const IngestItemsPage = lazy(() => import('../components/ingest/IngestItemsPage'));
 const SyncMonitorPage = lazy(() => import('../components/ingest/SyncMonitorPage'));
+const ConflictsPage = lazy(() => import('../components/ingest/ConflictsPage'));
 
 // ---------------------------------------------------------------------------
 // Identity helper
@@ -533,6 +534,11 @@ function GatewayDemo({
               <Route path="/ingest/monitor" element={
                 <ErrorBoundary name="SyncMonitor">
                   <SyncMonitorPage />
+                </ErrorBoundary>
+              } />
+              <Route path="/ingest/conflicts" element={
+                <ErrorBoundary name="IngestConflicts">
+                  <ConflictsPage />
                 </ErrorBoundary>
               } />
               <Route index element={<Navigate to="/previews" replace />} />

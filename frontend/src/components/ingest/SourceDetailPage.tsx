@@ -13,6 +13,17 @@ import SkeletonCard from '../shared/SkeletonCard';
 import MappingRuleEditor from './MappingRuleEditor';
 import { colors, pageContainerStyle, fieldStyle, saveBtnStyle } from '../../constants/styles';
 import type { IngestSource, IngestSourceStatus, IngestSourceType, MappingRule } from '../../types/ingest';
+import { usePipelineDefs } from '../../hooks/usePipelineDefs';
+
+// Schedule presets — operator-friendly cron expressions for common cadences.
+const SCHEDULE_PRESETS: Array<{ label: string; cron: string }> = [
+  { label: 'Manual only',    cron: '' },
+  { label: 'Every 15 min',   cron: '*/15 * * * *' },
+  { label: 'Hourly',         cron: '0 * * * *' },
+  { label: 'Every 6 hours',  cron: '0 */6 * * *' },
+  { label: 'Daily 2am',      cron: '0 2 * * *' },
+  { label: 'Weekly Mon 6am', cron: '0 6 * * 1' },
+];
 
 const BASE_URL = (import.meta.env as Record<string, string>).VITE_SOCIAL_API_URL ?? '';
 
@@ -184,6 +195,7 @@ export default function SourceDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const { idToken } = useIdentityContext();
+  const { pipelines: pipelineDefs } = usePipelineDefs();
 
   const [source, setSource] = useState<IngestSource | null>(null);
   const [loading, setLoading] = useState(true);
@@ -470,21 +482,48 @@ export default function SourceDetailPage() {
           <div>
             <div style={styles.formRow}>
               <span style={styles.formLabel}>Sync Schedule</span>
-              <input
-                style={fieldStyle}
-                value={editSchedule}
-                onChange={(e) => setEditSchedule(e.target.value)}
-                placeholder="Cron expression (e.g. 0 */6 * * *) or leave empty for manual"
-              />
+              <div style={{ display: 'flex', gap: 8, flex: 1, flexWrap: 'wrap' }}>
+                <select
+                  style={{ ...fieldStyle, flex: 'none', minWidth: 160 }}
+                  value={SCHEDULE_PRESETS.some((p) => p.cron === editSchedule) ? editSchedule : '__custom__'}
+                  onChange={(e) => {
+                    if (e.target.value !== '__custom__') setEditSchedule(e.target.value);
+                  }}
+                  data-testid="schedule-preset"
+                >
+                  {SCHEDULE_PRESETS.map((p) => (
+                    <option key={p.cron || '__manual__'} value={p.cron}>{p.label}</option>
+                  ))}
+                  <option value="__custom__">Custom…</option>
+                </select>
+                <input
+                  style={{ ...fieldStyle, fontFamily: 'monospace' }}
+                  value={editSchedule}
+                  onChange={(e) => setEditSchedule(e.target.value)}
+                  placeholder="Cron (e.g. 0 */6 * * *) — empty = manual"
+                  data-testid="schedule-cron"
+                />
+              </div>
             </div>
             <div style={styles.formRow}>
-              <span style={styles.formLabel}>Default Pipeline ID</span>
-              <input
+              <span style={styles.formLabel}>Default Pipeline</span>
+              <select
                 style={fieldStyle}
                 value={editPipelineId}
                 onChange={(e) => setEditPipelineId(e.target.value)}
-                placeholder="Pipeline ID (optional)"
-              />
+                data-testid="default-pipeline-picker"
+              >
+                <option value="">— None (use mapping rule pipeline) —</option>
+                {pipelineDefs.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} {p.status ? `(${p.status})` : ''}
+                  </option>
+                ))}
+                {/* Allow keeping a stale id even when the pipeline isn't in the loaded list */}
+                {editPipelineId && !pipelineDefs.some((p) => p.id === editPipelineId) && (
+                  <option value={editPipelineId}>{editPipelineId} (unknown)</option>
+                )}
+              </select>
             </div>
           </div>
         ) : (
@@ -498,7 +537,9 @@ export default function SourceDetailPage() {
             <div style={styles.kvRow}>
               <span style={styles.kvLabel}>Default Pipeline</span>
               <span style={styles.kvValue}>
-                {source.defaultPipelineId ?? '—'}
+                {source.defaultPipelineId
+                  ? (pipelineDefs.find((p) => p.id === source.defaultPipelineId)?.name ?? source.defaultPipelineId)
+                  : '—'}
               </span>
             </div>
             <div style={{ ...styles.kvRow, borderBottom: 'none' }}>
