@@ -302,3 +302,52 @@ describe('bulk-import — limit and format guards', () => {
     expect(JSON.stringify(res.json)).toMatch(/CSV parse error/i);
   });
 });
+
+describe('error message quality — enum and empty-required', () => {
+  let server: http.Server;
+  beforeAll((done) => { server = buildServer().on('listening', done); });
+  afterAll((done) => { server.close(done); });
+
+  it('enum error includes the list of valid options', async () => {
+    // VALIDATED_TEXT does not have enum; use a type with an enum field inline
+    const enumType = {
+      typeId: 'type-enum', name: 'EnumType',
+      fields: [
+        { fieldId: 'f-name', name: 'Name', fieldType: 'text', cardinality: 1, required: true },
+        { fieldId: 'f-size', name: 'Size', fieldType: 'enum', cardinality: 1, required: false,
+          options: ['small', 'medium', 'large'] },
+      ],
+    };
+    mockDocTypeGet.mockResolvedValue(enumType);
+    const csv = 'Name,Size\nAlice,xl\n';
+    const res = await postCsv(server, '/api/typed-documents/bulk-import?typeId=type-enum', csv);
+    expect(res.status).toBe(200);
+    expect(res.json).toMatchObject({ imported: 0, failed: 1 });
+    const errors = res.json.errors as Array<{ reason: string }>;
+    // Error must include the submitted value AND the valid options
+    expect(errors[0].reason).toContain('"xl"');
+    expect(errors[0].reason).toContain('small');
+    expect(errors[0].reason).toContain('medium');
+    expect(errors[0].reason).toContain('large');
+  });
+
+  it('empty required field reports "cannot be empty" (distinct from missing)', async () => {
+    // Use a two-column type so the row is non-empty (skip_empty_lines won't drop it)
+    // but the required Name column has an explicit empty value.
+    const twoColType = {
+      typeId: 'type-two', name: 'Two',
+      fields: [
+        { fieldId: 'f-name', name: 'Name', fieldType: 'text', cardinality: 1, required: true },
+        { fieldId: 'f-tag',  name: 'Tag',  fieldType: 'text', cardinality: 1, required: false },
+      ],
+    };
+    mockDocTypeGet.mockResolvedValue(twoColType);
+    // Row has a value for Tag but empty Name → the non-empty Tag keeps the row from being skipped
+    const csv = 'Name,Tag\n,some-tag\n';
+    const res = await postCsv(server, '/api/typed-documents/bulk-import?typeId=type-two', csv);
+    expect(res.status).toBe(200);
+    expect(res.json).toMatchObject({ imported: 0, failed: 1 });
+    const errors = res.json.errors as Array<{ reason: string }>;
+    expect(errors[0].reason).toMatch(/cannot be empty/i);
+  });
+});

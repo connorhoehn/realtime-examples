@@ -86,7 +86,10 @@ function validatePrimitive(
         throw new ValidationError(`field "${field.name}" expects a string value`);
       }
       if (!field.options || !field.options.includes(raw)) {
-        throw new ValidationError(`field "${field.name}": "${raw}" is not in the configured options`);
+        const valid = (field.options ?? []).join(', ');
+        throw new ValidationError(
+          `field "${field.name}": "${raw}" is not in the configured options (valid: ${valid})`,
+        );
       }
       return raw;
     case 'reference':
@@ -110,7 +113,7 @@ function validateValueAgainstField(
     // the right semantics — operator can model "must be checked" via a
     // separate validation rule in Phase D.)
     if (field.required && typeof v === 'string' && v.length === 0) {
-      throw new ValidationError(`field "${field.name}" is required`);
+      throw new ValidationError(`field "${field.name}" is required and cannot be empty`);
     }
     return v;
   }
