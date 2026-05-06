@@ -246,6 +246,88 @@ describe('TypedDocumentsPage bulk CSV import', () => {
     // expect(mockRefresh).toHaveBeenCalled();  // Not asserting refresh for 0 imports
   });
 
+  it('renders "Download failed rows" button only when rawRow is present and clicking it produces a CSV with original headers + Error column', async () => {
+    mockTypesResponse([TYPE_BULK]);
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        imported: 1,
+        failed: 2,
+        columns: ['Name', 'Age'],
+        errors: [
+          { row: 3, reason: 'field "Age" expects a finite number', rawRow: { Name: 'Bob', Age: 'not-a-number' } },
+          { row: 4, reason: 'field "Name" is required and cannot be empty', rawRow: { Name: '', Age: '40' } },
+        ],
+      }),
+    } as Response);
+
+    const user = userEvent.setup();
+    render(<TypedDocumentsPage idToken="test-token" />);
+
+    await waitFor(() => expect(screen.getByTestId('type-type-bulk')).toBeInTheDocument());
+    screen.getByTestId('type-type-bulk').click();
+    await waitFor(() => expect(screen.getByText('Bulk Import')).toBeInTheDocument());
+
+    const bulkImportLabel = screen.getByText('Bulk Import').closest('label');
+    const fileInput = bulkImportLabel?.querySelector('input[type="file"]') as HTMLInputElement;
+
+    const csvContent = 'Name,Age\nAlice,30\nBob,not-a-number\n,40\n';
+    const file = new File([csvContent], 'roster.csv', { type: 'text/csv' });
+
+    // Stub URL.createObjectURL / revokeObjectURL — jsdom doesn't implement them.
+    const createSpy = vi.spyOn(URL, 'createObjectURL').mockImplementation(() => 'blob:mock-url');
+    const revokeSpy = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+    let capturedBlob: Blob | null = null;
+    createSpy.mockImplementation((blob) => {
+      capturedBlob = blob as Blob;
+      return 'blob:mock-url';
+    });
+
+    await user.upload(fileInput, file);
+    await waitFor(() => expect(screen.getByTestId('import-result')).toBeInTheDocument(), { timeout: 5000 });
+
+    const downloadBtn = screen.getByTestId('download-failed-rows');
+    expect(downloadBtn).toBeInTheDocument();
+
+    await user.click(downloadBtn);
+
+    expect(createSpy).toHaveBeenCalledTimes(1);
+    expect(capturedBlob).not.toBeNull();
+    expect(capturedBlob!.type).toBe('text/csv;charset=utf-8');
+
+    const csv = await capturedBlob!.text();
+    const lines = csv.trim().split('\n');
+    // Header: Error column prepended to original column order
+    expect(lines[0]).toBe('Error,Name,Age');
+    // Both failing rows appear with their reasons + raw cell values
+    expect(lines).toContain('"field ""Age"" expects a finite number",Bob,not-a-number');
+    expect(lines).toContain('"field ""Name"" is required and cannot be empty",,40');
+
+    revokeSpy.mockRestore();
+    createSpy.mockRestore();
+  });
+
+  it('does not render "Download failed rows" button when there are no errors', async () => {
+    mockTypesResponse([TYPE_BULK]);
+    mockBulkImportResponse({ imported: 5, failed: 0, errors: [] });
+
+    const user = userEvent.setup();
+    render(<TypedDocumentsPage idToken="test-token" />);
+
+    await waitFor(() => expect(screen.getByTestId('type-type-bulk')).toBeInTheDocument());
+    screen.getByTestId('type-type-bulk').click();
+    await waitFor(() => expect(screen.getByText('Bulk Import')).toBeInTheDocument());
+
+    const bulkImportLabel = screen.getByText('Bulk Import').closest('label');
+    const fileInput = bulkImportLabel?.querySelector('input[type="file"]') as HTMLInputElement;
+    const file = new File(['Name,Age\nAlice,30\n'], 'ok.csv', { type: 'text/csv' });
+    await user.upload(fileInput, file);
+
+    await waitFor(() => expect(screen.getByTestId('import-result')).toBeInTheDocument(), { timeout: 5000 });
+    expect(screen.queryByTestId('download-failed-rows')).not.toBeInTheDocument();
+  });
+
   it('button is disabled during import (shows "Importing…")', async () => {
     mockTypesResponse([TYPE_BULK]);
     // Delay the response to test the "Importing…" state

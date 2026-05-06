@@ -33,7 +33,13 @@ export function TypedDocumentsPage({ idToken }: Props): JSX.Element {
 
   // Phase 51 Phase G — bulk CSV import state
   const [importing, setImporting] = useState(false);
-  const [importResult, setImportResult] = useState<{ imported: number; failed: number; errors: Array<{ row: number; reason: string }> } | null>(null);
+  const [importResult, setImportResult] = useState<{
+    imported: number;
+    failed: number;
+    columns?: string[];
+    errors: Array<{ row: number; reason: string; rawRow?: Record<string, string> }>;
+  } | null>(null);
+  const [importFilename, setImportFilename] = useState<string | null>(null);
 
   // Fetch the list of document types from the backend.
   useEffect(() => {
@@ -77,6 +83,7 @@ export function TypedDocumentsPage({ idToken }: Props): JSX.Element {
     if (!idToken || !selectedTypeId) return;
     setImporting(true);
     setImportResult(null);
+    setImportFilename(file.name);
     try {
       const formData = new FormData();
       formData.append('file', file);
@@ -89,7 +96,12 @@ export function TypedDocumentsPage({ idToken }: Props): JSX.Element {
         const errorData = await res.json().catch(() => ({ error: res.statusText }));
         throw new Error(errorData.error || `Import failed (${res.status})`);
       }
-      const result = await res.json() as { imported: number; failed: number; errors: Array<{ row: number; reason: string }> };
+      const result = await res.json() as {
+        imported: number;
+        failed: number;
+        columns?: string[];
+        errors: Array<{ row: number; reason: string; rawRow?: Record<string, string> }>;
+      };
       setImportResult(result);
       if (result.imported > 0) {
         refresh();
@@ -99,6 +111,35 @@ export function TypedDocumentsPage({ idToken }: Props): JSX.Element {
     } finally {
       setImporting(false);
     }
+  };
+
+  // Phase 51 polish — re-emit a CSV of just the failed rows so the operator
+  // can fix them in their spreadsheet and re-upload, instead of editing the
+  // original 1000-row file. Prepends an Error column carrying the per-row
+  // reason; preserves the original header order for round-tripping.
+  const handleDownloadFailedRows = () => {
+    if (!importResult || importResult.errors.length === 0) return;
+    const columns = importResult.columns ?? [];
+    const rowsWithRaw = importResult.errors.filter((e) => e.rawRow);
+    if (columns.length === 0 || rowsWithRaw.length === 0) return;
+    const escape = (cell: string): string =>
+      /[",\n\r]/.test(cell) ? `"${cell.replace(/"/g, '""')}"` : cell;
+    const header = ['Error', ...columns].map(escape).join(',');
+    const lines = rowsWithRaw.map((err) => {
+      const cells = [err.reason, ...columns.map((c) => err.rawRow?.[c] ?? '')];
+      return cells.map(escape).join(',');
+    });
+    const csv = [header, ...lines].join('\n') + '\n';
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    const base = (importFilename ?? 'bulk-import').replace(/\.csv$/i, '');
+    a.download = `${base}-failed.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
   };
 
   // Phase C — pre-fetch instances of any DocumentType referenced by the
@@ -276,15 +317,30 @@ export function TypedDocumentsPage({ idToken }: Props): JSX.Element {
                       </ul>
                     </details>
                   )}
-                  <button
-                    onClick={() => setImportResult(null)}
-                    style={{
-                      marginTop: 8, fontSize: 11, padding: '3px 8px', borderRadius: 4,
-                      background: 'none', border: '1px solid #cbd5e1', cursor: 'pointer', fontFamily: 'inherit',
-                    }}
-                  >
-                    Dismiss
-                  </button>
+                  <div style={{ marginTop: 8, display: 'flex', gap: 8 }}>
+                    {importResult.errors.length > 0 && importResult.errors.some((e) => e.rawRow) && (
+                      <button
+                        data-testid="download-failed-rows"
+                        onClick={handleDownloadFailedRows}
+                        style={{
+                          fontSize: 11, padding: '3px 8px', borderRadius: 4,
+                          background: '#fff', border: '1px solid #dc2626', color: '#dc2626',
+                          cursor: 'pointer', fontFamily: 'inherit', fontWeight: 600,
+                        }}
+                      >
+                        Download failed rows
+                      </button>
+                    )}
+                    <button
+                      onClick={() => setImportResult(null)}
+                      style={{
+                        fontSize: 11, padding: '3px 8px', borderRadius: 4,
+                        background: 'none', border: '1px solid #cbd5e1', cursor: 'pointer', fontFamily: 'inherit',
+                      }}
+                    >
+                      Dismiss
+                    </button>
+                  </div>
                 </div>
               )}
               {docsLoading && <div style={{ color: '#94a3b8', fontSize: 13 }}>Loading…</div>}

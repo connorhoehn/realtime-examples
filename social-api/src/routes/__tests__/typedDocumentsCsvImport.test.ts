@@ -473,3 +473,68 @@ describe('bulk-import — NaN and Infinity in number fields', () => {
     expect(errors[0].reason).toMatch(/not a valid number/i);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Failed-row CSV download — response shape carries rawRow + columns so the
+// frontend can re-emit a CSV of only the failed rows for re-upload.
+// ---------------------------------------------------------------------------
+
+describe('bulk-import — rawRow + columns in error response', () => {
+  let server: http.Server;
+  beforeAll((done) => { server = buildServer().on('listening', done); });
+  afterAll((done) => { server.close(done); });
+
+  const SCORE_TYPE = {
+    typeId: 'type-score',
+    name: 'Score',
+    fields: [
+      { fieldId: 'f-name',  name: 'Name',  fieldType: 'text',   cardinality: 1, required: true  },
+      { fieldId: 'f-score', name: 'Score', fieldType: 'number', cardinality: 1, required: false },
+    ],
+  };
+
+  it('error entries include rawRow with the original parsed CSV cells', async () => {
+    mockDocTypeGet.mockResolvedValue(SCORE_TYPE);
+    const csv = [
+      'Name,Score',
+      'Alice,10',
+      'Bob,not-a-number',
+      'Carol,30',
+    ].join('\n') + '\n';
+
+    const res = await postCsv(server, '/api/typed-documents/bulk-import?typeId=type-score', csv);
+    expect(res.status).toBe(200);
+    expect(res.json).toMatchObject({ imported: 2, failed: 1 });
+
+    const errors = res.json.errors as Array<{ row: number; reason: string; rawRow: Record<string, string> }>;
+    expect(errors).toHaveLength(1);
+    // rawRow preserves the original CSV cells for the failing row, so the
+    // frontend can reconstruct a downloadable CSV of failed rows.
+    expect(errors[0].rawRow).toEqual({ Name: 'Bob', Score: 'not-a-number' });
+  });
+
+  it('response includes columns array preserving original CSV header order', async () => {
+    mockDocTypeGet.mockResolvedValue(SCORE_TYPE);
+    const csv = [
+      'Score,Name',
+      '10,Alice',
+      'bad,Bob',
+    ].join('\n') + '\n';
+
+    const res = await postCsv(server, '/api/typed-documents/bulk-import?typeId=type-score', csv);
+    expect(res.status).toBe(200);
+    expect(res.json).toMatchObject({ imported: 1, failed: 1 });
+    // columns reflect the order the operator sent — Score before Name —
+    // so a re-emitted CSV of failed rows matches the source layout.
+    expect(res.json.columns).toEqual(['Score', 'Name']);
+  });
+
+  it('empty CSV (headers only) returns columns: [] for shape consistency', async () => {
+    mockDocTypeGet.mockResolvedValue(SCORE_TYPE);
+    const csv = 'Name,Score\n';
+
+    const res = await postCsv(server, '/api/typed-documents/bulk-import?typeId=type-score', csv);
+    expect(res.status).toBe(200);
+    expect(res.json).toMatchObject({ imported: 0, failed: 0, columns: [], errors: [] });
+  });
+});

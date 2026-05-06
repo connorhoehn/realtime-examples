@@ -370,7 +370,7 @@ typedDocumentsRouter.post(
     }
 
     if (rows.length === 0) {
-      return res.status(200).json({ imported: 0, failed: 0, errors: [] });
+      return res.status(200).json({ imported: 0, failed: 0, columns: [], errors: [] });
     }
 
     if (rows.length > MAX_BULK_IMPORT_ROWS) {
@@ -388,9 +388,19 @@ typedDocumentsRouter.post(
     }
 
     const now = new Date().toISOString();
-    const results: { imported: number; failed: number; errors: Array<{ row: number; reason: string }> } = {
+    // Preserve the original CSV column order so the frontend can rebuild a
+    // valid CSV of just the failed rows for re-upload after the operator
+    // fixes them.
+    const columns: string[] = Object.keys(rows[0]);
+    const results: {
+      imported: number;
+      failed: number;
+      columns: string[];
+      errors: Array<{ row: number; reason: string; rawRow: Record<string, string> }>;
+    } = {
       imported: 0,
       failed: 0,
+      columns,
       errors: [],
     };
 
@@ -466,6 +476,7 @@ typedDocumentsRouter.post(
         results.errors.push({
           row: rowNum,
           reason: errorMsg,
+          rawRow: row,
         });
         if (e instanceof ValidationError) {
           const errorType = classifyValidationError(errorMsg);
