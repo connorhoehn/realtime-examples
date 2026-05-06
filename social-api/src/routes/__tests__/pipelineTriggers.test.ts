@@ -27,6 +27,7 @@ import {
   pipelineApprovalsRouter,
   pipelineActiveRunsRouter,
   pipelineCancelRouter,
+  pipelineBreakpointRouter,
   setPipelineBridge,
   stubRunStore,
   type PipelineBridge,
@@ -163,6 +164,7 @@ function buildApp(): express.Express {
   app.use('/pipelines/:pipelineId/runs', pipelineTriggersRouter);
   app.use('/pipelines/:runId/cancel', pipelineCancelRouter);
   app.use('/pipelines/:runId/approvals', pipelineApprovalsRouter);
+  app.use('/pipelines/:pipelineId/runs/:runId/breakpoint/:stepId/resolve', pipelineBreakpointRouter);
   app.use(errorHandler);
   return app;
 }
@@ -659,5 +661,115 @@ describe('Error classification', () => {
   test('classifyPipelineError helper returns UnknownError for unclassifiable messages', () => {
     const { classifyPipelineError } = require('../pipelineTriggers');
     expect(classifyPipelineError('Something unexpected went wrong')).toBe('UnknownError');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// POST /api/pipelines/:pipelineId/runs/:runId/breakpoint/:stepId/resolve
+// ---------------------------------------------------------------------------
+
+describe('POST /pipelines/:pipelineId/runs/:runId/breakpoint/:stepId/resolve', () => {
+  test('503 when bridge is not wired', async () => {
+    const app = buildApp();
+    const res = await run(
+      app,
+      'POST',
+      '/pipelines/p1/runs/run-1/breakpoint/step-1/resolve',
+      { body: { action: 'continue' } },
+    );
+    expect(res.statusCode).toBe(503);
+  });
+
+  test('503 when bridge has no resolveBreakpoint method', async () => {
+    setPipelineBridge({
+      getRun: async () => null,
+      getHistory: async () => [],
+      resolveApproval: async () => {},
+      // resolveBreakpoint intentionally absent
+    });
+    const app = buildApp();
+    const res = await run(
+      app,
+      'POST',
+      '/pipelines/p1/runs/run-1/breakpoint/step-1/resolve',
+      { body: {} },
+    );
+    expect(res.statusCode).toBe(503);
+  });
+
+  test('204 on success — continue action', async () => {
+    const resolveBreakpoint = jest.fn();
+    setPipelineBridge({
+      getRun: async () => null,
+      getHistory: async () => [],
+      resolveApproval: async () => {},
+      resolveBreakpoint,
+    });
+    const app = buildApp();
+    const res = await run(
+      app,
+      'POST',
+      '/pipelines/p1/runs/run-1/breakpoint/step-2/resolve',
+      { body: { action: 'continue' } },
+    );
+    expect(res.statusCode).toBe(204);
+    expect(resolveBreakpoint).toHaveBeenCalledWith('run-1', 'step-2', 'continue');
+  });
+
+  test('204 on success — resume_all action', async () => {
+    const resolveBreakpoint = jest.fn();
+    setPipelineBridge({
+      getRun: async () => null,
+      getHistory: async () => [],
+      resolveApproval: async () => {},
+      resolveBreakpoint,
+    });
+    const app = buildApp();
+    const res = await run(
+      app,
+      'POST',
+      '/pipelines/p1/runs/run-1/breakpoint/step-3/resolve',
+      { body: { action: 'resume_all' } },
+    );
+    expect(res.statusCode).toBe(204);
+    expect(resolveBreakpoint).toHaveBeenCalledWith('run-1', 'step-3', 'resume_all');
+  });
+
+  test('defaults action to "continue" when body is empty', async () => {
+    const resolveBreakpoint = jest.fn();
+    setPipelineBridge({
+      getRun: async () => null,
+      getHistory: async () => [],
+      resolveApproval: async () => {},
+      resolveBreakpoint,
+    });
+    const app = buildApp();
+    const res = await run(
+      app,
+      'POST',
+      '/pipelines/p1/runs/run-1/breakpoint/step-1/resolve',
+      { body: {} },
+    );
+    expect(res.statusCode).toBe(204);
+    expect(resolveBreakpoint).toHaveBeenCalledWith('run-1', 'step-1', 'continue');
+  });
+
+  test('400 when action is invalid', async () => {
+    const resolveBreakpoint = jest.fn();
+    setPipelineBridge({
+      getRun: async () => null,
+      getHistory: async () => [],
+      resolveApproval: async () => {},
+      resolveBreakpoint,
+    });
+    const app = buildApp();
+    const res = await run(
+      app,
+      'POST',
+      '/pipelines/p1/runs/run-1/breakpoint/step-1/resolve',
+      { body: { action: 'invalid-action' } },
+    );
+    expect(res.statusCode).toBe(400);
+    expect(resolveBreakpoint).not.toHaveBeenCalled();
   });
 });
