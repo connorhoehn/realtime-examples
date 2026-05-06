@@ -28,9 +28,9 @@
 // module omits are passed through as absent, and this route maps them to
 // `null` rather than fabricating values.
 //
-// `estimatedCostUsd` is the only field still genuinely missing — distributed-core
-// does not track LLM pricing yet — so it stays `null` for `source: 'bridge'`
-// responses. The frontend renders "—" / "n/a" for null fields.
+// `estimatedCostUsd` is derived on the gateway side from `llmTokensIn` /
+// `llmTokensOut` (AUDIT-05 ask #2). It is `null` only when either token count
+// is absent. The frontend renders "—" / "n/a" for null fields.
 
 import { Router } from 'express';
 import { getPipelineBridge } from './pipelineTriggers';
@@ -127,8 +127,8 @@ export type PipelineMetricsResponse =
       /** Avg first-token latency across LLM steps (distributed-core v0.3.7+).
        *  `null` when the bridge / module on the other side is older. */
       avgFirstTokenLatencyMs: number | null;
-      /** Genuinely not tracked yet — always `null` from the bridge until
-       *  distributed-core ships a pricing surface. */
+      /** Derived on the gateway side from llmTokensIn/llmTokensOut (AUDIT-05).
+       *  `null` when either token count is unavailable. */
       estimatedCostUsd: number | null;
       asOf: string;
     });
