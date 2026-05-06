@@ -1306,3 +1306,83 @@ describe('PUT edge cases', () => {
     expect((res.body as { error: string }).error).toMatch(/name cannot be empty/);
   });
 });
+
+// ---------------------------------------------------------------------------
+// parseValidation edge cases
+// ---------------------------------------------------------------------------
+
+describe('parseValidation edge cases', () => {
+  const baseField = { name: 'f', fieldType: 'text', widget: 'text_field', cardinality: 1 };
+
+  test('POST rejects non-object validation (array)', async () => {
+    const res = await run(buildApp(), 'POST', '/api/document-types', {
+      body: { name: 'T', fields: [{ ...baseField, validation: ['min', 5] }] },
+    });
+    expect(res.statusCode).toBe(400);
+    expect((res.body as { error: string }).error).toMatch(/validation must be an object/);
+  });
+
+  test('POST rejects non-finite validation.min', async () => {
+    const res = await run(buildApp(), 'POST', '/api/document-types', {
+      body: { name: 'T', fields: [{ ...baseField, validation: { min: 'five' } }] },
+    });
+    expect(res.statusCode).toBe(400);
+    expect((res.body as { error: string }).error).toMatch(/validation\.min must be a finite number/);
+  });
+
+  test('POST rejects non-finite validation.max', async () => {
+    const res = await run(buildApp(), 'POST', '/api/document-types', {
+      body: { name: 'T', fields: [{ ...baseField, validation: { max: NaN } }] },
+    });
+    expect(res.statusCode).toBe(400);
+    expect((res.body as { error: string }).error).toMatch(/validation\.max must be a finite number/);
+  });
+
+  test('POST rejects non-boolean validation.requireTrue', async () => {
+    const res = await run(buildApp(), 'POST', '/api/document-types', {
+      body: { name: 'T', fields: [{ ...baseField, validation: { requireTrue: 'yes' } }] },
+    });
+    expect(res.statusCode).toBe(400);
+    expect((res.body as { error: string }).error).toMatch(/validation\.requireTrue must be a boolean/);
+  });
+
+  test('POST rejects non-string validation.regex', async () => {
+    const res = await run(buildApp(), 'POST', '/api/document-types', {
+      body: { name: 'T', fields: [{ ...baseField, validation: { regex: 42 } }] },
+    });
+    expect(res.statusCode).toBe(400);
+    expect((res.body as { error: string }).error).toMatch(/validation\.regex must be a string/);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// parseShowWhen edge cases
+// ---------------------------------------------------------------------------
+
+describe('parseShowWhen edge cases', () => {
+  const baseField = { name: 'f', fieldType: 'text', widget: 'text_field', cardinality: 1 };
+
+  test('POST rejects non-object showWhen (array)', async () => {
+    const res = await run(buildApp(), 'POST', '/api/document-types', {
+      body: { name: 'T', fields: [{ ...baseField, showWhen: ['fieldId', 'x'] }] },
+    });
+    expect(res.statusCode).toBe(400);
+    expect((res.body as { error: string }).error).toMatch(/showWhen must be an object/);
+  });
+
+  test('POST rejects showWhen with empty fieldId', async () => {
+    const res = await run(buildApp(), 'POST', '/api/document-types', {
+      body: { name: 'T', fields: [{ ...baseField, showWhen: { fieldId: '', equals: true } }] },
+    });
+    expect(res.statusCode).toBe(400);
+    expect((res.body as { error: string }).error).toMatch(/showWhen\.fieldId must be a non-empty string/);
+  });
+
+  test('POST rejects showWhen with null equals', async () => {
+    const res = await run(buildApp(), 'POST', '/api/document-types', {
+      body: { name: 'T', fields: [{ ...baseField, showWhen: { fieldId: 'other-id', equals: null } }] },
+    });
+    expect(res.statusCode).toBe(400);
+    expect((res.body as { error: string }).error).toMatch(/showWhen\.equals must be a string, number, or boolean/);
+  });
+});
