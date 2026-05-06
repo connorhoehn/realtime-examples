@@ -153,10 +153,11 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
   const runs = usePipelineRuns();
   const { definition } = editor;
 
-  // Fetch run from API if not in WebSocket context (historical runs)
+  // Always fetch from the API so historical step data is available even when
+  // the live context has a sparse version of the run (e.g. page opened after
+  // events already fired, or WS reconnection lost intermediate step events).
   const [fetchedRun, setFetchedRun] = useState<PipelineRun | null>(null);
   useEffect(() => {
-    if (runs.runs[runId]) return;
     let cancelled = false;
     import('../../api/pipelineRuns').then(({ getPipelineRun }) => {
       getPipelineRun(pipelineId, runId).then((r) => {
@@ -164,9 +165,19 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
       });
     });
     return () => { cancelled = true; };
-  }, [pipelineId, runId, runs.runs]);
+  }, [pipelineId, runId]);
 
-  const run: PipelineRun | undefined = runs.runs[runId] ?? fetchedRun ?? undefined;
+  const run: PipelineRun | undefined = useMemo(() => {
+    const live = runs.runs[runId];
+    const fetched = fetchedRun;
+    if (!live && !fetched) return undefined;
+    if (!live) return fetched ?? undefined;
+    if (!fetched) return live;
+    const liveStepCount = Object.keys(live.steps).length;
+    const fetchedStepCount = Object.keys(fetched.steps).length;
+    if (liveStepCount >= fetchedStepCount) return live;
+    return { ...fetched, status: live.status, currentStepIds: live.currentStepIds };
+  }, [runs.runs, runId, fetchedRun]);
 
   usePipelineRunChannelSubscription(runId, {
     enabled: getPipelineSource() === 'websocket',

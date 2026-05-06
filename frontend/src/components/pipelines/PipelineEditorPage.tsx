@@ -66,6 +66,7 @@ import type {
 import { downloadJSON } from './utils/fileUtils';
 import Button from './ui/Button';
 import IconButton from './ui/IconButton';
+import Modal from '../shared/Modal';
 
 // ---------------------------------------------------------------------------
 // Small helpers
@@ -79,6 +80,28 @@ function slugify(name: string): string {
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-+|-+$/g, '') || 'pipeline'
   );
+}
+
+function extractTriggerInputKeys(definition: PipelineDefinition | null): string[] {
+  if (!definition) return [];
+  const keys = new Set<string>();
+  const re = /\{\{\s*context\.([a-zA-Z0-9_.]+)\s*\}\}/g;
+  for (const node of definition.nodes) {
+    const d = node.data;
+    if (d.type === 'llm') {
+      for (const m of (d.userPromptTemplate || '').matchAll(re)) {
+        if (!m[1].startsWith('steps.')) keys.add(m[1]);
+      }
+      for (const m of (d.systemPrompt || '').matchAll(re)) {
+        if (!m[1].startsWith('steps.')) keys.add(m[1]);
+      }
+    } else if (d.type === 'transform' && d.expression) {
+      for (const m of d.expression.matchAll(re)) {
+        if (!m[1].startsWith('steps.')) keys.add(m[1]);
+      }
+    }
+  }
+  return Array.from(keys);
 }
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -759,15 +782,17 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
         ? 'Fix validation errors to enable runs'
         : 'Start a new run';
 
-  const handleRunClick = useCallback(async () => {
-    if (isRunActive && currentRunId) {
-      runs.cancelRun(currentRunId);
-      return;
-    }
-    if (runDisabled) return;
+  const [triggerInputOpen, setTriggerInputOpen] = useState(false);
+  const [triggerInputValues, setTriggerInputValues] = useState<Record<string, string>>({});
+  const triggerInputKeys = useMemo(
+    () => extractTriggerInputKeys(definition),
+    [definition],
+  );
+
+  const doTrigger = useCallback(async (payload?: Record<string, unknown>) => {
     setIsTriggering(true);
     try {
-      const runId = await runs.triggerRun(pipelineId);
+      const runId = await runs.triggerRun(pipelineId, payload);
       setCurrentRunId(runId);
       setPollRunId(runId);
       setSidebarTab('runs');
@@ -778,7 +803,28 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
     } finally {
       setIsTriggering(false);
     }
-  }, [isRunActive, currentRunId, runDisabled, runs, pipelineId, toast]);
+  }, [runs, pipelineId, toast]);
+
+  const handleRunClick = useCallback(async () => {
+    if (isRunActive && currentRunId) {
+      runs.cancelRun(currentRunId);
+      return;
+    }
+    if (runDisabled) return;
+    if (triggerInputKeys.length > 0) {
+      setTriggerInputValues(
+        Object.fromEntries(triggerInputKeys.map((k) => [k, ''])),
+      );
+      setTriggerInputOpen(true);
+      return;
+    }
+    doTrigger();
+  }, [isRunActive, currentRunId, runDisabled, runs, triggerInputKeys, doTrigger]);
+
+  const handleTriggerInputSubmit = useCallback(() => {
+    setTriggerInputOpen(false);
+    doTrigger(triggerInputValues);
+  }, [doTrigger, triggerInputValues]);
 
   // ── Overflow menu + popovers ─────────────────────────────────────────
   const [menuOpen, setMenuOpen] = useState(false);
@@ -1632,6 +1678,51 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
         simPanelOpen={simPanelOpen}
         onSimPanelClose={() => setSimPanelOpen(false)}
       />
+      <Modal
+        open={triggerInputOpen}
+        onClose={() => setTriggerInputOpen(false)}
+        title="Trigger inputs"
+        maxWidth={480}
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setTriggerInputOpen(false)}>Cancel</Button>
+            <Button
+              variant="primary"
+              onClick={handleTriggerInputSubmit}
+              disabled={triggerInputKeys.some((k) => !triggerInputValues[k]?.trim())}
+            >
+              Run
+            </Button>
+          </>
+        }
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <p style={{ margin: 0, fontSize: 12, color: colors.textSecondary }}>
+            This pipeline expects input data. Provide values for the trigger context:
+          </p>
+          {triggerInputKeys.map((key) => (
+            <label key={key} style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+              <span style={{ fontWeight: 500, color: colors.textPrimary }}>{key}</span>
+              <textarea
+                data-autofocus={key === triggerInputKeys[0] ? true : undefined}
+                rows={3}
+                style={{
+                  resize: 'vertical',
+                  padding: '6px 8px',
+                  borderRadius: 6,
+                  border: `1px solid ${colors.border}`,
+                  fontSize: 12,
+                  fontFamily: 'inherit',
+                }}
+                value={triggerInputValues[key] ?? ''}
+                onChange={(e) =>
+                  setTriggerInputValues((prev) => ({ ...prev, [key]: e.target.value }))
+                }
+              />
+            </label>
+          ))}
+        </div>
+      </Modal>
     </div>
   );
 }

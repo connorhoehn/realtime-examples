@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { listPipelines } from './persistence/pipelineStorage';
 import { listRuns } from './persistence/runHistory';
+import { usePipelineRuns } from './context/PipelineRunsContext';
 import { aggregateCost, formatUsd } from './cost/llmPricing';
 import EmptyState from '../shared/EmptyState';
 import RunsFilterBar from './RunsFilterBar';
@@ -34,19 +35,37 @@ function relativeTime(iso: string): string {
 export default function AllRunsPage() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [allRuns, setAllRuns] = useState<RunWithMeta[]>([]);
+  const [storedRuns, setStoredRuns] = useState<RunWithMeta[]>([]);
+  const { runs: liveRunsMap } = usePipelineRuns();
 
   useEffect(() => {
     const pipelines = listPipelines();
     const runs: RunWithMeta[] = [];
     for (const p of pipelines) {
       for (const r of listRuns(p.id)) {
+        if (!r.id) continue;
         runs.push({ ...r, pipelineName: p.name });
       }
     }
     runs.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
-    setAllRuns(runs);
+    setStoredRuns(runs);
   }, []);
+
+  const allRuns = useMemo(() => {
+    const pipelineNames = new Map(listPipelines().map((p) => [p.id, p.name]));
+    const storedIds = new Set(storedRuns.map((r) => r.id));
+    const liveOnly: RunWithMeta[] = [];
+    for (const [id, run] of Object.entries(liveRunsMap)) {
+      if (storedIds.has(id)) continue;
+      if (!run.pipelineId) continue;
+      liveOnly.push({
+        ...run,
+        pipelineName: pipelineNames.get(run.pipelineId) ?? `Pipeline ${run.pipelineId.slice(0, 8)}`,
+      });
+    }
+    if (liveOnly.length === 0) return storedRuns;
+    return [...liveOnly, ...storedRuns].sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+  }, [storedRuns, liveRunsMap]);
 
   const { query, statuses, triggerKinds, range } = useMemo(
     () => parseFilterParams(searchParams),

@@ -13,7 +13,7 @@
 // Empty:   friendly empty-state once load resolves with zero approvals.
 
 import type { CSSProperties } from 'react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { usePipelineRuns } from './context/PipelineRunsContext';
 import {
@@ -21,6 +21,7 @@ import {
   type PendingApproval,
 } from './hooks/usePendingApprovals';
 import { loadPipeline } from './persistence/pipelineStorage';
+import { getPipelineRun } from '../../api/pipelineRuns';
 import EmptyState from '../shared/EmptyState';
 import SkeletonCard from '../shared/SkeletonCard';
 import {
@@ -53,7 +54,7 @@ const styles: Record<string, CSSProperties> = {
   approveBtn: { ...saveBtnStyle(false), padding: '6px 14px', fontSize: 13, background: colors.state.completed },
   errorBanner: { padding: '12px 16px', background: '#fef2f2', border: `1px solid ${colors.state.failed}`, color: colors.state.failed, borderRadius: 8, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 16 },
   retryBtn: { padding: '6px 14px', fontSize: 13, fontWeight: 500, background: '#fff', color: colors.state.failed, border: `1px solid ${colors.state.failed}`, borderRadius: 6, cursor: 'pointer', fontFamily: 'inherit' },
-  list: { display: 'flex', flexDirection: 'column', gap: 12 },
+  list: { display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 680, margin: '0 auto' },
   hand: { fontSize: 18 },
   rowMeta: { display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 },
   elapsed: { fontSize: 12, color: colors.textTertiary, whiteSpace: 'nowrap' },
@@ -61,6 +62,11 @@ const styles: Record<string, CSSProperties> = {
   approverNote: { fontSize: 11, color: colors.textTertiary, marginLeft: 4 },
   errorText: { fontSize: 13, fontWeight: 500 },
   pendingHeaderRow: { display: 'flex', alignItems: 'center', gap: 10 },
+  contextSection: { display: 'flex', flexDirection: 'column', gap: 6, padding: '10px 12px', background: colors.surfaceInset, borderRadius: 6, border: `1px solid ${colors.border}` },
+  contextLabel: { fontSize: 11, fontWeight: 600, color: colors.textTertiary, textTransform: 'uppercase', letterSpacing: '0.5px' },
+  contextItem: { display: 'flex', flexDirection: 'column', gap: 2 },
+  contextItemLabel: { fontSize: 11, fontWeight: 500, color: colors.textSecondary },
+  contextItemValue: { margin: 0, fontSize: 12, lineHeight: 1.5, color: colors.textPrimary, whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontFamily: 'inherit', maxHeight: 120, overflow: 'auto' },
 };
 
 // ---------------------------------------------------------------------------
@@ -106,12 +112,61 @@ function ApproverChip({ approver, idx }: { approver: Approver; idx: number }) {
 
 interface ApprovalCardData extends PendingApproval {
   pipelineName: string;
+  runContext?: Record<string, unknown>;
+  runSteps?: RunStepsData;
 }
 
 interface CardProps {
   row: ApprovalCardData;
   onSubmit: (decision: 'approve' | 'reject', comment: string) => void;
   onOpenPipeline: () => void;
+}
+
+interface RunStepsData {
+  [stepId: string]: { output?: Record<string, unknown> };
+}
+
+function extractReviewContext(
+  ctx: Record<string, unknown> | undefined,
+  steps?: RunStepsData,
+): Array<{ label: string; value: string }> {
+  const items: Array<{ label: string; value: string }> = [];
+
+  if (ctx) {
+    const stepsCtx = ctx.steps as Record<string, unknown> | undefined;
+    for (const [key, val] of Object.entries(ctx)) {
+      if (key === 'steps' || val == null || val === '') continue;
+      if (typeof val === 'string') {
+        items.push({ label: key, value: val });
+      } else if (typeof val === 'object') {
+        items.push({ label: key, value: JSON.stringify(val, null, 2) });
+      }
+    }
+    if (stepsCtx && typeof stepsCtx === 'object') {
+      for (const [stepId, output] of Object.entries(stepsCtx)) {
+        if (output == null) continue;
+        const out = output as Record<string, unknown>;
+        if (typeof out.response === 'string' && out.response.trim()) {
+          items.push({ label: `Step ${stepId.slice(0, 8)} response`, value: out.response });
+        }
+      }
+    }
+  }
+
+  if (items.length === 0 && steps) {
+    for (const [stepId, step] of Object.entries(steps)) {
+      const out = step.output;
+      if (!out) continue;
+      for (const [key, val] of Object.entries(out)) {
+        if (val == null || val === '' || key === 'tokensIn' || key === 'tokensOut') continue;
+        if (typeof val === 'string' && val.trim()) {
+          items.push({ label: key, value: val });
+        }
+      }
+    }
+  }
+
+  return items;
 }
 
 function ApprovalCard({ row, onSubmit, onOpenPipeline }: CardProps) {
@@ -127,6 +182,7 @@ function ApprovalCard({ row, onSubmit, onOpenPipeline }: CardProps) {
 
   const required = row.requiredCount ?? 1;
   const recorded = row.recordedCount ?? 0;
+  const reviewItems = useMemo(() => extractReviewContext(row.runContext, row.runSteps), [row.runContext, row.runSteps]);
 
   return (
     <div data-testid={`approval-card-${row.runId}`} style={styles.card}>
@@ -154,6 +210,18 @@ function ApprovalCard({ row, onSubmit, onOpenPipeline }: CardProps) {
           {row.message}
         </div>
       ) : null}
+
+      {reviewItems.length > 0 && (
+        <div style={styles.contextSection}>
+          <div style={styles.contextLabel}>Context</div>
+          {reviewItems.map(({ label, value }) => (
+            <div key={label} style={styles.contextItem}>
+              <div style={styles.contextItemLabel}>{label}</div>
+              <pre style={styles.contextItemValue}>{value}</pre>
+            </div>
+          ))}
+        </div>
+      )}
 
       <div style={styles.approversRow}>
         <span style={styles.approverLabel}>Approvers:</span>
@@ -195,7 +263,7 @@ function ApprovalCard({ row, onSubmit, onOpenPipeline }: CardProps) {
 export default function PendingApprovalsPage() {
   const navigate = useNavigate();
   const { approvals, isLoading, error, retry } = usePendingApprovalsState();
-  const { resolveApproval } = usePipelineRuns();
+  const { resolveApproval, runs: liveRuns } = usePipelineRuns();
 
   // Optimistically removed (runId, stepId) keys — entries here are filtered
   // out of the rendered list. Cleared once the matching `recorded` event
@@ -221,9 +289,25 @@ export default function PendingApprovalsPage() {
     if (changed) setOptimisticRemoved(next);
   }, [approvals, optimisticRemoved]);
 
-  // Pipeline-definition cache for name lookup. `loadPipeline` is a cheap
-  // localStorage read; memoize so we don't re-parse the same definition for
-  // every approval row in the list.
+  // Fetch run data from the API for each pending approval so the card
+  // can display what's being reviewed (trigger input + LLM responses).
+  const [fetchedRuns, setFetchedRuns] = useState<Record<string, { context?: Record<string, unknown>; steps?: RunStepsData }>>({});
+  const fetchedIdsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    for (const item of approvals) {
+      if (fetchedIdsRef.current.has(item.runId)) continue;
+      fetchedIdsRef.current.add(item.runId);
+      getPipelineRun(item.pipelineId, item.runId).then((run) => {
+        if (!run) return;
+        setFetchedRuns((prev) => ({
+          ...prev,
+          [item.runId]: { context: run.context, steps: run.steps as unknown as RunStepsData },
+        }));
+      });
+    }
+  }, [approvals]);
+
   const rows: ApprovalCardData[] = useMemo(() => {
     const defCache = new Map<string, PipelineDefinition | null>();
     const out: ApprovalCardData[] = [];
@@ -241,34 +325,32 @@ export default function PendingApprovalsPage() {
         (item.pipelineId
           ? `Pipeline ${item.pipelineId.slice(0, 8)}`
           : 'Unknown pipeline');
-      out.push({ ...item, pipelineName });
+      const runContext = fetchedRuns[item.runId]?.context ?? liveRuns[item.runId]?.context;
+      const runSteps = fetchedRuns[item.runId]?.steps;
+      out.push({ ...item, pipelineName, runContext, runSteps });
     }
     return out;
-  }, [approvals, optimisticRemoved]);
+  }, [approvals, optimisticRemoved, liveRuns, fetchedRuns]);
 
   const handleSubmit = useCallback(
     (
+      pipelineId: string,
       runId: string,
       stepId: string,
       decision: 'approve' | 'reject',
       comment: string,
     ) => {
-      // AGENT-1: ideally `eventStream.resolveApproval(runId, stepId, decision,
-      // comment)` would be exposed by EventStreamContext so this page doesn't
-      // need to know about PipelineRunsContext. Until then, reuse the existing
-      // `usePipelineRuns().resolveApproval` plumbing.
       resolveApproval(runId, stepId, decision, comment || undefined);
 
-      // Optimistic removal — the row disappears immediately. The eventual
-      // `pipeline.approval.recorded` event will remove it from the source
-      // list and the cleanup effect above will drop it from this set.
       setOptimisticRemoved((prev) => {
         const next = new Set(prev);
         next.add(`${runId}::${stepId}`);
         return next;
       });
+
+      navigate(`/pipelines/${pipelineId}/runs/${runId}`);
     },
-    [resolveApproval],
+    [resolveApproval, navigate],
   );
 
   const count = rows.length;
@@ -313,7 +395,7 @@ export default function PendingApprovalsPage() {
                 row={row}
                 onOpenPipeline={() => navigate(`/pipelines/${row.pipelineId}`)}
                 onSubmit={(decision, comment) =>
-                  handleSubmit(row.runId, row.stepId, decision, comment)
+                  handleSubmit(row.pipelineId, row.runId, row.stepId, decision, comment)
                 }
               />
             ))}

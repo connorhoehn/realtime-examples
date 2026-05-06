@@ -667,7 +667,7 @@ export class MockExecutor {
       case 'trigger':
         return this.execTrigger(node.data);
       case 'llm':
-        return this.execLLM(node.id, node.data);
+        return this.execLLM(node.id, node.data, context);
       case 'transform':
         return this.execTransform(node.data, context);
       case 'condition':
@@ -693,16 +693,16 @@ export class MockExecutor {
     return { status: 'completed', output: this.triggerPayload, sourceHandle: 'out' };
   }
 
-  private async execLLM(stepId: string, data: LLMNodeData): Promise<StepOutcome> {
+  private async execLLM(stepId: string, data: LLMNodeData, context: Record<string, unknown>): Promise<StepOutcome> {
     // Branch: real LLM client (when provided) or fixture fallback.
     if (this.llmClient) {
-      return this.execLLMReal(stepId, data);
+      return this.execLLMReal(stepId, data, context);
     }
-    return this.execLLMFixture(stepId, data);
+    return this.execLLMFixture(stepId, data, context);
   }
 
-  private async execLLMReal(stepId: string, data: LLMNodeData): Promise<StepOutcome> {
-    const prompt = data.userPromptTemplate;
+  private async execLLMReal(stepId: string, data: LLMNodeData, context: Record<string, unknown>): Promise<StepOutcome> {
+    const prompt = this.interpolatePrompt(data.userPromptTemplate, context);
 
     this.emit('pipeline.llm.prompt', {
       runId: this.runId,
@@ -726,7 +726,7 @@ export class MockExecutor {
     try {
       for await (const chunk of this.llmClient!.stream(
         data.model,
-        data.systemPrompt,
+        this.interpolatePrompt(data.systemPrompt, context),
         prompt,
         { temperature: data.temperature, maxTokens: data.maxTokens },
       )) {
@@ -786,7 +786,7 @@ export class MockExecutor {
     }
   }
 
-  private async execLLMFixture(stepId: string, data: LLMNodeData): Promise<StepOutcome> {
+  private async execLLMFixture(stepId: string, data: LLMNodeData, context: Record<string, unknown>): Promise<StepOutcome> {
     // Fail-fast roll: we don't stream tokens into a response that never
     // lands. Per §8.3, LLM failures route to the error handle.
     if (Math.random() < this.failureRateLLM + getChaosState().injectedFailureRate) {
@@ -798,7 +798,7 @@ export class MockExecutor {
       };
     }
 
-    const prompt = data.userPromptTemplate;
+    const prompt = this.interpolatePrompt(data.userPromptTemplate, context);
     const fixture = pickFixture(data.systemPrompt, data.userPromptTemplate);
     const response = fixture.response;
 
@@ -1282,6 +1282,13 @@ export class MockExecutor {
 
   private findTrigger(): PipelineNode | undefined {
     return this.definition.nodes.find((n) => n.data.type === 'trigger');
+  }
+
+  private interpolatePrompt(template: string, context: Record<string, unknown>): string {
+    return template.replace(
+      /\{\{\s*context\.([a-zA-Z0-9_.]+)\s*\}\}/g,
+      (_, path: string) => String(readPath(context, path) ?? ''),
+    );
   }
 
   private accumulateContext(

@@ -336,12 +336,8 @@ export function usePendingApprovalsState(): PendingApprovalsState {
       }),
     );
 
-    // AGENT-1: a `subscribeToApprovals()` lifecycle hook is exposed on
-    // EventStreamContext; we don't need to call it here because the wildcard
-    // dispatch already fans out to typed subscribers regardless of channel
-    // membership. If Phase 4+ ever gates fan-out on channel subscription,
-    // this hook should call `eventStream.subscribeToApprovals()` and store
-    // the cleanup.
+    const unsubApprovals = eventStream.subscribeToApprovals();
+    cleanups.push(unsubApprovals);
 
     return () => {
       for (const c of cleanups) c();

@@ -43,43 +43,92 @@ export function StepTree({ steps, nodeDataMap, edges, onRetryFromStep }: StepTre
       return key;
     };
 
-    const forkNodes = new Set<string>();
+    const branchingTypes = new Set<NodeType>(['fork', 'condition', 'approval']);
+    const branchingNodes = new Set<string>();
     for (const [id] of sorted) {
       const base = baseNodeId(id);
-      if (nodeDataMap[base]?.type === 'fork') forkNodes.add(base);
+      const t = nodeDataMap[base]?.type;
+      if (t && branchingTypes.has(t)) branchingNodes.add(base);
     }
+
+    const isBranchHandle = (handle: string) =>
+      handle.startsWith('branch-') ||
+      handle === 'true' || handle === 'false' ||
+      handle === 'approved' || handle === 'rejected';
 
     const branchEdges: { forkId: string; branch: string; targetNodeId: string }[] = [];
     for (const edge of edges) {
-      if (forkNodes.has(edge.source) && edge.sourceHandle.startsWith('branch-')) {
+      if (branchingNodes.has(edge.source) && isBranchHandle(edge.sourceHandle)) {
         branchEdges.push({ forkId: edge.source, branch: edge.sourceHandle, targetNodeId: edge.target });
       }
     }
 
-    const claimed = new Set<string>();
-    const forkChildren = new Map<string, StepTreeNode[]>();
-
-    for (const { forkId, branch, targetNodeId } of branchEdges) {
-      const forkKey = sorted.find(([id]) => baseNodeId(id) === forkId)?.[0] ?? forkId;
-      if (!forkChildren.has(forkKey)) forkChildren.set(forkKey, []);
-
-      const match = sorted.find(([id]) => baseNodeId(id) === targetNodeId && !claimed.has(id));
-      if (!match) continue;
-
-      const [stepId, step] = match;
-      claimed.add(stepId);
-      forkChildren.get(forkKey)!.push({ stepId, step, branch, children: [] });
+    // Build forward adjacency: nodeId → [{target, handle}]
+    const outEdges = new Map<string, { target: string; handle: string }[]>();
+    for (const edge of edges) {
+      if (!outEdges.has(edge.source)) outEdges.set(edge.source, []);
+      outEdges.get(edge.source)!.push({ target: edge.target, handle: edge.sourceHandle });
     }
 
-    const rootNodes: StepTreeNode[] = [];
+    const claimed = new Set<string>();
+
+    // Walk forward from a node along 'out' edges, collecting the linear chain.
+    // Stops at dead-ends or already-claimed nodes. Returns StepTreeNodes with
+    // children populated recursively for any branching nodes encountered.
+    function walkChain(startNodeId: string): StepTreeNode[] {
+      const chain: StepTreeNode[] = [];
+      let current: string | null = startNodeId;
+      while (current) {
+        const match = sorted.find(([id]) => baseNodeId(id) === current && !claimed.has(id));
+        if (!match) break;
+        const [stepId, step] = match;
+        claimed.add(stepId);
+        const node: StepTreeNode = { stepId, step, children: [] };
+
+        // If this node is a branching node, collect its branch children
+        const base = baseNodeId(stepId);
+        if (branchingNodes.has(base)) {
+          const myBranchEdges = branchEdges.filter((be) => be.forkId === base);
+          for (const { branch, targetNodeId } of myBranchEdges) {
+            const branchChain = walkChain(targetNodeId);
+            for (const child of branchChain) {
+              child.branch = child.branch ?? branch;
+            }
+            if (branchChain.length > 0) {
+              branchChain[0].branch = branch;
+              node.children.push(...branchChain);
+            }
+          }
+        }
+
+        chain.push(node);
+
+        // Follow the 'out' edge to the next sequential node
+        const nexts = outEdges.get(base)?.filter((e) => e.handle === 'out');
+        current = nexts && nexts.length === 1 ? nexts[0].target : null;
+      }
+      return chain;
+    }
+
+    // Find roots: nodes with no incoming edges from other executed nodes, OR
+    // use the sorted order and walk from the first unclaimed.
+    const hasIncoming = new Set<string>();
+    for (const edge of edges) {
+      hasIncoming.add(edge.target);
+    }
+    const rootNodeId = sorted.find(([id]) => !hasIncoming.has(baseNodeId(id)))?.[1]
+      ? sorted.find(([id]) => !hasIncoming.has(baseNodeId(id)))![0]
+      : sorted[0]?.[0];
+
+    let rootNodes: StepTreeNode[] = [];
+    if (rootNodeId) {
+      rootNodes = walkChain(baseNodeId(rootNodeId));
+    }
+
+    // Any remaining unclaimed steps (e.g. disconnected nodes)
     for (const [stepId, step] of sorted) {
       if (claimed.has(stepId)) continue;
       rootNodes.push({ stepId, step, children: [] });
-    }
-
-    for (const node of rootNodes) {
-      const children = forkChildren.get(node.stepId);
-      if (children) node.children = children;
     }
 
     return rootNodes;
@@ -94,9 +143,52 @@ export function StepTree({ steps, nodeDataMap, edges, onRetryFromStep }: StepTre
     return undefined;
   };
 
+  function renderNodes(nodes: StepTreeNode[], startIdx: number) {
+    let counter = startIdx;
+    return nodes.map((node) => {
+      const thisIdx = counter++;
+      const branches = new Map<string, StepTreeNode[]>();
+      for (const child of node.children) {
+        const key = child.branch ?? 'default';
+        if (!branches.has(key)) branches.set(key, []);
+        branches.get(key)!.push(child);
+      }
+      return (
+        <React.Fragment key={node.stepId}>
+          <StepThread
+            stepId={node.stepId}
+            step={node.step}
+            index={thisIdx}
+            nodeType={resolveNode(node.stepId)?.type ?? 'unknown'}
+            nodeConfig={resolveNode(node.stepId)?.data}
+            onRetryFromStep={onRetryFromStep}
+          />
+          {node.children.length > 0 && (
+            <div style={{ marginLeft: 36, paddingLeft: 20, borderLeft: `2px dashed ${colors.border}`, marginBottom: 4 }}>
+              {Array.from(branches.entries()).map(([branch, children], branchIdx) => (
+                <div key={branch}>
+                  <div style={{
+                    fontSize: 10,
+                    fontWeight: 600,
+                    color: colors.textTertiary,
+                    textTransform: 'uppercase',
+                    padding: '4px 0 2px',
+                    marginTop: branchIdx === 0 ? 4 : 8,
+                  }}>
+                    {branch.replace('-', ' ')}
+                  </div>
+                  {renderNodes(children, counter)}
+                </div>
+              ))}
+            </div>
+          )}
+        </React.Fragment>
+      );
+    });
+  }
+
   return (
     <div style={{ position: 'relative' }}>
-      {/* Thread line */}
       <div style={{
         position: 'absolute',
         left: 15,
@@ -106,61 +198,7 @@ export function StepTree({ steps, nodeDataMap, edges, onRetryFromStep }: StepTre
         background: colors.border,
         borderRadius: 1,
       }} />
-
-      {tree.map((node, idx) => (
-        <React.Fragment key={node.stepId}>
-          <StepThread
-            stepId={node.stepId}
-            step={node.step}
-            index={idx}
-            nodeType={resolveNode(node.stepId)?.type ?? 'unknown'}
-            nodeConfig={resolveNode(node.stepId)?.data}
-            onRetryFromStep={onRetryFromStep}
-          />
-          {/* Nested branch children — grouped by branch */}
-          {node.children.length > 0 && (() => {
-            const branches = new Map<string, StepTreeNode[]>();
-            for (const child of node.children) {
-              const key = child.branch ?? 'default';
-              if (!branches.has(key)) branches.set(key, []);
-              branches.get(key)!.push(child);
-            }
-            let childCounter = idx + 1;
-            return (
-              <div style={{ marginLeft: 36, paddingLeft: 20, borderLeft: `2px dashed ${colors.border}`, marginBottom: 4 }}>
-                {Array.from(branches.entries()).map(([branch, children], branchIdx) => (
-                  <div key={branch}>
-                    <div style={{
-                      fontSize: 10,
-                      fontWeight: 600,
-                      color: colors.textTertiary,
-                      textTransform: 'uppercase',
-                      padding: '4px 0 2px',
-                      marginTop: branchIdx === 0 ? 4 : 8,
-                    }}>
-                      {branch.replace('-', ' ')}
-                    </div>
-                    {children.map((child) => {
-                      const thisIdx = childCounter++;
-                      return (
-                        <StepThread
-                          key={child.stepId}
-                          stepId={child.stepId}
-                          step={child.step}
-                          index={thisIdx}
-                          nodeType={resolveNode(child.stepId)?.type ?? 'unknown'}
-                          nodeConfig={resolveNode(child.stepId)?.data}
-                          onRetryFromStep={onRetryFromStep}
-                        />
-                      );
-                    })}
-                  </div>
-                ))}
-              </div>
-            );
-          })()}
-        </React.Fragment>
-      ))}
+      {renderNodes(tree, 0)}
     </div>
   );
 }
