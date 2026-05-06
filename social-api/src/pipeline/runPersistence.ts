@@ -24,7 +24,13 @@
 //   - Full step outputs stored for replay, but limited to 100KB per step
 
 import type { EventBus, PipelineEventMap } from 'distributed-core';
-import { PipelineRunRepository, type PipelineRunItem, type TokenUsageByModel } from '../repositories/PipelineRunRepository';
+import {
+  PipelineRunRepository,
+  type PipelineRunItem,
+  type StepAttempt,
+  type StepSummary,
+  type TokenUsageByModel,
+} from '../repositories/PipelineRunRepository';
 import { withContext } from '../lib/logger';
 import { computeCost } from './llm-pricing';
 
@@ -54,7 +60,7 @@ interface RunState {
   triggerType: string;
   startedAt: string;
   completedAt?: string;
-  steps: Record<string, unknown>;
+  steps: Record<string, StepSummary>;
   error?: string;
   /** Per-model token usage accumulated across LLM steps. */
   tokenUsage: Record<string, TokenUsageByModel>;
@@ -62,6 +68,8 @@ interface RunState {
   estimatedCostUsd: number;
   /** Maps stepId → model for correlating llm:prompt with llm:response. */
   stepModelMap: Record<string, string>;
+  /** Transient input snapshot per stepId; captured from llm:prompt; cleared after step:completed. */
+  stepInputMap: Record<string, unknown>;
 }
 
 export class RunPersistenceService {
@@ -173,6 +181,7 @@ export class RunPersistenceService {
       tokenUsage: {},
       estimatedCostUsd: 0,
       stepModelMap: {},
+      stepInputMap: {},
     };
 
     this.runCache.set(event.runId, state);
@@ -211,11 +220,35 @@ export class RunPersistenceService {
       stepKey = `${event.stepId}:${suffix}`;
     }
 
+    // Hub#1280/1283: write a synthetic single-attempt entry. Capture the
+    // resolved input from stepInputMap (populated by llm:prompt for LLM nodes).
+    // Truncate inputs with the same budget as outputs.
+    let input: unknown = state.stepInputMap[event.stepId];
+    delete state.stepInputMap[event.stepId];
+    if (input !== undefined) {
+      const inputStr = JSON.stringify(input);
+      if (inputStr.length > this.maxStepOutputBytes) {
+        input = { truncated: true, size: inputStr.length };
+      }
+    }
+
+    const startedAt = event.at; // step:completed lacks startedAt; approximate
+    const attempt: StepAttempt = {
+      attemptNumber: 1,
+      startedAt,
+      completedAt: event.at,
+      durationMs: event.durationMs,
+      input,
+      output,
+      idempotencyKey: `${event.runId}:${event.stepId}:1`,
+    };
+
     state.steps[stepKey] = {
       status: 'completed',
       output,
       durationMs: event.durationMs,
       completedAt: event.at,
+      attempts: [attempt],
     };
 
     // Persist every 10 steps or on terminal event
@@ -271,11 +304,13 @@ export class RunPersistenceService {
     this.runCache.delete(event.runId);
   }
 
-  private handleLLMPrompt(event: { runId: string; stepId: string; model: string }): void {
+  private handleLLMPrompt(event: { runId: string; stepId: string; model: string; prompt: string }): void {
     const state = this.runCache.get(event.runId);
     if (!state) return;
     // Store the model for this step so we can look it up when the response arrives
     state.stepModelMap[event.stepId] = event.model;
+    // Hub#1283: snapshot the resolved prompt as this step's input for replay determinism.
+    state.stepInputMap[event.stepId] = { prompt: event.prompt, model: event.model };
   }
 
   private handleLLMResponse(event: {

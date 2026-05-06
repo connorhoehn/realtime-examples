@@ -13,15 +13,48 @@ export interface TokenUsageByModel {
   tokensOut: number;
 }
 
+/**
+ * One execution attempt of a step. Hub task #1280.
+ * Mirrors `frontend/src/types/pipeline.ts:StepAttempt`. Kept duplicated rather
+ * than imported to avoid a frontend→backend type-import cycle.
+ */
+export interface StepAttempt {
+  attemptNumber: number;
+  startedAt: string;
+  completedAt?: string;
+  durationMs?: number;
+  input?: unknown;
+  output?: unknown;
+  error?: string;
+  errorCategory?: string;
+  retryAfterMs?: number;
+  idempotencyKey: string;
+}
+
+/**
+ * Per-step persistence shape. Top-level fields reflect the LATEST attempt
+ * (back-compat with pre-#1280 rows that had no `attempts[]`). `attempts[]`
+ * carries the full history when present.
+ */
+export interface StepSummary {
+  status?: string;
+  startedAt?: string;
+  completedAt?: string;
+  durationMs?: number;
+  output?: unknown;
+  error?: string;
+  attempts?: StepAttempt[];
+}
+
 export interface PipelineRunItem {
   pipelineId: string;
   runId: string;
-  status: string; // 'pending' | 'running' | 'succeeded' | 'failed' | 'canceled'
+  status: string; // 'pending' | 'running' | 'succeeded' | 'failed' | 'canceled' | 'interrupted'
   triggeredBy: string; // userId or 'system'
   triggerType: string; // 'manual' | 'schedule' | 'webhook' | 'document-event'
   startedAt: string; // ISO timestamp
   completedAt?: string; // ISO timestamp
-  stepsSummary?: Record<string, unknown>; // opaque step state
+  stepsSummary?: Record<string, StepSummary>;
   error?: string;
   /** Per-model token usage accumulated from pipeline:llm:response events. */
   tokenUsage?: Record<string, TokenUsageByModel>;
@@ -29,6 +62,27 @@ export interface PipelineRunItem {
   estimatedCostUsd?: number;
   /** Epoch seconds — set by application for auto-expiry of old runs. */
   ttl?: number;
+}
+
+/**
+ * Read helper: synthesise a single-attempt history for legacy rows that lack
+ * `attempts[]`. Used by readers that want a uniform per-attempt view (UI,
+ * retry-from-step). Returns `[]` if the step has no recorded state at all.
+ */
+export function readAttempts(summary: StepSummary | undefined, runId: string, nodeId: string): StepAttempt[] {
+  if (!summary) return [];
+  if (summary.attempts && summary.attempts.length > 0) return summary.attempts;
+  // Synthetic single attempt from latest-only fields (pre-#1280 rows).
+  if (!summary.startedAt && !summary.completedAt && summary.status === undefined) return [];
+  return [{
+    attemptNumber: 1,
+    startedAt: summary.startedAt ?? summary.completedAt ?? new Date(0).toISOString(),
+    completedAt: summary.completedAt,
+    durationMs: summary.durationMs,
+    output: summary.output,
+    error: summary.error,
+    idempotencyKey: `${runId}:${nodeId}:1`,
+  }];
 }
 
 export class PipelineRunRepository extends BaseRepository {

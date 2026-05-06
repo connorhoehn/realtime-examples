@@ -248,6 +248,29 @@ export interface ApprovalRecord {
   at: string;
 }
 
+/**
+ * One execution attempt of a step. Hub task #1280.
+ *
+ * `StepExecution` retains its top-level `status`/`error`/`output`/timing fields
+ * — they always reflect the LATEST attempt, so existing single-attempt readers
+ * are unaffected. `attempts[]` carries the full history for retry-aware UI
+ * (history view, compare-attempts diff). See ADR-DURABLE-PIPELINE-EXECUTION.
+ */
+export interface StepAttempt {
+  attemptNumber: number;
+  startedAt: string;
+  completedAt?: string;
+  durationMs?: number;
+  input?: unknown;
+  output?: unknown;
+  error?: string;
+  errorCategory?: ErrorCategory;
+  /** Backoff delay applied before the next attempt; only set on retryable failures. */
+  retryAfterMs?: number;
+  /** `${runId}:${nodeId}:${attemptNumber}` (per-attempt) or `${runId}:${nodeId}` (per-step idempotent). */
+  idempotencyKey: string;
+}
+
 export interface StepExecution {
   nodeId: string;
   status: StepStatus;
@@ -257,6 +280,8 @@ export interface StepExecution {
   input?: unknown;
   output?: unknown;
   error?: string;
+  /** Full per-attempt history. Absent on rows persisted before hub#1280. */
+  attempts?: StepAttempt[];
   // LLM-specific
   llm?: {
     prompt: string;

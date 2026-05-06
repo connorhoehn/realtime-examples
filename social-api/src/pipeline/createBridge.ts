@@ -46,7 +46,12 @@ import type {
 } from '../routes/pipelineTriggers';
 import { classifyPipelineError } from '../routes/pipelineTriggers';
 import { classifyRetryability } from '../pipeline/error-classification';
-import type { PipelineRunRepository, PipelineRunItem } from '../repositories/PipelineRunRepository';
+import type {
+  PipelineRunRepository,
+  PipelineRunItem,
+  StepSummary,
+} from '../repositories/PipelineRunRepository';
+import { readAttempts } from '../repositories/PipelineRunRepository';
 
 // ---------------------------------------------------------------------------
 // T1 (lib-expansion-3) boundary adapters — keep the wider pipeline shape
@@ -98,6 +103,34 @@ export function leaseAsLeaseLike(
  *  bridge's job is pass-through, not numeric salvage. */
 function asFiniteNumber(v: unknown): number | undefined {
   return typeof v === 'number' && Number.isFinite(v) ? v : undefined;
+}
+
+/**
+ * Map persisted `stepsSummary` (Record<nodeId, StepSummary>) to the
+ * `Record<nodeId, StepExecution>` shape consumed by frontend run views.
+ * Synthesises `nodeId` from the key, propagates `attempts[]` (or back-fills a
+ * single synthetic attempt for legacy rows via `readAttempts`).
+ */
+function summariesToStepExecutions(
+  summaries: Record<string, StepSummary> | undefined,
+  runId: string,
+): Record<string, StepExecution> {
+  if (!summaries) return {};
+  const out: Record<string, StepExecution> = {};
+  for (const [nodeId, summary] of Object.entries(summaries)) {
+    const attempts = readAttempts(summary, runId, nodeId);
+    out[nodeId] = {
+      nodeId,
+      status: (summary.status ?? 'completed') as StepExecution['status'],
+      startedAt: summary.startedAt,
+      completedAt: summary.completedAt,
+      durationMs: summary.durationMs,
+      output: summary.output,
+      error: summary.error,
+      ...(attempts.length > 0 ? { attempts } : {}),
+    } as StepExecution;
+  }
+  return out;
 }
 
 function parseStoredError(stored: string): { message: string; nodeId: string; errorCategory: string; retryability: string } {
@@ -292,7 +325,7 @@ export function createBridge(
         status: item.status,
         startedAt: item.startedAt,
         completedAt: item.completedAt,
-        steps: (item.stepsSummary ?? {}) as Record<string, StepExecution>,
+        steps: summariesToStepExecutions(item.stepsSummary, item.runId),
         error: item.error ? parseStoredError(item.error) : undefined,
         triggeredBy: {
           userId: item.triggeredBy === 'system' ? undefined : item.triggeredBy,
