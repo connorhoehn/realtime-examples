@@ -27,6 +27,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: {{ include "websocket-gateway.fullname" $root }}-{{ .name }}
+  namespace: {{ $root.Release.Namespace }}
   labels:
     {{- include "websocket-gateway.labels" $root | nindent 4 }}
     app.kubernetes.io/component: {{ .component }}

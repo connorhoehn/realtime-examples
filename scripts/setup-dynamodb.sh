@@ -6,7 +6,12 @@ set -euo pipefail
 
 sleep 3
 
-EP="--endpoint-url http://localhost:8000 --region us-east-1"
+# DYNAMODB_ENDPOINT lets the caller (Tilt, CI, an operator) point this
+# script at a non-default host:port — needed when multiple project Tilts
+# share a colima cluster and each project's DDB-local lives on its own
+# host-side port-forward (see Tiltfile HOST_PORT_DYNAMODB).
+DDB_ENDPOINT="${DYNAMODB_ENDPOINT:-http://localhost:8000}"
+EP="--endpoint-url ${DDB_ENDPOINT} --region us-east-1"
 PREFIX="${DDB_TABLE_PREFIX:-}"
 
 ct() {

@@ -90,7 +90,7 @@ function logAction(log) {
 }
 // ── API Call Wrapper ─────────────────────────────────────────────────────────
 async function apiCall(method, path, token, body) {
-    const resp = await fetch(`http://localhost:3001${path}`, {
+    const resp = await fetch(`${process.env.SOCIAL_API_URL || 'http://localhost:13001'}${path}`, {
         method,
         headers: {
             'Content-Type': 'application/json',

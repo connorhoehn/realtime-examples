@@ -29,7 +29,8 @@ export default defineConfig({
     port: 5174,
     proxy: {
       '/api': {
-        target: 'http://localhost:3001',
+        // Project-prefixed port — see Tiltfile HOST_PORT_SOCIAL_API.
+        target: 'http://localhost:13001',
         changeOrigin: true,
       },
     },

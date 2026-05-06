@@ -1,5 +1,10 @@
 # WebSocket Gateway - Local K8s Development with Tilt
-# Usage: colima start --kubernetes && tilt up
+# Usage: colima start --kubernetes && tilt up --port=11350
+#
+# The `--port=11350` flag bumps the Tilt UI off the default 10350 so it
+# doesn't collide with sibling project Tilts. (Tilt's own port is a CLI
+# flag, not Tiltfile config.) Convention across projects: 1xxxx range,
+# project-prefixed.
 #
 # Two modes (auto-detected):
 #   * standalone — Tilt deploys redis + dynamodb-local pods alongside
@@ -13,7 +18,32 @@
 
 # --- Configuration ---
 allow_k8s_contexts('colima')
-k8s_namespace('websocket-gateway')
+
+# All workloads land in the `websocket-gateway` namespace so multiple
+# project Tilts can coexist on one colima cluster without collisions.
+# Sibling projects (vnl-ads, live-streaming, etc.) own their own namespaces.
+NAMESPACE = 'websocket-gateway'
+
+# Ensure the namespace exists before any Helm-rendered resource references it.
+# (`k8s_namespace()` only sets a default for resources without one — it does
+# NOT create the Namespace object itself.)
+k8s_yaml(blob('''
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ''' + NAMESPACE + '''
+  labels:
+    app.kubernetes.io/part-of: websocket-gateway
+'''))
+
+# --- Host-side port allocations ---
+# Project-prefixed range (1xxxx) keeps wsg ports visually grouped and far
+# from sibling projects' defaults. In-cluster Service/container ports are
+# unchanged — only the host-facing port-forwards differ.
+HOST_PORT_GATEWAY = 18080
+HOST_PORT_SOCIAL_API = 13001
+HOST_PORT_REDIS = 16379
+HOST_PORT_DYNAMODB = 18000
 
 # --- Shared-services auto-detect ---
 HUB_ROOT = os.getenv('AGENT_HUB_ROOT', '')
@@ -75,6 +105,7 @@ if SHARED_MODE:
 k8s_yaml(helm(
     'k8s/helm/websocket-gateway',
     name='wsg',
+    namespace=NAMESPACE,
     values=HELM_VALUES,
     set=[
         'socialApi.extraVolumes[0].name=claude-creds',
@@ -102,21 +133,21 @@ else:
     GATEWAY_DEPS = ['wsg-websocket-gateway-redis', 'wsg-websocket-gateway-dynamodb']
 
 k8s_resource('wsg-websocket-gateway-gateway',
-    port_forwards=['8080:8080'],
+    port_forwards=[str(HOST_PORT_GATEWAY) + ':8080'],
     labels=['app'],
     resource_deps=GATEWAY_DEPS,
 )
 if not SHARED_MODE:
     k8s_resource('wsg-websocket-gateway-redis',
-        port_forwards=['6379:6379'],
+        port_forwards=[str(HOST_PORT_REDIS) + ':6379'],
         labels=['infra'],
     )
     k8s_resource('wsg-websocket-gateway-dynamodb',
-        port_forwards=['8000:8000'],
+        port_forwards=[str(HOST_PORT_DYNAMODB) + ':8000'],
         labels=['infra'],
     )
 k8s_resource('wsg-websocket-gateway-social-api',
-    port_forwards=['3001:3001'],
+    port_forwards=[str(HOST_PORT_SOCIAL_API) + ':3001'],
     labels=['app'],
     resource_deps=GATEWAY_DEPS,
 )
@@ -154,7 +185,14 @@ local_resource(
 local_resource(
     'dynamodb-setup',
     cmd='./scripts/setup-dynamodb.sh',
-    env={'DDB_TABLE_PREFIX': 'gateway_'} if SHARED_MODE else {},
+    env=(
+        {'DDB_TABLE_PREFIX': 'gateway_'}
+        if SHARED_MODE
+        # Standalone mode: setup script targets the wsg DDB pod via the
+        # unique host-side port-forward (default in the script is :8000,
+        # which collides with sibling projects).
+        else {'DYNAMODB_ENDPOINT': 'http://localhost:' + str(HOST_PORT_DYNAMODB)}
+    ),
     resource_deps=[] if SHARED_MODE else ['wsg-websocket-gateway-dynamodb'],
     labels=['setup'],
 )

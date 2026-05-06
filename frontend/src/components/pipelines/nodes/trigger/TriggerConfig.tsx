@@ -22,9 +22,10 @@ const WEBHOOK_PATH_RE = /^[a-zA-Z0-9_-]{1,64}$/;
 
 // Public webhook host — defaulted to the local social-api so dev environments
 // without VITE_SOCIAL_API_URL still produce an invokable preview URL.
+// Port 13001 matches Tiltfile HOST_PORT_SOCIAL_API.
 const SOCIAL_API_URL =
   (import.meta.env as Record<string, string>).VITE_SOCIAL_API_URL ??
-  'http://localhost:3001';
+  'http://localhost:13001';
 
 export interface TriggerConfigProps {
   data: TriggerNodeData;

@@ -108,10 +108,10 @@ if grep -qE "^VITE_WS_URL=$" "$FRONTEND_ENV"; then
     const fs = require('fs');
     const path = '$FRONTEND_ENV';
     let content = fs.readFileSync(path, 'utf8');
-    content = content.replace(/^VITE_WS_URL=$/m, 'VITE_WS_URL=ws://localhost:8080');
+    content = content.replace(/^VITE_WS_URL=$/m, 'VITE_WS_URL=ws://localhost:18080');
     fs.writeFileSync(path, content);
   "
-  echo "Set VITE_WS_URL=ws://localhost:8080 (edit frontend/.env to change)"
+  echo "Set VITE_WS_URL=ws://localhost:18080 (edit frontend/.env to change)"
 fi
 
 # ── Done ──────────────────────────────────────────────────────────────────────
