@@ -128,6 +128,8 @@ class PipelineService {
           return await this.handleGetRun(clientId, data);
         case 'getHistory':
           return await this.handleGetHistory(clientId, data);
+        case 'resolveBreakpoint':
+          return await this.handleResolveBreakpoint(clientId, data);
         case 'test-emit':
           return this.handleTestEmit(clientId, data);
         case 'sim-emit':
@@ -346,6 +348,45 @@ class PipelineService {
     } catch (err) {
       this.logger.error('[pipeline] getHistory failed', { runId, error: err?.message || err });
       this.sendError(clientId, `getHistory failed: ${err?.message || err}`, correlationId);
+    }
+  }
+
+  /**
+   * Resolve a breakpoint (continue/step_over/resume_all). Forwards to
+   * pipelineModule.resolveBreakpoint if available.
+   */
+  async handleResolveBreakpoint(clientId, data) {
+    const { runId, stepId, action, correlationId } = data || {};
+    if (!runId || !stepId) {
+      return this.sendError(clientId, 'resolveBreakpoint requires runId + stepId', correlationId);
+    }
+    const validActions = ['continue', 'step_over', 'resume_all'];
+    const resolvedAction = action || 'continue';
+    if (!validActions.includes(resolvedAction)) {
+      return this.sendError(clientId, `resolveBreakpoint action must be one of: ${validActions.join(', ')}`, correlationId);
+    }
+    try {
+      if (this.pipelineModule && typeof this.pipelineModule.resolveBreakpoint === 'function') {
+        this.pipelineModule.resolveBreakpoint(runId, stepId, resolvedAction);
+        this.logger.info('[pipeline] resolveBreakpoint dispatched', {
+          runId, stepId, action: resolvedAction, correlationId,
+        });
+        // Send acknowledgement
+        this.sendToClient(clientId, {
+          type: 'pipeline:ack',
+          action: 'resolveBreakpoint',
+          runId,
+          stepId,
+          resolvedAction,
+          correlationId,
+          timestamp: new Date().toISOString(),
+        });
+      } else {
+        return this.sendError(clientId, 'resolveBreakpoint not available (no pipelineModule)', correlationId);
+      }
+    } catch (err) {
+      this.logger.error('[pipeline] resolveBreakpoint failed', { runId, stepId, error: err?.message || err });
+      this.sendError(clientId, `resolveBreakpoint failed: ${err?.message || err}`, correlationId);
     }
   }
 
