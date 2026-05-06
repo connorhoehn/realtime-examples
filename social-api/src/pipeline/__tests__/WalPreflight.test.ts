@@ -25,7 +25,7 @@ import { runWalPreflight } from '../WalPreflight';
 const BASE: Parameters<typeof runWalPreflight>[0] = {
   walFilePath: undefined,
   registryWalFilePath: undefined,
-  registryMode: 'standalone',
+  registryMode: 'memory',
   raftDataDir: undefined,
 };
 
@@ -94,7 +94,7 @@ describe('runWalPreflight — raft path', () => {
   });
 
   it('does not call mkdirSync when registryMode is not raft', async () => {
-    await runWalPreflight({ ...BASE, registryMode: 'standalone', raftDataDir: '/data/raft' });
+    await runWalPreflight({ ...BASE, registryMode: 'memory', raftDataDir: '/data/raft' });
     expect(mockMkdirSync).not.toHaveBeenCalled();
   });
 
