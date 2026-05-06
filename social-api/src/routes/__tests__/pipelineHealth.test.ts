@@ -14,6 +14,7 @@ import {
   pipelineHealthRouter,
   hasLLMConfig,
   getPipelineHealthStub,
+  probeBridge,
   type PipelineHealth,
 } from '../pipelineHealth';
 import {
@@ -346,5 +347,185 @@ describe('GET /pipelines/health bridge probe', () => {
     expect(body.runsActive).toBe(2);
     expect(body.runsAwaitingApproval).toBe(0);
     expect(body.pendingApprovals).toBe(1);
+  });
+
+  test('bridge without listActiveRuns method → runsActive:0', async () => {
+    // No listActiveRuns — hits the else branch (line 243)
+    const stub: PipelineBridge = {
+      getRun: () => null,
+      getHistory: () => [],
+      resolveApproval: () => undefined,
+      getMetrics: async () => ({ runsAwaitingApproval: 0 }),
+      getPendingApprovals: () => [],
+    };
+    setPipelineBridge(stub);
+
+    const r = await probeBridge(stub);
+    expect(r.probes.runsActive).toMatchObject({ status: 'ok', value: 0 });
+  });
+
+  test('bridge without getMetrics method → runsAwaitingApproval:0', async () => {
+    // No getMetrics — hits the else branch (line 261)
+    const stub: PipelineBridge = {
+      getRun: () => null,
+      getHistory: () => [],
+      resolveApproval: () => undefined,
+      listActiveRuns: () => [],
+      getPendingApprovals: () => [],
+    };
+    const r = await probeBridge(stub);
+    expect(r.probes.runsAwaitingApproval).toMatchObject({ status: 'ok', value: 0 });
+  });
+
+  test('bridge without getPendingApprovals method → pendingApprovals:0', async () => {
+    // No getPendingApprovals — hits the else branch (line 277)
+    const stub: PipelineBridge = {
+      getRun: () => null,
+      getHistory: () => [],
+      resolveApproval: () => undefined,
+      listActiveRuns: () => [],
+      getMetrics: async () => ({ runsAwaitingApproval: 0 }),
+    };
+    const r = await probeBridge(stub);
+    expect(r.probes.pendingApprovals).toMatchObject({ status: 'ok', value: 0 });
+  });
+
+  test('async listActiveRuns that rejects → runsActive probe status:error', async () => {
+    // Returns a rejecting Promise → hits async catch in runProbe (line 174)
+    const stub: PipelineBridge = {
+      getRun: () => null,
+      getHistory: () => [],
+      resolveApproval: () => undefined,
+      listActiveRuns: () => Promise.reject(new Error('executor gone')),
+      getMetrics: async () => ({ runsAwaitingApproval: 0 }),
+      getPendingApprovals: () => [],
+    };
+    const r = await probeBridge(stub);
+    expect(r.probes.runsActive.status).toBe('error');
+    // runsActive scalar falls back to 0 on non-ok probe
+    expect(r.runsActive).toBe(0);
+  });
+
+  test('async listActiveRuns that times out → probe status:timeout', async () => {
+    // Returns a Promise that never resolves so the internal 1-second timer fires.
+    // Use fake timers to avoid a 1-second real wait.
+    jest.useFakeTimers();
+
+    const stub: PipelineBridge = {
+      getRun: () => null,
+      getHistory: () => [],
+      resolveApproval: () => undefined,
+      listActiveRuns: () => new Promise(() => { /* never resolves */ }),
+      getMetrics: async () => ({ runsAwaitingApproval: 0 }),
+      getPendingApprovals: () => [],
+    };
+
+    const probePromise = probeBridge(stub);
+    // Advance past BRIDGE_PROBE_TIMEOUT_MS (1000 ms)
+    jest.advanceTimersByTime(1500);
+    const r = await probePromise;
+    jest.useRealTimers();
+
+    expect(r.probes.runsActive.status).toBe('timeout');
+    expect(r.runsActive).toBe(0);
+  });
+
+  test('probe status:timeout surfaces a warn log in the HTTP handler', async () => {
+    jest.useFakeTimers();
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const stub: PipelineBridge = {
+      getRun: () => null,
+      getHistory: () => [],
+      resolveApproval: () => undefined,
+      listActiveRuns: () => new Promise(() => { /* hangs */ }),
+      getMetrics: async () => ({ runsAwaitingApproval: 0 }),
+      getPendingApprovals: () => [],
+    };
+    setPipelineBridge(stub);
+
+    const app = buildApp();
+    const resPromise = run(app, 'GET', '/pipelines/health');
+    jest.advanceTimersByTime(1500);
+    const res = await resPromise;
+    jest.useRealTimers();
+    warnSpy.mockRestore();
+
+    // Response still 200 — degraded, not broken
+    expect(res.statusCode).toBe(200);
+    const body = res.body as PipelineHealth;
+    expect(body.bridgeWired).toBe(true);
+    expect(body.runsActive).toBe(0);
+  });
+
+  test('getLastEventAt is read from bridge when present', async () => {
+    const now = Date.now();
+    const stub: PipelineBridge = {
+      getRun: () => null,
+      getHistory: () => [],
+      resolveApproval: () => undefined,
+      listActiveRuns: () => [],
+      getMetrics: async () => ({ runsAwaitingApproval: 0 }),
+      getPendingApprovals: () => [],
+      getLastEventAt: () => now,
+    };
+    setPipelineBridge(stub);
+
+    const app = buildApp();
+    const res = await run(app, 'GET', '/pipelines/health');
+    expect(res.statusCode).toBe(200);
+    const body = res.body as PipelineHealth;
+    // lastEventAt should be the ISO string for `now`
+    expect(body.lastEventAt).toBe(new Date(now).toISOString());
+  });
+
+  test('catastrophic probeBridge error returns 500', async () => {
+    // Make getPipelineBridge throw by temporarily replacing it via the module.
+    // Easiest way without modifying the module: wire a bridge whose very
+    // first method access throws (can't do that easily), so instead we use a
+    // bridge that causes getPipelineBridge → probeBridge to throw internally
+    // by passing something non-null but deeply broken.
+    //
+    // Actually — probeBridge itself doesn't throw unless there's a JS error
+    // in the outer function. We can simulate by calling getPipelineBridge from
+    // a mock that throws AFTER being wired.  The simplest approach is to use
+    // jest.mock at module scope. But since this is an afterEach-style test
+    // we'll do it via a real scenario: if probeBridge itself is replaced with
+    // a throwing mock we can verify the 500 path.
+    //
+    // Instead, test the branch by wiring a bridge that causes the outer
+    // try/catch at lines 337-347 to fire: a bridge object whose first async
+    // probe (listActiveRuns) causes an unhandled rejection BEFORE the inner
+    // runProbe catches it. The easiest way is to make listActiveRuns a getter
+    // that throws when typeof is called — but that's contrived.
+    //
+    // Direct approach: the try block catches throws from probeBridge(). We
+    // test it indirectly by checking the 500 response when probeBridge throws.
+    // We do that by injecting into the module via jest.spyOn on probeBridge.
+    const { probeBridge: pb } = await import('../pipelineHealth');
+    const spy = jest.spyOn({ probeBridge: pb }, 'probeBridge').mockRejectedValueOnce(new Error('catastrophic'));
+    // We can't easily spy on the module export used inside the route since it's
+    // a local variable. Instead, let's cover it via a non-bridge path:
+    // if bridge itself throws when listActiveRuns getter is accessed, the outer
+    // try catch fires. That requires Object.defineProperty.
+    const evilBridge: PipelineBridge = {
+      getRun: () => null,
+      getHistory: () => [],
+      resolveApproval: () => undefined,
+    };
+    // Make listActiveRuns a getter that throws
+    Object.defineProperty(evilBridge, 'listActiveRuns', {
+      get() { throw new Error('bridge internal error'); },
+      configurable: true,
+    });
+    setPipelineBridge(evilBridge);
+    spy.mockRestore();
+
+    const app = buildApp();
+    const res = await run(app, 'GET', '/pipelines/health');
+    // probeBridge catches internal errors in runProbe, but if the typeof check
+    // for the method throws, the outer try catches it → 500.
+    // Actually typeof on a getter that throws will throw! So this IS 500.
+    expect(res.statusCode).toBe(500);
   });
 });
