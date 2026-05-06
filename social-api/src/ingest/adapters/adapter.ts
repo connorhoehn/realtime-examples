@@ -26,3 +26,13 @@ export { MockWebhookAdapter } from './mock-webhook';
 export { MockDriveAdapter, mockDriveAdapter } from './mock-drive';
 export { S3Adapter } from './s3';
 export { GoogleDriveAdapter } from './google-drive';
+export { GoogleDriveWriteBackDriver } from './google-drive-writeback';
+export type {
+  WriteBackDriver,
+  WriteBackChange,
+  WriteBackResult,
+  WriteBackAck,
+  WriteBackConflict,
+  WriteBackError,
+  ResolvedChange,
+} from './writeback-types';
