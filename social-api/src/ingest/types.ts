@@ -48,6 +48,95 @@ export interface MappingResult {
   ruleId?: string;        // which rule matched (if rule-based)
 }
 
+// Mapping engine v2 — audit + review-queue + proposal-queue types
+
+/**
+ * Per-item audit row written for every mapping attempt. Persists alongside
+ * the item so operators can trace why a given DocType was chosen.
+ */
+export interface MappingDecision {
+  decisionId: string;     // PK
+  ingestId: string;       // GSI HASH (so we can list all decisions for an item)
+  sourceId: string;       // GSI HASH (so we can list decisions per source)
+  method: 'rule' | 'llm-match' | 'llm-generate';
+  targetTypeId: string | null;
+  confidence: number;
+  latencyMs: number;
+  model: string | null;   // LLM model id (null for rule-based)
+  ruleId: string | null;  // for rule-based decisions
+  routedTo: 'accepted' | 'needs-review' | 'doctype-proposal' | 'failed';
+  fieldMapping: Record<string, string>;
+  reason: string | null;  // free-text rationale (LLM may produce this)
+  createdAt: string;      // GSI RANGE — sorted-by-time per ingestId/sourceId
+}
+
+/**
+ * A "needs review" queue entry. Created when an LLM mapping comes back with
+ * confidence below the per-source threshold. Operators triage these in the
+ * UI; clearing one promotes the suggested mapping or rejects it.
+ */
+export interface ReviewQueueEntry {
+  ingestId: string;       // PK — one entry per item (most recent decision wins)
+  sourceId: string;       // GSI HASH (list per-source review queue)
+  decisionId: string;     // pointer back to the MappingDecision row
+  suggestedTypeId: string | null;
+  suggestedFieldMapping: Record<string, string>;
+  confidence: number;
+  threshold: number;      // the threshold at decision time (for context)
+  reason: string | null;
+  status: 'pending' | 'approved' | 'rejected';  // GSI RANGE
+  createdAt: string;
+  reviewedAt: string | null;
+  reviewedBy: string | null;
+}
+
+/**
+ * Auto-discovered DocType proposal. The generative tier produces these when
+ * N similar low-confidence items pile up; a human promotes them into a
+ * concrete document type.
+ */
+export interface DocTypeProposalEntry {
+  proposalId: string;     // PK
+  sourceId: string;       // GSI HASH (proposals per source)
+  // Cluster key — the system groups similar low-confidence items by this
+  // signature (currently mimeType|extension; can grow into embeddings).
+  signature: string;
+  sampleIngestIds: string[];        // up to N item ids that triggered this
+  proposedName: string;
+  proposedDescription: string;
+  proposedFields: Array<{ name: string; sectionType: string; required: boolean }>;
+  reasoning: string;
+  status: 'pending' | 'promoted' | 'rejected';  // GSI RANGE
+  createdAt: string;
+  reviewedAt: string | null;
+  reviewedBy: string | null;
+}
+
+/**
+ * Per-source mapping configuration. Lives on `IngestSource.config` under
+ * adapter-agnostic keys; documented here so the engine and UI agree on
+ * the shape.
+ *
+ * Config keys:
+ *   - mapping.confidenceThreshold:  number (default 0.7) — below this, LLM
+ *     match results are routed to the needs-review queue instead of being
+ *     auto-accepted.
+ *   - mapping.llmModel:             string (default 'claude-haiku-4-5') —
+ *     the LLM model used for both match and generate tiers. Operators may
+ *     override per-source (e.g. Sonnet for high-stakes docs).
+ *   - mapping.llmProvider:          string (default 'claude-code') — the
+ *     LLM provider plumbing key (matches LLMClientFactory).
+ *   - mapping.proposalClusterSize:  number (default 3) — how many similar
+ *     low-confidence items must accumulate before the generative tier
+ *     emits a DocType proposal.
+ */
+export interface MappingSourceConfig {
+  'mapping.confidenceThreshold'?: number;
+  'mapping.llmModel'?: string;
+  'mapping.llmProvider'?: string;
+  'mapping.proposalClusterSize'?: number;
+}
+
 // Core entity types
 
 export interface IngestSource {
