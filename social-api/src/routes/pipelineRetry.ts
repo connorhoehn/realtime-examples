@@ -48,6 +48,10 @@ function getDefRepo(): DefinitionsRepository {
 
 export const pipelineRetryRouter = Router({ mergeParams: true });
 
+// Separate router for actions that sit directly on /:pipelineId/runs/:runId
+// (not under /retry/). Mounted at /pipelines/:pipelineId/runs/:runId.
+export const pipelineRunActionsRouter = Router({ mergeParams: true });
+
 interface RetryFromNodeRequest {
   /** Optional: override inputs for the target node. */
   inputs?: Record<string, unknown>;
@@ -205,13 +209,13 @@ pipelineRetryRouter.post(
   }),
 );
 
-// POST /:runId/force-fail
+// POST /force-fail (mounted at /pipelines/:pipelineId/runs/:runId)
 //
 // Hub#1285: operator action for stuck runs. Cancels the run via the pipeline
 // bridge (fire-and-forget when the executor is unresponsive) and clears the
 // `stuckAt` flag in DDB so the UI transitions to "interrupted" → retryable.
-pipelineRetryRouter.post(
-  '/:runId/force-fail',
+pipelineRunActionsRouter.post(
+  '/force-fail',
   asyncHandler<
     { pipelineId: string; runId: string },
     { runId: string; status: string; hint: string; at: string } | { error: string }

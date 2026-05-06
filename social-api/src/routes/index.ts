@@ -28,7 +28,7 @@ import {
   pipelineBreakpointRouter,
 } from './pipelineTriggers';
 import { pipelineReplayRouter } from './pipelineReplay';
-import { pipelineRetryRouter } from './pipelineRetry';
+import { pipelineRetryRouter, pipelineRunActionsRouter } from './pipelineRetry';
 import { pipelineValidationRouter } from './pipelineValidation';
 import { pipelineInspectorRouter } from './pipelineInspector';
 import { pipelineDLQRouter } from './pipelineDLQ';
@@ -104,6 +104,8 @@ router.use('/pipelines/:pipelineId/runs', pipelineTriggersRouter);
 router.use('/pipelines/:pipelineId/runs/:runId/replay', pipelineReplayRouter);
 // Retry from node — POST /api/pipelines/:pipelineId/runs/:runId/retry/:nodeId.
 router.use('/pipelines/:pipelineId/runs/:runId/retry', pipelineRetryRouter);
+// Run-level actions (force-fail, etc.) — POST /api/pipelines/:pipelineId/runs/:runId/<action>.
+router.use('/pipelines/:pipelineId/runs/:runId', pipelineRunActionsRouter);
 // Debug breakpoint resolve — POST /api/pipelines/:pipelineId/runs/:runId/breakpoint/:stepId/resolve.
 router.use('/pipelines/:pipelineId/runs/:runId/breakpoint/:stepId/resolve', pipelineBreakpointRouter);
 // Cancel — POST /api/pipelines/:runId/cancel. Mounted at the same level
