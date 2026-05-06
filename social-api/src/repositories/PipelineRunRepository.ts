@@ -58,6 +58,8 @@ export interface PipelineRunItem {
   interruptedAt?: string;
   /** ISO timestamp set by StuckRunDetector when a heartbeat threshold is exceeded. */
   stuckAt?: string;
+  /** ISO timestamp of the last pipeline event observed for this run. Used by StuckRunDetector. */
+  lastEventAt?: string;
   stepsSummary?: Record<string, StepSummary>;
   error?: string;
   /** Per-model token usage accumulated from pipeline:llm:response events. */

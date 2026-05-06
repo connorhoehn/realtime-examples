@@ -344,6 +344,8 @@ export interface PipelineRun {
   tokenUsage?: Record<string, TokenUsageByModel>;
   /** Estimated total cost in USD for this run. */
   estimatedCostUsd?: number;
+  /** ISO timestamp set by StuckRunDetector when the run hasn't emitted events past the threshold. */
+  stuckAt?: string;
 }
 
 // ---------------------------------------------------------------------------

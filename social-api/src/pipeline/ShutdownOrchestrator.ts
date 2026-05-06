@@ -1,10 +1,12 @@
 import type { RunPersistenceService } from './runPersistence';
+import type { StuckRunDetector } from './StuckRunDetector';
 
 interface ShutdownDeps {
   keepAlive: ReturnType<typeof setInterval>;
   runQueueSubIds: string[];
   eventBus: { unsubscribe(id: string): void };
   runPersistence: RunPersistenceService | null;
+  stuckRunDetector: StuckRunDetector | null;
   moduleRegistry: { stop(): Promise<void> };
   resourceRegistry: { stop(): Promise<void> };
   hintedHandoff: { stop(): Promise<void> } | null;
@@ -19,6 +21,7 @@ export function createShutdown(deps: ShutdownDeps): () => Promise<void> {
     runQueueSubIds,
     eventBus,
     runPersistence,
+    stuckRunDetector,
     moduleRegistry,
     resourceRegistry,
     hintedHandoff,
@@ -32,6 +35,7 @@ export function createShutdown(deps: ShutdownDeps): () => Promise<void> {
     for (const subId of runQueueSubIds) {
       try { eventBus.unsubscribe(subId); } catch { /* idempotent */ }
     }
+    try { if (stuckRunDetector) stuckRunDetector.stop(); } catch (err) { logger.error({ err: String(err) }, 'stuckRunDetector.stop() failed'); }
     try { if (runPersistence) await runPersistence.stop(); } catch (err) { logger.error({ err: String(err) }, 'runPersistence.stop() failed'); }
     try {
       await moduleRegistry.stop();

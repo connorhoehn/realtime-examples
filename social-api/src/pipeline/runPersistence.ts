@@ -72,6 +72,8 @@ interface RunState {
   stepInputMap: Record<string, unknown>;
   /** In-flight attempt history per stepId; populated by step:attempt:* events (maxAttempts > 1). */
   stepAttempts: Record<string, StepAttempt[]>;
+  /** ISO timestamp of the most recent event observed for this run. */
+  lastEventAt: string;
 }
 
 export class RunPersistenceService {
@@ -194,10 +196,16 @@ export class RunPersistenceService {
       stepModelMap: {},
       stepInputMap: {},
       stepAttempts: {},
+      lastEventAt: event.at,
     };
 
     this.runCache.set(event.runId, state);
     await this.persistRun(state);
+  }
+
+  private touchLastEvent(runId: string, at: string): void {
+    const state = this.runCache.get(runId);
+    if (state) state.lastEventAt = at;
   }
 
   private async handleStepCompleted(event: {
@@ -207,6 +215,7 @@ export class RunPersistenceService {
     durationMs: number;
     at: string;
   }): Promise<void> {
+    this.touchLastEvent(event.runId, event.at);
     const state = this.runCache.get(event.runId);
     if (!state) {
       log.warn({ runId: event.runId }, 'step:completed for unknown run');
@@ -286,6 +295,7 @@ export class RunPersistenceService {
   }
 
   private async handleRunCompleted(event: { runId: string; durationMs: number; at: string }): Promise<void> {
+    this.touchLastEvent(event.runId, event.at);
     const state = this.runCache.get(event.runId);
     if (!state) {
       log.warn({ runId: event.runId }, 'run:completed for unknown run');
@@ -303,6 +313,7 @@ export class RunPersistenceService {
     error: { nodeId: string; message: string; stack?: string };
     at: string;
   }): Promise<void> {
+    this.touchLastEvent(event.runId, event.at);
     const state = this.runCache.get(event.runId);
     if (!state) {
       log.warn({ runId: event.runId }, 'run:failed for unknown run');
@@ -320,6 +331,7 @@ export class RunPersistenceService {
   }
 
   private async handleRunCancelled(event: { runId: string; at: string }): Promise<void> {
+    this.touchLastEvent(event.runId, event.at);
     const state = this.runCache.get(event.runId);
     if (!state) {
       log.warn({ runId: event.runId }, 'run:cancelled for unknown run');
@@ -337,14 +349,15 @@ export class RunPersistenceService {
     runId: string;
     stepId: string;
     attemptNumber: number;
-    at: string;
+    startedAt: string;
   }): void {
+    this.touchLastEvent(event.runId, event.startedAt);
     const state = this.runCache.get(event.runId);
     if (!state) return;
     if (!state.stepAttempts[event.stepId]) state.stepAttempts[event.stepId] = [];
     state.stepAttempts[event.stepId].push({
       attemptNumber: event.attemptNumber,
-      startedAt: event.at,
+      startedAt: event.startedAt,
       idempotencyKey: `${event.runId}:${event.stepId}:${event.attemptNumber}`,
     });
   }
@@ -354,19 +367,21 @@ export class RunPersistenceService {
     stepId: string;
     attemptNumber: number;
     error: string;
-    retryAfterMs: number;
-    at: string;
+    nextBackoffMs: number;
+    willRetry: boolean;
   }): void {
+    const failedAt = new Date().toISOString();
+    this.touchLastEvent(event.runId, failedAt);
     const state = this.runCache.get(event.runId);
     if (!state) return;
     const attempts = state.stepAttempts[event.stepId];
     if (!attempts || attempts.length === 0) return;
     const last = attempts[attempts.length - 1];
-    last.completedAt = event.at;
+    last.completedAt = failedAt;
     last.error = event.error;
-    if (event.retryAfterMs > 0) last.retryAfterMs = event.retryAfterMs;
+    if (event.nextBackoffMs > 0) last.retryAfterMs = event.nextBackoffMs;
     if (last.startedAt) {
-      last.durationMs = Date.parse(event.at) - Date.parse(last.startedAt);
+      last.durationMs = Date.parse(failedAt) - Date.parse(last.startedAt);
     }
   }
 
@@ -406,6 +421,20 @@ export class RunPersistenceService {
     state.estimatedCostUsd = Math.round(totalCost * 1_000_000) / 1_000_000; // 6 decimal places
   }
 
+  /**
+   * Returns run IDs (with pipelineId) whose lastEventAt is before cutoffMs.
+   * Used by StuckRunDetector to find in-flight runs that have gone silent.
+   */
+  getStaleRunIds(cutoffMs: number): Array<{ runId: string; pipelineId: string }> {
+    const result: Array<{ runId: string; pipelineId: string }> = [];
+    for (const [runId, state] of this.runCache) {
+      if (Date.parse(state.lastEventAt) < cutoffMs) {
+        result.push({ runId, pipelineId: state.pipelineId });
+      }
+    }
+    return result;
+  }
+
   private async persistRun(state: RunState): Promise<void> {
     const ttl = state.completedAt
       ? Math.floor(Date.parse(state.completedAt) / 1000) + this.ttlSeconds
@@ -423,6 +452,7 @@ export class RunPersistenceService {
       error: state.error,
       tokenUsage: Object.keys(state.tokenUsage).length > 0 ? state.tokenUsage : undefined,
       estimatedCostUsd: state.estimatedCostUsd > 0 ? state.estimatedCostUsd : undefined,
+      lastEventAt: state.lastEventAt,
       ttl,
     };
 

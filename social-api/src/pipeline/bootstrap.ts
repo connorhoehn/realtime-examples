@@ -97,6 +97,7 @@ import { resolveStableNodeId } from './config/identity';
 import { setupHintedHandoffQueue } from './config/hintedHandoffQueue';
 import { buildRaftSigner } from './config/signer';
 import { RunPersistenceService } from './runPersistence';
+import { StuckRunDetector } from './StuckRunDetector';
 import { scanOrphanedRuns } from './scanOrphanedRuns';
 import { runWalPreflight } from './WalPreflight';
 import { createShutdown } from './ShutdownOrchestrator';
@@ -728,6 +729,7 @@ export async function bootstrapPipeline(opts: BootstrapOptions = {}): Promise<Pi
   // run state (including per-step input/output) to DDB. Fire-and-forget —
   // persistence failures are logged but do not block execution.
   let runPersistence: RunPersistenceService | null = null;
+  let stuckRunDetector: StuckRunDetector | null = null;
   if (opts.pipelineRunRepository) {
     runPersistence = new RunPersistenceService({
       eventBus,
@@ -736,6 +738,13 @@ export async function bootstrapPipeline(opts: BootstrapOptions = {}): Promise<Pi
       maxStepOutputBytes: 100 * 1024, // 100KB per step
     });
     runPersistence.start();
+
+    // Hub#1285: detect runs that have gone silent past the stuck threshold.
+    stuckRunDetector = new StuckRunDetector({
+      runPersistence,
+      repository: opts.pipelineRunRepository,
+    });
+    stuckRunDetector.start();
 
     // Hub#1282 (ADR D2): single-node restart recovery. Find runs left in
     // 'running' status by a previous process crash and transition them to
@@ -783,6 +792,7 @@ export async function bootstrapPipeline(opts: BootstrapOptions = {}): Promise<Pi
     runQueueSubIds,
     eventBus,
     runPersistence,
+    stuckRunDetector,
     moduleRegistry,
     resourceRegistry,
     hintedHandoff,

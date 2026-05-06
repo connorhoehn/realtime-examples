@@ -221,14 +221,14 @@ describe('RunPersistenceService — multi-attempt retry tracking (hub#1281)', ()
       triggeredBy: { triggerType: 'manual', userId: 'u1' },
       at: 't0',
     });
-    // Attempt 1 — fails with transient error, retryAfterMs = 500
-    await bus.publish('pipeline:step:attempt:started', { runId: 'r3', stepId: 'action-A', attemptNumber: 1, at: 't1' });
-    await bus.publish('pipeline:step:attempt:failed', { runId: 'r3', stepId: 'action-A', attemptNumber: 1, error: 'timeout', retryAfterMs: 500, at: 't2' });
+    // Attempt 1 — fails with transient error, nextBackoffMs = 500
+    await bus.publish('pipeline:step:attempt:started', { runId: 'r3', stepId: 'action-A', attemptNumber: 1, startedAt: 't1' });
+    await bus.publish('pipeline:step:attempt:failed', { runId: 'r3', stepId: 'action-A', attemptNumber: 1, error: 'timeout', nextBackoffMs: 500, willRetry: true });
     // Attempt 2 — fails again
-    await bus.publish('pipeline:step:attempt:started', { runId: 'r3', stepId: 'action-A', attemptNumber: 2, at: 't3' });
-    await bus.publish('pipeline:step:attempt:failed', { runId: 'r3', stepId: 'action-A', attemptNumber: 2, error: 'network error', retryAfterMs: 1000, at: 't4' });
+    await bus.publish('pipeline:step:attempt:started', { runId: 'r3', stepId: 'action-A', attemptNumber: 2, startedAt: 't3' });
+    await bus.publish('pipeline:step:attempt:failed', { runId: 'r3', stepId: 'action-A', attemptNumber: 2, error: 'network error', nextBackoffMs: 1000, willRetry: true });
     // Attempt 3 — succeeds
-    await bus.publish('pipeline:step:attempt:started', { runId: 'r3', stepId: 'action-A', attemptNumber: 3, at: 't5' });
+    await bus.publish('pipeline:step:attempt:started', { runId: 'r3', stepId: 'action-A', attemptNumber: 3, startedAt: 't5' });
     await bus.publish('pipeline:step:completed', { runId: 'r3', stepId: 'action-A', output: { ok: true }, durationMs: 200, at: 't6' });
     await bus.publish('pipeline:run:completed', { runId: 'r3', durationMs: 1700, at: 't6' });
 
@@ -262,13 +262,13 @@ describe('RunPersistenceService — multi-attempt retry tracking (hub#1281)', ()
       at: 't0',
     });
     // 3 attempts, all fail
-    await bus.publish('pipeline:step:attempt:started', { runId: 'r4', stepId: 'action-B', attemptNumber: 1, at: 't1' });
-    await bus.publish('pipeline:step:attempt:failed', { runId: 'r4', stepId: 'action-B', attemptNumber: 1, error: 'err1', retryAfterMs: 500, at: 't2' });
-    await bus.publish('pipeline:step:attempt:started', { runId: 'r4', stepId: 'action-B', attemptNumber: 2, at: 't3' });
-    await bus.publish('pipeline:step:attempt:failed', { runId: 'r4', stepId: 'action-B', attemptNumber: 2, error: 'err2', retryAfterMs: 1000, at: 't4' });
-    await bus.publish('pipeline:step:attempt:started', { runId: 'r4', stepId: 'action-B', attemptNumber: 3, at: 't5' });
-    // Terminal failure — retryAfterMs = 0 (no more retries)
-    await bus.publish('pipeline:step:attempt:failed', { runId: 'r4', stepId: 'action-B', attemptNumber: 3, error: 'err3', retryAfterMs: 0, at: 't6' });
+    await bus.publish('pipeline:step:attempt:started', { runId: 'r4', stepId: 'action-B', attemptNumber: 1, startedAt: 't1' });
+    await bus.publish('pipeline:step:attempt:failed', { runId: 'r4', stepId: 'action-B', attemptNumber: 1, error: 'err1', nextBackoffMs: 500, willRetry: true });
+    await bus.publish('pipeline:step:attempt:started', { runId: 'r4', stepId: 'action-B', attemptNumber: 2, startedAt: 't3' });
+    await bus.publish('pipeline:step:attempt:failed', { runId: 'r4', stepId: 'action-B', attemptNumber: 2, error: 'err2', nextBackoffMs: 1000, willRetry: true });
+    await bus.publish('pipeline:step:attempt:started', { runId: 'r4', stepId: 'action-B', attemptNumber: 3, startedAt: 't5' });
+    // Terminal failure — nextBackoffMs = 0, willRetry = false (no more retries)
+    await bus.publish('pipeline:step:attempt:failed', { runId: 'r4', stepId: 'action-B', attemptNumber: 3, error: 'err3', nextBackoffMs: 0, willRetry: false });
     await bus.publish('pipeline:run:failed', {
       runId: 'r4',
       error: { nodeId: 'action-B', message: 'err3' },

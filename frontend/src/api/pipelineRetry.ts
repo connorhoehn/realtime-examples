@@ -12,6 +12,27 @@ export interface RetryFromNodeResponse {
   at: string;
 }
 
+export interface ForceFailResponse {
+  runId: string;
+  status: string;
+  hint: string;
+  at: string;
+}
+
+export async function forceFail(pipelineId: string, runId: string): Promise<ForceFailResponse> {
+  const url = `/api/pipelines/${pipelineId}/runs/${runId}/force-fail`;
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+  });
+  if (!res.ok) {
+    const errorText = await res.text();
+    throw new Error(`Force-fail failed: ${res.status} ${errorText}`);
+  }
+  return res.json();
+}
+
 export async function retryFromNode(
   pipelineId: string,
   runId: string,

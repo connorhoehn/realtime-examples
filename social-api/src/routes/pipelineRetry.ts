@@ -204,3 +204,53 @@ pipelineRetryRouter.post(
     }
   }),
 );
+
+// POST /:runId/force-fail
+//
+// Hub#1285: operator action for stuck runs. Cancels the run via the pipeline
+// bridge (fire-and-forget when the executor is unresponsive) and clears the
+// `stuckAt` flag in DDB so the UI transitions to "interrupted" → retryable.
+pipelineRetryRouter.post(
+  '/:runId/force-fail',
+  asyncHandler<
+    { pipelineId: string; runId: string },
+    { runId: string; status: string; hint: string; at: string } | { error: string }
+  >(async (req, res) => {
+    const { pipelineId, runId } = req.params;
+    const userId = req.user!.sub;
+
+    const run = await getRunRepo().get(pipelineId, runId);
+    if (!run) throw new NotFoundError(`Run ${runId} not found for pipeline ${pipelineId}`);
+
+    if (run.status !== 'running') {
+      throw new ValidationError(
+        `Cannot force-fail run ${runId}: status is '${run.status}', expected 'running'`,
+      );
+    }
+    if (!run.stuckAt) {
+      throw new ValidationError(
+        `Run ${runId} has not been flagged as stuck. Only stuck runs can be force-failed.`,
+      );
+    }
+
+    // Update DDB immediately so the UI badge clears even if the bridge is unresponsive.
+    await getRunRepo().put({ ...run, stuckAt: undefined, status: 'interrupted', completedAt: new Date().toISOString() });
+
+    // Best-effort cancel via bridge; don't block the response on it.
+    const bridge = getPipelineBridge();
+    if (bridge?.cancelRun) {
+      void (bridge as { cancelRun: (runId: string, userId: string) => Promise<unknown> })
+        .cancelRun(runId, userId)
+        .catch(() => { /* bridge may be unresponsive when run is stuck */ });
+    }
+
+    log.warn({ runId, pipelineId, userId }, 'force-fail: run transitioned to interrupted');
+
+    res.status(202).json({
+      runId,
+      status: 'interrupted',
+      hint: 'Use "Retry from failed step" to resume execution from the stuck node.',
+      at: new Date().toISOString(),
+    });
+  }),
+);

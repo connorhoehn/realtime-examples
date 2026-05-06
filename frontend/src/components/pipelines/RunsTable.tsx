@@ -5,6 +5,7 @@ import type { ErrorCategory, PipelineRun } from '../../types/pipeline';
 import { formatDuration } from './utils/formatTime';
 import { statusChipVariant, errorCategoryTone } from './utils/statusColors';
 import { countTotalRetries } from './runsUtils';
+import { forceFail } from '../../api/pipelineRetry';
 
 const ERROR_CATEGORY_SHORT: Record<ErrorCategory, string> = {
   LLMError: 'LLM',
@@ -193,6 +194,17 @@ export default function RunsTable({
               </td>
               <td style={tableCellStyle}>
                 <Chip tone={statusTone} aria-label={`Status: ${statusLabel}`}>{statusLabel}</Chip>
+                {r.status === 'running' && r.stuckAt && (
+                  <Chip
+                    tone="warning"
+                    size="xs"
+                    data-testid={`run-stuck-badge-${r.id}`}
+                    title={`No pipeline events since ${new Date(r.stuckAt).toLocaleTimeString()}`}
+                    style={{ marginLeft: 6 }}
+                  >
+                    Stuck
+                  </Chip>
+                )}
                 {r.status === 'failed' && r.error?.errorCategory && (
                   <Chip
                     tone={errorCategoryTone(r.error.errorCategory)}
@@ -229,6 +241,36 @@ export default function RunsTable({
                 {r.id.slice(0, 8)}
               </td>
               <td style={{ ...tableCellStyle, textAlign: 'right' }} onClick={(e) => e.stopPropagation()}>
+                {/* Hub#1285: Force-fail affordance for stuck runs. */}
+                {r.status === 'running' && r.stuckAt && (
+                  <button
+                    type="button"
+                    data-testid={`force-fail-${r.id}`}
+                    onClick={async (e) => {
+                      e.stopPropagation();
+                      if (!confirm(`Force-fail stuck run ${r.id.slice(0, 8)}? The run will be interrupted and you can retry from the stuck step.`)) return;
+                      try {
+                        await forceFail(r.pipelineId, r.id);
+                      } catch (err) {
+                        alert(`Force-fail failed: ${err instanceof Error ? err.message : String(err)}`);
+                      }
+                    }}
+                    title="Force-fail this stuck run so you can retry from the stuck step"
+                    style={{
+                      fontSize: 11,
+                      padding: '4px 8px',
+                      marginRight: 8,
+                      background: 'transparent',
+                      color: '#b45309',
+                      border: '1px solid #fde68a',
+                      borderRadius: 4,
+                      cursor: 'pointer',
+                      fontFamily: 'inherit',
+                    }}
+                  >
+                    ⚡ Force-fail
+                  </button>
+                )}
                 {/* Hub#1288: Retry-from-failed-step affordance. */}
                 {r.status === 'failed' && r.error?.nodeId && r.error.nodeId !== 'unknown' && (
                   <button
