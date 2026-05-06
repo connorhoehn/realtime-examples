@@ -1353,6 +1353,22 @@ describe('parseValidation edge cases', () => {
     expect(res.statusCode).toBe(400);
     expect((res.body as { error: string }).error).toMatch(/validation\.regex must be a string/);
   });
+
+  test('POST rejects validation.regex that fails to compile', async () => {
+    const res = await run(buildApp(), 'POST', '/api/document-types', {
+      body: { name: 'T', fields: [{ ...baseField, validation: { regex: '[invalid' } }] },
+    });
+    expect(res.statusCode).toBe(400);
+    expect((res.body as { error: string }).error).toMatch(/validation\.regex did not compile/);
+  });
+
+  test('POST rejects validation where min > max', async () => {
+    const res = await run(buildApp(), 'POST', '/api/document-types', {
+      body: { name: 'T', fields: [{ ...baseField, validation: { min: 10, max: 5 } }] },
+    });
+    expect(res.statusCode).toBe(400);
+    expect((res.body as { error: string }).error).toMatch(/min.*>.*max/);
+  });
 });
 
 // ---------------------------------------------------------------------------
