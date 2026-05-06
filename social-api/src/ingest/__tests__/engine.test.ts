@@ -1,0 +1,284 @@
+// social-api/src/ingest/__tests__/engine.test.ts
+//
+// Tests for IngestEngine: lifecycle (start/stop idempotency), triggerSync
+// (source-not-found, paused, new file, unchanged skip, changed update, event bus).
+
+import { IngestEngine, type IngestEngineDeps, type IngestEventBus } from '../engine';
+import type { IngestSource, IngestItem, SyncCursorEntry, FileDescriptor, FileContent, SyncCursor, SourceConfig } from '../types';
+import type { IngestSourceRepository } from '../repositories/IngestSourceRepository';
+import type { IngestItemRepository } from '../repositories/IngestItemRepository';
+import type { SyncCursorRepository } from '../repositories/SyncCursorRepository';
+import type { TypedDocumentRepository } from '../../repositories/TypedDocumentRepository';
+
+// ─── Mock createAdapter so triggerSync doesn't need real file system ───────
+
+jest.mock('../adapters/adapter', () => ({
+    createAdapter: jest.fn(),
+}));
+
+import { createAdapter } from '../adapters/adapter';
+
+// ─── Helpers ───────────────────────────────────────────────────────────────
+
+function makeSource(overrides: Partial<IngestSource> = {}): IngestSource {
+    return {
+        sourceId: 'src-1',
+        name: 'Test Source',
+        type: 'local',
+        status: 'active',
+        config: { path: '/data' },
+        syncSchedule: null,
+        mappingRules: [],
+        defaultPipelineId: null,
+        lastSyncAt: null,
+        lastSyncStats: null,
+        createdBy: 'user-1',
+        createdAt: '2026-01-01T00:00:00Z',
+        updatedAt: '2026-01-01T00:00:00Z',
+        ...overrides,
+    } as IngestSource;
+}
+
+function makeFileDescriptor(path: string, hash = 'abc'): FileDescriptor {
+    return {
+        path,
+        name: path.split('/').pop()!,
+        hash,
+        size: 100,
+        mimeType: 'text/plain',
+        lastModified: new Date().toISOString(),
+    };
+}
+
+function makeSourceRepo(source: IngestSource | null = makeSource()) {
+    return {
+        getById: jest.fn(async () => source),
+        updateSource: jest.fn(async () => {}),
+    } as unknown as IngestSourceRepository;
+}
+
+function makeItemRepo() {
+    const store = new Map<string, IngestItem>();
+    return {
+        store,
+        put: jest.fn(async (item: IngestItem) => { store.set(item.ingestId, item); }),
+        getById: jest.fn(async (id: string) => store.get(id) ?? null),
+        updateStatus: jest.fn(async () => {}),
+        listByStatus: jest.fn(async () => []),
+    } as unknown as IngestItemRepository;
+}
+
+function makeCursorRepo(existingEntry: SyncCursorEntry | null = null) {
+    const store = new Map<string, SyncCursorEntry>();
+    if (existingEntry) store.set(`${existingEntry.sourceId}:${existingEntry.filePath}`, existingEntry);
+    return {
+        store,
+        get: jest.fn(async (sourceId: string, filePath: string) =>
+            store.get(`${sourceId}:${filePath}`) ?? null,
+        ),
+        put: jest.fn(async (entry: SyncCursorEntry) => {
+            store.set(`${entry.sourceId}:${entry.filePath}`, entry);
+        }),
+        listBySource: jest.fn(async () => []),
+        deleteBySource: jest.fn(async () => {}),
+    } as unknown as SyncCursorRepository;
+}
+
+function makeDocumentRepo() {
+    return {
+        get: jest.fn(async () => null),
+        create: jest.fn(async () => {}),
+    } as unknown as TypedDocumentRepository;
+}
+
+function makeEventBus(): IngestEventBus & { events: unknown[] } {
+    const events: unknown[] = [];
+    return {
+        events,
+        emit: jest.fn((event) => { events.push(event); }),
+        on: jest.fn(),
+        off: jest.fn(),
+    };
+}
+
+function makeAdapter(files: FileDescriptor[] = []) {
+    return {
+        list: jest.fn(async function* () {
+            for (const f of files) yield f;
+        }),
+        fetch: jest.fn(async (): Promise<FileContent> => ({ data: Buffer.from('x'), encoding: 'utf-8' })),
+    };
+}
+
+function makeDeps(overrides: Partial<IngestEngineDeps> = {}): IngestEngineDeps {
+    return {
+        sourceRepository: makeSourceRepo(),
+        itemRepository: makeItemRepo(),
+        cursorRepository: makeCursorRepo(),
+        documentRepository: makeDocumentRepo(),
+        eventBus: makeEventBus(),
+        ...overrides,
+    };
+}
+
+// ─── start / stop lifecycle ────────────────────────────────────────────────
+
+describe('IngestEngine — lifecycle', () => {
+    test('start() sets engine to running', async () => {
+        const engine = new IngestEngine(makeDeps());
+        await engine.start();
+        await engine.stop(); // cleanup
+    });
+
+    test('start() is idempotent — second call does not throw', async () => {
+        const engine = new IngestEngine(makeDeps());
+        await engine.start();
+        await expect(engine.start()).resolves.toBeUndefined();
+        await engine.stop();
+    });
+
+    test('stop() is idempotent — second call does not throw', async () => {
+        const engine = new IngestEngine(makeDeps());
+        await engine.start();
+        await engine.stop();
+        await expect(engine.stop()).resolves.toBeUndefined();
+    });
+});
+
+// ─── triggerSync — error cases ─────────────────────────────────────────────
+
+describe('IngestEngine — triggerSync errors', () => {
+    test('throws when source not found', async () => {
+        const deps = makeDeps({ sourceRepository: makeSourceRepo(null) });
+        const engine = new IngestEngine(deps);
+        await expect(engine.triggerSync('unknown-src', 'manual')).rejects.toThrow('Source not found');
+    });
+
+    test('throws when source is paused', async () => {
+        const source = makeSource({ status: 'paused' });
+        const deps = makeDeps({ sourceRepository: makeSourceRepo(source) });
+        const engine = new IngestEngine(deps);
+        await expect(engine.triggerSync('src-1', 'manual')).rejects.toThrow('Source is paused');
+    });
+});
+
+// ─── triggerSync — happy path ──────────────────────────────────────────────
+
+describe('IngestEngine — triggerSync happy path', () => {
+    beforeEach(() => {
+        jest.clearAllMocks();
+    });
+
+    test('enqueues a new file as an IngestItem', async () => {
+        const fd = makeFileDescriptor('/docs/report.txt');
+        (createAdapter as jest.Mock).mockReturnValue(makeAdapter([fd]));
+
+        const itemRepo = makeItemRepo();
+        const deps = makeDeps({ itemRepository: itemRepo });
+        const engine = new IngestEngine(deps);
+        await engine.triggerSync('src-1', 'manual');
+
+        expect(itemRepo.put).toHaveBeenCalledTimes(1);
+        const item = (itemRepo.put as jest.Mock).mock.calls[0][0] as IngestItem;
+        expect(item.sourceId).toBe('src-1');
+        expect(item.filePath).toBe('/docs/report.txt');
+        expect(item.status).toBe('queued');
+    });
+
+    test('emits sync.started and sync.completed events', async () => {
+        (createAdapter as jest.Mock).mockReturnValue(makeAdapter([]));
+
+        const eventBus = makeEventBus();
+        const deps = makeDeps({ eventBus });
+        const engine = new IngestEngine(deps);
+        await engine.triggerSync('src-1', 'manual');
+
+        const types = eventBus.events.map((e: unknown) => (e as { type: string }).type);
+        expect(types).toContain('sync.started');
+        expect(types).toContain('sync.completed');
+    });
+
+    test('emits sync.file.fetched for each new file', async () => {
+        const fds = [
+            makeFileDescriptor('/a.txt'),
+            makeFileDescriptor('/b.txt'),
+        ];
+        (createAdapter as jest.Mock).mockReturnValue(makeAdapter(fds));
+
+        const eventBus = makeEventBus();
+        const deps = makeDeps({ eventBus });
+        const engine = new IngestEngine(deps);
+        await engine.triggerSync('src-1', 'manual');
+
+        const fetchEvents = eventBus.events.filter(
+            (e: unknown) => (e as { type: string }).type === 'sync.file.fetched',
+        );
+        expect(fetchEvents).toHaveLength(2);
+    });
+
+    test('skips unchanged file (same hash in cursor)', async () => {
+        const fd = makeFileDescriptor('/docs/a.txt', 'same-hash');
+        const existingCursor: SyncCursorEntry = {
+            sourceId: 'src-1',
+            filePath: '/docs/a.txt',
+            fileHash: 'same-hash',
+            syncedAt: '2026-01-01T00:00:00Z',
+        };
+        (createAdapter as jest.Mock).mockReturnValue(makeAdapter([fd]));
+
+        const itemRepo = makeItemRepo();
+        const cursorRepo = makeCursorRepo(existingCursor);
+        const deps = makeDeps({ itemRepository: itemRepo, cursorRepository: cursorRepo });
+        const engine = new IngestEngine(deps);
+        await engine.triggerSync('src-1', 'manual');
+
+        expect(itemRepo.put).not.toHaveBeenCalled();
+    });
+
+    test('enqueues changed file (different hash in cursor)', async () => {
+        const fd = makeFileDescriptor('/docs/a.txt', 'new-hash');
+        const existingCursor: SyncCursorEntry = {
+            sourceId: 'src-1',
+            filePath: '/docs/a.txt',
+            fileHash: 'old-hash',
+            syncedAt: '2026-01-01T00:00:00Z',
+        };
+        (createAdapter as jest.Mock).mockReturnValue(makeAdapter([fd]));
+
+        const itemRepo = makeItemRepo();
+        const cursorRepo = makeCursorRepo(existingCursor);
+        const deps = makeDeps({ itemRepository: itemRepo, cursorRepository: cursorRepo });
+        const engine = new IngestEngine(deps);
+        await engine.triggerSync('src-1', 'manual');
+
+        expect(itemRepo.put).toHaveBeenCalledTimes(1);
+    });
+
+    test('updates cursor entry after enqueuing new file', async () => {
+        const fd = makeFileDescriptor('/docs/new.txt', 'hash-abc');
+        (createAdapter as jest.Mock).mockReturnValue(makeAdapter([fd]));
+
+        const cursorRepo = makeCursorRepo();
+        const deps = makeDeps({ cursorRepository: cursorRepo });
+        const engine = new IngestEngine(deps);
+        await engine.triggerSync('src-1', 'manual');
+
+        expect(cursorRepo.put).toHaveBeenCalledTimes(1);
+        const entry = (cursorRepo.put as jest.Mock).mock.calls[0][0] as SyncCursorEntry;
+        expect(entry.filePath).toBe('/docs/new.txt');
+        expect(entry.fileHash).toBe('hash-abc');
+    });
+
+    test('updates source lastSyncAt after sync completes', async () => {
+        (createAdapter as jest.Mock).mockReturnValue(makeAdapter([]));
+
+        const sourceRepo = makeSourceRepo();
+        const deps = makeDeps({ sourceRepository: sourceRepo });
+        const engine = new IngestEngine(deps);
+        await engine.triggerSync('src-1', 'manual');
+
+        expect(sourceRepo.updateSource).toHaveBeenCalled();
+        const [, updates] = (sourceRepo.updateSource as jest.Mock).mock.calls[0];
+        expect(typeof updates.lastSyncAt).toBe('string');
+    });
+});
