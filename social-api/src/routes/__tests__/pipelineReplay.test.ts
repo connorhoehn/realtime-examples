@@ -241,4 +241,50 @@ describe('POST /pipelines/:pipelineId/runs/:runId/replay', () => {
       expect(res.statusCode).toBe(202);
     }
   });
+
+  // triggerPayload forwarding contract — pipelineReplay.ts:106
+  //   body.triggerPayload ?? originalRun.stepsSummary ?? {}
+
+  test('body.triggerPayload is forwarded to bridge.trigger when provided', async () => {
+    mockRunRepoGet.mockResolvedValueOnce(completedRun);
+    mockDefRepoGet.mockResolvedValueOnce(definition);
+    const triggerMock = jest.fn().mockResolvedValue({ runId: 'new-r2' });
+    mockGetPipelineBridge.mockReturnValue({ trigger: triggerMock });
+
+    await run(app, 'POST', '/pipelines/p1/runs/r1/replay', {
+      body: { triggerPayload: { foo: 'bar' } },
+    });
+
+    const callArgs = triggerMock.mock.calls[0]![0] as { triggerPayload: unknown };
+    expect(callArgs.triggerPayload).toEqual({ foo: 'bar' });
+  });
+
+  test('stepsSummary is used as triggerPayload fallback when body.triggerPayload absent', async () => {
+    const runWithSteps = {
+      ...completedRun,
+      stepsSummary: { 'node-a': { status: 'completed', output: { answer: 42 } } },
+    };
+    mockRunRepoGet.mockResolvedValueOnce(runWithSteps);
+    mockDefRepoGet.mockResolvedValueOnce(definition);
+    const triggerMock = jest.fn().mockResolvedValue({ runId: 'new-r3' });
+    mockGetPipelineBridge.mockReturnValue({ trigger: triggerMock });
+
+    await run(app, 'POST', '/pipelines/p1/runs/r1/replay');
+
+    const callArgs = triggerMock.mock.calls[0]![0] as { triggerPayload: unknown };
+    expect(callArgs.triggerPayload).toEqual(runWithSteps.stepsSummary);
+  });
+
+  test('empty object used as triggerPayload when both body and stepsSummary are absent', async () => {
+    // completedRun has no stepsSummary — both fallbacks resolve to {}
+    mockRunRepoGet.mockResolvedValueOnce(completedRun);
+    mockDefRepoGet.mockResolvedValueOnce(definition);
+    const triggerMock = jest.fn().mockResolvedValue({ runId: 'new-r4' });
+    mockGetPipelineBridge.mockReturnValue({ trigger: triggerMock });
+
+    await run(app, 'POST', '/pipelines/p1/runs/r1/replay');
+
+    const callArgs = triggerMock.mock.calls[0]![0] as { triggerPayload: unknown };
+    expect(callArgs.triggerPayload).toEqual({});
+  });
 });
