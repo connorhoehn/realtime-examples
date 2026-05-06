@@ -8,6 +8,7 @@
 import type { MetricSample } from 'distributed-core';
 import {
   getRegistry,
+  recordAuditWriteLatency,
   recordCacheAccess,
   recordCacheEviction,
   recordConnection,
@@ -18,6 +19,11 @@ import {
   getQueueMetrics,
   incrementBusDeadLetter,
   ALLOWED_QUEUE_NAMES,
+  recordIngestDlqDepthDelta,
+  recordIngestItem,
+  recordIngestMappingConfidence,
+  recordIngestQueueDepthDelta,
+  recordIngestSyncDuration,
   recordLLMTokens,
   recordMessage,
   recordPipelineApproval,
@@ -405,6 +411,113 @@ describe('getQueueMetrics', () => {
 });
 
 // ---------------------------------------------------------------------------
+// recordAuditWriteLatency
+// ---------------------------------------------------------------------------
+
+describe('recordAuditWriteLatency', () => {
+  it('records successful write under status=success', () => {
+    recordAuditWriteLatency(12, true);
+    const { metrics } = getRegistry().getSnapshot();
+    const m = metrics.find((s) => s.name === 'audit_write_latency_ms' && s.labels['status'] === 'success');
+    expect(m).toBeDefined();
+    const snap = m!.value as { count: number; sum: number };
+    expect(snap.count).toBe(1);
+    expect(snap.sum).toBe(12);
+  });
+
+  it('records failed write under status=failure', () => {
+    recordAuditWriteLatency(50, false);
+    const { metrics } = getRegistry().getSnapshot();
+    const m = metrics.find((s) => s.name === 'audit_write_latency_ms' && s.labels['status'] === 'failure');
+    expect(m).toBeDefined();
+    const snap = m!.value as { count: number; sum: number };
+    expect(snap.count).toBe(1);
+    expect(snap.sum).toBe(50);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Ingest subsystem metrics
+// ---------------------------------------------------------------------------
+
+describe('recordIngestItem', () => {
+  it('increments ingest_items_total with the given status label', () => {
+    recordIngestItem('done');
+    const { metrics } = getRegistry().getSnapshot();
+    expect(counterValue(metrics, 'ingest_items_total', { status: 'done' })).toBe(1);
+  });
+
+  it('different statuses produce independent counters', () => {
+    recordIngestItem('done');
+    recordIngestItem('failed');
+    recordIngestItem('failed');
+    const { metrics } = getRegistry().getSnapshot();
+    expect(counterValue(metrics, 'ingest_items_total', { status: 'done' })).toBe(1);
+    expect(counterValue(metrics, 'ingest_items_total', { status: 'failed' })).toBe(2);
+  });
+});
+
+describe('recordIngestSyncDuration', () => {
+  it('records observation in ingest_sync_duration_seconds', () => {
+    recordIngestSyncDuration(2.5);
+    const { metrics } = getRegistry().getSnapshot();
+    const m = metrics.find((s) => s.name === 'ingest_sync_duration_seconds');
+    expect(m).toBeDefined();
+    const snap = m!.value as { count: number; sum: number };
+    expect(snap.count).toBe(1);
+    expect(snap.sum).toBeCloseTo(2.5);
+  });
+});
+
+describe('recordIngestQueueDepthDelta', () => {
+  it('+delta increments ingest_queue_depth', () => {
+    recordIngestQueueDepthDelta(3);
+    expect(gaugeValue(getRegistry().getSnapshot().metrics, 'ingest_queue_depth')).toBe(3);
+  });
+
+  it('-delta decrements ingest_queue_depth', () => {
+    recordIngestQueueDepthDelta(3);
+    recordIngestQueueDepthDelta(-1);
+    expect(gaugeValue(getRegistry().getSnapshot().metrics, 'ingest_queue_depth')).toBe(2);
+  });
+
+  it('0 delta is a no-op', () => {
+    recordIngestQueueDepthDelta(0);
+    expect(gaugeValue(getRegistry().getSnapshot().metrics, 'ingest_queue_depth')).toBe(0);
+  });
+});
+
+describe('recordIngestMappingConfidence', () => {
+  it('records confidence observation in ingest_mapping_confidence', () => {
+    recordIngestMappingConfidence(0.85);
+    const { metrics } = getRegistry().getSnapshot();
+    const m = metrics.find((s) => s.name === 'ingest_mapping_confidence');
+    expect(m).toBeDefined();
+    const snap = m!.value as { count: number; sum: number };
+    expect(snap.count).toBe(1);
+    expect(snap.sum).toBeCloseTo(0.85);
+  });
+});
+
+describe('recordIngestDlqDepthDelta', () => {
+  it('+delta increments ingest_dlq_depth', () => {
+    recordIngestDlqDepthDelta(2);
+    expect(gaugeValue(getRegistry().getSnapshot().metrics, 'ingest_dlq_depth')).toBe(2);
+  });
+
+  it('-delta decrements ingest_dlq_depth', () => {
+    recordIngestDlqDepthDelta(2);
+    recordIngestDlqDepthDelta(-2);
+    expect(gaugeValue(getRegistry().getSnapshot().metrics, 'ingest_dlq_depth')).toBe(0);
+  });
+
+  it('0 delta is a no-op', () => {
+    recordIngestDlqDepthDelta(0);
+    expect(gaugeValue(getRegistry().getSnapshot().metrics, 'ingest_dlq_depth')).toBe(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // renderPrometheusText
 // ---------------------------------------------------------------------------
 
@@ -415,5 +528,6 @@ describe('renderPrometheusText', () => {
     expect(text.length).toBeGreaterThan(0);
     expect(text).toContain('wsg_active_connections');
     expect(text).toContain('pipeline_triggers_total');
+    expect(text).toContain('ingest_items_total');
   });
 });
