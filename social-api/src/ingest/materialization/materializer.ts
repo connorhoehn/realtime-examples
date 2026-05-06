@@ -21,8 +21,19 @@ export interface MaterializeOptions {
   createdBy: string;
 }
 
+/**
+ * Event emitter for document lifecycle events. Compatible with EventBus or
+ * EventEmitter. Used to trigger pipeline workflows via document.created/updated.
+ */
+export interface DocumentEventEmitter {
+  emit(event: { type: 'document.created' | 'document.updated'; documentId: string; typeId: string; timestamp: string }): void;
+}
+
 export class DocumentMaterializer {
-  constructor(private readonly typedDocumentRepo: TypedDocumentRepository) {}
+  constructor(
+    private readonly typedDocumentRepo: TypedDocumentRepository,
+    private readonly eventEmitter?: DocumentEventEmitter,
+  ) {}
 
   /**
    * Materializes a TypedDocument from an ingested file.
@@ -58,6 +69,17 @@ export class DocumentMaterializer {
           updatedAt: now,
         };
         await this.typedDocumentRepo.create(updated); // PutItem overwrites
+
+        // Emit document.updated event for pipeline triggering
+        if (this.eventEmitter) {
+          this.eventEmitter.emit({
+            type: 'document.updated',
+            documentId: options.existingDocumentId,
+            typeId: mapping.targetTypeId,
+            timestamp: now,
+          });
+        }
+
         return {
           documentId: options.existingDocumentId,
           created: false,
@@ -78,6 +100,16 @@ export class DocumentMaterializer {
       updatedAt: now,
     };
     await this.typedDocumentRepo.create(newDoc);
+
+    // Emit document.created event for pipeline triggering
+    if (this.eventEmitter) {
+      this.eventEmitter.emit({
+        type: 'document.created',
+        documentId,
+        typeId: mapping.targetTypeId,
+        timestamp: now,
+      });
+    }
 
     return {
       documentId,
