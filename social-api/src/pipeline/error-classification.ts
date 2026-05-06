@@ -6,6 +6,40 @@ export type ErrorCategory =
   | 'RegistryConflict'
   | 'UnknownError';
 
+export type Retryability = 'retryable' | 'terminal' | 'unknown';
+
+const CATEGORY_RETRYABILITY: Record<ErrorCategory, Retryability> = {
+  NetworkError:     'retryable',
+  TimeoutError:     'retryable',
+  ValidationError:  'terminal',
+  RegistryConflict: 'terminal',
+  LLMError:         'retryable',  // refined by classifyRetryability for 4xx auth
+  UnknownError:     'unknown',
+};
+
+/**
+ * Returns whether an error with the given category and message is safe to
+ * retry automatically. LLMErrors are retryable by default except for 4xx
+ * authentication/permission failures, which require human intervention.
+ */
+export function classifyRetryability(category: ErrorCategory, message: string): Retryability {
+  if (category === 'LLMError') {
+    const lower = message.toLowerCase();
+    if (
+      lower.includes('unauthorized') ||
+      lower.includes('invalid api key') ||
+      lower.includes('invalid_api_key') ||
+      lower.includes('authentication') ||
+      lower.includes('permission denied') ||
+      lower.includes('403') ||
+      lower.includes('401')
+    ) {
+      return 'terminal';
+    }
+  }
+  return CATEGORY_RETRYABILITY[category];
+}
+
 export function classifyPipelineError(message: string, stack?: string): ErrorCategory {
   const lowerMsg = message.toLowerCase();
   const lowerStack = (stack || '').toLowerCase();

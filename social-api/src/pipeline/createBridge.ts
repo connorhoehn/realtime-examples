@@ -45,6 +45,7 @@ import type {
   PendingApprovalRow,
 } from '../routes/pipelineTriggers';
 import { classifyPipelineError } from '../routes/pipelineTriggers';
+import { classifyRetryability } from '../pipeline/error-classification';
 import type { PipelineRunRepository, PipelineRunItem } from '../repositories/PipelineRunRepository';
 
 // ---------------------------------------------------------------------------
@@ -99,14 +100,13 @@ function asFiniteNumber(v: unknown): number | undefined {
   return typeof v === 'number' && Number.isFinite(v) ? v : undefined;
 }
 
-function parseStoredError(stored: string): { message: string; nodeId: string } {
+function parseStoredError(stored: string): { message: string; nodeId: string; errorCategory: string; retryability: string } {
   const colonIdx = stored.indexOf(': ');
-  if (colonIdx > 0) {
-    const nodeId = stored.slice(0, colonIdx);
-    const message = stored.slice(colonIdx + 2);
-    return { message, nodeId };
-  }
-  return { message: stored, nodeId: 'unknown' };
+  const nodeId = colonIdx > 0 ? stored.slice(0, colonIdx) : 'unknown';
+  const message = colonIdx > 0 ? stored.slice(colonIdx + 2) : stored;
+  const errorCategory = classifyPipelineError(message);
+  const retryability = classifyRetryability(errorCategory, message);
+  return { message, nodeId, errorCategory, retryability };
 }
 
 // PipelineModule.getRun returns a `PipelineRun` shape from distributed-core's
@@ -127,7 +127,9 @@ function toRunSnapshot(run: unknown): PipelineRunSnapshot | null {
   const error = r['error'] as { message?: string; stack?: string; nodeId?: string } | undefined;
   if (error && typeof error.message === 'string') {
     const errorCategory = classifyPipelineError(error.message, error.stack);
+    const retryability = classifyRetryability(errorCategory, error.message);
     (r['error'] as Record<string, unknown>)['errorCategory'] = errorCategory;
+    (r['error'] as Record<string, unknown>)['retryability'] = retryability;
   }
 
   return r as unknown as PipelineRunSnapshot;
