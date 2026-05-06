@@ -14,13 +14,10 @@ services:
       - local-network
 
   dynamodb:
-    image: amazon/dynamodb-local:1.25.0
+    image: ghcr.io/connorhoehn/managed-nosql-store:latest
     container_name: dynamodb
     ports:
       - "8000:8000"
-    volumes:
-      - dynamodb-data:/home/dynamodblocal/data
-    command: "-jar DynamoDBLocal.jar -sharedDb -inMemory"
     networks:
       - local-network
 

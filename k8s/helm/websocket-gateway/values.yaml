@@ -89,7 +89,7 @@ redis:
 
 dynamodb:
   enabled: true
-  image: amazon/dynamodb-local:1.25.0
+  image: ghcr.io/connorhoehn/managed-nosql-store:latest
   port: 8000
 
 # Shared local-services mode (see .planning/SHARED-SERVICES-MIGRATION.md).
