@@ -13,6 +13,7 @@ import { useMemo, useState } from 'react';
 import type { CSSProperties } from 'react';
 import type { NodeType, PipelineRun, StepExecution } from '../../types/pipeline';
 import { colors } from '../../constants/styles';
+import Chip from '../shared/Chip';
 import { formatDuration } from './utils/formatTime';
 
 // ---------------------------------------------------------------------------
@@ -302,22 +303,17 @@ export default function StepTimeline({
               {step.stepId}
               {/* Hub#1287: retry badge — only renders for steps with >1 attempt. */}
               {step.attemptCount > 1 && (
-                <span
+                <Chip
                   data-testid={`step-retry-badge-${step.stepId}`}
-                  style={{
-                    marginLeft: 4,
-                    padding: '0 4px',
-                    fontSize: 9,
-                    fontFamily: 'monospace',
-                    color: '#ffffff',
-                    background: '#ea580c',
-                    borderRadius: 3,
-                    fontWeight: 600,
-                  }}
+                  tone="caution"
+                  solid
+                  mono
+                  size="xs"
+                  style={{ marginLeft: 4, padding: '0 4px', fontSize: 9 }}
                   title={`${step.attemptCount} attempts (${step.failedAttempts} failed before success)`}
                 >
                   ×{step.attemptCount}
-                </span>
+                </Chip>
               )}
             </div>
 

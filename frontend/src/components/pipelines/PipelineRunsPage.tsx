@@ -13,7 +13,7 @@
 // Bulk actions operate on the current `selected` set (independent of the
 // 2-cap Compare selection — Compare still uses two of the same checkboxes).
 
-import { useEffect, useMemo, useRef, useState, useCallback, type CSSProperties } from 'react';
+import { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import { useParams, useNavigate, Navigate, useSearchParams } from 'react-router';
 import { useClickOutside } from './hooks/useClickOutside';
 import { loadPipeline } from './persistence/pipelineStorage';
@@ -21,11 +21,13 @@ import { listRuns, clearRuns, appendRun } from './persistence/runHistory';
 import { aggregateCost, formatUsd } from './cost/llmPricing';
 import EmptyState from '../shared/EmptyState';
 import Banner from '../shared/Banner';
+import Chip from '../shared/Chip';
 import ConfirmDialog from '../shared/ConfirmDialog';
-import { colors, chipStyle, fieldStyle, tableCellStyle, pageContainerStyle } from '../../constants/styles';
+import { colors, fieldStyle, tableCellStyle, pageContainerStyle } from '../../constants/styles';
 import type { ErrorCategory, PipelineDefinition, PipelineRun, RunStatus } from '../../types/pipeline';
 import { formatDuration } from './utils/formatTime';
 import { retryFromNode } from '../../api/pipelineRetry';
+import { statusChipVariant, errorCategoryTone } from './utils/statusColors';
 
 // ---------------------------------------------------------------------------
 // Error category badge helpers
@@ -40,30 +42,6 @@ const ERROR_CATEGORY_SHORT: Record<ErrorCategory, string> = {
   UnknownError: 'Unknown',
 };
 
-const ERROR_CATEGORY_COLORS: Record<ErrorCategory, { bg: string; fg: string }> = {
-  LLMError:         { bg: '#fef2f2', fg: '#dc2626' },
-  TimeoutError:     { bg: '#fff7ed', fg: '#ea580c' },
-  NetworkError:     { bg: '#fffbeb', fg: '#d97706' },
-  ValidationError:  { bg: '#fefce8', fg: '#ca8a04' },
-  RegistryConflict: { bg: '#faf5ff', fg: '#9333ea' },
-  UnknownError:     { bg: '#f1f5f9', fg: '#475569' },
-};
-
-function errorCategoryChipStyle(cat: ErrorCategory): CSSProperties {
-  const palette = ERROR_CATEGORY_COLORS[cat] ?? ERROR_CATEGORY_COLORS.UnknownError;
-  return {
-    display: 'inline-block',
-    padding: '1px 6px',
-    borderRadius: 3,
-    fontSize: 10,
-    fontWeight: 600,
-    background: palette.bg,
-    color: palette.fg,
-    marginLeft: 6,
-    lineHeight: 1.4,
-    whiteSpace: 'nowrap',
-  };
-}
 
 // ---------------------------------------------------------------------------
 // Filter primitives (exported for tests)
@@ -207,24 +185,6 @@ function relativeTime(iso: string): string {
   return new Date(iso).toLocaleDateString();
 }
 
-function statusChip(s: RunStatus) {
-  switch (s) {
-    case 'completed':
-      return { ...chipStyle('success'), label: 'Completed' } as const;
-    case 'failed':
-      return { ...chipStyle('danger'), label: 'Failed' } as const;
-    case 'cancelled':
-      return { ...chipStyle('neutral'), label: 'Cancelled' } as const;
-    case 'running':
-      return { ...chipStyle('info'), label: 'Running' } as const;
-    case 'pending':
-      return { ...chipStyle('neutral'), label: 'Pending' } as const;
-    case 'awaiting_approval':
-      return { ...chipStyle('warning'), label: 'Awaiting approval' } as const;
-    default:
-      return { ...chipStyle('neutral'), label: s } as const;
-  }
-}
 
 const STATUS_LABEL: Record<StatusKey, string> = {
   pending: 'Pending',
@@ -952,7 +912,7 @@ export default function PipelineRunsPage() {
           </thead>
           <tbody>
             {filtered.map((r, idx) => {
-              const chip = statusChip(r.status);
+              const { tone: statusTone, label: statusLabel } = statusChipVariant(r.status);
               const isSelected = selected.has(r.id);
               return (
                 <tr
@@ -1015,15 +975,17 @@ export default function PipelineRunsPage() {
                     {relativeTime(r.startedAt)}
                   </td>
                   <td style={tableCellStyle}>
-                    <span aria-label={`Status: ${chip.label}`} style={chip}>{chip.label}</span>
+                    <Chip tone={statusTone} aria-label={`Status: ${statusLabel}`}>{statusLabel}</Chip>
                     {r.status === 'failed' && r.error?.errorCategory && (
-                      <span
-                        style={errorCategoryChipStyle(r.error.errorCategory)}
+                      <Chip
+                        tone={errorCategoryTone(r.error.errorCategory)}
+                        size="xs"
                         data-testid={`run-error-category-${r.id}`}
                         title={r.error.message}
+                        style={{ marginLeft: 6 }}
                       >
                         {ERROR_CATEGORY_SHORT[r.error.errorCategory] ?? r.error.errorCategory}
-                      </span>
+                      </Chip>
                     )}
                   </td>
                   <td style={{ ...tableCellStyle, fontFamily: 'monospace' }}>

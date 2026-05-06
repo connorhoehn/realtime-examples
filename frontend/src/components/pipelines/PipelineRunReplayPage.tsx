@@ -34,6 +34,7 @@ import { usePipelineRunChannelSubscription } from './context/WebSocketEventAdapt
 import { duplicatePipeline } from './persistence/pipelineStorage';
 import { retryFromNode } from '../../api/pipelineRetry';
 import Banner from '../shared/Banner';
+import Chip from '../shared/Chip';
 import ConfirmDialog from '../shared/ConfirmDialog';
 import { useRunCost } from './cost/useRunCost';
 import { formatUsd } from './cost/llmPricing';
@@ -83,20 +84,6 @@ const topBarStyle: CSSProperties = {
 
 
 
-const chipStyle = (bg: string, fg: string): CSSProperties => ({
-  display: 'inline-flex',
-  alignItems: 'center',
-  gap: 4,
-  padding: '2px 8px',
-  borderRadius: 4,
-  fontSize: 11,
-  fontWeight: 600,
-  fontFamily: 'inherit',
-  lineHeight: 1.4,
-  whiteSpace: 'nowrap',
-  background: bg,
-  color: fg,
-});
 
 const popoverStyle: CSSProperties = {
   position: 'absolute',
@@ -391,28 +378,17 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
           · {costLabel}
         </span>
 
-        <span
-          aria-label={`Status: ${statusChip.label}`}
-          style={chipStyle(statusChip.bg, statusChip.fg)}
-        >
+        <Chip tone={statusChip.tone} aria-label={`Status: ${statusChip.label}`}>
           {statusChip.label}
-        </span>
+        </Chip>
 
         {run.status === 'failed' && run.error?.errorCategory ? (
-          <span
-            style={{
-              padding: '4px 8px',
-              fontSize: 11,
-              fontWeight: 600,
-              borderRadius: 4,
-              background: '#fef2f2',
-              color: '#991b1b',
-              whiteSpace: 'nowrap',
-            }}
+          <Chip
+            tone="danger"
             title={run.error.message || 'Error details unavailable'}
           >
             {run.error.errorCategory}
-          </span>
+          </Chip>
         ) : null}
 
         <div style={{ flex: 1 }} />
