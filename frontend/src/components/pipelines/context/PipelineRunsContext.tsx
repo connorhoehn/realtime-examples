@@ -363,8 +363,6 @@ export function PipelineRunsProvider({ children }: PipelineRunsProviderProps) {
         return;
       }
       // No local executor and not in websocket mode.
-      // eslint-disable-next-line no-console
-      console.debug('[PipelineRuns] cancelRun — no local executor', runId);
     },
     [pipelineSource, wsCommands],
   );
@@ -407,14 +405,7 @@ export function PipelineRunsProvider({ children }: PipelineRunsProviderProps) {
         wsCommands.resolveApproval(runId, stepId, decision, { comment });
         return;
       }
-      // eslint-disable-next-line no-console
-      console.debug(
-        '[PipelineRuns] resolveApproval — no local executor',
-        runId,
-        stepId,
-        decision,
-        comment,
-      );
+      // No local executor and not in websocket mode.
     },
     [pipelineSource, wsCommands],
   );
@@ -507,8 +498,6 @@ export function PipelineRunsProvider({ children }: PipelineRunsProviderProps) {
         return;
       }
       // MockExecutor has no breakpoint support; no-op.
-      // eslint-disable-next-line no-console
-      console.debug('[PipelineRuns] resolveBreakpoint — no local executor support', runId, stepId);
     },
     [pipelineSource],
   );

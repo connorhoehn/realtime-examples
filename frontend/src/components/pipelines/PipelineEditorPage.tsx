@@ -732,7 +732,7 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
           }
         }
       } catch (err) {
-        console.debug('[PipelineEditor] poll failed', err);
+        // Poll failure is non-fatal; silently continue.
       }
     };
 
