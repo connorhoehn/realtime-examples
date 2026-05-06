@@ -1,7 +1,14 @@
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import * as crypto from 'crypto';
-import { SourceAdapter, SourceConfig, SyncCursor, FileDescriptor, FileContent } from '../types';
+import {
+  SourceAdapter,
+  SourceConfig,
+  SyncCursor,
+  FileDescriptor,
+  FileContent,
+  AdapterCapabilities,
+} from '../types';
 
 const MIME_MAP: Record<string, string> = {
   '.json': 'application/json',
@@ -21,6 +28,13 @@ function isTextMime(mimeType: string): boolean {
 }
 
 export class MockLocalAdapter implements SourceAdapter {
+  static readonly capabilities: AdapterCapabilities = {
+    readonly: true,
+    supportsWriteBack: false,
+    requiresOauth: false,
+    supportsWebhook: false,
+  };
+
   async *list(config: SourceConfig, cursor: SyncCursor): AsyncGenerator<FileDescriptor> {
     const basePath = config.basePath as string;
     const files = await this.scanDir(basePath, basePath);

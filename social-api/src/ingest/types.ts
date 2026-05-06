@@ -129,9 +129,146 @@ export type IngestEvent =
   | { type: 'source.status'; sourceId: string; status: IngestSource['status']; timestamp: string };
 
 // Adapter interface
+//
+// SourceAdapter and WriteBackDriver are peer interfaces describing the two
+// halves of a connector. Today every adapter implements SourceAdapter; some
+// will additionally implement WriteBackDriver as bidirectional sync lands
+// per-source. Capability declarations let the engine and operator UI
+// reason about each connector's feature set without instantiating it.
 
+/**
+ * Static capability declaration for a connector. A class-side `capabilities`
+ * constant is the single source of truth — the engine reads it to decide
+ * whether to enable schedule-based polling vs webhook subscription, expose
+ * a "push edits back" UI, or kick off an OAuth flow during configuration.
+ *
+ * Both SourceAdapter and WriteBackDriver implementations carry one. They
+ * may share a class — a future bidirectional connector implements both
+ * interfaces and exposes a single `capabilities` block.
+ */
+export interface AdapterCapabilities {
+  /** True when the connector cannot mutate the source (no writeback even if implemented). */
+  readonly: boolean;
+  /** True when the connector also implements WriteBackDriver. */
+  supportsWriteBack: boolean;
+  /** True when the connector requires an OAuth flow during source configuration. */
+  requiresOauth: boolean;
+  /** True when the connector exposes a push-based subscribe(handler) instead of pull-based polling. */
+  supportsWebhook: boolean;
+}
+
+/**
+ * Push-driven update sink. Webhook adapters and (future) streaming connectors
+ * call `handler` whenever the source notifies us of new content. Pull-only
+ * adapters omit this method.
+ */
+export type IngestPushHandler = (
+  file: FileDescriptor,
+  content: FileContent,
+) => void | Promise<void>;
+
+/**
+ * Connector read surface. Every connector implements this.
+ *
+ *   list(config, cursor)       — paginated discovery; honors cursor.lastSyncAt
+ *                                and may stash a continuation token in
+ *                                cursor.checkpoint.
+ *   fetch(config, file)        — materialize the bytes for a discovered
+ *                                FileDescriptor (separate so list() can stay
+ *                                cheap on metadata-only sources).
+ *   subscribe(config, handler) — optional, push-based sources only. Returns
+ *                                an unsubscribe function. Capability declared
+ *                                via `supportsWebhook`.
+ *
+ * Implementing classes expose a `static readonly capabilities` declaration
+ * — see AdapterCapabilities. (Modeled as a class-side property, not an
+ * instance one, so the operator UI can introspect without constructing.)
+ */
 export interface SourceAdapter {
   list(config: SourceConfig, cursor: SyncCursor): AsyncGenerator<FileDescriptor>;
   fetch(config: SourceConfig, file: FileDescriptor): Promise<FileContent>;
-  push?(config: SourceConfig, documentId: string, content: FileContent): Promise<void>;
+  subscribe?(config: SourceConfig, handler: IngestPushHandler): Promise<() => void>;
+}
+
+/**
+ * Constructor shape for SourceAdapter classes that exposes the static
+ * capability block. Use this when the engine/UI needs to introspect a
+ * connector class without instantiating it:
+ *
+ *   const klass: SourceAdapterClass = MockLocalAdapter;
+ *   if (klass.capabilities.supportsWebhook) { ... }
+ */
+export interface SourceAdapterClass {
+  new (...args: never[]): SourceAdapter;
+  readonly capabilities: AdapterCapabilities;
+}
+
+/**
+ * A single change emitted by the platform's collaboration layer that needs
+ * to be replayed against the source of record. The shape is intentionally
+ * minimal — drivers are expected to translate `change` into source-specific
+ * API calls (Drive revision, Confluence page update, Jira issue patch).
+ */
+export interface WriteBackChange {
+  /** Canonical doc id inside the platform. */
+  documentId: string;
+  /** The source-side identity (e.g. Drive file ID, Confluence page ID). */
+  sourceRef: string;
+  /** Source-specific version stamp captured at read time, used for conflict detection. */
+  baseVersion?: string;
+  /** Opaque payload — JSON Patch, CRDT diff, or full-content replacement, per driver. */
+  change: unknown;
+  /** ISO8601 timestamp of when the local edit was finalized. */
+  timestamp: string;
+}
+
+/**
+ * Result of a successful (or partially successful) writeback.
+ */
+export interface WriteBackAck {
+  /** New version stamp returned by the source after the write. */
+  newVersion?: string;
+  /** ISO8601 timestamp acknowledged by the source. */
+  acknowledgedAt: string;
+  /** True when the driver auto-merged a conflict during push. */
+  merged?: boolean;
+}
+
+/**
+ * Connector write surface. Peer to SourceAdapter — implemented by drivers
+ * that can replay platform-side edits back to the source of record.
+ *
+ *   push(config, change)                  — replay a single change. Throws
+ *                                            on unresolved conflict; success
+ *                                            returns a WriteBackAck with the
+ *                                            new source-side version.
+ *   resolveConflict(local, remote)        — driver-specific merge policy
+ *                                            (e.g. last-write-wins, field-level
+ *                                            rule-based). Called when push()
+ *                                            detects baseVersion is stale.
+ *
+ * Implementing classes expose a `static readonly capabilities` block — same
+ * shape as SourceAdapter so the UI treats the two halves uniformly.
+ *
+ * NOTE: This interface is declared but not yet implemented in this slice
+ * (Agent A scope). Concurrent agents (B, C, D) ship per-connector drivers
+ * against a local placeholder in `adapters/writeback-types.ts`; the
+ * integrator collapses that placeholder onto these canonical types.
+ */
+export interface WriteBackDriver {
+  push(config: SourceConfig, change: WriteBackChange): Promise<WriteBackAck>;
+  resolveConflict(
+    config: SourceConfig,
+    local: WriteBackChange,
+    remote: WriteBackChange,
+  ): Promise<WriteBackChange>;
+}
+
+/**
+ * Constructor shape for WriteBackDriver classes carrying their capability
+ * declaration on the class itself.
+ */
+export interface WriteBackDriverClass {
+  new (...args: never[]): WriteBackDriver;
+  readonly capabilities: AdapterCapabilities;
 }

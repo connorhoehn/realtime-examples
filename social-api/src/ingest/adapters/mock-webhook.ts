@@ -1,6 +1,20 @@
-import { SourceAdapter, SourceConfig, SyncCursor, FileDescriptor, FileContent } from '../types';
+import {
+  SourceAdapter,
+  SourceConfig,
+  SyncCursor,
+  FileDescriptor,
+  FileContent,
+  AdapterCapabilities,
+} from '../types';
 
 export class MockWebhookAdapter implements SourceAdapter {
+  static readonly capabilities: AdapterCapabilities = {
+    readonly: true,
+    supportsWriteBack: false,
+    requiresOauth: false,
+    supportsWebhook: true,
+  };
+
   private buffer: FileDescriptor[] = [];
   private contentMap: Map<string, FileContent> = new Map();
 

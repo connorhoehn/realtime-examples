@@ -5,7 +5,14 @@ import {
   type S3ClientConfig,
 } from '@aws-sdk/client-s3';
 import { Readable } from 'stream';
-import type { SourceAdapter, SourceConfig, SyncCursor, FileDescriptor, FileContent } from '../types';
+import type {
+  SourceAdapter,
+  SourceConfig,
+  SyncCursor,
+  FileDescriptor,
+  FileContent,
+  AdapterCapabilities,
+} from '../types';
 
 const MIME_MAP: Record<string, string> = {
   '.json': 'application/json',
@@ -56,6 +63,13 @@ async function streamToBuffer(stream: Readable): Promise<Buffer> {
  * crashed sync can resume mid-listing.
  */
 export class S3Adapter implements SourceAdapter {
+  static readonly capabilities: AdapterCapabilities = {
+    readonly: true,
+    supportsWriteBack: false,
+    requiresOauth: false,
+    supportsWebhook: false,
+  };
+
   private buildClient(config: SourceConfig): S3Client {
     const region = (config.region as string | undefined) ?? process.env.AWS_REGION ?? 'us-east-1';
     const endpoint = config.endpoint as string | undefined;

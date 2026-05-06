@@ -1,7 +1,14 @@
 import { google } from 'googleapis';
 import type { OAuth2Client } from 'google-auth-library';
 import type { drive_v3 } from 'googleapis';
-import type { SourceAdapter, SourceConfig, SyncCursor, FileDescriptor, FileContent } from '../types';
+import type {
+  SourceAdapter,
+  SourceConfig,
+  SyncCursor,
+  FileDescriptor,
+  FileContent,
+  AdapterCapabilities,
+} from '../types';
 
 const GOOGLE_DOC_MIME = 'application/vnd.google-apps.document';
 const GOOGLE_SHEET_MIME = 'application/vnd.google-apps.spreadsheet';
@@ -54,6 +61,17 @@ function isTextMime(mimeType: string): boolean {
  * Sheets → CSV). Binary Drive files are fetched with files.get?alt=media.
  */
 export class GoogleDriveAdapter implements SourceAdapter {
+  // Read-only at v1 — Agent B promotes this to bidirectional with the
+  // revisions API (see GoogleDriveWriteBackDriver). Drive uses OAuth2
+  // (client id/secret + refresh token) for all calls, so requiresOauth
+  // is true.
+  static readonly capabilities: AdapterCapabilities = {
+    readonly: true,
+    supportsWriteBack: false,
+    requiresOauth: true,
+    supportsWebhook: false,
+  };
+
   private buildAuth(config: SourceConfig): OAuth2Client {
     const auth = new google.auth.OAuth2(
       config.clientId as string,

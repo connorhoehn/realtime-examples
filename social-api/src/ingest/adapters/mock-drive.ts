@@ -6,7 +6,14 @@
 
 import * as crypto from 'crypto';
 import * as path from 'path';
-import { SourceAdapter, SourceConfig, SyncCursor, FileDescriptor, FileContent } from '../types';
+import {
+  SourceAdapter,
+  SourceConfig,
+  SyncCursor,
+  FileDescriptor,
+  FileContent,
+  AdapterCapabilities,
+} from '../types';
 
 const MIME_MAP: Record<string, string> = {
   '.json': 'application/json',
@@ -44,6 +51,16 @@ interface StoredFile {
 }
 
 export class MockDriveAdapter implements SourceAdapter {
+  // Mock fixture: declares writeback capability so the dev/demo path can
+  // exercise the bidirectional UI. The real GoogleDriveAdapter starts
+  // read-only (Agent B promotes it later — see vision doc).
+  static readonly capabilities: AdapterCapabilities = {
+    readonly: false,
+    supportsWriteBack: true,
+    requiresOauth: false,
+    supportsWebhook: false,
+  };
+
   private files: Map<string, StoredFile> = new Map();
 
   /**
