@@ -227,10 +227,16 @@ describe('PipelineService action surface', () => {
 describe('PipelineService — resolveBreakpoint action', () => {
     let router;
     let service;
+    let eventSource;
 
     beforeEach(() => {
         router = new MockMessageRouter();
-        service = new PipelineService(router, new NoopLogger(), null, { eventSource: new EventEmitter() });
+        eventSource = new EventEmitter();
+        service = new PipelineService(router, new NoopLogger(), null, { eventSource });
+    });
+
+    afterEach(() => {
+        eventSource.removeAllListeners();
     });
 
     test('missing runId returns error', async () => {

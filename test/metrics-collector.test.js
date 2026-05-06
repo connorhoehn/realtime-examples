@@ -94,13 +94,6 @@ describe('MetricsCollector', () => {
 
             expect(mockSend).toHaveBeenCalled();
             const callArg = mockSend.mock.calls[0][0];
-
-            // PutMetricDataCommand passes input on the command object
-            // The real SDK command stores input as a property
-            expect(callArg).toBeDefined();
-
-            // Extract the input from the command (real PutMetricDataCommand
-            // stores it as .input on the command instance)
             const input = callArg.input;
             expect(input.Namespace).toBe('WebSocketGateway');
             expect(input.MetricData).toBeDefined();
