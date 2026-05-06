@@ -225,34 +225,17 @@ export function EventStreamProvider({
   );
 
   const subscribeToRun = useCallback((runId: string): (() => void) => {
-    // Phase 1 no-op — Phase 4 sends { service:'pipeline', action:'subscribe',
-    // channel:`pipeline:run:${runId}` } over WS. See §14.2.
-    if (typeof console !== 'undefined') {
-      // eslint-disable-next-line no-console
-      console.debug('[EventStream] subscribeToRun (mock no-op)', runId);
-    }
-    return () => {
-      // eslint-disable-next-line no-console
-      console.debug('[EventStream] unsubscribeFromRun (mock no-op)', runId);
-    };
+    // Phase 1 no-op — Phase 4 uses WebSocketEventAdapter for real subscriptions.
+    // These stubs are only called during brief initialization before WS adapter takes over.
+    return () => {}; // unsubscribe no-op
   }, []);
 
   const subscribeToAll = useCallback((): (() => void) => {
-    // eslint-disable-next-line no-console
-    console.debug('[EventStream] subscribeToAll (mock no-op)');
-    return () => {
-      // eslint-disable-next-line no-console
-      console.debug('[EventStream] unsubscribeFromAll (mock no-op)');
-    };
+    return () => {}; // unsubscribe no-op
   }, []);
 
   const subscribeToApprovals = useCallback((): (() => void) => {
-    // eslint-disable-next-line no-console
-    console.debug('[EventStream] subscribeToApprovals (mock no-op)');
-    return () => {
-      // eslint-disable-next-line no-console
-      console.debug('[EventStream] unsubscribeFromApprovals (mock no-op)');
-    };
+    return () => {}; // unsubscribe no-op
   }, []);
 
   const value = useMemo<EventStreamValue>(
