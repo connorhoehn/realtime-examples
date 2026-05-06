@@ -53,7 +53,7 @@ export interface MappingResult {
 export interface IngestSource {
   sourceId: string;
   name: string;
-  type: 'local' | 's3' | 'google-drive' | 'sharepoint' | 'webhook';
+  type: 'local' | 's3' | 'google-drive' | 'sharepoint' | 'webhook' | 'confluence';
   config: SourceConfig;
   syncSchedule: string | null;    // cron expression or null for manual-only
   mappingRules: MappingRule[];
