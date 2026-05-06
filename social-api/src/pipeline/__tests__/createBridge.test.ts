@@ -8,6 +8,7 @@
 import { createBridge } from '../createBridge';
 import type { PipelineModule } from 'distributed-core';
 import type { PipelineRunSnapshot, PendingApprovalRow } from '../../routes/pipelineTriggers';
+import type { PipelineRunItem, PipelineRunRepository } from '../../repositories/PipelineRunRepository';
 
 // ---------------------------------------------------------------------------
 // Test helpers
@@ -317,5 +318,197 @@ describe('createBridge — getMetrics()', () => {
     const out = await bridge(mod).getMetrics!();
     // String runsAwaitingApproval coerces to 0 (legacy), other garbage drops.
     expect(out).toEqual({ runsAwaitingApproval: 0 });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// createBridge — listRuns() — DDB-backed run history mapping
+// ---------------------------------------------------------------------------
+
+function makeRunRepository(items: PipelineRunItem[] = []): PipelineRunRepository {
+  return {
+    listByPipeline: jest.fn(async () => items),
+    get: jest.fn(async () => null),
+    put: jest.fn(async () => {}),
+    listInterrupted: jest.fn(async () => []),
+    listActive: jest.fn(async () => []),
+  } as unknown as PipelineRunRepository;
+}
+
+function bridgeWithRepo(mod: MockModule, repo: PipelineRunRepository) {
+  return createBridge(
+    mod as unknown as PipelineModule,
+    null,
+    repo,
+  );
+}
+
+function minimalItem(overrides: Partial<PipelineRunItem> = {}): PipelineRunItem {
+  return {
+    pipelineId: 'p-1',
+    runId: 'run-1',
+    status: 'completed',
+    triggeredBy: 'user-42',
+    triggerType: 'manual',
+    startedAt: '2026-05-01T10:00:00.000Z',
+    completedAt: '2026-05-01T10:00:05.000Z',
+    ...overrides,
+  };
+}
+
+describe('createBridge — listRuns()', () => {
+  test('returns empty list when no repository is wired', async () => {
+    const mod = makeMockModule();
+    const b = createBridge(mod as unknown as PipelineModule);
+    const out = await b.listRuns!('p-1', { limit: 10 });
+    expect(out).toEqual({ runs: [], nextCursor: undefined });
+  });
+
+  test('calls listByPipeline with pipelineId and limit', async () => {
+    const mod = makeMockModule();
+    const repo = makeRunRepository();
+    const b = bridgeWithRepo(mod, repo);
+    await b.listRuns!('p-42', { limit: 15 });
+    expect(repo.listByPipeline).toHaveBeenCalledWith('p-42', { limit: 15 });
+  });
+
+  test('defaults limit to 50 when opts omitted', async () => {
+    const mod = makeMockModule();
+    const repo = makeRunRepository();
+    const b = bridgeWithRepo(mod, repo);
+    await b.listRuns!('p-1');
+    expect(repo.listByPipeline).toHaveBeenCalledWith('p-1', { limit: 50 });
+  });
+
+  test('maps PipelineRunItem core fields to PipelineRunSnapshot', async () => {
+    const mod = makeMockModule();
+    const item = minimalItem();
+    const repo = makeRunRepository([item]);
+    const b = bridgeWithRepo(mod, repo);
+    const { runs } = await b.listRuns!('p-1', { limit: 1 });
+    expect(runs).toHaveLength(1);
+    const snap = runs[0]!;
+    expect(snap.runId).toBe('run-1');
+    expect(snap.pipelineId).toBe('p-1');
+    expect(snap.status).toBe('completed');
+    expect(snap.startedAt).toBe('2026-05-01T10:00:00.000Z');
+    expect(snap.completedAt).toBe('2026-05-01T10:00:05.000Z');
+  });
+
+  test('maps triggeredBy userId into snapshot.triggeredBy', async () => {
+    const mod = makeMockModule();
+    const item = minimalItem({ triggeredBy: 'user-77', triggerType: 'webhook' });
+    const repo = makeRunRepository([item]);
+    const b = bridgeWithRepo(mod, repo);
+    const { runs } = await b.listRuns!('p-1', { limit: 1 });
+    expect(runs[0]!.triggeredBy).toEqual({
+      userId: 'user-77',
+      triggerType: 'webhook',
+      payload: {},
+    });
+  });
+
+  test('sets userId=undefined when triggeredBy is "system"', async () => {
+    const mod = makeMockModule();
+    const item = minimalItem({ triggeredBy: 'system', triggerType: 'schedule' });
+    const repo = makeRunRepository([item]);
+    const b = bridgeWithRepo(mod, repo);
+    const { runs } = await b.listRuns!('p-1', { limit: 1 });
+    expect(runs[0]!.triggeredBy?.userId).toBeUndefined();
+    expect(runs[0]!.triggeredBy?.triggerType).toBe('schedule');
+  });
+
+  test('includes interruptedAt only when present on item', async () => {
+    const mod = makeMockModule();
+    const noInterrupt = minimalItem();
+    const withInterrupt = minimalItem({
+      runId: 'run-2',
+      interruptedAt: '2026-05-01T10:00:03.000Z',
+      status: 'interrupted',
+    });
+    const repo = makeRunRepository([noInterrupt, withInterrupt]);
+    const b = bridgeWithRepo(mod, repo);
+    const { runs } = await b.listRuns!('p-1', { limit: 10 });
+    const plain = runs.find((r) => r.runId === 'run-1')!;
+    const interrupted = runs.find((r) => r.runId === 'run-2')!;
+    expect('interruptedAt' in plain).toBe(false);
+    expect(interrupted).toMatchObject({ interruptedAt: '2026-05-01T10:00:03.000Z' });
+  });
+
+  test('parses error string into structured error with classification', async () => {
+    const mod = makeMockModule();
+    const item = minimalItem({
+      status: 'failed',
+      error: 'action-node-1: Webhook timed out after 30s',
+    });
+    const repo = makeRunRepository([item]);
+    const b = bridgeWithRepo(mod, repo);
+    const { runs } = await b.listRuns!('p-1', { limit: 1 });
+    const snap = runs[0]!;
+    expect(snap.error).toMatchObject({
+      nodeId: 'action-node-1',
+      message: 'Webhook timed out after 30s',
+      errorCategory: 'TimeoutError',
+      retryability: 'retryable',
+    });
+  });
+
+  test('error is undefined when item.error is absent', async () => {
+    const mod = makeMockModule();
+    const item = minimalItem();
+    const repo = makeRunRepository([item]);
+    const b = bridgeWithRepo(mod, repo);
+    const { runs } = await b.listRuns!('p-1', { limit: 1 });
+    expect(runs[0]!.error).toBeUndefined();
+  });
+
+  test('maps stepsSummary to StepExecution records', async () => {
+    const mod = makeMockModule();
+    const item = minimalItem({
+      stepsSummary: {
+        'node-llm': {
+          status: 'completed',
+          startedAt: '2026-05-01T10:00:01.000Z',
+          completedAt: '2026-05-01T10:00:04.000Z',
+          durationMs: 3000,
+          output: { answer: 'yes' },
+        },
+        'node-action': {
+          status: 'failed',
+          error: 'Network unreachable',
+        },
+      },
+    });
+    const repo = makeRunRepository([item]);
+    const b = bridgeWithRepo(mod, repo);
+    const { runs } = await b.listRuns!('p-1', { limit: 1 });
+    const steps = runs[0]!.steps;
+    expect(steps['node-llm']).toMatchObject({
+      nodeId: 'node-llm',
+      status: 'completed',
+      durationMs: 3000,
+      output: { answer: 'yes' },
+    });
+    expect(steps['node-action']).toMatchObject({
+      nodeId: 'node-action',
+      status: 'failed',
+      error: 'Network unreachable',
+    });
+  });
+
+  test('steps is empty object when stepsSummary absent', async () => {
+    const mod = makeMockModule();
+    const repo = makeRunRepository([minimalItem()]);
+    const b = bridgeWithRepo(mod, repo);
+    const { runs } = await b.listRuns!('p-1', { limit: 1 });
+    expect(runs[0]!.steps).toEqual({});
+  });
+
+  test('returns nextCursor undefined (pagination NYI)', async () => {
+    const mod = makeMockModule();
+    const repo = makeRunRepository([minimalItem()]);
+    const b = bridgeWithRepo(mod, repo);
+    const out = await b.listRuns!('p-1', { limit: 10 });
+    expect(out.nextCursor).toBeUndefined();
   });
 });
