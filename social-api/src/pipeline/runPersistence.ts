@@ -70,6 +70,8 @@ interface RunState {
   stepModelMap: Record<string, string>;
   /** Transient input snapshot per stepId; captured from llm:prompt; cleared after step:completed. */
   stepInputMap: Record<string, unknown>;
+  /** In-flight attempt history per stepId; populated by step:attempt:* events (maxAttempts > 1). */
+  stepAttempts: Record<string, StepAttempt[]>;
 }
 
 export class RunPersistenceService {
@@ -129,6 +131,15 @@ export class RunPersistenceService {
       });
     });
 
+    // Per-attempt retry events (DC-15 — only emitted when maxAttempts > 1)
+    this.eventBus.subscribe('pipeline:step:attempt:started', async (event) => {
+      this.handleStepAttemptStarted(event.payload);
+    });
+
+    this.eventBus.subscribe('pipeline:step:attempt:failed', async (event) => {
+      this.handleStepAttemptFailed(event.payload);
+    });
+
     // LLM cost tracking — correlate prompt (has model) with response (has tokens)
     this.eventBus.subscribe('pipeline:llm:prompt', async (event) => {
       this.handleLLMPrompt(event.payload);
@@ -182,6 +193,7 @@ export class RunPersistenceService {
       estimatedCostUsd: 0,
       stepModelMap: {},
       stepInputMap: {},
+      stepAttempts: {},
     };
 
     this.runCache.set(event.runId, state);
@@ -220,8 +232,7 @@ export class RunPersistenceService {
       stepKey = `${event.stepId}:${suffix}`;
     }
 
-    // Hub#1280/1283: write a synthetic single-attempt entry. Capture the
-    // resolved input from stepInputMap (populated by llm:prompt for LLM nodes).
+    // Capture the resolved input from stepInputMap (populated by llm:prompt for LLM nodes).
     // Truncate inputs with the same budget as outputs.
     let input: unknown = state.stepInputMap[event.stepId];
     delete state.stepInputMap[event.stepId];
@@ -232,23 +243,40 @@ export class RunPersistenceService {
       }
     }
 
-    const startedAt = event.at; // step:completed lacks startedAt; approximate
-    const attempt: StepAttempt = {
-      attemptNumber: 1,
-      startedAt,
-      completedAt: event.at,
-      durationMs: event.durationMs,
-      input,
-      output,
-      idempotencyKey: `${event.runId}:${event.stepId}:1`,
-    };
+    // Hub#1281: when step:attempt:* events were emitted (maxAttempts > 1), the
+    // final successful attempt is already tracked in stepAttempts[]. Close it
+    // with the completion data from this event. Otherwise synthesise a single
+    // attempt from the step:completed payload (maxAttempts = 1, default path).
+    let attempts: StepAttempt[];
+    const accumulated = state.stepAttempts[event.stepId];
+    if (accumulated && accumulated.length > 0) {
+      const last = accumulated[accumulated.length - 1];
+      last.completedAt = event.at;
+      last.durationMs = event.durationMs;
+      last.output = output;
+      if (input !== undefined && last.input === undefined) last.input = input;
+      attempts = accumulated;
+      delete state.stepAttempts[event.stepId];
+    } else {
+      // Hub#1280/1283: synthetic single attempt (no retry events emitted)
+      const attempt: StepAttempt = {
+        attemptNumber: 1,
+        startedAt: event.at, // step:completed lacks startedAt; approximate
+        completedAt: event.at,
+        durationMs: event.durationMs,
+        input,
+        output,
+        idempotencyKey: `${event.runId}:${event.stepId}:1`,
+      };
+      attempts = [attempt];
+    }
 
     state.steps[stepKey] = {
       status: 'completed',
       output,
       durationMs: event.durationMs,
       completedAt: event.at,
-      attempts: [attempt],
+      attempts,
     };
 
     // Persist every 10 steps or on terminal event
@@ -302,6 +330,44 @@ export class RunPersistenceService {
     state.completedAt = event.at;
     await this.persistRun(state);
     this.runCache.delete(event.runId);
+  }
+
+  // Hub#1281: accumulate per-attempt history from DC-15 events (maxAttempts > 1)
+  private handleStepAttemptStarted(event: {
+    runId: string;
+    stepId: string;
+    attemptNumber: number;
+    at: string;
+  }): void {
+    const state = this.runCache.get(event.runId);
+    if (!state) return;
+    if (!state.stepAttempts[event.stepId]) state.stepAttempts[event.stepId] = [];
+    state.stepAttempts[event.stepId].push({
+      attemptNumber: event.attemptNumber,
+      startedAt: event.at,
+      idempotencyKey: `${event.runId}:${event.stepId}:${event.attemptNumber}`,
+    });
+  }
+
+  private handleStepAttemptFailed(event: {
+    runId: string;
+    stepId: string;
+    attemptNumber: number;
+    error: string;
+    retryAfterMs: number;
+    at: string;
+  }): void {
+    const state = this.runCache.get(event.runId);
+    if (!state) return;
+    const attempts = state.stepAttempts[event.stepId];
+    if (!attempts || attempts.length === 0) return;
+    const last = attempts[attempts.length - 1];
+    last.completedAt = event.at;
+    last.error = event.error;
+    if (event.retryAfterMs > 0) last.retryAfterMs = event.retryAfterMs;
+    if (last.startedAt) {
+      last.durationMs = Date.parse(event.at) - Date.parse(last.startedAt);
+    }
   }
 
   private handleLLMPrompt(event: { runId: string; stepId: string; model: string; prompt: string }): void {
