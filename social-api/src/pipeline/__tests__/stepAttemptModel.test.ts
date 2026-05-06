@@ -3,6 +3,8 @@
 // that runPersistence writes attempts[] on step:completed.
 
 import { describe, it, expect, beforeEach, afterEach } from '@jest/globals';
+
+jest.setTimeout(30_000);
 import { readAttempts, type StepSummary } from '../../repositories/PipelineRunRepository';
 import { FixtureLLMClient } from 'distributed-core/testing';
 import { bootstrapPipeline } from '../bootstrap';

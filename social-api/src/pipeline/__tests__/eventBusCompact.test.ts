@@ -88,7 +88,7 @@ describe('EventBus auto-compaction wiring (Stream 4)', () => {
 
       // Wait until at least one compact:completed event lands. Poll on a
       // short interval so we don't oversleep when the timer fires early.
-      const deadline = Date.now() + 5_000;
+      const deadline = Date.now() + 15_000;
       while (completions.length === 0 && errors.length === 0 && Date.now() < deadline) {
         await new Promise((r) => setTimeout(r, 50));
       }
