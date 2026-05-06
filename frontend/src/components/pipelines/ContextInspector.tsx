@@ -15,7 +15,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
-import type { PipelineRun, StepExecution } from '../../types/pipeline';
+import type { PipelineRun, StepAttempt, StepExecution } from '../../types/pipeline';
 import { useEventStream } from './context/EventStreamContext';
 import type { WildcardEvent } from './context/EventStreamContext';
 import { colors } from '../../constants/styles';
@@ -492,7 +492,49 @@ const emptyStateStyle: CSSProperties = {
 // Tabs
 // ---------------------------------------------------------------------------
 
-type TabId = 'input' | 'output' | 'prompt' | 'details';
+type TabId = 'input' | 'output' | 'prompt' | 'details' | 'attempts';
+
+// ---------------------------------------------------------------------------
+// AttemptCard — one column in the side-by-side attempt diff
+// ---------------------------------------------------------------------------
+
+function AttemptCard({ attempt, label }: { attempt: StepAttempt; label: string }) {
+  const succeeded = !attempt.error;
+  return (
+    <div style={{ background: '#11111b', borderRadius: 6, border: '1px solid #313244', padding: 10, overflow: 'auto' }}>
+      <div style={{ fontSize: 11, fontWeight: 700, color: '#cdd6f4', marginBottom: 8 }}>{label}</div>
+      <div style={{ display: 'flex', gap: 6, marginBottom: 6, alignItems: 'center' }}>
+        <span style={{
+          fontSize: 10, fontWeight: 600, padding: '1px 6px', borderRadius: 3,
+          background: succeeded ? 'rgba(166,227,161,0.15)' : 'rgba(243,139,168,0.15)',
+          color: succeeded ? '#a6e3a1' : '#f38ba8',
+        }}>
+          {succeeded ? 'OK' : 'FAIL'}
+        </span>
+        {attempt.durationMs != null && (
+          <span style={{ fontSize: 10, color: '#6c7086' }}>{attempt.durationMs}ms</span>
+        )}
+      </div>
+      {attempt.error && (
+        <div style={{
+          fontSize: 11, color: '#f38ba8', fontFamily: 'inherit', marginBottom: 6,
+          padding: '6px 8px', background: '#1a0f14', borderRadius: 4,
+          whiteSpace: 'pre-wrap', wordBreak: 'break-word',
+        }}>
+          {attempt.error}
+        </div>
+      )}
+      {attempt.output !== undefined && (
+        <div>
+          <div style={{ fontSize: 10, color: '#6c7086', fontWeight: 600, marginBottom: 4, textTransform: 'uppercase' }}>
+            Output
+          </div>
+          <JsonTree data={attempt.output} depth={0} />
+        </div>
+      )}
+    </div>
+  );
+}
 
 // ---------------------------------------------------------------------------
 // Component
@@ -504,6 +546,7 @@ export default function ContextInspector({
   onStepSelect,
 }: ContextInspectorProps) {
   const [activeTab, setActiveTab] = useState<TabId>('input');
+  const [compareIdx, setCompareIdx] = useState(0);
   const [livePrompts, setLivePrompts] = useState<Map<string, string>>(new Map());
   const [liveCheckpoints, setLiveCheckpoints] = useState<Map<string, Record<string, unknown>>>(
     new Map(),
@@ -594,13 +637,19 @@ export default function ContextInspector({
 
   // Tab visibility — only show "Resolved Prompt" tab when applicable.
   const showPromptTab = activeSnapshot?.resolvedPrompt != null;
+  const stepAttempts = activeSnapshot?.stepExecution.attempts;
+  const showAttemptsTab = (stepAttempts?.length ?? 0) >= 2;
 
   // Reset to 'input' tab if current tab becomes invalid.
   useEffect(() => {
-    if (activeTab === 'prompt' && !showPromptTab) {
-      setActiveTab('input');
-    }
-  }, [activeTab, showPromptTab]);
+    if (activeTab === 'prompt' && !showPromptTab) setActiveTab('input');
+    if (activeTab === 'attempts' && !showAttemptsTab) setActiveTab('input');
+  }, [activeTab, showPromptTab, showAttemptsTab]);
+
+  // Reset attempt comparison cursor when the active step changes.
+  useEffect(() => {
+    setCompareIdx(0);
+  }, [activeStepId]);
 
   // Highlight keys that were added by the active step.
   const newKeysSet = useMemo(() => {
@@ -672,6 +721,16 @@ export default function ContextInspector({
         >
           Details
         </button>
+        {showAttemptsTab && (
+          <button
+            type="button"
+            data-testid="attempts-tab"
+            style={tabStyle(activeTab === 'attempts')}
+            onClick={() => setActiveTab('attempts')}
+          >
+            Attempts ({stepAttempts?.length})
+          </button>
+        )}
       </div>
 
       {/* Body */}
@@ -883,6 +942,51 @@ export default function ContextInspector({
                     {activeSnapshot.stepExecution.status}
                   </div>
                 </div>
+              </div>
+            </div>
+          ) : activeTab === 'attempts' && stepAttempts && stepAttempts.length >= 2 ? (
+            <div>
+              {/* Pair selector */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
+                <button
+                  type="button"
+                  data-testid="attempts-prev"
+                  disabled={compareIdx === 0}
+                  onClick={() => setCompareIdx((c) => c - 1)}
+                  style={{
+                    padding: '2px 8px', fontSize: 11, background: 'transparent',
+                    border: '1px solid #313244', borderRadius: 3, color: compareIdx === 0 ? '#45475a' : '#cdd6f4',
+                    cursor: compareIdx === 0 ? 'not-allowed' : 'pointer', fontFamily: 'inherit',
+                  }}
+                >
+                  ←
+                </button>
+                <span
+                  data-testid="attempts-label"
+                  style={{ fontSize: 11, color: '#9399b2', flex: 1, textAlign: 'center' }}
+                >
+                  Attempt {compareIdx + 1} vs {compareIdx + 2} of {stepAttempts.length}
+                </span>
+                <button
+                  type="button"
+                  data-testid="attempts-next"
+                  disabled={compareIdx >= stepAttempts.length - 2}
+                  onClick={() => setCompareIdx((c) => c + 1)}
+                  style={{
+                    padding: '2px 8px', fontSize: 11, background: 'transparent',
+                    border: '1px solid #313244', borderRadius: 3,
+                    color: compareIdx >= stepAttempts.length - 2 ? '#45475a' : '#cdd6f4',
+                    cursor: compareIdx >= stepAttempts.length - 2 ? 'not-allowed' : 'pointer',
+                    fontFamily: 'inherit',
+                  }}
+                >
+                  →
+                </button>
+              </div>
+              {/* Two-column diff */}
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                <AttemptCard attempt={stepAttempts[compareIdx]} label={`Attempt ${compareIdx + 1}`} />
+                <AttemptCard attempt={stepAttempts[compareIdx + 1]} label={`Attempt ${compareIdx + 2}`} />
               </div>
             </div>
           ) : null}
