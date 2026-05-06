@@ -705,3 +705,73 @@ describe('PipelineBridge backpressure stats', () => {
         bridge.stop();
     });
 });
+
+// ---------------------------------------------------------------------------
+// Audit-01 routing contract: orphaned / reassigned / join events.
+//
+// pipeline.run.orphaned, pipeline.run.reassigned, pipeline.join.waiting, and
+// pipeline.join.fired all carry a runId in their payload. The routing logic
+// fans any event whose payload.runId is present to BOTH pipeline:run:{runId}
+// AND pipeline:all. These tests pin that contract so a future refactor that
+// adds event-type-based routing guards does not accidentally break it.
+// ---------------------------------------------------------------------------
+describe('PipelineBridge run-specific routing for AUDIT-01 event types', () => {
+    function silentLogger() {
+        return { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() };
+    }
+    function makeRunIdBridge() {
+        const src = new EventEmitter();
+        const ps = new StubPipelineService();
+        const bridge = new PipelineBridge({ eventSource: src, pipelineService: ps, logger: silentLogger() });
+        bridge.start();
+        return { src, ps, bridge };
+    }
+
+    test('pipeline.run.orphaned routes to pipeline:run:{runId} and pipeline:all', () => {
+        const { src, ps, bridge } = makeRunIdBridge();
+        src.emit('event', {
+            eventType: 'pipeline.run.orphaned',
+            payload: { runId: 'r-orphan', previousOwner: 'node-2', at: Date.now() },
+        });
+        const channels = ps.emitted.map((e) => e.channel);
+        expect(channels).toContain('pipeline:run:r-orphan');
+        expect(channels).toContain('pipeline:all');
+        bridge.stop();
+    });
+
+    test('pipeline.run.reassigned routes to pipeline:run:{runId} and pipeline:all', () => {
+        const { src, ps, bridge } = makeRunIdBridge();
+        src.emit('event', {
+            eventType: 'pipeline.run.reassigned',
+            payload: { runId: 'r-reassign', from: 'node-2', to: 'node-3', at: Date.now() },
+        });
+        const channels = ps.emitted.map((e) => e.channel);
+        expect(channels).toContain('pipeline:run:r-reassign');
+        expect(channels).toContain('pipeline:all');
+        bridge.stop();
+    });
+
+    test('pipeline.join.waiting routes to pipeline:run:{runId} and pipeline:all', () => {
+        const { src, ps, bridge } = makeRunIdBridge();
+        src.emit('event', {
+            eventType: 'pipeline.join.waiting',
+            payload: { runId: 'r-join', stepId: 's-join', received: 1, required: 2, at: Date.now() },
+        });
+        const channels = ps.emitted.map((e) => e.channel);
+        expect(channels).toContain('pipeline:run:r-join');
+        expect(channels).toContain('pipeline:all');
+        bridge.stop();
+    });
+
+    test('pipeline.join.fired routes to pipeline:run:{runId} and pipeline:all', () => {
+        const { src, ps, bridge } = makeRunIdBridge();
+        src.emit('event', {
+            eventType: 'pipeline.join.fired',
+            payload: { runId: 'r-join', stepId: 's-join', inputs: {}, at: Date.now() },
+        });
+        const channels = ps.emitted.map((e) => e.channel);
+        expect(channels).toContain('pipeline:run:r-join');
+        expect(channels).toContain('pipeline:all');
+        bridge.stop();
+    });
+});
