@@ -511,4 +511,90 @@ describe('createBridge — listRuns()', () => {
     const out = await b.listRuns!('p-1', { limit: 10 });
     expect(out.nextCursor).toBeUndefined();
   });
+
+  // ---
+  // attempts[] propagation through summariesToStepExecutions / readAttempts.
+  // ---
+
+  test('attempts[] from stepsSummary propagate into StepExecution', async () => {
+    // Explicit attempts array (post-#1280 rows) — readAttempts returns them directly.
+    const mod = makeMockModule();
+    const item = minimalItem({
+      stepsSummary: {
+        'node-llm': {
+          status: 'completed',
+          startedAt: '2026-05-01T10:00:01.000Z',
+          completedAt: '2026-05-01T10:00:04.000Z',
+          durationMs: 3000,
+          attempts: [
+            {
+              attemptNumber: 1,
+              startedAt: '2026-05-01T10:00:01.000Z',
+              completedAt: '2026-05-01T10:00:02.000Z',
+              durationMs: 1000,
+              error: 'temporary glitch',
+            },
+            {
+              attemptNumber: 2,
+              startedAt: '2026-05-01T10:00:03.000Z',
+              completedAt: '2026-05-01T10:00:04.000Z',
+              durationMs: 1000,
+              output: { answer: 'yes' },
+            },
+          ],
+        },
+      },
+    });
+    const repo = makeRunRepository([item]);
+    const b = bridgeWithRepo(mod, repo);
+    const { runs } = await b.listRuns!('p-1', { limit: 1 });
+    const step = runs[0]!.steps['node-llm'];
+    expect(step?.attempts).toHaveLength(2);
+    expect(step?.attempts![0]).toMatchObject({ attemptNumber: 1, error: 'temporary glitch' });
+    expect(step?.attempts![1]).toMatchObject({ attemptNumber: 2, output: { answer: 'yes' } });
+  });
+
+  test('legacy step (no attempts[]) gets synthetic single attempt back-filled', async () => {
+    // Pre-#1280 row: stepsSummary has startedAt/completedAt but no attempts[]
+    // → readAttempts synthesises one attempt so the frontend's "attempt 1 of 1" renders.
+    const mod = makeMockModule();
+    const item = minimalItem({
+      stepsSummary: {
+        'node-action': {
+          status: 'failed',
+          startedAt: '2026-05-01T10:00:00.000Z',
+          completedAt: '2026-05-01T10:00:01.000Z',
+          durationMs: 1000,
+          error: 'timed out',
+        },
+      },
+    });
+    const repo = makeRunRepository([item]);
+    const b = bridgeWithRepo(mod, repo);
+    const { runs } = await b.listRuns!('p-1', { limit: 1 });
+    const step = runs[0]!.steps['node-action'];
+    expect(step?.attempts).toHaveLength(1);
+    expect(step?.attempts![0]).toMatchObject({
+      attemptNumber: 1,
+      startedAt: '2026-05-01T10:00:00.000Z',
+      error: 'timed out',
+      idempotencyKey: 'run-1:node-action:1',
+    });
+  });
+
+  test('step with no timing or status has no attempts (empty-shell summary)', async () => {
+    // Bare-minimum summary with nothing to back-fill — readAttempts returns [].
+    const mod = makeMockModule();
+    const item = minimalItem({
+      stepsSummary: {
+        'node-placeholder': {} as { status: string },
+      },
+    });
+    const repo = makeRunRepository([item]);
+    const b = bridgeWithRepo(mod, repo);
+    const { runs } = await b.listRuns!('p-1', { limit: 1 });
+    const step = runs[0]!.steps['node-placeholder'];
+    // attempts should be absent (not an empty array — we omit rather than inject)
+    expect(step?.attempts).toBeUndefined();
+  });
 });
