@@ -32,6 +32,7 @@ import {
 import { EventStreamProvider } from './context/EventStreamContext';
 import { usePipelineRunChannelSubscription } from './context/WebSocketEventAdapter';
 import { duplicatePipeline } from './persistence/pipelineStorage';
+import { retryFromNode } from '../../api/pipelineRetry';
 import { useRunCost } from './cost/useRunCost';
 import { formatUsd } from './cost/llmPricing';
 import { getPipelineSource } from './hooks/usePipelineSource';
@@ -202,6 +203,27 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
   useClickOutside(menuRef, () => setMenuOpen(false), menuOpen);
+
+  // ── Retry from failed step (hub#1288) ───────────────────────────────
+  const [retryError, setRetryError] = useState<string | null>(null);
+  const [retryInFlight, setRetryInFlight] = useState(false);
+  const failedNodeId = run?.status === 'failed' ? run.error?.nodeId : undefined;
+
+  const handleRetryFromFailedStep = useCallback(async () => {
+    if (!run || !failedNodeId) return;
+    if (!window.confirm(
+      `Retry from "${failedNodeId}"?\n\nThis starts a new run that re-executes from the failed step using the original upstream context. The current failed run is preserved for inspection.`,
+    )) return;
+    setRetryError(null);
+    setRetryInFlight(true);
+    try {
+      const resp = await retryFromNode(pipelineId, run.id, failedNodeId);
+      navigate(`/pipelines/${pipelineId}/runs/${resp.newRunId}`);
+    } catch (err) {
+      setRetryError(err instanceof Error ? err.message : String(err));
+      setRetryInFlight(false);
+    }
+  }, [run, failedNodeId, pipelineId, navigate]);
 
   // ── Re-run ───────────────────────────────────────────────────────────
   const handleReRun = useCallback(async () => {
@@ -381,6 +403,19 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
 
         <div style={{ flex: 1 }} />
 
+        {/* Hub#1288: Retry-from-failed-step. Only shown for failed runs that
+            have a known failing nodeId. */}
+        {failedNodeId && (
+          <Button
+            onClick={handleRetryFromFailedStep}
+            disabled={retryInFlight}
+            data-testid="retry-from-failed-step-button"
+            title={`Retry from "${failedNodeId}" with the original upstream context`}
+          >
+            {retryInFlight ? '… retrying' : `↻ Retry from ${failedNodeId.slice(0, 12)}${failedNodeId.length > 12 ? '…' : ''}`}
+          </Button>
+        )}
+
         <Button
           onClick={handleReRun}
           data-testid="rerun-button"
@@ -430,6 +465,24 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
               </span>
             )}
           </div>
+
+          {/* Hub#1288: retry-call error banner. */}
+          {retryError && (
+            <div
+              data-testid="retry-from-step-error"
+              style={{
+                marginBottom: 16,
+                padding: '10px 14px',
+                background: '#fef2f2',
+                border: '1px solid #fecaca',
+                borderRadius: 8,
+                fontSize: 13,
+                color: '#991b1b',
+              }}
+            >
+              <strong>Retry failed:</strong> {retryError}
+            </div>
+          )}
 
           {/* Run-level error (top) */}
           {run.error && (
