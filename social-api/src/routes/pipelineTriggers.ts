@@ -811,6 +811,36 @@ pipelineApprovalsRouter.post(
       }
     }
 
+    // Authorization: if bridge exposes getPendingApprovals, verify the
+    // requesting user is listed as a user-type approver for this step.
+    // Role-type entries cannot be validated at the gateway (no role resolver),
+    // so they always pass through. Older bridges without getPendingApprovals
+    // also pass through — the bridge enforces its own rules.
+    if (bridge.getPendingApprovals) {
+      let rows: PendingApprovalRow[] = [];
+      try {
+        rows = await Promise.resolve(bridge.getPendingApprovals());
+      } catch (err) {
+        reqLog.warn(
+          { runId, err: err instanceof Error ? err.message : String(err) },
+          'getPendingApprovals for authz lookup failed; continuing',
+        );
+      }
+      const pending = rows.find((r) => r.runId === runId && r.stepId === body.stepId);
+      if (pending) {
+        const userApprovers = pending.approvers.filter((a) => a.type === 'user');
+        if (userApprovers.length > 0) {
+          const isAuthorized = userApprovers.some(
+            (a) => a.value === userId || a.userId === userId,
+          );
+          if (!isAuthorized) {
+            res.status(403).json({ error: 'not authorized to resolve this approval step' });
+            return;
+          }
+        }
+      }
+    }
+
     try {
       await withSpan(
         'pipeline.resolveApproval',

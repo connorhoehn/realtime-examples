@@ -412,6 +412,120 @@ describe('POST /pipelines/:runId/approvals (resolveApproval)', () => {
 });
 
 // ---------------------------------------------------------------------------
+// POST /api/pipelines/:runId/approvals — AUDIT-03 authorization check
+// ---------------------------------------------------------------------------
+
+describe('POST /pipelines/:runId/approvals — AUDIT-03 approver authorization', () => {
+  afterEach(() => setPipelineBridge(null));
+
+  function makeApproverBridge(opts: {
+    approvers: Array<{ type: 'user' | 'role'; value: string; userId?: string }>;
+    resolveApprovalFn?: () => Promise<void>;
+  }) {
+    return {
+      getRun: async () => null,
+      getHistory: async () => [],
+      resolveApproval: opts.resolveApprovalFn ?? jest.fn(async () => {}),
+      getPendingApprovals: async () => [
+        {
+          runId: 'run-1',
+          stepId: 'approval-1',
+          pipelineId: 'pipe-1',
+          approvers: opts.approvers,
+          requestedAt: new Date().toISOString(),
+        },
+      ],
+    };
+  }
+
+  test('204 when user is listed as a user-type approver (value match)', async () => {
+    setPipelineBridge(makeApproverBridge({ approvers: [{ type: 'user', value: 'alice' }] }));
+    const res = await run(buildApp(), 'POST', '/pipelines/run-1/approvals', {
+      body: { stepId: 'approval-1', decision: 'approve' },
+      userId: 'alice',
+    });
+    expect(res.statusCode).toBe(204);
+  });
+
+  test('204 when user matches via userId convenience alias', async () => {
+    setPipelineBridge(makeApproverBridge({
+      approvers: [{ type: 'user', value: 'alice', userId: 'alice' }],
+    }));
+    const res = await run(buildApp(), 'POST', '/pipelines/run-1/approvals', {
+      body: { stepId: 'approval-1', decision: 'reject' },
+      userId: 'alice',
+    });
+    expect(res.statusCode).toBe(204);
+  });
+
+  test('403 when user is not in user-type approvers list', async () => {
+    setPipelineBridge(makeApproverBridge({
+      approvers: [{ type: 'user', value: 'alice' }, { type: 'user', value: 'bob' }],
+    }));
+    const res = await run(buildApp(), 'POST', '/pipelines/run-1/approvals', {
+      body: { stepId: 'approval-1', decision: 'approve' },
+      userId: 'eve',
+    });
+    expect(res.statusCode).toBe(403);
+    const body = res.body as { error: string };
+    expect(body.error).toBe('not authorized to resolve this approval step');
+  });
+
+  test('204 when all approvers are role-type (gateway has no role resolver — pass through)', async () => {
+    setPipelineBridge(makeApproverBridge({
+      approvers: [{ type: 'role', value: 'admin' }, { type: 'role', value: 'manager' }],
+    }));
+    const res = await run(buildApp(), 'POST', '/pipelines/run-1/approvals', {
+      body: { stepId: 'approval-1', decision: 'approve' },
+      userId: 'anyone',
+    });
+    expect(res.statusCode).toBe(204);
+  });
+
+  test('204 when pending row not found (wrong stepId) — bridge enforces', async () => {
+    setPipelineBridge(makeApproverBridge({ approvers: [{ type: 'user', value: 'alice' }] }));
+    const res = await run(buildApp(), 'POST', '/pipelines/run-1/approvals', {
+      body: { stepId: 'other-step', decision: 'approve' },
+      userId: 'eve',
+    });
+    // No matching (runId, stepId) → gateway cannot decide → let bridge handle it
+    expect(res.statusCode).toBe(204);
+  });
+
+  test('204 when getPendingApprovals throws — logs warn and continues', async () => {
+    const resolveApproval = jest.fn(async () => {});
+    setPipelineBridge({
+      getRun: async () => null,
+      getHistory: async () => [],
+      resolveApproval,
+      getPendingApprovals: async () => { throw new Error('authz lookup boom'); },
+    });
+    const res = await run(buildApp(), 'POST', '/pipelines/run-1/approvals', {
+      body: { stepId: 'approval-1', decision: 'approve' },
+      userId: 'eve',
+    });
+    expect(res.statusCode).toBe(204);
+    expect(resolveApproval).toHaveBeenCalled();
+  });
+
+  test('204 when bridge has no getPendingApprovals (older bridge — pass through)', async () => {
+    const resolveApproval = jest.fn(async () => {});
+    setPipelineBridge({
+      getRun: async () => null,
+      getHistory: async () => [],
+      resolveApproval,
+      // no getPendingApprovals
+    });
+    const res = await run(buildApp(), 'POST', '/pipelines/run-1/approvals', {
+      body: { stepId: 'approval-1', decision: 'approve' },
+      userId: 'eve',
+    });
+    expect(res.statusCode).toBe(204);
+    expect(resolveApproval).toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------
 // GET /api/pipelines/:pipelineId/runs (history listing)
 // ---------------------------------------------------------------------------
 
