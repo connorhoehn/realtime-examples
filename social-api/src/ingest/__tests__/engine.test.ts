@@ -16,6 +16,15 @@ jest.mock('../adapters/adapter', () => ({
     createAdapter: jest.fn(),
 }));
 
+// Silence metrics side-effects
+jest.mock('../../observability/metrics', () => ({
+    recordIngestItem: jest.fn(),
+    recordIngestSyncDuration: jest.fn(),
+    recordIngestQueueDepthDelta: jest.fn(),
+    recordIngestMappingConfidence: jest.fn(),
+    recordIngestDlqDepthDelta: jest.fn(),
+}));
+
 import { createAdapter } from '../adapters/adapter';
 
 // ─── Helpers ───────────────────────────────────────────────────────────────
@@ -280,5 +289,112 @@ describe('IngestEngine — triggerSync happy path', () => {
         expect(sourceRepo.updateSource).toHaveBeenCalled();
         const [, updates] = (sourceRepo.updateSource as jest.Mock).mock.calls[0];
         expect(typeof updates.lastSyncAt).toBe('string');
+    });
+});
+
+// ─── processItem ───────────────────────────────────────────────────────────
+
+function makeQueuedItem(overrides: Partial<IngestItem> = {}): IngestItem {
+    return {
+        ingestId: 'item-1',
+        sourceId: 'src-1',
+        filePath: '/docs/report.txt',
+        fileHash: 'abc',
+        mimeType: 'text/plain',
+        fileSize: 100,
+        status: 'queued',
+        mappedTypeId: null,
+        mappingConfidence: null,
+        mappingMethod: null,
+        documentId: null,
+        pipelineRunId: null,
+        error: null,
+        attempts: 0,
+        createdAt: '2026-01-01T00:00:00Z',
+        updatedAt: '2026-01-01T00:00:00Z',
+        ...overrides,
+    };
+}
+
+describe('IngestEngine — processItem', () => {
+    beforeEach(() => {
+        jest.clearAllMocks();
+    });
+
+    test('returns silently when item not found', async () => {
+        const itemRepo = makeItemRepo(); // empty — getById returns null
+        const engine = new IngestEngine(makeDeps({ itemRepository: itemRepo }));
+        await expect(engine.processItem('missing-item')).resolves.toBeUndefined();
+    });
+
+    test('returns silently when item is not queued', async () => {
+        const item = makeQueuedItem({ status: 'done' });
+        const itemRepo = makeItemRepo();
+        await itemRepo.put(item); // put it in the store
+        const engine = new IngestEngine(makeDeps({ itemRepository: itemRepo }));
+        await expect(engine.processItem('item-1')).resolves.toBeUndefined();
+        expect(itemRepo.updateStatus).not.toHaveBeenCalled();
+    });
+
+    test('marks item as failed when no mapping rule matches', async () => {
+        const item = makeQueuedItem();
+        const itemRepo = makeItemRepo();
+        await itemRepo.put(item);
+
+        // Source with no mapping rules → matchByRules returns null
+        const source = makeSource({ mappingRules: [] });
+        const sourceRepo = makeSourceRepo(source);
+
+        const engine = new IngestEngine(makeDeps({ itemRepository: itemRepo, sourceRepository: sourceRepo }));
+        await engine.processItem('item-1');
+
+        expect(itemRepo.updateStatus).toHaveBeenCalledWith('item-1', 'failed', expect.objectContaining({
+            error: expect.stringContaining('No mapping rule matched'),
+        }));
+    });
+
+    test('emits item.failed event when processing fails', async () => {
+        const item = makeQueuedItem();
+        const itemRepo = makeItemRepo();
+        await itemRepo.put(item);
+        const source = makeSource({ mappingRules: [] });
+        const sourceRepo = makeSourceRepo(source);
+        const eventBus = makeEventBus();
+
+        const engine = new IngestEngine(makeDeps({ itemRepository: itemRepo, sourceRepository: sourceRepo, eventBus }));
+        await engine.processItem('item-1');
+
+        const failedEvent = eventBus.events.find((e: unknown) => (e as { type: string }).type === 'item.failed');
+        expect(failedEvent).toBeDefined();
+    });
+
+    test('transitions item to done on success with matching rule', async () => {
+        const item = makeQueuedItem({ mimeType: 'text/plain' });
+        const itemRepo = makeItemRepo();
+        await itemRepo.put(item);
+
+        const source = makeSource({
+            mappingRules: [
+                {
+                    ruleId: 'r1',
+                    priority: 1,
+                    condition: { field: 'mimeType', op: 'eq', value: 'text/plain' },
+                    targetTypeId: 'doc-type',
+                    fieldMapping: {},
+                },
+            ],
+        });
+        const sourceRepo = makeSourceRepo(source);
+        const documentRepo = makeDocumentRepo();
+
+        const engine = new IngestEngine(makeDeps({ itemRepository: itemRepo, sourceRepository: sourceRepo, documentRepository: documentRepo }));
+        await engine.processItem('item-1');
+
+        // Should have transitioned through mapping → materializing → done
+        const calls = (itemRepo.updateStatus as jest.Mock).mock.calls;
+        const statuses = calls.map((c: unknown[]) => c[1]);
+        expect(statuses).toContain('mapping');
+        expect(statuses).toContain('materializing');
+        expect(statuses).toContain('done');
     });
 });
