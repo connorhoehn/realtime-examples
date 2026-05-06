@@ -294,13 +294,90 @@ export class RunPersistenceService {
     }
   }
 
+  /**
+   * Pre-populate the cache from the trigger handler before the framework
+   * fires `pipeline:run:started`. Some pipeline shapes reach a terminal
+   * state without ever publishing `started` (e.g. validation failures
+   * like "No trigger node in definition") — without this priming the
+   * terminal handler would have no pipelineId/triggeredBy to attribute
+   * the failed record to. Idempotent: a real `started` event later in
+   * the lifecycle overwrites the placeholder fields it cares about.
+   */
+  registerTrigger(args: {
+    runId: string;
+    pipelineId: string;
+    userId: string;
+    triggerType: string;
+    at: string;
+  }): void {
+    if (this.runCache.has(args.runId)) return;
+    this.runCache.set(args.runId, {
+      pipelineId: args.pipelineId,
+      runId: args.runId,
+      status: 'running',
+      triggeredBy: args.userId,
+      triggerType: args.triggerType,
+      startedAt: args.at,
+      steps: {},
+      tokenUsage: {},
+      estimatedCostUsd: 0,
+      stepModelMap: {},
+      stepInputMap: {},
+      stepAttempts: {},
+      lastEventAt: args.at,
+    });
+  }
+
+  /**
+   * Resolve a run's cache entry, tolerating the cross-topic race where a
+   * terminal event arrives before run:started has populated the cache.
+   * `started` and `failed` travel on different Redis pub/sub channels with
+   * independent ordering, so a fast-failing pipeline can publish both
+   * within a few ms. Polls every 25ms for up to ~500ms.
+   */
+  private async waitForCachedRun(runId: string): Promise<RunState | null> {
+    const cached = this.runCache.get(runId);
+    if (cached) return cached;
+    for (let i = 0; i < 20; i++) {
+      await new Promise((r) => setTimeout(r, 25));
+      const s = this.runCache.get(runId);
+      if (s) return s;
+    }
+    return null;
+  }
+
+  /**
+   * Construct a stub RunState from a terminal event when no run:started was
+   * ever observed. Some pipeline shapes (e.g. validation failures on empty
+   * definitions) reach a terminal state without a corresponding started
+   * event; without this fallback the run is invisible to the UI. We cannot
+   * recover the original pipelineId/triggeredBy/startedAt from the terminal
+   * event alone — those fields are best-effort placeholders so the row at
+   * least exists and the operator can see "something failed."
+   */
+  private synthesizeStateFromTerminal(runId: string, terminalAt: string): RunState {
+    return {
+      pipelineId: 'unknown',
+      runId,
+      status: 'running',
+      triggeredBy: 'system',
+      triggerType: 'unknown',
+      startedAt: terminalAt,
+      steps: {},
+      tokenUsage: {},
+      estimatedCostUsd: 0,
+      stepModelMap: {},
+      stepInputMap: {},
+      stepAttempts: {},
+      lastEventAt: terminalAt,
+    };
+  }
+
   private async handleRunCompleted(event: { runId: string; durationMs: number; at: string }): Promise<void> {
     this.touchLastEvent(event.runId, event.at);
-    const state = this.runCache.get(event.runId);
-    if (!state) {
-      log.warn({ runId: event.runId }, 'run:completed for unknown run');
-      return;
-    }
+    const state =
+      (await this.waitForCachedRun(event.runId)) ??
+      this.synthesizeStateFromTerminal(event.runId, event.at);
 
     state.status = 'succeeded';
     state.completedAt = event.at;
@@ -314,11 +391,9 @@ export class RunPersistenceService {
     at: string;
   }): Promise<void> {
     this.touchLastEvent(event.runId, event.at);
-    const state = this.runCache.get(event.runId);
-    if (!state) {
-      log.warn({ runId: event.runId }, 'run:failed for unknown run');
-      return;
-    }
+    const state =
+      (await this.waitForCachedRun(event.runId)) ??
+      this.synthesizeStateFromTerminal(event.runId, event.at);
 
     state.status = 'failed';
     state.completedAt = event.at;
@@ -332,11 +407,9 @@ export class RunPersistenceService {
 
   private async handleRunCancelled(event: { runId: string; at: string }): Promise<void> {
     this.touchLastEvent(event.runId, event.at);
-    const state = this.runCache.get(event.runId);
-    if (!state) {
-      log.warn({ runId: event.runId }, 'run:cancelled for unknown run');
-      return;
-    }
+    const state =
+      (await this.waitForCachedRun(event.runId)) ??
+      this.synthesizeStateFromTerminal(event.runId, event.at);
 
     state.status = 'canceled';
     state.completedAt = event.at;
@@ -458,4 +531,18 @@ export class RunPersistenceService {
 
     await this.repository.put(item);
   }
+}
+
+// Singleton for cross-module access (parallel to setPipelineBridge in
+// bridge-types.ts). The trigger route uses this to call registerTrigger()
+// before the framework fires events. Stays null when run persistence is
+// disabled (PIPELINE_RUN_PERSISTENCE_ENABLED=false).
+let runPersistenceSingleton: RunPersistenceService | null = null;
+
+export function setRunPersistenceService(s: RunPersistenceService | null): void {
+  runPersistenceSingleton = s;
+}
+
+export function getRunPersistenceService(): RunPersistenceService | null {
+  return runPersistenceSingleton;
 }

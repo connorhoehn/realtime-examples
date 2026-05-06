@@ -49,13 +49,18 @@ socialApi:
     tag: latest
     pullPolicy: Never
   port: 3001
+  # Tilt's live_update runs `npx tsc` inside the pod after each src/ sync.
+  # The full social-api type-graph needs ~1.2GB heap (V8 OOMs at 760MB
+  # under a 1Gi limit because resident memory > heap); 2Gi gives
+  # headroom for tsc + the running node process. Tiltfile pairs this
+  # with NODE_OPTIONS=--max-old-space-size=1536.
   resources:
     limits:
       cpu: 500m
-      memory: 512Mi
+      memory: 2Gi
     requests:
       cpu: 250m
-      memory: 256Mi
+      memory: 512Mi
   env:
     NODE_ENV: development
     SKIP_AUTH: "true"
@@ -102,7 +107,7 @@ redis:
 
 dynamodb:
   enabled: true
-  image: ghcr.io/connorhoehn/managed-nosql-store:latest
+  image: amazon/dynamodb-local:latest
   port: 8000
 
 # Shared local-services mode (see .planning/SHARED-SERVICES-MIGRATION.md).

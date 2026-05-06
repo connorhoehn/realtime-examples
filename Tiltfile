@@ -88,7 +88,25 @@ docker_build(
     ssh='default',
     live_update=[
         sync('./social-api/src', '/app/src'),
-        run('cd /app && npx tsc && kill -HUP 1 || true', trigger=['./social-api/src']),
+        # NODE_OPTIONS bumps the V8 heap so tsc can fit (default ~256MB OOMs
+        # on the full social-api type graph). The wrapper makes tsc failure
+        # loud — without it `|| true` silently swallows compile errors and
+        # the pod keeps running stale dist/ code without any indication.
+        # `exit 0` keeps Tilt's live_update green so partial syncs stay valid;
+        # the bold marker is what the operator looks for when "the pod isn't
+        # picking up my edits."
+        run(
+            # Match the Dockerfile's `tsc --project tsconfig.build.json`
+            # (which excludes test files). The plain `tsc` would compile
+            # the full tsconfig.json including __tests__ and OOM with the
+            # type-graph expansion. NODE_OPTIONS gives V8 enough heap.
+            'cd /app && NODE_OPTIONS="--max-old-space-size=1536" ' +
+            'npx tsc --project tsconfig.build.json 2>&1 || ' +
+            '{ echo "##### [live-update] tsc FAILED — pod is still running prior dist/. ' +
+            'Fix TS errors or rebuild the image (touch Dockerfile). #####"; exit 0; }; ' +
+            'kill -HUP 1 || true',
+            trigger=['./social-api/src'],
+        ),
     ],
     ignore=[
         'node_modules',

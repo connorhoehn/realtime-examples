@@ -96,7 +96,7 @@ import { buildAppLayerRegistries } from './config/registries';
 import { resolveStableNodeId } from './config/identity';
 import { setupHintedHandoffQueue } from './config/hintedHandoffQueue';
 import { buildRaftSigner } from './config/signer';
-import { RunPersistenceService } from './runPersistence';
+import { RunPersistenceService, setRunPersistenceService } from './runPersistence';
 import { StuckRunDetector } from './StuckRunDetector';
 import { scanOrphanedRuns } from './scanOrphanedRuns';
 import { runWalPreflight } from './WalPreflight';
@@ -738,6 +738,9 @@ export async function bootstrapPipeline(opts: BootstrapOptions = {}): Promise<Pi
       maxStepOutputBytes: 100 * 1024, // 100KB per step
     });
     runPersistence.start();
+    // Expose to non-bootstrap modules (e.g. trigger route) so they can
+    // pre-populate the run cache before the framework fires events.
+    setRunPersistenceService(runPersistence);
 
     // Hub#1285: detect runs that have gone silent past the stuck threshold.
     stuckRunDetector = new StuckRunDetector({

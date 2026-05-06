@@ -122,11 +122,13 @@ ct --table-name "${PREFIX}pipeline-definitions" \
    --attribute-definitions AttributeName=userId,AttributeType=S AttributeName=pipelineId,AttributeType=S \
    --key-schema AttributeName=userId,KeyType=HASH AttributeName=pipelineId,KeyType=RANGE
 
-# Pipeline run history (Phase 4 — run persistence)
+# Pipeline run history (Phase 4 — run persistence). The status-startedAt
+# GSI matches PipelineRunRepository.listByStatus() and scanOrphanedRuns —
+# orphan recovery wants oldest-running-first, sorted by startedAt.
 ct --table-name "${PREFIX}pipeline-runs" \
-   --attribute-definitions AttributeName=pipelineId,AttributeType=S AttributeName=runId,AttributeType=S AttributeName=status,AttributeType=S \
+   --attribute-definitions AttributeName=pipelineId,AttributeType=S AttributeName=runId,AttributeType=S AttributeName=status,AttributeType=S AttributeName=startedAt,AttributeType=S \
    --key-schema AttributeName=pipelineId,KeyType=HASH AttributeName=runId,KeyType=RANGE \
-   --global-secondary-indexes '[{"IndexName":"status-index","KeySchema":[{"AttributeName":"status","KeyType":"HASH"},{"AttributeName":"runId","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}}]'
+   --global-secondary-indexes '[{"IndexName":"status-startedAt-index","KeySchema":[{"AttributeName":"status","KeyType":"HASH"},{"AttributeName":"startedAt","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}}]'
 
 # Pipeline audit log — actor + pipeline timeline GSIs.
 ct --table-name "${PREFIX}pipeline-audit" \

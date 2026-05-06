@@ -14,6 +14,7 @@ import {
 import { classifyPipelineError, type ErrorCategory } from '../pipeline/error-classification';
 import { auditRepo, type AuditAction, type AuditDecision } from '../pipeline/audit-repository';
 import { getPipelineBridge, type PendingApprovalRow } from '../pipeline/bridge-types';
+import { getRunPersistenceService } from '../pipeline/runPersistence';
 import { stubRunStore } from '../pipeline/stub-run-store';
 
 export { classifyPipelineError, type ErrorCategory };
@@ -260,6 +261,16 @@ pipelineTriggersRouter.post(
               ),
           );
           runId = out.runId;
+          // Pre-populate the run cache so terminal events have a pipelineId
+          // even if the framework rejects the definition before publishing
+          // pipeline:run:started (e.g. "No trigger node in definition").
+          getRunPersistenceService()?.registerTrigger({
+            runId,
+            pipelineId,
+            userId,
+            triggerType: 'manual',
+            at: new Date().toISOString(),
+          });
         } catch (err) {
           respondBridgeError({
             res,
