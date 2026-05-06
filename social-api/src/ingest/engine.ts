@@ -4,8 +4,10 @@
 // syncing sources and processing ingest items through the pipeline:
 //   fetch → map type → materialize document → update status
 //
-// Sequential processing for now — can be parallelized later with
-// distributed-core's ConsumerGroup or InMemoryBatchedQueue.
+// Partitioned processing: each sourceId gets its own FIFO queue and worker
+// coroutine. Items within a source are processed in order; sources run in
+// parallel. When distributed-core publishes InMemoryConsumerGroup, the
+// ensurePartitionWorker / runPartitionWorker hooks are where it wires in.
 
 import { randomUUID } from 'crypto';
 import type { IngestSourceRepository } from './repositories/IngestSourceRepository';
@@ -72,9 +74,11 @@ export class IngestEngine {
   private running = false;
   private scheduleTimer: ReturnType<typeof setInterval> | null = null;
 
-  // In-memory processing queue (intended DC primitive: InMemoryBatchedQueue)
-  private readonly queue: string[] = [];
-  private processingPromise: Promise<void> | null = null;
+  // Partitioned queues: sourceId → ordered list of ingestIds.
+  // One worker coroutine runs per non-empty partition; items within a
+  // partition are processed sequentially; partitions run in parallel.
+  private readonly partitionQueues = new Map<string, string[]>();
+  private readonly partitionWorkers = new Map<string, Promise<void>>();
 
   // Cache of file tags by ingestId — populated during sync, consumed during processItem
   private readonly fileTags: Map<string, string[]> = new Map();
@@ -95,17 +99,16 @@ export class IngestEngine {
     if (this.running) return;
     this.running = true;
 
-    // Start the schedule checker — evaluates cron expressions every 60s.
-    // For now this is a simple interval; a proper cron evaluator (e.g.
-    // node-cron or croner) can be plugged in later.
+    // Schedule checker — evaluates cron expressions every 60s.
     this.scheduleTimer = setInterval(() => {
       void this.evaluateSchedules();
     }, 60_000);
-    // Don't hold the event loop open just for scheduling
     this.scheduleTimer.unref();
 
-    // Kick off the processing loop
-    this.processingPromise = this.processingLoop();
+    // Start workers for any items that were enqueued before start().
+    for (const [sourceId, queue] of this.partitionQueues) {
+      if (queue.length > 0) this.ensurePartitionWorker(sourceId);
+    }
   }
 
   async stop(): Promise<void> {
@@ -117,11 +120,8 @@ export class IngestEngine {
       this.scheduleTimer = null;
     }
 
-    // Wait for the processing loop to drain
-    if (this.processingPromise) {
-      await this.processingPromise;
-      this.processingPromise = null;
-    }
+    // Wait for all active partition workers to finish their current item.
+    await Promise.all([...this.partitionWorkers.values()]);
   }
 
   // -------------------------------------------------------------------------
@@ -231,13 +231,8 @@ export class IngestEngine {
             documentId: null,
           });
 
-          // Enqueue for processing
-          this.queue.push(ingestId);
-          if (file.tags && file.tags.length > 0) {
-            this.fileTags.set(ingestId, [...file.tags]);
-          }
-          recordIngestItem('queued');
-          recordIngestQueueDepthDelta(1);
+          // Enqueue for processing into the sourceId partition
+          this.enqueueForSource(sourceId, ingestId, file.tags);
 
           this.eventBus.emit({
             type: 'sync.file.fetched',
@@ -358,12 +353,7 @@ export class IngestEngine {
         documentId: null,
       });
 
-      this.queue.push(ingestId);
-      if (file.tags && file.tags.length > 0) {
-        this.fileTags.set(ingestId, [...file.tags]);
-      }
-      recordIngestItem('queued');
-      recordIngestQueueDepthDelta(1);
+      this.enqueueForSource(sourceId, ingestId, file.tags);
     }
   }
 
@@ -577,19 +567,41 @@ export class IngestEngine {
   }
 
   // -------------------------------------------------------------------------
-  // Private — processing loop
+  // Private — partitioned queue helpers
   // -------------------------------------------------------------------------
 
-  private async processingLoop(): Promise<void> {
-    while (this.running) {
-      const ingestId = this.queue.shift();
-      if (!ingestId) {
-        // No items to process — wait briefly before checking again.
-        // (Intended DC primitive: blockingReceive / InMemoryNotifier)
-        await this.sleep(500);
-        continue;
-      }
+  private enqueueForSource(sourceId: string, ingestId: string, tags?: string[]): void {
+    let queue = this.partitionQueues.get(sourceId);
+    if (!queue) {
+      queue = [];
+      this.partitionQueues.set(sourceId, queue);
+    }
+    queue.push(ingestId);
+    if (tags && tags.length > 0) {
+      this.fileTags.set(ingestId, [...tags]);
+    }
+    recordIngestItem('queued');
+    recordIngestQueueDepthDelta(1);
+    if (this.running) this.ensurePartitionWorker(sourceId);
+  }
 
+  private ensurePartitionWorker(sourceId: string): void {
+    if (this.partitionWorkers.has(sourceId)) return;
+    const promise = this.runPartitionWorker(sourceId);
+    this.partitionWorkers.set(sourceId, promise);
+    void promise.finally(() => {
+      this.partitionWorkers.delete(sourceId);
+      // If items arrived while we were finishing, restart immediately.
+      const q = this.partitionQueues.get(sourceId);
+      if (q && q.length > 0 && this.running) this.ensurePartitionWorker(sourceId);
+    });
+  }
+
+  private async runPartitionWorker(sourceId: string): Promise<void> {
+    const queue = this.partitionQueues.get(sourceId);
+    if (!queue) return;
+    while (this.running && queue.length > 0) {
+      const ingestId = queue.shift()!;
       await this.processItem(ingestId);
     }
   }
@@ -705,11 +717,4 @@ export class IngestEngine {
     });
   }
 
-  private sleep(ms: number): Promise<void> {
-    return new Promise((resolve) => {
-      const timer = setTimeout(resolve, ms);
-      // Don't hold the event loop open during shutdown
-      timer.unref();
-    });
-  }
 }
