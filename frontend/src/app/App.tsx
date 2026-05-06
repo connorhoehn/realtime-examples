@@ -77,6 +77,8 @@ const DashboardPage = lazy(() => import('../components/observability/DashboardPa
 const NodesPage = lazy(() => import('../components/observability/NodesPage'));
 const EventsPage = lazy(() => import('../components/observability/EventsPage'));
 const MetricsPage = lazy(() => import('../components/observability/MetricsPage'));
+const IngestDashboard = lazy(() => import('../components/ingest/IngestDashboard'));
+const IngestSourcesPage = lazy(() => import('../components/ingest/SourcesPage'));
 
 // ---------------------------------------------------------------------------
 // Identity helper
@@ -505,6 +507,16 @@ function GatewayDemo({
                 <Route path="events" element={<EventsPage />} />
                 <Route path="metrics" element={<MetricsPage />} />
               </Route>
+              <Route path="/ingest" element={
+                <ErrorBoundary name="IngestDashboard">
+                  <IngestDashboard />
+                </ErrorBoundary>
+              } />
+              <Route path="/ingest/sources" element={
+                <ErrorBoundary name="IngestSources">
+                  <IngestSourcesPage />
+                </ErrorBoundary>
+              } />
               <Route index element={<Navigate to="/previews" replace />} />
               <Route path="*" element={<Navigate to="/previews" replace />} />
             </Route>
