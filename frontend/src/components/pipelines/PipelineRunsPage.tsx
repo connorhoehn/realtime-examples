@@ -108,6 +108,20 @@ export function triggerTypeToKind(triggerType: string): TriggerKindKey {
   return 'manual';
 }
 
+/**
+ * Hub#1287: sum of retries across all steps in a run.
+ * One step with `attempts.length === 3` contributes 2 retries (attempts past the first).
+ * Steps without `attempts[]` (legacy rows) contribute 0.
+ */
+export function countTotalRetries(run: PipelineRun): number {
+  let retries = 0;
+  for (const step of Object.values(run.steps ?? {})) {
+    const n = step.attempts?.length ?? 0;
+    if (n > 1) retries += n - 1;
+  }
+  return retries;
+}
+
 export interface RunFilterCriteria {
   query: string;
   statuses: ReadonlySet<StatusKey>;
@@ -834,7 +848,7 @@ export default function PipelineRunsPage() {
                   onChange={toggleHeaderCheckbox}
                 />
               </th>
-              {['Started', 'Status', 'Duration', 'Cost', 'Triggered by', 'Run ID', ''].map((h, i) => (
+              {['Started', 'Status', 'Duration', 'Retries', 'Cost', 'Triggered by', 'Run ID', ''].map((h, i) => (
                 <th
                   key={`${h}-${i}`}
                   scope="col"
@@ -931,6 +945,21 @@ export default function PipelineRunsPage() {
                   </td>
                   <td style={{ padding: '10px 12px', fontSize: 12, fontFamily: 'monospace', color: colors.textSecondary }}>
                     {formatDuration(r.durationMs)}
+                  </td>
+                  {/* Hub#1287: total retries across all steps (sum of attempts.length-1). */}
+                  <td
+                    style={{
+                      padding: '10px 12px',
+                      fontSize: 12,
+                      fontFamily: 'monospace',
+                      color: countTotalRetries(r) > 0 ? colors.textPrimary : colors.textTertiary,
+                    }}
+                    data-testid={`run-retries-${r.id}`}
+                    title={countTotalRetries(r) > 0
+                      ? `${countTotalRetries(r)} retry attempts across this run`
+                      : 'No retries — every step succeeded on first attempt'}
+                  >
+                    {countTotalRetries(r) > 0 ? `×${countTotalRetries(r)}` : '—'}
                   </td>
                   <td
                     style={{

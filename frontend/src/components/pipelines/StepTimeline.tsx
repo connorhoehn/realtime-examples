@@ -71,6 +71,10 @@ interface ParsedStep {
   tokensOut?: number;
   tokensIn?: number;
   status: string;
+  /** Hub#1287: total attempts (1 if no retries; >1 once retry executor lands). */
+  attemptCount: number;
+  /** Hub#1287: count of attempts that ended in error (== attemptCount-1 for runs that ultimately succeeded). */
+  failedAttempts: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -194,6 +198,9 @@ export default function StepTimeline({
 
       const resolvedNodeType = nodeTypes?.[step.nodeId] ?? inferNodeType(step);
 
+      const attempts = step.attempts ?? [];
+      const failedAttempts = attempts.filter((a) => a.error != null).length;
+
       parsed.push({
         stepId: step.nodeId,
         nodeType: resolvedNodeType,
@@ -204,6 +211,8 @@ export default function StepTimeline({
         tokensOut: step.llm?.tokensOut,
         tokensIn: step.llm?.tokensIn,
         status: step.status,
+        attemptCount: Math.max(1, attempts.length),
+        failedAttempts,
       });
 
       if (endMs > maxEnd) maxEnd = endMs;
@@ -291,6 +300,25 @@ export default function StepTimeline({
             {/* Step label */}
             <div style={labelColStyle} title={step.stepId}>
               {step.stepId}
+              {/* Hub#1287: retry badge — only renders for steps with >1 attempt. */}
+              {step.attemptCount > 1 && (
+                <span
+                  data-testid={`step-retry-badge-${step.stepId}`}
+                  style={{
+                    marginLeft: 4,
+                    padding: '0 4px',
+                    fontSize: 9,
+                    fontFamily: 'monospace',
+                    color: '#ffffff',
+                    background: '#ea580c',
+                    borderRadius: 3,
+                    fontWeight: 600,
+                  }}
+                  title={`${step.attemptCount} attempts (${step.failedAttempts} failed before success)`}
+                >
+                  ×{step.attemptCount}
+                </span>
+              )}
             </div>
 
             {/* Bar area */}
@@ -338,6 +366,12 @@ export default function StepTimeline({
                   <div>Type: {nodeTypeLabel(step.nodeType)}</div>
                   <div>Duration: {formatDuration(step.durationMs)}</div>
                   <div>Status: {step.status}</div>
+                  {step.attemptCount > 1 && (
+                    <div>
+                      Attempts: {step.attemptCount}
+                      {step.failedAttempts > 0 && ` (${step.failedAttempts} failed before success)`}
+                    </div>
+                  )}
                   {step.firstTokenLatencyMs != null && (
                     <div>First token: {formatDuration(step.firstTokenLatencyMs)}</div>
                   )}
