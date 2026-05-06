@@ -33,6 +33,7 @@ import { EventStreamProvider } from './context/EventStreamContext';
 import { usePipelineRunChannelSubscription } from './context/WebSocketEventAdapter';
 import { duplicatePipeline } from './persistence/pipelineStorage';
 import { retryFromNode } from '../../api/pipelineRetry';
+import ConfirmDialog from '../shared/ConfirmDialog';
 import { useRunCost } from './cost/useRunCost';
 import { formatUsd } from './cost/llmPricing';
 import { getPipelineSource } from './hooks/usePipelineSource';
@@ -461,27 +462,16 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
       </div>
 
       {/* ── Retry-from-step confirmation modal (hub#1288) ───────────── */}
-      {retryModal && (
-        <div
-          data-testid="retry-from-step-modal"
-          style={{
-            position: 'fixed', inset: 0, zIndex: 100,
-            background: 'rgba(15,23,42,0.45)',
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-          }}
-          onClick={() => { if (!retryInFlight) setRetryModal(null); }}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            style={{
-              background: '#fff', borderRadius: 10, padding: '24px 28px',
-              width: 420, maxWidth: '90vw', boxShadow: '0 20px 48px rgba(15,23,42,0.22)',
-              display: 'flex', flexDirection: 'column', gap: 16,
-            }}
-          >
-            <div style={{ fontSize: 15, fontWeight: 700, color: colors.textPrimary }}>
-              Retry from step
-            </div>
+      <ConfirmDialog
+        open={retryModal !== null}
+        onConfirm={confirmRetry}
+        onCancel={() => { if (!retryInFlight) setRetryModal(null); }}
+        title="Retry from step"
+        confirmLabel={retryInFlight ? 'Starting…' : 'Confirm retry'}
+        confirmDisabled={retryInFlight}
+      >
+        {retryModal && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div style={{ fontSize: 13, color: colors.textSecondary }}>
               A new run will start from{' '}
               <code style={{ background: colors.surfaceInset, padding: '1px 4px', borderRadius: 3, fontSize: 12 }}>
@@ -517,29 +507,9 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
                 {retryError}
               </div>
             )}
-            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-              <button
-                type="button"
-                disabled={retryInFlight}
-                onClick={() => setRetryModal(null)}
-                style={{ padding: '7px 16px', fontSize: 13, border: `1px solid ${colors.border}`, background: colors.surface, color: colors.textSecondary, borderRadius: 6, cursor: 'pointer', fontFamily: 'inherit' }}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                data-testid="retry-modal-confirm"
-                disabled={retryInFlight}
-                onClick={confirmRetry}
-                style={{ padding: '7px 16px', fontSize: 13, border: 'none', background: colors.primary, color: '#fff', borderRadius: 6, cursor: retryInFlight ? 'not-allowed' : 'pointer', fontFamily: 'inherit', fontWeight: 600, opacity: retryInFlight ? 0.7 : 1 }}
-              >
-                {retryInFlight ? 'Starting…' : 'Confirm retry'}
-              </button>
-            </div>
           </div>
-        </div>
-      )}
-
+        )}
+      </ConfirmDialog>
       {/* ── Threaded step detail — fills workspace ─────────────────── */}
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
         <div style={{ flex: 1, overflow: 'auto', padding: '20px 28px', background: colors.surface }}>

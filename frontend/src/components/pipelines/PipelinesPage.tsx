@@ -820,12 +820,9 @@ export default function PipelinesPage() {
     toast(`Deleted ${ids.length} pipeline${ids.length === 1 ? '' : 's'}`, { type: 'success' });
   };
 
-  // ─── New bulk actions: publish / archive / export-as-JSON / delete-confirm ─
+  // ─── New bulk actions: publish / archive / export-as-JSON / delete ─────────
   //
-  // These mirror the runs-page bulk-action toolbar UX. publish/archive are
-  // optimistic (no confirm prompt — easy to undo). delete uses window.confirm
-  // since it's destructive. exportAsJSON downloads a single combined file
-  // (distinct from the per-pipeline staggered Export-all path above).
+  // publish/archive are optimistic (easy to undo). delete opens a modal.
 
   const handleBulkPublish = async () => {
     const ids = Array.from(selected);
@@ -897,22 +894,6 @@ export default function PipelinesPage() {
     downloadJSON(`pipelines-${ts}.json`, JSON.stringify(defs, null, 2));
     toast(
       `Exported ${defs.length} pipeline${defs.length === 1 ? '' : 's'}`,
-      { type: 'success' },
-    );
-  };
-
-  const handleBulkDeleteWithConfirm = async () => {
-    const ids = Array.from(selected);
-    if (ids.length === 0) return;
-    const ok = window.confirm(
-      `Delete ${ids.length} pipeline${ids.length === 1 ? '' : 's'}? This cannot be undone.`,
-    );
-    if (!ok) return;
-    for (const id of ids) await deletePipeline(id);
-    clearSelection();
-    void refresh();
-    toast(
-      `Deleted ${ids.length} pipeline${ids.length === 1 ? '' : 's'}`,
       { type: 'success' },
     );
   };

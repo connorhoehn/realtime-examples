@@ -20,6 +20,7 @@ import { loadPipeline } from './persistence/pipelineStorage';
 import { listRuns, clearRuns, appendRun } from './persistence/runHistory';
 import { aggregateCost, formatUsd } from './cost/llmPricing';
 import EmptyState from '../shared/EmptyState';
+import ConfirmDialog from '../shared/ConfirmDialog';
 import { colors, chipStyle, fieldStyle } from '../../constants/styles';
 import type { ErrorCategory, PipelineDefinition, PipelineRun, RunStatus } from '../../types/pipeline';
 import { formatDuration } from './utils/formatTime';
@@ -388,6 +389,7 @@ export default function PipelineRunsPage() {
   const [retryTarget, setRetryTarget] = useState<RetryTarget | null>(null);
   const [retryInFlight, setRetryInFlight] = useState(false);
   const [retryError, setRetryError] = useState<string | null>(null);
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
 
   const openRetryModal = useCallback((r: PipelineRun) => {
     const nodeId = r.error?.nodeId;
@@ -545,14 +547,9 @@ export default function PipelineRunsPage() {
 
   // Bulk actions -------------------------------------------------------------
 
-  const bulkDelete = () => {
+  const bulkDeleteConfirmed = () => {
     if (!pipelineId) return;
-    const ids = Array.from(selected);
-    if (ids.length === 0) return;
-    const ok = window.confirm(
-      `Delete ${ids.length} run${ids.length === 1 ? '' : 's'}? This cannot be undone.`,
-    );
-    if (!ok) return;
+    setBulkDeleteOpen(false);
     // runHistory.ts has no bulk-delete primitive — emulate with clear+rewrite.
     const remaining = runs.filter((r) => !selected.has(r.id));
     clearRuns(pipelineId);
@@ -601,17 +598,16 @@ export default function PipelineRunsPage() {
   return (
     <div data-testid="pipeline-runs-page" style={{ padding: 24, display: 'flex', flexDirection: 'column', gap: 12 }}>
       {/* Hub#1288: retry-from-failure confirmation modal. */}
-      {retryTarget && (
-        <div
-          data-testid="retry-from-step-modal"
-          style={{ position: 'fixed', inset: 0, zIndex: 100, background: 'rgba(15,23,42,0.45)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-          onClick={() => { if (!retryInFlight) setRetryTarget(null); }}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            style={{ background: '#fff', borderRadius: 10, padding: '24px 28px', width: 420, maxWidth: '90vw', boxShadow: '0 20px 48px rgba(15,23,42,0.22)', display: 'flex', flexDirection: 'column', gap: 16 }}
-          >
-            <div style={{ fontSize: 15, fontWeight: 700, color: colors.textPrimary }}>Retry from failure</div>
+      <ConfirmDialog
+        open={retryTarget !== null}
+        onConfirm={confirmRetry}
+        onCancel={() => { if (!retryInFlight) setRetryTarget(null); }}
+        title="Retry from failure"
+        confirmLabel={retryInFlight ? 'Starting…' : 'Confirm retry'}
+        confirmDisabled={retryInFlight}
+      >
+        {retryTarget && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div style={{ fontSize: 13, color: colors.textSecondary }}>
               Run <code style={{ background: colors.surfaceInset, padding: '1px 4px', borderRadius: 3, fontSize: 12 }}>{retryTarget.run.id.slice(0, 8)}</code> will restart from step{' '}
               <code style={{ background: colors.surfaceInset, padding: '1px 4px', borderRadius: 3, fontSize: 12 }}>{retryTarget.nodeId.slice(0, 12)}{retryTarget.nodeId.length > 12 ? '…' : ''}</code>
@@ -636,15 +632,18 @@ export default function PipelineRunsPage() {
             {retryError && (
               <div data-testid="retry-modal-error" style={{ padding: '8px 12px', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 6, fontSize: 12, color: '#991b1b' }}>{retryError}</div>
             )}
-            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-              <button type="button" disabled={retryInFlight} onClick={() => setRetryTarget(null)} style={{ padding: '7px 16px', fontSize: 13, border: `1px solid ${colors.border}`, background: colors.surface, color: colors.textSecondary, borderRadius: 6, cursor: 'pointer', fontFamily: 'inherit' }}>Cancel</button>
-              <button type="button" data-testid="retry-modal-confirm" disabled={retryInFlight} onClick={confirmRetry} style={{ padding: '7px 16px', fontSize: 13, border: 'none', background: colors.primary, color: '#fff', borderRadius: 6, cursor: retryInFlight ? 'not-allowed' : 'pointer', fontFamily: 'inherit', fontWeight: 600, opacity: retryInFlight ? 0.7 : 1 }}>
-                {retryInFlight ? 'Starting…' : 'Confirm retry'}
-              </button>
-            </div>
           </div>
-        </div>
-      )}
+        )}
+      </ConfirmDialog>
+      <ConfirmDialog
+        open={bulkDeleteOpen}
+        onConfirm={bulkDeleteConfirmed}
+        onCancel={() => setBulkDeleteOpen(false)}
+        title={`Delete ${selected.size} run${selected.size === 1 ? '' : 's'}?`}
+        body="This cannot be undone."
+        confirmLabel={`Delete ${selected.size}`}
+        tone="destructive"
+      />
       {/* Hub#1288: retry-call error banner. Auto-dismissible. */}
       {retryError && (
         <div
@@ -875,7 +874,7 @@ export default function PipelineRunsPage() {
           <button
             type="button"
             data-testid="runs-bulk-delete"
-            onClick={bulkDelete}
+            onClick={() => { if (selected.size > 0 && pipelineId) setBulkDeleteOpen(true); }}
             style={{
               padding: '4px 10px',
               fontSize: 12,

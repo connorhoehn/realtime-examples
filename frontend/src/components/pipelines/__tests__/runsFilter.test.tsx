@@ -4,7 +4,7 @@
 // are covered with @testing-library/react against an in-memory router.
 
 import { describe, test, expect, beforeEach, vi } from 'vitest';
-import { render, screen, fireEvent, within } from '@testing-library/react';
+import { render, screen, fireEvent, within, act } from '@testing-library/react';
 import { MemoryRouter, Routes, Route } from 'react-router';
 
 import PipelineRunsPage, {
@@ -335,7 +335,7 @@ describe('<PipelineRunsPage/> filter UX', () => {
     createElSpy.mockRestore();
   });
 
-  test('bulk Delete prompts for confirmation and rewrites runHistory on confirm', () => {
+  test('bulk Delete prompts for confirmation and rewrites runHistory on confirm', async () => {
     const def = createPipeline({ name: 'P', createdBy: 'u' });
     appendRun(def.id, makeRun(def.id, 'keep-1111'));
     appendRun(def.id, makeRun(def.id, 'drop-2222'));
@@ -346,9 +346,10 @@ describe('<PipelineRunsPage/> filter UX', () => {
     fireEvent.click(screen.getByTestId('run-select-drop-2222'));
     expect(screen.getByTestId('runs-bulk-toolbar')).toBeInTheDocument();
 
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    // Opens the ConfirmDialog modal.
     fireEvent.click(screen.getByTestId('runs-bulk-delete'));
-    confirmSpy.mockRestore();
+    // Confirm via the modal button.
+    await act(async () => { fireEvent.click(screen.getByTestId('confirm-dialog-confirm')); });
 
     // Persistence layer reflects the deletion.
     const remaining = listRuns(def.id).map((r) => r.id);
@@ -367,9 +368,9 @@ describe('<PipelineRunsPage/> filter UX', () => {
     renderPage(def.id, '?range=all');
 
     fireEvent.click(screen.getByTestId('runs-select-all'));
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    // Opens the ConfirmDialog modal; cancel it.
     fireEvent.click(screen.getByTestId('runs-bulk-delete'));
-    confirmSpy.mockRestore();
+    fireEvent.click(screen.getByTestId('confirm-dialog-cancel'));
 
     expect(listRuns(def.id).length).toBe(2);
   });
