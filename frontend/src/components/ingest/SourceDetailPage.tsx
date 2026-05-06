@@ -158,6 +158,25 @@ function relativeTime(iso: string): string {
 }
 
 // ---------------------------------------------------------------------------
+// Rule format bridge: backend uses { condition: { field, op, value } },
+// frontend editor uses { pattern: "field:op:value" }
+// ---------------------------------------------------------------------------
+
+function normalizeRules(raw: unknown[]): MappingRule[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.map((r: Record<string, unknown>) => {
+    if (typeof r.pattern === 'string') return r as unknown as MappingRule;
+    const cond = r.condition as { field?: string; op?: string; value?: string } | undefined;
+    return {
+      pattern: cond ? `${cond.field ?? 'path'}:${cond.op ?? 'contains'}:${cond.value ?? ''}` : '',
+      documentTypeId: (r.targetTypeId as string) ?? (r.documentTypeId as string) ?? '',
+      pipelineId: r.pipelineId as string | undefined,
+      priority: (r.priority as number) ?? 0,
+    };
+  });
+}
+
+// ---------------------------------------------------------------------------
 // Component
 // ---------------------------------------------------------------------------
 
@@ -192,8 +211,9 @@ export default function SourceDetailPage() {
     try {
       const res = await fetch(`${BASE_URL}/api/ingest/sources/${id}`, { headers: headers() });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const body = await res.json() as IngestSource;
-      setSource(body);
+      const body = await res.json();
+      const normalized: IngestSource = { ...body, mappingRules: normalizeRules(body.mappingRules ?? []) };
+      setSource(normalized);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
