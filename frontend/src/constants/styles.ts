@@ -2,16 +2,21 @@
 //
 // Shared inline-style constants for the app (per PIPELINES_PLAN.md §19.5).
 //
-// The project uses per-component inline-style objects rather than a shared
-// component library (no <Button/>, no <Input/>). To reduce duplication, the
-// canonical style objects live here so new components can spread-import them
-// instead of re-inventing them.
+// STYLE CONVENTIONS — reach for these tokens before writing inline literals:
 //
-// IMPORTANT: The values for `fieldStyle`, `saveBtnStyle`, `cancelBtnStyle`,
-// and `menuBtn` are copied verbatim from AttachmentsPanel.tsx and
-// DocumentTypesPage.tsx. This is a DRY extraction, not a redesign. Existing
-// consumers are intentionally NOT yet refactored to use these constants;
-// that will be a follow-up step.
+//   tableCellStyle   — pipeline table <td> base (pad + 12px font + secondary text)
+//   pageContainerStyle — page root wrapper (24px pad, flex col, gap 12)
+//   topBarStyle      — header/toolbar bar (40–56px height, flex row, 24px gutter)
+//   chipStyle(v)     — status/category chip (11px, 600 weight, pill shape)
+//   fieldStyle       — text input (border, pad, inherit font)
+//   saveBtnStyle(d)  — primary confirm button (primary bg, 600 weight)
+//   cancelBtnStyle   — neutral cancel button (text-only, #64748b)
+//   menuBtn          — dropdown item (full-width, 8/14px pad)
+//
+// When you need a variant, spread the token and override only what differs:
+//   style={{ ...tableCellStyle, fontFamily: 'monospace', fontSize: 11 }}
+//
+// New tokens for recurring triples belong here — not inline in the component.
 
 import type { CSSProperties } from 'react';
 
@@ -112,6 +117,43 @@ const CHIP_PALETTE: Record<ChipVariant, { background: string; color: string }> =
   warning: { background: '#fffbeb', color: '#d97706' },
   danger:  { background: '#fef2f2', color: '#dc2626' },
   info:    { background: '#eff6ff', color: '#2563eb' },
+};
+
+// ---------------------------------------------------------------------------
+// Table cell — pipeline run/pipeline list rows
+// Padding + 12px font + secondary text; spread and override as needed.
+// ---------------------------------------------------------------------------
+
+export const tableCellStyle: CSSProperties = {
+  padding: '10px 12px',
+  fontSize: 12,
+  color: colors.textSecondary,
+};
+
+// ---------------------------------------------------------------------------
+// Page container — outermost wrapper for full-page pipeline views
+// ---------------------------------------------------------------------------
+
+export const pageContainerStyle: CSSProperties = {
+  padding: 24,
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 12,
+};
+
+// ---------------------------------------------------------------------------
+// Top bar — sticky header / toolbar strip shared across pipeline pages
+// ---------------------------------------------------------------------------
+
+export const topBarStyle: CSSProperties = {
+  display: 'flex',
+  alignItems: 'center',
+  gap: 12,
+  padding: '0 24px',
+  height: 48,
+  borderBottom: `1px solid ${colors.border}`,
+  background: colors.surface,
+  flexShrink: 0,
 };
 
 export const chipStyle = (variant: ChipVariant): CSSProperties => {

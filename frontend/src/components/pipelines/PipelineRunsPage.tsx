@@ -22,7 +22,7 @@ import { aggregateCost, formatUsd } from './cost/llmPricing';
 import EmptyState from '../shared/EmptyState';
 import Banner from '../shared/Banner';
 import ConfirmDialog from '../shared/ConfirmDialog';
-import { colors, chipStyle, fieldStyle } from '../../constants/styles';
+import { colors, chipStyle, fieldStyle, tableCellStyle, pageContainerStyle } from '../../constants/styles';
 import type { ErrorCategory, PipelineDefinition, PipelineRun, RunStatus } from '../../types/pipeline';
 import { formatDuration } from './utils/formatTime';
 import { retryFromNode } from '../../api/pipelineRetry';
@@ -597,7 +597,7 @@ export default function PipelineRunsPage() {
   const selectionCount = selected.size;
 
   return (
-    <div data-testid="pipeline-runs-page" style={{ padding: 24, display: 'flex', flexDirection: 'column', gap: 12 }}>
+    <div data-testid="pipeline-runs-page" style={pageContainerStyle}>
       {/* Hub#1288: retry-from-failure confirmation modal. */}
       <ConfirmDialog
         open={retryTarget !== null}
@@ -976,7 +976,7 @@ export default function PipelineRunsPage() {
                   }}
                 >
                   <td
-                    style={{ padding: '10px 12px', width: 24 }}
+                    style={{ ...tableCellStyle, width: 24 }}
                     onClick={(e) => e.stopPropagation()}
                   >
                     <input
@@ -1011,10 +1011,10 @@ export default function PipelineRunsPage() {
                       tabIndex={-1}
                     />
                   </td>
-                  <td style={{ padding: '10px 12px', fontSize: 12, color: colors.textPrimary }}>
+                  <td style={{ ...tableCellStyle, color: colors.textPrimary }}>
                     {relativeTime(r.startedAt)}
                   </td>
-                  <td style={{ padding: '10px 12px' }}>
+                  <td style={tableCellStyle}>
                     <span aria-label={`Status: ${chip.label}`} style={chip}>{chip.label}</span>
                     {r.status === 'failed' && r.error?.errorCategory && (
                       <span
@@ -1026,17 +1026,12 @@ export default function PipelineRunsPage() {
                       </span>
                     )}
                   </td>
-                  <td style={{ padding: '10px 12px', fontSize: 12, fontFamily: 'monospace', color: colors.textSecondary }}>
+                  <td style={{ ...tableCellStyle, fontFamily: 'monospace' }}>
                     {formatDuration(r.durationMs)}
                   </td>
                   {/* Hub#1287: total retries across all steps (sum of attempts.length-1). */}
                   <td
-                    style={{
-                      padding: '10px 12px',
-                      fontSize: 12,
-                      fontFamily: 'monospace',
-                      color: countTotalRetries(r) > 0 ? colors.textPrimary : colors.textTertiary,
-                    }}
+                    style={{ ...tableCellStyle, fontFamily: 'monospace', color: countTotalRetries(r) > 0 ? colors.textPrimary : colors.textTertiary }}
                     data-testid={`run-retries-${r.id}`}
                     title={countTotalRetries(r) > 0
                       ? `${countTotalRetries(r)} retry attempts across this run`
@@ -1045,23 +1040,18 @@ export default function PipelineRunsPage() {
                     {countTotalRetries(r) > 0 ? `×${countTotalRetries(r)}` : '—'}
                   </td>
                   <td
-                    style={{
-                      padding: '10px 12px',
-                      fontSize: 12,
-                      fontFamily: 'monospace',
-                      color: colors.textSecondary,
-                    }}
+                    style={{ ...tableCellStyle, fontFamily: 'monospace' }}
                     data-testid={`run-cost-${r.id}`}
                   >
                     {costByRunId[r.id] ?? '—'}
                   </td>
-                  <td style={{ padding: '10px 12px', fontSize: 12, color: colors.textSecondary }}>
+                  <td style={tableCellStyle}>
                     {r.triggeredBy.userId ?? r.triggeredBy.triggerType}
                   </td>
-                  <td style={{ padding: '10px 12px', fontSize: 11, fontFamily: 'monospace', color: colors.textTertiary }}>
+                  <td style={{ ...tableCellStyle, fontSize: 11, fontFamily: 'monospace', color: colors.textTertiary }}>
                     {r.id.slice(0, 8)}
                   </td>
-                  <td style={{ padding: '10px 12px', textAlign: 'right' }} onClick={(e) => e.stopPropagation()}>
+                  <td style={{ ...tableCellStyle, textAlign: 'right' }} onClick={(e) => e.stopPropagation()}>
                     {/* Hub#1288: Retry-from-failed-step affordance. Only shown
                         for failed runs that have a known failing nodeId. */}
                     {r.status === 'failed' && r.error?.nodeId && r.error.nodeId !== 'unknown' && (
