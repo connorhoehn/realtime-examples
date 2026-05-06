@@ -2,9 +2,8 @@
 //
 // Bootstrap for the ingest engine. Wires up distributed-core primitives:
 // - InMemoryBatchedQueue (sync tasks) + InMemoryBatchedQueue (ingest items)
-// - InMemorySubscriber workers for processing queues
-// - InMemoryIdempotentProducer for deduplicating re-syncs
-// - DistributedSession for per-source sync locking
+// - InMemoryIdempotentProducer for deduplicating re-syncs (with InMemoryDedupStore)
+// - SourceSyncLock for per-source sync locking (simple in-memory mutex)
 // - EventBus for progress events
 // - InMemoryDeadLetterQueue for failed items
 //
@@ -14,19 +13,16 @@
 
 import {
   InMemoryBatchedQueue,
-  InMemorySubscriber,
   InMemoryIdempotentProducer,
-  DistributedSession,
-  EventBus,
+  InMemoryDedupStore,
+  EventBusFactory,
   InMemoryDeadLetterQueue,
-  wrap,
 } from 'distributed-core';
+import type { EventBus, ProducerSink, Envelope } from 'distributed-core';
 
 import type {
   BatchedQueue,
-  Subscriber,
   IdempotentProducer,
-  Envelope,
   DeadLetterQueue,
 } from 'distributed-core';
 
@@ -39,6 +35,14 @@ import type { SyncTask, IngestItem, IngestEvent } from './types';
 // ---------------------------------------------------------------------------
 // Public types
 // ---------------------------------------------------------------------------
+
+/** Simple per-source sync lock for single-node posture. */
+export interface SourceSyncLock {
+  /** Acquire the lock. Resolves true if acquired, false if already held. */
+  acquire(): Promise<boolean>;
+  /** Release the lock. */
+  release(): Promise<void>;
+}
 
 export interface IngestBootstrapDeps {
   sourceRepository: IngestSourceRepository;
@@ -60,8 +64,8 @@ export interface IngestBootstrapHandle {
   eventBus: EventBus;
   /** Dead-letter queue for failed ingestion items. */
   dlq: DeadLetterQueue<IngestItem>;
-  /** Creates a DistributedSession for a source (one sync per source). */
-  createSession: (sourceId: string) => DistributedSession<{}, void>;
+  /** Creates a SourceSyncLock for a source (one sync per source). */
+  createSession: (sourceId: string) => SourceSyncLock;
   /** Graceful shutdown — stops workers, closes queues. */
   shutdown: () => Promise<void>;
 }
@@ -75,11 +79,9 @@ export interface IngestBootstrapOptions {
   syncDedupWindowMs?: number;
   /** Deduplication window for ingest items (ms, default: 300000). */
   ingestDedupWindowMs?: number;
-  /** Visibility timeout for queue items (ms, default: 60000). */
-  visibilityTimeoutMs?: number;
   /** Max retry attempts (default: 3). */
   maxRetries?: number;
-  /** DLQ capacity (default: 1000). */
+  /** DLQ attempt history cap (default: 10). */
   dlqCapacity?: number;
 }
 
@@ -99,106 +101,83 @@ export async function bootstrapIngest(
   opts: IngestBootstrapOptions = {},
 ): Promise<IngestBootstrapHandle> {
   const {
-    syncWorkerConcurrency = 2,
-    ingestWorkerConcurrency = 4,
     syncDedupWindowMs = 60_000,
     ingestDedupWindowMs = 300_000,
-    visibilityTimeoutMs = 60_000,
-    maxRetries = 3,
-    dlqCapacity = 1000,
+    dlqCapacity = 10,
   } = opts;
 
-  // Dead-letter queue for failed ingest items
-  const dlq = new InMemoryDeadLetterQueue<IngestItem>(
-    dlqCapacity,
-    (dropped) => {
-      console.warn(`[ingest] DLQ overflow, dropped item:`, dropped.data.ingestId);
-    },
-    () => Date.now(), // now function
-  );
-
   // Sync task queue (manual/scheduled sync triggers)
-  const syncQueue = new InMemoryBatchedQueue<SyncTask>({
-    visibilityTimeoutMs,
-    maxRetries,
-    onDeadLetter: async (envelope) => {
-      console.error(`[ingest] Sync task DLQ:`, envelope.data);
-      // Sync failures are logged but not stored in DLQ — source status
-      // tracks failure state
-    },
-  });
+  const syncQueue = new InMemoryBatchedQueue<SyncTask>();
 
   // Ingest item queue (files discovered during sync)
-  const ingestQueue = new InMemoryBatchedQueue<IngestItem>({
-    visibilityTimeoutMs,
-    maxRetries,
-    onDeadLetter: async (envelope) => {
-      dlq.add(envelope);
-      console.warn(`[ingest] Item sent to DLQ:`, envelope.data.ingestId);
+  const ingestQueue = new InMemoryBatchedQueue<IngestItem>();
+
+  // Dead-letter queue for failed ingest items
+  const dlq = new InMemoryDeadLetterQueue<IngestItem>({
+    redriveSink: {
+      enqueue: async (env: Envelope<IngestItem>) => {
+        await ingestQueue.enqueueBatch([env]);
+      },
     },
+    attemptHistoryCap: dlqCapacity,
   });
+
+  // ProducerSink adapters — bridge single-item enqueue to enqueueBatch
+  const syncSink: ProducerSink<SyncTask> = {
+    enqueue: async (env: Envelope<SyncTask>) => {
+      await syncQueue.enqueueBatch([env]);
+    },
+  };
+  const ingestSink: ProducerSink<IngestItem> = {
+    enqueue: async (env: Envelope<IngestItem>) => {
+      await ingestQueue.enqueueBatch([env]);
+    },
+  };
 
   // Idempotent producers (dedup by source or file identity)
   const syncProducer = new InMemoryIdempotentProducer<SyncTask>({
-    sink: syncQueue,
-    extractKey: (task) => task.sourceId,
-    dedupWindowMs: syncDedupWindowMs,
+    sink: syncSink,
+    dedupStore: new InMemoryDedupStore(),
+    windowMs: syncDedupWindowMs,
   });
 
   const ingestProducer = new InMemoryIdempotentProducer<IngestItem>({
-    sink: ingestQueue,
-    extractKey: (item) => `${item.sourceId}:${item.filePath}:${item.fileHash}`,
-    dedupWindowMs: ingestDedupWindowMs,
+    sink: ingestSink,
+    dedupStore: new InMemoryDedupStore(),
+    windowMs: ingestDedupWindowMs,
   });
 
-  // EventBus for progress events (bridged to WebSocket)
-  const eventBus = new EventBus({
-    wal: undefined, // In-memory only for Phase 1
-    compaction: { keepLastNPerType: 100 },
-    now: () => Date.now(),
+  // EventBus for progress events (bridged to WebSocket). Uses
+  // EventBusFactory.createLocal() for the in-process single-node posture.
+  const eventBus: EventBus = EventBusFactory.createLocal('ingest', {
+    autoCompactOptions: { keepLastNPerType: 100 },
   });
 
-  // DistributedSession factory (one session per source for sync locking)
-  const sessions = new Map<string, DistributedSession<{}, void>>();
-  const createSession = (sourceId: string): DistributedSession<{}, void> => {
-    if (!sessions.has(sourceId)) {
-      sessions.set(
-        sourceId,
-        new DistributedSession<{}, void>(
-          `ingest-sync-${sourceId}`,
-          {},
-          () => Date.now(),
-          {
-            idleTimeoutMs: 300_000, // 5 min
-            onExpired: () => {
-              console.warn(`[ingest] Session expired for source ${sourceId}`);
-              sessions.delete(sourceId);
-            },
-          },
-        ),
-      );
+  // Per-source sync locks (single-node in-memory mutex)
+  const locks = new Map<string, { held: boolean }>();
+  const createSession = (sourceId: string): SourceSyncLock => {
+    if (!locks.has(sourceId)) {
+      locks.set(sourceId, { held: false });
     }
-    return sessions.get(sourceId)!;
+    const lock = locks.get(sourceId)!;
+    return {
+      acquire: async () => {
+        if (lock.held) return false;
+        lock.held = true;
+        return true;
+      },
+      release: async () => {
+        lock.held = false;
+      },
+    };
   };
 
   // Shutdown orchestration
+  let shutdownCalled = false;
   const shutdown = async (): Promise<void> => {
-    console.log('[ingest] Shutting down...');
-
-    // Stop accepting new work
-    syncQueue.close();
-    ingestQueue.close();
-
-    // Wait for in-flight items to complete (graceful drain)
-    // Workers should check isClosed() and exit cleanly
-
-    // Close sessions
-    for (const session of Array.from(sessions.values())) {
-      await session.release();
-    }
-    sessions.clear();
-
-    console.log('[ingest] Shutdown complete');
+    if (shutdownCalled) return;
+    shutdownCalled = true;
+    locks.clear();
   };
 
   return {
