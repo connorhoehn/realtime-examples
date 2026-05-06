@@ -1132,3 +1132,177 @@ Frank,frank@example.com,50
     expect(body.failed).toBe(0);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Schema versioning routes
+// ---------------------------------------------------------------------------
+
+describe('Schema versioning routes', () => {
+  test('GET /:typeId/versions 200 returns current snapshot with empty history', async () => {
+    typeStore['t-vers'] = {
+      typeId: 't-vers', name: 'Versioned', description: 'v1 desc', icon: '📄',
+      fields: [], version: 1, createdBy: 'admin',
+      createdAt: '2026-05-04T10:00:00Z', updatedAt: '2026-05-04T10:00:00Z',
+    };
+    const res = await run(buildApp(), 'GET', '/api/document-types/t-vers/versions');
+    expect(res.statusCode).toBe(200);
+    const body = res.body as { typeId: string; current: { version: number; name: string }; versions: unknown[] };
+    expect(body.typeId).toBe('t-vers');
+    expect(body.current.version).toBe(1);
+    expect(body.current.name).toBe('Versioned');
+    expect(body.versions).toEqual([]);
+  });
+
+  test('GET /:typeId/versions 200 includes previous versions in history', async () => {
+    typeStore['t-v2'] = {
+      typeId: 't-v2', name: 'Versioned v2', description: '', icon: '📄',
+      fields: [], version: 2, createdBy: 'admin',
+      createdAt: '2026-05-04T10:00:00Z', updatedAt: '2026-05-05T10:00:00Z',
+      previousVersions: [
+        { version: 1, name: 'Versioned v1', description: '', icon: '📄', fields: [], updatedAt: '2026-05-04T10:00:00Z' },
+      ],
+    };
+    const res = await run(buildApp(), 'GET', '/api/document-types/t-v2/versions');
+    expect(res.statusCode).toBe(200);
+    const body = res.body as { typeId: string; current: { version: number }; versions: Array<{ version: number }> };
+    expect(body.current.version).toBe(2);
+    expect(body.versions).toHaveLength(1);
+    expect(body.versions[0].version).toBe(1);
+  });
+
+  test('GET /:typeId/versions 404 for unknown type', async () => {
+    const res = await run(buildApp(), 'GET', '/api/document-types/no-such-type/versions');
+    expect(res.statusCode).toBe(404);
+  });
+
+  test('GET /:typeId/versions/:version 200 for current version number', async () => {
+    typeStore['t-v2'] = {
+      typeId: 't-v2', name: 'Versioned v2', description: '', icon: '📄',
+      fields: [], version: 2, createdBy: 'admin',
+      createdAt: '2026-05-04T10:00:00Z', updatedAt: '2026-05-05T10:00:00Z',
+      previousVersions: [
+        { version: 1, name: 'Versioned v1', description: '', icon: '📄', fields: [], updatedAt: '2026-05-04T10:00:00Z' },
+      ],
+    };
+    const res = await run(buildApp(), 'GET', '/api/document-types/t-v2/versions/2');
+    expect(res.statusCode).toBe(200);
+    const body = res.body as { version: number; name: string };
+    expect(body.version).toBe(2);
+    expect(body.name).toBe('Versioned v2');
+  });
+
+  test('GET /:typeId/versions/:version 200 for historical version', async () => {
+    typeStore['t-v2'] = {
+      typeId: 't-v2', name: 'Versioned v2', description: '', icon: '📄',
+      fields: [], version: 2, createdBy: 'admin',
+      createdAt: '2026-05-04T10:00:00Z', updatedAt: '2026-05-05T10:00:00Z',
+      previousVersions: [
+        { version: 1, name: 'Versioned v1', description: '', icon: '📄', fields: [], updatedAt: '2026-05-04T10:00:00Z' },
+      ],
+    };
+    const res = await run(buildApp(), 'GET', '/api/document-types/t-v2/versions/1');
+    expect(res.statusCode).toBe(200);
+    const body = res.body as { version: number; name: string };
+    expect(body.version).toBe(1);
+    expect(body.name).toBe('Versioned v1');
+  });
+
+  test('GET /:typeId/versions/:version 404 for non-existent historical version', async () => {
+    typeStore['t-v2'] = {
+      typeId: 't-v2', name: 'Versioned v2', description: '', icon: '📄',
+      fields: [], version: 2, createdBy: 'admin',
+      createdAt: '2026-05-04T10:00:00Z', updatedAt: '2026-05-05T10:00:00Z',
+      previousVersions: [
+        { version: 1, name: 'Versioned v1', description: '', icon: '📄', fields: [], updatedAt: '2026-05-04T10:00:00Z' },
+      ],
+    };
+    const res = await run(buildApp(), 'GET', '/api/document-types/t-v2/versions/99');
+    expect(res.statusCode).toBe(404);
+    expect((res.body as { error: string }).error).toMatch(/version 99 not found/);
+  });
+
+  test('GET /:typeId/versions/:version 400 for non-integer version string', async () => {
+    typeStore['t-vers'] = {
+      typeId: 't-vers', name: 'Versioned', description: '', icon: '📄',
+      fields: [], version: 1, createdBy: 'admin',
+      createdAt: '2026-05-04T10:00:00Z', updatedAt: '2026-05-04T10:00:00Z',
+    };
+    const res = await run(buildApp(), 'GET', '/api/document-types/t-vers/versions/abc');
+    expect(res.statusCode).toBe(400);
+    expect((res.body as { error: string }).error).toMatch(/version must be a positive integer/);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// parseField edge cases
+// ---------------------------------------------------------------------------
+
+describe('parseField edge cases', () => {
+  test('POST rejects field that is not an object', async () => {
+    const res = await run(buildApp(), 'POST', '/api/document-types', {
+      body: { name: 'Bad Type', fields: ['not-an-object'] },
+    });
+    expect(res.statusCode).toBe(400);
+    expect((res.body as { error: string }).error).toMatch(/field must be an object/);
+  });
+
+  test('POST rejects field with invalid cardinality value', async () => {
+    const res = await run(buildApp(), 'POST', '/api/document-types', {
+      body: {
+        name: 'Bad Cardinality',
+        fields: [{ name: 'x', fieldType: 'text', widget: 'text_field', cardinality: 'many' }],
+      },
+    });
+    expect(res.statusCode).toBe(400);
+    expect((res.body as { error: string }).error).toMatch(/cardinality must be 1 or/);
+  });
+
+  test('POST rejects field with empty name', async () => {
+    const res = await run(buildApp(), 'POST', '/api/document-types', {
+      body: {
+        name: 'Empty Field Name',
+        fields: [{ name: '  ', fieldType: 'text', widget: 'text_field', cardinality: 1 }],
+      },
+    });
+    expect(res.statusCode).toBe(400);
+    expect((res.body as { error: string }).error).toMatch(/field\.name is required/);
+  });
+
+  test('POST rejects more than 100 fields', async () => {
+    const fields = Array.from({ length: 101 }, (_, i) => ({
+      name: `field-${i}`, fieldType: 'text', widget: 'text_field', cardinality: 1,
+    }));
+    const res = await run(buildApp(), 'POST', '/api/document-types', {
+      body: { name: 'Too Many Fields', fields },
+    });
+    expect(res.statusCode).toBe(400);
+    expect((res.body as { error: string }).error).toMatch(/fields cap is 100/);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PUT edge cases
+// ---------------------------------------------------------------------------
+
+describe('PUT edge cases', () => {
+  test('PUT /:typeId 404 when type does not exist', async () => {
+    const res = await run(buildApp(), 'PUT', '/api/document-types/no-such-type', {
+      body: { name: 'Updated Name' },
+    });
+    expect(res.statusCode).toBe(404);
+    expect((res.body as { error: string }).error).toMatch(/no-such-type/);
+  });
+
+  test('PUT /:typeId 400 when name is provided as empty string', async () => {
+    typeStore['t-put'] = {
+      typeId: 't-put', name: 'Original', description: '', icon: '📄',
+      fields: [], version: 1, createdBy: 'admin',
+      createdAt: '2026-05-04T10:00:00Z', updatedAt: '2026-05-04T10:00:00Z',
+    };
+    const res = await run(buildApp(), 'PUT', '/api/document-types/t-put', {
+      body: { name: '' },
+    });
+    expect(res.statusCode).toBe(400);
+    expect((res.body as { error: string }).error).toMatch(/name cannot be empty/);
+  });
+});
