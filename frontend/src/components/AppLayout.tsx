@@ -256,15 +256,10 @@ function AppLayoutInner({
     connectionState,
   });
 
-  // Pipeline index — read from localStorage. Poll every 5s so navigation
-  // back from /pipelines surfaces new/edited entries without cross-tab
-  // wiring. Cheap enough for a short-lived loop.
+  // Pipeline index — read from localStorage on mount.
   const [pipelineIndex, setPipelineIndex] = useState<PipelineIndexEntry[]>([]);
   useEffect(() => {
-    const poll = () => { void listPipelines().then(setPipelineIndex); };
-    poll();
-    const id = window.setInterval(poll, 5000);
-    return () => window.clearInterval(id);
+    void listPipelines().then(setPipelineIndex);
   }, []);
 
   // Wire the activity bus to pipeline triggers (PIPELINES_PLAN.md §5.1).
