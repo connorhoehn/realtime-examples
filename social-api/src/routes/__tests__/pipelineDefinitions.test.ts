@@ -223,6 +223,27 @@ describe('DELETE /api/pipelines/defs/:pipelineId', () => {
   });
 });
 
+describe('GET /api/pipelines/defs/:pipelineId — error path', () => {
+  it('returns 500 when repo.get throws', async () => {
+    mockGet.mockRejectedValue(new Error('DDB timeout'));
+    const res = await run(buildApp(), 'GET', '/api/pipelines/defs/p-1');
+    expect(res.statusCode).toBe(500);
+    const body = res.body as { error: string };
+    expect(body.error).toBe('internal_error');
+  });
+});
+
+describe('PUT /api/pipelines/defs/:pipelineId — error path', () => {
+  it('returns 500 when repo.put throws', async () => {
+    mockPut.mockRejectedValue(new Error('DDB write failed'));
+    const def = { id: 'p-2', name: 'Failing' };
+    const res = await run(buildApp(), 'PUT', '/api/pipelines/defs/p-2', { body: def });
+    expect(res.statusCode).toBe(500);
+    const body = res.body as { error: string };
+    expect(body.error).toBe('internal_error');
+  });
+});
+
 describe('POST /api/pipelines/defs/:pipelineId/publish', () => {
   it('returns 200 with bumped version and published status', async () => {
     mockGet.mockResolvedValue({ id: 'p-1', version: 2, status: 'draft' });
@@ -245,5 +266,38 @@ describe('POST /api/pipelines/defs/:pipelineId/publish', () => {
     mockGet.mockResolvedValue(null);
     const res = await run(buildApp(), 'POST', '/api/pipelines/defs/nope/publish');
     expect(res.statusCode).toBe(404);
+  });
+
+  it('returns 500 when repo.get throws during publish', async () => {
+    mockGet.mockRejectedValue(new Error('DDB read error'));
+    const res = await run(buildApp(), 'POST', '/api/pipelines/defs/p-1/publish');
+    expect(res.statusCode).toBe(500);
+    const body = res.body as { error: string };
+    expect(body.error).toBe('internal_error');
+  });
+
+  it('returns 500 when repo.put throws during publish write', async () => {
+    mockGet.mockResolvedValue({ id: 'p-1', version: 1, status: 'draft' });
+    mockPut.mockRejectedValue(new Error('DDB write error'));
+    const res = await run(buildApp(), 'POST', '/api/pipelines/defs/p-1/publish');
+    expect(res.statusCode).toBe(500);
+    const body = res.body as { error: string };
+    expect(body.error).toBe('internal_error');
+  });
+});
+
+describe('pokeCacheAfterWrite — refresh error is swallowed', () => {
+  it('does not affect the response when cache refresh rejects', async () => {
+    // Import the cache mock to make refresh reject
+    const { pipelineDefinitionsCache } = await import('../../pipeline/definitions-cache');
+    (pipelineDefinitionsCache.refresh as jest.Mock).mockRejectedValueOnce(new Error('cache exploded'));
+
+    mockGet.mockResolvedValue({ id: 'p-1', status: 'draft' });
+    const res = await run(buildApp(), 'POST', '/api/pipelines/defs/p-1/publish');
+    // Response still succeeds; the refresh error is fire-and-forget
+    expect(res.statusCode).toBe(200);
+
+    // Give the microtask queue a tick so the catch fires
+    await Promise.resolve();
   });
 });
