@@ -8,7 +8,6 @@
 // distributed-core's ConsumerGroup or InMemoryBatchedQueue.
 
 import { randomUUID } from 'crypto';
-import type { IngestEventBus } from './bootstrap';
 import type { IngestSourceRepository } from './repositories/IngestSourceRepository';
 import type { IngestItemRepository } from './repositories/IngestItemRepository';
 import type { SyncCursorRepository } from './repositories/SyncCursorRepository';
@@ -17,6 +16,7 @@ import type {
   IngestSource,
   IngestItem,
   IngestItemStatus,
+  IngestEvent,
   FileDescriptor,
   SyncStats,
   SyncCursor,
@@ -32,6 +32,18 @@ import { matchByRules } from './mapping/rule-matcher';
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
+
+/**
+ * Typed event bus interface for ingest progress events. The bootstrap layer
+ * provides the concrete implementation (EventEmitter-based for single-node,
+ * or DC EventBus-backed for multi-node). The engine depends on this minimal
+ * contract so it stays decoupled from the transport choice.
+ */
+export interface IngestEventBus {
+  emit(event: IngestEvent): void;
+  on(handler: (event: IngestEvent) => void): void;
+  off(handler: (event: IngestEvent) => void): void;
+}
 
 export interface IngestEngineDeps {
   sourceRepository: IngestSourceRepository;

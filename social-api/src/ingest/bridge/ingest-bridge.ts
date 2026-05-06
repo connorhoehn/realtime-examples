@@ -6,7 +6,7 @@
 // Follows the pattern of pipeline-bridge: EventBus subscriber → WebSocket fan-out.
 // Clients subscribe via WebSocket channel registration in gateway message-router.
 
-import type { IngestEventBus } from '../bootstrap';
+import type { IngestEventBus } from '../engine';
 import type { IngestEvent } from '../types';
 
 /**

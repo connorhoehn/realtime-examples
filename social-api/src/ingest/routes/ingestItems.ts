@@ -1,115 +1,108 @@
 // social-api/src/ingest/routes/ingestItems.ts
 //
-// REST routes for IngestItem inspection and retry/skip actions.
-// Endpoints: GET list (filter by source/status), GET :id detail,
-// POST :id/retry, POST :id/skip.
+// REST endpoints for ingest item inspection and manual intervention.
+//
+// Endpoints (mounted at /api/ingest/items in routes/index.ts):
+//   GET    /              — list items (query: sourceId, status, limit)
+//   GET    /:id           — get item detail
+//   POST   /:id/retry     — retry failed item
+//   POST   /:id/skip      — skip item
 
-import { Router, Request, Response } from 'express';
-import type { IngestItemRepository } from '../repositories/IngestItemRepository';
-import type { IngestBootstrapHandle } from '../bootstrap';
+import { Router, type Request, type Response } from 'express';
+import { asyncHandler, ValidationError, NotFoundError } from '../../middleware/error-handler';
+import { withContext } from '../../lib/logger';
+import { ingestItemRepo } from '../repositories';
+import type { IngestItemStatus } from '../types';
 
-export interface IngestItemRoutesConfig {
-  itemRepository: IngestItemRepository;
-  ingestHandle: IngestBootstrapHandle;
-}
+const log = withContext({ route: 'ingestItems' });
 
-export function createIngestItemRoutes(config: IngestItemRoutesConfig): Router {
-  const { itemRepository, ingestHandle } = config;
-  const router = Router();
+export const ingestItemsRouter = Router();
 
-  // GET /api/ingest/items - List items with optional filters
-  router.get('/', async (req: Request, res: Response) => {
-    try {
-      const { sourceId, status } = req.query;
+// List items
+ingestItemsRouter.get(
+  '/',
+  asyncHandler(async (req: Request, res: Response): Promise<void> => {
+    const sourceId = typeof req.query.sourceId === 'string' ? req.query.sourceId : undefined;
+    const status = typeof req.query.status === 'string' ? req.query.status as IngestItemStatus : undefined;
+    const limit = typeof req.query.limit === 'string' ? Math.min(parseInt(req.query.limit, 10) || 100, 500) : 100;
 
-      let items = await itemRepository.list();
-
-      // Filter by sourceId
-      if (sourceId && typeof sourceId === 'string') {
-        items = items.filter(item => item.sourceId === sourceId);
+    let items;
+    if (sourceId) {
+      items = await ingestItemRepo.listBySource(sourceId, status);
+    } else if (status) {
+      items = await ingestItemRepo.listByStatus(status, limit);
+    } else {
+      // No filter — use listByStatus without filter (scan). For now, use a
+      // broad scan via listByStatus with a default. A dedicated listAll would
+      // be added for production scale.
+      items = await ingestItemRepo.listByStatus('queued', limit);
+      // Actually we want all statuses — fall back to listing by each known status.
+      // This is acceptable at demo/dev scale; production would use a GSI or scan.
+      const statuses: IngestItemStatus[] = ['queued', 'mapping', 'materializing', 'triggering', 'done', 'failed'];
+      items = [];
+      for (const s of statuses) {
+        const batch = await ingestItemRepo.listByStatus(s, limit - items.length);
+        items.push(...batch);
+        if (items.length >= limit) break;
       }
-
-      // Filter by status
-      if (status && typeof status === 'string') {
-        items = items.filter(item => item.status === status);
-      }
-
-      res.json({ items });
-    } catch (err: any) {
-      console.error('[ingest-items] GET list error:', err);
-      res.status(500).json({ error: err.message });
+      items = items.slice(0, limit);
     }
-  });
 
-  // GET /api/ingest/items/:id - Get item detail
-  router.get('/:id', async (req: Request, res: Response) => {
-    try {
-      const item = await itemRepository.get(req.params.id);
-      if (!item) {
-        return res.status(404).json({ error: 'Item not found' });
-      }
-      res.json(item);
-    } catch (err: any) {
-      console.error('[ingest-items] GET :id error:', err);
-      res.status(500).json({ error: err.message });
+    res.json({ items });
+  }),
+);
+
+// Get item detail
+ingestItemsRouter.get(
+  '/:id',
+  asyncHandler(async (req: Request, res: Response): Promise<void> => {
+    const item = await ingestItemRepo.getById(req.params.id);
+    if (!item) {
+      throw new NotFoundError(`ingest item ${req.params.id} not found`);
     }
-  });
+    res.json(item);
+  }),
+);
 
-  // POST /api/ingest/items/:id/retry - Retry failed item
-  router.post('/:id/retry', async (req: Request, res: Response) => {
-    try {
-      const item = await itemRepository.get(req.params.id);
-      if (!item) {
-        return res.status(404).json({ error: 'Item not found' });
-      }
-
-      if (item.status !== 'failed') {
-        return res.status(400).json({ error: 'Only failed items can be retried' });
-      }
-
-      // Reset item to queued status and re-enqueue
-      const retried = {
-        ...item,
-        status: 'queued' as const,
-        error: null,
-        updatedAt: new Date().toISOString(),
-      };
-
-      await itemRepository.put(retried);
-
-      // Re-enqueue via idempotent producer
-      const result = await ingestHandle.ingestProducer.send(retried);
-
-      res.json({ status: result.deduped ? 'deduped' : 'enqueued', item: retried });
-    } catch (err: any) {
-      console.error('[ingest-items] POST :id/retry error:', err);
-      res.status(500).json({ error: err.message });
+// Retry failed item
+ingestItemsRouter.post(
+  '/:id/retry',
+  asyncHandler(async (req: Request, res: Response): Promise<void> => {
+    const ingestId = req.params.id;
+    const item = await ingestItemRepo.getById(ingestId);
+    if (!item) {
+      throw new NotFoundError(`ingest item ${ingestId} not found`);
     }
-  });
 
-  // POST /api/ingest/items/:id/skip - Skip item permanently
-  router.post('/:id/skip', async (req: Request, res: Response) => {
-    try {
-      const item = await itemRepository.get(req.params.id);
-      if (!item) {
-        return res.status(404).json({ error: 'Item not found' });
-      }
-
-      // Mark as skipped (use 'failed' status with skip indicator in error field)
-      const skipped = {
-        ...item,
-        status: 'failed' as const,
-        error: 'Skipped by operator',
-        updatedAt: new Date().toISOString(),
-      };
-
-      await itemRepository.put(skipped);
-      res.json(skipped);
-    } catch (err: any) {
-      console.error('[ingest-items] POST :id/skip error:', err);
-      res.status(500).json({ error: err.message });
+    if (item.status !== 'failed') {
+      throw new ValidationError(`item ${ingestId} is not in failed status (current: ${item.status})`);
     }
-  });
 
-  return router;
-}
+    await ingestItemRepo.updateStatus(ingestId, 'queued', {
+      error: null,
+      attempts: item.attempts + 1,
+    });
+
+    log.info({ ingestId, attempts: item.attempts + 1, action: 'item.retry' }, 'item retried');
+    res.json({ status: 'queued', ingestId, attempts: item.attempts + 1 });
+  }),
+);
+
+// Skip item
+ingestItemsRouter.post(
+  '/:id/skip',
+  asyncHandler(async (req: Request, res: Response): Promise<void> => {
+    const ingestId = req.params.id;
+    const item = await ingestItemRepo.getById(ingestId);
+    if (!item) {
+      throw new NotFoundError(`ingest item ${ingestId} not found`);
+    }
+
+    await ingestItemRepo.updateStatus(ingestId, 'done', {
+      error: 'skipped by user',
+    });
+
+    log.info({ ingestId, action: 'item.skip' }, 'item skipped');
+    res.json({ status: 'done', ingestId, skipped: true });
+  }),
+);

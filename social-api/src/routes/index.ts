@@ -37,6 +37,9 @@ import { pipelineCostRouter } from './pipelineCost';
 import { documentTypesRouter } from './documentTypes';
 import { typedDocumentsRouter } from './typedDocuments';
 import { approvalsRouter } from './approvals';
+import { ingestSourcesRouter } from '../ingest/routes/ingestSources';
+import { ingestItemsRouter } from '../ingest/routes/ingestItems';
+import { ingestMappingRouter } from '../ingest/routes/ingestMapping';
 
 const router = Router();
 
@@ -123,5 +126,10 @@ router.use('/typed-documents', typedDocumentsRouter);
 // Phase 51 / hub#62 — append-only approval log mirrored from the
 // decisions renderer into the approval-workflows DDB table.
 router.use('/approvals', approvalsRouter);
+
+// Ingest subsystem — source management, item tracking, mapping preview.
+router.use('/ingest/sources', ingestSourcesRouter);
+router.use('/ingest/items', ingestItemsRouter);
+router.use('/ingest/mapping', ingestMappingRouter);
 
 export default router;

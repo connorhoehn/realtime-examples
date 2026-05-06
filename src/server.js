@@ -36,6 +36,8 @@ const ActivityService = require("./services/activity-service");
 const DocumentEventsService = require("./services/document-events-service");
 const PipelineService = require("./services/pipeline-service");
 const { PipelineBridge, bindPipelineModule } = require("./pipeline-bridge/pipeline-bridge");
+const IngestService = require("./services/ingest-service");
+const { IngestBridge } = require("./ingest-bridge/ingest-bridge");
 
 // Utilities
 const { createDynamoClient } = require('./utils/dynamo-client');
@@ -325,6 +327,30 @@ class DistributedWebSocketServer {
             this.httpServer.pipelineEventSource = this.pipelineEventSource;
         }
         this.logger.info('✅ Pipeline bridge started (Phase 1 stub — EventEmitter source)');
+
+        // Ingest service — handles WebSocket subscriptions for ingest:progress channel.
+        // Mirrors the pipeline service pattern: EventEmitter source → bridge → WS fan-out.
+        this.ingestEventSource = new EventEmitter();
+
+        const ingestService = new IngestService(
+            this.messageRouter,
+            this.logger,
+            this.metricsCollector,
+        );
+        this.services.set('ingest', ingestService);
+
+        this.ingestBridge = new IngestBridge({
+            eventSource: this.ingestEventSource,
+            ingestService,
+            logger: this.logger,
+        });
+        this.ingestBridge.start();
+
+        // Expose on HTTP server for external integrations (e.g. social-api ingest engine).
+        if (this.httpServer) {
+            this.httpServer.ingestEventSource = this.ingestEventSource;
+        }
+        this.logger.info('✅ Ingest service + bridge initialized (ingest:progress channel)');
     }
 
     setupHttpServer() {
@@ -1340,6 +1366,15 @@ class DistributedWebSocketServer {
             }
         }
 
+        // Stop ingest bridge (unsubscribe from event source)
+        if (this.ingestBridge) {
+            try {
+                this.ingestBridge.stop();
+            } catch (err) {
+                this.logger.warn('Error stopping ingest bridge:', err.message);
+            }
+        }
+
         // Close all WebSocket connections
         for (const [clientId, { ws }] of this.connections) {
             if (ws.readyState === WebSocket.OPEN) {
@@ -1409,6 +1444,15 @@ class DistributedWebSocketServer {
                     this.pipelineBridge.stop();
                 } catch (err) {
                     this.logger.warn('Error stopping pipeline bridge:', err.message);
+                }
+            }
+
+            // Stop ingest bridge
+            if (this.ingestBridge) {
+                try {
+                    this.ingestBridge.stop();
+                } catch (err) {
+                    this.logger.warn('Error stopping ingest bridge:', err.message);
                 }
             }
 
