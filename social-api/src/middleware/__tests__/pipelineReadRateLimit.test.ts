@@ -4,7 +4,7 @@
 // Express req/res, mirroring the rig used in `rateLimit.test.ts`.
 //
 // What this test guards:
-//   - 60-req/min budget enforced under a fast 65-request loop on a pipeline
+//   - 200-req/min budget enforced under a fast 205-request loop on a pipeline
 //     GET — at least one request gets a 429 with a `Retry-After` header.
 //   - The downstream "handler" is a mock that returns 200 for the first
 //     allowed requests, so the test reflects what actually happens at the
@@ -97,8 +97,8 @@ beforeEach(() => {
   _resetRateLimitMemFallback();
 });
 
-describe('pipelineReadRateLimit — 60/min/user budget', () => {
-  test('65 fast GETs against a mocked pipeline handler triggers ≥1 429 with Retry-After', async () => {
+describe('pipelineReadRateLimit — 200/min/user budget', () => {
+  test('205 fast GETs against a mocked pipeline handler triggers ≥1 429 with Retry-After', async () => {
     const mw = pipelineReadRateLimit();
     // Stand-in for the real pipeline GET handlers (e.g. the listing
     // endpoints in pipelineDefinitions / pipelineHealth / pipelineMetrics).
@@ -108,7 +108,7 @@ describe('pipelineReadRateLimit — 60/min/user budget', () => {
     };
 
     const results: RunResult[] = [];
-    for (let i = 0; i < 65; i++) {
+    for (let i = 0; i < 205; i++) {
       // eslint-disable-next-line no-await-in-loop
       results.push(await runOnce(mw, mockGetReq('reader-burst'), handler));
     }
@@ -116,13 +116,13 @@ describe('pipelineReadRateLimit — 60/min/user budget', () => {
     const allowed = results.filter((r) => r.passed && r.res.statusCode === 200);
     const blocked = results.filter((r) => !r.passed && r.res.statusCode === 429);
 
-    // Budget is 60 — first 60 should pass, remainder should 429. Use ≥/≤
+    // Budget is 200 — first 200 should pass, remainder should 429. Use ≥/≤
     // bounds so the test is robust to fractional-tokens edge cases (none
     // expected here because we don't advance time, but defensive).
-    expect(allowed.length).toBeGreaterThanOrEqual(60);
-    expect(allowed.length).toBeLessThanOrEqual(60);
+    expect(allowed.length).toBeGreaterThanOrEqual(200);
+    expect(allowed.length).toBeLessThanOrEqual(200);
     expect(blocked.length).toBeGreaterThanOrEqual(1);
-    expect(allowed.length + blocked.length).toBe(65);
+    expect(allowed.length + blocked.length).toBe(205);
 
     // Every 429 must carry a Retry-After header AND an RFC-7807 body.
     for (const b of blocked) {
@@ -145,12 +145,12 @@ describe('pipelineReadRateLimit — 60/min/user budget', () => {
       res.status(200).json({ ok: true });
     };
 
-    // User A burns through 60.
-    for (let i = 0; i < 60; i++) {
+    // User A burns through 200.
+    for (let i = 0; i < 200; i++) {
       // eslint-disable-next-line no-await-in-loop
       await runOnce(mw, mockGetReq('user-a'), handler);
     }
-    // 61st for A should 429.
+    // 201st for A should 429.
     const aBlocked = await runOnce(mw, mockGetReq('user-a'), handler);
     expect(aBlocked.passed).toBe(false);
     expect(aBlocked.res.statusCode).toBe(429);
