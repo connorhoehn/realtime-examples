@@ -27,6 +27,10 @@ export default defineConfig({
   },
   server: {
     port: 5174,
+    // Fail-fast if 5174 is taken instead of silently bouncing to 5175
+    // (which produces stale browser tabs pointing at zombie Vites and
+    // Cognito callback mismatches). Kill the squatter and restart.
+    strictPort: true,
     proxy: {
       '/api': {
         // Project-prefixed port — see Tiltfile HOST_PORT_SOCIAL_API.
