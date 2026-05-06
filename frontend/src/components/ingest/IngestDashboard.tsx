@@ -1,92 +1,237 @@
 // frontend/src/components/ingest/IngestDashboard.tsx
 //
-// Overview dashboard for the ingest subsystem. Shows summary cards for active
-// sources, items in queue, recent completions, and errors. Entry point for
-// ingest management.
+// Overview dashboard for the ingest subsystem. Shows summary cards (total
+// sources with status breakdown, items in queue, recent completions, errors),
+// a recent activity list, and quick-action buttons.
 
-import React from 'react';
-import { Link } from 'react-router-dom';
+import type { CSSProperties } from 'react';
+import { useMemo } from 'react';
+import { useNavigate } from 'react-router';
+import { useIngestSources } from '../../hooks/useIngestSources';
+import { useIngestItems } from '../../hooks/useIngestItems';
+import Chip from '../shared/Chip';
+import EmptyState from '../shared/EmptyState';
+import SkeletonCard from '../shared/SkeletonCard';
+import { colors, pageContainerStyle, saveBtnStyle } from '../../constants/styles';
+import type { IngestItem } from '../../types/ingest';
 
-interface IngestStats {
-  activeSources: number;
-  itemsInQueue: number;
-  recentCompletions: number;
-  errors: number;
+// ---------------------------------------------------------------------------
+// Static styles
+// ---------------------------------------------------------------------------
+
+const styles: Record<string, CSSProperties> = {
+  header: {
+    display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16,
+  },
+  title: {
+    margin: 0, fontSize: 22, fontWeight: 700, color: colors.textPrimary,
+  },
+  cardsRow: {
+    display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12, marginBottom: 20,
+  },
+  card: {
+    padding: 16, background: colors.surface, border: `1px solid ${colors.border}`,
+    borderRadius: 10, display: 'flex', flexDirection: 'column', gap: 6,
+  },
+  cardLabel: {
+    fontSize: 12, fontWeight: 500, color: colors.textTertiary, textTransform: 'uppercase' as const, letterSpacing: '0.03em',
+  },
+  cardValue: {
+    fontSize: 28, fontWeight: 700, color: colors.textPrimary, lineHeight: 1,
+  },
+  cardSub: {
+    fontSize: 12, color: colors.textTertiary,
+  },
+  section: {
+    background: colors.surface, border: `1px solid ${colors.border}`, borderRadius: 10,
+    padding: 16, marginBottom: 16,
+  },
+  sectionTitle: {
+    fontSize: 14, fontWeight: 600, color: colors.textPrimary, marginBottom: 12,
+  },
+  activityRow: {
+    display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12,
+    padding: '8px 0', borderBottom: `1px solid ${colors.border}`,
+  },
+  activityPath: {
+    fontSize: 13, color: colors.textSecondary, fontFamily: 'monospace',
+    overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1, minWidth: 0,
+  },
+  activityTime: {
+    fontSize: 11, color: colors.textTertiary, whiteSpace: 'nowrap', flexShrink: 0,
+  },
+  quickActions: {
+    display: 'flex', gap: 10, alignItems: 'center',
+  },
+  linkBtn: {
+    padding: '6px 14px', fontSize: 13, fontWeight: 500, background: 'none',
+    border: `1px solid ${colors.border}`, borderRadius: 6, cursor: 'pointer',
+    fontFamily: 'inherit', color: colors.textSecondary,
+  },
+  errorBanner: {
+    padding: '12px 16px', background: '#fef2f2', border: `1px solid ${colors.state.failed}`,
+    color: colors.state.failed, borderRadius: 8, display: 'flex', alignItems: 'center',
+    justifyContent: 'space-between', gap: 12, marginBottom: 16,
+  },
+  retryBtn: {
+    padding: '6px 14px', fontSize: 13, fontWeight: 500, background: '#fff',
+    color: colors.state.failed, border: `1px solid ${colors.state.failed}`,
+    borderRadius: 6, cursor: 'pointer', fontFamily: 'inherit',
+  },
+};
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+function relativeTime(iso: string): string {
+  const d = Date.now() - new Date(iso).getTime();
+  if (d < 60_000) return 'just now';
+  if (d < 3_600_000) return `${Math.floor(d / 60_000)}m ago`;
+  if (d < 86_400_000) return `${Math.floor(d / 3_600_000)}h ago`;
+  return `${Math.floor(d / 86_400_000)}d ago`;
 }
 
-export const IngestDashboard: React.FC = () => {
-  // Placeholder stats - would fetch from /api/ingest/stats in real implementation
-  const stats: IngestStats = {
-    activeSources: 0,
-    itemsInQueue: 0,
-    recentCompletions: 0,
-    errors: 0,
+function isWithin24h(iso: string): boolean {
+  return Date.now() - new Date(iso).getTime() < 86_400_000;
+}
+
+// ---------------------------------------------------------------------------
+// Component
+// ---------------------------------------------------------------------------
+
+export default function IngestDashboard() {
+  const navigate = useNavigate();
+  const { sources, loading: sourcesLoading, error: sourcesError, refresh: refreshSources } = useIngestSources();
+  const { items, loading: itemsLoading, error: itemsError, refresh: refreshItems } = useIngestItems();
+
+  const loading = sourcesLoading || itemsLoading;
+  const error = sourcesError || itemsError;
+
+  const stats = useMemo(() => {
+    const active = sources.filter((s) => s.status === 'active').length;
+    const paused = sources.filter((s) => s.status === 'paused').length;
+    const errored = sources.filter((s) => s.status === 'error').length;
+    const queued = items.filter((i) => i.status !== 'done' && i.status !== 'failed').length;
+    const recentDone = items.filter((i) => i.status === 'done' && isWithin24h(i.updatedAt)).length;
+    const failed = items.filter((i) => i.status === 'failed').length;
+    return { total: sources.length, active, paused, errored, queued, recentDone, failed };
+  }, [sources, items]);
+
+  const recentActivity: IngestItem[] = useMemo(() => {
+    return items
+      .filter((i) => i.status === 'done')
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .slice(0, 10);
+  }, [items]);
+
+  const handleRetry = () => {
+    void refreshSources();
+    void refreshItems();
   };
 
+  if (loading && sources.length === 0 && items.length === 0) {
+    return (
+      <div data-testid="ingest-dashboard" style={pageContainerStyle}>
+        <div style={styles.header}>
+          <h2 style={styles.title}>Ingest</h2>
+        </div>
+        <div style={styles.cardsRow}>
+          <SkeletonCard height={90} />
+          <SkeletonCard height={90} />
+          <SkeletonCard height={90} />
+          <SkeletonCard height={90} />
+        </div>
+        <SkeletonCard height={200} />
+      </div>
+    );
+  }
+
   return (
-    <div className="container mx-auto p-6">
-      <div className="mb-6">
-        <h1 className="text-3xl font-bold">Ingest Dashboard</h1>
-        <p className="text-gray-600">Manage data source ingestion and document materialization</p>
-      </div>
-
-      {/* Summary Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
-        <div className="bg-white rounded-lg shadow p-6">
-          <div className="text-sm font-medium text-gray-600 mb-1">Active Sources</div>
-          <div className="text-3xl font-bold text-blue-600">{stats.activeSources}</div>
-          <Link to="/ingest/sources" className="text-sm text-blue-500 hover:underline">
-            View sources →
-          </Link>
-        </div>
-
-        <div className="bg-white rounded-lg shadow p-6">
-          <div className="text-sm font-medium text-gray-600 mb-1">Items in Queue</div>
-          <div className="text-3xl font-bold text-yellow-600">{stats.itemsInQueue}</div>
-          <Link to="/ingest/items" className="text-sm text-blue-500 hover:underline">
-            View items →
-          </Link>
-        </div>
-
-        <div className="bg-white rounded-lg shadow p-6">
-          <div className="text-sm font-medium text-gray-600 mb-1">Recent Completions</div>
-          <div className="text-3xl font-bold text-green-600">{stats.recentCompletions}</div>
-          <div className="text-sm text-gray-500">Last 24 hours</div>
-        </div>
-
-        <div className="bg-white rounded-lg shadow p-6">
-          <div className="text-sm font-medium text-gray-600 mb-1">Errors</div>
-          <div className="text-3xl font-bold text-red-600">{stats.errors}</div>
-          <Link to="/ingest/items?status=failed" className="text-sm text-blue-500 hover:underline">
-            View failed →
-          </Link>
-        </div>
-      </div>
-
-      {/* Quick Actions */}
-      <div className="bg-white rounded-lg shadow p-6 mb-8">
-        <h2 className="text-xl font-semibold mb-4">Quick Actions</h2>
-        <div className="flex gap-4">
-          <Link
-            to="/ingest/sources/new"
-            className="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700"
+    <div data-testid="ingest-dashboard" style={pageContainerStyle}>
+      {/* Header */}
+      <div style={styles.header}>
+        <h2 style={styles.title}>Ingest</h2>
+        <div style={styles.quickActions}>
+          <button
+            style={styles.linkBtn}
+            onClick={() => navigate('/ingest/sources')}
+          >
+            All Sources
+          </button>
+          <button
+            style={saveBtnStyle(false)}
+            onClick={() => navigate('/ingest/sources')}
+            data-testid="add-source-btn"
           >
             Add Source
-          </Link>
-          <Link
-            to="/ingest/monitor"
-            className="px-4 py-2 bg-gray-200 text-gray-800 rounded hover:bg-gray-300"
-          >
-            Monitor Syncs
-          </Link>
+          </button>
         </div>
       </div>
 
-      {/* Recent Activity - Placeholder */}
-      <div className="bg-white rounded-lg shadow p-6">
-        <h2 className="text-xl font-semibold mb-4">Recent Activity</h2>
-        <p className="text-gray-500">No recent activity</p>
+      {/* Error banner */}
+      {error && (
+        <div style={styles.errorBanner} role="alert">
+          <span style={{ fontSize: 13, fontWeight: 500 }}>Failed to load ingest data.</span>
+          <button onClick={handleRetry} style={styles.retryBtn}>Retry</button>
+        </div>
+      )}
+
+      {/* Summary cards */}
+      <div style={styles.cardsRow}>
+        <div style={styles.card}>
+          <span style={styles.cardLabel}>Sources</span>
+          <span style={styles.cardValue}>{stats.total}</span>
+          <span style={styles.cardSub}>
+            {stats.active} active, {stats.paused} paused{stats.errored > 0 ? `, ${stats.errored} error` : ''}
+          </span>
+        </div>
+        <div style={styles.card}>
+          <span style={styles.cardLabel}>In Queue</span>
+          <span style={{ ...styles.cardValue, color: stats.queued > 0 ? colors.state.awaiting : colors.textPrimary }}>
+            {stats.queued}
+          </span>
+          <span style={styles.cardSub}>items processing</span>
+        </div>
+        <div style={styles.card}>
+          <span style={styles.cardLabel}>Completed (24h)</span>
+          <span style={{ ...styles.cardValue, color: stats.recentDone > 0 ? colors.state.completed : colors.textPrimary }}>
+            {stats.recentDone}
+          </span>
+          <span style={styles.cardSub}>items ingested</span>
+        </div>
+        <div style={styles.card}>
+          <span style={styles.cardLabel}>Errors</span>
+          <span style={{ ...styles.cardValue, color: stats.failed > 0 ? colors.state.failed : colors.textPrimary }}>
+            {stats.failed}
+          </span>
+          <span style={styles.cardSub}>items failed</span>
+        </div>
+      </div>
+
+      {/* Recent Activity */}
+      <div style={styles.section}>
+        <div style={styles.sectionTitle}>Recent Activity</div>
+        {recentActivity.length === 0 ? (
+          <EmptyState
+            icon="📥"
+            title="No recent activity"
+            body="Completed ingest items will appear here."
+          />
+        ) : (
+          <div>
+            {recentActivity.map((item) => (
+              <div key={item.itemId} style={styles.activityRow}>
+                <span style={styles.activityPath} title={item.sourcePath}>
+                  {item.sourcePath}
+                </span>
+                <Chip tone="success" size="xs">done</Chip>
+                <span style={styles.activityTime}>{relativeTime(item.updatedAt)}</span>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );
-};
+}
