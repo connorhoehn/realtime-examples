@@ -93,12 +93,12 @@ docker_build(
 
 # --- Build platform-api Docker image ---
 # Lives at ../platform-api (sibling directory). Build context is the parent
-# directory so Docker can COPY both platform-api/ and distributed-core/.
+# directory. Dependencies are fetched from GitHub during npm install.
 docker_build(
     'platform-api',
     '..',
     dockerfile='../platform-api/Dockerfile',
-    only=['platform-api', 'distributed-core', 'event-catalog'],
+    only=['platform-api'],
     live_update=[
         sync('../platform-api/src', '/app/src'),
         run(
