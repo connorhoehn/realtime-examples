@@ -24,6 +24,7 @@ interface MockModule {
   getPendingApprovals: jest.Mock;
   getMetrics: jest.Mock;
   getDashboardData: jest.Mock;
+  resumeFromStep: jest.Mock;
 }
 
 function makeMockModule(): MockModule {
@@ -37,6 +38,7 @@ function makeMockModule(): MockModule {
     getPendingApprovals: jest.fn(),
     getMetrics: jest.fn(),
     getDashboardData: jest.fn(),
+    resumeFromStep: jest.fn(),
   };
 }
 
@@ -221,6 +223,45 @@ describe('createBridge — cancelRun() / resolveApproval()', () => {
     const mod = makeMockModule();
     await bridge(mod).resolveApproval('run-1', 'step-2', 'u-3', 'reject');
     expect(mod.resolveApproval).toHaveBeenCalledWith('run-1', 'step-2', 'u-3', 'reject', undefined);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// resumeFromStep() — hub#2223 pass-through
+// ---------------------------------------------------------------------------
+
+describe('createBridge — resumeFromStep()', () => {
+  test('forwards (runId, fromNodeId, options) and resolves with the run snapshot', async () => {
+    const mod = makeMockModule();
+    const snapshot = { id: 'run-abc', status: 'completed', replayAttempts: 1 };
+    mod.resumeFromStep.mockResolvedValue(snapshot);
+
+    const out = await bridge(mod).resumeFromStep!('run-abc', 'node-7', {
+      breakpoints: ['node-9'],
+    });
+
+    expect(out).toEqual(snapshot);
+    expect(mod.resumeFromStep).toHaveBeenCalledWith('run-abc', 'node-7', {
+      breakpoints: ['node-9'],
+    });
+  });
+
+  test('forwards without options when undefined', async () => {
+    const mod = makeMockModule();
+    mod.resumeFromStep.mockResolvedValue({ id: 'run-abc', replayAttempts: 2 });
+
+    await bridge(mod).resumeFromStep!('run-abc', 'node-7');
+
+    expect(mod.resumeFromStep).toHaveBeenCalledWith('run-abc', 'node-7', undefined);
+  });
+
+  test('rejects when the underlying module rejects (e.g. InvalidRunStateError)', async () => {
+    const mod = makeMockModule();
+    mod.resumeFromStep.mockRejectedValue(new Error('run is not in a resumable state'));
+
+    await expect(
+      bridge(mod).resumeFromStep!('run-abc', 'node-7'),
+    ).rejects.toThrow(/resumable/);
   });
 });
 

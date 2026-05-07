@@ -697,6 +697,33 @@ function reduceEvent(
         [ev.runId]: { ...withStepUpdate, status: 'awaiting_approval' },
       };
     }
+    case 'pipeline.run.resumed-from-step': {
+      // hub#2223: a previously-failed run was restarted from `fromNodeId`.
+      // Bump replayAttempts and append to the resume history so the run
+      // detail page can render the live banner without manual refresh. The
+      // executor will follow up with `pipeline.run.started` (or step events
+      // if it skips re-emitting started) once dispatch enters fromNodeId,
+      // which puts status back to `running` via the existing reducer.
+      const ev = payload as PipelineEventMap['pipeline.run.resumed-from-step'];
+      const run = state[ev.runId];
+      if (!run) return state;
+      const entry = {
+        fromNodeId: ev.fromNodeId,
+        ...(ev.originalFailedStepId
+          ? { originalFailedStepId: ev.originalFailedStepId }
+          : {}),
+        at: ev.at,
+      };
+      return {
+        ...state,
+        [ev.runId]: {
+          ...run,
+          status: 'running',
+          replayAttempts: (run.replayAttempts ?? 0) + 1,
+          resumeHistory: [...(run.resumeHistory ?? []), entry],
+        },
+      };
+    }
     case 'pipeline.approval.recorded': {
       const ev = payload as PipelineEventMap['pipeline.approval.recorded'];
       const run = state[ev.runId];

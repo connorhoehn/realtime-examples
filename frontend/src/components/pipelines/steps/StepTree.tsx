@@ -9,6 +9,12 @@ export interface StepTreeProps {
   edges?: PipelineEdge[];
   /** When provided, each step renders a "Retry from here" action. */
   onRetryFromStep?: (stepId: string) => void;
+  /**
+   * hub#2223: when provided, each step renders a "Resume from here" action
+   * that calls back with the step's nodeId. The caller (the run-detail page)
+   * gates whether this is set based on run.status === 'failed'.
+   */
+  onResumeFromStep?: (stepId: string) => void;
 }
 
 export interface StepTreeNode {
@@ -18,7 +24,7 @@ export interface StepTreeNode {
   children: StepTreeNode[];
 }
 
-export function StepTree({ steps, nodeDataMap, edges, onRetryFromStep }: StepTreeProps) {
+export function StepTree({ steps, nodeDataMap, edges, onRetryFromStep, onResumeFromStep }: StepTreeProps) {
   const tree = useMemo(() => {
     const sorted = Object.entries(steps).sort(([, a], [, b]) => {
       const aT = a.completedAt ? Date.parse(a.completedAt) - (a.durationMs ?? 0) : 0;
@@ -162,6 +168,7 @@ export function StepTree({ steps, nodeDataMap, edges, onRetryFromStep }: StepTre
             nodeType={resolveNode(node.stepId)?.type ?? 'unknown'}
             nodeConfig={resolveNode(node.stepId)?.data}
             onRetryFromStep={onRetryFromStep}
+            onResumeFromStep={onResumeFromStep}
           />
           {node.children.length > 0 && (
             <div style={{ marginLeft: 36, paddingLeft: 20, borderLeft: `2px dashed ${colors.border}`, marginBottom: 4 }}>

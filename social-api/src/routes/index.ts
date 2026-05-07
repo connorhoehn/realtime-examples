@@ -33,6 +33,8 @@ import {
 } from './pipelineTriggers';
 import { pipelineReplayRouter } from './pipelineReplay';
 import { pipelineRetryRouter, pipelineRunActionsRouter } from './pipelineRetry';
+import { pipelineResumeRouter } from './pipelineResume';
+import { pipelineBreakpointPatchRouter } from './pipelineBreakpointPatch';
 import { pipelineValidationRouter } from './pipelineValidation';
 import { pipelineInspectorRouter } from './pipelineInspector';
 import { pipelineDLQRouter } from './pipelineDLQ';
@@ -137,10 +139,22 @@ router.use('/pipelines/:pipelineId/runs', pipelineTriggersRouter);
 router.use('/pipelines/:pipelineId/runs/:runId/replay', pipelineReplayRouter);
 // Retry from node — POST /api/pipelines/:pipelineId/runs/:runId/retry/:nodeId.
 router.use('/pipelines/:pipelineId/runs/:runId/retry', pipelineRetryRouter);
+// hub#2223 — Resume a failed run from `?fromNodeId=<id>` (re-enters the same
+// run via PipelineModule.resumeFromStep, preserving accumulated context).
+// Must precede the more general `/pipelines/:pipelineId/runs/:runId` mount
+// below so the action segment is matched first.
+router.use('/pipelines/:pipelineId/runs/:runId/resume', pipelineResumeRouter);
 // Run-level actions (force-fail, etc.) — POST /api/pipelines/:pipelineId/runs/:runId/<action>.
 router.use('/pipelines/:pipelineId/runs/:runId', pipelineRunActionsRouter);
 // Debug breakpoint resolve — POST /api/pipelines/:pipelineId/runs/:runId/breakpoint/:stepId/resolve.
 router.use('/pipelines/:pipelineId/runs/:runId/breakpoint/:stepId/resolve', pipelineBreakpointRouter);
+// hub#2226 edit-and-continue:
+//   POST   /api/pipelines/:pipelineId/runs/:runId/breakpoint/:stepId/patch
+//   DELETE /api/pipelines/:pipelineId/runs/:runId/breakpoint/:stepId/patch/:patchId
+router.use(
+  '/pipelines/:pipelineId/runs/:runId/breakpoint/:stepId/patch',
+  pipelineBreakpointPatchRouter,
+);
 // Cancel — POST /api/pipelines/:runId/cancel. Mounted at the same level
 // as approvals; both are run-scoped (not pipeline-scoped).
 router.use('/pipelines/:runId/cancel', pipelineCancelRouter);

@@ -12,9 +12,15 @@ export interface StepThreadProps {
   nodeConfig?: Record<string, unknown>;
   /** When provided, renders a "Retry from here" action in the expanded panel. */
   onRetryFromStep?: (stepId: string) => void;
+  /**
+   * hub#2223: when provided, renders a "Resume from here" action that
+   * re-enters the current run via PipelineModule.resumeFromStep. The page
+   * gates this behind `run.status === 'failed'` before passing the handler.
+   */
+  onResumeFromStep?: (stepId: string) => void;
 }
 
-export function StepThread({ stepId, step, index, nodeType, nodeConfig, onRetryFromStep }: StepThreadProps) {
+export function StepThread({ stepId, step, index, nodeType, nodeConfig, onRetryFromStep, onResumeFromStep }: StepThreadProps) {
   const [expanded, setExpanded] = useState(false);
 
   const output = step.output as Record<string, unknown> | undefined;
@@ -256,27 +262,59 @@ export function StepThread({ stepId, step, index, nodeType, nodeConfig, onRetryF
             </StepSection>
           )}
 
-          {/* Retry-from-step affordance — only when caller wires in the handler */}
-          {onRetryFromStep && (
-            <div style={{ padding: '10px 16px', borderTop: `1px solid ${colors.border}`, display: 'flex', justifyContent: 'flex-end' }}>
-              <button
-                type="button"
-                data-testid={`retry-from-step-${stepId}`}
-                onClick={(e) => { e.stopPropagation(); onRetryFromStep(stepId); }}
-                style={{
-                  padding: '5px 12px',
-                  fontSize: 12,
-                  fontWeight: 500,
-                  border: `1px solid ${colors.primary}`,
-                  background: 'transparent',
-                  color: colors.primary,
-                  borderRadius: 4,
-                  cursor: 'pointer',
-                  fontFamily: 'inherit',
-                }}
-              >
-                ↻ Retry from here
-              </button>
+          {/* Retry-from-step + Resume-from-step affordances — only rendered
+              when the caller wires in the matching handler. */}
+          {(onRetryFromStep || onResumeFromStep) && (
+            <div
+              style={{
+                padding: '10px 16px',
+                borderTop: `1px solid ${colors.border}`,
+                display: 'flex',
+                justifyContent: 'flex-end',
+                gap: 8,
+              }}
+            >
+              {onResumeFromStep && (
+                <button
+                  type="button"
+                  data-testid={`resume-from-step-${stepId}`}
+                  onClick={(e) => { e.stopPropagation(); onResumeFromStep(stepId); }}
+                  title="Resume the same run from this step (preserves accumulated context)"
+                  style={{
+                    padding: '5px 12px',
+                    fontSize: 12,
+                    fontWeight: 500,
+                    border: `1px solid ${colors.primary}`,
+                    background: colors.primary,
+                    color: '#fff',
+                    borderRadius: 4,
+                    cursor: 'pointer',
+                    fontFamily: 'inherit',
+                  }}
+                >
+                  ↻ Resume from here
+                </button>
+              )}
+              {onRetryFromStep && (
+                <button
+                  type="button"
+                  data-testid={`retry-from-step-${stepId}`}
+                  onClick={(e) => { e.stopPropagation(); onRetryFromStep(stepId); }}
+                  style={{
+                    padding: '5px 12px',
+                    fontSize: 12,
+                    fontWeight: 500,
+                    border: `1px solid ${colors.primary}`,
+                    background: 'transparent',
+                    color: colors.primary,
+                    borderRadius: 4,
+                    cursor: 'pointer',
+                    fontFamily: 'inherit',
+                  }}
+                >
+                  ↻ Retry from here
+                </button>
+              )}
             </div>
           )}
         </div>

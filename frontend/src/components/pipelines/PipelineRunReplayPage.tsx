@@ -32,6 +32,7 @@ import {
 import { usePipelineRunChannelSubscription } from './context/WebSocketEventAdapter';
 import { duplicatePipeline } from './persistence/pipelineStorage';
 import { retryFromNode } from '../../api/pipelineRetry';
+import { resumeFromStep } from '../../api/pipelineResume';
 import Banner from '../shared/Banner';
 import Chip from '../shared/Chip';
 import ConfirmDialog from '../shared/ConfirmDialog';
@@ -230,6 +231,35 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
       setRetryInFlight(false);
     }
   }, [retryModal, run, pipelineId, navigate]);
+
+  // ── Resume from here (hub#2223) ──────────────────────────────────────
+  // Distinct from retry-from-node: resume re-enters the SAME run via
+  // PipelineModule.resumeFromStep, preserving accumulated context. Only
+  // surfaced for failed runs.
+  const [resumeInFlight, setResumeInFlight] = useState<string | null>(null);
+  const [resumeError, setResumeError] = useState<string | null>(null);
+  const [resumeToast, setResumeToast] = useState<string | null>(null);
+
+  const handleResumeFromHere = useCallback(async (nodeId: string) => {
+    if (!run) return;
+    setResumeError(null);
+    setResumeInFlight(nodeId);
+    try {
+      const resp = await resumeFromStep(pipelineId, run.id, nodeId);
+      setResumeToast(
+        `Resumed from ${nodeId.slice(0, 10)}${nodeId.length > 10 ? '…' : ''} (replay #${resp.replayAttempts})`,
+      );
+      // Auto-dismiss the toast after a short window so it doesn't linger.
+      setTimeout(() => setResumeToast(null), 4000);
+      // Stay on the same run-detail page — the resumed-from-step event
+      // will live-update replayAttempts via the context reducer.
+      navigate(`/pipelines/${pipelineId}/runs/${run.id}`);
+    } catch (err) {
+      setResumeError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setResumeInFlight(null);
+    }
+  }, [run, pipelineId, navigate]);
 
   // ── Re-run ───────────────────────────────────────────────────────────
   const handleReRun = useCallback(async () => {
@@ -516,6 +546,62 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
             </Banner>
           )}
 
+          {resumeError && (
+            <Banner title="Resume failed:" style={{ marginBottom: 16 }} data-testid="resume-error-banner">
+              {resumeError}
+            </Banner>
+          )}
+
+          {/* hub#2223: replay history strip — surfaces when the run has
+              been resumed at least once. */}
+          {(run.replayAttempts ?? 0) > 0 && (
+            <Banner
+              title="Resumed from a previous failure"
+              style={{ marginBottom: 16 }}
+              data-testid="resume-history-banner"
+            >
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <div>
+                  {run.error?.nodeId && run.error.nodeId !== 'unknown' && (
+                    <>Originally failed at <code>{run.error.nodeId.slice(0, 12)}</code> — </>
+                  )}
+                  Resumed {run.replayAttempts} time{run.replayAttempts === 1 ? '' : 's'}.
+                  {run.resumeHistory && run.resumeHistory.length > 0 && (
+                    <>
+                      {' '}Most recent: from{' '}
+                      <code>{run.resumeHistory[run.resumeHistory.length - 1].fromNodeId.slice(0, 12)}</code>
+                      {' '}at {formatDate(run.resumeHistory[run.resumeHistory.length - 1].at)}.
+                    </>
+                  )}
+                </div>
+                {run.resumeHistory && run.resumeHistory.length > 1 && (
+                  <ol
+                    style={{
+                      margin: 0,
+                      paddingLeft: 18,
+                      fontSize: 11,
+                      color: colors.textTertiary,
+                      lineHeight: 1.6,
+                    }}
+                    data-testid="resume-history-timeline"
+                  >
+                    {run.resumeHistory.map((h, i) => (
+                      <li key={`${h.fromNodeId}-${h.at}-${i}`}>
+                        from <code>{h.fromNodeId.slice(0, 12)}</code> at {formatDate(h.at)}
+                      </li>
+                    ))}
+                  </ol>
+                )}
+              </div>
+            </Banner>
+          )}
+
+          {resumeToast && (
+            <Banner title="Resumed" style={{ marginBottom: 16 }} data-testid="resume-toast">
+              {resumeToast}
+            </Banner>
+          )}
+
           {run.error && (
             <Banner title="Run failed:" style={{ marginBottom: 16 }}>
               {run.error.message}
@@ -523,6 +609,18 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
                 <span style={{ marginLeft: 8, fontSize: 11, color: '#b91c1c' }}>
                   at node {run.error.nodeId.slice(0, 8)}
                 </span>
+              )}
+              {run.status === 'failed' && run.error.nodeId && run.error.nodeId !== 'unknown' && (
+                <div style={{ marginTop: 8 }}>
+                  <Button
+                    onClick={() => handleResumeFromHere(run.error!.nodeId)}
+                    disabled={resumeInFlight !== null}
+                    data-testid="resume-from-here-button"
+                    title={`Resume this run from "${run.error.nodeId}" using its accumulated upstream context`}
+                  >
+                    {resumeInFlight === run.error.nodeId ? 'Resuming…' : '↻ Resume from here'}
+                  </Button>
+                </div>
               )}
             </Banner>
           )}
@@ -533,6 +631,7 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
             nodeDataMap={nodeDataMap}
             edges={definition?.edges}
             onRetryFromStep={openRetryModal}
+            onResumeFromStep={run.status === 'failed' ? handleResumeFromHere : undefined}
           />
         </div>
       </div>

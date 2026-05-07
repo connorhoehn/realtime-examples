@@ -53,7 +53,13 @@ import type { GatewayMessage, PipelineEventFrame } from '../../../types/gateway'
 // Keep this map small — only events whose colon→dot canonicalisation produces
 // a name that doesn't match a PipelineEventMap key need an entry here.
 const WIRE_EVENTTYPE_ALIASES: Readonly<Record<string, keyof PipelineEventMap>> = Object.freeze({
+  // Legacy reserved (no producer in DC) — Phase 5 placeholder.
   'pipeline.run.resume-from-step': 'pipeline.run.resumeFromStep',
+  // hub#2223: producer-backed canonical past-tense form. Kebab-from-the-wire
+  // already maps directly into the PipelineEventMap key, but keep an explicit
+  // identity entry here for documentation purposes (the function below
+  // collapses to the input when the alias is the same string).
+  'pipeline.run.resumed-from-step': 'pipeline.run.resumed-from-step',
 });
 
 /**

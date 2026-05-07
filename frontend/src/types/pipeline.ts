@@ -353,6 +353,28 @@ export interface PipelineRun {
   estimatedCostUsd?: number;
   /** ISO timestamp set by StuckRunDetector when the run hasn't emitted events past the threshold. */
   stuckAt?: string;
+  /**
+   * hub#2223: monotonic count of `resumeFromStep` invocations against this
+   * run. Defaults to undefined / 0 on a fresh run; the executor increments
+   * it each time the run is restarted from a specific step. Surfaces in the
+   * run-detail page so operators can see at a glance that a run was replayed.
+   */
+  replayAttempts?: number;
+  /**
+   * hub#2223: history of resume-from-step invocations on this run. Populated
+   * by the `pipeline:run:resumed-from-step` event handler in
+   * PipelineRunsContext so the run-detail banner can render an at-a-glance
+   * timeline of replays.
+   */
+  resumeHistory?: ResumeFromStepEntry[];
+}
+
+/** A single resume-from-step entry on a PipelineRun (hub#2223). */
+export interface ResumeFromStepEntry {
+  fromNodeId: string;
+  /** The step that originally failed when this resumption was triggered, if known. */
+  originalFailedStepId?: string;
+  at: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -492,6 +514,24 @@ export type PipelineEventMap = {
     runId: string;
     at: string;
   };
+  /**
+   * hub#2223: emitted by the executor when a previously-failed run is
+   * restarted from `fromNodeId` via `PipelineModule.resumeFromStep`. The
+   * canonical wire name is `pipeline:run:resumed-from-step` (DC source);
+   * after the gateway's `:` → `.` mapping that becomes
+   * `pipeline.run.resumed-from-step`. The legacy alias
+   * `pipeline.run.resumeFromStep` (camelCase) was a placeholder for the
+   * pre-producer Phase 5 stub and has no producer; the past-tense kebab
+   * form is the one consumers should key on.
+   */
+  'pipeline.run.resumed-from-step': {
+    runId: string;
+    fromNodeId: string;
+    /** The stepId that originally failed and triggered this resumption, if known. */
+    originalFailedStepId?: string;
+    at: string;
+  };
+  /** @deprecated Use `pipeline.run.resumed-from-step`. Kept for stale callers. */
   'pipeline.run.resumeFromStep': {
     runId: string;
     fromNodeId: string;

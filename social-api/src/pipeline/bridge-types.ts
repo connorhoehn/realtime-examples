@@ -6,6 +6,8 @@ import type {
   QueueInspector,
   DeadLetterQueue,
   ApplicationModuleDashboardData,
+  ContextPatch,
+  PatchResult,
 } from 'distributed-core';
 
 export interface PipelineRunSnapshot extends Omit<Partial<DCPipelineRunSnapshot>, 'status'> {
@@ -36,6 +38,45 @@ export interface PipelineBridge {
     stepId: string,
     action?: 'continue' | 'step_over' | 'resume_all',
   ): void;
+  /**
+   * hub#2223: restart a previously-failed run from `fromNodeId` without
+   * re-running its succeeded upstream steps. Delegates to
+   * `PipelineModule.resumeFromStep`. Returns the terminal `PipelineRun`
+   * snapshot after the resumed dispatch loop settles. Throws when the run
+   * is unknown to this node, or when the run is not in a resumable state.
+   */
+  resumeFromStep?(
+    runId: string,
+    fromNodeId: string,
+    options?: { breakpoints?: string[]; allowCompleted?: boolean },
+  ): Promise<unknown>;
+  /**
+   * hub#2226: edit-and-continue. Apply a patch to the run's accumulated
+   * context while the run is paused at `stepId`'s breakpoint. Returns the
+   * `PatchResult` from the executor — pre/post snapshots and validator
+   * outcome. When `validation.ok === false` the patch was NOT applied;
+   * the route surfaces a 422 with the reason. Throws
+   * `InvalidRunStateError` when the run isn't paused at `stepId`, and
+   * `PatchValidationError` for malformed payloads (incl. `mode: 'jsonPatch'`
+   * which is rejected in v1).
+   */
+  patchPausedContext?(
+    runId: string,
+    stepId: string,
+    patch: ContextPatch,
+    appliedBy?: string,
+  ): Promise<PatchResult>;
+  /**
+   * hub#2226: revert a previously-applied paused-run patch. Only legal
+   * while the run is still paused at the same `stepId` — once execution
+   * resumes past `pausedAtNodeId` patches become permanent and this
+   * throws `InvalidRunStateError`.
+   */
+  revertContextPatch?(
+    runId: string,
+    stepId: string,
+    patchId: string,
+  ): Promise<void>;
   getRun(runId: string): Promise<PipelineRunSnapshot | null> | PipelineRunSnapshot | null;
   getHistory(runId: string, fromVersion: number): Promise<BusEvent[]> | BusEvent[];
   resolveApproval(

@@ -35,6 +35,8 @@ import type {
   QueueInspector,
   DeadLetterQueue,
   StepExecution,
+  ContextPatch,
+  PatchResult,
 } from 'distributed-core';
 import { wrap, InMemoryQueueInspector } from 'distributed-core';
 import type {
@@ -241,6 +243,82 @@ export function createBridge(
 
     resolveBreakpoint(runId: string, stepId: string, action: 'continue' | 'step_over' | 'resume_all' = 'continue'): void {
       module.resolveBreakpoint(runId, stepId, action);
+    },
+
+    // hub#2223: restart a previously-failed run from `fromNodeId`. The
+    // PipelineModule enforces the resumable-state contract via
+    // `InvalidRunStateError`; we surface the same error here so the route can
+    // map it to a 4xx. Returns the terminal `PipelineRun` snapshot.
+    //
+    // Structural call against the module — `PipelineModule.resumeFromStep`
+    // shipped in distributed-core hub#2222 (post-v0.14.2). We cast through
+    // `unknown` so this code compiles against the v0.14.2 type surface that's
+    // currently pinned; at runtime the method is present on the actual
+    // module instance once the pin is bumped to the post-2222 release.
+    async resumeFromStep(
+      runId: string,
+      fromNodeId: string,
+      options?: { breakpoints?: string[]; allowCompleted?: boolean },
+    ): Promise<unknown> {
+      const m = module as unknown as {
+        resumeFromStep?: (
+          runId: string,
+          fromNodeId: string,
+          options?: { breakpoints?: string[]; allowCompleted?: boolean },
+        ) => Promise<unknown>;
+      };
+      if (typeof m.resumeFromStep !== 'function') {
+        throw new Error(
+          'PipelineModule.resumeFromStep is unavailable. Bump distributed-core to a version that includes hub#2222.',
+        );
+      }
+      return m.resumeFromStep(runId, fromNodeId, options);
+    },
+
+    // hub#2226: edit-and-continue. Both methods structural-cast against the
+    // module so this code compiles against pre-2226 type pins; at runtime the
+    // method must exist on the actual module instance once the pin is bumped
+    // to a version including the executor commit (eee7ab2).
+    async patchPausedContext(
+      runId: string,
+      stepId: string,
+      patch: ContextPatch,
+      appliedBy?: string,
+    ): Promise<PatchResult> {
+      const m = module as unknown as {
+        patchPausedContext?: (
+          runId: string,
+          stepId: string,
+          patch: ContextPatch,
+          appliedBy?: string,
+        ) => Promise<PatchResult>;
+      };
+      if (typeof m.patchPausedContext !== 'function') {
+        throw new Error(
+          'PipelineModule.patchPausedContext is unavailable. Bump distributed-core to a version that includes hub#2226.',
+        );
+      }
+      return m.patchPausedContext(runId, stepId, patch, appliedBy);
+    },
+
+    async revertContextPatch(
+      runId: string,
+      stepId: string,
+      patchId: string,
+    ): Promise<void> {
+      const m = module as unknown as {
+        revertContextPatch?: (
+          runId: string,
+          stepId: string,
+          patchId: string,
+        ) => Promise<void>;
+      };
+      if (typeof m.revertContextPatch !== 'function') {
+        throw new Error(
+          'PipelineModule.revertContextPatch is unavailable. Bump distributed-core to a version that includes hub#2226.',
+        );
+      }
+      return m.revertContextPatch(runId, stepId, patchId);
     },
 
     getPendingApprovals(): PendingApprovalRow[] {
