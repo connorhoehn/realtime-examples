@@ -120,13 +120,52 @@ describe('createBridge — getRun()', () => {
     expect(mod.getRun).toHaveBeenCalledWith('run-abc');
   });
 
+  test('accepts the live PipelineRun shape (uses `id`, not `runId`) and projects to runId', () => {
+    // PipelineExecutor.getCurrentRun() returns the internal PipelineRun shape,
+    // which uses `id` for the run identifier (see distributed-core
+    // `applications/pipeline/types.ts` PipelineRun.id). The bridge must accept
+    // it and surface it as `runId` for downstream snapshot consumers.
+    const mod = makeMockModule();
+    mod.getRun.mockReturnValue({
+      id: 'run-live',
+      pipelineId: 'p-1',
+      status: 'awaiting_approval',
+      startedAt: '2026-05-01T00:00:00Z',
+      steps: {
+        'step-A': {
+          nodeId: 'step-A',
+          status: 'completed',
+          output: { foo: 'bar' },
+        },
+      },
+      context: { hello: 'world' },
+    });
+    const b = bridge(mod);
+
+    const snap = b.getRun('run-live');
+    expect(snap).not.toBeNull();
+    expect(snap).toMatchObject({
+      runId: 'run-live',
+      pipelineId: 'p-1',
+      status: 'awaiting_approval',
+    });
+    // Live steps must propagate through unchanged (with output) so the v2
+    // run-detail endpoint and the pending-approvals enrichment surface the
+    // mid-execution step state.
+    const steps = (snap as unknown as { steps?: Record<string, { output?: unknown }> }).steps;
+    expect(steps?.['step-A']?.output).toEqual({ foo: 'bar' });
+    expect(
+      (snap as unknown as { context?: Record<string, unknown> }).context,
+    ).toEqual({ hello: 'world' });
+  });
+
   test('returns null when the module returns null', () => {
     const mod = makeMockModule();
     mod.getRun.mockReturnValue(null);
     expect(bridge(mod).getRun('run-x')).toBeNull();
   });
 
-  test('returns null when the module returns a malformed shape (missing runId)', () => {
+  test('returns null when the module returns a malformed shape (missing both id and runId)', () => {
     const mod = makeMockModule();
     mod.getRun.mockReturnValue({ pipelineId: 'p-1' });
     expect(bridge(mod).getRun('run-x')).toBeNull();
@@ -136,6 +175,32 @@ describe('createBridge — getRun()', () => {
     const mod = makeMockModule();
     mod.getRun.mockReturnValue(undefined);
     expect(bridge(mod).getRun('run-x')).toBeNull();
+  });
+
+  test('does not mutate the executor-owned run object', () => {
+    // The live PipelineRun reference is owned by PipelineExecutor — the
+    // bridge must not write `errorCategory`/`retryability` onto it.
+    const mod = makeMockModule();
+    const liveRun = {
+      id: 'run-live',
+      pipelineId: 'p-1',
+      status: 'failed',
+      startedAt: '2026-05-01T00:00:00Z',
+      error: { message: 'fetch failed', nodeId: 'step-A' },
+    };
+    mod.getRun.mockReturnValue(liveRun);
+
+    const snap = bridge(mod).getRun('run-live') as unknown as {
+      error?: { errorCategory?: string; retryability?: string };
+    };
+    expect(snap.error?.errorCategory).toBeDefined();
+    // Original object stays clean.
+    expect(
+      (liveRun.error as Record<string, unknown>)['errorCategory'],
+    ).toBeUndefined();
+    expect(
+      (liveRun.error as Record<string, unknown>)['retryability'],
+    ).toBeUndefined();
   });
 });
 

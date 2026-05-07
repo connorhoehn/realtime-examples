@@ -146,29 +146,46 @@ function parseStoredError(stored: string): { message: string; nodeId: string; er
 }
 
 // PipelineModule.getRun returns a `PipelineRun` shape from distributed-core's
-// types. The fields we care about for `PipelineRunSnapshot` (runId, pipelineId,
-// status, startedAt, finishedAt, error) line up; the unknown shape elsewhere
-// passes through `[k: string]: unknown`.
+// internal types. That shape uses `id` (not `runId`) as the run identifier,
+// while the `applicationData` envelope produced by `listActiveRuns` uses
+// `runId`. Both arrive here, so we accept either spelling and project to the
+// `runId`-keyed `PipelineRunSnapshot` the social-api routes consume.
 //
-// Error classification: distributed-core emits `PipelineRunError` with `message`
-// and `stack` but no structured category. We add `errorCategory` here so operators
-// can triage failures (NetworkError vs TimeoutError vs LLMError) without parsing
-// stack traces.
+// Returns a SHALLOW COPY rather than mutating the input — the live
+// `PipelineRun` from `module.getRun()` is the executor's own object, and
+// downstream callers (HTTP serialization, JSON.stringify) must not be able
+// to mutate executor state through the snapshot reference.
+//
+// Error classification: distributed-core emits `PipelineRunError` with
+// `message` and `stack` but no structured category. We add `errorCategory`
+// + `retryability` here so operators can triage failures (NetworkError vs
+// TimeoutError vs LLMError) without parsing stack traces.
 function toRunSnapshot(run: unknown): PipelineRunSnapshot | null {
   if (!run || typeof run !== 'object') return null;
   const r = run as Record<string, unknown>;
-  if (typeof r['runId'] !== 'string' || typeof r['pipelineId'] !== 'string') return null;
 
-  // Classify error if present
+  // Accept either `runId` (snapshot/applicationData shape) or `id` (live
+  // PipelineRun shape from PipelineExecutor.getCurrentRun()).
+  const runId =
+    typeof r['runId'] === 'string'
+      ? (r['runId'] as string)
+      : typeof r['id'] === 'string'
+        ? (r['id'] as string)
+        : undefined;
+  if (runId === undefined || typeof r['pipelineId'] !== 'string') return null;
+
+  // Shallow copy so we never mutate the executor's live run object.
+  const snap: Record<string, unknown> = { ...r, runId };
+
+  // Classify error if present (on the copy, never the input).
   const error = r['error'] as { message?: string; stack?: string; nodeId?: string } | undefined;
   if (error && typeof error.message === 'string') {
     const errorCategory = classifyPipelineError(error.message, error.stack);
     const retryability = classifyRetryability(errorCategory, error.message);
-    (r['error'] as Record<string, unknown>)['errorCategory'] = errorCategory;
-    (r['error'] as Record<string, unknown>)['retryability'] = retryability;
+    snap['error'] = { ...error, errorCategory, retryability };
   }
 
-  return r as unknown as PipelineRunSnapshot;
+  return snap as unknown as PipelineRunSnapshot;
 }
 
 export function createBridge(
