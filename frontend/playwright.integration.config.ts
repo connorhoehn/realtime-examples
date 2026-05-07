@@ -21,7 +21,7 @@ export default defineConfig({
   retries: 0,
   reporter: 'line',
   use: {
-    baseURL: process.env.PLAYWRIGHT_BASE_URL ?? 'http://localhost:5174',
+    baseURL: process.env.PLAYWRIGHT_BASE_URL ?? 'http://localhost:15174',
     headless: true,
     ignoreHTTPSErrors: true,
   },

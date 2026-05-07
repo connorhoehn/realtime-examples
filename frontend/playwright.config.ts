@@ -18,7 +18,7 @@ export default defineConfig({
   retries: 0,
   reporter: 'line',
   use: {
-    baseURL: process.env.PLAYWRIGHT_BASE_URL ?? 'http://localhost:5174',
+    baseURL: process.env.PLAYWRIGHT_BASE_URL ?? 'http://localhost:15174',
     headless: true,
     // We intentionally ignore HTTPS errors and do NOT wait for idle network —
     // the app fires WS + social-api requests at a non-running backend and

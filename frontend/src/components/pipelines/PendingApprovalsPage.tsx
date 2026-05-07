@@ -179,40 +179,46 @@ function findLatestLlmResponse(
   return best ? { stepId: best.stepId, response: best.response } : null;
 }
 
+const CONTEXT_SKIP_KEYS = new Set([
+  'steps', 'response', 'tokensIn', 'tokensOut',
+  'result', 'ok', 'simulated', 'notificationId',
+  'actionType', 'config',
+]);
+
 function extractReviewContext(
   ctx: Record<string, unknown> | undefined,
   steps?: RunStepsData,
+  latestLlmStepId?: string,
 ): Array<{ label: string; value: string }> {
   const items: Array<{ label: string; value: string }> = [];
+  const seen = new Set<string>();
 
   if (ctx) {
-    const stepsCtx = ctx.steps as Record<string, unknown> | undefined;
     for (const [key, val] of Object.entries(ctx)) {
-      if (key === 'steps' || val == null || val === '') continue;
+      if (CONTEXT_SKIP_KEYS.has(key) || val == null || val === '') continue;
       if (typeof val === 'string') {
+        if (seen.has(val)) continue;
+        seen.add(val);
         items.push({ label: key, value: val });
       } else if (typeof val === 'object') {
-        items.push({ label: key, value: JSON.stringify(val, null, 2) });
-      }
-    }
-    if (stepsCtx && typeof stepsCtx === 'object') {
-      for (const [stepId, output] of Object.entries(stepsCtx)) {
-        if (output == null) continue;
-        const out = output as Record<string, unknown>;
-        if (typeof out.response === 'string' && out.response.trim()) {
-          items.push({ label: `Step ${stepId.slice(0, 8)} response`, value: out.response });
-        }
+        const serialized = JSON.stringify(val, null, 2);
+        if (seen.has(serialized)) continue;
+        seen.add(serialized);
+        items.push({ label: key, value: serialized });
       }
     }
   }
 
   if (items.length === 0 && steps) {
     for (const [stepId, step] of Object.entries(steps)) {
+      if (stepId === latestLlmStepId) continue;
       const out = step.output;
       if (!out) continue;
       for (const [key, val] of Object.entries(out)) {
-        if (val == null || val === '' || key === 'tokensIn' || key === 'tokensOut') continue;
+        if (CONTEXT_SKIP_KEYS.has(key) || val == null || val === '') continue;
         if (typeof val === 'string' && val.trim()) {
+          if (seen.has(val)) continue;
+          seen.add(val);
           items.push({ label: key, value: val });
         }
       }
@@ -223,25 +229,61 @@ function extractReviewContext(
 }
 
 /**
+ * Parse a string that may contain fenced code blocks (```lang\n...\n```)
+ * into segments of plain text and code. Renders code in a styled block.
+ */
+function renderWithCodeBlocks(text: string): React.ReactNode[] {
+  const parts: React.ReactNode[] = [];
+  const regex = /```[\w]*\n?([\s\S]*?)```/g;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  let key = 0;
+  while ((match = regex.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      parts.push(<span key={key++}>{text.slice(lastIndex, match.index).trim()}</span>);
+    }
+    parts.push(
+      <code key={key++} style={{ display: 'block', background: colors.surfaceInset, border: `1px solid ${colors.border}`, borderRadius: 4, padding: '6px 10px', margin: '4px 0', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: 12, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+        {match[1].trim()}
+      </code>,
+    );
+    lastIndex = match.index + match[0].length;
+  }
+  if (lastIndex < text.length) {
+    const tail = text.slice(lastIndex).trim();
+    if (tail) parts.push(<span key={key++}>{tail}</span>);
+  }
+  return parts;
+}
+
+/**
  * Render a single review value. For long strings (>LONG_VALUE_THRESHOLD)
  * the value is wrapped in a `<details>` (default open) so approvers can
- * collapse it once they've skimmed. Markdown-y values get a monospace font
- * so headers / code fences / backticks read correctly without a parser.
+ * collapse it once they've skimmed. Markdown code fences are rendered as
+ * styled code blocks.
  */
 function ReviewValue({ value }: { value: string }) {
-  const monospace = looksMarkdown(value);
+  const hasCodeBlocks = /```/.test(value);
+  const monospace = !hasCodeBlocks && looksMarkdown(value);
   const valueStyle = monospace ? styles.contextItemValueMono : styles.contextItemValue;
+
+  const content = hasCodeBlocks ? (
+    <div style={styles.contextItemValue}>{renderWithCodeBlocks(value)}</div>
+  ) : (
+    <pre style={valueStyle}>{value}</pre>
+  );
+
   if (value.length > LONG_VALUE_THRESHOLD) {
     return (
       <details style={styles.contextItemDetails} open>
         <summary style={styles.contextItemSummary}>
           {`Show / collapse (${value.length} chars)`}
         </summary>
-        <pre style={valueStyle}>{value}</pre>
+        {content}
       </details>
     );
   }
-  return <pre style={valueStyle}>{value}</pre>;
+  return content;
 }
 
 function ApprovalCard({ row, onSubmit, onOpenPipeline }: CardProps) {
@@ -257,8 +299,8 @@ function ApprovalCard({ row, onSubmit, onOpenPipeline }: CardProps) {
 
   const required = row.requiredCount ?? 1;
   const recorded = row.recordedCount ?? 0;
-  const reviewItems = useMemo(() => extractReviewContext(row.runContext, row.runSteps), [row.runContext, row.runSteps]);
   const latestLlm = useMemo(() => findLatestLlmResponse(row.runSteps), [row.runSteps]);
+  const reviewItems = useMemo(() => extractReviewContext(row.runContext, row.runSteps, latestLlm?.stepId), [row.runContext, row.runSteps, latestLlm]);
 
   return (
     <div data-testid={`approval-card-${row.runId}`} style={styles.card}>
