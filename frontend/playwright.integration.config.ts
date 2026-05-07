@@ -4,8 +4,8 @@ import { defineConfig, devices } from '@playwright/test';
 //
 // Unlike playwright.config.ts (which runs against a standalone frontend),
 // this config is for tests that need:
-//   - social-api backend running on http://localhost:3001
-//   - ANTHROPIC_API_KEY set in social-api environment
+//   - platform-api backend running on http://localhost:3001
+//   - ANTHROPIC_API_KEY set in platform-api environment
 //   - WebSocket gateway running
 //
 // Tests in e2e-integration/ assume these prerequisites. Use longer timeouts

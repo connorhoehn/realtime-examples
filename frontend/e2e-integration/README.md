@@ -4,15 +4,15 @@ End-to-end tests that require live backend services. Unlike the regular E2E test
 
 ## Prerequisites
 
-1. **social-api** running on `http://localhost:3001`
+1. **platform-api** running on `http://localhost:3001`
    ```bash
-   cd ../social-api
+   cd ../platform-api
    npm run dev
    ```
 
-2. **ANTHROPIC_API_KEY** set in social-api environment
+2. **ANTHROPIC_API_KEY** set in platform-api environment
    ```bash
-   # In social-api/.env
+   # In platform-api/.env
    ANTHROPIC_API_KEY=sk-ant-...
    ```
 
@@ -68,7 +68,7 @@ Integration tests use longer timeouts (120s test, 30s expect) to accommodate:
 ## Debugging
 
 If tests fail:
-1. Check social-api logs for errors
+1. Check platform-api logs for errors
 2. Verify ANTHROPIC_API_KEY is valid
 3. Ensure WebSocket gateway is running
 4. Check frontend console for errors

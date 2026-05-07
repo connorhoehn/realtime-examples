@@ -4,7 +4,7 @@ interface ImportMetaEnv {
   readonly VITE_COGNITO_USER_POOL_ID: string;
   readonly VITE_COGNITO_CLIENT_ID: string;
   readonly VITE_WS_URL: string;
-  readonly VITE_SOCIAL_API_URL: string;
+  readonly VITE_PLATFORM_API_URL: string;
   readonly VITE_PIPELINE_SOURCE: string;
   readonly VITE_DEV_BYPASS_AUTH: string;
   readonly VITE_VIDEO_ENDPOINT: string;

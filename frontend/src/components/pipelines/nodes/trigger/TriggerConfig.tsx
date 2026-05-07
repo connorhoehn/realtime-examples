@@ -15,16 +15,16 @@ import { parseCron, nextFires } from '../../cron/cronUtils';
 import { useToast } from '../../../shared/ToastProvider';
 import { PipelineEditorContext } from '../../context/PipelineEditorContext';
 
-// Webhook path constraint — must mirror the regex enforced by the social-api
+// Webhook path constraint — must mirror the regex enforced by the platform-api
 // route at /hooks/pipeline/:path. Out of sync = users see a green URL the
 // server rejects with 400. Update both sides together.
 const WEBHOOK_PATH_RE = /^[a-zA-Z0-9_-]{1,64}$/;
 
-// Public webhook host — defaulted to the local social-api so dev environments
-// without VITE_SOCIAL_API_URL still produce an invokable preview URL.
-// Port 13001 matches Tiltfile HOST_PORT_SOCIAL_API.
-const SOCIAL_API_URL =
-  (import.meta.env as Record<string, string>).VITE_SOCIAL_API_URL ??
+// Public webhook host — defaulted to the local platform-api so dev environments
+// without VITE_PLATFORM_API_URL still produce an invokable preview URL.
+// Port 13001 matches Tiltfile HOST_PORT_PLATFORM_API.
+const PLATFORM_API_URL =
+  (import.meta.env as Record<string, string>).VITE_PLATFORM_API_URL ??
   'http://localhost:13001';
 
 export interface TriggerConfigProps {
@@ -118,7 +118,7 @@ export default function TriggerConfig({ data, onChange }: TriggerConfigProps) {
     !WEBHOOK_PATH_RE.test(webhookPathRaw);
   const webhookFullUrl =
     data.triggerType === 'webhook' && WEBHOOK_PATH_RE.test(webhookPathRaw)
-      ? `${SOCIAL_API_URL}/hooks/pipeline/${webhookPathRaw}`
+      ? `${PLATFORM_API_URL}/hooks/pipeline/${webhookPathRaw}`
       : null;
 
   const onCopyWebhookUrl = () => {

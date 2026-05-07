@@ -76,7 +76,7 @@ export interface PipelineRunsValue {
   ) => void;
   /**
    * hub#2226 — edit-and-continue: apply a paused-context patch via
-   * social-api. Resolves the executor's `PatchResult` (`{ patchId, before,
+   * platform-api. Resolves the executor's `PatchResult` (`{ patchId, before,
    * after, validation }`); on a 422 the resolved value's
    * `validation.ok === false` and the caller can show the rejection reason.
    * Throws on non-2xx/422 transport / 404 / 409 errors.
@@ -272,7 +272,7 @@ export function PipelineRunsProvider({ children }: PipelineRunsProviderProps) {
       pipelineId: string,
       payload?: Record<string, unknown>,
     ): Promise<string> => {
-      // Trigger via REST so social-api's PipelineModule runs the pipeline AND
+      // Trigger via REST so platform-api's PipelineModule runs the pipeline AND
       // registerTrigger pre-populates the runs cache for DDB persistence.
       const runId = await triggerViaHttp(pipelineId, payload);
       if (!runId) {
@@ -359,7 +359,7 @@ export function PipelineRunsProvider({ children }: PipelineRunsProviderProps) {
 
   const resolveBreakpoint = useCallback(
     (runId: string, stepId: string, action: 'continue' | 'resume_all' = 'continue'): void => {
-      const baseUrl = (import.meta.env as Record<string, string>).VITE_SOCIAL_API_URL ?? '';
+      const baseUrl = (import.meta.env as Record<string, string>).VITE_PLATFORM_API_URL ?? '';
       // Find the pipelineId from the run record if available.
       const run = runsRef.current[runId];
       const pipelineId = run?.pipelineId ?? 'unknown';
@@ -389,7 +389,7 @@ export function PipelineRunsProvider({ children }: PipelineRunsProviderProps) {
       patch: { mode: 'merge'; values: Record<string, unknown> },
       appliedBy?: string,
     ) => {
-      const baseUrl = (import.meta.env as Record<string, string>).VITE_SOCIAL_API_URL ?? '';
+      const baseUrl = (import.meta.env as Record<string, string>).VITE_PLATFORM_API_URL ?? '';
       const run = runsRef.current[runId];
       const pipelineId = run?.pipelineId ?? 'unknown';
       const url = `${baseUrl}/api/pipelines/${encodeURIComponent(pipelineId)}/runs/${encodeURIComponent(runId)}/breakpoint/${encodeURIComponent(stepId)}/patch`;
@@ -424,7 +424,7 @@ export function PipelineRunsProvider({ children }: PipelineRunsProviderProps) {
 
   const revertContextPatchFn = useCallback(
     async (runId: string, stepId: string, patchId: string): Promise<void> => {
-      const baseUrl = (import.meta.env as Record<string, string>).VITE_SOCIAL_API_URL ?? '';
+      const baseUrl = (import.meta.env as Record<string, string>).VITE_PLATFORM_API_URL ?? '';
       const run = runsRef.current[runId];
       const pipelineId = run?.pipelineId ?? 'unknown';
       const url = `${baseUrl}/api/pipelines/${encodeURIComponent(pipelineId)}/runs/${encodeURIComponent(runId)}/breakpoint/${encodeURIComponent(stepId)}/patch/${encodeURIComponent(patchId)}`;

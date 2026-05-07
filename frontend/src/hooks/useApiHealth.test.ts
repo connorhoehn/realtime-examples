@@ -7,7 +7,7 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { cleanup, renderHook, waitFor } from '@testing-library/react';
 
-vi.stubEnv('VITE_SOCIAL_API_URL', 'http://api.test');
+vi.stubEnv('VITE_PLATFORM_API_URL', 'http://api.test');
 
 import { useApiHealth } from './useApiHealth';
 
@@ -26,7 +26,7 @@ describe('useApiHealth', () => {
 
   it('starts unknown, then resolves to ok after the first sample lands', async () => {
     const fetchMock = vi.fn().mockResolvedValue(
-      jsonResponse({ status: 'ok', service: 'social-api', checks: { dynamodb: { status: 'ok' } } }),
+      jsonResponse({ status: 'ok', service: 'platform-api', checks: { dynamodb: { status: 'ok' } } }),
     );
     vi.stubGlobal('fetch', fetchMock);
 
@@ -42,7 +42,7 @@ describe('useApiHealth', () => {
       jsonResponse(
         {
           status: 'degraded',
-          service: 'social-api',
+          service: 'platform-api',
           checks: {
             dynamodb: { status: 'error', latencyMs: 2, error: '' },
             redis: { status: 'error', latencyMs: 53, error: 'Redis client unavailable' },

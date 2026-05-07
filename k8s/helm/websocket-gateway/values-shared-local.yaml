@@ -20,6 +20,6 @@ gateway:
   env:
     DDB_TABLE_PREFIX: gateway_
 
-socialApi:
+platformApi:
   env:
     DDB_TABLE_PREFIX: gateway_

@@ -1,7 +1,7 @@
 // frontend/src/hooks/useDocumentItems.ts
 //
 // REST + WebSocket hook for per-section action items (tasks). Fetches initial
-// state from social-api and applies real-time updates via document-events WS.
+// state from platform-api and applies real-time updates via document-events WS.
 // Completely independent of Y.js.
 
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';

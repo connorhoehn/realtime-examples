@@ -19,7 +19,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useIdentityContext } from '../contexts/IdentityContext';
 import type { ConflictResolution, SyncConflict } from '../types/ingest';
 
-const BASE_URL = (import.meta.env as Record<string, string>).VITE_SOCIAL_API_URL ?? '';
+const BASE_URL = (import.meta.env as Record<string, string>).VITE_PLATFORM_API_URL ?? '';
 
 // ---------------------------------------------------------------------------
 // Mock fallback (matches sourceIds seeded by scripts/seed-ingest-mocks.sh)

@@ -1,7 +1,7 @@
 // frontend/src/api/pipelineBreakpointPatch.ts
 //
 // API client for pipeline edit-and-continue paused-context patching (hub#2226).
-// Pairs with `social-api/src/routes/pipelineBreakpointPatch.ts`.
+// Pairs with `platform-api/src/routes/pipelineBreakpointPatch.ts`.
 //
 //   POST   /api/pipelines/:pipelineId/runs/:runId/breakpoint/:stepId/patch
 //   DELETE /api/pipelines/:pipelineId/runs/:runId/breakpoint/:stepId/patch/:patchId
@@ -71,7 +71,7 @@ function patchUrl(
   stepId: string,
   patchId?: string,
 ): string {
-  const baseUrl = (import.meta.env as Record<string, string>).VITE_SOCIAL_API_URL ?? '';
+  const baseUrl = (import.meta.env as Record<string, string>).VITE_PLATFORM_API_URL ?? '';
   const base =
     `${baseUrl}/api/pipelines/${encodeURIComponent(pipelineId)}` +
     `/runs/${encodeURIComponent(runId)}` +

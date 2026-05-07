@@ -2,7 +2,7 @@
 //
 // Social profile hook — fetches and updates the authenticated user's own
 // profile, and provides viewProfile() for inspecting other users.
-// All requests go to VITE_SOCIAL_API_URL with Authorization: Bearer idToken.
+// All requests go to VITE_PLATFORM_API_URL with Authorization: Bearer idToken.
 
 import { useState, useEffect, useCallback } from 'react';
 import type { GatewayMessage } from '../types/gateway';
@@ -46,7 +46,7 @@ export function useSocialProfile({ idToken }: UseSocialProfileOptions): UseSocia
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const baseUrl = (import.meta.env as Record<string, string>).VITE_SOCIAL_API_URL ?? '';
+  const baseUrl = (import.meta.env as Record<string, string>).VITE_PLATFORM_API_URL ?? '';
 
   // ---- Helpers --------------------------------------------------------------
 

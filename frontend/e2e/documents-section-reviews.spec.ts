@@ -32,11 +32,11 @@ import { test, expect, type Page, type Route } from '@playwright/test';
 //
 // REVIEW POST ENDPOINT
 // ---------------------------------------------------------------------------
-// `useDocumentReviews.reviewSection()` POSTs to social-api at
+// `useDocumentReviews.reviewSection()` POSTs to platform-api at
 // /api/documents/{docId}/sections/{sectionId}/reviews. The optimistic state
 // update only fires on a 200 response (useDocumentReviews.ts:155-161). We
 // stub the POST with `page.route()` so the spec doesn't depend on
-// social-api being healthy (during audit it returned 503). The initial
+// platform-api being healthy (during audit it returned 503). The initial
 // GET /api/documents/{docId}/reviews is also stubbed to an empty list so
 // the "review-summary" assertion only sees reviews from this test run.
 //
@@ -51,15 +51,15 @@ import { test, expect, type Page, type Route } from '@playwright/test';
 //   - VITE_DEV_BYPASS_AUTH=true (skips Cognito; userId comes from a dev
 //     identity persisted in sessionStorage — see useAuth.ts:91)
 //   - WS gateway need NOT be running. WebSocket pageerrors tolerated.
-//   - social-api need NOT be running. POST/GET /api/documents/.../reviews
+//   - platform-api need NOT be running. POST/GET /api/documents/.../reviews
 //     are stubbed via page.route().
 // ----------------------------------------------------------------------------
 
 const DOC_ID = 'e2e-section-reviews-doc';
 const DOC_ROUTE = `/documents/${DOC_ID}?mode=ack`;
-const SOCIAL_API_BASE = 'http://localhost:3001';
+const PLATFORM_API_BASE = 'http://localhost:3001';
 
-// Tolerate the noisy backend errors that fire when WS / social-api aren't
+// Tolerate the noisy backend errors that fire when WS / platform-api aren't
 // running. These are expected in this E2E environment and would otherwise
 // fail the test via 'pageerror' propagation.
 function tolerateBackendErrors(page: Page) {
@@ -70,14 +70,14 @@ function tolerateBackendErrors(page: Page) {
   });
 }
 
-// Stub the social-api review endpoints so the spec is independent of the
+// Stub the platform-api review endpoints so the spec is independent of the
 // live service. The GET returns an empty list; the POST echoes back a fake
 // review whose `userId` matches what ReviewMode reads from props (see the
 // inline comment in the POST handler for why that's `'anonymous'`).
 async function stubReviewsApi(page: Page) {
   // 1. GET /api/documents/{docId}/reviews → empty list
   await page.route(
-    new RegExp(`^${SOCIAL_API_BASE}/api/documents/[^/]+/reviews(?:\\?.*)?$`),
+    new RegExp(`^${PLATFORM_API_BASE}/api/documents/[^/]+/reviews(?:\\?.*)?$`),
     async (route: Route) => {
       const req = route.request();
       if (req.method() !== 'GET') {
@@ -94,7 +94,7 @@ async function stubReviewsApi(page: Page) {
 
   // 2. POST /api/documents/{docId}/sections/{sectionId}/reviews → echo
   await page.route(
-    new RegExp(`^${SOCIAL_API_BASE}/api/documents/([^/]+)/sections/([^/]+)/reviews$`),
+    new RegExp(`^${PLATFORM_API_BASE}/api/documents/([^/]+)/sections/([^/]+)/reviews$`),
     async (route: Route) => {
       const req = route.request();
       if (req.method() !== 'POST') {

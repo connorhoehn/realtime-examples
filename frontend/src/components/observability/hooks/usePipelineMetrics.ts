@@ -1,6 +1,6 @@
 // frontend/src/components/observability/hooks/usePipelineMetrics.ts
 //
-// Polls GET /api/pipelines/metrics from social-api every 10s while the tab is
+// Polls GET /api/pipelines/metrics from platform-api every 10s while the tab is
 // visible (pauses on `document.hidden`). On error, keeps the last-good snapshot
 // and surfaces the error string; if no good snapshot exists yet, synthesizes a
 // fixture-derived value so the UI still has numbers to render.
@@ -23,8 +23,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useIdentityContext } from '../../../contexts/IdentityContext';
 
-const SOCIAL_API_URL =
-  import.meta.env.VITE_SOCIAL_API_URL || '';
+const PLATFORM_API_URL =
+  import.meta.env.VITE_PLATFORM_API_URL || '';
 const POLL_INTERVAL_MS = 10_000;
 
 // Exponential backoff curve used after a failed fetch, so a downed API
@@ -116,7 +116,7 @@ function fallbackMetrics(): PipelineMetrics {
  * normalized to `null` so consumers can render "—" deterministically.
  *
  * The backend sends three response shapes (see
- * `social-api/src/routes/pipelineMetrics.ts:111-124`):
+ * `platform-api/src/routes/pipelineMetrics.ts:111-124`):
  *   - `{ source: 'stub',  ...numbers }` — all numeric fields present.
  *   - `{ source: 'bridge', ...partials }` — only fields the bridge exposes
  *      are numeric; the rest are explicit `null`.
@@ -190,7 +190,7 @@ export function usePipelineMetrics(): UsePipelineMetricsResult {
         headers.Authorization = `Bearer ${idToken}`;
       }
 
-      const res = await fetch(`${SOCIAL_API_URL}/api/pipelines/metrics`, {
+      const res = await fetch(`${PLATFORM_API_URL}/api/pipelines/metrics`, {
         method: 'GET',
         headers,
         signal: controller.signal,

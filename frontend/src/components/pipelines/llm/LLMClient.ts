@@ -4,7 +4,7 @@
 // distributed-core LLMClient contract with the same AsyncIterable<LLMChunk>
 // streaming interface. Two implementations:
 //
-//   - ProxyLLMClient: streams tokens via the social-api SSE proxy at
+//   - ProxyLLMClient: streams tokens via the platform-api SSE proxy at
 //     POST /api/pipelines/llm/stream (API key stays server-side)
 //   - FixtureLLMClient: deterministic fixture responses for tests/demos
 //

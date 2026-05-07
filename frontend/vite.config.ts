@@ -7,6 +7,7 @@ export default defineConfig({
   plugins: [react()],
   envPrefix: ['VITE_'],
   resolve: {
+    preserveSymlinks: true,
     alias: {
       // Ensure collaboration-cursor's y-prosemirror imports resolve to the
       // same package that @tiptap/extension-collaboration uses internally.
@@ -30,7 +31,7 @@ export default defineConfig({
     strictPort: true,
     proxy: {
       '/api': {
-        // Project-prefixed port — see Tiltfile HOST_PORT_SOCIAL_API.
+        // Project-prefixed port — see Tiltfile HOST_PORT_PLATFORM_API.
         target: 'http://localhost:13001',
         changeOrigin: true,
       },

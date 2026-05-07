@@ -41,7 +41,7 @@ metadata:
 # from sibling projects' defaults. In-cluster Service/container ports are
 # unchanged — only the host-facing port-forwards differ.
 HOST_PORT_GATEWAY = 18080
-HOST_PORT_SOCIAL_API = 13001
+HOST_PORT_PLATFORM_API = 13001
 HOST_PORT_REDIS = 16379
 HOST_PORT_DYNAMODB = 18000
 
@@ -84,7 +84,6 @@ docker_build(
         '.planning',
         'k8s',
         'test',
-        'lib',
         'bin',
         'cdk.json',
         'cdk-outputs.json',
@@ -92,33 +91,9 @@ docker_build(
     ],
 )
 
-# DEPRECATED: replaced by platform-api
-# # --- Build social-api Docker image ---
-# docker_build(
-#     'social-api',
-#     './social-api',
-#     dockerfile='social-api/Dockerfile',
-#     ssh='default',
-#     live_update=[
-#         sync('./social-api/src', '/app/src'),
-#         run(
-#             'cd /app && NODE_OPTIONS="--max-old-space-size=1024" ' +
-#             'npx tsc --noCheck --project tsconfig.build.json 2>&1 || ' +
-#             '{ echo "##### [live-update] tsc FAILED #####"; exit 0; }; ' +
-#             'kill 1 || true',
-#             trigger=['./social-api/src'],
-#         ),
-#     ],
-#     ignore=[
-#         'node_modules',
-#         'dist',
-#         '.git',
-#     ],
-# )
-
 # --- Build platform-api Docker image ---
-# Platform-api is the extracted standalone service that replaces social-api.
-# Lives at ../platform-api (sibling directory).
+# Lives at ../platform-api (sibling directory). distributed-core is pulled
+# from GitHub during npm ci (SSH forwarding handles auth).
 docker_build(
     'platform-api',
     '../platform-api',
@@ -193,14 +168,8 @@ if not SHARED_MODE:
         port_forwards=[str(HOST_PORT_DYNAMODB) + ':8000'],
         labels=['infra'],
     )
-# DEPRECATED: replaced by platform-api
-# k8s_resource('wsg-websocket-gateway-social-api',
-#     port_forwards=[str(HOST_PORT_SOCIAL_API) + ':3001'],
-#     labels=['app'],
-#     resource_deps=GATEWAY_DEPS,
-# )
 k8s_resource('wsg-websocket-gateway-platform-api',
-    port_forwards=[str(HOST_PORT_SOCIAL_API) + ':3001'],
+    port_forwards=[str(HOST_PORT_PLATFORM_API) + ':3001'],
     labels=['app'],
     resource_deps=GATEWAY_DEPS,
 )
@@ -216,12 +185,12 @@ local_resource(
 )
 
 # --- Claude Code OAuth credential extraction (macOS host only) ---
-# The `claude-code` LLM provider in social-api shells out to `claude -p`,
+# The `claude-code` LLM provider in platform-api shells out to `claude -p`,
 # which on Linux reads OAuth tokens from ~/.claude/.credentials.json. On
 # macOS the same tokens live in Keychain instead. This local_resource
 # extracts the Keychain entry once at tilt-up and writes the credentials
 # into ./.tilt-claude/.credentials.json (gitignored). The Helm chart
-# mounts that directory into the social-api pod at /root/.claude. Run
+# mounts that directory into the platform-api pod at /root/.claude. Run
 # `tilt trigger claude-creds-extract` to refresh after token rotation.
 local_resource(
     'claude-creds-extract',

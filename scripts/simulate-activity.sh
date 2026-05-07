@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Runs the random activity simulation against LocalStack social-api.
+# Runs the random activity simulation against LocalStack platform-api.
 # Usage: ./scripts/simulate-activity.sh --users 5 --duration 60
 #
 # Prerequisites:
-#   - docker compose up (LocalStack, social-api, gateway)
+#   - docker compose up (LocalStack, platform-api, gateway)
 #   - .env.real with Cognito credentials
 set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

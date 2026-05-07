@@ -9,7 +9,7 @@ import { test, expect, type Page } from '@playwright/test';
 // Environment assumptions:
 //   - Vite dev server running on http://localhost:5174 (or PLAYWRIGHT_BASE_URL)
 //   - VITE_DEV_BYPASS_AUTH=true in frontend/.env (skips Cognito)
-//   - NO backend — social-api calls will fail; we test UI shell only.
+//   - NO backend — platform-api calls will fail; we test UI shell only.
 // ----------------------------------------------------------------------------
 
 function tolerateBackendErrors(page: Page) {

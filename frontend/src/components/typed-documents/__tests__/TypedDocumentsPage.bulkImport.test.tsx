@@ -3,7 +3,7 @@
 // Frontend integration tests for TypedDocumentsPage bulk CSV import UI
 // (Phase 51 Phase G feature, commit ca0fbbd).
 //
-// Backend integration tests exist (social-api/.../typedDocuments.test.ts:552-657).
+// Backend integration tests exist (platform-api/.../typedDocuments.test.ts:552-657).
 // This test closes the gap by verifying the frontend UI handles the bulk
 // import flow correctly:
 //   1. "Bulk Import" button renders when type is selected

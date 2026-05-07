@@ -83,6 +83,10 @@ platformApi:
     AWS_PROFILE: bedrock
     COGNITO_REGION: us-east-1
     COGNITO_USER_POOL_ID: us-east-1_localdev000
+    PIPELINE_LLM_PROVIDER: claude-code
+    PIPELINE_LLM_AWS_REGION: us-west-2
+    PIPELINE_PUBSUB_MODE: redis
+    CLAUDE_CODE_USE_BEDROCK: ""
     VIDEO_API_URL: ""
     HOME: /root
   podSecurityContext:

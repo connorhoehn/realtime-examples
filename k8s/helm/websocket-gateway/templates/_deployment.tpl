@@ -1,5 +1,5 @@
 {{/*
-Reusable Deployment template for application services (gateway, social-api).
+Reusable Deployment template for application services (gateway, platform-api).
 
 Expected dict keys:
   root        - $  (chart root context, for include "websocket-gateway.*")

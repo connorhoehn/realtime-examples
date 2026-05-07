@@ -1,7 +1,7 @@
 // frontend/src/api/pipelineRuns.ts
 //
 // API client for pipeline run history — replaces localStorage-only persistence
-// with DynamoDB-backed queries via social-api bridge.
+// with DynamoDB-backed queries via platform-api bridge.
 
 import type { PipelineRun } from '../types/pipeline';
 import type { PipelineRunDetailResponse } from '../types/pipeline-contracts';
@@ -67,7 +67,7 @@ export async function listPipelineRuns(
  *
  * Wire shape comes from `PipelineRunDetailResponse` in
  * frontend/src/types/pipeline-contracts.ts — kept in lockstep with
- * social-api/src/pipeline/http/contracts.ts.
+ * platform-api/src/pipeline/http/contracts.ts.
  */
 export async function getPipelineRun(
   pipelineId: string,

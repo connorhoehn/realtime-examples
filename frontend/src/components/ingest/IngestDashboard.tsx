@@ -16,7 +16,7 @@ import { colors, pageContainerStyle, saveBtnStyle, cancelBtnStyle } from '../../
 import { useIdentityContext } from '../../contexts/IdentityContext';
 import type { IngestItem } from '../../types/ingest';
 
-const BASE_URL = (import.meta.env as Record<string, string>).VITE_SOCIAL_API_URL ?? '';
+const BASE_URL = (import.meta.env as Record<string, string>).VITE_PLATFORM_API_URL ?? '';
 
 /**
  * Dev-only button that posts to /api/ingest/dev/seed-fake-content. Vite gates

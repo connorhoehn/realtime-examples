@@ -63,7 +63,7 @@ export { PrometheusHttpExporter, formatPrometheus } from './monitoring/metrics/P
 
 **Effort:** 5 minutes + one CHANGELOG line.
 
-**Found by:** Stream 2 (PrometheusFix) in the gateway. Forced a deep import + a 6-line apologetic code comment in `social-api/src/observability/metrics.ts`.
+**Found by:** Stream 2 (PrometheusFix) in the gateway. Forced a deep import + a 6-line apologetic code comment in `platform-api/src/observability/metrics.ts`.
 
 ---
 
@@ -92,7 +92,7 @@ The wildcard `export * from './gateway'` in `src/index.ts` pulls the runtime var
 
 **Effort:** ~30 min (rename + update internal usages + CHANGELOG note + breaking-change advisory if any external consumer was relying on the cluster variant by name).
 
-**Found by:** Stream 1 (Foundation) in the gateway, building `social-api/src/pipeline/config/cluster.ts`.
+**Found by:** Stream 1 (Foundation) in the gateway, building `platform-api/src/pipeline/config/cluster.ts`.
 
 ---
 
@@ -134,7 +134,7 @@ const logger = options?.logger
 
 **Effort:** ~30 min including a unit test that pins "register() with `logger: noop` produces zero stdout output."
 
-**Found by:** Foundation work in the gateway. The workaround code path is in `social-api/src/pipeline/bootstrap.ts` (the `if (fastTimers) { ... } else { moduleRegistry.register(...) }` split). Removing this split would shrink the gateway bootstrap by ~40 lines.
+**Found by:** Foundation work in the gateway. The workaround code path is in `platform-api/src/pipeline/bootstrap.ts` (the `if (fastTimers) { ... } else { moduleRegistry.register(...) }` split). Removing this split would shrink the gateway bootstrap by ~40 lines.
 
 ---
 
@@ -379,7 +379,7 @@ This means resource-typed records (pipeline runs created via `module.createResou
 
 **Effort:** ~1 day including a "share raft entity registry between cluster and resource" integration test.
 
-**Found by:** Raft Track stream in the gateway. The downgrade-with-warning code lives in `social-api/src/pipeline/config/registries.ts`; its file-level comment block is a good summary of the problem if you want to pull it verbatim into upstream docs.
+**Found by:** Raft Track stream in the gateway. The downgrade-with-warning code lives in `platform-api/src/pipeline/config/registries.ts`; its file-level comment block is a good summary of the problem if you want to pull it verbatim into upstream docs.
 
 ---
 

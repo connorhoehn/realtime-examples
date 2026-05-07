@@ -46,7 +46,7 @@ jobs:
             exit 1
           fi
       - run: cd frontend && npm ci && npx tsc --noEmit
-      - run: cd social-api && npm ci && npx tsc --noEmit
+      # platform-api CI lives in the platform-api repo now
       - run: npm ci && node --check src/server.js # syntax check
       - run: npm run check:types-sync
       - run: npm run check:contract-test-sync
@@ -55,7 +55,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      # Verify the token can read distributed-core BEFORE the long social-api
+      # Verify the token can read distributed-core BEFORE the long platform-api
       # docker build, so we fail in 1s with a clear message instead of 60s
       # into a Dockerfile layer.
       - name: Verify DC token
@@ -73,12 +73,4 @@ jobs:
       # gateway image is built from src/package*.json (no private deps) —
       # plain build is fine.
       - run: docker build -t gateway:test .
-      # social-api consumes the private distributed-core git-URL dep, so
-      # we pass GH_TOKEN through a BuildKit secret. The Dockerfile rewrites
-      # git URLs only during install; the token is never written into a
-      # layer of the final image.
-      - name: Build social-api image (with private DC dep)
-        env:
-          DOCKER_BUILDKIT: '1'
-          GH_TOKEN: ${{ secrets.DC_REPO_TOKEN || secrets.GITHUB_TOKEN }}
-        run: docker build --secret id=gh_token,env=GH_TOKEN -t social-api:test social-api/
+      # platform-api docker build lives in the platform-api repo now

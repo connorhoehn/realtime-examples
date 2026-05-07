@@ -559,7 +559,7 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
   } | null>(null);
   // hub#2226 — edit-and-continue state. The dirty patch buffer comes from
   // ContextInspector (per-key edits while paused); the toolbar's Apply &
-  // Continue button reads it, POSTs to social-api, then resolves the
+  // Continue button reads it, POSTs to platform-api, then resolves the
   // breakpoint with action='continue'. `dirtyPatchStepId` tracks which step
   // the buffer applies to — we ignore the buffer once the run resumes past
   // that step.

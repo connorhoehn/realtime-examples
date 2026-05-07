@@ -1,11 +1,11 @@
 // frontend/src/hooks/useApiHealth.ts
 //
-// Polls social-api's GET /health endpoint and exposes the rollup status so
+// Polls platform-api's GET /health endpoint and exposes the rollup status so
 // the UI can show a "Backend services degraded" banner when dependencies
 // (Dynamo/Redis/etc.) are unavailable. Distinct from the WebSocket gateway
 // "Disconnected" indicator — the WS path can be healthy while REST is not.
 //
-// /health response shape (per social-api):
+// /health response shape (per platform-api):
 //   200 { status: 'ok',       service, checks: { [name]: { status, ... } } }
 //   503 { status: 'degraded', service, checks: { [name]: { status, error } } }
 
@@ -47,7 +47,7 @@ function deriveFailing(checks: Record<string, ApiHealthCheck> | undefined): stri
  * "degraded" before the first response.
  */
 export function useApiHealth(pollMs: number = DEFAULT_POLL_MS): ApiHealthSnapshot {
-  const baseUrl = (import.meta.env as Record<string, string>).VITE_SOCIAL_API_URL ?? '';
+  const baseUrl = (import.meta.env as Record<string, string>).VITE_PLATFORM_API_URL ?? '';
   const [snapshot, setSnapshot] = useState<ApiHealthSnapshot>({
     status: 'unknown',
     checks: {},

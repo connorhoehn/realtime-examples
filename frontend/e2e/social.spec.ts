@@ -4,13 +4,13 @@ import { test, expect, type Page } from '@playwright/test';
 // E2E: /social page
 //
 // Verifies that the Social route mounts and renders its UI shell. The
-// social-api backend is not running, so data fetches fail silently —
+// platform-api backend is not running, so data fetches fail silently —
 // we verify the page renders without crashing and the nav state is correct.
 //
 // Environment assumptions:
 //   - Vite dev server running on http://localhost:5174 (or PLAYWRIGHT_BASE_URL)
 //   - VITE_DEV_BYPASS_AUTH=true in frontend/.env (skips Cognito)
-//   - NO backend — social-api calls will fail; we test the UI shell only.
+//   - NO backend — platform-api calls will fail; we test the UI shell only.
 // ----------------------------------------------------------------------------
 
 function tolerateBackendErrors(page: Page) {

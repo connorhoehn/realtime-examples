@@ -2,7 +2,7 @@
 # Seed the document-types table with a handful of canonical DocTypes used by
 # the seeded pipelines, ingest items, and fake content generator.
 #
-# Storage shape per DocumentTypeRepository (social-api/src/repositories/DocumentTypeRepository.ts):
+# Storage shape per DocumentTypeRepository (platform-api/src/repositories/DocumentTypeRepository.ts):
 #   PK: typeId (S)
 #   Item: { typeId, name, description, icon, fields: [...], createdBy, createdAt, updatedAt, version }
 #

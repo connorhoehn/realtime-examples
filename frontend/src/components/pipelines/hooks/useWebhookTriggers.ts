@@ -7,7 +7,7 @@
 // triggerBinding is { event: 'webhook', webhookPath: '<same>' }, and fires a
 // run via `usePipelineRuns().triggerRun()` for every match.
 //
-// The social-api `/hooks/pipeline/:path` route currently logs + 202s; the
+// The platform-api `/hooks/pipeline/:path` route currently logs + 202s; the
 // gateway bridge that would forward incoming webhooks onto the pipeline
 // event source isn't wired yet. As a result, this hook is a dormant
 // subscriber today.

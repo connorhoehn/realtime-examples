@@ -11,6 +11,6 @@ data:
   {{- end }}
   REDIS_ENDPOINT: {{ include "websocket-gateway.fullname" . }}-redis
   # distributed-core's pipeline cluster config requires REDIS_URL when
-  # PIPELINE_PUBSUB_MODE=redis (matches configmap-social-api.yaml).
+  # PIPELINE_PUBSUB_MODE=redis (matches configmap-platform-api.yaml).
   REDIS_URL: redis://{{ include "websocket-gateway.fullname" . }}-redis:{{ .Values.redis.port }}
   DYNAMODB_ENDPOINT: http://{{ include "websocket-gateway.fullname" . }}-dynamodb:{{ .Values.dynamodb.port }}

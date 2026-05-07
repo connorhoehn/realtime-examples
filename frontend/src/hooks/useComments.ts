@@ -2,7 +2,7 @@
 //
 // Comments hook — fetches and manages comments for a post with real-time updates.
 // Handles social:comment events by appending incoming comments with a fade-in flag.
-// All requests use Authorization: Bearer idToken against VITE_SOCIAL_API_URL.
+// All requests use Authorization: Bearer idToken against VITE_PLATFORM_API_URL.
 
 import { useState, useEffect, useRef, useCallback } from 'react';
 import type { GatewayMessage } from '../types/gateway';
@@ -47,7 +47,7 @@ export function useComments({ idToken, roomId, postId, onMessage }: UseCommentsO
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const baseUrl = (import.meta.env as Record<string, string>).VITE_SOCIAL_API_URL ?? '';
+  const baseUrl = (import.meta.env as Record<string, string>).VITE_PLATFORM_API_URL ?? '';
 
   // ---- Stable refs for WS handler -----------------------------------------
 

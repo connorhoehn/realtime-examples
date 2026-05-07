@@ -16,7 +16,7 @@ export type TerminalRendererStatus = keyof typeof TERMINAL_DECISIONS;
 export type ApprovalDecision = typeof TERMINAL_DECISIONS[TerminalRendererStatus];
 
 function getBaseUrl(): string {
-  return (import.meta.env as Record<string, string>).VITE_SOCIAL_API_URL ?? '';
+  return (import.meta.env as Record<string, string>).VITE_PLATFORM_API_URL ?? '';
 }
 
 // Parses `/documents/<id>` from the current URL. Returns null when the

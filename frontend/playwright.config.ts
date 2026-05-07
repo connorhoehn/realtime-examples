@@ -21,7 +21,7 @@ export default defineConfig({
     baseURL: process.env.PLAYWRIGHT_BASE_URL ?? 'http://localhost:15174',
     headless: true,
     // We intentionally ignore HTTPS errors and do NOT wait for idle network —
-    // the app fires WS + social-api requests at a non-running backend and
+    // the app fires WS + platform-api requests at a non-running backend and
     // those connection errors are expected in this E2E environment.
     ignoreHTTPSErrors: true,
   },

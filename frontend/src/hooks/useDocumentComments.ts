@@ -1,7 +1,7 @@
 // frontend/src/hooks/useDocumentComments.ts
 //
 // REST + WebSocket hook for document comments. Fetches initial state from
-// social-api and applies real-time updates via the document-events WS service.
+// platform-api and applies real-time updates via the document-events WS service.
 // Completely independent of Y.js.
 
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';

@@ -1,6 +1,6 @@
 # Document UI audit — live browser survey
 
-Driven via Playwright MCP against `http://localhost:5174` (Vite dev server, social-api on :3001, WS gateway not running). Captured 2026-04-29.
+Driven via Playwright MCP against `http://localhost:5174` (Vite dev server, platform-api on :3001, WS gateway not running). Captured 2026-04-29.
 
 ## Summary
 
@@ -38,7 +38,7 @@ End-to-end I confirmed: open Document Types tab → "+ New" → wizard step 1 (n
 - Document creation goes through **WebSocket `doc:create`** — the WS gateway must be running for the create to succeed. Today the page shows "Disconnected" without it. Spec needs to either (a) start gateway in test, (b) mock the WS layer with a fixture, or (c) accept that the spec only verifies the modal/UI side and not the actual creation roundtrip.
 - Y.js editor mounts asynchronously after create — needs an "editor ready" signal.
 
-**Backend deps:** WebSocket gateway (port 8080) + social-api (already on 3001).
+**Backend deps:** WebSocket gateway (port 8080) + platform-api (already on 3001).
 
 ---
 
@@ -96,7 +96,7 @@ The existing display-modes spec can test the visibility/renderer toggle behavior
 - The aggregate `ReviewProgress` bar
 - Comment textbox if there is one
 
-**Async hazards:** Backend persists via POST endpoint in social-api per earlier survey — needs social-api running with auth bypassed (already configured in `dev:all`).
+**Async hazards:** Backend persists via POST endpoint in platform-api per earlier survey — needs platform-api running with auth bypassed (already configured in `dev:all`).
 
 **Live audit not possible without:** a way to open a document in review mode. Document creation requires WS gateway. Path of least resistance: seed a doc via `localStorage` or a fixture loader in test mode, then route to its review view. Need to investigate whether a `__docDemo.seed()` helper exists or should be added (analog of the existing `__pipelineDemo.seed()` pattern).
 
@@ -117,7 +117,7 @@ The existing display-modes spec can test the visibility/renderer toggle behavior
 - **No `__docDemo.seed()` style helper** — the gateway has `__pipelineDemo.seed()` but no analog for documents/types. Adding one would unblock spec writing for surfaces that need pre-seeded fixtures (especially D + the deeper paths of A).
 - **WS gateway dependency for actual document creation** — spec strategy decision: full E2E vs UI-only. Tests that just exercise the modal can bypass WS; tests that verify the doc lands in the editor need it.
 - **Vite runs on `:5174`** locally (not 5173 — port collision somewhere).
-- **`dev:all` only starts Vite + social-api**; the WS gateway is a separate process.
+- **`dev:all` only starts Vite + platform-api**; the WS gateway is a separate process.
 
 ---
 

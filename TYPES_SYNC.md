@@ -33,7 +33,7 @@ Once pipeline types have stabilized (Phase 5+), extract into a shared package `@
 
 Anything under `PipelineEventMap`, the `NodeData` discriminated union (all 8 variants), `PipelineDefinition`, `PipelineRun`, `StepExecution`, `ValidationResult`, `ValidationCode`, `ValidationIssue`, `PipelineWireEvent` (the wire envelope).
 
-- `LLMClient`, `LLMChunk`, `LLMStreamOptions` — interface contract for LLM providers. Canonical in distributed-core (`src/applications/pipeline/LLMClient.ts`); mirrored locally at `social-api/src/pipeline/LLMClient.ts` until distributed-core is a dep. Concrete provider implementations (AnthropicLLMClient, BedrockLLMClient) live only in websocket-gateway — kernel stays SDK-free.
+- `LLMClient`, `LLMChunk`, `LLMStreamOptions` — interface contract for LLM providers. Canonical in distributed-core (`src/applications/pipeline/LLMClient.ts`); mirrored locally at `platform-api/src/pipeline/LLMClient.ts` until distributed-core is a dep. Concrete provider implementations (AnthropicLLMClient, BedrockLLMClient) live only in websocket-gateway — kernel stays SDK-free.
 
 UI-only helpers (render styles, icon pickers, form state) live only in `websocket-gateway` and are not in scope.
 
@@ -51,4 +51,4 @@ Each type change appends a line here (date, one-line description, commit SHA pla
 
 - 2026-04-24 — Initial split. Both copies shape-equal.
 - 2026-04-24 — Added `PipelineWireEvent` envelope type — both repos updated. (commit TBD)
-- 2026-04-23 — Added cron parser duplicates: `frontend/src/components/pipelines/cron/cronUtils.ts` (parseCron / matchesCron / nextFires) and `social-api/src/services/scheduleEvaluator.ts` (parseCronExpression / cronMatches). Same 5-field grammar (`*`, `N`, `N,M,...`, `A-B`, `*\/N`). Cross-project module sharing isn't possible yet — keep both copies in lockstep. (commit TBD)
+- 2026-04-23 — Added cron parser duplicates: `frontend/src/components/pipelines/cron/cronUtils.ts` (parseCron / matchesCron / nextFires) and `platform-api/src/services/scheduleEvaluator.ts` (parseCronExpression / cronMatches). Same 5-field grammar (`*`, `N`, `N,M,...`, `A-B`, `*\/N`). Cross-project module sharing isn't possible yet — keep both copies in lockstep. (commit TBD)

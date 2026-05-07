@@ -1,11 +1,11 @@
 // frontend/src/components/pipelines/persistence/pipelineStorageRemote.ts
 //
-// DynamoDB-backed pipeline storage via social-api REST endpoints.
+// DynamoDB-backed pipeline storage via platform-api REST endpoints.
 // Primary source of truth — localStorage is used only as a write-through
 // cache for instant page loads (stale-while-revalidate pattern).
 //
 // Backend contract:
-//   social-api/src/routes/pipelineDefinitions.ts
+//   platform-api/src/routes/pipelineDefinitions.ts
 //   mounted at `/api/pipelines/defs`
 //
 // With SKIP_AUTH=true the backend sets req.user = { sub: 'dev-user' }
@@ -25,7 +25,7 @@ import {
 // ---------------------------------------------------------------------------
 
 function defsUrl(path = ''): string {
-  const base = (import.meta.env as Record<string, string>).VITE_SOCIAL_API_URL ?? '';
+  const base = (import.meta.env as Record<string, string>).VITE_PLATFORM_API_URL ?? '';
   return `${base}/api/pipelines/defs${path}`;
 }
 

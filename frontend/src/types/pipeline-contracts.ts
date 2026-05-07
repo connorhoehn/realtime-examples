@@ -1,9 +1,9 @@
 // Pipeline HTTP contracts — frontend copy of
-// social-api/src/pipeline/http/contracts.ts. The two are kept in lockstep
+// platform-api/src/pipeline/http/contracts.ts. The two are kept in lockstep
 // so a backend wire change becomes a frontend compile error. When the
 // pipeline subsystem relocates into distributed-core, both copies are
 // replaced by a single import from the published types-only package
-// (see .planning/HANDOFF-distributed-core-social-api-absorption.md).
+// (see .planning/HANDOFF-distributed-core-platform-api-absorption.md).
 //
 // IMPORTANT — module-shaped artifact:
 //   This file is the public request/response shape for every pipeline HTTP
@@ -13,7 +13,7 @@
 //   that breaks the wire contract becomes a frontend compile error.
 //
 //   Constraints:
-//     - Zero framework imports (no Express, no social-api middleware, no
+//     - Zero framework imports (no Express, no platform-api middleware, no
 //       distributed-core internals). Plain TypeScript interfaces only.
 //     - Zero runtime side effects.
 //     - When PipelineModule moves into distributed-core, this file moves
@@ -21,7 +21,7 @@
 //       imports continues to compile across the relocation.
 //
 // Refs:
-//   - .planning/HANDOFF-distributed-core-social-api-absorption.md
+//   - .planning/HANDOFF-distributed-core-platform-api-absorption.md
 //     §"What 'module-shaped' actually means"
 
 // ---------------------------------------------------------------------------
@@ -30,7 +30,7 @@
 
 /**
  * Identity attached to every request handled by the pipeline router. The
- * host (social-api today, distributed-core later) populates this from its
+ * host (platform-api today, distributed-core later) populates this from its
  * own auth middleware and injects a getter into the router factory; the
  * route handlers themselves never speak to Cognito / IAM / etc.
  *

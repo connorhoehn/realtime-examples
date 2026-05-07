@@ -2,7 +2,7 @@
 //
 // Posts hook — fetches and manages posts for a room with real-time WS updates.
 // Handles social:post events by prepending incoming posts with a fade-in flag.
-// All requests use Authorization: Bearer idToken against VITE_SOCIAL_API_URL.
+// All requests use Authorization: Bearer idToken against VITE_PLATFORM_API_URL.
 
 import { useState, useEffect, useRef, useCallback } from 'react';
 import type { GatewayMessage } from '../types/gateway';
@@ -52,7 +52,7 @@ export function usePosts({ idToken, roomId, onMessage }: UsePostsOptions): UsePo
   const [_mutating, setMutating] = useState(false);    // createPost / editPost / deletePost
   const [error, setError] = useState<string | null>(null);
 
-  const baseUrl = (import.meta.env as Record<string, string>).VITE_SOCIAL_API_URL ?? '';
+  const baseUrl = (import.meta.env as Record<string, string>).VITE_PLATFORM_API_URL ?? '';
 
   // ---- Stable refs for WS handler -----------------------------------------
 

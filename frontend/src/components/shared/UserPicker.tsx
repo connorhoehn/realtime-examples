@@ -14,7 +14,7 @@ import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { usePresenceContext } from '../../contexts/PresenceContext';
 import { useIdentityContext } from '../../contexts/IdentityContext';
 
-const SOCIAL_API_URL = (import.meta.env as Record<string, string>).VITE_SOCIAL_API_URL ?? '';
+const PLATFORM_API_URL = (import.meta.env as Record<string, string>).VITE_PLATFORM_API_URL ?? '';
 
 export interface UserPickerProps {
   value: string[];
@@ -161,7 +161,7 @@ function UserPicker({ value, onChange, placeholder, maxSelect }: UserPickerProps
 
     const controller = new AbortController();
     const timer = setTimeout(() => {
-      const url = `${SOCIAL_API_URL}/api/profiles?q=${encodeURIComponent(trimmed)}&limit=20`;
+      const url = `${PLATFORM_API_URL}/api/profiles?q=${encodeURIComponent(trimmed)}&limit=20`;
       fetch(url, {
         headers: { Authorization: `Bearer ${idToken}` },
         signal: controller.signal,

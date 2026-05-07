@@ -4,7 +4,7 @@ import { test, expect, type Page } from '@playwright/test';
 // Integration test: TypedDocuments server-side persistence (Phase 51)
 //
 // Prerequisites:
-//   - social-api running on http://localhost:3001 with DDB-local
+//   - platform-api running on http://localhost:3001 with DDB-local
 //   - Frontend dev server on http://localhost:5174
 //   - VITE_DEV_BYPASS_AUTH=true in frontend/.env
 //
@@ -15,7 +15,7 @@ import { test, expect, type Page } from '@playwright/test';
 
 const API_BASE = 'http://localhost:3001/api';
 
-async function healthCheckSocialApi(): Promise<boolean> {
+async function healthCheckPlatformApi(): Promise<boolean> {
   try {
     const response = await fetch(`${API_BASE}/rooms`, {
       method: 'HEAD',
@@ -99,10 +99,10 @@ test.describe('TypedDocuments integration', () => {
   const now = new Date().toISOString();
 
   test.beforeAll(async () => {
-    const socialApiReachable = await healthCheckSocialApi();
-    if (!socialApiReachable) {
+    const platformApiReachable = await healthCheckPlatformApi();
+    if (!platformApiReachable) {
       throw new Error(
-        'social-api is not reachable on http://localhost:3001 — start it before running integration tests',
+        'platform-api is not reachable on http://localhost:3001 — start it before running integration tests',
       );
     }
   });

@@ -14,7 +14,7 @@
 #   rm ~/.tilt-claude-bedrock && tilt up --port=11350
 #
 # Effect:
-#   - Sets CLAUDE_CODE_USE_BEDROCK=1 in both gateway and socialApi pods
+#   - Sets CLAUDE_CODE_USE_BEDROCK=1 in both gateway and platformApi pods
 #   - The CLI reads ~/.aws creds (already mounted via aws-creds volume)
 #     and routes inference through AWS Bedrock
 #   - ClaudeCodeLLMClient.ts translates 'opus'/'sonnet'/'haiku' aliases
@@ -25,6 +25,6 @@ gateway:
   env:
     CLAUDE_CODE_USE_BEDROCK: "1"
 
-socialApi:
+platformApi:
   env:
     CLAUDE_CODE_USE_BEDROCK: "1"

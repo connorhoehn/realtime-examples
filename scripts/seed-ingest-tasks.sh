@@ -22,84 +22,84 @@ sqlite3 "$DB_PATH" <<SQL
 INSERT INTO tasks (title, description, owner_agent, priority, status, created_at)
 VALUES (
   'wsg/ingest: Create DynamoDB tables + repositories',
-  'Create three new DynamoDB tables (ingest-sources, ingest-items, ingest-sync-state) in setup-dynamodb.sh and Tiltfile. Implement IngestSourceRepository, IngestItemRepository, and SyncCursorRepository extending BaseRepository. Follow existing repository patterns in social-api/src/repositories/. Add table prefix support via DDB_TABLE_PREFIX.',
+  'Create three new DynamoDB tables (ingest-sources, ingest-items, ingest-sync-state) in setup-dynamodb.sh and Tiltfile. Implement IngestSourceRepository, IngestItemRepository, and SyncCursorRepository extending BaseRepository. Follow existing repository patterns in platform-api/src/repositories/. Add table prefix support via DDB_TABLE_PREFIX.',
   '${OWNER}', 1, 'open', '${NOW}'
 );
 
 INSERT INTO tasks (title, description, owner_agent, priority, status, created_at)
 VALUES (
   'wsg/ingest: Define TypeScript interfaces and shared types',
-  'Create social-api/src/ingest/types.ts with all shared interfaces: IngestSource, IngestItem, SyncCursorEntry, MappingRule, SyncStats, SyncTask, FileDescriptor, FileContent, IngestEvent union type. These are the contracts everything else builds on.',
+  'Create platform-api/src/ingest/types.ts with all shared interfaces: IngestSource, IngestItem, SyncCursorEntry, MappingRule, SyncStats, SyncTask, FileDescriptor, FileContent, IngestEvent union type. These are the contracts everything else builds on.',
   '${OWNER}', 1, 'open', '${NOW}'
 );
 
 INSERT INTO tasks (title, description, owner_agent, priority, status, created_at)
 VALUES (
   'wsg/ingest: Implement SourceAdapter interface + MockLocalAdapter',
-  'Create social-api/src/ingest/adapters/adapter.ts defining the SourceAdapter interface (list, fetch, optional push). Implement MockLocalAdapter that reads from a configurable local directory, returns FileDescriptors with hash/size/mimeType, and supports cursor-based incremental listing.',
+  'Create platform-api/src/ingest/adapters/adapter.ts defining the SourceAdapter interface (list, fetch, optional push). Implement MockLocalAdapter that reads from a configurable local directory, returns FileDescriptors with hash/size/mimeType, and supports cursor-based incremental listing.',
   '${OWNER}', 1, 'open', '${NOW}'
 );
 
 INSERT INTO tasks (title, description, owner_agent, priority, status, created_at)
 VALUES (
   'wsg/ingest: Implement MockWebhookAdapter',
-  'Create social-api/src/ingest/adapters/mock-webhook.ts. Accepts HTTP POST with file content payloads. Stores received files in memory buffer. Implements list() by draining buffer, fetch() returns stored content. Used to simulate push-based sources (Drive notifications, S3 events).',
+  'Create platform-api/src/ingest/adapters/mock-webhook.ts. Accepts HTTP POST with file content payloads. Stores received files in memory buffer. Implements list() by draining buffer, fetch() returns stored content. Used to simulate push-based sources (Drive notifications, S3 events).',
   '${OWNER}', 2, 'open', '${NOW}'
 );
 
 INSERT INTO tasks (title, description, owner_agent, priority, status, created_at)
 VALUES (
   'wsg/ingest: Bootstrap ingest engine with distributed-core primitives',
-  'Create social-api/src/ingest/bootstrap.ts. Wire up: BatchedQueue (sync tasks), BatchedQueue (ingest items), Subscriber workers, IdempotentProducer, DistributedSession (per-source lock), EventBus (progress), InMemoryDeadLetterQueue. Follow pattern of existing social-api/src/pipeline/bootstrap.ts. Engine should start/stop cleanly with social-api lifecycle.',
+  'Create platform-api/src/ingest/bootstrap.ts. Wire up: BatchedQueue (sync tasks), BatchedQueue (ingest items), Subscriber workers, IdempotentProducer, DistributedSession (per-source lock), EventBus (progress), InMemoryDeadLetterQueue. Follow pattern of existing platform-api/src/pipeline/bootstrap.ts. Engine should start/stop cleanly with platform-api lifecycle.',
   '${OWNER}', 1, 'open', '${NOW}'
 );
 
 INSERT INTO tasks (title, description, owner_agent, priority, status, created_at)
 VALUES (
   'wsg/ingest: Implement sync scheduler and manual trigger',
-  'Create social-api/src/ingest/engine.ts. Core orchestration: (1) evaluates source syncSchedule cron expressions on interval, (2) enqueues SyncTask to sync queue, (3) manual trigger route bypasses schedule. DistributedSession ensures one sync per source. Sync worker calls adapter.list(), compares against SyncCursorRepository, enqueues new/changed files to ingest queue.',
+  'Create platform-api/src/ingest/engine.ts. Core orchestration: (1) evaluates source syncSchedule cron expressions on interval, (2) enqueues SyncTask to sync queue, (3) manual trigger route bypasses schedule. DistributedSession ensures one sync per source. Sync worker calls adapter.list(), compares against SyncCursorRepository, enqueues new/changed files to ingest queue.',
   '${OWNER}', 1, 'open', '${NOW}'
 );
 
 INSERT INTO tasks (title, description, owner_agent, priority, status, created_at)
 VALUES (
   'wsg/ingest: Implement rule-based type mapper',
-  'Create social-api/src/ingest/mapping/rule-matcher.ts. Evaluates MappingRule[] against FileDescriptor in priority order. Supports condition operators: eq, contains, regex, startsWith on fields: extension, path, mimeType, tag, name. Returns targetTypeId + fieldMapping or null (no match). Pure function, fully unit-testable.',
+  'Create platform-api/src/ingest/mapping/rule-matcher.ts. Evaluates MappingRule[] against FileDescriptor in priority order. Supports condition operators: eq, contains, regex, startsWith on fields: extension, path, mimeType, tag, name. Returns targetTypeId + fieldMapping or null (no match). Pure function, fully unit-testable.',
   '${OWNER}', 2, 'open', '${NOW}'
 );
 
 INSERT INTO tasks (title, description, owner_agent, priority, status, created_at)
 VALUES (
   'wsg/ingest: Implement document materializer',
-  'Create social-api/src/ingest/materialization/materializer.ts. Takes mapped IngestItem + FileContent + targetTypeId + fieldMapping. (1) Extracts fields from content per mapping. (2) Creates or updates TypedDocument via TypedDocumentRepository. (3) Idempotent: keyed by sourceId+filePath, updates existing doc if hash changed. (4) Updates IngestItem status and documentId.',
+  'Create platform-api/src/ingest/materialization/materializer.ts. Takes mapped IngestItem + FileContent + targetTypeId + fieldMapping. (1) Extracts fields from content per mapping. (2) Creates or updates TypedDocument via TypedDocumentRepository. (3) Idempotent: keyed by sourceId+filePath, updates existing doc if hash changed. (4) Updates IngestItem status and documentId.',
   '${OWNER}', 1, 'open', '${NOW}'
 );
 
 INSERT INTO tasks (title, description, owner_agent, priority, status, created_at)
 VALUES (
   'wsg/ingest: Implement field extractor for structured content',
-  'Create social-api/src/ingest/materialization/field-extractor.ts. Given raw file content (JSON, CSV, markdown) and a fieldMapping, extracts values into typed document fields. JSON: direct path access. CSV: column mapping. Markdown: heading/section extraction. Returns Record<fieldId, value> ready for TypedDocument creation.',
+  'Create platform-api/src/ingest/materialization/field-extractor.ts. Given raw file content (JSON, CSV, markdown) and a fieldMapping, extracts values into typed document fields. JSON: direct path access. CSV: column mapping. Markdown: heading/section extraction. Returns Record<fieldId, value> ready for TypedDocument creation.',
   '${OWNER}', 2, 'open', '${NOW}'
 );
 
 INSERT INTO tasks (title, description, owner_agent, priority, status, created_at)
 VALUES (
   'wsg/ingest: Implement ingest progress EventBus + WebSocket bridge',
-  'Create social-api/src/ingest/bridge/ingest-bridge.ts. Subscribes to ingest EventBus, forwards IngestEvent messages to WebSocket clients on channel ingest:progress. Follow pattern of src/pipeline-bridge/pipeline-bridge.js. Add ingest:progress channel registration in gateway message-router.',
+  'Create platform-api/src/ingest/bridge/ingest-bridge.ts. Subscribes to ingest EventBus, forwards IngestEvent messages to WebSocket clients on channel ingest:progress. Follow pattern of src/pipeline-bridge/pipeline-bridge.js. Add ingest:progress channel registration in gateway message-router.',
   '${OWNER}', 2, 'open', '${NOW}'
 );
 
 INSERT INTO tasks (title, description, owner_agent, priority, status, created_at)
 VALUES (
   'wsg/ingest: Implement REST routes — sources CRUD',
-  'Create social-api/src/ingest/routes/ingestSources.ts. Endpoints: POST/GET/GET:id/PUT/DELETE for /api/ingest/sources. POST :id/sync for manual trigger. GET :id/stats for sync history. Wire into social-api express app. Input validation, error handling, standard response format.',
+  'Create platform-api/src/ingest/routes/ingestSources.ts. Endpoints: POST/GET/GET:id/PUT/DELETE for /api/ingest/sources. POST :id/sync for manual trigger. GET :id/stats for sync history. Wire into platform-api express app. Input validation, error handling, standard response format.',
   '${OWNER}', 2, 'open', '${NOW}'
 );
 
 INSERT INTO tasks (title, description, owner_agent, priority, status, created_at)
 VALUES (
   'wsg/ingest: Implement REST routes — items and mapping',
-  'Create social-api/src/ingest/routes/ingestItems.ts and ingestMapping.ts. Items: GET list (filter by source/status), GET :id detail, POST :id/retry, POST :id/skip. Mapping: POST /suggest (placeholder for Phase 2 LLM), POST /preview (dry-run rules). Wire into express app.',
+  'Create platform-api/src/ingest/routes/ingestItems.ts and ingestMapping.ts. Items: GET list (filter by source/status), GET :id detail, POST :id/retry, POST :id/skip. Mapping: POST /suggest (placeholder for Phase 2 LLM), POST /preview (dry-run rules). Wire into express app.',
   '${OWNER}', 2, 'open', '${NOW}'
 );
 
@@ -117,14 +117,14 @@ VALUES (
 INSERT INTO tasks (title, description, owner_agent, priority, status, created_at)
 VALUES (
   'wsg/ingest: LLM-assisted type mapping (match existing types)',
-  'Create social-api/src/ingest/mapping/llm-mapper.ts. When rule-matcher returns null, invoke LLM with file content sample + list of existing document type schemas. LLM returns best-match typeId + confidence + suggested fieldMapping. Use existing AnthropicLLMClient. Configurable confidence threshold (default 0.7) — below threshold routes to DLQ for human review.',
+  'Create platform-api/src/ingest/mapping/llm-mapper.ts. When rule-matcher returns null, invoke LLM with file content sample + list of existing document type schemas. LLM returns best-match typeId + confidence + suggested fieldMapping. Use existing AnthropicLLMClient. Configurable confidence threshold (default 0.7) — below threshold routes to DLQ for human review.',
   '${OWNER}', 2, 'open', '${NOW}'
 );
 
 INSERT INTO tasks (title, description, owner_agent, priority, status, created_at)
 VALUES (
   'wsg/ingest: LLM document type generation',
-  'Create social-api/src/ingest/mapping/type-generator.ts. When no existing type matches and source config allows generation: invoke LLM with file content, ask it to propose a DocumentType definition (name, fields, sectionTypes). Return proposal for human approval. Store pending proposals in ingest-items with status=pending-approval.',
+  'Create platform-api/src/ingest/mapping/type-generator.ts. When no existing type matches and source config allows generation: invoke LLM with file content, ask it to propose a DocumentType definition (name, fields, sectionTypes). Return proposal for human approval. Store pending proposals in ingest-items with status=pending-approval.',
   '${OWNER}', 3, 'open', '${NOW}'
 );
 
@@ -138,7 +138,7 @@ VALUES (
 INSERT INTO tasks (title, description, owner_agent, priority, status, created_at)
 VALUES (
   'wsg/ingest: MockDriveAdapter with folder structure + tagging',
-  'Create social-api/src/ingest/adapters/mock-drive.ts. Simulates a Google Drive-like source: nested folder structure, file metadata (tags, owners, lastModified), supports tag-based filtering in list(). Simulates change notifications by modifying files between sync cycles. Useful for testing tag-triggered agentic review flows.',
+  'Create platform-api/src/ingest/adapters/mock-drive.ts. Simulates a Google Drive-like source: nested folder structure, file metadata (tags, owners, lastModified), supports tag-based filtering in list(). Simulates change notifications by modifying files between sync cycles. Useful for testing tag-triggered agentic review flows.',
   '${OWNER}', 3, 'open', '${NOW}'
 );
 
@@ -209,14 +209,14 @@ VALUES (
 INSERT INTO tasks (title, description, owner_agent, priority, status, created_at)
 VALUES (
   'wsg/ingest: Real S3 adapter (aws-sdk v3)',
-  'Create social-api/src/ingest/adapters/s3.ts. Uses @aws-sdk/client-s3 for ListObjectsV2, GetObject. Supports prefix filtering, continuation tokens for pagination, ETag-based change detection. Config: bucket, prefix, region, credentials ref. Integration test against localstack or moto.',
+  'Create platform-api/src/ingest/adapters/s3.ts. Uses @aws-sdk/client-s3 for ListObjectsV2, GetObject. Supports prefix filtering, continuation tokens for pagination, ETag-based change detection. Config: bucket, prefix, region, credentials ref. Integration test against localstack or moto.',
   '${OWNER}', 5, 'open', '${NOW}'
 );
 
 INSERT INTO tasks (title, description, owner_agent, priority, status, created_at)
 VALUES (
   'wsg/ingest: Real Google Drive adapter (googleapis)',
-  'Create social-api/src/ingest/adapters/google-drive.ts. Uses googleapis drive v3 for files.list (with pageToken), files.get, files.export (Google Docs → text). Supports folder scoping, query filters, change tokens for incremental sync. OAuth2 credential management (refresh tokens).',
+  'Create platform-api/src/ingest/adapters/google-drive.ts. Uses googleapis drive v3 for files.list (with pageToken), files.get, files.export (Google Docs → text). Supports folder scoping, query filters, change tokens for incremental sync. OAuth2 credential management (refresh tokens).',
   '${OWNER}', 5, 'open', '${NOW}'
 );
 

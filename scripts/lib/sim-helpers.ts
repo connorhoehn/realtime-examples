@@ -148,7 +148,7 @@ export async function apiCall(
   token: string,
   body?: unknown,
 ): Promise<{ ok: boolean; status: number; data: any }> {
-  const resp = await fetch(`${process.env.SOCIAL_API_URL || 'http://localhost:13001'}${path}`, {
+  const resp = await fetch(`${process.env.PLATFORM_API_URL || 'http://localhost:13001'}${path}`, {
     method,
     headers: {
       'Content-Type': 'application/json',

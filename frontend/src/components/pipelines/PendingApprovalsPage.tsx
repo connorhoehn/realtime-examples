@@ -516,7 +516,7 @@ export default function PendingApprovalsPage() {
 
       // Authoritative path: POST to /api/pipelines/:runId/approvals.
       // The pre-existing resolveApproval() above was a WebSocket command that
-      // the gateway doesn't bridge through to social-api's PipelineModule —
+      // the gateway doesn't bridge through to platform-api's PipelineModule —
       // approvals never actually persisted. Fire-and-forget; if it fails the
       // optimistic card snaps back via the next pendingApprovals refresh.
       void fetch(`/api/pipelines/${encodeURIComponent(runId)}/approvals`, {

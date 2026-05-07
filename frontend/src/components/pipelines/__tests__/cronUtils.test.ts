@@ -1,4 +1,4 @@
-// Tests for cronUtils — kept in lockstep with social-api scheduleEvaluator's
+// Tests for cronUtils — kept in lockstep with platform-api scheduleEvaluator's
 // cron parser. See TYPES_SYNC.md.
 
 import { describe, test, expect } from 'vitest';

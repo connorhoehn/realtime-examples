@@ -1,6 +1,6 @@
 #!/bin/bash
 # Verifies all 8 social event types route correctly through EventBridge -> SQS.
-# Tests the exact detail-type strings used by publishSocialEvent() in social-api routes.
+# Tests the exact detail-type strings used by publishSocialEvent() in platform-api routes.
 # Prerequisite: docker compose up with LocalStack running.
 set -e
 

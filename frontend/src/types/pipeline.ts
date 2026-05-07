@@ -186,9 +186,9 @@ export interface TriggerBinding {
   webhookPath?: string;
   /**
    * 32-byte hex secret used to verify HMAC-SHA256 signatures on incoming
-   * webhook payloads. Generated server-side by social-api the first time a
+   * webhook payloads. Generated server-side by platform-api the first time a
    * webhook trigger binding is saved (see
-   * `social-api/src/routes/pipelineDefinitions.ts`). The frontend never
+   * `platform-api/src/routes/pipelineDefinitions.ts`). The frontend never
    * mints this — it only displays it so the user can copy it into the
    * external webhook source's "secret" field. Absent → the route falls
    * back to Phase-1 unsigned-OK behavior.
@@ -601,7 +601,7 @@ export type PipelineEventMap = {
   // External webhook arrived at /hooks/pipeline/:path. Phase 4 will deliver
   // these from the gateway bridge to the frontend so `useWebhookTriggers` can
   // match and fire a run; Phase 1 the event type exists but no producer is
-  // wired (the social-api route only logs + 202s).
+  // wired (the platform-api route only logs + 202s).
   'pipeline.webhook.triggered': {
     webhookPath: string;
     body: unknown;

@@ -17,5 +17,5 @@ redis:
 dynamodb:
   enabled: false
 
-socialApi:
+platformApi:
   enabled: false

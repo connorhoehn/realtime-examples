@@ -1,7 +1,7 @@
 // frontend/src/hooks/useGroups.ts
 //
 // Groups hook — create/delete/join/leave groups and manage members.
-// All requests use Authorization: Bearer idToken against VITE_SOCIAL_API_URL.
+// All requests use Authorization: Bearer idToken against VITE_PLATFORM_API_URL.
 
 import { useState, useCallback } from 'react';
 
@@ -55,7 +55,7 @@ export function useGroups({ idToken }: UseGroupsOptions): UseGroupsReturn {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const baseUrl = (import.meta.env as Record<string, string>).VITE_SOCIAL_API_URL ?? '';
+  const baseUrl = (import.meta.env as Record<string, string>).VITE_PLATFORM_API_URL ?? '';
 
   const authHeaders = useCallback((): Record<string, string> => ({
     'Content-Type': 'application/json',

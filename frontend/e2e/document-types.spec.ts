@@ -41,7 +41,7 @@ import { test, expect, type Page } from '@playwright/test';
 
 const STORAGE_KEY = 'ws_document_types_v1';
 
-// Swallow expected backend errors (no WS gateway / social-api in test env).
+// Swallow expected backend errors (no WS gateway / platform-api in test env).
 function tolerateBackendErrors(page: Page) {
   page.on('pageerror', (err) => {
     if (/WebSocket|fetch|NetworkError|Failed to fetch/i.test(err.message)) return;

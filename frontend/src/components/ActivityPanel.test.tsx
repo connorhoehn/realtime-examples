@@ -7,7 +7,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
-vi.stubEnv('VITE_SOCIAL_API_URL', 'http://api.test');
+vi.stubEnv('VITE_PLATFORM_API_URL', 'http://api.test');
 
 import { ActivityPanel } from './ActivityPanel';
 import { ToastProvider } from './shared/ToastProvider';

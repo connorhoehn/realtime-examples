@@ -392,19 +392,19 @@ export default function DocumentEditorPage({
   const handleAddItem = useCallback((sectionId: string, item: Omit<import('../../types/document').TaskItem, 'id'>) => {
     const newItem = { id: crypto.randomUUID(), ...item } as import('../../types/document').TaskItem;
     yjsAddItem(sectionId, newItem);
-    restAddItem(sectionId, newItem).catch(() => { /* social-api unavailable */ });
+    restAddItem(sectionId, newItem).catch(() => { /* platform-api unavailable */ });
     const section = sections.find(s => s.id === sectionId);
     activityPublish('doc.add_item', { sectionTitle: section?.title, documentId, documentTitle: meta?.title });
   }, [yjsAddItem, restAddItem, sections, activityPublish, documentId, meta?.title]);
 
   const handleUpdateItem = useCallback((sectionId: string, itemId: string, patch: Partial<import('../../types/document').TaskItem>) => {
     yjsUpdateItem(sectionId, itemId, patch);
-    restUpdateItem(sectionId, itemId, patch).catch(() => { /* social-api unavailable */ });
+    restUpdateItem(sectionId, itemId, patch).catch(() => { /* platform-api unavailable */ });
   }, [yjsUpdateItem, restUpdateItem]);
 
   const handleRemoveItem = useCallback((sectionId: string, itemId: string) => {
     yjsRemoveItem(sectionId, itemId);
-    restRemoveItem(sectionId, itemId).catch(() => { /* social-api unavailable */ });
+    restRemoveItem(sectionId, itemId).catch(() => { /* platform-api unavailable */ });
   }, [yjsRemoveItem, restRemoveItem]);
 
 

@@ -1,13 +1,13 @@
 // Phase 51 Phase A — API client hook for TypedDocument instances.
 //
-// Wraps fetch(${VITE_SOCIAL_API_URL}/api/typed-documents) with bearer auth
+// Wraps fetch(${VITE_PLATFORM_API_URL}/api/typed-documents) with bearer auth
 // and surfaces a small, callable API. Mirrors the useRooms convention —
 // idToken is passed in by the caller, not read from a context (the codebase
 // doesn't centralize auth context yet).
 
 import { useCallback, useEffect, useState } from 'react';
 
-// Phase B value shapes — match the social-api `TypedDocumentValue`. The
+// Phase B value shapes — match the platform-api `TypedDocumentValue`. The
 // route layer enforces (fieldType, cardinality) → value-shape correspondence.
 export type TypedDocumentValue =
   | string
@@ -16,7 +16,7 @@ export type TypedDocumentValue =
   | number[]
   | boolean;
 
-// API-side shapes — these mirror the social-api contract for the new
+// API-side shapes — these mirror the platform-api contract for the new
 // document-types feature. Distinct from the existing localStorage-backed
 // `DocumentType` in `types/documentType.ts` (which uses a renderer-driven
 // `sectionType` model). Phase A.5 will unify; for now they live in parallel.
@@ -118,7 +118,7 @@ export interface UseTypedDocumentsReturn {
 }
 
 function getBaseUrl(): string {
-  return (import.meta.env as Record<string, string>).VITE_SOCIAL_API_URL ?? '';
+  return (import.meta.env as Record<string, string>).VITE_PLATFORM_API_URL ?? '';
 }
 
 export function useTypedDocuments({ idToken, typeId }: UseTypedDocumentsOptions): UseTypedDocumentsReturn {

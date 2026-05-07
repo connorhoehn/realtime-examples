@@ -2,7 +2,7 @@
 //
 // Rooms hook — list/create/join/leave rooms plus real-time member tracking.
 // Handles social:member_joined and social:member_left WebSocket events (RTIM-04).
-// All requests use Authorization: Bearer idToken against VITE_SOCIAL_API_URL.
+// All requests use Authorization: Bearer idToken against VITE_PLATFORM_API_URL.
 
 import { useState, useEffect, useRef, useCallback } from 'react';
 import type { GatewayMessage } from '../types/gateway';
@@ -67,7 +67,7 @@ export function useRooms({ idToken, onMessage }: UseRoomsOptions): UseRoomsRetur
   const [reloadKey, setReloadKey] = useState(0);
   const { toast } = useToast();
 
-  const baseUrl = (import.meta.env as Record<string, string>).VITE_SOCIAL_API_URL ?? '';
+  const baseUrl = (import.meta.env as Record<string, string>).VITE_PLATFORM_API_URL ?? '';
 
   const retry = useCallback(() => setReloadKey((k) => k + 1), []);
 

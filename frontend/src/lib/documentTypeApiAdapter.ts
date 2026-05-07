@@ -90,7 +90,7 @@ export function translateForApi(local: DocumentType): ApiDocumentTypeCreatePaylo
 // ---------------------------------------------------------------------------
 
 function getBaseUrl(): string {
-  return (import.meta.env as Record<string, string>).VITE_SOCIAL_API_URL ?? '';
+  return (import.meta.env as Record<string, string>).VITE_PLATFORM_API_URL ?? '';
 }
 
 /**

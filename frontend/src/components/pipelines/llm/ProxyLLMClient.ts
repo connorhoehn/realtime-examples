@@ -1,6 +1,6 @@
 // frontend/src/components/pipelines/llm/ProxyLLMClient.ts
 //
-// Streams LLM tokens via the social-api SSE proxy endpoint at
+// Streams LLM tokens via the platform-api SSE proxy endpoint at
 // POST /api/pipelines/llm/stream. The Anthropic API key stays server-side;
 // the frontend only sees token chunks over the SSE stream.
 //

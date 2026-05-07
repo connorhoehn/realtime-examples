@@ -60,7 +60,7 @@ export function useTriggerRun(): UseTriggerRunReturn {
   const [lastError, setLastError] = useState<string | null>(null);
   const [isReplay, setIsReplay] = useState(false);
 
-  const baseUrl = (import.meta.env as Record<string, string>).VITE_SOCIAL_API_URL ?? '';
+  const baseUrl = (import.meta.env as Record<string, string>).VITE_PLATFORM_API_URL ?? '';
 
   const triggerRun = useCallback(
     async (
@@ -68,7 +68,7 @@ export function useTriggerRun(): UseTriggerRunReturn {
       payload?: Record<string, unknown>,
       options?: TriggerRunOptions,
     ): Promise<string | null> => {
-      // Auth is optional in dev (social-api SKIP_AUTH=true). Hard-failing
+      // Auth is optional in dev (platform-api SKIP_AUTH=true). Hard-failing
       // when idToken is absent caused the editor's Run button to silently
       // drop the trigger — the backend accepts the POST without a Bearer
       // header and identifies the caller as dev-user. We attach the token

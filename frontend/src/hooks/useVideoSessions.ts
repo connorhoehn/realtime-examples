@@ -1,6 +1,6 @@
 // frontend/src/hooks/useVideoSessions.ts
 //
-// Fetches past video session records for a document from the social-api.
+// Fetches past video session records for a document from the platform-api.
 
 import { useState, useCallback } from 'react';
 import { PLATFORM_API_URL } from '../utils/platformApi';

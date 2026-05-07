@@ -1,6 +1,6 @@
 // frontend/src/components/ApiDegradedBanner.tsx
 //
-// Top-of-content banner shown when the social-api /health rollup reports a
+// Top-of-content banner shown when the platform-api /health rollup reports a
 // degraded state. Distinct from the WebSocket "Disconnected" indicator in
 // ConnectionStatus — REST can fail while the WS gateway is fine, and vice
 // versa. Reusable from any layout that already calls `useApiHealth()`.

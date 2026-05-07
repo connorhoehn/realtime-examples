@@ -6,7 +6,7 @@
 // GET /api/pipelines/audit/search?actor=&pipelineId=&action=&since=&until=&limit=&cursor=
 
 /**
- * Mirrors `StoredAuditEvent` from social-api/src/pipeline/audit-repository.ts.
+ * Mirrors `StoredAuditEvent` from platform-api/src/pipeline/audit-repository.ts.
  * Re-declared here as a plain TS interface (per project conventions — no
  * runtime schema lib) so the frontend doesn't pull a backend module across
  * the Vite/TSX boundary.

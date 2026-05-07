@@ -1,5 +1,5 @@
 #!/bin/bash
-# Initialize DynamoDB Local with all tables required by crdt-service and social-api.
+# Initialize DynamoDB Local with all tables required by crdt-service and platform-api.
 # Usage: ./k8s/scripts/init-dynamodb.sh [endpoint] [region]
 
 ENDPOINT="${1:-http://localhost:8000}"
@@ -34,7 +34,7 @@ create_table crdt-documents \
   --key-schema \
     AttributeName=documentId,KeyType=HASH
 
-# ── social-api: document features ───────────────────────────────────────────
+# ── platform-api: document features ───────────────────────────────────────────
 
 create_table document-sections \
   --attribute-definitions \
@@ -137,7 +137,7 @@ create_table document-video-sessions \
     AttributeName=documentId,KeyType=HASH \
     AttributeName=sessionId,KeyType=RANGE
 
-# ── social-api: Phase 51 typed documents ────────────────────────────────────
+# ── platform-api: Phase 51 typed documents ────────────────────────────────────
 
 create_table document-types \
   --attribute-definitions \
@@ -151,7 +151,7 @@ create_table typed-documents \
   --key-schema \
     AttributeName=documentId,KeyType=HASH
 
-# ── social-api: social graph & profiles ─────────────────────────────────────
+# ── platform-api: social graph & profiles ─────────────────────────────────────
 
 create_table social-profiles \
   --attribute-definitions \
@@ -177,7 +177,7 @@ create_table social-relationships \
     }
   ]'
 
-# ── social-api: rooms ────────────────────────────────────────────────────────
+# ── platform-api: rooms ────────────────────────────────────────────────────────
 
 create_table social-rooms \
   --attribute-definitions \
@@ -203,7 +203,7 @@ create_table social-room-members \
     }
   ]'
 
-# ── social-api: groups ───────────────────────────────────────────────────────
+# ── platform-api: groups ───────────────────────────────────────────────────────
 
 create_table social-groups \
   --attribute-definitions \
@@ -219,7 +219,7 @@ create_table social-group-members \
     AttributeName=groupId,KeyType=HASH \
     AttributeName=userId,KeyType=RANGE
 
-# ── social-api: posts, comments, likes ──────────────────────────────────────
+# ── platform-api: posts, comments, likes ──────────────────────────────────────
 
 create_table social-posts \
   --attribute-definitions \
@@ -256,7 +256,7 @@ create_table social-likes \
     AttributeName=targetId,KeyType=HASH \
     AttributeName=userId,KeyType=RANGE
 
-# ── social-api: activity log & outbox ───────────────────────────────────────
+# ── platform-api: activity log & outbox ───────────────────────────────────────
 
 create_table user-activity \
   --attribute-definitions \

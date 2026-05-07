@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useIdentityContext } from '../contexts/IdentityContext';
 
-const BASE_URL = (import.meta.env as Record<string, string>).VITE_SOCIAL_API_URL ?? '';
+const BASE_URL = (import.meta.env as Record<string, string>).VITE_PLATFORM_API_URL ?? '';
 
 export interface PipelineDefSummary {
   id: string;

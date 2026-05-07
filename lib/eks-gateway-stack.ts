@@ -107,7 +107,7 @@ export class EksGatewayStack extends Stack {
         dynamodb: {
           enabled: false, // Use AWS DynamoDB, not local
         },
-        socialApi: {
+        platformApi: {
           enabled: false, // Deploy separately if needed
         },
       },

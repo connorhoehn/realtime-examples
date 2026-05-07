@@ -1,7 +1,7 @@
 // frontend/src/components/pipelines/cron/cronUtils.ts
 //
 // Minimal cron parser + matcher for the schedule-trigger config preview.
-// Mirrors `social-api/src/services/scheduleEvaluator.ts` (parseCronExpression /
+// Mirrors `platform-api/src/services/scheduleEvaluator.ts` (parseCronExpression /
 // cronMatches) — keep the two in sync. Drift policy: see TYPES_SYNC.md.
 //
 // Supported grammar (5-field expression: minute hour day-of-month month dow):

@@ -4,7 +4,7 @@ import { test, expect, type Page } from '@playwright/test';
 // Integration test: Real LLM pipeline execution with WebSocket bridge
 //
 // Prerequisites:
-//   - social-api running on http://localhost:3001 with ANTHROPIC_API_KEY set
+//   - platform-api running on http://localhost:3001 with ANTHROPIC_API_KEY set
 //   - WebSocket gateway running (for VITE_PIPELINE_SOURCE=websocket mode)
 //   - Frontend dev server on http://localhost:5174
 //   - VITE_DEV_BYPASS_AUTH=true in frontend/.env
@@ -13,7 +13,7 @@ import { test, expect, type Page } from '@playwright/test';
 // and asserts that real Claude responses appear (not fixture data).
 // ----------------------------------------------------------------------------
 
-async function healthCheckSocialApi(): Promise<boolean> {
+async function healthCheckPlatformApi(): Promise<boolean> {
   try {
     const response = await fetch('http://localhost:3001/api/rooms', {
       method: 'HEAD',
@@ -27,7 +27,7 @@ async function healthCheckSocialApi(): Promise<boolean> {
 
 async function checkAnthropicKey(): Promise<boolean> {
   try {
-    // Check if social-api has ANTHROPIC_API_KEY configured
+    // Check if platform-api has ANTHROPIC_API_KEY configured
     // We can't directly query the backend for env vars, so we'll rely on
     // the test failing gracefully if the key is missing
     return true;
@@ -38,17 +38,17 @@ async function checkAnthropicKey(): Promise<boolean> {
 
 test.describe('Real LLM pipeline execution', () => {
   test.beforeAll(async () => {
-    const socialApiReachable = await healthCheckSocialApi();
-    if (!socialApiReachable) {
+    const platformApiReachable = await healthCheckPlatformApi();
+    if (!platformApiReachable) {
       throw new Error(
-        'social-api is not reachable on http://localhost:3001 — start it before running integration tests',
+        'platform-api is not reachable on http://localhost:3001 — start it before running integration tests',
       );
     }
 
     const anthropicKeyConfigured = await checkAnthropicKey();
     if (!anthropicKeyConfigured) {
       console.warn(
-        '[WARN] ANTHROPIC_API_KEY may not be configured in social-api — test may fail',
+        '[WARN] ANTHROPIC_API_KEY may not be configured in platform-api — test may fail',
       );
     }
   });

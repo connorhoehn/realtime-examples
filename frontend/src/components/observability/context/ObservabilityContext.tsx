@@ -115,10 +115,10 @@ interface Props {
   pollIntervalMs?: number;
 }
 
-const SOCIAL_API_URL =
+const PLATFORM_API_URL =
   (typeof import.meta !== 'undefined' &&
-    (import.meta as { env?: { VITE_SOCIAL_API_URL?: string } }).env
-      ?.VITE_SOCIAL_API_URL) ||
+    (import.meta as { env?: { VITE_PLATFORM_API_URL?: string } }).env
+      ?.VITE_PLATFORM_API_URL) ||
   '';
 
 const RECENT_EVENT_CAP = 50;
@@ -181,7 +181,7 @@ export function ObservabilityProvider({
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(`${SOCIAL_API_URL}/api/observability/dashboard`, {
+      const res = await fetch(`${PLATFORM_API_URL}/api/observability/dashboard`, {
         method: 'GET',
         headers: { 'Content-Type': 'application/json' },
       });

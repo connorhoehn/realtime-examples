@@ -1,6 +1,6 @@
 // frontend/src/components/observability/hooks/usePipelineModuleDashboard.ts
 //
-// Polls GET /api/pipelines/dashboard-data — the social-api endpoint that
+// Polls GET /api/pipelines/dashboard-data — the platform-api endpoint that
 // passes through `PipelineModule.getDashboardData()` from distributed-core.
 // Hook keeps the most recent snapshot, surfaces the source tag (bridge/stub/
 // error), and exposes `refresh()` for manual re-fetch.
@@ -12,7 +12,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-const SOCIAL_API_URL = import.meta.env.VITE_SOCIAL_API_URL || '';
+const PLATFORM_API_URL = import.meta.env.VITE_PLATFORM_API_URL || '';
 const POLL_INTERVAL_MS = 10_000;
 
 export type PipelineModuleDashboardSource = 'bridge' | 'stub' | 'error';
@@ -61,7 +61,7 @@ export function usePipelineModuleDashboard(): UsePipelineModuleDashboardResult {
 
   const fetchOnce = useCallback(async () => {
     try {
-      const res = await fetch(`${SOCIAL_API_URL}/api/pipelines/dashboard-data`, {
+      const res = await fetch(`${PLATFORM_API_URL}/api/pipelines/dashboard-data`, {
         credentials: 'same-origin',
       });
       if (!res.ok) {

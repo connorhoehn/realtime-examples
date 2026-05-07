@@ -1,5 +1,5 @@
 {
-  "_comment": "Single source of truth for all DynamoDB table schemas. Key names derived from application code (crdt-service.js, social-api routes, lambda handlers). Consumed by Tiltfile, LocalStack bootstrap, and CDK stacks.",
+  "_comment": "Single source of truth for all DynamoDB table schemas. Key names derived from application code (crdt-service.js, platform-api routes, lambda handlers). Consumed by Tiltfile, LocalStack bootstrap, and CDK stacks.",
   "tables": [
     {
       "tableName": "crdt-snapshots",

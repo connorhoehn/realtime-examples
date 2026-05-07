@@ -1,7 +1,7 @@
 // frontend/src/hooks/useFriends.ts
 //
 // Social graph hook — followers, following, friends lists with follow/unfollow.
-// All requests use Authorization: Bearer idToken against VITE_SOCIAL_API_URL.
+// All requests use Authorization: Bearer idToken against VITE_PLATFORM_API_URL.
 
 import { useState, useEffect, useCallback } from 'react';
 
@@ -41,7 +41,7 @@ export function useFriends({ idToken }: UseFriendsOptions): UseFriendsReturn {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const baseUrl = (import.meta.env as Record<string, string>).VITE_SOCIAL_API_URL ?? '';
+  const baseUrl = (import.meta.env as Record<string, string>).VITE_PLATFORM_API_URL ?? '';
 
   // ---- On mount: fetch all three lists in parallel -------------------------
 
