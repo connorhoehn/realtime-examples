@@ -46,6 +46,7 @@ import { statusChipVariant } from './utils/statusColors';
 import { StepTree } from './steps/StepTree';
 import Button from './ui/Button';
 import IconButton from './ui/IconButton';
+import ExecutorLog from './ExecutorLog';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -198,6 +199,21 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
   useClickOutside(menuRef, () => setMenuOpen(false), menuOpen);
+
+  // ── Tab state (hub#2225: Steps | Executor Log) ──────────────────────
+  const [activeTab, setActiveTab] = useState<'steps' | 'log'>('steps');
+
+  // hub#2225: ExecutorLog forwards step-row clicks here so the canvas can
+  // highlight the node. The replay page currently renders a StepTree (no
+  // canvas), so we accept the stepId, switch to the Steps tab, and stash it
+  // for any future StepTree highlight wiring. TODO: when the read-only canvas
+  // lands, feed `highlightedStepId` into its `currentStepIds` prop.
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const [highlightedStepId, setHighlightedStepId] = useState<string | null>(null);
+  const handleExecutorLogStepClick = useCallback((stepId: string) => {
+    setHighlightedStepId(stepId);
+    setActiveTab('steps');
+  }, []);
 
   // ── Retry from step — modal state (hub#1288) ────────────────────────
   interface RetryModalState { nodeId: string; skippedNodes: string[]; snapshotInput: boolean; }
@@ -625,14 +641,62 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
             </Banner>
           )}
 
-          {/* Threaded step list with fork nesting */}
-          <StepTree
-            steps={run.steps}
-            nodeDataMap={nodeDataMap}
-            edges={definition?.edges}
-            onRetryFromStep={openRetryModal}
-            onResumeFromStep={run.status === 'failed' ? handleResumeFromHere : undefined}
-          />
+          {/* hub#2225: Tab bar — Steps timeline vs Executor Log audit trail. */}
+          <div
+            role="tablist"
+            aria-label="Run detail view"
+            style={{ display: 'flex', gap: 4, marginBottom: 12, borderBottom: `1px solid ${colors.border}` }}
+            data-testid="run-replay-tabs"
+          >
+            {([
+              { id: 'steps' as const, label: 'Steps' },
+              { id: 'log' as const, label: 'Executor Log' },
+            ]).map((tab) => {
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setActiveTab(tab.id)}
+                  data-testid={`run-replay-tab-${tab.id}`}
+                  style={{
+                    fontFamily: 'inherit',
+                    fontSize: 13,
+                    fontWeight: 600,
+                    padding: '6px 14px',
+                    border: 'none',
+                    background: 'transparent',
+                    color: active ? colors.textPrimary : colors.textTertiary,
+                    cursor: 'pointer',
+                    borderBottom: active ? `2px solid ${colors.primary}` : '2px solid transparent',
+                    marginBottom: -1,
+                  }}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {activeTab === 'steps' ? (
+            /* Threaded step list with fork nesting */
+            <StepTree
+              steps={run.steps}
+              nodeDataMap={nodeDataMap}
+              edges={definition?.edges}
+              onRetryFromStep={openRetryModal}
+              onResumeFromStep={run.status === 'failed' ? handleResumeFromHere : undefined}
+            />
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', minHeight: 400, height: '60vh' }}>
+              <ExecutorLog
+                pipelineId={pipelineId}
+                runId={runId}
+                onStepClick={handleExecutorLogStepClick}
+              />
+            </div>
+          )}
         </div>
       </div>
 
