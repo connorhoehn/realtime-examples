@@ -1559,7 +1559,12 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
         </div>
 
         {/* ── Right sidebar with tabs ─────────────────────────── */}
-        <div style={sidebarStyle} data-testid="right-sidebar">
+        {/* Debug tab needs more horizontal room for ContextInspector keys + */}
+        {/* the paused-step button stack — widen from 350 → 560 when active. */}
+        <div
+          style={{ ...sidebarStyle, width: sidebarTab === 'debug' ? 560 : sidebarWidth }}
+          data-testid="right-sidebar"
+        >
           {!(selectedNodeId !== null && sidebarTab === 'config') && (
             <div style={sidebarTabsRowStyle}>
               <button
