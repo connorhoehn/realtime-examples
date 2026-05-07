@@ -911,11 +911,12 @@ function AppLayoutInner({
                     background: '#f8fafc',
                   }}>
                     {([
-                      ['/ingest',           'Dashboard',    (p: string) => p === '/ingest'],
-                      ['/ingest/sources',   'Sources',      (p: string) => p.startsWith('/ingest/sources')],
-                      ['/ingest/items',     'Items',        (p: string) => p === '/ingest/items'],
-                      ['/ingest/monitor',   'Sync Monitor', (p: string) => p === '/ingest/monitor'],
-                      ['/ingest/conflicts', 'Conflicts',    (p: string) => p === '/ingest/conflicts'],
+                      ['/ingest',                'Dashboard',    (p: string) => p === '/ingest'],
+                      ['/ingest/sources',        'Sources',      (p: string) => p.startsWith('/ingest/sources')],
+                      ['/ingest/items',          'Items',        (p: string) => p === '/ingest/items'],
+                      ['/ingest/mapping/review', 'Needs review', (p: string) => p === '/ingest/mapping/review'],
+                      ['/ingest/monitor',        'Sync Monitor', (p: string) => p === '/ingest/monitor'],
+                      ['/ingest/conflicts',      'Conflicts',    (p: string) => p === '/ingest/conflicts'],
                     ] as const).map(([path, label, isActiveFn]) => {
                       const isActive = isActiveFn(location.pathname);
                       return (

@@ -106,3 +106,34 @@ ingestItemsRouter.post(
     res.json({ status: 'done', ingestId, skipped: true });
   }),
 );
+
+// Re-map item — operator override of the LLM mapper. Sets a new typeId and
+// re-queues the item for materialization. AGENTIC_ETL_VISION §B Tier 2 (the
+// "Re-map" action on the needs-review queue).
+ingestItemsRouter.post(
+  '/:id/remap',
+  asyncHandler(async (req: Request, res: Response): Promise<void> => {
+    const ingestId = req.params.id;
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    if (typeof body.typeId !== 'string' || !body.typeId) {
+      throw new ValidationError('typeId is required');
+    }
+    const item = await ingestItemRepo.getById(ingestId);
+    if (!item) {
+      throw new NotFoundError(`ingest item ${ingestId} not found`);
+    }
+
+    await ingestItemRepo.updateStatus(ingestId, 'materializing', {
+      mappedTypeId: body.typeId,
+      mappingMethod: 'rule',
+      mappingConfidence: 1,
+      error: null,
+    });
+
+    log.info(
+      { ingestId, typeId: body.typeId, action: 'item.remap' },
+      'item remapped by operator',
+    );
+    res.json({ status: 'materializing', ingestId, mappedTypeId: body.typeId });
+  }),
+);
