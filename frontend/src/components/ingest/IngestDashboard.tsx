@@ -5,15 +5,69 @@
 // a recent activity list, and quick-action buttons.
 
 import type { CSSProperties } from 'react';
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useIngestSources } from '../../hooks/useIngestSources';
 import { useIngestItems } from '../../hooks/useIngestItems';
 import Chip from '../shared/Chip';
 import EmptyState from '../shared/EmptyState';
 import SkeletonCard from '../shared/SkeletonCard';
-import { colors, pageContainerStyle, saveBtnStyle } from '../../constants/styles';
+import { colors, pageContainerStyle, saveBtnStyle, cancelBtnStyle } from '../../constants/styles';
+import { useIdentityContext } from '../../contexts/IdentityContext';
 import type { IngestItem } from '../../types/ingest';
+
+const BASE_URL = (import.meta.env as Record<string, string>).VITE_SOCIAL_API_URL ?? '';
+
+/**
+ * Dev-only button that posts to /api/ingest/dev/seed-fake-content. Vite gates
+ * the import-meta DEV flag to local dev builds; the backend re-enforces the
+ * non-prod gate on its end. AGENTIC_ETL_VISION slice J.
+ */
+function DevSeedButton() {
+  const { idToken } = useIdentityContext();
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState<string | null>(null);
+
+  const seed = async (count: number) => {
+    setBusy(true);
+    setStatus(null);
+    try {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (idToken) headers['Authorization'] = `Bearer ${idToken}`;
+      const res = await fetch(`${BASE_URL}/api/ingest/dev/seed-fake-content`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ count }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const body = (await res.json()) as { count: number };
+      setStatus(`Seeded ${body.count} item${body.count === 1 ? '' : 's'}`);
+    } catch (err) {
+      setStatus(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+      <button
+        data-testid="dev-seed-btn"
+        style={cancelBtnStyle}
+        onClick={() => void seed(5)}
+        disabled={busy}
+        title="Dev-only: seed 5 fake ingest items so the UI renders against realistic data"
+      >
+        {busy ? 'Seeding…' : 'Seed sample data'}
+      </button>
+      {status ? (
+        <span data-testid="dev-seed-status" style={{ fontSize: 11, color: colors.textTertiary }}>
+          {status}
+        </span>
+      ) : null}
+    </div>
+  );
+}
 
 // ---------------------------------------------------------------------------
 // Static styles
@@ -153,6 +207,7 @@ export default function IngestDashboard() {
       <div style={styles.header}>
         <h2 style={styles.title}>Ingest</h2>
         <div style={styles.quickActions}>
+          {import.meta.env.DEV ? <DevSeedButton /> : null}
           <button
             style={saveBtnStyle(false)}
             onClick={() => navigate('/ingest/sources')}
