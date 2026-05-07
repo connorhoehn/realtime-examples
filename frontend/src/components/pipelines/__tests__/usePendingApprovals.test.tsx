@@ -317,7 +317,11 @@ describe('usePendingApprovalsState', () => {
       ok: true,
       status: 200,
       json: async () => ({
-        pendingApprovals: [
+        // The actual /api/pipelines/approvals envelope key is `approvals`,
+        // not `pendingApprovals` — the prior version of this test mocked
+        // the wrong key and was silently passing nothing through to the
+        // hook, hiding a regression.
+        approvals: [
           {
             runId: 'run-from-dashboard',
             pipelineId: PIPELINE_ID,
@@ -344,6 +348,50 @@ describe('usePendingApprovalsState', () => {
     expect(result.current.approvals).toHaveLength(1);
     expect(result.current.approvals[0].runId).toBe('run-from-dashboard');
     expect(result.current.approvals[0].message).toBe('Server-side message');
+  });
+
+  test('forwards API-supplied runContext + runSteps onto the approval row', async () => {
+    // The /api/pipelines/approvals endpoint enriches each row with the run's
+    // context map and step-output projection so the approval card can render
+    // upstream LLM responses without a per-row N+1 fetch. Verify the hook
+    // forwards those fields verbatim.
+    savePipeline(makeApprovalPipeline(1));
+
+    const runContext = { trigger: 'manual', notes: 'please review' };
+    const runSteps = {
+      'llm-step-1': { output: { response: 'A long markdown summary…', tokensIn: 50, tokensOut: 200 } },
+    };
+
+    fetchSpy.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        approvals: [
+          {
+            runId: 'run-with-context',
+            pipelineId: PIPELINE_ID,
+            stepId: 'approval-1',
+            approvers: [],
+            requestedAt: '2026-04-23T05:00:00.000Z',
+            requiredCount: 1,
+            recordedCount: 0,
+            runContext,
+            runSteps,
+          },
+        ],
+      }),
+      text: async () => '',
+    } as unknown as Response);
+
+    const { result } = renderHook(() => usePendingApprovalsState(), { wrapper });
+
+    await waitFor(() => {
+      expect(result.current.isLoading).toBe(false);
+    });
+
+    expect(result.current.approvals).toHaveLength(1);
+    expect(result.current.approvals[0].runContext).toEqual(runContext);
+    expect(result.current.approvals[0].runSteps).toEqual(runSteps);
   });
 
   test('surfaces an error when the dashboard fetch fails non-404', async () => {

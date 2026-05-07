@@ -269,6 +269,112 @@ describe('ExecutorAuditSubscriber', () => {
     expect(failingMock).toHaveBeenCalled();
   });
 
+  // ---------------------------------------------------------------------------
+  // LLM observability — full prompt/response in trace, no truncation.
+  // ---------------------------------------------------------------------------
+
+  it('maps pipeline:llm:prompt → pipeline.llm.prompt and persists the FULL prompt text in trace', async () => {
+    const { bus, records } = makeSubscriber();
+    await bus.emit('pipeline:run:started', {
+      runId: 'r-llm-1',
+      pipelineId: 'p-llm-1',
+      triggeredBy: { userId: 'u' },
+      at: 't',
+    });
+    // Long prompt — explicit length to prove no truncation happens.
+    const longPrompt = 'You are a helpful assistant. ' + 'x'.repeat(5_000);
+    await bus.emit('pipeline:llm:prompt', {
+      runId: 'r-llm-1',
+      stepId: 'llm-step-1',
+      model: 'claude-opus-4-7',
+      prompt: longPrompt,
+      at: '2026-05-06T12:00:00Z',
+    });
+    await flush();
+    const promptRow = records.find((r) => r.action === 'pipeline.llm.prompt');
+    expect(promptRow).toMatchObject({
+      action: 'pipeline.llm.prompt',
+      actorUserId: 'system',
+      pipelineId: 'p-llm-1',
+      runId: 'r-llm-1',
+      outcome: 'success',
+      trace: {
+        stepId: 'llm-step-1',
+        model: 'claude-opus-4-7',
+        at: '2026-05-06T12:00:00Z',
+      },
+    });
+    // Verify the FULL prompt landed verbatim — no slicing/truncating.
+    expect((promptRow!.trace as { prompt: string }).prompt).toBe(longPrompt);
+    expect((promptRow!.trace as { prompt: string }).prompt.length).toBe(longPrompt.length);
+  });
+
+  it('maps pipeline:llm:response → pipeline.llm.response and persists FULL response text + token counts', async () => {
+    const { bus, records } = makeSubscriber();
+    await bus.emit('pipeline:run:started', {
+      runId: 'r-llm-2',
+      pipelineId: 'p-llm-2',
+      triggeredBy: { userId: 'u' },
+      at: 't',
+    });
+    const longResponse = '# Markdown response\n\n' + 'lorem ipsum '.repeat(500);
+    await bus.emit('pipeline:llm:response', {
+      runId: 'r-llm-2',
+      stepId: 'llm-step-2',
+      response: longResponse,
+      tokensIn: 1234,
+      tokensOut: 5678,
+      at: '2026-05-06T12:00:05Z',
+    });
+    await flush();
+    const respRow = records.find((r) => r.action === 'pipeline.llm.response');
+    expect(respRow).toMatchObject({
+      action: 'pipeline.llm.response',
+      actorUserId: 'system',
+      pipelineId: 'p-llm-2',
+      runId: 'r-llm-2',
+      outcome: 'success',
+      trace: {
+        stepId: 'llm-step-2',
+        tokensIn: 1234,
+        tokensOut: 5678,
+        at: '2026-05-06T12:00:05Z',
+      },
+    });
+    expect((respRow!.trace as { response: string }).response).toBe(longResponse);
+    expect((respRow!.trace as { response: string }).response.length).toBe(longResponse.length);
+  });
+
+  it('maps pipeline:llm:stream:opened → pipeline.llm.stream.opened (first-token latency marker)', async () => {
+    const { bus, records } = makeSubscriber();
+    await bus.emit('pipeline:run:started', {
+      runId: 'r-llm-3',
+      pipelineId: 'p-llm-3',
+      triggeredBy: { userId: 'u' },
+      at: 't',
+    });
+    await bus.emit('pipeline:llm:stream:opened', {
+      runId: 'r-llm-3',
+      stepId: 'llm-step-3',
+      model: 'claude-opus-4-7',
+      openedAt: '2026-05-06T12:00:00.250Z',
+    });
+    await flush();
+    const openedRow = records.find((r) => r.action === 'pipeline.llm.stream.opened');
+    expect(openedRow).toMatchObject({
+      action: 'pipeline.llm.stream.opened',
+      actorUserId: 'system',
+      pipelineId: 'p-llm-3',
+      runId: 'r-llm-3',
+      outcome: 'success',
+      trace: {
+        stepId: 'llm-step-3',
+        model: 'claude-opus-4-7',
+        openedAt: '2026-05-06T12:00:00.250Z',
+      },
+    });
+  });
+
   it('start() is idempotent', () => {
     const { subscriber, recordMock } = makeSubscriber();
     subscriber.start();

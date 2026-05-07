@@ -724,13 +724,44 @@ pipelineCancelRouter.post(
 //   - Optional `?userId=` query param: when present, filter to rows where
 //     the requesting user appears in `approvers`. Default is no filter —
 //     the frontend can do its own visual filtering across teammates.
+//   - Each returned row is enriched with `runContext` (the run's accumulated
+//     context map) and `runSteps` (a stepId → { output } projection of the
+//     run's steps map) so the FE approval card can render upstream LLM
+//     responses without an N+1 per-row `getPipelineRun` round-trip. The
+//     enrichment is best-effort: if `bridge.getRun(runId)` throws or returns
+//     null we just emit the row without the enrichment fields rather than
+//     failing the whole queue request.
 // ---------------------------------------------------------------------------
+
+/**
+ * Wider row returned by GET /api/pipelines/approvals — extends the bridge's
+ * canonical `PendingApprovalRow` with the run-side context that the approval
+ * card uses to render "what am I being asked to review". Both are optional:
+ * when the bridge can't surface a run snapshot (older bridge / run already
+ * evicted) the row still includes the queue-level fields and the FE falls
+ * back to its empty-state banner.
+ */
+export interface PendingApprovalRowWithContext extends PendingApprovalRow {
+  /**
+   * The run's accumulated context map at the moment of the queue read. Same
+   * shape as `PipelineRunSnapshot['context']`. Omitted if `bridge.getRun`
+   * throws / returns null.
+   */
+  runContext?: Record<string, unknown>;
+  /**
+   * Per-step output projection — `{ [stepId]: { output } }`. We project to
+   * `{ output }` only (rather than the full StepExecution) to keep the payload
+   * narrow; the only field the approval card consumes today is each step's
+   * `output.response` (LLM steps) and other free-form output values.
+   */
+  runSteps?: Record<string, { output?: unknown }>;
+}
 
 export const pipelinePendingApprovalsRouter = Router();
 
 pipelinePendingApprovalsRouter.get(
   '/',
-  asyncHandler<unknown, { approvals: PendingApprovalRow[] } | BridgeErrorBody, unknown, { userId?: string }>(
+  asyncHandler<unknown, { approvals: PendingApprovalRowWithContext[] } | BridgeErrorBody, unknown, { userId?: string }>(
     async (req, res) => {
       const userId = req.user?.sub ?? 'anon';
       const reqLog = log.child({
@@ -767,17 +798,86 @@ pipelinePendingApprovalsRouter.get(
       }
 
       const filterUserId = req.query.userId ? String(req.query.userId) : undefined;
-      const approvals = filterUserId
+      const filtered = filterUserId
         ? rows.filter((row) =>
             row.approvers.some(
               (a) => a.type === 'user' && (a.value === filterUserId || a.userId === filterUserId),
             ),
           )
         : rows;
+
+      // Enrich each row with the run snapshot's context + step outputs so
+      // the approval card has the upstream LLM response inline. De-dupe by
+      // runId so a single queue read doing the rare N approvals on N
+      // distinct runs only does N getRun calls (and fan-in approvals on the
+      // same runId only do 1).
+      const approvals: PendingApprovalRowWithContext[] = await enrichWithRunContext(
+        filtered,
+        bridge,
+        reqLog,
+      );
+
       res.json({ approvals });
     },
   ),
 );
+
+/**
+ * Best-effort hydration of `runContext` + `runSteps` onto each pending-approval
+ * row. Failures per-row are swallowed (logged at warn) — the approval queue
+ * itself must keep rendering even if one run snapshot is unavailable.
+ */
+async function enrichWithRunContext(
+  rows: PendingApprovalRow[],
+  bridge: NonNullable<ReturnType<typeof getPipelineBridge>>,
+  reqLog: { warn: (obj: Record<string, unknown>, msg: string) => void },
+): Promise<PendingApprovalRowWithContext[]> {
+  if (rows.length === 0) return [];
+  // Multiple approval rows on the same run share one snapshot fetch.
+  const runIds = Array.from(new Set(rows.map((r) => r.runId)));
+  const snapshots = new Map<
+    string,
+    { context?: Record<string, unknown>; steps?: Record<string, { output?: unknown }> }
+  >();
+  await Promise.all(
+    runIds.map(async (runId) => {
+      try {
+        const snap = await Promise.resolve(bridge.getRun(runId));
+        if (!snap) return;
+        // Project steps → { output } only; the FE doesn't read other fields
+        // on this surface and we'd rather not ship unbounded approval+llm
+        // metadata over the wire on the queue endpoint.
+        const stepsProjection: Record<string, { output?: unknown }> = {};
+        const rawSteps = (snap as { steps?: Record<string, { output?: unknown }> }).steps;
+        if (rawSteps && typeof rawSteps === 'object') {
+          for (const [stepId, step] of Object.entries(rawSteps)) {
+            if (step && typeof step === 'object' && 'output' in step) {
+              stepsProjection[stepId] = { output: step.output };
+            }
+          }
+        }
+        snapshots.set(runId, {
+          context: (snap as { context?: Record<string, unknown> }).context,
+          steps: stepsProjection,
+        });
+      } catch (err) {
+        reqLog.warn(
+          { runId, err: err instanceof Error ? err.message : String(err) },
+          'getRun for pending-approval enrichment failed; row will omit runContext/runSteps',
+        );
+      }
+    }),
+  );
+  return rows.map((row) => {
+    const snap = snapshots.get(row.runId);
+    if (!snap) return row;
+    return {
+      ...row,
+      ...(snap.context ? { runContext: snap.context } : {}),
+      ...(snap.steps ? { runSteps: snap.steps } : {}),
+    };
+  });
+}
 
 // ---------------------------------------------------------------------------
 // Approvals — POST /api/pipelines/:runId/approvals

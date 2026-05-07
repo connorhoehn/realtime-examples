@@ -17,6 +17,17 @@
 //                                see CHECKPOINT_SAMPLE_RATE)
 //   pipeline:run:completed    → pipeline.run.completed
 //   pipeline:run:failed       → pipeline.run.failed
+//   pipeline:llm:prompt       → pipeline.llm.prompt
+//                                (carries the FULL prompt text in trace)
+//   pipeline:llm:response     → pipeline.llm.response
+//                                (carries the FULL response text + token counts)
+//   pipeline:llm:stream:opened→ pipeline.llm.stream.opened
+//                                (first-token latency marker)
+//
+// We deliberately do NOT subscribe to `pipeline:llm:token` — that fires once
+// per token and would write thousands of audit rows for a long generation.
+// The opened/prompt/response trio gives operators "what was sent + what came
+// back + how long until first byte" without per-token row inflation.
 //
 // All persisted as `actorUserId='system'` — no operator initiates these,
 // they're emitted by the executor. The route audits already cover the
@@ -223,6 +234,75 @@ export class ExecutorAuditSubscriber {
           },
         });
         this.runIndex.delete(event.payload.runId);
+      }),
+    );
+
+    // -----------------------------------------------------------------------
+    // LLM observability — captures the FULL prompt and response text on the
+    // audit row's `trace` field so operators can answer "what did the model
+    // see / what did it say" for any historical run. Length is intentional:
+    // without the full text the operator-debug story collapses to "step took
+    // 3.5s" again. If the audit table ever grows past comfort, the right
+    // fix is a separate prompt/response store with a pointer here, NOT
+    // truncation at write time.
+    // -----------------------------------------------------------------------
+
+    this.subscriptionIds.push(
+      this.eventBus.subscribe('pipeline:llm:prompt', async (event) => {
+        this.fireAndForget({
+          action: 'pipeline.llm.prompt',
+          actorUserId: 'system',
+          pipelineId: this.lookupPipelineId(event.payload.runId),
+          runId: event.payload.runId,
+          outcome: 'success',
+          trace: {
+            stepId: event.payload.stepId,
+            model: event.payload.model,
+            // FULL prompt text — see comment above.
+            prompt: event.payload.prompt,
+            at: event.payload.at,
+          },
+        });
+      }),
+    );
+
+    this.subscriptionIds.push(
+      this.eventBus.subscribe('pipeline:llm:response', async (event) => {
+        this.fireAndForget({
+          action: 'pipeline.llm.response',
+          actorUserId: 'system',
+          pipelineId: this.lookupPipelineId(event.payload.runId),
+          runId: event.payload.runId,
+          outcome: 'success',
+          trace: {
+            stepId: event.payload.stepId,
+            // FULL response text — see comment above.
+            response: event.payload.response,
+            tokensIn: event.payload.tokensIn,
+            tokensOut: event.payload.tokensOut,
+            at: event.payload.at,
+          },
+        });
+      }),
+    );
+
+    this.subscriptionIds.push(
+      this.eventBus.subscribe('pipeline:llm:stream:opened', async (event) => {
+        this.fireAndForget({
+          action: 'pipeline.llm.stream.opened',
+          actorUserId: 'system',
+          pipelineId: this.lookupPipelineId(event.payload.runId),
+          runId: event.payload.runId,
+          outcome: 'success',
+          trace: {
+            stepId: event.payload.stepId,
+            model: event.payload.model,
+            // distributed-core uses `openedAt` (not `at`) for this event; we
+            // mirror it verbatim so operators can correlate with the prompt
+            // event's `at`.
+            openedAt: event.payload.openedAt,
+          },
+        });
       }),
     );
 

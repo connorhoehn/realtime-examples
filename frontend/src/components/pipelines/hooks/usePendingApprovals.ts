@@ -43,6 +43,19 @@ export interface PendingApproval {
   requiredCount?: number;
   /** How many `pipeline:approval:recorded` events we've seen so far. */
   recordedCount?: number;
+  /**
+   * Run-side context map at queue read time. Threaded by GET
+   * /api/pipelines/approvals so the approval card can render upstream LLM
+   * responses without a per-row N+1 fetch. Optional — older bridges and
+   * event-stream-derived rows omit it; the page falls back to its own
+   * `getPipelineRun` per-row hydration in that case.
+   */
+  runContext?: Record<string, unknown>;
+  /**
+   * Per-step output projection from the run snapshot. Same source as
+   * `runContext`; consumed by the approval card's review-context extraction.
+   */
+  runSteps?: Record<string, { output?: unknown }>;
 }
 
 export interface PendingApprovalsState {
@@ -103,6 +116,8 @@ interface DashboardPendingApprovalsResponse {
     message?: string;
     requiredCount?: number;
     recordedCount?: number;
+    runContext?: Record<string, unknown>;
+    runSteps?: Record<string, { output?: unknown }>;
   }>;
 }
 
@@ -222,6 +237,10 @@ export function usePendingApprovalsState(): PendingApprovalsState {
               message: row.message ?? cfg.message,
               requiredCount: row.requiredCount ?? cfg.requiredCount,
               recordedCount: row.recordedCount ?? 0,
+              // Forward the API-supplied snapshot fields so the page can
+              // skip the per-row getPipelineRun fetch when present.
+              ...(row.runContext ? { runContext: row.runContext } : {}),
+              ...(row.runSteps ? { runSteps: row.runSteps } : {}),
             };
           }
           setApprovalsMap(next);

@@ -66,8 +66,31 @@ const styles: Record<string, CSSProperties> = {
   contextLabel: { fontSize: 11, fontWeight: 600, color: colors.textTertiary, textTransform: 'uppercase', letterSpacing: '0.5px' },
   contextItem: { display: 'flex', flexDirection: 'column', gap: 2 },
   contextItemLabel: { fontSize: 11, fontWeight: 500, color: colors.textSecondary },
-  contextItemValue: { margin: 0, fontSize: 12, lineHeight: 1.5, color: colors.textPrimary, whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontFamily: 'inherit', maxHeight: 120, overflow: 'auto' },
+  // Cap raised from 120 → 320 so multi-paragraph LLM responses are mostly
+  // visible without scrolling. The collapsible <details> wrapper kicks in
+  // for values >LONG_VALUE_THRESHOLD chars.
+  contextItemValue: { margin: 0, fontSize: 12, lineHeight: 1.5, color: colors.textPrimary, whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontFamily: 'inherit', maxHeight: 320, overflow: 'auto' },
+  // Markdown-y values (LLM responses) get a monospace font so headers /
+  // backticks / code blocks render legibly without a markdown parser.
+  contextItemValueMono: { margin: 0, fontSize: 12, lineHeight: 1.5, color: colors.textPrimary, whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', maxHeight: 320, overflow: 'auto' },
+  // <details> summary used for collapsible long values. Keeps the chevron
+  // visible and matches the surrounding label typography.
+  contextItemDetails: { margin: 0 },
+  contextItemSummary: { fontSize: 11, fontWeight: 500, color: colors.textSecondary, cursor: 'pointer', listStyle: 'revert', marginBottom: 4 },
+  // "Latest LLM step" highlight panel — same shell as contextSection but
+  // with an accent border so the most relevant block stands out.
+  latestLlmSection: { display: 'flex', flexDirection: 'column', gap: 6, padding: '10px 12px', background: colors.surface, borderRadius: 6, border: `1px solid ${colors.primary}` },
+  latestLlmLabel: { fontSize: 11, fontWeight: 700, color: colors.textPrimary, textTransform: 'uppercase', letterSpacing: '0.5px' },
 };
+
+/** Values longer than this are wrapped in a collapsible <details>. Picked
+ *  to comfortably show ~4-6 lines of plain text inline before clipping. */
+const LONG_VALUE_THRESHOLD = 300;
+
+/** Heuristic: looks like markdown / code (header, bold, fenced block). */
+function looksMarkdown(value: string): boolean {
+  return /\n#|\*\*|```/.test(value);
+}
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -123,7 +146,37 @@ interface CardProps {
 }
 
 interface RunStepsData {
-  [stepId: string]: { output?: Record<string, unknown> };
+  [stepId: string]: {
+    /** Free-form per-node output. LLM nodes use `{ response, tokensIn, tokensOut }`. */
+    output?: Record<string, unknown>;
+    /** Pipeline node type (when known). Used to identify LLM steps. */
+    type?: string;
+    /** ISO timestamp the step completed — used to find the most recent LLM step. */
+    completedAt?: string;
+  };
+}
+
+/** Pull out the most recently-completed LLM step's response, if any. */
+function findLatestLlmResponse(
+  steps: RunStepsData | undefined,
+): { stepId: string; response: string } | null {
+  if (!steps) return null;
+  let best: { stepId: string; response: string; key: string } | null = null;
+  for (const [stepId, step] of Object.entries(steps)) {
+    const out = step?.output;
+    if (!out || typeof out !== 'object') continue;
+    const response = (out as { response?: unknown }).response;
+    if (typeof response !== 'string' || !response.trim()) continue;
+    const isLlm = step.type === 'llm' || 'tokensIn' in (out as Record<string, unknown>);
+    if (!isLlm) continue;
+    // Pick the row with the latest completedAt; fall back to insertion order
+    // (Object.entries preserves it) when timestamps are absent.
+    const key = step.completedAt ?? '';
+    if (!best || key >= best.key) {
+      best = { stepId, response, key };
+    }
+  }
+  return best ? { stepId: best.stepId, response: best.response } : null;
 }
 
 function extractReviewContext(
@@ -169,6 +222,28 @@ function extractReviewContext(
   return items;
 }
 
+/**
+ * Render a single review value. For long strings (>LONG_VALUE_THRESHOLD)
+ * the value is wrapped in a `<details>` (default open) so approvers can
+ * collapse it once they've skimmed. Markdown-y values get a monospace font
+ * so headers / code fences / backticks read correctly without a parser.
+ */
+function ReviewValue({ value }: { value: string }) {
+  const monospace = looksMarkdown(value);
+  const valueStyle = monospace ? styles.contextItemValueMono : styles.contextItemValue;
+  if (value.length > LONG_VALUE_THRESHOLD) {
+    return (
+      <details style={styles.contextItemDetails} open>
+        <summary style={styles.contextItemSummary}>
+          {`Show / collapse (${value.length} chars)`}
+        </summary>
+        <pre style={valueStyle}>{value}</pre>
+      </details>
+    );
+  }
+  return <pre style={valueStyle}>{value}</pre>;
+}
+
 function ApprovalCard({ row, onSubmit, onOpenPipeline }: CardProps) {
   const [comment, setComment] = useState('');
 
@@ -183,6 +258,7 @@ function ApprovalCard({ row, onSubmit, onOpenPipeline }: CardProps) {
   const required = row.requiredCount ?? 1;
   const recorded = row.recordedCount ?? 0;
   const reviewItems = useMemo(() => extractReviewContext(row.runContext, row.runSteps), [row.runContext, row.runSteps]);
+  const latestLlm = useMemo(() => findLatestLlmResponse(row.runSteps), [row.runSteps]);
 
   return (
     <div data-testid={`approval-card-${row.runId}`} style={styles.card}>
@@ -211,6 +287,21 @@ function ApprovalCard({ row, onSubmit, onOpenPipeline }: CardProps) {
         </div>
       ) : null}
 
+      {/* Highlight the latest LLM step's response — most likely the thing
+          the approver actually wants to read. Renders ABOVE the generic
+          context block so it's the first thing in eyeline. */}
+      {latestLlm ? (
+        <div
+          data-testid={`approval-latest-llm-${row.runId}`}
+          style={styles.latestLlmSection}
+        >
+          <div style={styles.latestLlmLabel}>
+            Latest LLM step · {latestLlm.stepId.slice(0, 8)}
+          </div>
+          <ReviewValue value={latestLlm.response} />
+        </div>
+      ) : null}
+
       <div style={styles.contextSection}>
         <div style={styles.contextLabel}>
           {reviewItems.length > 0 ? 'Context' : 'Run details'}
@@ -219,7 +310,7 @@ function ApprovalCard({ row, onSubmit, onOpenPipeline }: CardProps) {
           reviewItems.map(({ label, value }) => (
             <div key={label} style={styles.contextItem}>
               <div style={styles.contextItemLabel}>{label}</div>
-              <pre style={styles.contextItemValue}>{value}</pre>
+              <ReviewValue value={value} />
             </div>
           ))
         ) : (
@@ -311,11 +402,17 @@ export default function PendingApprovalsPage() {
 
   // Fetch run data from the API for each pending approval so the card
   // can display what's being reviewed (trigger input + LLM responses).
+  // Skipped when the queue endpoint already supplied `runContext` / `runSteps`
+  // (the new fast path enriched server-side in pipelineTriggers.ts) — the
+  // per-row fetch only runs as a fallback for older bridges or event-stream-
+  // derived rows that arrive without the enrichment fields.
   const [fetchedRuns, setFetchedRuns] = useState<Record<string, { context?: Record<string, unknown>; steps?: RunStepsData }>>({});
   const fetchedIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     for (const item of approvals) {
+      // Server-supplied snapshot? Skip the per-row round-trip.
+      if (item.runContext || item.runSteps) continue;
       if (fetchedIdsRef.current.has(item.runId)) continue;
       fetchedIdsRef.current.add(item.runId);
       getPipelineRun(item.pipelineId, item.runId).then((run) => {
@@ -345,8 +442,15 @@ export default function PendingApprovalsPage() {
         (item.pipelineId
           ? `Pipeline ${item.pipelineId.slice(0, 8)}`
           : 'Unknown pipeline');
-      const runContext = fetchedRuns[item.runId]?.context ?? liveRuns[item.runId]?.context;
-      const runSteps = fetchedRuns[item.runId]?.steps;
+      // Source priority: API-enriched fields → per-row fetched fallback →
+      // live PipelineRunsContext.
+      const runContext =
+        item.runContext ??
+        fetchedRuns[item.runId]?.context ??
+        liveRuns[item.runId]?.context;
+      const runSteps =
+        (item.runSteps as RunStepsData | undefined) ??
+        fetchedRuns[item.runId]?.steps;
       out.push({ ...item, pipelineName, runContext, runSteps });
     }
     return out;

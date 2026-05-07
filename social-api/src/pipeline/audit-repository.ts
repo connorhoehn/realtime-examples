@@ -82,7 +82,15 @@ export type AuditAction =
   | 'pipeline.step.breakpoint.hit'
   | 'pipeline.run.checkpoint'
   | 'pipeline.run.completed'
-  | 'pipeline.run.failed';
+  | 'pipeline.run.failed'
+  // LLM observability — emitted by executor-audit-subscriber. Captures the
+  // FULL prompt and FULL response text in `trace` so operators can see what
+  // the model was asked and what it actually returned without trawling logs.
+  // (We deliberately do NOT subscribe to `pipeline:llm:token` — that fires
+  // per-token and would explode the audit row count.)
+  | 'pipeline.llm.prompt'
+  | 'pipeline.llm.response'
+  | 'pipeline.llm.stream.opened';
 
 /** Optional decision tag attached to the event. */
 export type AuditDecision =
