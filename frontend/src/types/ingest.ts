@@ -23,10 +23,17 @@ export interface MappingRule {
 // ---------------------------------------------------------------------------
 
 export interface SyncStats {
-  filesDiscovered: number;
-  filesIngested: number;
+  /** Total files the adapter saw on the source. */
+  filesFound: number;
+  /** Newly-ingested files (not seen before). */
+  filesNew: number;
+  /** Existing files whose hash changed since last sync. */
+  filesUpdated: number;
+  /** Files skipped (already-seen + unchanged). */
   filesSkipped: number;
-  filesFailed: number;
+  /** Errors during this sync (per-file failures). */
+  errors: number;
+  /** Sync duration in ms. */
   durationMs: number;
 }
 

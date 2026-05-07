@@ -214,7 +214,25 @@ export default function SourcesPage() {
                   onMouseEnter={(e) => (e.currentTarget.style.background = colors.surfaceHover ?? '#f8fafc')}
                   onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
                 >
-                  <td style={styles.nameCell}>{source.name}</td>
+                  <td style={styles.nameCell}>
+                    <button
+                      type="button"
+                      data-testid={`source-name-link-${source.sourceId}`}
+                      onClick={() => navigate(`/ingest/sources/${source.sourceId}`)}
+                      style={{
+                        background: 'transparent',
+                        border: 'none',
+                        padding: 0,
+                        font: 'inherit',
+                        color: colors.primary,
+                        cursor: 'pointer',
+                        textDecoration: 'underline',
+                        textAlign: 'left',
+                      }}
+                    >
+                      {source.name}
+                    </button>
+                  </td>
                   <td style={tableCellStyle}>
                     <Chip tone={typeTone(source.type)} size="xs">{typeLabel(source.type)}</Chip>
                   </td>
@@ -224,8 +242,23 @@ export default function SourcesPage() {
                   <td style={tableCellStyle}>
                     {source.lastSyncAt ? relativeTime(source.lastSyncAt) : 'Never'}
                   </td>
-                  <td style={{ ...tableCellStyle, fontFamily: 'monospace', fontSize: 12 }}>
-                    {source.lastSyncStats ? source.lastSyncStats.filesIngested : '—'}
+                  <td
+                    data-testid={`source-files-synced-${source.sourceId}`}
+                    style={{ ...tableCellStyle, fontFamily: 'monospace', fontSize: 12 }}
+                  >
+                    {source.lastSyncStats ? (
+                      <span>
+                        {source.lastSyncStats.filesFound}
+                        {source.lastSyncStats.filesNew > 0 ? (
+                          <span style={{ color: colors.textTertiary }}>
+                            {' · '}
+                            {source.lastSyncStats.filesNew} new
+                          </span>
+                        ) : null}
+                      </span>
+                    ) : (
+                      '—'
+                    )}
                   </td>
                   <td style={{ ...tableCellStyle, textAlign: 'right' }}>
                     <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
