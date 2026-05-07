@@ -7,7 +7,7 @@
 //
 //   1. Subscribe to the gateway-side EventBus (an EventEmitter or any
 //      object exposing `.on('event', handler)`) — same pattern as
-//      PipelineBridge / IngestBridge / GatewayRunPersistence.
+//      PipelineBridge / IngestBridge.
 //
 //   2. For each CRDT step-completed event whose document has a known
 //      SyncCursorEntry mapping (i.e. it was originally ingested from
