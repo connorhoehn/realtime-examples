@@ -1,5 +1,10 @@
 // src/pipeline-bridge/claude-code-llm-client.js
 //
+// FROZEN — pipeline-bridge dir is policy-frozen per
+// .planning/HANDOFF-distributed-core-social-api-absorption.md
+// Item 6. Bug fixes only; no new exports, no new logic.
+// New cross-process surface lives in src/pipeline-relay.js.
+//
 // Claude Code CLI subprocess provider for the gateway's PipelineModule.
 // Shells out to `claude -p` using the operator's existing CLI session.
 

@@ -316,11 +316,24 @@ class DistributedWebSocketServer {
         });
         this.pipelineBridge.start();
 
-        // Wire the distributed-core PipelineModule (async, non-blocking).
-        // When available, real pipeline execution replaces the mock fallback.
-        // When unavailable (distributed-core not built, cluster not enabled),
-        // the mock fallback in PipelineService continues to work.
-        this._wirePipelineModule(pipelineService);
+        // Wire the pipeline-relay (subscribes to the cluster pipeline event
+        // stream and re-emits onto pipelineEventSource for the WS bridge).
+        // Replaces the gateway-side PipelineModule wiring — that runtime now
+        // lives in the cluster's single PipelineModule instance.
+        try {
+            // eslint-disable-next-line global-require
+            const pipelineRelay = require('./pipeline-relay');
+            this._pipelineRelayStop = pipelineRelay.start({
+                eventSource: this.pipelineEventSource,
+                redisUrl: config.redis.url,
+                logger: this.logger,
+            });
+            this.logger.info('✅ Pipeline relay started');
+        } catch (err) {
+            this.logger.warn('[pipeline] relay start failed; WS pipeline events will not flow', {
+                error: err && err.message,
+            });
+        }
 
         // Expose the source on the HTTP server so later phases (and tests) can grab it.
         if (this.httpServer) {
@@ -1265,6 +1278,7 @@ class DistributedWebSocketServer {
 
                 // Gateway-side run persistence — write run state to DDB so the
                 // social-api REST endpoint can serve historical runs.
+                // TODO(γ): remove with task #2200 — file deleted; social-api owns run persistence.
                 try {
                     const { GatewayRunPersistence } = require('./pipeline-bridge/run-persistence-gateway');
                     this._gatewayRunPersistence = new GatewayRunPersistence({
