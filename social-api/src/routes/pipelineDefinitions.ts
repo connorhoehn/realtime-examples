@@ -35,6 +35,7 @@ import { asyncHandler } from '../middleware/error-handler';
 import { generateWebhookSecret } from '../lib/webhookSignature';
 import { definitionsRepo } from '../pipeline/definitions-repository';
 import { pipelineDefinitionsCache } from '../pipeline/definitions-cache';
+import { auditRepo, type AuditEvent } from '../pipeline/audit-repository';
 import { withContext } from '../lib/logger';
 
 const log = withContext({ route: 'pipelineDefinitions' });
@@ -52,6 +53,38 @@ function pokeCacheAfterWrite(): void {
       'pipelineDefinitionsCache refresh-after-write failed',
     );
   });
+}
+
+/**
+ * Fire-and-forget audit write. Audit failures must NOT fail the request —
+ * mirrors the pattern in pipelineTriggers.ts:36-46. Logs the error so an
+ * audit-table outage still surfaces in observability.
+ */
+function fireAndForgetAudit(event: AuditEvent): void {
+  auditRepo.record(event).catch((err: unknown) => {
+    const message = err instanceof Error ? err.message : String(err);
+    log.warn(
+      { action: event.action, pipelineId: event.pipelineId, err: message },
+      'audit write failed',
+    );
+  });
+}
+
+/** Pull a small, bounded snapshot from a definition for before/after fields.
+ *  We avoid persisting the full pipeline graph (could be many KB of node
+ *  config) — only the fields an operator actually needs to diff version /
+ *  publish state mutations. */
+function definitionSnapshot(def: unknown): Record<string, unknown> | undefined {
+  if (!def || typeof def !== 'object') return undefined;
+  const d = def as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const k of ['version', 'publishedVersion', 'status', 'name', 'updatedAt']) {
+    if (d[k] !== undefined) out[k] = d[k];
+  }
+  // Count nodes/edges — useful "did this change?" signal without persisting graph.
+  if (Array.isArray(d['nodes'])) out['nodeCount'] = (d['nodes'] as unknown[]).length;
+  if (Array.isArray(d['edges'])) out['edgeCount'] = (d['edges'] as unknown[]).length;
+  return out;
 }
 
 export const pipelineDefinitionsRouter = Router();
@@ -114,6 +147,16 @@ pipelineDefinitionsRouter.put(
       return;
     }
 
+    // Capture the BEFORE snapshot for the audit row (best-effort — read failure
+    // becomes a missing `before`, not a request failure).
+    let beforeSnap: Record<string, unknown> | undefined;
+    try {
+      const existing = await definitionsRepo.get(userId, pipelineId);
+      beforeSnap = definitionSnapshot(existing);
+    } catch {
+      beforeSnap = undefined;
+    }
+
     // Mint a webhook secret server-side the first time a webhook trigger
     // binding is saved so the secret never has to round-trip through the
     // browser unprotected. Idempotent — once a secret exists we leave it
@@ -134,6 +177,15 @@ pipelineDefinitionsRouter.put(
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       log.error({ err: message, pipelineId, action: 'def.put' }, 'failed to persist definition');
+      fireAndForgetAudit({
+        action: 'pipeline.definition.put',
+        actorUserId: userId,
+        pipelineId,
+        outcome: 'error',
+        decision: 'error',
+        details: { error: message },
+        ...(beforeSnap ? { before: beforeSnap } : {}),
+      });
       res.status(500).json({ error: 'internal_error', detail: 'failed to persist definition' });
       return;
     }
@@ -143,6 +195,14 @@ pipelineDefinitionsRouter.put(
     pokeCacheAfterWrite();
 
     log.info({ pipelineId, action: 'def.put' }, 'definition updated');
+    fireAndForgetAudit({
+      action: 'pipeline.definition.put',
+      actorUserId: userId,
+      pipelineId,
+      outcome: 'success',
+      ...(beforeSnap ? { before: beforeSnap } : {}),
+      ...(definitionSnapshot(def) ? { after: definitionSnapshot(def)! } : {}),
+    });
     res.json(def);
   }),
 );
@@ -153,11 +213,29 @@ pipelineDefinitionsRouter.delete(
   asyncHandler(async (req: Request, res: Response): Promise<void> => {
     const userId = req.user!.sub;
     const pipelineId = req.params.pipelineId;
+
+    let beforeSnap: Record<string, unknown> | undefined;
+    try {
+      const existing = await definitionsRepo.get(userId, pipelineId);
+      beforeSnap = definitionSnapshot(existing);
+    } catch {
+      beforeSnap = undefined;
+    }
+
     try {
       await definitionsRepo.delete(userId, pipelineId);
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       log.error({ err: message, pipelineId, action: 'def.delete' }, 'failed to delete definition');
+      fireAndForgetAudit({
+        action: 'pipeline.definition.delete',
+        actorUserId: userId,
+        pipelineId,
+        outcome: 'error',
+        decision: 'error',
+        details: { error: message },
+        ...(beforeSnap ? { before: beforeSnap } : {}),
+      });
       res.status(500).json({ error: 'internal_error', detail: 'failed to delete definition' });
       return;
     }
@@ -167,6 +245,13 @@ pipelineDefinitionsRouter.delete(
     pokeCacheAfterWrite();
 
     log.info({ pipelineId, action: 'def.delete' }, 'definition deleted');
+    fireAndForgetAudit({
+      action: 'pipeline.definition.delete',
+      actorUserId: userId,
+      pipelineId,
+      outcome: 'success',
+      ...(beforeSnap ? { before: beforeSnap } : {}),
+    });
     res.status(204).end();
   }),
 );
@@ -189,6 +274,14 @@ pipelineDefinitionsRouter.post(
         { err: message, pipelineId, action: 'def.publish.read' },
         'failed to read definition for publish',
       );
+      fireAndForgetAudit({
+        action: 'pipeline.definition.publish',
+        actorUserId: userId,
+        pipelineId,
+        outcome: 'error',
+        decision: 'error',
+        details: { error: message, stage: 'read' },
+      });
       res.status(500).json({ error: 'internal_error', detail: 'failed to read definition' });
       return;
     }
@@ -197,6 +290,8 @@ pipelineDefinitionsRouter.post(
       res.status(404).json({ error: 'not_found' });
       return;
     }
+
+    const beforeSnap = definitionSnapshot(current);
 
     const next = current as {
       id: string;
@@ -217,6 +312,15 @@ pipelineDefinitionsRouter.post(
         { err: message, pipelineId, action: 'def.publish.write' },
         'failed to persist published definition',
       );
+      fireAndForgetAudit({
+        action: 'pipeline.definition.publish',
+        actorUserId: userId,
+        pipelineId,
+        outcome: 'error',
+        decision: 'error',
+        details: { error: message, stage: 'write' },
+        ...(beforeSnap ? { before: beforeSnap } : {}),
+      });
       res.status(500).json({ error: 'internal_error', detail: 'failed to persist publish' });
       return;
     }
@@ -227,6 +331,15 @@ pipelineDefinitionsRouter.post(
       { pipelineId, version: next.version, action: 'def.publish' },
       'definition published',
     );
+    fireAndForgetAudit({
+      action: 'pipeline.definition.publish',
+      actorUserId: userId,
+      pipelineId,
+      outcome: 'success',
+      decision: 'completed',
+      ...(beforeSnap ? { before: beforeSnap } : {}),
+      ...(definitionSnapshot(next) ? { after: definitionSnapshot(next)! } : {}),
+    });
     res.json(next);
   }),
 );

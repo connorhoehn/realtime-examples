@@ -1,9 +1,17 @@
 // social-api/src/pipeline/__tests__/audit-repository.test.ts
 //
-// Unit tests for AuditRepository: record() ULID+timestamp generation,
-// optional field handling, and GSI query shapes for listByActor/listByPipeline.
+// Unit tests for AuditRepository: record() ULID+timestamp+ttlEpoch generation,
+// optional field handling, GSI query shapes for listByActor/listByPipeline/
+// listByRun, and the sweepExpired() TTL fallback for envs (DDB-local) where
+// native TTL doesn't fire.
 
-import { DynamoDBDocumentClient, PutCommand, QueryCommand } from '@aws-sdk/lib-dynamodb';
+import {
+  DynamoDBDocumentClient,
+  PutCommand,
+  QueryCommand,
+  ScanCommand,
+  DeleteCommand,
+} from '@aws-sdk/lib-dynamodb';
 
 const mockSend = jest.fn();
 const mockDocClient = { send: mockSend } as unknown as DynamoDBDocumentClient;
@@ -127,6 +135,65 @@ describe('AuditRepository — record', () => {
     const cmd = mockSend.mock.calls[0][0] as PutCommand;
     expect(cmd.input.Item?.details).toEqual({ source: 'webhook' });
   });
+
+  // hub#2224 Wave 2 — TTL + new optional field passthrough.
+
+  it('sets ttlEpoch to now + 30 days (in seconds) by default', async () => {
+    mockSend.mockResolvedValue({});
+    const fixedNowMs = Date.UTC(2026, 4, 1, 12, 0, 0);
+    const repo = new AuditRepository(mockDocClient, { now: () => fixedNowMs });
+    await repo.record(event());
+
+    const cmd = mockSend.mock.calls[0][0] as PutCommand;
+    const ttl = cmd.input.Item?.ttlEpoch as number;
+    expect(typeof ttl).toBe('number');
+    expect(ttl).toBe(Math.floor(fixedNowMs / 1000) + 30 * 24 * 60 * 60);
+  });
+
+  it('honors a custom ttlDays in the constructor', async () => {
+    mockSend.mockResolvedValue({});
+    const fixedNowMs = Date.UTC(2026, 4, 1, 12, 0, 0);
+    const repo = new AuditRepository(mockDocClient, {
+      now: () => fixedNowMs,
+      ttlDays: 7,
+    });
+    await repo.record(event());
+    const cmd = mockSend.mock.calls[0][0] as PutCommand;
+    expect(cmd.input.Item?.ttlEpoch).toBe(
+      Math.floor(fixedNowMs / 1000) + 7 * 24 * 60 * 60,
+    );
+  });
+
+  it('persists outcome / before / after / trace when provided', async () => {
+    mockSend.mockResolvedValue({});
+    const repo = new AuditRepository(mockDocClient);
+    await repo.record(
+      event({
+        outcome: 'success',
+        before: { version: 1 },
+        after: { version: 2 },
+        trace: { stepId: 's1', durationMs: 50 },
+      }),
+    );
+
+    const cmd = mockSend.mock.calls[0][0] as PutCommand;
+    expect(cmd.input.Item).toMatchObject({
+      outcome: 'success',
+      before: { version: 1 },
+      after: { version: 2 },
+      trace: { stepId: 's1', durationMs: 50 },
+    });
+  });
+
+  it('omits outcome / before / after / trace when not provided', async () => {
+    mockSend.mockResolvedValue({});
+    const repo = new AuditRepository(mockDocClient);
+    await repo.record(event());
+    const cmd = mockSend.mock.calls[0][0] as PutCommand;
+    for (const k of ['outcome', 'before', 'after', 'trace']) {
+      expect(Object.prototype.hasOwnProperty.call(cmd.input.Item, k)).toBe(false);
+    }
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -194,5 +261,98 @@ describe('AuditRepository — listByPipeline', () => {
 
     const cmd = mockSend.mock.calls[0][0] as QueryCommand;
     expect(cmd.input.Limit).toBe(100);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// listByRun (hub#2224 Wave 2)
+// ---------------------------------------------------------------------------
+
+describe('AuditRepository — listByRun', () => {
+  it('queries runId-time-index GSI by runId, newest first', async () => {
+    mockSend.mockResolvedValue({ Items: [] });
+    const repo = new AuditRepository(mockDocClient);
+    await repo.listByRun('run-9');
+    const cmd = mockSend.mock.calls[0][0] as QueryCommand;
+    expect(cmd.input.IndexName).toBe('runId-time-index');
+    expect(cmd.input.ExpressionAttributeValues).toMatchObject({ ':rid': 'run-9' });
+    expect(cmd.input.ScanIndexForward).toBe(false);
+  });
+
+  it('defaults limit to 100', async () => {
+    mockSend.mockResolvedValue({ Items: [] });
+    const repo = new AuditRepository(mockDocClient);
+    await repo.listByRun('run-1');
+    const cmd = mockSend.mock.calls[0][0] as QueryCommand;
+    expect(cmd.input.Limit).toBe(100);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// sweepExpired (hub#2224 Wave 2 — DDB-local TTL fallback)
+// ---------------------------------------------------------------------------
+
+describe('AuditRepository — sweepExpired', () => {
+  it('scans with FilterExpression ttlEpoch < now and deletes returned items', async () => {
+    const fixedNowMs = Date.UTC(2026, 4, 1, 12, 0, 0);
+    const expectedNowSec = Math.floor(fixedNowMs / 1000);
+    // First call: Scan returns 2 expired auditIds, no LastEvaluatedKey.
+    mockSend
+      .mockResolvedValueOnce({
+        Items: [{ auditId: 'A1' }, { auditId: 'A2' }],
+        LastEvaluatedKey: undefined,
+      })
+      // Two delete calls.
+      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce({});
+
+    const repo = new AuditRepository(mockDocClient, { now: () => fixedNowMs });
+    const deleted = await repo.sweepExpired();
+
+    expect(deleted).toBe(2);
+
+    const scanCmd = mockSend.mock.calls[0][0] as ScanCommand;
+    expect(scanCmd).toBeInstanceOf(ScanCommand);
+    expect(scanCmd.input.FilterExpression).toBe('ttlEpoch < :now');
+    expect(scanCmd.input.ExpressionAttributeValues).toMatchObject({
+      ':now': expectedNowSec,
+    });
+
+    const del1 = mockSend.mock.calls[1][0] as DeleteCommand;
+    expect(del1).toBeInstanceOf(DeleteCommand);
+    expect(del1.input.Key).toEqual({ auditId: 'A1' });
+    const del2 = mockSend.mock.calls[2][0] as DeleteCommand;
+    expect(del2.input.Key).toEqual({ auditId: 'A2' });
+  });
+
+  it('returns 0 and issues no Delete calls when nothing is expired', async () => {
+    mockSend.mockResolvedValueOnce({ Items: [], LastEvaluatedKey: undefined });
+    const repo = new AuditRepository(mockDocClient);
+    const deleted = await repo.sweepExpired();
+    expect(deleted).toBe(0);
+    // Only the Scan call, no Delete.
+    expect(mockSend).toHaveBeenCalledTimes(1);
+  });
+
+  it('caps deletions at maxItems', async () => {
+    // Scan returns 5 items; cap at 3.
+    mockSend
+      .mockResolvedValueOnce({
+        Items: [
+          { auditId: 'A1' },
+          { auditId: 'A2' },
+          { auditId: 'A3' },
+          { auditId: 'A4' },
+          { auditId: 'A5' },
+        ],
+        LastEvaluatedKey: undefined,
+      })
+      .mockResolvedValue({}); // each delete
+
+    const repo = new AuditRepository(mockDocClient);
+    const deleted = await repo.sweepExpired(3);
+    expect(deleted).toBe(3);
+    // 1 Scan + 3 Deletes = 4 calls.
+    expect(mockSend).toHaveBeenCalledTimes(4);
   });
 });

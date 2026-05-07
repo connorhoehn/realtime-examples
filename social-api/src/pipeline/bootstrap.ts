@@ -76,6 +76,8 @@ import type {
 } from 'distributed-core';
 
 import { createLLMClient } from './factories/LLMClientFactory';
+import { ExecutorAuditSubscriber } from './executor-audit-subscriber';
+import { auditRepo } from './audit-repository';
 import { setupFailureDetectorBridge } from './config/failureDetectorBridge';
 import {
   getRegistry as getMetricsRegistry,
@@ -789,6 +791,80 @@ export async function bootstrapPipeline(opts: BootstrapOptions = {}): Promise<Pi
     dlqRef.current = dlq;
   }
 
+  // --- hub#2224 Wave 2: executor audit subscriber + sweeper ---
+  //
+  // Subscribes to PipelineModule's EventBus and persists step/run lifecycle
+  // events into the pipeline-audit table so operators can answer "what
+  // happened to run X 6h ago" without trawling Pino logs. The route handlers
+  // already write audit rows for operator-driven mutations (trigger, cancel,
+  // approve); this fills in the executor-driven complement.
+  //
+  // Opt-out via PIPELINE_AUDIT_LIFECYCLE_ENABLED=false.
+  const auditLifecycleEnabled =
+    (process.env.PIPELINE_AUDIT_LIFECYCLE_ENABLED ?? 'true').trim().toLowerCase() !== 'false';
+  let executorAuditSubscriber: ExecutorAuditSubscriber | null = null;
+  if (auditLifecycleEnabled) {
+    const checkpointSampleRate = (() => {
+      const raw = process.env.PIPELINE_AUDIT_CHECKPOINT_SAMPLE_RATE;
+      if (!raw) return undefined;
+      const n = Number(raw);
+      return Number.isFinite(n) && n > 0 ? n : undefined;
+    })();
+    executorAuditSubscriber = new ExecutorAuditSubscriber({
+      eventBus,
+      auditRepo,
+      ...(checkpointSampleRate !== undefined ? { checkpointSampleRate } : {}),
+    });
+    executorAuditSubscriber.start();
+    logger.info('executor audit subscriber ENABLED');
+  } else {
+    logger.info('executor audit subscriber DISABLED via PIPELINE_AUDIT_LIFECYCLE_ENABLED=false');
+  }
+
+  // Belt-and-suspenders sweeper for envs where DDB native TTL doesn't fire
+  // (DDB-local in particular). Production AWS DDB drops rows via the
+  // `ttlEpoch` attribute set at write time, so the sweeper is a no-op there
+  // — but local Tilt-driven dev clusters need it. Default off in test, on
+  // elsewhere; tunable via env.
+  const auditSweeperEnabled = (() => {
+    const raw = process.env.PIPELINE_AUDIT_SWEEPER_ENABLED;
+    if (raw !== undefined) return raw.trim().toLowerCase() !== 'false';
+    return !isPipelineTestEnv();
+  })();
+  let auditSweeperStop: (() => void) | null = null;
+  if (auditSweeperEnabled) {
+    const intervalMs = (() => {
+      const raw = process.env.PIPELINE_AUDIT_SWEEPER_INTERVAL_MS;
+      if (!raw) return 60 * 60 * 1000; // 1h default
+      const n = Number(raw);
+      return Number.isFinite(n) && n > 0 ? n : 60 * 60 * 1000;
+    })();
+    const maxItemsPerRun = (() => {
+      const raw = process.env.PIPELINE_AUDIT_SWEEPER_MAX_ITEMS;
+      if (!raw) return 1000;
+      const n = Number(raw);
+      return Number.isFinite(n) && n > 0 ? n : 1000;
+    })();
+    const handle: NodeJS.Timeout = setInterval(() => {
+      auditRepo
+        .sweepExpired(maxItemsPerRun)
+        .then((deleted) => {
+          if (deleted > 0) {
+            bootstrapLog.info({ deleted }, 'pipeline-audit sweep completed');
+          }
+        })
+        .catch((err: unknown) => {
+          bootstrapLog.warn(
+            { err: err instanceof Error ? err.message : String(err) },
+            'pipeline-audit sweep failed',
+          );
+        });
+    }, intervalMs);
+    handle.unref?.();
+    auditSweeperStop = () => clearInterval(handle);
+    logger.info(`pipeline-audit sweeper ENABLED (interval=${intervalMs}ms, maxItems=${maxItemsPerRun})`);
+  }
+
   // --- Coordinated shutdown ---
   const shutdown = createShutdown({
     keepAlive,
@@ -796,6 +872,8 @@ export async function bootstrapPipeline(opts: BootstrapOptions = {}): Promise<Pi
     eventBus,
     runPersistence,
     stuckRunDetector,
+    executorAuditSubscriber,
+    auditSweeperStop,
     moduleRegistry,
     resourceRegistry,
     hintedHandoff,

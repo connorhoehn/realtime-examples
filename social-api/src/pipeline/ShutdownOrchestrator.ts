@@ -1,5 +1,6 @@
 import type { RunPersistenceService } from './runPersistence';
 import type { StuckRunDetector } from './StuckRunDetector';
+import type { ExecutorAuditSubscriber } from './executor-audit-subscriber';
 
 interface ShutdownDeps {
   keepAlive: ReturnType<typeof setInterval>;
@@ -7,6 +8,9 @@ interface ShutdownDeps {
   eventBus: { unsubscribe(id: string): void };
   runPersistence: RunPersistenceService | null;
   stuckRunDetector: StuckRunDetector | null;
+  executorAuditSubscriber: ExecutorAuditSubscriber | null;
+  /** Stop fn for the audit sweeper interval (no-op when sweeper disabled). */
+  auditSweeperStop: (() => void) | null;
   moduleRegistry: { stop(): Promise<void> };
   resourceRegistry: { stop(): Promise<void> };
   hintedHandoff: { stop(): Promise<void> } | null;
@@ -22,6 +26,8 @@ export function createShutdown(deps: ShutdownDeps): () => Promise<void> {
     eventBus,
     runPersistence,
     stuckRunDetector,
+    executorAuditSubscriber,
+    auditSweeperStop,
     moduleRegistry,
     resourceRegistry,
     hintedHandoff,
@@ -35,6 +41,8 @@ export function createShutdown(deps: ShutdownDeps): () => Promise<void> {
     for (const subId of runQueueSubIds) {
       try { eventBus.unsubscribe(subId); } catch { /* idempotent */ }
     }
+    try { if (auditSweeperStop) auditSweeperStop(); } catch (err) { logger.error({ err: String(err) }, 'auditSweeperStop() failed'); }
+    try { if (executorAuditSubscriber) await executorAuditSubscriber.stop(); } catch (err) { logger.error({ err: String(err) }, 'executorAuditSubscriber.stop() failed'); }
     try { if (stuckRunDetector) stuckRunDetector.stop(); } catch (err) { logger.error({ err: String(err) }, 'stuckRunDetector.stop() failed'); }
     try { if (runPersistence) await runPersistence.stop(); } catch (err) { logger.error({ err: String(err) }, 'runPersistence.stop() failed'); }
     try {

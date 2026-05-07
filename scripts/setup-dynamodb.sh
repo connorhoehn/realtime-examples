@@ -130,11 +130,14 @@ ct --table-name "${PREFIX}pipeline-runs" \
    --key-schema AttributeName=pipelineId,KeyType=HASH AttributeName=runId,KeyType=RANGE \
    --global-secondary-indexes '[{"IndexName":"status-startedAt-index","KeySchema":[{"AttributeName":"status","KeyType":"HASH"},{"AttributeName":"startedAt","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}}]'
 
-# Pipeline audit log — actor + pipeline timeline GSIs.
+# Pipeline audit log — actor / pipeline / runId timeline GSIs (hub#2224).
+# DDB-local does NOT honor the TTL attribute; the audit-repository's
+# sweepExpired() method handles that case via a periodic Scan. AWS-prod
+# enables timeToLiveAttribute=ttlEpoch via CDK so rows drop natively.
 ct --table-name "${PREFIX}pipeline-audit" \
-   --attribute-definitions AttributeName=auditId,AttributeType=S AttributeName=actorUserId,AttributeType=S AttributeName=pipelineId,AttributeType=S AttributeName=timestamp,AttributeType=S \
+   --attribute-definitions AttributeName=auditId,AttributeType=S AttributeName=actorUserId,AttributeType=S AttributeName=pipelineId,AttributeType=S AttributeName=runId,AttributeType=S AttributeName=timestamp,AttributeType=S \
    --key-schema AttributeName=auditId,KeyType=HASH \
-   --global-secondary-indexes '[{"IndexName":"actor-time-index","KeySchema":[{"AttributeName":"actorUserId","KeyType":"HASH"},{"AttributeName":"timestamp","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}},{"IndexName":"pipeline-time-index","KeySchema":[{"AttributeName":"pipelineId","KeyType":"HASH"},{"AttributeName":"timestamp","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}}]'
+   --global-secondary-indexes '[{"IndexName":"actor-time-index","KeySchema":[{"AttributeName":"actorUserId","KeyType":"HASH"},{"AttributeName":"timestamp","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}},{"IndexName":"pipeline-time-index","KeySchema":[{"AttributeName":"pipelineId","KeyType":"HASH"},{"AttributeName":"timestamp","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}},{"IndexName":"runId-time-index","KeySchema":[{"AttributeName":"runId","KeyType":"HASH"},{"AttributeName":"timestamp","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}}]'
 
 # Pipeline DLQ — failed-event durable store. GSI keyed by partitionKey/failedAt
 # so DLQRepository.list() can scan the whole DLQ in reverse-chronological order.

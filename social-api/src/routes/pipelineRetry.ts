@@ -28,10 +28,22 @@ import { getPipelineBridge } from './pipelineTriggers';
 import { PipelineRunRepository } from '../repositories/PipelineRunRepository';
 import { readAttempts } from '../repositories/PipelineRunRepository';
 import { DefinitionsRepository } from '../pipeline/definitions-repository';
+import { auditRepo, type AuditEvent } from '../pipeline/audit-repository';
 import { getDynamoClient } from '../lib/ddb-client';
 
 const log = withContext({ route: 'pipelineRetry' });
 const tracer = trace.getTracer('social-api');
+
+/** Fire-and-forget audit write — mirrors the pipelineTriggers pattern. */
+function fireAndForgetAudit(event: AuditEvent): void {
+  auditRepo.record(event).catch((err: unknown) => {
+    const message = err instanceof Error ? err.message : String(err);
+    log.warn(
+      { action: event.action, pipelineId: event.pipelineId, runId: event.runId, err: message },
+      'audit write failed',
+    );
+  });
+}
 
 // Lazy-init repositories
 let runRepo: PipelineRunRepository | null = null;
@@ -191,6 +203,20 @@ pipelineRetryRouter.post(
         (id) => id !== nodeId && stepsSummary[id],
       );
 
+      fireAndForgetAudit({
+        action: 'pipeline.retry',
+        actorUserId: userId,
+        pipelineId,
+        runId: newRunId,
+        outcome: 'success',
+        details: {
+          originalRunId: runId,
+          retryFromNodeId: nodeId,
+          skippedNodeCount: skippedNodes.length,
+          usedSnapshotInput: snapshotInput !== undefined,
+        },
+      });
+
       res.status(202).json({
         newRunId,
         originalRunId: runId,
@@ -204,6 +230,19 @@ pipelineRetryRouter.post(
       span.recordException(err as Error);
       span.setStatus({ code: SpanStatusCode.ERROR, message: (err as Error).message });
       span.end();
+      fireAndForgetAudit({
+        action: 'pipeline.retry',
+        actorUserId: userId,
+        pipelineId,
+        runId,
+        outcome: 'error',
+        decision: 'error',
+        details: {
+          originalRunId: runId,
+          retryFromNodeId: nodeId,
+          error: err instanceof Error ? err.message : String(err),
+        },
+      });
       throw err;
     }
   }),
@@ -249,6 +288,17 @@ pipelineRunActionsRouter.post(
     }
 
     log.warn({ runId, pipelineId, userId }, 'force-fail: run transitioned to interrupted');
+
+    fireAndForgetAudit({
+      action: 'pipeline.force_fail',
+      actorUserId: userId,
+      pipelineId,
+      runId,
+      outcome: 'success',
+      decision: 'cancelled',
+      before: { status: run.status, stuckAt: run.stuckAt },
+      after: { status: 'interrupted' },
+    });
 
     res.status(202).json({
       runId,

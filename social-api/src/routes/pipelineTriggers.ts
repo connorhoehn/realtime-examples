@@ -977,7 +977,7 @@ pipelineBreakpointRouter.post(
         reqLog,
         err: new Error('pipeline bridge not wired'),
         action: 'resolveBreakpoint',
-        auditAction: 'pipeline.trigger',
+        auditAction: 'pipeline.breakpoint.resolve',
         actorUserId: userId,
         pipelineId,
         runId,
@@ -996,7 +996,7 @@ pipelineBreakpointRouter.post(
         reqLog,
         err,
         action: 'resolveBreakpoint',
-        auditAction: 'pipeline.trigger',
+        auditAction: 'pipeline.breakpoint.resolve',
         actorUserId: userId,
         pipelineId,
         runId,
@@ -1008,6 +1008,15 @@ pipelineBreakpointRouter.post(
       { runId, stepId, action, pipelineId },
       'breakpoint resolved',
     );
+
+    fireAndForgetAudit({
+      action: 'pipeline.breakpoint.resolve',
+      actorUserId: userId,
+      pipelineId,
+      runId,
+      outcome: 'success',
+      details: { stepId, breakpointAction: action },
+    });
 
     res.status(204).end();
   }),

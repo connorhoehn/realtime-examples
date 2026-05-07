@@ -115,12 +115,15 @@ export class SocialStack extends Stack {
     });
 
     // Append-only audit log for pipeline operations (trigger, approve,
-    // reject, cancel, webhook). Caller-generated ULID `auditId` is the PK.
+    // reject, cancel, webhook, executor lifecycle). Caller-generated ULID
+    // `auditId` is the PK. `ttlEpoch` (unix-seconds) drives DDB native TTL
+    // — rows expire 30d after write (configurable in audit-repository.ts).
     const pipelineAuditTable = new Table(this, 'PipelineAuditTable', {
       tableName: 'pipeline-audit',
       partitionKey: { name: 'auditId', type: AttributeType.STRING },
       billingMode: BillingMode.PAY_PER_REQUEST,
       removalPolicy: RemovalPolicy.DESTROY,
+      timeToLiveAttribute: 'ttlEpoch',
     });
     // Per-actor timeline: every audit event authored by a given user, newest first.
     pipelineAuditTable.addGlobalSecondaryIndex({
@@ -133,6 +136,15 @@ export class SocialStack extends Stack {
     pipelineAuditTable.addGlobalSecondaryIndex({
       indexName: 'pipeline-time-index',
       partitionKey: { name: 'pipelineId', type: AttributeType.STRING },
+      sortKey: { name: 'timestamp', type: AttributeType.STRING },
+      projectionType: ProjectionType.ALL,
+    });
+    // Per-run timeline (hub#2224 — Wave 2). The most common operator query
+    // is "show me what happened to run X 6 hours ago"; without this GSI we'd
+    // be Scanning the pipeline-time-index and filtering client-side.
+    pipelineAuditTable.addGlobalSecondaryIndex({
+      indexName: 'runId-time-index',
+      partitionKey: { name: 'runId', type: AttributeType.STRING },
       sortKey: { name: 'timestamp', type: AttributeType.STRING },
       projectionType: ProjectionType.ALL,
     });

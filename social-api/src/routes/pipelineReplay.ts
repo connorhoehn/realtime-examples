@@ -26,10 +26,22 @@ import { recordPipelineTrigger, recordPipelineError } from '../observability/met
 import { getPipelineBridge, type PipelineBridge } from './pipelineTriggers';
 import { PipelineRunRepository } from '../repositories/PipelineRunRepository';
 import { DefinitionsRepository } from '../pipeline/definitions-repository';
+import { auditRepo, type AuditEvent } from '../pipeline/audit-repository';
 import { getDynamoClient } from '../lib/ddb-client';
 
 const log = withContext({ route: 'pipelineReplay' });
 const tracer = trace.getTracer('social-api');
+
+/** Fire-and-forget audit write — mirrors the pipelineTriggers pattern. */
+function fireAndForgetAudit(event: AuditEvent): void {
+  auditRepo.record(event).catch((err: unknown) => {
+    const message = err instanceof Error ? err.message : String(err);
+    log.warn(
+      { action: event.action, pipelineId: event.pipelineId, runId: event.runId, err: message },
+      'audit write failed',
+    );
+  });
+}
 
 // Lazy-init repositories (matches pattern from other routes)
 let runRepo: PipelineRunRepository | null = null;
@@ -144,6 +156,15 @@ pipelineReplayRouter.post(
       const message = err instanceof Error ? err.message : String(err);
       recordPipelineError();
       reqLog.error({ runId, err: message }, 'replay failed');
+      fireAndForgetAudit({
+        action: 'pipeline.replay',
+        actorUserId: userId,
+        pipelineId,
+        runId,
+        outcome: 'error',
+        decision: 'error',
+        details: { originalRunId: runId, error: message },
+      });
       res.status(500).json({ error: message, action: 'replay' });
       return;
     }
@@ -151,6 +172,18 @@ pipelineReplayRouter.post(
     const at = new Date().toISOString();
     recordPipelineTrigger();
     reqLog.info({ runId, newRunId }, 'pipeline replayed');
+
+    fireAndForgetAudit({
+      action: 'pipeline.replay',
+      actorUserId: userId,
+      pipelineId,
+      runId: newRunId,
+      outcome: 'success',
+      details: {
+        originalRunId: runId,
+        usedTriggerPayloadOverride: body.triggerPayload !== undefined,
+      },
+    });
 
     res.status(202).json({
       newRunId,
