@@ -99,6 +99,7 @@ docker_build(
     '..',
     dockerfile='../platform-api/Dockerfile',
     only=['platform-api'],
+    ssh='default',
     live_update=[
         sync('../platform-api/src', '/app/src'),
         run(
