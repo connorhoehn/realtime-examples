@@ -96,15 +96,22 @@ docker_build(
         # the bold marker is what the operator looks for when "the pod isn't
         # picking up my edits."
         run(
-            # Match the Dockerfile's `tsc --project tsconfig.build.json`
-            # (which excludes test files). The plain `tsc` would compile
-            # the full tsconfig.json including __tests__ and OOM with the
-            # type-graph expansion. NODE_OPTIONS gives V8 enough heap.
-            'cd /app && NODE_OPTIONS="--max-old-space-size=1536" ' +
-            'npx tsc --project tsconfig.build.json 2>&1 || ' +
+            # `--noCheck` skips type-checking (transpile-only). TS 5.6+
+            # feature; trims tsc's heap from ~1.5GB to ~150MB so it fits
+            # alongside the running social-api process inside the pod's
+            # 2Gi limit. Type errors are caught by the IDE; production
+            # builds via the Dockerfile still run full tsc.
+            #
+            # `kill 1` (SIGTERM) instead of `kill -HUP 1`: the container's
+            # PID 1 is plain `node dist/index.js`, which ignores SIGHUP.
+            # SIGTERM exits cleanly, kubelet restarts the container, the
+            # new process picks up the freshly-compiled dist/. ~3-5s of
+            # downtime, reliable every time.
+            'cd /app && NODE_OPTIONS="--max-old-space-size=1024" ' +
+            'npx tsc --noCheck --project tsconfig.build.json 2>&1 || ' +
             '{ echo "##### [live-update] tsc FAILED — pod is still running prior dist/. ' +
-            'Fix TS errors or rebuild the image (touch Dockerfile). #####"; exit 0; }; ' +
-            'kill -HUP 1 || true',
+            'Fix the syntax error or rebuild the image (touch Dockerfile). #####"; exit 0; }; ' +
+            'kill 1 || true',
             trigger=['./social-api/src'],
         ),
     ],
