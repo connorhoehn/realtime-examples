@@ -14,6 +14,7 @@ import MappingRuleEditor from './MappingRuleEditor';
 import { colors, pageContainerStyle, fieldStyle, saveBtnStyle } from '../../constants/styles';
 import type { IngestSource, IngestSourceStatus, IngestSourceType, MappingRule } from '../../types/ingest';
 import { usePipelineDefs } from '../../hooks/usePipelineDefs';
+import { useDocumentTypes } from '../../hooks/useDocumentTypes';
 
 // Schedule presets — operator-friendly cron expressions for common cadences.
 const SCHEDULE_PRESETS: Array<{ label: string; cron: string }> = [
@@ -196,6 +197,7 @@ export default function SourceDetailPage() {
   const navigate = useNavigate();
   const { idToken } = useIdentityContext();
   const { pipelines: pipelineDefs } = usePipelineDefs();
+  const { types: docTypes } = useDocumentTypes({ idToken });
 
   const [source, setSource] = useState<IngestSource | null>(null);
   const [loading, setLoading] = useState(true);
@@ -209,6 +211,8 @@ export default function SourceDetailPage() {
   const [editRules, setEditRules] = useState<MappingRule[]>([]);
   const [editSchedule, setEditSchedule] = useState<string>('');
   const [editPipelineId, setEditPipelineId] = useState<string>('');
+  const [editPipelineByDocType, setEditPipelineByDocType] = useState<Record<string, string>>({});
+  const [showOverrides, setShowOverrides] = useState(false);
 
   const headers = useCallback((): Record<string, string> => {
     const h: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -243,6 +247,7 @@ export default function SourceDetailPage() {
     setEditRules([...source.mappingRules]);
     setEditSchedule(source.syncSchedule ?? '');
     setEditPipelineId(source.defaultPipelineId ?? '');
+    setEditPipelineByDocType({ ...(source.pipelineByDocType ?? {}) });
     setEditing(true);
   }, [source]);
 
@@ -259,9 +264,10 @@ export default function SourceDetailPage() {
         mappingRules: editRules,
         syncSchedule: editSchedule.trim() || null,
         defaultPipelineId: editPipelineId.trim() || null,
+        pipelineByDocType: editPipelineByDocType,
       };
       const res = await fetch(`${BASE_URL}/api/ingest/sources/${id}`, {
-        method: 'PATCH',
+        method: 'PUT',
         headers: headers(),
         body: JSON.stringify(body),
       });
@@ -274,7 +280,29 @@ export default function SourceDetailPage() {
     } finally {
       setSaving(false);
     }
-  }, [source, id, editConfig, editRules, editSchedule, editPipelineId, headers]);
+  }, [source, id, editConfig, editRules, editSchedule, editPipelineId, editPipelineByDocType, headers]);
+
+  // Dirty-state guard: while editing, warn the operator if they try to leave
+  // with unsaved changes (browser-level beforeunload — covers refresh / tab
+  // close / external nav). Internal react-router nav doesn't fire this; that
+  // would require useBlocker and is left for a follow-up.
+  const isDirty = editing && source !== null && (
+    JSON.stringify(editConfig) !== JSON.stringify(source.config) ||
+    JSON.stringify(editRules) !== JSON.stringify(source.mappingRules) ||
+    editSchedule !== (source.syncSchedule ?? '') ||
+    editPipelineId !== (source.defaultPipelineId ?? '') ||
+    JSON.stringify(editPipelineByDocType) !== JSON.stringify(source.pipelineByDocType ?? {})
+  );
+
+  useEffect(() => {
+    if (!isDirty) return;
+    const handler = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handler);
+    return () => window.removeEventListener('beforeunload', handler);
+  }, [isDirty]);
 
   const handleSync = useCallback(async () => {
     if (!id) return;
@@ -524,6 +552,83 @@ export default function SourceDetailPage() {
                   <option value={editPipelineId}>{editPipelineId} (unknown)</option>
                 )}
               </select>
+            </div>
+            <div style={styles.formRow}>
+              <span style={styles.formLabel}>Pipeline overrides</span>
+              <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <button
+                  type="button"
+                  data-testid="overrides-toggle"
+                  onClick={() => setShowOverrides(!showOverrides)}
+                  style={{
+                    background: 'transparent', border: 'none', textAlign: 'left',
+                    color: colors.textSecondary, padding: 0, cursor: 'pointer', fontSize: 13,
+                  }}
+                >
+                  {showOverrides ? '▾' : '▸'} Per-matched-DocType pipeline override ({Object.keys(editPipelineByDocType).length})
+                </button>
+                {showOverrides ? (
+                  <div data-testid="overrides-section" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {Object.keys(editPipelineByDocType).length === 0 ? (
+                      <div style={{ fontSize: 12, color: colors.textTertiary }}>
+                        No overrides — every matched type uses the default pipeline.
+                      </div>
+                    ) : (
+                      Object.entries(editPipelineByDocType).map(([typeId, pipelineId]) => (
+                        <div key={typeId} style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                          <span style={{ flex: '0 0 160px', fontSize: 13 }}>
+                            {docTypes.find((t) => t.id === typeId)?.name ?? typeId}
+                          </span>
+                          <select
+                            data-testid={`overrides-pipeline-${typeId}`}
+                            style={{ ...fieldStyle, flex: 1 }}
+                            value={pipelineId}
+                            onChange={(e) =>
+                              setEditPipelineByDocType({ ...editPipelineByDocType, [typeId]: e.target.value })
+                            }
+                          >
+                            {pipelineDefs.map((p) => (
+                              <option key={p.id} value={p.id}>{p.name}</option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            data-testid={`overrides-remove-${typeId}`}
+                            onClick={() => {
+                              const next = { ...editPipelineByDocType };
+                              delete next[typeId];
+                              setEditPipelineByDocType(next);
+                            }}
+                            style={{ ...fieldStyle, flex: 'none', cursor: 'pointer' }}
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      ))
+                    )}
+                    <select
+                      data-testid="overrides-add-type"
+                      style={{ ...fieldStyle, alignSelf: 'flex-start' }}
+                      value=""
+                      onChange={(e) => {
+                        const typeId = e.target.value;
+                        if (!typeId) return;
+                        setEditPipelineByDocType({
+                          ...editPipelineByDocType,
+                          [typeId]: pipelineDefs[0]?.id ?? '',
+                        });
+                      }}
+                    >
+                      <option value="">+ Add override for type…</option>
+                      {docTypes
+                        .filter((t) => editPipelineByDocType[t.id] === undefined)
+                        .map((t) => (
+                          <option key={t.id} value={t.id}>{t.name}</option>
+                        ))}
+                    </select>
+                  </div>
+                ) : null}
+              </div>
             </div>
           </div>
         ) : (

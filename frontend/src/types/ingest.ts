@@ -45,6 +45,13 @@ export interface IngestSource {
   syncSchedule: string | null;
   mappingRules: MappingRule[];
   defaultPipelineId: string | null;
+  /**
+   * Per-DocType pipeline override. Keys are `targetTypeId` (the DocType id
+   * a mapping rule resolved to); values are pipeline ids that should run
+   * instead of `defaultPipelineId` for items of that type. Absent / empty
+   * map ⇒ use defaultPipelineId for everything. AGENTIC_ETL_VISION §C.
+   */
+  pipelineByDocType?: Record<string, string>;
   status: IngestSourceStatus;
   lastSyncAt: string | null;
   lastSyncStats: SyncStats | null;

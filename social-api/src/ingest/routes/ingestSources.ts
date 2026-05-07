@@ -113,6 +113,20 @@ ingestSourcesRouter.put(
     if (body.defaultPipelineId === null || typeof body.defaultPipelineId === 'string') {
       updates.defaultPipelineId = body.defaultPipelineId;
     }
+    if (
+      typeof body.pipelineByDocType === 'object' &&
+      body.pipelineByDocType !== null &&
+      !Array.isArray(body.pipelineByDocType)
+    ) {
+      const raw = body.pipelineByDocType as Record<string, unknown>;
+      const cleaned: Record<string, string> = {};
+      for (const [typeId, pipelineId] of Object.entries(raw)) {
+        if (typeof pipelineId === 'string' && pipelineId.length > 0) {
+          cleaned[typeId] = pipelineId;
+        }
+      }
+      updates.pipelineByDocType = cleaned;
+    }
 
     await ingestSourceRepo.updateSource(sourceId, updates);
     const updated = await ingestSourceRepo.getById(sourceId);
