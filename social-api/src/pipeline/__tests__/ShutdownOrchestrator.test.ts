@@ -8,6 +8,7 @@ import { describe, it, expect, jest, beforeEach } from '@jest/globals';
 import { createShutdown } from '../ShutdownOrchestrator';
 import type { RunPersistenceService } from '../runPersistence';
 import type { StuckRunDetector } from '../StuckRunDetector';
+import type { ExecutorAuditSubscriber } from '../executor-audit-subscriber';
 
 function makeLogger() {
   return {
@@ -30,6 +31,10 @@ function makeDeps(overrides: Partial<Parameters<typeof createShutdown>[0]> = {})
   const stuckRunDetector = stub<StuckRunDetector>({
     stop: jest.fn(),
   });
+  const executorAuditSubscriber = stub<ExecutorAuditSubscriber>({
+    stop: jest.fn(async () => {}),
+  });
+  const auditSweeperStop = jest.fn();
   const moduleRegistry = { stop: jest.fn(async () => {}) };
   const resourceRegistry = { stop: jest.fn(async () => {}) };
   const hintedHandoff = { stop: jest.fn(async () => {}) };
@@ -43,6 +48,8 @@ function makeDeps(overrides: Partial<Parameters<typeof createShutdown>[0]> = {})
     eventBus: { unsubscribe },
     runPersistence,
     stuckRunDetector,
+    executorAuditSubscriber,
+    auditSweeperStop,
     moduleRegistry,
     resourceRegistry,
     hintedHandoff,
