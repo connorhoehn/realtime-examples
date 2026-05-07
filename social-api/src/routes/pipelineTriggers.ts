@@ -944,7 +944,11 @@ pipelineApprovalsRouter.post(
     // Role-type entries cannot be validated at the gateway (no role resolver),
     // so they always pass through. Older bridges without getPendingApprovals
     // also pass through — the bridge enforces its own rules.
-    if (bridge.getPendingApprovals) {
+    //
+    // In dev (SKIP_AUTH=true) the approver UUID baked into the pipeline
+    // definition is rarely the operator's own dev userId, so the check
+    // below would 403 every legitimate dev approval. Bypass it.
+    if (bridge.getPendingApprovals && process.env.SKIP_AUTH !== 'true') {
       let rows: PendingApprovalRow[] = [];
       try {
         rows = await Promise.resolve(bridge.getPendingApprovals());
