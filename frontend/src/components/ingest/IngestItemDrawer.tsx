@@ -15,11 +15,12 @@
 // (current backend exposes /retry and /skip; remap is an additive endpoint)
 
 import type { CSSProperties } from 'react';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import Chip from '../shared/Chip';
 import type { ChipTone } from '../shared/Chip';
 import { colors } from '../../constants/styles';
 import { useIdentityContext } from '../../contexts/IdentityContext';
+import { useIngestProgress } from '../../hooks/useIngestProgress';
 import type { IngestItem, IngestItemStatus, IngestMappingMethod } from '../../types/ingest';
 
 const BASE_URL = (import.meta.env as Record<string, string>).VITE_SOCIAL_API_URL ?? '';
@@ -224,6 +225,7 @@ export default function IngestItemDrawer({ item, sourceName, onClose, onRetry, o
   const { idToken } = useIdentityContext();
   const [busy, setBusy] = useState<'retry' | 'skip' | 'remap' | null>(null);
   const [remapError, setRemapError] = useState<string | null>(null);
+  const { events: progressEvents } = useIngestProgress();
 
   // Esc to close
   useEffect(() => {
@@ -232,6 +234,38 @@ export default function IngestItemDrawer({ item, sourceName, onClose, onRetry, o
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [item, onClose]);
+
+  /**
+   * Per-step transition timestamps for THIS item. Walks the rolling
+   * `useIngestProgress` event buffer, picks events whose `ingestId` matches
+   * the item, and records the latest timestamp for each status
+   * (`item.status` events) plus terminal-class events (`item.materialized`,
+   * `item.failed`). Used to decorate the timeline rows with the wall-clock
+   * time the transition fired, not just the row's `updatedAt`.
+   *
+   * Note on id key: the backend `IngestEvent` payloads carry `ingestId`,
+   * while the frontend `IngestItem` type uses `itemId`. We compare against
+   * `item.itemId` here because that's what the page hands the drawer; the
+   * gateway bridge is expected to forward the backend `ingestId` field
+   * verbatim into events but the IngestItem itself is reshaped on read.
+   */
+  const stepTimestamps = useMemo(() => {
+    if (!item) return new Map<string, string>();
+    const out = new Map<string, string>();
+    for (const ev of progressEvents) {
+      if (ev.ingestId !== item.itemId) continue;
+      if (ev.type === 'item.status' && typeof ev.status === 'string' && typeof ev.timestamp === 'string') {
+        out.set(ev.status, ev.timestamp);
+      }
+      if (ev.type === 'item.materialized' && typeof ev.timestamp === 'string') {
+        out.set('done', ev.timestamp);
+      }
+      if (ev.type === 'item.failed' && typeof ev.timestamp === 'string') {
+        out.set('failed', ev.timestamp);
+      }
+    }
+    return out;
+  }, [progressEvents, item]);
 
   if (!item) return null;
 
@@ -343,11 +377,24 @@ export default function IngestItemDrawer({ item, sourceName, onClose, onRetry, o
                     <span style={dotStyle} aria-hidden="true" />
                     <div>
                       <div style={styles.timelineLabel}>{step}</div>
-                      {isCurrent && (
-                        <div style={styles.timelineMeta}>
-                          {isTerminal ? `${relativeTime(item.updatedAt)}` : 'in progress'}
-                        </div>
-                      )}
+                      {(() => {
+                        const eventTs = stepTimestamps.get(step);
+                        if (eventTs) {
+                          return (
+                            <div data-testid={`timeline-meta-${step}`} style={styles.timelineMeta}>
+                              {relativeTime(eventTs)}
+                            </div>
+                          );
+                        }
+                        if (isCurrent) {
+                          return (
+                            <div data-testid={`timeline-meta-${step}`} style={styles.timelineMeta}>
+                              {isTerminal ? relativeTime(item.updatedAt) : 'in progress'}
+                            </div>
+                          );
+                        }
+                        return null;
+                      })()}
                     </div>
                   </div>
                 );
@@ -357,7 +404,9 @@ export default function IngestItemDrawer({ item, sourceName, onClose, onRetry, o
                   <span style={{ ...styles.timelineDot, background: colors.state.failed, borderColor: colors.state.failed }} />
                   <div>
                     <div style={{ ...styles.timelineLabel, color: colors.state.failed }}>failed</div>
-                    <div style={styles.timelineMeta}>{relativeTime(item.updatedAt)}</div>
+                    <div data-testid="timeline-meta-failed" style={styles.timelineMeta}>
+                      {relativeTime(stepTimestamps.get('failed') ?? item.updatedAt)}
+                    </div>
                   </div>
                 </div>
               )}
