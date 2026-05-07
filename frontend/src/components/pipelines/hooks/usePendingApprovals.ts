@@ -188,19 +188,20 @@ export function usePendingApprovalsState(): PendingApprovalsState {
     setError(null);
 
     const tryDashboard = async (): Promise<DashboardPendingApprovalsResponse | null> => {
+      // Authoritative source: /api/pipelines/approvals (proxies the bridge's
+      // getPendingApprovals). The observability dashboard endpoint exposes a
+      // count under `pipelines.awaitingApproval` but not the list itself.
       try {
-        const res = await fetch(
-          '/api/observability/dashboard?include=pendingApprovals',
-          { credentials: 'same-origin' },
-        );
+        const res = await fetch('/api/pipelines/approvals', {
+          credentials: 'same-origin',
+        });
         if (res.status === 404) return null;
         if (!res.ok) {
           throw new Error(`Dashboard fetch failed: ${res.status}`);
         }
-        return (await res.json()) as DashboardPendingApprovalsResponse;
+        const body = (await res.json()) as { approvals?: DashboardPendingApprovalsResponse['pendingApprovals'] };
+        return { pendingApprovals: body.approvals ?? [] };
       } catch (err) {
-        // Network-level failures bubble; 404 is treated as "endpoint not
-        // implemented yet" (Agent 2 hasn't shipped) and falls through.
         if ((err as Error).message?.includes('Dashboard fetch failed')) {
           throw err;
         }
