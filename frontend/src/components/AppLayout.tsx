@@ -923,6 +923,7 @@ function AppLayoutInner({
                       ['/ingest/conflicts',      'Conflicts',    (p: string) => p === '/ingest/conflicts'],
                       ['/ingest/dlq',            'DLQ',          (p: string) => p === '/ingest/dlq'],
                       ['/ingest/doctype-proposals', 'Proposals',  (p: string) => p === '/ingest/doctype-proposals'],
+                      ['/ingest/audit',          'Audit',        (p: string) => p === '/ingest/audit'],
                     ] as const).map(([path, label, isActiveFn]) => {
                       const isActive = isActiveFn(location.pathname);
                       return (

@@ -50,6 +50,7 @@ import { ingestDLQRouter } from '../ingest/routes/ingestDLQ';
 import { ingestSourceMetricsRouter } from '../ingest/routes/ingestSourceMetrics';
 import { ingestConflictsRouter } from '../ingest/routes/ingestConflicts';
 import { ingestProposalsRouter } from '../ingest/routes/ingestProposals';
+import { ingestAuditRouter } from '../ingest/routes/ingestAudit';
 
 // Module-shaped pipeline router (Phase A of the distributed-core absorption
 // — see .planning/HANDOFF-distributed-core-social-api-absorption.md). Lives
@@ -236,5 +237,9 @@ router.use('/ingest/sources/:id/metrics', ingestSourceMetricsRouter);
 // Write-back conflict queue. Stub-only until slice F lands; persists
 // resolutions in-memory so the Resolved tab is exercisable.
 router.use('/sync/conflicts', ingestConflictsRouter);
+// DocType proposal queue (Phase 2 / Vision §B Tier 3).
+router.use('/ingest/mapping/proposals', ingestProposalsRouter);
+// Audit log read endpoint — slice 2/3 of hub#2190 (hub#2214).
+router.use('/ingest/audit', ingestAuditRouter);
 
 export default router;
