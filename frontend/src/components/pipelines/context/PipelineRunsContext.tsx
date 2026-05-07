@@ -121,7 +121,10 @@ export interface PipelineRunsValue {
 // Context
 // ---------------------------------------------------------------------------
 
-const PipelineRunsContext = createContext<PipelineRunsValue | null>(null);
+// Exported so consumers (e.g. ConfigPanel's Runs tab) can read context
+// without throwing when the provider is absent — graceful degradation
+// keeps the panel usable in storybook / isolated unit-test mounts.
+export const PipelineRunsContext = createContext<PipelineRunsValue | null>(null);
 
 // ---------------------------------------------------------------------------
 // Helpers — immutable updates against the runs map

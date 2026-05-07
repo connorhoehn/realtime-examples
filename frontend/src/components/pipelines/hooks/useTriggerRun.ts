@@ -82,9 +82,32 @@ export function useTriggerRun(): UseTriggerRunReturn {
         // bare trigger. In Phase 4 the server will require `definition`.
         const definition = loadPipeline(pipelineId);
 
+        // Debug breakpoints arrive embedded in the payload as `__breakpoints`
+        // (the inner channel used by `triggerDebugRun`). The backend reads
+        // `body.breakpoints` at the top level, not nested under
+        // `triggerPayload`, so lift the array out before wrapping. We also
+        // strip `__breakpoints` from the inner payload so it doesn't leak
+        // into the executor's run context.
+        let breakpoints: string[] | undefined;
+        let triggerPayload: Record<string, unknown> | undefined = payload;
+        if (
+          payload &&
+          Array.isArray((payload as Record<string, unknown>).__breakpoints)
+        ) {
+          breakpoints = (payload as Record<string, unknown>)
+            .__breakpoints as string[];
+          const cleanedPayload: Record<string, unknown> = { ...payload };
+          delete cleanedPayload.__breakpoints;
+          triggerPayload =
+            Object.keys(cleanedPayload).length > 0 ? cleanedPayload : undefined;
+        }
+
         const bodyPayload: Record<string, unknown> = {};
-        if (payload) bodyPayload.triggerPayload = payload;
+        if (triggerPayload) bodyPayload.triggerPayload = triggerPayload;
         if (definition) bodyPayload.definition = definition;
+        if (breakpoints && breakpoints.length > 0) {
+          bodyPayload.breakpoints = breakpoints;
+        }
 
         const headers: Record<string, string> = {
           'Content-Type': 'application/json',

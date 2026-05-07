@@ -276,6 +276,71 @@ describe('useTriggerRun', () => {
     expect(parsed.triggerPayload).toEqual({ kick: true });
   });
 
+  test('lifts payload.__breakpoints to top-level body.breakpoints and strips it from triggerPayload', async () => {
+    // Bug fix: triggerDebugRun() injects `__breakpoints` into the payload.
+    // The hook used to wrap the entire payload as `triggerPayload`, so the
+    // server (which reads `body.breakpoints` at the top level) silently
+    // dropped the array. The hook now hoists `__breakpoints` out before
+    // wrapping.
+    fetchSpy.mockResolvedValueOnce(
+      mockResponse(
+        { runId: 'r', pipelineId: 'p', triggeredBy: { userId: 'u', triggerType: 'manual' }, at: 'now' },
+        { status: 202 },
+      ),
+    );
+
+    const { result } = renderHook(() => useTriggerRun(), {
+      wrapper: wrapperWith(makeIdentity()),
+    });
+
+    await act(async () => {
+      await result.current.triggerRun('p-debug', {
+        foo: 'bar',
+        __breakpoints: ['node-1', 'node-2'],
+      });
+    });
+
+    const [, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+    const parsed = JSON.parse(init.body as string) as {
+      breakpoints?: string[];
+      triggerPayload?: Record<string, unknown>;
+    };
+    expect(parsed.breakpoints).toEqual(['node-1', 'node-2']);
+    // triggerPayload must NOT carry __breakpoints — otherwise it leaks into
+    // the executor's run context.
+    expect(parsed.triggerPayload).toEqual({ foo: 'bar' });
+    expect(
+      (parsed.triggerPayload ?? {}) as Record<string, unknown>,
+    ).not.toHaveProperty('__breakpoints');
+  });
+
+  test('omits triggerPayload when __breakpoints is the only payload key', async () => {
+    fetchSpy.mockResolvedValueOnce(
+      mockResponse(
+        { runId: 'r', pipelineId: 'p', triggeredBy: { userId: 'u', triggerType: 'manual' }, at: 'now' },
+        { status: 202 },
+      ),
+    );
+
+    const { result } = renderHook(() => useTriggerRun(), {
+      wrapper: wrapperWith(makeIdentity()),
+    });
+
+    await act(async () => {
+      await result.current.triggerRun('p-debug', {
+        __breakpoints: ['only-node'],
+      });
+    });
+
+    const [, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+    const parsed = JSON.parse(init.body as string) as {
+      breakpoints?: string[];
+      triggerPayload?: unknown;
+    };
+    expect(parsed.breakpoints).toEqual(['only-node']);
+    expect(parsed.triggerPayload).toBeUndefined();
+  });
+
   test('forwards Idempotency-Key header when options.idempotencyKey is supplied', async () => {
     fetchSpy.mockResolvedValueOnce(
       mockResponse(

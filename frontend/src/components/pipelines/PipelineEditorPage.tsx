@@ -1595,8 +1595,12 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
           <div
             data-testid="breakpoint-pause-overlay"
             style={{
-              position: 'absolute',
-              top: 56,
+              // Fixed positioning so the overlay is viewport-relative and
+              // doesn't overflow the canvas area (the canvas is narrower than
+              // viewport because of the left palette + right sidebar). Top
+              // clears the 53px header + ~30px sub-nav (≈90px total).
+              position: 'fixed',
+              top: 96,
               left: '50%',
               transform: 'translateX(-50%)',
               zIndex: 30,
@@ -1609,8 +1613,9 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
               flexDirection: 'column',
               gap: 12,
               fontFamily: 'inherit',
-              width: 'min(900px, 92vw)',
-              maxHeight: 'calc(100vh - 120px)',
+              width: 'min(820px, calc(100vw - 64px))',
+              maxHeight: 'calc(100vh - 140px)',
+              overflow: 'hidden',
             }}
           >
             {/* Toolbar row */}
@@ -1706,10 +1711,11 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
             <div
               style={{
                 display: 'grid',
-                gridTemplateColumns: 'minmax(0, 1fr) 240px',
+                gridTemplateColumns: 'minmax(0, 1fr) 220px',
                 gap: 12,
-                minHeight: 280,
-                maxHeight: 'calc(100vh - 220px)',
+                flex: 1,
+                minHeight: 0,
+                overflow: 'hidden',
               }}
             >
               <div

@@ -4,18 +4,28 @@
 //
 // Opens when a node is selected; closes on Esc, click-outside, or the header
 // close button. Body dispatches to per-type *Config components for the Config
-// tab; Runs / Docs tabs are simple placeholders for now.
+// tab; the Runs tab lists runs touching the selected node, and the Docs tab
+// renders the per-type guidance copy.
 //
 // Multi-selection path: if >1 node is selected (passed via `selectedIds`
 // prop, typically fed by React Flow selection inside the canvas), the panel
 // renders a compact bulk-action pane instead of a single-node config form.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, ReactElement } from 'react';
-import type { NodeData, NodeType, PipelineNode } from '../../../types/pipeline';
-import { colors } from '../../../constants/styles';
+import { useNavigate } from 'react-router';
+import type {
+  NodeData,
+  NodeType,
+  PipelineNode,
+  PipelineRun,
+  RunStatus,
+} from '../../../types/pipeline';
+import { chipStyle, colors } from '../../../constants/styles';
 import { usePrefersReducedMotion } from '../../../hooks/usePrefersReducedMotion';
 import { usePipelineEditor } from '../context/PipelineEditorContext';
+import { PipelineRunsContext } from '../context/PipelineRunsContext';
+import { formatDuration } from '../utils/formatTime';
 import TriggerConfig from '../nodes/trigger/TriggerConfig';
 import LLMConfig from '../nodes/llm/LLMConfig';
 import TransformConfig from '../nodes/transform/TransformConfig';
@@ -74,6 +84,72 @@ const TYPE_META: Record<NodeType, { icon: string; name: string; docs: string }> 
 };
 
 type Tab = 'config' | 'runs' | 'docs';
+
+// ---------------------------------------------------------------------------
+// Runs tab helpers — kept inline (and small) per the Phase 2 brief: don't
+// over-refactor PipelineRunsPanel just to share these. The shared formatTime
+// utilities cover duration formatting.
+// ---------------------------------------------------------------------------
+
+const RUNS_TAB_LIMIT = 20;
+
+function relativeTime(iso: string): string {
+  const d = Date.now() - new Date(iso).getTime();
+  if (Number.isNaN(d)) return '—';
+  if (d < 60_000) return 'just now';
+  if (d < 3_600_000) return `${Math.floor(d / 60_000)}m ago`;
+  if (d < 86_400_000) return `${Math.floor(d / 3_600_000)}h ago`;
+  if (d < 259_200_000) return `${Math.floor(d / 86_400_000)}d ago`;
+  return new Date(iso).toLocaleDateString();
+}
+
+function statusBadge(s: RunStatus): { style: CSSProperties; label: string } {
+  switch (s) {
+    case 'completed':
+      return { style: chipStyle('success'), label: 'Completed' };
+    case 'failed':
+      return { style: chipStyle('danger'), label: 'Failed' };
+    case 'cancelled':
+      return { style: chipStyle('neutral'), label: 'Cancelled' };
+    case 'running':
+      return { style: chipStyle('info'), label: 'Running' };
+    case 'pending':
+      return { style: chipStyle('neutral'), label: 'Pending' };
+    case 'awaiting_approval':
+      return { style: chipStyle('warning'), label: 'Awaiting' };
+    case 'paused_at_breakpoint':
+      return { style: chipStyle('warning'), label: 'Paused' };
+    default:
+      return { style: chipStyle('neutral'), label: s };
+  }
+}
+
+/**
+ * Filter the global runs map to runs that actually touched `nodeId` and
+ * belong to `pipelineId`. We include a run if either:
+ *   - `run.steps[nodeId]` exists (the executor reached this node), OR
+ *   - `run.error?.nodeId === nodeId` (the run failed before steps were
+ *     recorded, but the failure is attributed to this node).
+ * Sorted newest-first by `startedAt`; capped at `RUNS_TAB_LIMIT` to keep
+ * the panel light.
+ */
+function selectRunsForNode(
+  runs: Record<string, PipelineRun>,
+  pipelineId: string | undefined,
+  nodeId: string,
+): PipelineRun[] {
+  if (!pipelineId) return [];
+  const matched: PipelineRun[] = [];
+  for (const run of Object.values(runs)) {
+    if (run.pipelineId !== pipelineId) continue;
+    const touched =
+      Object.prototype.hasOwnProperty.call(run.steps, nodeId) ||
+      run.error?.nodeId === nodeId;
+    if (touched) matched.push(run);
+  }
+  matched.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+  return matched.slice(0, RUNS_TAB_LIMIT);
+}
 
 export interface ConfigPanelProps {
   /**
@@ -247,6 +323,21 @@ export default function ConfigPanel({ selectedIds }: ConfigPanelProps) {
     return definition.nodes.find((n) => n.id === effectiveIds[0]) ?? null;
   }, [definition, effectiveIds, isMulti]);
 
+  // PipelineRunsContext is read directly so the panel still mounts cleanly
+  // when no provider is in scope (storybook / isolated tests). When the
+  // provider is present, this gives the Runs tab access to the in-memory
+  // run map produced by the WebSocket fold reducer.
+  const runsCtx = useContext(PipelineRunsContext);
+  const navigate = useNavigate();
+  const pipelineId = definition?.id;
+  const nodeRuns = useMemo<PipelineRun[]>(
+    () =>
+      selectedNode && runsCtx
+        ? selectRunsForNode(runsCtx.runs, pipelineId, selectedNode.id)
+        : [],
+    [runsCtx, pipelineId, selectedNode],
+  );
+
   const close = useCallback(() => {
     setSelectedNodeId(null);
   }, [setSelectedNodeId]);
@@ -404,8 +495,100 @@ export default function ConfigPanel({ selectedIds }: ConfigPanelProps) {
           <div style={bodyStyle}>
             {tab === 'config' && renderConfig(selectedNode, onChange)}
             {tab === 'runs' && (
-              <div style={{ padding: 24, fontSize: 12, color: '#64748b' }}>
-                No runs yet.
+              <div data-testid="config-panel-runs-tab">
+                {nodeRuns.length === 0 ? (
+                  <div style={{ padding: 24, fontSize: 12, color: '#64748b' }}>
+                    No runs touched this node yet.
+                  </div>
+                ) : (
+                  <ul
+                    style={{
+                      listStyle: 'none',
+                      margin: 0,
+                      padding: 0,
+                    }}
+                  >
+                    {nodeRuns.map((run) => {
+                      const badge = statusBadge(run.status);
+                      const step = run.steps[selectedNode.id];
+                      return (
+                        <li
+                          key={run.id}
+                          data-testid={`config-panel-run-row-${run.id}`}
+                          onClick={() => {
+                            if (!pipelineId) return;
+                            navigate(
+                              `/pipelines/${pipelineId}/runs/${run.id}`,
+                            );
+                          }}
+                          onMouseEnter={(e) => {
+                            (e.currentTarget as HTMLElement).style.background =
+                              colors.surfaceHover;
+                          }}
+                          onMouseLeave={(e) => {
+                            (e.currentTarget as HTMLElement).style.background =
+                              'transparent';
+                          }}
+                          style={{
+                            padding: '10px 16px',
+                            borderBottom: `1px solid ${colors.border}`,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          <div
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: 8,
+                            }}
+                          >
+                            <span
+                              aria-label={`Status: ${badge.label}`}
+                              style={badge.style}
+                            >
+                              {badge.label}
+                            </span>
+                            <span
+                              style={{
+                                fontSize: 12,
+                                color: colors.textSecondary,
+                                fontFamily: 'monospace',
+                              }}
+                            >
+                              {run.id.slice(0, 8)}
+                            </span>
+                            <span
+                              style={{
+                                marginLeft: 'auto',
+                                fontSize: 11,
+                                color: colors.textTertiary,
+                              }}
+                            >
+                              {relativeTime(run.startedAt)}
+                            </span>
+                          </div>
+                          <div
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: 8,
+                              marginTop: 4,
+                              fontSize: 11,
+                              color: colors.textTertiary,
+                            }}
+                          >
+                            <span>{formatDuration(step?.durationMs ?? run.durationMs)}</span>
+                            {step?.status && step.status !== run.status && (
+                              <span style={{ marginLeft: 'auto' }}>
+                                node: {step.status}
+                              </span>
+                            )}
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
               </div>
             )}
             {tab === 'docs' && (
