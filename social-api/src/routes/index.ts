@@ -42,6 +42,18 @@ import { ingestItemsRouter } from '../ingest/routes/ingestItems';
 import { ingestMappingRouter } from '../ingest/routes/ingestMapping';
 import { ingestTemplatesRouter } from '../ingest/routes/ingestTemplates';
 
+// Module-shaped pipeline router (Phase A of the distributed-core absorption
+// — see .planning/HANDOFF-distributed-core-social-api-absorption.md). Lives
+// under /api/v2/* during the migration so the legacy `/api/pipelines/*`
+// surface keeps working unchanged. New routes land here first; they get
+// promoted to /api/* once the legacy counterpart is removed.
+import { createPipelineRouter } from '../pipeline/http/createPipelineRouter';
+import { getPipelineBridge } from '../pipeline/bridge-types';
+import { getRunPersistenceService } from '../pipeline/runPersistence';
+import { definitionsRepo } from '../pipeline/definitions-repository';
+import type { Request } from 'express';
+import type { AuthContext } from '../pipeline/http/contracts';
+
 const router = Router();
 
 router.use('/profiles', profilesRouter);
@@ -117,6 +129,48 @@ router.use('/pipelines/:pipelineId/runs/:runId/breakpoint/:stepId/resolve', pipe
 router.use('/pipelines/:runId/cancel', pipelineCancelRouter);
 // Approvals — POST /api/pipelines/:runId/approvals (per PIPELINES_PLAN §17.10).
 router.use('/pipelines/:runId/approvals', pipelineApprovalsRouter);
+
+// ---------------------------------------------------------------------------
+// /api/v2 — module-shaped pipeline router. Phase A of the distributed-core
+// absorption: same code that will eventually `git mv` into
+// distributed-core/src/applications/pipeline/http/. Hosts inject auth +
+// persistence + the bridge into the runtime.
+// ---------------------------------------------------------------------------
+router.use(
+  '/v2',
+  createPipelineRouter({
+    // Cognito-backed when present; falls through to dev-user when SKIP_AUTH
+    // is on and no token was attached (matches the legacy handler's posture).
+    getAuthContext: (req: Request): AuthContext => {
+      const u = (req as Request & { user?: { sub?: string } }).user;
+      return { userId: u?.sub ?? 'dev-user' };
+    },
+    getDefinition: async (userId, pipelineId) =>
+      definitionsRepo.get(userId, pipelineId),
+    trigger: async (args) => {
+      const bridge = getPipelineBridge();
+      if (!bridge?.trigger) {
+        throw new Error('pipeline bridge not wired');
+      }
+      // The bridge's trigger surface predates `readonly` modifiers; copy
+      // breakpoints into a mutable array so the host stays compatible
+      // with both the contracts file (readonly) and the legacy bridge.
+      const out = await Promise.resolve(
+        bridge.trigger({
+          pipelineId: args.pipelineId,
+          definition: args.definition,
+          triggeredBy: args.triggeredBy,
+          triggerPayload: args.triggerPayload,
+          breakpoints: args.breakpoints ? [...args.breakpoints] : undefined,
+        }),
+      );
+      return { runId: out.runId };
+    },
+    registerTrigger: (args) => {
+      getRunPersistenceService()?.registerTrigger(args);
+    },
+  }),
+);
 // Observability — GET /api/observability/dashboard, /api/observability/metrics.
 router.use('/observability', observabilityRouter);
 
