@@ -14,6 +14,7 @@ import {
 import { classifyPipelineError, type ErrorCategory } from '../pipeline/error-classification';
 import { auditRepo, type AuditAction, type AuditDecision } from '../pipeline/audit-repository';
 import { getPipelineBridge, type PendingApprovalRow } from '../pipeline/bridge-types';
+import { definitionsRepo } from '../pipeline/definitions-repository';
 import { getRunPersistenceService } from '../pipeline/runPersistence';
 import { stubRunStore } from '../pipeline/stub-run-store';
 
@@ -239,6 +240,18 @@ pipelineTriggersRouter.post(
         throw new ValidationError(
           `definition.id (${body.definition.id}) does not match :pipelineId (${pipelineId})`,
         );
+      }
+
+      // Server-side definition resolution. The frontend used to ship the
+      // definition inline from localStorage, which produced "No trigger node
+      // in definition" failures whenever the local copy was stale or absent
+      // (definitions edited in another browser/tab, or pipelines created
+      // server-side that never made it into local storage). DDB is the
+      // canonical store — fall back to it whenever the body lacks one.
+      let resolvedDefinition = body.definition;
+      if (!resolvedDefinition) {
+        const fromDb = await definitionsRepo.get(userId, pipelineId);
+        if (fromDb) resolvedDefinition = fromDb;
       }
 
       const bridge = getPipelineBridge();
