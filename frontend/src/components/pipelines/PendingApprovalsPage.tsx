@@ -45,10 +45,10 @@ const styles: Record<string, CSSProperties> = {
   cardHeader: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
   pipelineButton: { fontSize: 14, fontWeight: 600, color: colors.textPrimary, background: 'transparent', border: 'none', padding: 0, cursor: 'pointer', fontFamily: 'inherit', textAlign: 'left', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100%' },
   runTail: { fontFamily: 'ui-monospace, monospace', fontSize: 11, color: colors.textTertiary },
-  message: { fontSize: 13, color: colors.textSecondary, background: colors.surfaceInset, padding: '8px 12px', borderRadius: 6, lineHeight: 1.5 },
+  message: { fontSize: 13, color: colors.textSecondary, background: colors.surfaceInset, padding: '8px 12px', borderRadius: 6, lineHeight: 1.5, boxSizing: 'border-box' },
   approversRow: { display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' },
   approverChipBase: { ...chipStyle('info'), display: 'inline-flex', alignItems: 'center', gap: 4 },
-  textarea: { ...fieldStyle, width: '100%', padding: '8px 12px', fontSize: 13, resize: 'vertical', fontFamily: 'inherit' },
+  textarea: { ...fieldStyle, width: '100%', padding: '8px 12px', fontSize: 13, resize: 'vertical', fontFamily: 'inherit', boxSizing: 'border-box', display: 'block' },
   actions: { display: 'flex', gap: 8, justifyContent: 'flex-end' },
   rejectBtn: { padding: '6px 14px', fontSize: 13, fontWeight: 600, background: colors.state.failed, color: '#fff', border: 'none', borderRadius: 6, fontFamily: 'inherit', cursor: 'pointer' },
   approveBtn: { ...saveBtnStyle(false), padding: '6px 14px', fontSize: 13, background: colors.state.completed },
@@ -211,17 +211,37 @@ function ApprovalCard({ row, onSubmit, onOpenPipeline }: CardProps) {
         </div>
       ) : null}
 
-      {reviewItems.length > 0 && (
-        <div style={styles.contextSection}>
-          <div style={styles.contextLabel}>Context</div>
-          {reviewItems.map(({ label, value }) => (
+      <div style={styles.contextSection}>
+        <div style={styles.contextLabel}>
+          {reviewItems.length > 0 ? 'Context' : 'Run details'}
+        </div>
+        {reviewItems.length > 0 ? (
+          reviewItems.map(({ label, value }) => (
             <div key={label} style={styles.contextItem}>
               <div style={styles.contextItemLabel}>{label}</div>
               <pre style={styles.contextItemValue}>{value}</pre>
             </div>
-          ))}
-        </div>
-      )}
+          ))
+        ) : (
+          <>
+            <div style={styles.contextItem}>
+              <div style={styles.contextItemLabel}>Run</div>
+              <pre style={styles.contextItemValue}>{row.runId}</pre>
+            </div>
+            <div style={styles.contextItem}>
+              <div style={styles.contextItemLabel}>Step</div>
+              <pre style={styles.contextItemValue}>{row.stepId}</pre>
+            </div>
+            <div style={styles.contextItem}>
+              <div style={styles.contextItemLabel}>Status</div>
+              <pre style={styles.contextItemValue}>
+                Awaiting your approval — upstream steps haven't produced reviewable output yet
+                (or this approval node runs in parallel with them).
+              </pre>
+            </div>
+          </>
+        )}
+      </div>
 
       <div style={styles.approversRow}>
         <span style={styles.approverLabel}>Approvers:</span>
@@ -340,12 +360,27 @@ export default function PendingApprovalsPage() {
       decision: 'approve' | 'reject',
       comment: string,
     ) => {
+      // Optimistic local update so the card disappears immediately.
       resolveApproval(runId, stepId, decision, comment || undefined);
-
       setOptimisticRemoved((prev) => {
         const next = new Set(prev);
         next.add(`${runId}::${stepId}`);
         return next;
+      });
+
+      // Authoritative path: POST to /api/pipelines/:runId/approvals.
+      // The pre-existing resolveApproval() above was a WebSocket command that
+      // the gateway doesn't bridge through to social-api's PipelineModule —
+      // approvals never actually persisted. Fire-and-forget; if it fails the
+      // optimistic card snaps back via the next pendingApprovals refresh.
+      void fetch(`/api/pipelines/${encodeURIComponent(runId)}/approvals`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ stepId, decision, ...(comment ? { comment } : {}) }),
+      }).catch((err) => {
+        // eslint-disable-next-line no-console
+        console.error('[approvals] POST failed', err);
       });
 
       navigate(`/pipelines/${pipelineId}/runs/${runId}`);
