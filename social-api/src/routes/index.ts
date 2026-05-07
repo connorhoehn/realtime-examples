@@ -46,6 +46,7 @@ import { ingestItemsRouter } from '../ingest/routes/ingestItems';
 import { ingestMappingRouter } from '../ingest/routes/ingestMapping';
 import { ingestTemplatesRouter } from '../ingest/routes/ingestTemplates';
 import { ingestDevSeedRouter } from '../ingest/routes/ingestDevSeed';
+import { ingestDLQRouter } from '../ingest/routes/ingestDLQ';
 
 // Module-shaped pipeline router (Phase A of the distributed-core absorption
 // — see .planning/HANDOFF-distributed-core-social-api-absorption.md). Lives
@@ -224,5 +225,7 @@ router.use('/ingest/mapping', ingestMappingRouter);
 router.use('/ingest/templates', ingestTemplatesRouter);
 // Dev-only — gated to non-prod inside the handler. AGENTIC_ETL_VISION slice J.
 router.use('/ingest/dev', ingestDevSeedRouter);
+// Dead-letter queue inspection + replay. AGENTIC_ETL_VISION slice I.
+router.use('/ingest/dlq', ingestDLQRouter);
 
 export default router;
