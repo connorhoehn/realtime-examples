@@ -150,6 +150,13 @@ function isWithin24h(iso: string): boolean {
   return Date.now() - new Date(iso).getTime() < 86_400_000;
 }
 
+function isWithin1h(iso: string): boolean {
+  return Date.now() - new Date(iso).getTime() < 3_600_000;
+}
+
+/** Queue-depth threshold above which the dashboard surfaces a warning. */
+const DASHBOARD_QUEUE_DEPTH_ALERT = 50;
+
 // ---------------------------------------------------------------------------
 // Component
 // ---------------------------------------------------------------------------
@@ -176,8 +183,48 @@ export default function IngestDashboard() {
     return items
       .filter((i) => i.status === 'done')
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-      .slice(0, 10);
+      .slice(0, 5);
   }, [items]);
+
+  /**
+   * Threshold-based alerts surfaced as a strip at the top of the dashboard,
+   * above the summary cards. AGENTIC_ETL_VISION §F. Currently emits:
+   *   - one banner per source with status === 'error'
+   *   - one banner if the rolling 1h failure rate exceeds 10%
+   *   - one banner if the queue depth exceeds DASHBOARD_QUEUE_DEPTH_ALERT
+   */
+  const alerts = useMemo(() => {
+    const out: Array<{ id: string; level: 'warning' | 'critical'; message: string }> = [];
+    for (const s of sources) {
+      if (s.status === 'error') {
+        out.push({
+          id: `source-error-${s.sourceId}`,
+          level: 'critical',
+          message: `Source "${s.name}" is in error state — check its config or last sync log.`,
+        });
+      }
+    }
+    const recent1h = items.filter((i) => isWithin1h(i.updatedAt));
+    if (recent1h.length >= 5) {
+      const failed1h = recent1h.filter((i) => i.status === 'failed').length;
+      const rate = failed1h / recent1h.length;
+      if (rate > 0.1) {
+        out.push({
+          id: 'failure-rate-1h',
+          level: 'warning',
+          message: `Last-hour failure rate is ${(rate * 100).toFixed(0)}% (${failed1h} of ${recent1h.length} items failed).`,
+        });
+      }
+    }
+    if (stats.queued > DASHBOARD_QUEUE_DEPTH_ALERT) {
+      out.push({
+        id: 'queue-depth',
+        level: 'warning',
+        message: `Queue depth is ${stats.queued} items — sources may be ingesting faster than the engine can drain.`,
+      });
+    }
+    return out;
+  }, [sources, items, stats.queued]);
 
   const handleRetry = () => {
     void refreshSources();
@@ -223,6 +270,28 @@ export default function IngestDashboard() {
         <div style={styles.errorBanner} role="alert">
           <span style={{ fontSize: 13, fontWeight: 500 }}>Failed to load ingest data.</span>
           <button onClick={handleRetry} style={styles.retryBtn}>Retry</button>
+        </div>
+      )}
+
+      {/* Alerts strip */}
+      {alerts.length > 0 && (
+        <div data-testid="alerts-strip" style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 12 }}>
+          {alerts.map((a) => (
+            <div
+              key={a.id}
+              data-testid={`alert-${a.id}`}
+              style={{
+                padding: '8px 12px',
+                borderRadius: 6,
+                fontSize: 13,
+                background: a.level === 'critical' ? '#fef2f2' : '#fefce8',
+                border: `1px solid ${a.level === 'critical' ? colors.state.failed : '#fbbf24'}`,
+                color: a.level === 'critical' ? colors.state.failed : '#92400e',
+              }}
+            >
+              <strong>{a.level === 'critical' ? '⛔' : '⚠'}</strong> {a.message}
+            </div>
+          ))}
         </div>
       )}
 
