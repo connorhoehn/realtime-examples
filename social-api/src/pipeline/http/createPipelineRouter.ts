@@ -33,6 +33,7 @@ import type {
   AuthContext,
   InlinePipelineDefinition,
   PipelineErrorBody,
+  PipelineRunDetailResponse,
   PipelineTriggerRequest,
   PipelineTriggerResponse,
 } from './contracts';
@@ -87,6 +88,30 @@ export interface PipelineRouterDeps {
     triggerType: string;
     at: string;
   }) => void;
+
+  /**
+   * Live, in-memory run state read straight from the runtime. Has full
+   * step input/output for runs the runtime is currently executing or
+   * has recently completed. Returns `null` when the runtime has no
+   * record of `runId` (already evicted, never reached this node, etc.).
+   *
+   * The router calls this first — it's the freshest source.
+   */
+  getLiveRun?: (
+    runId: string,
+  ) => Promise<PipelineRunDetailResponse | null> | PipelineRunDetailResponse | null;
+
+  /**
+   * Durable run snapshot from the host's persistent store. Used as a
+   * fallback when the live runtime no longer has the row in memory.
+   * Required for the run-detail endpoint to serve historical runs;
+   * if absent, the endpoint can still serve live runs but 404s on
+   * anything older.
+   */
+  getStoredRun?: (
+    pipelineId: string,
+    runId: string,
+  ) => Promise<PipelineRunDetailResponse | null>;
 }
 
 // ---------------------------------------------------------------------------
@@ -187,6 +212,44 @@ export function createPipelineRouter(deps: PipelineRouterDeps): Router {
         at,
       };
       res.status(202).json(response);
+    }),
+  );
+
+  // GET /pipelines/:pipelineId/runs/:runId — single-run snapshot.
+  //
+  // Live-then-store fallback: the runtime's in-memory snapshot is the
+  // freshest (full step inputs/outputs while a run is active), but it
+  // gets evicted once the run leaves the active set. The persistent
+  // store is the authoritative long-term home. Return whichever
+  // succeeds first; only 404 when both miss.
+  router.get(
+    '/pipelines/:pipelineId/runs/:runId',
+    wrap(async (req, res) => {
+      const { pipelineId, runId } = req.params as {
+        pipelineId: string;
+        runId: string;
+      };
+      // AuthContext extracted so the host can audit if it wants; the
+      // handler itself is read-only and doesn't gate on userId.
+      void deps.getAuthContext(req);
+
+      const live = deps.getLiveRun
+        ? await Promise.resolve(deps.getLiveRun(runId))
+        : null;
+      if (live) {
+        res.json(live);
+        return;
+      }
+
+      const stored = deps.getStoredRun
+        ? await deps.getStoredRun(pipelineId, runId)
+        : null;
+      if (stored) {
+        res.json(stored);
+        return;
+      }
+
+      res.status(404).json({ action: 'getRun', error: 'run not found' });
     }),
   );
 

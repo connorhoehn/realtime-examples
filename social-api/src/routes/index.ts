@@ -56,7 +56,10 @@ import { getPipelineBridge } from '../pipeline/bridge-types';
 import { getRunPersistenceService } from '../pipeline/runPersistence';
 import { definitionsRepo } from '../pipeline/definitions-repository';
 import type { Request } from 'express';
-import type { AuthContext } from '../pipeline/http/contracts';
+import type {
+  AuthContext,
+  PipelineRunDetailResponse,
+} from '../pipeline/http/contracts';
 
 const router = Router();
 
@@ -176,6 +179,29 @@ router.use(
     },
     registerTrigger: (args) => {
       getRunPersistenceService()?.registerTrigger(args);
+    },
+    // Live state — runtime's in-memory snapshot. Has full step
+    // input/output for runs the bridge is currently executing or
+    // recently completed; null once the bridge has evicted the row.
+    getLiveRun: async (runId) => {
+      const bridge = getPipelineBridge();
+      if (!bridge?.getRun) return null;
+      const snap = await Promise.resolve(bridge.getRun(runId));
+      return (snap as PipelineRunDetailResponse | null) ?? null;
+    },
+    // Durable fallback. listRuns already does PipelineRunItem →
+    // snapshot conversion for the list endpoint; reuse the mapping
+    // by filtering its result rather than duplicating the converter.
+    // Effectively a small in-memory scan over the most-recent N rows
+    // for the pipeline; acceptable at single-node scale.
+    getStoredRun: async (pipelineId, runId) => {
+      const bridge = getPipelineBridge();
+      if (!bridge?.listRuns) return null;
+      const out = await Promise.resolve(
+        bridge.listRuns(pipelineId, { limit: 100 }),
+      );
+      const found = (out.runs ?? []).find((r) => r.runId === runId);
+      return (found as PipelineRunDetailResponse | undefined) ?? null;
     },
   }),
 );

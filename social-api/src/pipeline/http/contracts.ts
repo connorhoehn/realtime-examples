@@ -130,6 +130,18 @@ export interface PipelineRunsListResponse {
 }
 
 // ---------------------------------------------------------------------------
+// Run detail — GET /api/pipelines/:pipelineId/runs/:runId
+// ---------------------------------------------------------------------------
+
+/**
+ * Full run snapshot. Same shape as `PipelineRunSummary` today; kept as a
+ * distinct alias because the detail endpoint may grow fields that aren't
+ * meaningful in list responses (full step input/output, attempt history,
+ * audit trail) without churning the list shape.
+ */
+export type PipelineRunDetailResponse = PipelineRunSummary;
+
+// ---------------------------------------------------------------------------
 // Pending approvals — GET /api/pipelines/approvals
 // ---------------------------------------------------------------------------
 

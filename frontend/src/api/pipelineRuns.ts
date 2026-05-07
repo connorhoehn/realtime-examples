@@ -4,6 +4,7 @@
 // with DynamoDB-backed queries via social-api bridge.
 
 import type { PipelineRun } from '../types/pipeline';
+import type { PipelineRunDetailResponse } from '../types/pipeline-contracts';
 
 export interface ListRunsResponse {
   runs: PipelineRun[];
@@ -59,38 +60,34 @@ export async function listPipelineRuns(
 }
 
 /**
- * Fetch a single pipeline run by runId. Uses the list endpoint with limit=1
- * and filters client-side since no dedicated single-run endpoint exists yet.
- * Returns null when the run cannot be found or the endpoint is unavailable.
+ * Fetch a single pipeline run by runId from the dedicated v2 endpoint.
+ * The v2 handler does live-then-stored fallback so historical runs (no
+ * longer in the runtime's in-memory state) resolve correctly. Returns
+ * null on 404 or transport failure.
+ *
+ * Wire shape comes from `PipelineRunDetailResponse` in
+ * frontend/src/types/pipeline-contracts.ts — kept in lockstep with
+ * social-api/src/pipeline/http/contracts.ts.
  */
 export async function getPipelineRun(
   pipelineId: string,
   runId: string,
 ): Promise<PipelineRun | null> {
-  const url = `/api/pipelines/${encodeURIComponent(pipelineId)}/runs?limit=10`;
+  const url = `/api/v2/pipelines/${encodeURIComponent(pipelineId)}/runs/${encodeURIComponent(runId)}`;
 
   try {
     const res = await fetch(url, {
-      headers: {
-        'Content-Type': 'application/json',
-      },
+      headers: { 'Content-Type': 'application/json' },
       credentials: 'include',
     });
-
+    if (res.status === 404) return null;
     if (!res.ok) {
       throw new Error(`Failed to get run: ${res.status} ${res.statusText}`);
     }
-
-    const data = await res.json();
-    if (!Array.isArray(data.runs)) return null;
-
-    // Backend returns `runId`; frontend uses `id`. Normalize at the boundary.
-    const runs: PipelineRun[] = data.runs.map((r: Record<string, unknown>) => ({
-      ...r,
-      id: r.id ?? r.runId,
-    }));
-
-    return runs.find((r) => r.id === runId) ?? null;
+    const data = (await res.json()) as PipelineRunDetailResponse;
+    // Backend uses `runId`; frontend's PipelineRun type uses `id`.
+    // Normalize at the boundary so callers see one shape.
+    return { ...(data as Record<string, unknown>), id: data.runId } as PipelineRun;
   } catch (err) {
     console.error('[pipelineRuns] Failed to fetch run:', err);
     return null;
