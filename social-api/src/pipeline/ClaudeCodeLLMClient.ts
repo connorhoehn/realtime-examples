@@ -24,16 +24,35 @@ import type { LLMClient, LLMChunk, LLMStreamOptions } from './LLMClient';
 const CLAUDE_BIN = process.env['CLAUDE_CLI_PATH'] ?? 'claude';
 const KILL_GRACE_MS = 500;
 
-// Pass model names through to claude CLI as-is. The CLI accepts simple
-// aliases ('opus', 'sonnet', 'haiku') and full names ('claude-sonnet-4-6')
-// natively for both subscription (OAuth from ~/.claude/.credentials.json)
-// and Bedrock modes — translation here only matters when CLAUDE_CODE_USE_BEDROCK=1
-// is forcing the CLI through Bedrock (which the operator's local dev no
-// longer uses). The previous Bedrock-ARN translation (`opus` →
-// `us.anthropic.claude-opus-4-20250514-v1:0`) silently broke subscription
-// runs by handing the OAuth-mode CLI a string it interpreted as an
-// unsupported model.
-const MODEL_ALIAS: Record<string, string> = {};
+// Bedrock-mode model translation. When CLAUDE_CODE_USE_BEDROCK=1, claude CLI
+// routes through AWS Bedrock and expects the inference-profile ARN form,
+// not the friendly aliases. When the env var is unset (subscription mode,
+// OAuth creds at ~/.claude/.credentials.json), the CLI accepts the friendly
+// aliases natively and the translation here would actively break it.
+//
+// `bedrockMode()` reads the env at call time so a single deployment can
+// flip via `CLAUDE_CODE_USE_BEDROCK=1` (see k8s/helm/websocket-gateway/
+// values.yaml: socialApi.env.CLAUDE_CODE_USE_BEDROCK and the
+// values-bedrock-local.yaml overlay).
+const BEDROCK_MODEL_ALIAS: Record<string, string> = {
+  'opus':   'us.anthropic.claude-opus-4-20250514-v1:0',
+  'sonnet': 'us.anthropic.claude-sonnet-4-20250514-v1:0',
+  'haiku':  'us.anthropic.claude-haiku-4-5-20251001-v1:0',
+  'claude-opus-4-7':           'us.anthropic.claude-opus-4-20250514-v1:0',
+  'claude-sonnet-4-6':         'us.anthropic.claude-sonnet-4-20250514-v1:0',
+  'claude-haiku-4-5-20251001': 'us.anthropic.claude-haiku-4-5-20251001-v1:0',
+};
+
+function bedrockMode(): boolean {
+  const v = process.env['CLAUDE_CODE_USE_BEDROCK'];
+  return v === '1' || v?.toLowerCase() === 'true';
+}
+
+function resolveModel(model: string): string {
+  if (!model?.trim()) return model;
+  if (bedrockMode()) return BEDROCK_MODEL_ALIAS[model] ?? model;
+  return model;
+}
 
 export class ClaudeCodeLLMClient implements LLMClient {
   readonly provider = 'claude-code' as const;
@@ -68,7 +87,7 @@ export class ClaudeCodeLLMClient implements LLMClient {
           args.push('--append-system-prompt', systemPrompt);
         }
         if (model?.trim()) {
-          args.push('--model', MODEL_ALIAS[model] ?? model);
+          args.push('--model', resolveModel(model));
         }
         args.push(userPrompt);
 

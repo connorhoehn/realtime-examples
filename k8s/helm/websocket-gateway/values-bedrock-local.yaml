@@ -1,0 +1,30 @@
+# Bedrock-mode overlay for the `claude-code` LLM provider.
+#
+# Use this on machines where the operator authenticates via AWS Bedrock
+# (Claude API access via Bedrock inference profiles + AWS_PROFILE creds
+# under ~/.aws) instead of via the Claude Code subscription OAuth flow.
+#
+# Tilt picks this file up automatically when `~/.tilt-claude-bedrock`
+# exists on the host (see the Tiltfile auto-detect block). To opt in:
+#
+#   touch ~/.tilt-claude-bedrock && tilt up --port=11350
+#
+# To opt out (back to subscription default):
+#
+#   rm ~/.tilt-claude-bedrock && tilt up --port=11350
+#
+# Effect:
+#   - Sets CLAUDE_CODE_USE_BEDROCK=1 in both gateway and socialApi pods
+#   - The CLI reads ~/.aws creds (already mounted via aws-creds volume)
+#     and routes inference through AWS Bedrock
+#   - ClaudeCodeLLMClient.ts translates 'opus'/'sonnet'/'haiku' aliases
+#     to the matching us.anthropic.claude-* inference-profile ARNs at
+#     call time
+
+gateway:
+  env:
+    CLAUDE_CODE_USE_BEDROCK: "1"
+
+socialApi:
+  env:
+    CLAUDE_CODE_USE_BEDROCK: "1"

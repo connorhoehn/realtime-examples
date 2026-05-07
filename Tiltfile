@@ -45,6 +45,18 @@ HOST_PORT_SOCIAL_API = 13001
 HOST_PORT_REDIS = 16379
 HOST_PORT_DYNAMODB = 18000
 
+# --- Bedrock-mode auto-detect ---
+# Touch ~/.tilt-claude-bedrock on a Bedrock machine to opt the
+# claude-code provider into Bedrock auth (CLAUDE_CODE_USE_BEDROCK=1 +
+# inference-profile-ARN model translation). Subscription is the
+# default. See k8s/helm/websocket-gateway/values-bedrock-local.yaml.
+BEDROCK_MARKER = os.getenv('HOME', '/root') + '/.tilt-claude-bedrock'
+BEDROCK_MODE = os.path.exists(BEDROCK_MARKER)
+if BEDROCK_MODE:
+    print('[tilt] claude-code bedrock mode (marker: ' + BEDROCK_MARKER + ')')
+else:
+    print('[tilt] claude-code subscription mode (no bedrock marker found)')
+
 # --- Shared-services auto-detect ---
 HUB_ROOT = os.getenv('AGENT_HUB_ROOT', '')
 SHARED_STATE_FILE = HUB_ROOT + '/.shared-services.json' if HUB_ROOT else ''
@@ -126,6 +138,8 @@ docker_build(
 HELM_VALUES = []
 if SHARED_MODE:
     HELM_VALUES.append('k8s/helm/websocket-gateway/values-shared-local.yaml')
+if BEDROCK_MODE:
+    HELM_VALUES.append('k8s/helm/websocket-gateway/values-bedrock-local.yaml')
 
 k8s_yaml(helm(
     'k8s/helm/websocket-gateway',

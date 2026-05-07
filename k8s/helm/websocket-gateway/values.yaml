@@ -33,12 +33,26 @@ gateway:
     PIPELINE_LLM_PROVIDER: claude-code
     PIPELINE_LLM_AWS_REGION: us-west-2
     PIPELINE_PUBSUB_MODE: redis
-    # CLAUDE_CODE_USE_BEDROCK intentionally unset — the local dev pod uses
-    # the operator's Claude Code subscription (OAuth creds mounted from
-    # the host via the Tilt claude-creds-extract resource into
-    # /root/.claude/.credentials.json). Setting CLAUDE_CODE_USE_BEDROCK=1
-    # silently forced the CLI into Bedrock mode and broke subscription
-    # runs.
+    # ── Claude Code provider mode ────────────────────────────────────
+    # The `claude-code` LLM provider supports two auth modes. Pick ONE
+    # per deployment by setting `CLAUDE_CODE_USE_BEDROCK` here:
+    #
+    #   "" / unset  →  Subscription. CLI reads OAuth creds from
+    #                  ~/.claude/.credentials.json (mounted by the Tilt
+    #                  claude-creds-extract resource). Pass model
+    #                  names verbatim ('opus', 'sonnet', 'haiku').
+    #                  This is the default — works on machines with a
+    #                  Claude Code subscription and no AWS creds.
+    #
+    #   "1"         →  Bedrock. CLI routes through AWS Bedrock using
+    #                  the AWS_PROFILE creds mounted at ~/.aws.
+    #                  ClaudeCodeLLMClient.ts translates 'opus' etc.
+    #                  to inference-profile ARNs at call time.
+    #                  Use values-bedrock-local.yaml to flip this on.
+    #
+    # The default (subscription) is set below; flip via the overlay
+    # rather than editing this file so the choice is per-machine.
+    CLAUDE_CODE_USE_BEDROCK: ""
     HOME: /home/websocket
   extraVolumes: []
   extraVolumeMounts:
@@ -76,12 +90,10 @@ socialApi:
     PIPELINE_LLM_PROVIDER: claude-code
     PIPELINE_LLM_AWS_REGION: us-west-2
     PIPELINE_PUBSUB_MODE: redis
-    # CLAUDE_CODE_USE_BEDROCK intentionally unset — the local dev pod uses
-    # the operator's Claude Code subscription (OAuth creds mounted from
-    # the host via the Tilt claude-creds-extract resource into
-    # /root/.claude/.credentials.json). Setting CLAUDE_CODE_USE_BEDROCK=1
-    # silently forced the CLI into Bedrock mode and broke subscription
-    # runs.
+    # See gateway.env CLAUDE_CODE_USE_BEDROCK comment block above for
+    # the subscription-vs-bedrock toggle. Flip both pods together via
+    # values-bedrock-local.yaml.
+    CLAUDE_CODE_USE_BEDROCK: ""
     PIPELINE_RUN_PERSISTENCE_ENABLED: "true"
     COGNITO_REGION: us-east-1
     COGNITO_USER_POOL_ID: us-east-1_localdev000
