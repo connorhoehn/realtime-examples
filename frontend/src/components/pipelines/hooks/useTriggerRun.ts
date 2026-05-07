@@ -79,10 +79,11 @@ export function useTriggerRun(): UseTriggerRunReturn {
       payload?: Record<string, unknown>,
       options?: TriggerRunOptions,
     ): Promise<string | null> => {
-      if (!idToken) {
-        setLastError('Not authenticated');
-        return null;
-      }
+      // Auth is optional in dev (social-api SKIP_AUTH=true). Hard-failing
+      // when idToken is absent caused the editor's Run button to silently
+      // drop the trigger — the backend accepts the POST without a Bearer
+      // header and identifies the caller as dev-user. We attach the token
+      // when present and fall through cleanly when not.
       setIsTriggering(true);
       setLastError(null);
       setIsReplay(false);
@@ -98,7 +99,7 @@ export function useTriggerRun(): UseTriggerRunReturn {
 
         const headers: Record<string, string> = {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${idToken}`,
+          ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
         };
         if (options?.idempotencyKey) {
           headers['Idempotency-Key'] = options.idempotencyKey;

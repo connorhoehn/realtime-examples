@@ -271,42 +271,16 @@ export function PipelineRunsProvider({ children }: PipelineRunsProviderProps) {
       pipelineId: string,
       payload?: Record<string, unknown>,
     ): Promise<string> => {
-      // Phase 4: when source is 'websocket', trigger via WS to the gateway's
-      // PipelineModule which executes the run and emits events on pipeline:all.
+      // Phase 4: trigger via REST so social-api's PipelineModule runs the
+      // pipeline AND registerTrigger pre-populates the runs cache for DDB
+      // persistence. The previous websocket-only path went to the gateway
+      // (a separate process / EventBus) and never reached social-api, so
+      // runs never persisted and the side-pane stayed empty after a click.
       if (pipelineSource === 'websocket') {
-        const definition =
-          (editor?.definition && editor.definition.id === pipelineId
-            ? editor.definition
-            : null) ?? loadPipeline(pipelineId);
-        const correlationId = wsCommands.triggerRun(pipelineId, {
-          definition: definition ?? undefined,
-          triggerPayload: payload,
-        });
-        // Wait for the gateway's pipeline:ack with the runId.
-        const runId = await new Promise<string>((resolve, reject) => {
-          const timeout = setTimeout(() => {
-            unregister();
-            reject(new Error('Trigger timed out waiting for gateway ack'));
-          }, 10000);
-          const unregister = onMessage((msg: Record<string, unknown>) => {
-            if (
-              msg.type === 'pipeline:ack' &&
-              msg.action === 'trigger' &&
-              msg.correlationId === correlationId
-            ) {
-              clearTimeout(timeout);
-              unregister();
-              resolve(msg.runId as string);
-            } else if (
-              msg.type === 'pipeline:error' &&
-              msg.correlationId === correlationId
-            ) {
-              clearTimeout(timeout);
-              unregister();
-              reject(new Error((msg.error as string) ?? 'Trigger failed'));
-            }
-          });
-        });
+        const runId = await triggerViaHttp(pipelineId, payload);
+        if (!runId) {
+          throw new Error('Trigger failed (REST POST did not return a runId)');
+        }
         return runId;
       }
 
