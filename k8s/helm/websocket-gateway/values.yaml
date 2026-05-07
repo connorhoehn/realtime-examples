@@ -88,6 +88,7 @@ platformApi:
     PIPELINE_PUBSUB_MODE: redis
     CLAUDE_CODE_USE_BEDROCK: ""
     VIDEO_API_URL: ""
+    NODE_PATH: /app/node_modules
     HOME: /root
   podSecurityContext:
     runAsUser: 0

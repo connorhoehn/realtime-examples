@@ -3,6 +3,7 @@
 # Stage 1: Build frontend
 FROM node:20-alpine AS frontend-build
 WORKDIR /build
+COPY lib/web-broadcast-shim/ /lib/web-broadcast-shim/
 COPY frontend/package*.json ./
 RUN npm install --legacy-peer-deps
 COPY frontend/ ./

@@ -92,13 +92,13 @@ docker_build(
 )
 
 # --- Build platform-api Docker image ---
-# Lives at ../platform-api (sibling directory). distributed-core is pulled
-# from GitHub during npm ci (SSH forwarding handles auth).
+# Lives at ../platform-api (sibling directory). Build context is the parent
+# directory so Docker can COPY both platform-api/ and distributed-core/.
 docker_build(
     'platform-api',
-    '../platform-api',
+    '..',
     dockerfile='../platform-api/Dockerfile',
-    ssh='default',
+    only=['platform-api', 'distributed-core'],
     live_update=[
         sync('../platform-api/src', '/app/src'),
         run(
