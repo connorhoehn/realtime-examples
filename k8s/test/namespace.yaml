@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: wsg-test
+  labels:
+    app.kubernetes.io/part-of: websocket-gateway
+    purpose: image-validation
