@@ -114,6 +114,8 @@ docker_build(
         'node_modules',
         'dist',
         '.git',
+        '*/.git',
+        '**/node_modules',
     ],
 )
 
