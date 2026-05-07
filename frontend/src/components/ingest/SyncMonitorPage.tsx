@@ -4,11 +4,11 @@
 // with progress bars, a scrollable event log, and quick stats.
 
 import type { CSSProperties } from 'react';
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useIngestProgress } from '../../hooks/useIngestProgress';
 import type { ActiveSync, IngestProgressEvent } from '../../hooks/useIngestProgress';
-import { colors, pageContainerStyle } from '../../constants/styles';
+import { colors, fieldStyle, pageContainerStyle } from '../../constants/styles';
 
 // ---------------------------------------------------------------------------
 // Static styles
@@ -184,19 +184,77 @@ function eventDescription(event: IngestProgressEvent): string {
 // Component
 // ---------------------------------------------------------------------------
 
+/**
+ * Coarse event-type buckets the filter UI exposes. Each bucket maps to
+ * a list of `IngestEvent.type` strings; "all" matches everything.
+ */
+const EVENT_TYPE_BUCKETS = [
+  { value: 'all',     label: 'All',     match: (_t: string) => true },
+  { value: 'sync',    label: 'Sync',    match: (t: string) => t.startsWith('sync.') },
+  { value: 'item',    label: 'Item',    match: (t: string) => t.startsWith('item.') },
+  { value: 'source',  label: 'Source',  match: (t: string) => t.startsWith('source.') },
+  { value: 'errors',  label: 'Errors',  match: (t: string) => t === 'item.failed' || t === 'sync.failed' },
+] as const;
+
+type EventTypeBucket = (typeof EVENT_TYPE_BUCKETS)[number]['value'];
+
 export default function SyncMonitorPage() {
   const navigate = useNavigate();
   const { events, activeSyncs, clearEvents } = useIngestProgress();
   const logRef = useRef<HTMLDivElement>(null);
 
-  // Auto-scroll event log to bottom when new events arrive
+  // Filter + pause state. The pause snapshot freezes the live event stream
+  // so the operator can inspect history without it scrolling out from under
+  // them. New events arriving while paused are still tracked in `events`
+  // and re-appear when resumed.
+  const [paused, setPaused] = useState(false);
+  const [sourceFilter, setSourceFilter] = useState<string>('');
+  const [typeFilter, setTypeFilter] = useState<EventTypeBucket>('all');
+  const pausedSnapshotRef = useRef<IngestProgressEvent[] | null>(null);
+
+  // When pausing, capture the current event list once and freeze it. When
+  // resuming, drop the snapshot so the live stream takes over again.
   useEffect(() => {
+    if (paused && pausedSnapshotRef.current === null) {
+      pausedSnapshotRef.current = [...events];
+    } else if (!paused) {
+      pausedSnapshotRef.current = null;
+    }
+  }, [paused, events]);
+
+  const sourceOptions = useMemo(() => {
+    const ids = new Set<string>();
+    for (const e of events) {
+      const sid = (e as IngestProgressEvent & { sourceId?: string }).sourceId;
+      if (typeof sid === 'string' && sid) ids.add(sid);
+    }
+    for (const sid of activeSyncs.keys()) ids.add(sid);
+    return Array.from(ids).sort();
+  }, [events, activeSyncs]);
+
+  const filteredEvents = useMemo(() => {
+    const base = paused && pausedSnapshotRef.current ? pausedSnapshotRef.current : events;
+    const bucket = EVENT_TYPE_BUCKETS.find((b) => b.value === typeFilter) ?? EVENT_TYPE_BUCKETS[0];
+    return base.filter((ev) => {
+      if (!bucket.match(ev.type)) return false;
+      if (sourceFilter) {
+        const sid = (ev as IngestProgressEvent & { sourceId?: string }).sourceId;
+        if (sid !== sourceFilter) return false;
+      }
+      return true;
+    });
+  }, [events, paused, typeFilter, sourceFilter]);
+
+  // Auto-scroll event log to bottom when new events arrive (live mode only).
+  useEffect(() => {
+    if (paused) return;
     if (logRef.current) {
       logRef.current.scrollTop = logRef.current.scrollHeight;
     }
-  }, [events.length]);
+  }, [filteredEvents.length, paused]);
 
-  // Quick stats
+  // Quick stats — always against the full live stream so the badges
+  // reflect reality, not the filter view.
   const stats = useMemo(() => {
     const errorCount = events.filter((e) => e.type === 'item.failed' || e.type === 'sync.failed').length;
     return {
@@ -294,25 +352,64 @@ export default function SyncMonitorPage() {
 
       {/* Event Log */}
       <div style={styles.section}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12, gap: 8, flexWrap: 'wrap' }}>
           <span style={styles.sectionTitle}>Event Log</span>
-          {events.length > 0 && (
-            <button
-              style={{ ...styles.linkBtn, fontSize: 11, padding: '3px 10px' }}
-              onClick={clearEvents}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <select
+              data-testid="event-source-filter"
+              aria-label="Filter by source"
+              style={{ ...fieldStyle, flex: 'none', minWidth: 140 }}
+              value={sourceFilter}
+              onChange={(e) => setSourceFilter(e.target.value)}
             >
-              Clear
+              <option value="">All sources</option>
+              {sourceOptions.map((sid) => (
+                <option key={sid} value={sid}>{sid.slice(0, 12)}</option>
+              ))}
+            </select>
+            <select
+              data-testid="event-type-filter"
+              aria-label="Filter by event type"
+              style={{ ...fieldStyle, flex: 'none', minWidth: 110 }}
+              value={typeFilter}
+              onChange={(e) => setTypeFilter(e.target.value as EventTypeBucket)}
+            >
+              {EVENT_TYPE_BUCKETS.map((b) => (
+                <option key={b.value} value={b.value}>{b.label}</option>
+              ))}
+            </select>
+            <button
+              data-testid="event-pause-toggle"
+              style={{ ...styles.linkBtn, fontSize: 11, padding: '3px 10px' }}
+              onClick={() => setPaused((p) => !p)}
+              title={paused ? 'Resume the live stream' : 'Pause the stream so the log doesn\'t scroll'}
+            >
+              {paused ? 'Resume' : 'Pause'}
             </button>
-          )}
+            {events.length > 0 && (
+              <button
+                style={{ ...styles.linkBtn, fontSize: 11, padding: '3px 10px' }}
+                onClick={clearEvents}
+              >
+                Clear
+              </button>
+            )}
+          </div>
         </div>
-        {events.length === 0 ? (
+        {filteredEvents.length === 0 ? (
           <div style={styles.emptyState}>
-            <div style={styles.emptyTitle}>No events yet</div>
-            <div style={styles.emptyBody}>Events will appear here in real-time as syncs run.</div>
+            <div style={styles.emptyTitle}>
+              {events.length === 0 ? 'No events yet' : 'No events match the current filter'}
+            </div>
+            <div style={styles.emptyBody}>
+              {events.length === 0
+                ? 'Events will appear here in real-time as syncs run.'
+                : 'Try a different source or event-type filter, or clear the filter.'}
+            </div>
           </div>
         ) : (
-          <div ref={logRef} style={styles.eventLog}>
-            {events.map((event, idx) => (
+          <div ref={logRef} data-testid="event-log" style={styles.eventLog}>
+            {filteredEvents.map((event, idx) => (
               <div key={`${event.timestamp}-${idx}`} style={styles.eventRow}>
                 <span style={styles.eventTime}>{formatTime(event.timestamp)}</span>
                 <span style={eventBadgeStyle(event.type)}>{event.type}</span>
