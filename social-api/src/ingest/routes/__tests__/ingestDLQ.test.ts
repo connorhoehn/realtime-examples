@@ -110,7 +110,7 @@ describe('ingest DLQ routes', () => {
     const body = res.body as { ok: boolean; redriven: number };
     expect(body.ok).toBe(true);
     expect(body.redriven).toBe(1);
-    expect(redrive).toHaveBeenCalledWith('env-1');
+    expect(redrive).toHaveBeenCalledWith(['env-1']);
   });
 
   test('POST /:id/replay 404 when redrive removes nothing', async () => {
@@ -130,7 +130,7 @@ describe('ingest DLQ routes', () => {
     const body = res.body as { ok: boolean; purged: number };
     expect(body.ok).toBe(true);
     expect(body.purged).toBe(1);
-    expect(purge).toHaveBeenCalledWith('env-2');
+    expect(purge).toHaveBeenCalledWith(['env-2']);
   });
 
   test('DELETE /:id 404 when entry not found', async () => {

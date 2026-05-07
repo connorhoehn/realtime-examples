@@ -47,6 +47,7 @@ import { ingestMappingRouter } from '../ingest/routes/ingestMapping';
 import { ingestTemplatesRouter } from '../ingest/routes/ingestTemplates';
 import { ingestDevSeedRouter } from '../ingest/routes/ingestDevSeed';
 import { ingestDLQRouter } from '../ingest/routes/ingestDLQ';
+import { ingestSourceMetricsRouter } from '../ingest/routes/ingestSourceMetrics';
 
 // Module-shaped pipeline router (Phase A of the distributed-core absorption
 // — see .planning/HANDOFF-distributed-core-social-api-absorption.md). Lives
@@ -227,5 +228,8 @@ router.use('/ingest/templates', ingestTemplatesRouter);
 router.use('/ingest/dev', ingestDevSeedRouter);
 // Dead-letter queue inspection + replay. AGENTIC_ETL_VISION slice I.
 router.use('/ingest/dlq', ingestDLQRouter);
+// Per-source SLO panel data — latency / error rate / queue depth.
+// Mounted as a nested router so the :id param threads through.
+router.use('/ingest/sources/:id/metrics', ingestSourceMetricsRouter);
 
 export default router;

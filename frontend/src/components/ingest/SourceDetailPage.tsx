@@ -15,6 +15,7 @@ import { colors, pageContainerStyle, fieldStyle, saveBtnStyle } from '../../cons
 import type { IngestSource, IngestSourceStatus, IngestSourceType, MappingRule } from '../../types/ingest';
 import { usePipelineDefs } from '../../hooks/usePipelineDefs';
 import { useDocumentTypes } from '../../hooks/useDocumentTypes';
+import SourceSloPanel from './SourceSloPanel';
 
 // Schedule presets — operator-friendly cron expressions for common cadences.
 const SCHEDULE_PRESETS: Array<{ label: string; cron: string }> = [
@@ -442,6 +443,9 @@ export default function SourceDetailPage() {
           </div>
         )}
       </div>
+
+      {/* Per-source SLO panel — latency / error rate / queue depth. */}
+      {source ? <SourceSloPanel sourceId={source.sourceId} /> : null}
 
       {/* Mapping Rules section */}
       <div style={styles.section}>
