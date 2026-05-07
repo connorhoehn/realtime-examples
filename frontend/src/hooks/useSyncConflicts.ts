@@ -55,30 +55,6 @@ function buildMockConflicts(): SyncConflict[] {
       detectedAt: minutesAgo(2),
     },
     {
-      conflictId: 'cfl-002',
-      sourceId: 'src-sharepoint-policy',
-      documentId: 'doc-onboarding-checklist',
-      documentTypeId: 'doctype-checklist',
-      sourceRef: 'sharepoint:sites/hr/onboarding/checklist.docx',
-      summary: 'Status field diverged — platform marked complete, source still in-review',
-      fields: [
-        {
-          field: 'status',
-          sourceValue: 'in-review',
-          platformValue: 'complete',
-        },
-        {
-          field: 'reviewer',
-          sourceValue: 'jane.doe@example.com',
-          platformValue: 'jane.doe@example.com',
-        },
-      ],
-      status: 'pending',
-      platformUpdatedAt: minutesAgo(45),
-      sourceUpdatedAt: minutesAgo(12),
-      detectedAt: minutesAgo(11),
-    },
-    {
       conflictId: 'cfl-003',
       sourceId: 'src-s3-reports',
       documentId: 'doc-fin-0002',

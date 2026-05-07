@@ -43,8 +43,8 @@ describe('createAdapter', () => {
   });
 
   test('throws for unknown type and includes the type string in the message', () => {
-    expect(() => createAdapter(makeSource('s3'))).toThrow('s3');
-    expect(() => createAdapter(makeSource('sharepoint'))).toThrow('sharepoint');
+    expect(() => createAdapter(makeSource('confluence'))).toThrow('confluence');
+    expect(() => createAdapter(makeSource('jira'))).toThrow('jira');
     expect(() => createAdapter(makeSource('unknown-xyz'))).toThrow('unknown-xyz');
   });
 

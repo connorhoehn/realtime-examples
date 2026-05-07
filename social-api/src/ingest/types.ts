@@ -179,7 +179,7 @@ export interface MappingSourceConfig {
 export interface IngestSource {
   sourceId: string;
   name: string;
-  type: 'local' | 's3' | 'google-drive' | 'sharepoint' | 'webhook' | 'confluence' | 'jira';
+  type: 'local' | 's3' | 'google-drive' | 'webhook' | 'confluence' | 'jira';
   config: SourceConfig;
   syncSchedule: string | null;    // cron expression or null for manual-only
   mappingRules: MappingRule[];

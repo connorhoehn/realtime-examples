@@ -94,26 +94,7 @@ put_source "$(cat <<JSON
 JSON
 )"
 
-# 4. SharePoint — errored on last sync
-put_source "$(cat <<JSON
-{
-  "sourceId": {"S": "src-sharepoint-policy"},
-  "name": {"S": "Policy Documents (SharePoint)"},
-  "type": {"S": "sharepoint"},
-  "config": {"M": {"siteUrl": {"S": "https://acme.sharepoint.com/sites/policy"}, "library": {"S": "Documents"}}},
-  "syncSchedule": {"S": "0 0 */12 * * *"},
-  "mappingRules": {"L": []},
-  "defaultPipelineId": {"NULL": true},
-  "status": {"S": "error"},
-  "lastSyncAt": {"S": "${ONE_DAY_AGO}"},
-  "lastSyncStats": {"M": {"filesFound": {"N": "0"}, "filesNew": {"N": "0"}, "filesUpdated": {"N": "0"}, "filesSkipped": {"N": "0"}, "errors": {"N": "1"}, "durationMs": {"N": "12000"}}},
-  "createdAt": {"S": "${SEVEN_DAYS_AGO}"},
-  "updatedAt": {"S": "${ONE_DAY_AGO}"}
-}
-JSON
-)"
-
-# 5. Webhook — manual-only, push-based
+# 4. Webhook — manual-only, push-based
 put_source "$(cat <<JSON
 {
   "sourceId": {"S": "src-webhook-uploads"},
@@ -218,8 +199,8 @@ done
 
 # Failed items (counted in "errors")
 for i in 1 2; do
-  ERR_LIST=("Mapping failed: no rule matched and LLM returned low confidence (0.31)" "Source unreachable: SharePoint returned 401 Unauthorized")
-  SRC_LIST=("src-local-research" "src-sharepoint-policy")
+  ERR_LIST=("Mapping failed: no rule matched and LLM returned low confidence (0.31)" "Source unreachable: S3 returned 403 AccessDenied")
+  SRC_LIST=("src-local-research" "src-s3-reports")
   put_item "$(cat <<JSON
 {
   "ingestId": {"S": "ing-failed-$(printf '%02d' $i)"},

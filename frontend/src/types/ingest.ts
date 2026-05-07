@@ -41,7 +41,7 @@ export interface SyncStats {
 // Source configuration
 // ---------------------------------------------------------------------------
 
-export type IngestSourceType = 'local' | 's3' | 'google-drive' | 'sharepoint' | 'webhook';
+export type IngestSourceType = 'local' | 's3' | 'google-drive' | 'webhook';
 export type IngestSourceStatus = 'active' | 'paused' | 'error';
 
 export interface IngestSource {

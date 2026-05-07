@@ -40,7 +40,7 @@ describe('createAdapter', () => {
     });
 
     test('throws for unsupported type', () => {
-        expect(() => createAdapter(makeSource('sharepoint'))).toThrow('Unsupported source type: sharepoint');
+        expect(() => createAdapter(makeSource('confluence'))).toThrow('Unsupported source type: confluence');
     });
 
     test('each call returns a new instance', () => {

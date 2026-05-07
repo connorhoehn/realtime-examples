@@ -91,7 +91,6 @@ function typeLabel(type: IngestSourceType): string {
     case 'local':        return 'Local';
     case 's3':           return 'S3';
     case 'google-drive': return 'Google Drive';
-    case 'sharepoint':   return 'SharePoint';
     case 'webhook':      return 'Webhook';
     default:             return type;
   }
@@ -101,7 +100,6 @@ function typeTone(type: IngestSourceType): ChipTone {
   switch (type) {
     case 's3':           return 'info';
     case 'google-drive': return 'purple';
-    case 'sharepoint':   return 'info';
     case 'webhook':      return 'caution';
     case 'local':        return 'neutral';
     default:             return 'neutral';
