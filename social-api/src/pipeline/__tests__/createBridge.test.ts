@@ -23,6 +23,7 @@ interface MockModule {
   cancelRun: jest.Mock;
   getPendingApprovals: jest.Mock;
   getMetrics: jest.Mock;
+  getDashboardData: jest.Mock;
 }
 
 function makeMockModule(): MockModule {
@@ -35,6 +36,7 @@ function makeMockModule(): MockModule {
     cancelRun: jest.fn(),
     getPendingApprovals: jest.fn(),
     getMetrics: jest.fn(),
+    getDashboardData: jest.fn(),
   };
 }
 
@@ -596,5 +598,41 @@ describe('createBridge — listRuns()', () => {
     const step = runs[0]!.steps['node-placeholder'];
     // attempts should be absent (not an empty array — we omit rather than inject)
     expect(step?.attempts).toBeUndefined();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// getDashboardData() — pass-through of PipelineModule.getDashboardData()
+// ---------------------------------------------------------------------------
+
+describe('createBridge — getDashboardData()', () => {
+  test('forwards the module payload verbatim', async () => {
+    const mod = makeMockModule();
+    const payload = {
+      moduleId: 'pipeline',
+      moduleName: 'Pipeline',
+      state: 'running',
+      summary: {
+        totalResources: 7,
+        healthyResources: 5,
+        activeConnections: 1,
+        throughput: 2.3,
+      },
+      charts: [
+        { title: 'Run Outcomes', type: 'bar', data: { completed: 5, failed: 1, active: 1 } },
+      ],
+      alerts: [],
+    };
+    mod.getDashboardData.mockResolvedValue(payload);
+
+    const out = await bridge(mod).getDashboardData!();
+    expect(out).toEqual(payload);
+    expect(mod.getDashboardData).toHaveBeenCalledTimes(1);
+  });
+
+  test('propagates errors from the module', async () => {
+    const mod = makeMockModule();
+    mod.getDashboardData.mockRejectedValue(new Error('module is down'));
+    await expect(bridge(mod).getDashboardData!()).rejects.toThrow('module is down');
   });
 });

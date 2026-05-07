@@ -282,6 +282,14 @@ export function createBridge(
       return out;
     },
 
+    // Pass-through of PipelineModule.getDashboardData(). The module synthesises
+    // the payload from its own getMetrics() snapshot (chart shapes, summary
+    // KPIs, alerts) — the bridge does no shaping. Errors propagate; the route
+    // wraps the call and tags the response source.
+    async getDashboardData() {
+      return module.getDashboardData();
+    },
+
     getInspector(): QueueInspector<PipelineRunSnapshot> {
       if (inspector) return inspector;
       inspector = new InMemoryQueueInspector<

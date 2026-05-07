@@ -5,6 +5,7 @@ import type {
   BusEvent as DCBusEvent,
   QueueInspector,
   DeadLetterQueue,
+  ApplicationModuleDashboardData,
 } from 'distributed-core';
 
 export interface PipelineRunSnapshot extends Omit<Partial<DCPipelineRunSnapshot>, 'status'> {
@@ -54,6 +55,14 @@ export interface PipelineBridge {
   getPendingApprovals?(): Promise<PendingApprovalRow[]> | PendingApprovalRow[];
   getLastEventAt?(): number | null;
   getMetrics?(): Promise<PipelineBridgeMetrics> | PipelineBridgeMetrics;
+  /**
+   * Pass-through of `ApplicationModule.getDashboardData()` (distributed-core
+   * `src/applications/types.ts:74`). Returns the module's own ready-to-render
+   * dashboard payload — chart definitions, summary KPIs, and alerts — so the
+   * frontend can render a uniform module-driven observability section instead
+   * of hand-rolling the same shape from `getMetrics()`.
+   */
+  getDashboardData?(): Promise<ApplicationModuleDashboardData> | ApplicationModuleDashboardData;
   getInspector?(): QueueInspector<PipelineRunSnapshot>;
   getDLQ?(): DeadLetterQueue<DCBusEvent> | null;
 }

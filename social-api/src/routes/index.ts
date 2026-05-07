@@ -16,7 +16,11 @@ import { sectionReviewsRouter, documentReviewsRouter, myReviewsRouter } from './
 import { sectionItemsRouter, myItemsRouter } from './sectionItems';
 import { documentImportExportRouter } from './documentImportExport';
 import { videoSessionsRouter } from './videoSessions';
-import { pipelineMetricsRouter, observabilityRouter } from './pipelineMetrics';
+import {
+  pipelineMetricsRouter,
+  observabilityRouter,
+  pipelineDashboardDataRouter,
+} from './pipelineMetrics';
 import { pipelineDefinitionsRouter } from './pipelineDefinitions';
 import { pipelineHealthRouter } from './pipelineHealth';
 import {
@@ -83,6 +87,10 @@ router.use('/video', videoSessionsRouter);
 // registration order. A hypothetical `/pipelines` mount with a `:pipelineId`
 // param would otherwise swallow `/pipelines/metrics`.
 router.use('/pipelines/metrics', pipelineMetricsRouter);
+// Module dashboard data — pass-through of PipelineModule.getDashboardData()
+// (chart definitions, summary KPIs, alerts). Static segment, same precedence
+// rule as `/metrics`.
+router.use('/pipelines/dashboard-data', pipelineDashboardDataRouter);
 router.use('/pipelines/defs', pipelineDefinitionsRouter);
 // Health introspection — same precedence rule as `/metrics` and `/defs`:
 // register the static segment BEFORE any `:pipelineId` mount.

@@ -8,9 +8,11 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import {
   pipelineMetricsRouter,
   observabilityRouter,
+  pipelineDashboardDataRouter,
   getPipelineMetricsStub,
   getObservabilityDashboardStub,
   getObservabilityMetricsStub,
+  getPipelineDashboardDataStub,
 } from '../pipelineMetrics';
 
 interface MockRes {
@@ -99,6 +101,7 @@ function buildApp(): express.Express {
   const app = express();
   app.use(express.json());
   app.use('/pipelines/metrics', pipelineMetricsRouter);
+  app.use('/pipelines/dashboard-data', pipelineDashboardDataRouter);
   app.use('/observability', observabilityRouter);
   return app;
 }
@@ -334,5 +337,103 @@ describe('GET /observability/metrics', () => {
     expect(body).toHaveProperty('p50LatencyMs');
     expect(body).toHaveProperty('p95LatencyMs');
     expect(body).toHaveProperty('errorRatePct');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Pipeline module dashboard data — pass-through of getDashboardData()
+// ---------------------------------------------------------------------------
+
+describe('getPipelineDashboardDataStub', () => {
+  test('returns the ApplicationModuleDashboardData shape', () => {
+    const out = getPipelineDashboardDataStub();
+    expect(out.moduleId).toBe('pipeline');
+    expect(out.moduleName).toBe('Pipeline');
+    expect(out.charts).toHaveLength(3);
+    expect(out.charts.map((c) => c.title)).toEqual([
+      'Run Outcomes',
+      'LLM Token Usage',
+      'Average Run Duration (ms)',
+    ]);
+    expect(out.summary).toHaveProperty('totalResources');
+    expect(out.summary).toHaveProperty('healthyResources');
+    expect(out.summary).toHaveProperty('activeConnections');
+    expect(out.summary).toHaveProperty('throughput');
+    expect(Array.isArray(out.alerts)).toBe(true);
+  });
+});
+
+describe('GET /pipelines/dashboard-data', () => {
+  test('serves stub when no bridge wired', async () => {
+    const app = buildApp();
+    const res = await run(app, 'GET', '/pipelines/dashboard-data');
+    expect(res.statusCode).toBe(200);
+    const body = res.body as { source: string; charts: unknown[]; moduleId: string };
+    expect(body.source).toBe('stub');
+    expect(body.moduleId).toBe('pipeline');
+    expect(body.charts).toHaveLength(3);
+  });
+
+  test('passes through bridge payload when wired', async () => {
+    const triggers = await import('../pipelineTriggers');
+    const fake = {
+      getDashboardData: async () => ({
+        moduleId: 'pipeline',
+        moduleName: 'Pipeline',
+        state: 'running',
+        summary: {
+          totalResources: 12,
+          healthyResources: 10,
+          activeConnections: 2,
+          throughput: 4.5,
+        },
+        charts: [
+          { title: 'Run Outcomes', type: 'bar', data: { completed: 10, failed: 1, active: 2 } },
+        ],
+        alerts: [
+          { level: 'warning', message: 'High failure rate: 12%', timestamp: 1_700_000_000_000 },
+        ],
+      }),
+    } as unknown as Parameters<typeof triggers.setPipelineBridge>[0];
+    const prev = triggers.getPipelineBridge();
+    triggers.setPipelineBridge(fake);
+    try {
+      const app = buildApp();
+      const res = await run(app, 'GET', '/pipelines/dashboard-data');
+      expect(res.statusCode).toBe(200);
+      const body = res.body as {
+        source: string;
+        summary: { totalResources: number; healthyResources: number };
+        alerts: Array<{ level: string; message: string }>;
+      };
+      expect(body.source).toBe('bridge');
+      expect(body.summary.totalResources).toBe(12);
+      expect(body.summary.healthyResources).toBe(10);
+      expect(body.alerts).toHaveLength(1);
+      expect(body.alerts[0].level).toBe('warning');
+    } finally {
+      triggers.setPipelineBridge(prev);
+    }
+  });
+
+  test('500 with source=error when bridge.getDashboardData throws', async () => {
+    const triggers = await import('../pipelineTriggers');
+    const fake = {
+      getDashboardData: async () => {
+        throw new Error('boom');
+      },
+    } as unknown as Parameters<typeof triggers.setPipelineBridge>[0];
+    const prev = triggers.getPipelineBridge();
+    triggers.setPipelineBridge(fake);
+    try {
+      const app = buildApp();
+      const res = await run(app, 'GET', '/pipelines/dashboard-data');
+      expect(res.statusCode).toBe(500);
+      const body = res.body as { source: string; error: string };
+      expect(body.source).toBe('error');
+      expect(body.error).toBe('boom');
+    } finally {
+      triggers.setPipelineBridge(prev);
+    }
   });
 });

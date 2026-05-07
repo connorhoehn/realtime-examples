@@ -33,6 +33,10 @@
 // is absent. The frontend renders "—" / "n/a" for null fields.
 
 import { Router } from 'express';
+import {
+  ModuleState,
+  type ApplicationModuleDashboardData,
+} from 'distributed-core';
 import { getPipelineBridge } from './pipelineTriggers';
 import { withContext } from '../lib/logger';
 import { recordPipelineError } from '../observability/metrics';
@@ -335,4 +339,82 @@ observabilityRouter.get('/dashboard', (_req, res) => {
 
 observabilityRouter.get('/metrics', (_req, res) => {
   res.json(getObservabilityMetricsStub());
+});
+
+// ---------------------------------------------------------------------------
+// Module dashboard data — pass-through of PipelineModule.getDashboardData()
+//
+// Wires the distributed-core ApplicationModule observability surface (chart
+// definitions + summary KPIs + alerts) so the frontend can render a uniform
+// module-driven dashboard section instead of hand-rolling the same shape from
+// `getMetrics()`. Mirrors the source-tag pattern of `pipelineMetricsRouter`:
+// `source: 'bridge' | 'stub' | 'error'`.
+// ---------------------------------------------------------------------------
+
+export type PipelineDashboardDataResponse =
+  | ({ source: 'bridge' } & ApplicationModuleDashboardData)
+  | ({ source: 'stub' } & ApplicationModuleDashboardData)
+  | { source: 'error'; error: string };
+
+/**
+ * Synthesise an `ApplicationModuleDashboardData`-shaped payload when no bridge
+ * is wired. Charts derive from `getPipelineMetricsStub()` so the same renderer
+ * lights up in stub and bridge modes.
+ */
+export function getPipelineDashboardDataStub(): ApplicationModuleDashboardData {
+  const m = getPipelineMetricsStub();
+  return {
+    moduleId: 'pipeline',
+    moduleName: 'Pipeline',
+    state: ModuleState.RUNNING,
+    summary: {
+      totalResources: m.runsStarted,
+      healthyResources: m.runsCompleted,
+      activeConnections: m.runsActive,
+      throughput: 0,
+    },
+    charts: [
+      {
+        title: 'Run Outcomes',
+        type: 'bar',
+        data: { completed: m.runsCompleted, failed: m.runsFailed, active: m.runsActive },
+      },
+      {
+        title: 'LLM Token Usage',
+        type: 'line',
+        data: { tokensIn: m.llmTokensIn, tokensOut: m.llmTokensOut },
+      },
+      {
+        title: 'Average Run Duration (ms)',
+        type: 'gauge',
+        data: { avgDurationMs: m.avgDurationMs },
+      },
+    ],
+    alerts: [],
+  };
+}
+
+export const pipelineDashboardDataRouter = Router();
+
+pipelineDashboardDataRouter.get('/', async (_req, res) => {
+  const bridge = getPipelineBridge();
+  if (bridge && typeof bridge.getDashboardData === 'function') {
+    try {
+      const real = await bridge.getDashboardData();
+      const body: PipelineDashboardDataResponse = { source: 'bridge', ...real };
+      res.json(body);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      log.error({ err: message }, 'bridge.getDashboardData threw');
+      recordPipelineError();
+      res.status(500).json({ source: 'error' as const, error: message });
+    }
+  } else {
+    log.warn({}, 'bridge unavailable; serving stub dashboard data');
+    const body: PipelineDashboardDataResponse = {
+      source: 'stub',
+      ...getPipelineDashboardDataStub(),
+    };
+    res.json(body);
+  }
 });

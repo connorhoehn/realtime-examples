@@ -27,6 +27,7 @@ import {
 import { useMetricsHistory } from './hooks/useMetricsHistory';
 import { usePipelineMetrics } from './hooks/usePipelineMetrics';
 import type { PipelineMetrics } from './hooks/usePipelineMetrics';
+import { usePipelineModuleDashboard } from './hooks/usePipelineModuleDashboard';
 import { colors, fieldStyle, cancelBtnStyle, saveBtnStyle } from '../../constants/styles';
 
 type TimeRange = '15m' | '1h' | '24h' | '7d';
@@ -330,6 +331,8 @@ function MetricsPage() {
         </div>
       </div>
 
+      <ActiveModulesSection />
+
       <div style={gridStyle}>
         <MetricCard title="Runs per minute" timeRange={timeLabel}>
           <StackedAreaChart
@@ -406,6 +409,124 @@ function MetricsPage() {
           />
         </MetricCard>
       </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Active modules — module-driven observability (PipelineModule.getDashboardData)
+//
+// Renders summary KPIs + alerts from the bridge-forwarded
+// `getDashboardData()` payload. Charts are out of scope for this slice; the
+// 4-card grid below stays the canonical chart surface until a follow-up
+// replaces those with the module-supplied chart definitions.
+// ---------------------------------------------------------------------------
+
+const moduleSectionStyle: CSSProperties = {
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 8,
+  padding: '12px 16px',
+  background: colors.surface,
+  border: `1px solid ${colors.border}`,
+  borderRadius: 10,
+  marginBottom: 16,
+};
+const moduleHeaderStyle: CSSProperties = {
+  display: 'flex',
+  alignItems: 'baseline',
+  gap: 12,
+};
+const moduleTitleStyle: CSSProperties = {
+  fontSize: 14,
+  fontWeight: 700,
+  color: colors.textPrimary,
+};
+const moduleSourceStyle: CSSProperties = {
+  fontSize: 11,
+  color: colors.textTertiary,
+  fontWeight: 600,
+  textTransform: 'uppercase',
+  letterSpacing: '0.5px',
+};
+const moduleKpiRowStyle: CSSProperties = {
+  display: 'flex',
+  gap: 16,
+  flexWrap: 'wrap',
+};
+const moduleKpiStyle: CSSProperties = {
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 2,
+  minWidth: 110,
+};
+const moduleKpiLabelStyle: CSSProperties = {
+  fontSize: 11,
+  color: colors.textTertiary,
+};
+const moduleKpiValueStyle: CSSProperties = {
+  fontSize: 18,
+  fontWeight: 700,
+  color: colors.textPrimary,
+};
+const moduleAlertStyle: CSSProperties = {
+  fontSize: 12,
+  padding: '6px 10px',
+  borderRadius: 6,
+  background: colors.surfaceInset,
+};
+
+function ActiveModulesSection() {
+  const { data, loading, error } = usePipelineModuleDashboard();
+
+  if (loading && !data) {
+    return (
+      <div data-testid="modules-section-loading" style={moduleSectionStyle}>
+        <span style={moduleSourceStyle}>Loading active modules…</span>
+      </div>
+    );
+  }
+  if (!data) {
+    return (
+      <div data-testid="modules-section-error" style={moduleSectionStyle}>
+        <span style={moduleSourceStyle}>Active modules unavailable{error ? `: ${error}` : ''}</span>
+      </div>
+    );
+  }
+
+  return (
+    <div data-testid="modules-section" style={moduleSectionStyle}>
+      <div style={moduleHeaderStyle}>
+        <span style={moduleTitleStyle}>{data.moduleName}</span>
+        <span style={moduleSourceStyle}>{data.source} · {data.state}</span>
+      </div>
+      <div style={moduleKpiRowStyle}>
+        <div style={moduleKpiStyle}>
+          <span style={moduleKpiLabelStyle}>Total</span>
+          <span style={moduleKpiValueStyle}>{data.summary.totalResources}</span>
+        </div>
+        <div style={moduleKpiStyle}>
+          <span style={moduleKpiLabelStyle}>Healthy</span>
+          <span style={moduleKpiValueStyle}>{data.summary.healthyResources}</span>
+        </div>
+        <div style={moduleKpiStyle}>
+          <span style={moduleKpiLabelStyle}>Active</span>
+          <span style={moduleKpiValueStyle}>{data.summary.activeConnections}</span>
+        </div>
+        <div style={moduleKpiStyle}>
+          <span style={moduleKpiLabelStyle}>Throughput</span>
+          <span style={moduleKpiValueStyle}>{data.summary.throughput}</span>
+        </div>
+      </div>
+      {data.alerts && data.alerts.length > 0 ? (
+        <div data-testid="modules-section-alerts" style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+          {data.alerts.map((a, i) => (
+            <div key={i} style={{ ...moduleAlertStyle, color: a.level === 'critical' || a.level === 'error' ? colors.state.failed : colors.textPrimary }}>
+              [{a.level}] {a.message}
+            </div>
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }
