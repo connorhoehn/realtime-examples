@@ -61,7 +61,7 @@ gateway:
       readOnly: true
 
 socialApi:
-  enabled: true
+  enabled: false
   replicaCount: 1
   image:
     repository: social-api
@@ -113,6 +113,44 @@ socialApi:
   # macOS home dir to the VM at the same path, so hostPath works directly.
   # The hostPath is set dynamically by the Tiltfile (os.getcwd()) so it
   # works across machines without hardcoding the operator's home directory.
+  extraVolumes: []
+  extraVolumeMounts:
+    - name: claude-creds
+      mountPath: /root/.claude
+      readOnly: false
+    - name: aws-creds
+      mountPath: /root/.aws
+      readOnly: true
+
+platformApi:
+  enabled: true
+  replicaCount: 1
+  image:
+    repository: platform-api
+    tag: latest
+    pullPolicy: Never
+  port: 3001
+  resources:
+    limits:
+      cpu: 500m
+      memory: 2Gi
+    requests:
+      cpu: 250m
+      memory: 512Mi
+  env:
+    NODE_ENV: development
+    SKIP_AUTH: "true"
+    PORT: "3001"
+    AWS_REGION: us-east-1
+    AWS_PROFILE: bedrock
+    COGNITO_REGION: us-east-1
+    COGNITO_USER_POOL_ID: us-east-1_localdev000
+    VIDEO_API_URL: ""
+    HOME: /root
+  podSecurityContext:
+    runAsUser: 0
+    runAsGroup: 0
+    fsGroup: 0
   extraVolumes: []
   extraVolumeMounts:
     - name: claude-creds

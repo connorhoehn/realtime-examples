@@ -92,39 +92,47 @@ docker_build(
     ],
 )
 
-# --- Build social-api Docker image ---
+# DEPRECATED: replaced by platform-api
+# # --- Build social-api Docker image ---
+# docker_build(
+#     'social-api',
+#     './social-api',
+#     dockerfile='social-api/Dockerfile',
+#     ssh='default',
+#     live_update=[
+#         sync('./social-api/src', '/app/src'),
+#         run(
+#             'cd /app && NODE_OPTIONS="--max-old-space-size=1024" ' +
+#             'npx tsc --noCheck --project tsconfig.build.json 2>&1 || ' +
+#             '{ echo "##### [live-update] tsc FAILED #####"; exit 0; }; ' +
+#             'kill 1 || true',
+#             trigger=['./social-api/src'],
+#         ),
+#     ],
+#     ignore=[
+#         'node_modules',
+#         'dist',
+#         '.git',
+#     ],
+# )
+
+# --- Build platform-api Docker image ---
+# Platform-api is the extracted standalone service that replaces social-api.
+# Lives at ../platform-api (sibling directory).
 docker_build(
-    'social-api',
-    './social-api',
-    dockerfile='social-api/Dockerfile',
+    'platform-api',
+    '../platform-api',
+    dockerfile='../platform-api/Dockerfile',
     ssh='default',
     live_update=[
-        sync('./social-api/src', '/app/src'),
-        # NODE_OPTIONS bumps the V8 heap so tsc can fit (default ~256MB OOMs
-        # on the full social-api type graph). The wrapper makes tsc failure
-        # loud — without it `|| true` silently swallows compile errors and
-        # the pod keeps running stale dist/ code without any indication.
-        # `exit 0` keeps Tilt's live_update green so partial syncs stay valid;
-        # the bold marker is what the operator looks for when "the pod isn't
-        # picking up my edits."
+        sync('../platform-api/src', '/app/src'),
         run(
-            # `--noCheck` skips type-checking (transpile-only). TS 5.6+
-            # feature; trims tsc's heap from ~1.5GB to ~150MB so it fits
-            # alongside the running social-api process inside the pod's
-            # 2Gi limit. Type errors are caught by the IDE; production
-            # builds via the Dockerfile still run full tsc.
-            #
-            # `kill 1` (SIGTERM) instead of `kill -HUP 1`: the container's
-            # PID 1 is plain `node dist/index.js`, which ignores SIGHUP.
-            # SIGTERM exits cleanly, kubelet restarts the container, the
-            # new process picks up the freshly-compiled dist/. ~3-5s of
-            # downtime, reliable every time.
             'cd /app && NODE_OPTIONS="--max-old-space-size=1024" ' +
             'npx tsc --noCheck --project tsconfig.build.json 2>&1 || ' +
             '{ echo "##### [live-update] tsc FAILED — pod is still running prior dist/. ' +
             'Fix the syntax error or rebuild the image (touch Dockerfile). #####"; exit 0; }; ' +
             'kill 1 || true',
-            trigger=['./social-api/src'],
+            trigger=['../platform-api/src'],
         ),
     ],
     ignore=[
@@ -147,12 +155,12 @@ k8s_yaml(helm(
     namespace=NAMESPACE,
     values=HELM_VALUES,
     set=[
-        'socialApi.extraVolumes[0].name=claude-creds',
-        'socialApi.extraVolumes[0].hostPath.path=' + os.getcwd() + '/.tilt-claude',
-        'socialApi.extraVolumes[0].hostPath.type=DirectoryOrCreate',
-        'socialApi.extraVolumes[1].name=aws-creds',
-        'socialApi.extraVolumes[1].hostPath.path=' + os.getenv('HOME', '/root') + '/.aws',
-        'socialApi.extraVolumes[1].hostPath.type=DirectoryOrCreate',
+        'platformApi.extraVolumes[0].name=claude-creds',
+        'platformApi.extraVolumes[0].hostPath.path=' + os.getcwd() + '/.tilt-claude',
+        'platformApi.extraVolumes[0].hostPath.type=DirectoryOrCreate',
+        'platformApi.extraVolumes[1].name=aws-creds',
+        'platformApi.extraVolumes[1].hostPath.path=' + os.getenv('HOME', '/root') + '/.aws',
+        'platformApi.extraVolumes[1].hostPath.type=DirectoryOrCreate',
         'gateway.extraVolumes[0].name=aws-creds',
         'gateway.extraVolumes[0].hostPath.path=' + os.getenv('HOME', '/root') + '/.aws',
         'gateway.extraVolumes[0].hostPath.type=DirectoryOrCreate',
@@ -185,7 +193,13 @@ if not SHARED_MODE:
         port_forwards=[str(HOST_PORT_DYNAMODB) + ':8000'],
         labels=['infra'],
     )
-k8s_resource('wsg-websocket-gateway-social-api',
+# DEPRECATED: replaced by platform-api
+# k8s_resource('wsg-websocket-gateway-social-api',
+#     port_forwards=[str(HOST_PORT_SOCIAL_API) + ':3001'],
+#     labels=['app'],
+#     resource_deps=GATEWAY_DEPS,
+# )
+k8s_resource('wsg-websocket-gateway-platform-api',
     port_forwards=[str(HOST_PORT_SOCIAL_API) + ':3001'],
     labels=['app'],
     resource_deps=GATEWAY_DEPS,

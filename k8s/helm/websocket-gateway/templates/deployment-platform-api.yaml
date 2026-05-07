@@ -1,0 +1,16 @@
+{{- if .Values.platformApi.enabled }}
+{{- include "websocket-gateway.deployment" (dict
+  "root" .
+  "name" "platform-api"
+  "component" "platform-api"
+  "image" .Values.platformApi.image
+  "port" .Values.platformApi.port
+  "envFromConfigMap" "platform-api-config"
+  "replicas" .Values.platformApi.replicaCount
+  "resources" .Values.platformApi.resources
+  "probes" (dict "livenessPath" "/health" "readinessPath" "/health")
+  "extraVolumes" .Values.platformApi.extraVolumes
+  "extraVolumeMounts" .Values.platformApi.extraVolumeMounts
+  "podSecurityContext" .Values.platformApi.podSecurityContext
+) }}
+{{- end }}
