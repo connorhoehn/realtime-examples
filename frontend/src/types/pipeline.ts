@@ -302,6 +302,32 @@ export interface StepExecution {
   };
   // Approval-specific
   approvals?: ApprovalRecord[];
+  /**
+   * hub#2226: edit-and-continue patch history applied while the run was
+   * paused at this step's breakpoint. Append-only at apply time;
+   * `revertedAt` is set when a patch is undone via `revertContextPatch`.
+   * Empty/undefined for steps that were never paused-and-patched.
+   */
+  patches?: PatchEntry[];
+}
+
+/**
+ * hub#2226 — single entry in `StepExecution.patches`. Mirrors the
+ * distributed-core `PatchEntry` shape but stays decoupled from the
+ * type pin (consumers care about `patchId`, `appliedAt`, `revertedAt`,
+ * `unvalidated`; `beforeContext`/`patch` are optional bookkeeping the
+ * frontend doesn't need today).
+ */
+export interface PatchEntry {
+  patchId: string;
+  appliedAt: string;
+  appliedBy?: string;
+  /** Mirror of `ContextPatch['mode']`. */
+  mode?: 'merge' | 'jsonPatch';
+  /** Set on a successful revert. */
+  revertedAt?: string;
+  /** True when no validator was registered for the paused step's node type. */
+  unvalidated?: boolean;
 }
 
 export interface PipelineRunTrigger {
@@ -454,6 +480,35 @@ export type PipelineEventMap = {
   'pipeline.step.breakpoint': {
     runId: string;
     stepId: string;
+    at: string;
+  };
+
+  // hub#2226 — edit-and-continue (paused-context patching).
+  // Three events emitted by the executor when a paused-run patch is applied
+  // / applied without validation / reverted. Same `runId` + `stepId` shape;
+  // the executor's `mode` mirrors the ContextPatch discriminator.
+  /** Patch was applied AND validated by a registered ContextValidator. */
+  'pipeline.step.context.patched': {
+    runId: string;
+    stepId: string;
+    patchId: string;
+    /** Mirror of `ContextPatch['mode']`. */
+    mode: 'merge' | 'jsonPatch';
+    at: string;
+  };
+  /** Patch was applied but no validator was registered for this step's node type. */
+  'pipeline.step.context.patched-unvalidated': {
+    runId: string;
+    stepId: string;
+    patchId: string;
+    mode: 'merge' | 'jsonPatch';
+    at: string;
+  };
+  /** A previously-applied patch was reverted while still paused at the same step. */
+  'pipeline.step.context.patch-reverted': {
+    runId: string;
+    stepId: string;
+    patchId: string;
     at: string;
   };
 

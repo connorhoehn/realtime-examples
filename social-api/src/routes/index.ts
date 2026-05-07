@@ -35,6 +35,7 @@ import { pipelineReplayRouter } from './pipelineReplay';
 import { pipelineRetryRouter, pipelineRunActionsRouter } from './pipelineRetry';
 import { pipelineResumeRouter } from './pipelineResume';
 import { pipelineBreakpointPatchRouter } from './pipelineBreakpointPatch';
+import { pipelineRunAuditRouter, pipelineAuditSearchRouter } from './pipelineAudit';
 import { pipelineValidationRouter } from './pipelineValidation';
 import { pipelineInspectorRouter } from './pipelineInspector';
 import { pipelineDLQRouter } from './pipelineDLQ';
@@ -127,6 +128,10 @@ router.use('/pipelines/dlq', pipelineDLQRouter);
 // LLM streaming proxy — POST /api/pipelines/llm/stream. Static segment,
 // must precede the `:pipelineId` mount so `llm` doesn't get captured.
 router.use('/pipelines/llm/stream', pipelineLLMStreamRouter);
+// hub#2225 audit search — GET /api/pipelines/audit/search?actor=&pipelineId=...
+// Static segment, must precede the `:pipelineId` mount below for the same
+// reason as `/metrics`/`/defs`/`/llm/stream`.
+router.use('/pipelines/audit/search', pipelineAuditSearchRouter);
 // Per-pipeline cost aggregation — GET /api/pipelines/:pipelineId/cost.
 // Mounted alongside other :pipelineId routes, after static segments.
 router.use('/pipelines/:pipelineId/cost', pipelineCostRouter);
@@ -139,6 +144,10 @@ router.use('/pipelines/:pipelineId/runs', pipelineTriggersRouter);
 router.use('/pipelines/:pipelineId/runs/:runId/replay', pipelineReplayRouter);
 // Retry from node — POST /api/pipelines/:pipelineId/runs/:runId/retry/:nodeId.
 router.use('/pipelines/:pipelineId/runs/:runId/retry', pipelineRetryRouter);
+// hub#2225 — per-run audit timeline. Mounted at the same level as retry/replay
+// so the URL stays in shape with /pipelines/:pipelineId/runs/:runId/<verb>.
+// Read-only: emits no audit row of its own.
+router.use('/pipelines/:pipelineId/runs/:runId/audit', pipelineRunAuditRouter);
 // hub#2223 — Resume a failed run from `?fromNodeId=<id>` (re-enters the same
 // run via PipelineModule.resumeFromStep, preserving accumulated context).
 // Must precede the more general `/pipelines/:pipelineId/runs/:runId` mount

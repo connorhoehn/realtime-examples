@@ -75,6 +75,33 @@ export interface PipelineRunsValue {
     action?: 'continue' | 'resume_all',
   ) => void;
   /**
+   * hub#2226 — edit-and-continue: apply a paused-context patch via
+   * social-api. Resolves the executor's `PatchResult` (`{ patchId, before,
+   * after, validation }`); on a 422 the resolved value's
+   * `validation.ok === false` and the caller can show the rejection reason.
+   * Throws on non-2xx/422 transport / 404 / 409 errors.
+   */
+  applyContextPatch: (
+    runId: string,
+    stepId: string,
+    patch: { mode: 'merge'; values: Record<string, unknown> },
+    appliedBy?: string,
+  ) => Promise<{
+    patchId: string;
+    before: Record<string, unknown>;
+    after: Record<string, unknown>;
+    validation: { ok: true } | { ok: false; reason: string };
+  }>;
+  /**
+   * hub#2226 — revert a paused-context patch by id. Throws if the run has
+   * already resumed past `pausedAtNodeId` (server returns 409).
+   */
+  revertContextPatch: (
+    runId: string,
+    stepId: string,
+    patchId: string,
+  ) => Promise<void>;
+  /**
    * Retry the most recent failed run from a specific step (per §18.4.4 / §17.6).
    * Finds the newest run that contained `nodeId` AND ended in `failed` AND had
    * `nodeId` itself fail; calls the backend retry-from-node API to spawn a new
@@ -348,6 +375,65 @@ export function PipelineRunsProvider({ children }: PipelineRunsProviderProps) {
     [],
   );
 
+  // hub#2226 edit-and-continue. The server returns the executor's
+  // `PatchResult`; for a 422 (validator rejected) we surface the body so the
+  // caller can render the reason and keep the editor open. Anything else
+  // throws.
+  const applyContextPatch = useCallback(
+    async (
+      runId: string,
+      stepId: string,
+      patch: { mode: 'merge'; values: Record<string, unknown> },
+      appliedBy?: string,
+    ) => {
+      const baseUrl = (import.meta.env as Record<string, string>).VITE_SOCIAL_API_URL ?? '';
+      const run = runsRef.current[runId];
+      const pipelineId = run?.pipelineId ?? 'unknown';
+      const url = `${baseUrl}/api/pipelines/${encodeURIComponent(pipelineId)}/runs/${encodeURIComponent(runId)}/breakpoint/${encodeURIComponent(stepId)}/patch`;
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ patch, ...(appliedBy ? { appliedBy } : {}) }),
+      });
+      // 422 carries the executor's PatchResult under `result` (validator
+      // rejected). 200 carries the PatchResult directly. Anything else throws.
+      if (res.status === 200) {
+        return (await res.json()) as Awaited<ReturnType<PipelineRunsValue['applyContextPatch']>>;
+      }
+      if (res.status === 422) {
+        const body = (await res.json().catch(() => ({}))) as {
+          error?: string;
+          result?: Awaited<ReturnType<PipelineRunsValue['applyContextPatch']>>;
+        };
+        if (body.result) return body.result;
+        return {
+          patchId: '',
+          before: {},
+          after: {},
+          validation: { ok: false, reason: body.error ?? 'patch rejected' },
+        };
+      }
+      const text = await res.text().catch(() => '');
+      throw new Error(`applyContextPatch HTTP ${res.status}: ${text}`);
+    },
+    [],
+  );
+
+  const revertContextPatchFn = useCallback(
+    async (runId: string, stepId: string, patchId: string): Promise<void> => {
+      const baseUrl = (import.meta.env as Record<string, string>).VITE_SOCIAL_API_URL ?? '';
+      const run = runsRef.current[runId];
+      const pipelineId = run?.pipelineId ?? 'unknown';
+      const url = `${baseUrl}/api/pipelines/${encodeURIComponent(pipelineId)}/runs/${encodeURIComponent(runId)}/breakpoint/${encodeURIComponent(stepId)}/patch/${encodeURIComponent(patchId)}`;
+      const res = await fetch(url, { method: 'DELETE' });
+      if (res.status !== 204) {
+        const text = await res.text().catch(() => '');
+        throw new Error(`revertContextPatch HTTP ${res.status}: ${text}`);
+      }
+    },
+    [],
+  );
+
   const ingestRun = useCallback((run: PipelineRun): void => {
     setRuns((prev) => {
       const existing = prev[run.id];
@@ -387,10 +473,24 @@ export function PipelineRunsProvider({ children }: PipelineRunsProviderProps) {
       cancelRun,
       resolveApproval,
       resolveBreakpoint,
+      applyContextPatch,
+      revertContextPatch: revertContextPatchFn,
       retryFromStep,
       ingestRun,
     }),
-    [runs, activeRunIds, triggerRun, triggerDebugRun, cancelRun, resolveApproval, resolveBreakpoint, retryFromStep, ingestRun],
+    [
+      runs,
+      activeRunIds,
+      triggerRun,
+      triggerDebugRun,
+      cancelRun,
+      resolveApproval,
+      resolveBreakpoint,
+      applyContextPatch,
+      revertContextPatchFn,
+      retryFromStep,
+      ingestRun,
+    ],
   );
 
   return (
@@ -681,6 +781,47 @@ function reduceEvent(
       return {
         ...state,
         [ev.runId]: { ...next, status: 'paused_at_breakpoint' },
+      };
+    }
+    // hub#2226: edit-and-continue. The patched / patched-unvalidated events
+    // append a new entry to `step.patches`; the patch-reverted event marks
+    // the matching entry's `revertedAt`. We deliberately don't mirror
+    // executor context state into `run.context` here — the run will receive
+    // a fresh `pipeline.run.checkpoint` when execution resumes past the
+    // pausedAtNodeId, and ContextInspector subscribes to checkpoints
+    // directly.
+    case 'pipeline.step.context.patched':
+    case 'pipeline.step.context.patched-unvalidated': {
+      const ev = payload as PipelineEventMap['pipeline.step.context.patched'];
+      const run = state[ev.runId];
+      if (!run) return state;
+      const unvalidated = type === 'pipeline.step.context.patched-unvalidated';
+      const entry = {
+        patchId: ev.patchId,
+        appliedAt: ev.at,
+        mode: ev.mode,
+        ...(unvalidated ? { unvalidated: true } : {}),
+      };
+      return {
+        ...state,
+        [ev.runId]: withStep(run, ev.stepId, (prev) => ({
+          ...prev,
+          patches: [...(prev.patches ?? []), entry],
+        })),
+      };
+    }
+    case 'pipeline.step.context.patch-reverted': {
+      const ev = payload as PipelineEventMap['pipeline.step.context.patch-reverted'];
+      const run = state[ev.runId];
+      if (!run) return state;
+      return {
+        ...state,
+        [ev.runId]: withStep(run, ev.stepId, (prev) => ({
+          ...prev,
+          patches: (prev.patches ?? []).map((p) =>
+            p.patchId === ev.patchId ? { ...p, revertedAt: ev.at } : p,
+          ),
+        })),
       };
     }
     case 'pipeline.approval.requested': {

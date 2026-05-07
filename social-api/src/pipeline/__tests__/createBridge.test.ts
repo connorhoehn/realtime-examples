@@ -25,6 +25,8 @@ interface MockModule {
   getMetrics: jest.Mock;
   getDashboardData: jest.Mock;
   resumeFromStep: jest.Mock;
+  patchPausedContext: jest.Mock;
+  revertContextPatch: jest.Mock;
 }
 
 function makeMockModule(): MockModule {
@@ -39,6 +41,8 @@ function makeMockModule(): MockModule {
     getMetrics: jest.fn(),
     getDashboardData: jest.fn(),
     resumeFromStep: jest.fn(),
+    patchPausedContext: jest.fn(),
+    revertContextPatch: jest.fn(),
   };
 }
 
@@ -675,5 +679,84 @@ describe('createBridge — getDashboardData()', () => {
     const mod = makeMockModule();
     mod.getDashboardData.mockRejectedValue(new Error('module is down'));
     await expect(bridge(mod).getDashboardData!()).rejects.toThrow('module is down');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// patchPausedContext() / revertContextPatch() — hub#2226 pass-through
+// ---------------------------------------------------------------------------
+
+describe('createBridge — patchPausedContext()', () => {
+  test('forwards (runId, stepId, patch, appliedBy) and returns the PatchResult', async () => {
+    const mod = makeMockModule();
+    const result = {
+      patchId: 'patch-1',
+      before: { foo: 1 },
+      after: { foo: 2 },
+      validation: { ok: true },
+    };
+    mod.patchPausedContext.mockResolvedValue(result);
+
+    const out = await bridge(mod).patchPausedContext!(
+      'run-abc',
+      'step-1',
+      { mode: 'merge', values: { foo: 2 } },
+      'operator@example.com',
+    );
+
+    expect(out).toEqual(result);
+    expect(mod.patchPausedContext).toHaveBeenCalledWith(
+      'run-abc',
+      'step-1',
+      { mode: 'merge', values: { foo: 2 } },
+      'operator@example.com',
+    );
+  });
+
+  test('forwards a validator-rejected result verbatim (validation.ok === false)', async () => {
+    const mod = makeMockModule();
+    const result = {
+      patchId: 'patch-2',
+      before: { foo: 1 },
+      after: { foo: 1 },
+      validation: { ok: false, reason: 'foo must be positive' },
+    };
+    mod.patchPausedContext.mockResolvedValue(result);
+
+    const out = await bridge(mod).patchPausedContext!(
+      'run-abc',
+      'step-1',
+      { mode: 'merge', values: { foo: -1 } },
+    );
+    expect(out.validation).toEqual({ ok: false, reason: 'foo must be positive' });
+  });
+
+  test('rejects when the underlying module rejects (e.g. InvalidRunStateError)', async () => {
+    const mod = makeMockModule();
+    mod.patchPausedContext.mockRejectedValue(new Error('run is not paused at step-1'));
+    await expect(
+      bridge(mod).patchPausedContext!('run-abc', 'step-1', {
+        mode: 'merge',
+        values: {},
+      }),
+    ).rejects.toThrow(/not paused/);
+  });
+});
+
+describe('createBridge — revertContextPatch()', () => {
+  test('forwards (runId, stepId, patchId) and resolves on success', async () => {
+    const mod = makeMockModule();
+    mod.revertContextPatch.mockResolvedValue(undefined);
+
+    await bridge(mod).revertContextPatch!('run-abc', 'step-1', 'patch-1');
+    expect(mod.revertContextPatch).toHaveBeenCalledWith('run-abc', 'step-1', 'patch-1');
+  });
+
+  test('rejects when the underlying module rejects', async () => {
+    const mod = makeMockModule();
+    mod.revertContextPatch.mockRejectedValue(new Error('patch unknown'));
+    await expect(
+      bridge(mod).revertContextPatch!('run-abc', 'step-1', 'nope'),
+    ).rejects.toThrow(/unknown/);
   });
 });

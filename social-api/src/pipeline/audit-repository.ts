@@ -128,6 +128,69 @@ export interface AuditRepositoryOptions {
   now?: () => number;
 }
 
+/**
+ * Pagination + filter options shared by the per-run / per-actor / per-pipeline
+ * list methods. Cursor is the opaque base64-encoded `LastEvaluatedKey` from
+ * the previous page; callers should treat it as a black box.
+ */
+export interface ListAuditOptions {
+  /** Page size cap. Defaults to 100; UI route clamps to 1000. */
+  limit?: number;
+  /** ISO timestamp — only return rows with `timestamp >= since`. */
+  since?: string;
+  /** ISO timestamp — only return rows with `timestamp <= until`. */
+  until?: string;
+  /** Filter by exact action types. Multiple → IN-style filter. */
+  actions?: AuditAction[];
+  /** Opaque pagination token (base64 of DDB's LastEvaluatedKey). */
+  cursor?: string;
+}
+
+export interface ListAuditResult {
+  items: StoredAuditEvent[];
+  /** Present iff DDB returned a LastEvaluatedKey. */
+  nextCursor?: string;
+}
+
+export interface SearchAuditOptions extends ListAuditOptions {
+  /** Required when `pipelineId` is absent. */
+  actor?: string;
+  /** Required when `actor` is absent. */
+  pipelineId?: string;
+}
+
+/** Encode/decode a DDB LastEvaluatedKey as an opaque base64 cursor. */
+function encodeCursor(key: Record<string, unknown> | undefined): string | undefined {
+  if (!key) return undefined;
+  return Buffer.from(JSON.stringify(key), 'utf8').toString('base64');
+}
+
+function decodeCursor(token: string | undefined): Record<string, unknown> | undefined {
+  if (!token) return undefined;
+  try {
+    return JSON.parse(Buffer.from(token, 'base64').toString('utf8')) as Record<string, unknown>;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Build a (FilterExpression, ExpressionAttributeNames, ExpressionAttributeValues) triplet for action-list filtering. */
+function buildActionFilter(
+  actions: AuditAction[] | undefined,
+  values: Record<string, unknown>,
+): { filter?: string; names?: Record<string, string> } {
+  if (!actions || actions.length === 0) return {};
+  const placeholders = actions.map((a, i) => {
+    const k = `:act${i}`;
+    values[k] = a;
+    return k;
+  });
+  return {
+    filter: `#action IN (${placeholders.join(', ')})`,
+    names: { '#action': 'action' },
+  };
+}
+
 export class AuditRepository {
   private store: BaseRepository;
   private ttlSeconds: number;
@@ -174,68 +237,155 @@ export class AuditRepository {
   }
 
   /**
-   * List audit events authored by `userId`, newest first. `limit` caps the
-   * page size (default 100). Pagination tokens are not exposed yet — Wave 2
-   * route handlers will add them when the UI needs them.
+   * List audit events authored by `userId`, newest first. Backwards-compatible
+   * with the original `(userId, limit)` signature; pass an options object to
+   * use pagination + time/action filters and receive a `ListAuditResult`.
    */
+  listByActor(userId: string, limit?: number): Promise<StoredAuditEvent[]>;
+  listByActor(userId: string, options: ListAuditOptions): Promise<ListAuditResult>;
   async listByActor(
     userId: string,
-    limit = 100,
-  ): Promise<StoredAuditEvent[]> {
-    const result = await this.docClient.send(
-      new QueryCommand({
-        TableName: PIPELINE_AUDIT_TABLE,
-        IndexName: ACTOR_TIME_INDEX,
-        KeyConditionExpression: 'actorUserId = :uid',
-        ExpressionAttributeValues: { ':uid': userId },
-        ScanIndexForward: false, // newest first
-        Limit: limit,
-      }),
-    );
-    return (result.Items ?? []) as StoredAuditEvent[];
+    limitOrOptions: number | ListAuditOptions = 100,
+  ): Promise<StoredAuditEvent[] | ListAuditResult> {
+    if (typeof limitOrOptions === 'number') {
+      const items = await this.queryWithFilters(ACTOR_TIME_INDEX, 'actorUserId', userId, {
+        limit: limitOrOptions,
+      });
+      return items.items;
+    }
+    return this.queryWithFilters(ACTOR_TIME_INDEX, 'actorUserId', userId, limitOrOptions);
   }
 
   /**
    * List audit events for a given pipeline, newest first. Used to render
    * the per-pipeline activity timeline in the UI.
    */
+  listByPipeline(pipelineId: string, limit?: number): Promise<StoredAuditEvent[]>;
+  listByPipeline(
+    pipelineId: string,
+    options: ListAuditOptions,
+  ): Promise<ListAuditResult>;
   async listByPipeline(
     pipelineId: string,
-    limit = 100,
-  ): Promise<StoredAuditEvent[]> {
-    const result = await this.docClient.send(
-      new QueryCommand({
-        TableName: PIPELINE_AUDIT_TABLE,
-        IndexName: PIPELINE_TIME_INDEX,
-        KeyConditionExpression: 'pipelineId = :pid',
-        ExpressionAttributeValues: { ':pid': pipelineId },
-        ScanIndexForward: false, // newest first
-        Limit: limit,
-      }),
-    );
-    return (result.Items ?? []) as StoredAuditEvent[];
+    limitOrOptions: number | ListAuditOptions = 100,
+  ): Promise<StoredAuditEvent[] | ListAuditResult> {
+    if (typeof limitOrOptions === 'number') {
+      const items = await this.queryWithFilters(
+        PIPELINE_TIME_INDEX,
+        'pipelineId',
+        pipelineId,
+        { limit: limitOrOptions },
+      );
+      return items.items;
+    }
+    return this.queryWithFilters(PIPELINE_TIME_INDEX, 'pipelineId', pipelineId, limitOrOptions);
   }
 
   /**
    * List audit events for a single run, newest first. The most common
-   * operator query — "show me the audit trail for run X" — and the only one
-   * the UI's run-detail viewer needs.
+   * operator query — "show me the audit trail for run X" — and the primary
+   * source for the run-detail Executor Log tab (hub#2225).
    */
+  listByRun(runId: string, limit?: number): Promise<StoredAuditEvent[]>;
+  listByRun(runId: string, options: ListAuditOptions): Promise<ListAuditResult>;
   async listByRun(
     runId: string,
-    limit = 100,
-  ): Promise<StoredAuditEvent[]> {
+    limitOrOptions: number | ListAuditOptions = 100,
+  ): Promise<StoredAuditEvent[] | ListAuditResult> {
+    if (typeof limitOrOptions === 'number') {
+      const items = await this.queryWithFilters(RUN_TIME_INDEX, 'runId', runId, {
+        limit: limitOrOptions,
+      });
+      return items.items;
+    }
+    return this.queryWithFilters(RUN_TIME_INDEX, 'runId', runId, limitOrOptions);
+  }
+
+  /**
+   * Cross-run search backed by either the actor-time GSI or pipeline-time
+   * GSI (whichever filter is supplied). Caller must pass at least one of
+   * `actor` / `pipelineId`. Used by the global audit search page.
+   */
+  async search(options: SearchAuditOptions): Promise<ListAuditResult> {
+    if (!options.actor && !options.pipelineId) {
+      throw new Error('search requires at least one of actor or pipelineId');
+    }
+    if (options.pipelineId) {
+      return this.queryWithFilters(
+        PIPELINE_TIME_INDEX,
+        'pipelineId',
+        options.pipelineId,
+        options,
+      );
+    }
+    return this.queryWithFilters(
+      ACTOR_TIME_INDEX,
+      'actorUserId',
+      options.actor as string,
+      options,
+    );
+  }
+
+  /**
+   * Internal — wraps a GSI query with optional time-range KeyConditionExpression
+   * + action FilterExpression + cursor pagination. Returns newest-first.
+   */
+  private async queryWithFilters(
+    indexName: string,
+    keyAttr: string,
+    keyValue: string,
+    options: ListAuditOptions,
+  ): Promise<ListAuditResult> {
+    const limit = Math.max(1, Math.min(options.limit ?? 100, 1000));
+
+    // Pick a per-attribute placeholder so existing call-site assertions
+    // (`:rid`, `:pid`, `:uid` from audit-repository.test.ts) keep passing.
+    const placeholder =
+      keyAttr === 'runId' ? ':rid'
+        : keyAttr === 'pipelineId' ? ':pid'
+        : keyAttr === 'actorUserId' ? ':uid'
+        : ':k';
+
+    const exprValues: Record<string, unknown> = { [placeholder]: keyValue };
+    let keyCond = `${keyAttr} = ${placeholder}`;
+    if (options.since && options.until) {
+      keyCond += ' AND #ts BETWEEN :since AND :until';
+      exprValues[':since'] = options.since;
+      exprValues[':until'] = options.until;
+    } else if (options.since) {
+      keyCond += ' AND #ts >= :since';
+      exprValues[':since'] = options.since;
+    } else if (options.until) {
+      keyCond += ' AND #ts <= :until';
+      exprValues[':until'] = options.until;
+    }
+    const exprNames: Record<string, string> = {};
+    if (options.since || options.until) exprNames['#ts'] = 'timestamp';
+
+    const actionFilter = buildActionFilter(options.actions, exprValues);
+    if (actionFilter.names) Object.assign(exprNames, actionFilter.names);
+
+    const startKey = decodeCursor(options.cursor);
+
     const result = await this.docClient.send(
       new QueryCommand({
         TableName: PIPELINE_AUDIT_TABLE,
-        IndexName: RUN_TIME_INDEX,
-        KeyConditionExpression: 'runId = :rid',
-        ExpressionAttributeValues: { ':rid': runId },
+        IndexName: indexName,
+        KeyConditionExpression: keyCond,
+        ExpressionAttributeValues: exprValues,
+        ...(Object.keys(exprNames).length > 0 ? { ExpressionAttributeNames: exprNames } : {}),
+        ...(actionFilter.filter ? { FilterExpression: actionFilter.filter } : {}),
         ScanIndexForward: false, // newest first
         Limit: limit,
+        ...(startKey ? { ExclusiveStartKey: startKey } : {}),
       }),
     );
-    return (result.Items ?? []) as StoredAuditEvent[];
+    return {
+      items: (result.Items ?? []) as StoredAuditEvent[],
+      ...(result.LastEvaluatedKey
+        ? { nextCursor: encodeCursor(result.LastEvaluatedKey as Record<string, unknown>) }
+        : {}),
+    };
   }
 
   /**

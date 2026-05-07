@@ -6,9 +6,29 @@ import type {
   QueueInspector,
   DeadLetterQueue,
   ApplicationModuleDashboardData,
-  ContextPatch,
-  PatchResult,
 } from 'distributed-core';
+
+// hub#2226: local mirror of the distributed-core types added in commit
+// `eee7ab2` (post-v0.14.2). The currently-pinned tag predates these
+// declarations, so we redeclare the structural shape here so the bridge
+// signatures compile against today's pin. When the pin advances to a
+// release that re-exports them from distributed-core's index, switch back
+// to `import type { ContextPatch, PatchResult } from 'distributed-core'`.
+export interface JsonPatchOperation {
+  op: 'add' | 'remove' | 'replace' | 'move' | 'copy' | 'test';
+  path: string;
+  value?: unknown;
+  from?: string;
+}
+export type ContextPatch =
+  | { mode: 'merge'; values: Record<string, unknown> }
+  | { mode: 'jsonPatch'; ops: JsonPatchOperation[] };
+export interface PatchResult {
+  patchId: string;
+  before: Record<string, unknown>;
+  after: Record<string, unknown>;
+  validation: { ok: true } | { ok: false; reason: string };
+}
 
 export interface PipelineRunSnapshot extends Omit<Partial<DCPipelineRunSnapshot>, 'status'> {
   runId: string;

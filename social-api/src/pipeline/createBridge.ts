@@ -35,10 +35,11 @@ import type {
   QueueInspector,
   DeadLetterQueue,
   StepExecution,
-  ContextPatch,
-  PatchResult,
 } from 'distributed-core';
 import { wrap, InMemoryQueueInspector } from 'distributed-core';
+// hub#2226 — see bridge-types.ts for why these aren't imported from
+// distributed-core (the v0.14.2 pin predates the type re-exports).
+import type { ContextPatch, PatchResult } from './bridge-types';
 import type {
   BusEvent,
   PipelineBridge,
