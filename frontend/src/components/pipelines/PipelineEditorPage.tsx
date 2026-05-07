@@ -382,7 +382,7 @@ export default function PipelineEditorPage() {
 // Inner frame — consumes editor + runs context
 // ---------------------------------------------------------------------------
 
-type SidebarTab = 'config' | 'runs';
+type SidebarTab = 'config' | 'runs' | 'debug';
 
 interface EditorFrameProps {
   pipelineId: string;
@@ -866,6 +866,9 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
   const [liveOutputVisible, setLiveOutputVisible] = useState(true);
   // Right sidebar tab state
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>('config');
+  // Remembers the last non-debug tab so we can restore it when the breakpoint
+  // pause clears (and the Debug tab disappears).
+  const prevSidebarTabRef = useRef<Exclude<SidebarTab, 'debug'>>('config');
   // Triggering state — tracks async POST duration for button loading feedback.
   const [isTriggering, setIsTriggering] = useState(false);
 
@@ -875,6 +878,23 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
       setSidebarTab('config');
     }
   }, [selectedNodeId]);
+
+  // Track previous non-debug tab so we can restore it when paused state clears.
+  useEffect(() => {
+    if (sidebarTab !== 'debug') {
+      prevSidebarTabRef.current = sidebarTab;
+    }
+  }, [sidebarTab]);
+
+  // Auto-switch sidebar to Debug when a breakpoint becomes paused; restore
+  // the previously-selected tab when the pause clears.
+  useEffect(() => {
+    if (pausedBreakpoint) {
+      setSidebarTab('debug');
+    } else {
+      setSidebarTab((curr) => (curr === 'debug' ? prevSidebarTabRef.current : curr));
+    }
+  }, [pausedBreakpoint]);
   // Dev-only simulator panel (Vite dev mode). Gated on `import.meta.env.DEV`
   // so the state declaration is harmless in production — SimulatorPanel itself
   // is a no-op when !DEV.
@@ -1558,6 +1578,23 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
               >
                 Runs
               </button>
+              {pausedBreakpoint && (
+                <button
+                  type="button"
+                  style={{
+                    ...sidebarTabStyle(sidebarTab === 'debug'),
+                    color: sidebarTab === 'debug' ? '#d97706' : '#d97706',
+                    borderBottom:
+                      sidebarTab === 'debug'
+                        ? '2px solid #d97706'
+                        : '2px solid transparent',
+                  }}
+                  onClick={() => setSidebarTab('debug')}
+                  data-testid="sidebar-tab-debug"
+                >
+                  Debug
+                </button>
+              )}
             </div>
           )}
           <div style={sidebarBodyStyle}>
@@ -1576,312 +1613,356 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
                 onClose={() => setSidebarTab('config')}
               />
             )}
+            {sidebarTab === 'debug' && pausedBreakpoint && (() => {
+              const pausedRun = runs.runs[pausedBreakpoint.runId] ?? null;
+              const pausedStep = pausedRun?.steps?.[pausedBreakpoint.stepId];
+              const stepPatches = pausedStep?.patches ?? [];
+              const canApplyAndContinue =
+                !!dirtyPatch &&
+                dirtyPatchStepId === pausedBreakpoint.stepId &&
+                Object.keys(dirtyPatch).length > 0;
+              const revertAllowed = pausedRun?.status === 'paused_at_breakpoint';
+              return (
+                <div
+                  data-testid="breakpoint-pause-overlay"
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    flex: 1,
+                    minHeight: 0,
+                    fontFamily: 'inherit',
+                  }}
+                >
+                  {/* Header */}
+                  <div
+                    style={{
+                      padding: '10px 12px',
+                      background: 'rgba(217, 119, 6, 0.12)',
+                      borderBottom: `1px solid ${colors.border}`,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 2,
+                      flexShrink: 0,
+                    }}
+                  >
+                    <span style={{ fontSize: 11, fontWeight: 700, color: '#d97706', letterSpacing: '0.04em', textTransform: 'uppercase' }}>
+                      Paused at
+                    </span>
+                    <span style={{ fontSize: 13, fontWeight: 600, color: colors.textPrimary }}>
+                      {lookupStepName(definition, pausedBreakpoint.stepId)}
+                    </span>
+                    <span style={{ fontSize: 10, color: colors.textTertiary, fontFamily: '"JetBrains Mono", monospace' }}>
+                      {pausedBreakpoint.stepId.slice(0, 8)}
+                    </span>
+                  </div>
+
+                  {/* Action stack — full-width, vertical */}
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 6,
+                      padding: '10px 12px',
+                      borderBottom: `1px solid ${colors.border}`,
+                      flexShrink: 0,
+                    }}
+                  >
+                    {canApplyAndContinue && (
+                      <button
+                        type="button"
+                        onClick={handleApplyAndContinue}
+                        disabled={applyingPatch}
+                        data-testid="breakpoint-apply-continue-btn"
+                        style={{
+                          width: '100%',
+                          padding: '8px 12px',
+                          fontSize: 12,
+                          fontWeight: 600,
+                          background: '#a6e3a1',
+                          color: '#1e1e2e',
+                          border: 'none',
+                          borderRadius: 4,
+                          cursor: applyingPatch ? 'wait' : 'pointer',
+                          opacity: applyingPatch ? 0.7 : 1,
+                          fontFamily: 'inherit',
+                        }}
+                      >
+                        {applyingPatch ? 'Applying…' : 'Apply & Continue'}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleBreakpointContinue}
+                      disabled={applyingPatch}
+                      data-testid="breakpoint-continue-btn"
+                      style={{
+                        width: '100%',
+                        padding: '8px 12px',
+                        fontSize: 12,
+                        fontWeight: 600,
+                        background: '#d97706',
+                        color: '#ffffff',
+                        border: 'none',
+                        borderRadius: 4,
+                        cursor: applyingPatch ? 'not-allowed' : 'pointer',
+                        opacity: applyingPatch ? 0.6 : 1,
+                        fontFamily: 'inherit',
+                      }}
+                    >
+                      Continue
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleBreakpointStepOver}
+                      disabled={applyingPatch}
+                      data-testid="breakpoint-step-over-btn"
+                      style={{
+                        width: '100%',
+                        padding: '8px 12px',
+                        fontSize: 12,
+                        fontWeight: 600,
+                        background: 'transparent',
+                        color: '#d97706',
+                        border: `1px solid #d97706`,
+                        borderRadius: 4,
+                        cursor: applyingPatch ? 'not-allowed' : 'pointer',
+                        opacity: applyingPatch ? 0.6 : 1,
+                        fontFamily: 'inherit',
+                      }}
+                    >
+                      Step Over
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleBreakpointResumeAll}
+                      disabled={applyingPatch}
+                      data-testid="breakpoint-resume-all-btn"
+                      style={{
+                        width: '100%',
+                        padding: '8px 12px',
+                        fontSize: 12,
+                        fontWeight: 600,
+                        background: 'transparent',
+                        color: '#d97706',
+                        border: `1px solid #d97706`,
+                        borderRadius: 4,
+                        cursor: applyingPatch ? 'not-allowed' : 'pointer',
+                        opacity: applyingPatch ? 0.6 : 1,
+                        fontFamily: 'inherit',
+                      }}
+                    >
+                      Resume All
+                    </button>
+                  </div>
+
+                  {/* ContextInspector — full width, scrollable */}
+                  <div
+                    style={{
+                      flex: 1,
+                      minHeight: 0,
+                      overflow: 'hidden',
+                      borderBottom: `1px solid ${colors.border}`,
+                      background: colors.surfaceInset,
+                    }}
+                  >
+                    {pausedRun ? (
+                      <ContextInspector
+                        run={pausedRun}
+                        activeStepId={pausedBreakpoint.stepId}
+                        editable
+                        onEditBufferChange={handleContextEditBufferChange}
+                        resetEditBufferKey={resetEditBufferKey}
+                      />
+                    ) : (
+                      <div style={{ padding: 12, fontSize: 12, color: colors.textTertiary }}>
+                        Loading run…
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Patch history — collapsed by default */}
+                  <details
+                    data-testid="breakpoint-patch-history"
+                    style={{
+                      flexShrink: 0,
+                      borderTop: `1px solid ${colors.border}`,
+                      background: colors.surface,
+                    }}
+                  >
+                    <summary
+                      style={{
+                        cursor: 'pointer',
+                        padding: '8px 12px',
+                        fontSize: 10,
+                        fontWeight: 700,
+                        color: colors.textPrimary,
+                        letterSpacing: '0.04em',
+                        textTransform: 'uppercase',
+                        listStyle: 'revert',
+                      }}
+                    >
+                      Patch history ({stepPatches.length})
+                    </summary>
+                    <div style={{ padding: '8px 12px', maxHeight: 220, overflow: 'auto' }}>
+                      {stepPatches.length === 0 ? (
+                        <div
+                          style={{ fontSize: 11, color: colors.textTertiary, fontStyle: 'italic' }}
+                          data-testid="breakpoint-patch-history-empty"
+                        >
+                          No patches applied yet.
+                        </div>
+                      ) : (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                          {stepPatches.map((p) => {
+                            const reverted = !!p.revertedAt;
+                            return (
+                              <div
+                                key={p.patchId}
+                                data-testid={`breakpoint-patch-row-${p.patchId}`}
+                                style={{
+                                  border: `1px solid ${colors.border}`,
+                                  borderRadius: 4,
+                                  padding: '6px 8px',
+                                  background: reverted ? 'rgba(108, 112, 134, 0.1)' : '#11111b',
+                                  opacity: reverted ? 0.6 : 1,
+                                  display: 'flex',
+                                  flexDirection: 'column',
+                                  gap: 4,
+                                }}
+                              >
+                                <div
+                                  style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: 4,
+                                    fontSize: 10,
+                                    color: '#cdd6f4',
+                                    flexWrap: 'wrap',
+                                  }}
+                                >
+                                  <span style={{ fontFamily: '"JetBrains Mono", monospace' }}>
+                                    {p.patchId.slice(0, 8)}
+                                  </span>
+                                  {p.unvalidated && (
+                                    <span
+                                      data-testid={`breakpoint-patch-unvalidated-${p.patchId}`}
+                                      title="No validator was registered for this step's node type"
+                                      style={{
+                                        padding: '0 4px',
+                                        fontSize: 9,
+                                        fontWeight: 700,
+                                        background: 'rgba(250, 179, 135, 0.15)',
+                                        color: '#fab387',
+                                        borderRadius: 2,
+                                      }}
+                                    >
+                                      ⚠ Unvalidated
+                                    </span>
+                                  )}
+                                  {reverted && (
+                                    <span
+                                      style={{
+                                        padding: '0 4px',
+                                        fontSize: 9,
+                                        fontWeight: 700,
+                                        background: 'rgba(108, 112, 134, 0.2)',
+                                        color: '#9399b2',
+                                        borderRadius: 2,
+                                      }}
+                                    >
+                                      Reverted
+                                    </span>
+                                  )}
+                                </div>
+                                <div style={{ fontSize: 10, color: '#9399b2' }}>
+                                  {p.appliedAt}
+                                  {p.appliedBy && (
+                                    <>
+                                      {' · '}
+                                      <span style={{ color: '#cdd6f4' }}>{p.appliedBy}</span>
+                                    </>
+                                  )}
+                                </div>
+                                {!reverted && (
+                                  <button
+                                    type="button"
+                                    data-testid={`breakpoint-patch-revert-${p.patchId}`}
+                                    onClick={() => handleRevertPatch(p.patchId)}
+                                    disabled={!revertAllowed || revertingPatchId === p.patchId}
+                                    title={
+                                      revertAllowed
+                                        ? 'Revert this patch'
+                                        : 'Run has progressed past this breakpoint — revert no longer allowed'
+                                    }
+                                    style={{
+                                      alignSelf: 'flex-start',
+                                      padding: '2px 8px',
+                                      fontSize: 10,
+                                      fontWeight: 600,
+                                      background: 'transparent',
+                                      color: revertAllowed ? '#f38ba8' : '#45475a',
+                                      border: `1px solid ${revertAllowed ? '#f38ba8' : '#313244'}`,
+                                      borderRadius: 3,
+                                      cursor:
+                                        revertAllowed && revertingPatchId !== p.patchId
+                                          ? 'pointer'
+                                          : 'not-allowed',
+                                      fontFamily: 'inherit',
+                                    }}
+                                  >
+                                    {revertingPatchId === p.patchId ? 'Reverting…' : 'Revert'}
+                                  </button>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  </details>
+                </div>
+              );
+            })()}
           </div>
         </div>
       </div>
 
-      {/* ── Breakpoint pause overlay ──────────────────────────────── */}
-      {pausedBreakpoint && (() => {
-        const pausedRun = runs.runs[pausedBreakpoint.runId] ?? null;
-        const pausedStep = pausedRun?.steps?.[pausedBreakpoint.stepId];
-        const stepPatches = pausedStep?.patches ?? [];
-        const canApplyAndContinue =
-          !!dirtyPatch &&
-          dirtyPatchStepId === pausedBreakpoint.stepId &&
-          Object.keys(dirtyPatch).length > 0;
-        // While the run is still paused at the same step, Revert is allowed.
-        const revertAllowed = pausedRun?.status === 'paused_at_breakpoint';
-        return (
-          <div
-            data-testid="breakpoint-pause-overlay"
-            style={{
-              // Fixed positioning so the overlay is viewport-relative and
-              // doesn't overflow the canvas area (the canvas is narrower than
-              // viewport because of the left palette + right sidebar). Top
-              // clears the 53px header + ~30px sub-nav (≈90px total).
-              position: 'fixed',
-              top: 96,
-              left: '50%',
-              transform: 'translateX(-50%)',
-              zIndex: 30,
-              background: colors.surface,
-              border: `2px solid #d97706`,
-              borderRadius: 8,
-              padding: '12px 16px',
-              boxShadow: '0 8px 24px rgba(217, 119, 6, 0.2)',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 12,
-              fontFamily: 'inherit',
-              width: 'min(820px, calc(100vw - 64px))',
-              maxHeight: 'calc(100vh - 140px)',
-              overflow: 'hidden',
-            }}
-          >
-            {/* Toolbar row */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-              <span style={{ fontSize: 13, fontWeight: 600, color: '#d97706' }}>
-                Paused at: {lookupStepName(definition, pausedBreakpoint.stepId)}
-              </span>
-              {canApplyAndContinue && (
-                <button
-                  type="button"
-                  onClick={handleApplyAndContinue}
-                  disabled={applyingPatch}
-                  data-testid="breakpoint-apply-continue-btn"
-                  style={{
-                    padding: '4px 12px',
-                    fontSize: 12,
-                    fontWeight: 600,
-                    background: '#a6e3a1',
-                    color: '#1e1e2e',
-                    border: 'none',
-                    borderRadius: 4,
-                    cursor: applyingPatch ? 'wait' : 'pointer',
-                    opacity: applyingPatch ? 0.7 : 1,
-                    fontFamily: 'inherit',
-                  }}
-                >
-                  {applyingPatch ? 'Applying…' : 'Apply & Continue'}
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={handleBreakpointContinue}
-                disabled={applyingPatch}
-                style={{
-                  padding: '4px 12px',
-                  fontSize: 12,
-                  fontWeight: 600,
-                  background: '#d97706',
-                  color: '#ffffff',
-                  border: 'none',
-                  borderRadius: 4,
-                  cursor: applyingPatch ? 'not-allowed' : 'pointer',
-                  opacity: applyingPatch ? 0.6 : 1,
-                  fontFamily: 'inherit',
-                }}
-                data-testid="breakpoint-continue-btn"
-              >
-                Continue
-              </button>
-              <button
-                type="button"
-                onClick={handleBreakpointStepOver}
-                disabled={applyingPatch}
-                style={{
-                  padding: '4px 12px',
-                  fontSize: 12,
-                  fontWeight: 600,
-                  background: 'transparent',
-                  color: '#d97706',
-                  border: `1px solid #d97706`,
-                  borderRadius: 4,
-                  cursor: applyingPatch ? 'not-allowed' : 'pointer',
-                  opacity: applyingPatch ? 0.6 : 1,
-                  fontFamily: 'inherit',
-                }}
-                data-testid="breakpoint-step-over-btn"
-              >
-                Step Over
-              </button>
-              <button
-                type="button"
-                onClick={handleBreakpointResumeAll}
-                disabled={applyingPatch}
-                style={{
-                  padding: '4px 12px',
-                  fontSize: 12,
-                  fontWeight: 600,
-                  background: 'transparent',
-                  color: '#d97706',
-                  border: `1px solid #d97706`,
-                  borderRadius: 4,
-                  cursor: applyingPatch ? 'not-allowed' : 'pointer',
-                  opacity: applyingPatch ? 0.6 : 1,
-                  fontFamily: 'inherit',
-                }}
-                data-testid="breakpoint-resume-all-btn"
-              >
-                Resume All
-              </button>
-            </div>
+      {/* ── Breakpoint paused indicator (when sidebar is on a non-debug tab) ── */}
+      {pausedBreakpoint && sidebarTab !== 'debug' && (
+        <button
+          type="button"
+          data-testid="breakpoint-paused-pill"
+          onClick={() => setSidebarTab('debug')}
+          style={{
+            position: 'fixed',
+            top: 100,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 30,
+            width: 'max-content',
+            height: 30,
+            padding: '0 14px',
+            background: '#d97706',
+            color: '#ffffff',
+            border: 'none',
+            borderRadius: 999,
+            fontSize: 12,
+            fontWeight: 600,
+            cursor: 'pointer',
+            boxShadow: '0 4px 12px rgba(217, 119, 6, 0.3)',
+            fontFamily: 'inherit',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 6,
+          }}
+        >
+          <span aria-hidden="true">🟠</span>
+          <span>
+            Paused at {lookupStepName(definition, pausedBreakpoint.stepId)} — click to debug
+          </span>
+        </button>
+      )}
 
-            {/* Body: ContextInspector (editable) + Patch history side panel */}
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'minmax(0, 1fr) 220px',
-                gap: 12,
-                flex: 1,
-                minHeight: 0,
-                overflow: 'hidden',
-              }}
-            >
-              <div
-                style={{
-                  border: `1px solid ${colors.border}`,
-                  borderRadius: 6,
-                  background: colors.surfaceInset,
-                  overflow: 'hidden',
-                  minHeight: 0,
-                }}
-              >
-                {pausedRun ? (
-                  <ContextInspector
-                    run={pausedRun}
-                    activeStepId={pausedBreakpoint.stepId}
-                    editable
-                    onEditBufferChange={handleContextEditBufferChange}
-                    resetEditBufferKey={resetEditBufferKey}
-                  />
-                ) : (
-                  <div style={{ padding: 12, fontSize: 12, color: colors.textTertiary }}>
-                    Loading run…
-                  </div>
-                )}
-              </div>
-
-              {/* Patch history side panel */}
-              <div
-                data-testid="breakpoint-patch-history"
-                style={{
-                  border: `1px solid ${colors.border}`,
-                  borderRadius: 6,
-                  background: colors.surfaceInset,
-                  padding: '10px 12px',
-                  overflow: 'auto',
-                  minHeight: 0,
-                }}
-              >
-                <div
-                  style={{
-                    fontSize: 10,
-                    fontWeight: 700,
-                    color: colors.textPrimary,
-                    letterSpacing: '0.04em',
-                    textTransform: 'uppercase',
-                    marginBottom: 8,
-                  }}
-                >
-                  Patch history ({stepPatches.length})
-                </div>
-                {stepPatches.length === 0 ? (
-                  <div
-                    style={{ fontSize: 11, color: colors.textTertiary, fontStyle: 'italic' }}
-                    data-testid="breakpoint-patch-history-empty"
-                  >
-                    No patches applied yet.
-                  </div>
-                ) : (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    {stepPatches.map((p) => {
-                      const reverted = !!p.revertedAt;
-                      return (
-                        <div
-                          key={p.patchId}
-                          data-testid={`breakpoint-patch-row-${p.patchId}`}
-                          style={{
-                            border: `1px solid ${colors.border}`,
-                            borderRadius: 4,
-                            padding: '6px 8px',
-                            background: reverted ? 'rgba(108, 112, 134, 0.1)' : '#11111b',
-                            opacity: reverted ? 0.6 : 1,
-                          }}
-                        >
-                          <div
-                            style={{
-                              display: 'flex',
-                              alignItems: 'center',
-                              gap: 4,
-                              fontSize: 10,
-                              color: '#cdd6f4',
-                              marginBottom: 2,
-                            }}
-                          >
-                            <span style={{ fontFamily: '"JetBrains Mono", monospace' }}>
-                              {p.patchId.slice(0, 8)}
-                            </span>
-                            {p.unvalidated && (
-                              <span
-                                data-testid={`breakpoint-patch-unvalidated-${p.patchId}`}
-                                title="No validator was registered for this step's node type"
-                                style={{
-                                  padding: '0 4px',
-                                  fontSize: 9,
-                                  fontWeight: 700,
-                                  background: 'rgba(250, 179, 135, 0.15)',
-                                  color: '#fab387',
-                                  borderRadius: 2,
-                                }}
-                              >
-                                ⚠ Unvalidated
-                              </span>
-                            )}
-                            {reverted && (
-                              <span
-                                style={{
-                                  padding: '0 4px',
-                                  fontSize: 9,
-                                  fontWeight: 700,
-                                  background: 'rgba(108, 112, 134, 0.2)',
-                                  color: '#9399b2',
-                                  borderRadius: 2,
-                                }}
-                              >
-                                Reverted
-                              </span>
-                            )}
-                          </div>
-                          <div style={{ fontSize: 10, color: '#9399b2' }}>
-                            {p.appliedAt}
-                            {p.appliedBy && (
-                              <>
-                                {' · '}
-                                <span style={{ color: '#cdd6f4' }}>{p.appliedBy}</span>
-                              </>
-                            )}
-                          </div>
-                          {!reverted && (
-                            <button
-                              type="button"
-                              data-testid={`breakpoint-patch-revert-${p.patchId}`}
-                              onClick={() => handleRevertPatch(p.patchId)}
-                              disabled={!revertAllowed || revertingPatchId === p.patchId}
-                              title={
-                                revertAllowed
-                                  ? 'Revert this patch'
-                                  : 'Run has progressed past this breakpoint — revert no longer allowed'
-                              }
-                              style={{
-                                marginTop: 4,
-                                padding: '2px 8px',
-                                fontSize: 10,
-                                fontWeight: 600,
-                                background: 'transparent',
-                                color: revertAllowed ? '#f38ba8' : '#45475a',
-                                border: `1px solid ${revertAllowed ? '#f38ba8' : '#313244'}`,
-                                borderRadius: 3,
-                                cursor:
-                                  revertAllowed && revertingPatchId !== p.patchId
-                                    ? 'pointer'
-                                    : 'not-allowed',
-                                fontFamily: 'inherit',
-                              }}
-                            >
-                              {revertingPatchId === p.patchId ? 'Reverting…' : 'Revert'}
-                            </button>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-        );
-      })()}
 
       {/* ── Error drill-down overlay ────────────────────────────── */}
       {activeError && errorNodeAnchor && (
