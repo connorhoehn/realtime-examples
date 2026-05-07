@@ -116,18 +116,19 @@ export function useRooms({ idToken, onMessage }: UseRoomsOptions): UseRoomsRetur
 
   useEffect(() => {
     const unregister = onMessageRef.current((msg) => {
-      if (msg.type === 'social:member_joined' && msg.roomId === activeRoomRef.current) {
+      const payload = ((msg as Record<string, unknown>).payload ?? msg) as Record<string, unknown>;
+      if (msg.type === 'social:member_joined' && payload.roomId === activeRoomRef.current) {
         setMembers((prev) => [
           ...prev,
           {
-            roomId: msg.roomId as string,
-            userId: msg.userId as string,
-            displayName: msg.displayName as string | undefined,
+            roomId: payload.roomId as string,
+            userId: payload.userId as string,
+            displayName: payload.displayName as string | undefined,
             joinedAt: new Date().toISOString(),
           },
         ]);
-      } else if (msg.type === 'social:member_left' && msg.roomId === activeRoomRef.current) {
-        setMembers((prev) => prev.filter((m) => m.userId !== (msg.userId as string)));
+      } else if (msg.type === 'social:member_left' && payload.roomId === activeRoomRef.current) {
+        setMembers((prev) => prev.filter((m) => m.userId !== (payload.userId as string)));
       }
     });
 

@@ -91,10 +91,11 @@ export function useComments({ idToken, roomId, postId, onMessage }: UseCommentsO
 
   useEffect(() => {
     const unregister = onMessageRef.current((msg: GatewayMessage) => {
-      if (msg.type === 'social:comment' && msg.postId === postIdRef.current) {
-        const incoming = { ...(msg.comment as CommentItem), _fadeIn: true };
+      if (msg.type === 'social:comment') {
+        const payload = ((msg as Record<string, unknown>).payload ?? msg) as Record<string, unknown>;
+        if (payload.postId !== postIdRef.current) return;
+        const incoming = { ...(payload as unknown as CommentItem), _fadeIn: true };
         setComments((prev) => [...prev, incoming]);
-        // Clear fade-in flag after 300ms
         setTimeout(() => {
           setComments((prev) =>
             prev.map((c) =>

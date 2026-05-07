@@ -92,9 +92,10 @@ export function useLikes({ idToken, roomId, postId, commentId, onMessage }: UseL
 
   useEffect(() => {
     const unregister = onMessageRef.current((msg: GatewayMessage) => {
-      if (msg.type === 'social:like' && msg.postId === postIdRef.current) {
-        // Integer swap — no animation per UI-SPEC
-        setLikeCount(msg.likeCount as number);
+      if (msg.type === 'social:like') {
+        const payload = ((msg as Record<string, unknown>).payload ?? msg) as Record<string, unknown>;
+        if (payload.postId !== postIdRef.current) return;
+        setLikeCount((prev) => payload.action === 'unliked' ? Math.max(0, prev - 1) : prev + 1);
       }
     });
 

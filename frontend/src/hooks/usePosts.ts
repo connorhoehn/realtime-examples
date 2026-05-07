@@ -99,10 +99,11 @@ export function usePosts({ idToken, roomId, onMessage }: UsePostsOptions): UsePo
 
   useEffect(() => {
     const unregister = onMessageRef.current((msg: GatewayMessage) => {
-      if (msg.type === 'social:post' && msg.roomId === roomIdRef.current) {
-        const incoming = { ...(msg.post as PostItem), _fadeIn: true };
+      if (msg.type === 'social:post') {
+        const payload = (msg.payload ?? msg) as Record<string, unknown>;
+        if (payload.roomId !== roomIdRef.current) return;
+        const incoming = { ...(payload as unknown as PostItem), _fadeIn: true };
         setPosts((prev) => [incoming, ...prev]);
-        // Clear fade-in flag after 300ms
         setTimeout(() => {
           setPosts((prev) =>
             prev.map((p) => (p.postId === incoming.postId ? { ...p, _fadeIn: false } : p))
