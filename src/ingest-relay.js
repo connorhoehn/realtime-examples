@@ -7,9 +7,12 @@
  * incoming JSON, and re-emit on the local EventEmitter that IngestBridge
  * consumes for WebSocket fan-out.
  *
- * Channel: `ingest:events` (published by social-api's RedisIngestEventBus)
+ * Channel: `ingest:events` (published by platform-api's SignalTransport)
  *
- * Payload: JSON-encoded IngestEvent objects with a `.type` field.
+ * Payload formats (both supported):
+ *   - Legacy: raw IngestEvent objects with a `.type` field.
+ *   - EventEnvelope (event-catalog): `{ eventName, payload: IngestEvent, metadata }`
+ *     The relay unwraps the envelope and emits `payload` as the event.
  *
  * Lifecycle:
  *   const { stop } = await start({ eventSource, redisUrl, logger });
@@ -91,16 +94,22 @@ async function start({ eventSource, redisUrl, logger, _redisFactory } = {}) {
       return;
     }
 
-    if (!parsed || typeof parsed !== 'object' || typeof parsed.type !== 'string') {
+    // Unwrap EventEnvelope if present (event-catalog format)
+    let event = parsed;
+    if (parsed && parsed.eventName && parsed.payload && typeof parsed.payload === 'object') {
+      event = parsed.payload;
+    }
+
+    if (!event || typeof event !== 'object' || typeof event.type !== 'string') {
       log.warn?.('[ingest-relay] dropping message with no .type field', { channel });
       return;
     }
 
     try {
-      eventSource.emit('event', parsed);
+      eventSource.emit('event', event);
     } catch (err) {
       log.warn?.('[ingest-relay] listener threw on event emit', {
-        type: parsed.type,
+        type: event.type,
         error: err && err.message,
       });
     }
