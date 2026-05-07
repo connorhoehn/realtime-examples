@@ -39,6 +39,7 @@ import { type PipelineIndexEntry } from './pipelines/persistence/pipelineStorage
 import { listPipelines } from './pipelines/persistence/pipelineStorageRemote';
 import { ObservabilityProvider } from './observability/context/ObservabilityContext';
 import { useAlertToasts } from './observability/hooks/useAlertToasts';
+import { useTheme } from '../contexts/ThemeContext';
 
 // Lazy-loaded: only DocumentEditorPage needed for docked video persistence
 const DocumentEditorPage = lazy(() => import('./doc-editor/DocumentEditorPage'));
@@ -201,10 +202,12 @@ function AppLayoutInner({
   const { connectionState, sendMessage, onMessage, ws, clientId, sessionToken } = useWebSocketContext();
   const { userId, displayName, userEmail, idToken, onSignOut } = useIdentityContext();
   const { presenceUsers, currentClientId } = usePresenceContext();
+  const { theme, toggleTheme } = useTheme();
   const navigate = useNavigate();
   const location = useLocation();
   const apiHealth = useApiHealth();
   const { toast } = useToast();
+  const isDark = theme === 'dark';
 
   // Surface a single, consolidated toast when the WebSocket retry budget is
   // exhausted. The hook silences per-attempt console noise and emits exactly
@@ -447,7 +450,9 @@ function AppLayoutInner({
         position: 'relative',
         minHeight: '100vh',
         fontFamily: 'system-ui, -apple-system, sans-serif',
-        background: '#f8fafc',
+        background: isDark ? '#0f172a' : '#f8fafc',
+        color: isDark ? '#e2e8f0' : undefined,
+        transition: 'background 200ms ease, color 200ms ease',
       }}
     >
       {/* Reactions overlay — fixed-position, sits above everything */}
@@ -463,12 +468,13 @@ function AppLayoutInner({
           alignItems: 'center',
           justifyContent: 'space-between',
           padding: '0.75rem 1.5rem',
-          background: '#ffffff',
-          borderBottom: '1px solid #e2e8f0',
+          background: isDark ? '#1e293b' : '#ffffff',
+          borderBottom: `1px solid ${isDark ? '#334155' : '#e2e8f0'}`,
           gap: '1rem',
           position: 'sticky',
           top: 0,
           zIndex: 50,
+          transition: 'background 200ms ease, border-color 200ms ease',
         }}
       >
         {/* Left: app title */}
@@ -476,7 +482,7 @@ function AppLayoutInner({
           style={{
             fontSize: '1rem',
             fontWeight: 600,
-            color: '#0f172a',
+            color: isDark ? '#f1f5f9' : '#0f172a',
             flexShrink: 0,
           }}
         >
@@ -507,15 +513,32 @@ function AppLayoutInner({
             </span>
           )}
           <button
+            onClick={toggleTheme}
+            title={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+            aria-label="Toggle dark mode"
+            style={{
+              background: 'none',
+              border: `1px solid ${isDark ? '#475569' : '#e2e8f0'}`,
+              borderRadius: 6,
+              padding: '0.25rem 0.5rem',
+              cursor: 'pointer',
+              fontSize: '1rem',
+              color: isDark ? '#fbbf24' : '#64748b',
+              lineHeight: 1,
+            }}
+          >
+            {isDark ? '☀' : '☽'}
+          </button>
+          <button
             onClick={onSignOut}
             style={{
               background: 'none',
-              border: '1px solid #e2e8f0',
+              border: `1px solid ${isDark ? '#475569' : '#e2e8f0'}`,
               borderRadius: 6,
               padding: '0.25rem 0.75rem',
               cursor: 'pointer',
               fontSize: '0.875rem',
-              color: '#374151',
+              color: isDark ? '#cbd5e1' : '#374151',
             }}
           >
             Sign Out
@@ -668,8 +691,8 @@ function AppLayoutInner({
             width: SIDEBAR_WIDTH,
             flexShrink: 0,
             padding: sidebarOpen ? '1rem' : '0.5rem 0',
-            borderRight: '1px solid #e2e8f0',
-            background: '#ffffff',
+            borderRight: `1px solid ${isDark ? '#334155' : '#e2e8f0'}`,
+            background: isDark ? '#1e293b' : '#ffffff',
             display: 'flex',
             flexDirection: 'column',
             position: 'fixed',
@@ -680,7 +703,7 @@ function AppLayoutInner({
             overflowX: 'hidden',
             zIndex: 40,
             boxSizing: 'border-box',
-            transition: 'width 0.18s ease, padding 0.18s ease',
+            transition: 'width 0.18s ease, padding 0.18s ease, background 200ms ease',
           }}
         >
           {sidebarOpen ? (
@@ -719,17 +742,15 @@ function AppLayoutInner({
           style={{
             marginLeft: SIDEBAR_WIDTH,
             width: `calc(100% - ${SIDEBAR_WIDTH}px)`,
-            // No top padding — the primary tab bar sits flush below the
-            // header. Horizontal/bottom padding still applies via the
-            // wrapper around the route Outlet (see below).
             padding: 0,
             display: 'flex',
             flexDirection: 'column',
             gap: 0,
             minHeight: 0,
-            background: '#f8fafc',
+            background: isDark ? '#0f172a' : '#f8fafc',
             position: 'relative',
             zIndex: 1,
+            transition: 'background 200ms ease',
           }}
         >
 
@@ -737,9 +758,9 @@ function AppLayoutInner({
           {(() => {
             const inContent = activeView === 'doc-editor' || activeView === 'doc-types' || activeView === 'field-types';
             return (
-              <div style={{ position: 'sticky', top: 53, background: '#f8fafc', zIndex: 33, padding: '0 2rem' }}>
+              <div style={{ position: 'sticky', top: 53, background: isDark ? '#0f172a' : '#f8fafc', zIndex: 33, padding: '0 2rem', transition: 'background 200ms ease' }}>
                 {/* Main tabs */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '6px 4px', borderBottom: '1px solid #e2e8f0' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '6px 4px', borderBottom: `1px solid ${isDark ? '#334155' : '#e2e8f0'}` }}>
                   {([
                     ['/previews', 'panels', 'Previews'],
                     ['/social', 'social', 'Social'],
@@ -757,8 +778,8 @@ function AppLayoutInner({
                           padding: '6px 14px',
                           border: 'none',
                           borderRadius: 6,
-                          background: isActive ? '#e0e7ff' : 'transparent',
-                          color: isActive ? '#1e1b4b' : '#64748b',
+                          background: isActive ? (isDark ? '#312e81' : '#e0e7ff') : 'transparent',
+                          color: isActive ? (isDark ? '#c7d2fe' : '#1e1b4b') : (isDark ? '#94a3b8' : '#64748b'),
                           fontWeight: isActive ? 600 : 500,
                           fontSize: '0.875rem',
                           cursor: 'pointer',
@@ -766,7 +787,7 @@ function AppLayoutInner({
                           transition: 'background 120ms ease, color 120ms ease',
                         }}
                         onMouseEnter={e => {
-                          if (!isActive) (e.currentTarget as HTMLElement).style.background = '#f1f5f9';
+                          if (!isActive) (e.currentTarget as HTMLElement).style.background = isDark ? '#1e293b' : '#f1f5f9';
                         }}
                         onMouseLeave={e => {
                           if (!isActive) (e.currentTarget as HTMLElement).style.background = 'transparent';

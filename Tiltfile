@@ -98,7 +98,7 @@ docker_build(
     'platform-api',
     '..',
     dockerfile='../platform-api/Dockerfile',
-    only=['platform-api', 'distributed-core'],
+    only=['platform-api', 'distributed-core', 'event-catalog'],
     live_update=[
         sync('../platform-api/src', '/app/src'),
         run(

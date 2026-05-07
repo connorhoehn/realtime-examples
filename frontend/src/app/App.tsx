@@ -18,6 +18,7 @@ import { WebSocketProvider } from '../contexts/WebSocketContext';
 import { IdentityProvider } from '../contexts/IdentityContext';
 import { PresenceProvider } from '../contexts/PresenceContext';
 import { ToastProvider } from '../components/shared/ToastProvider';
+import { ThemeProvider } from '../contexts/ThemeContext';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import { useDocuments } from '../hooks/useDocuments';
 import { useRooms } from '../hooks/useRooms';
@@ -355,6 +356,7 @@ function GatewayDemo({
           currentClientId: clientId,
           setTyping,
         }}>
+          <ThemeProvider>
           <ToastProvider>
           <Routes>
             <Route element={<AppLayout {...layoutProps} />}>
@@ -570,6 +572,7 @@ function GatewayDemo({
             </Route>
           </Routes>
           </ToastProvider>
+          </ThemeProvider>
         </PresenceProvider>
       </IdentityProvider>
     </WebSocketProvider>
