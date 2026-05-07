@@ -195,4 +195,13 @@ ct --table-name "${PREFIX}ingest-doctype-proposals" \
    --key-schema AttributeName=proposalId,KeyType=HASH \
    --global-secondary-indexes '[{"IndexName":"sourceId-status-index","KeySchema":[{"AttributeName":"sourceId","KeyType":"HASH"},{"AttributeName":"status","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}},{"IndexName":"sourceId-signature-index","KeySchema":[{"AttributeName":"sourceId","KeyType":"HASH"},{"AttributeName":"signature","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}}]'
 
+# Audit log — every mapping decision, source change, write-back attempt
+# (hub#2213 — foundation slice for the audit-viewer feature). targetId
+# GSI powers the per-source/per-item timeline; actor GSI powers the
+# "who paused this last Tuesday?" lookup.
+ct --table-name "${PREFIX}ingest-audit" \
+   --attribute-definitions AttributeName=auditId,AttributeType=S AttributeName=targetId,AttributeType=S AttributeName=actor,AttributeType=S AttributeName=createdAt,AttributeType=S \
+   --key-schema AttributeName=auditId,KeyType=HASH \
+   --global-secondary-indexes '[{"IndexName":"targetId-createdAt-index","KeySchema":[{"AttributeName":"targetId","KeyType":"HASH"},{"AttributeName":"createdAt","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}},{"IndexName":"actor-createdAt-index","KeySchema":[{"AttributeName":"actor","KeyType":"HASH"},{"AttributeName":"createdAt","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}}]'
+
 echo "All tables ready"

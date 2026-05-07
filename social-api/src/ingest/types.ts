@@ -113,6 +113,43 @@ export interface DocTypeProposalEntry {
 }
 
 /**
+ * One row in the ingest audit log. Every mapping decision, source change,
+ * and write-back attempt produces one of these via the appendAudit helper.
+ * AGENTIC_ETL_VISION §F. Schema fixed in hub#2213 — read by hub#2214's
+ * GET /api/ingest/audit + page; written by hub#2215's instrumentation pass.
+ */
+export type IngestAuditEventType =
+  | 'mapping.decided'
+  | 'source.created'
+  | 'source.updated'
+  | 'source.paused'
+  | 'source.resumed'
+  | 'writeback.attempted'
+  | 'writeback.failed';
+
+export type IngestAuditTargetType = 'source' | 'item' | 'document';
+
+export interface IngestAuditEntry {
+  /** PK — UUID/KSUID assigned at append time. */
+  auditId: string;
+  /** ISO 8601 timestamp the row was appended. Used as RANGE on both GSIs. */
+  createdAt: string;
+  /** Operator email when the call originated from a UI action; else
+   *  `'system'` (engine-driven) or `'llm:haiku'` (LLM mapper decisions). */
+  actor: string;
+  eventType: IngestAuditEventType;
+  /** Coarse type tag — narrows the GSI partition reads in the viewer page. */
+  targetType: IngestAuditTargetType;
+  /** sourceId / itemId / documentId — keyed for the targetId GSI. */
+  targetId: string;
+  /** Human-readable one-line summary the audit-viewer renders unexpanded. */
+  summary: string;
+  /** Structured per-event detail (LLM prompt+response, before/after diff,
+   *  error message + stack, etc). Surfaced in the expandable JSON row. */
+  detail: Record<string, unknown>;
+}
+
+/**
  * Per-source mapping configuration. Lives on `IngestSource.config` under
  * adapter-agnostic keys; documented here so the engine and UI agree on
  * the shape.
