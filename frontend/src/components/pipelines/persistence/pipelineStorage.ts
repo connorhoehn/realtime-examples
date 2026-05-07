@@ -203,10 +203,10 @@ export function createPipeline(
 // `terminal: true` to silence DEAD_END.
 //
 // The two fork-branch actions (post-comment, notify) deliberately leave
-// their `error` handles unwired so MockExecutor's fork-failure path can
+// their `error` handles unwired so the executor's fork-failure path can
 // deliver a `failed` JoinArrival to the downstream `mode: 'all'` Join
-// (see MockExecutor.executeFromNode → fork branch handling and
-// PIPELINES_PLAN.md §17.1–17.2). NO_ERROR_HANDLER includes a structural
+// (see PipelineExecutor's fork branch handling and PIPELINES_PLAN.md
+// §17.1–17.2). NO_ERROR_HANDLER includes a structural
 // exemption for exactly this topology — a node downstream of a Fork AND
 // upstream of a Join via success edges — so leaving the error handles
 // unwired is the correct, lint-clean choice.

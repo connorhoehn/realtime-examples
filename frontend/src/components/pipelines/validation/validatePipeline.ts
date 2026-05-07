@@ -466,14 +466,14 @@ function nodeLabel(node: PipelineNode): string {
  * Structural exemption — fork-branch nodes feeding a downstream Join:
  *   When a node sits on a path from a Fork to a Join (i.e. has a Fork ancestor
  *   AND a Join descendant reached via its success path), wiring an `error` edge
- *   would actively BREAK runtime semantics. MockExecutor's fork-failure handler
- *   (see MockExecutor.executeFromNode → fork branch handling, and
- *   PIPELINES_PLAN.md §17.1–17.2) walks downstream from a failed branch to the
- *   nearest Join and delivers a `failed` JoinArrival so the Join can gate per
- *   its mode (`all` requires every arrival; one missing arrival hangs the run).
- *   If the node has an `error` edge wired, MockExecutor instead routes failures
- *   to the error handler and never delivers the failed JoinArrival, so a Join
- *   in `mode: 'all'` waits forever for a sibling that will never arrive.
+ *   would actively BREAK runtime semantics. The executor's fork-failure handler
+ *   (see PipelineExecutor's fork branch handling and PIPELINES_PLAN.md
+ *   §17.1–17.2) walks downstream from a failed branch to the nearest Join and
+ *   delivers a `failed` JoinArrival so the Join can gate per its mode (`all`
+ *   requires every arrival; one missing arrival hangs the run). If the node
+ *   has an `error` edge wired, the executor instead routes failures to the
+ *   error handler and never delivers the failed JoinArrival, so a Join in
+ *   `mode: 'all'` waits forever for a sibling that will never arrive.
  *
  *   The exemption predicate is intentionally narrow:
  *     (1) the node has a Fork in its upstream ancestors (predecessor BFS), AND
@@ -562,8 +562,8 @@ function lintNoErrorHandler(def: PipelineDefinition): ValidationIssue[] {
     if (hasErrorEdge) continue;
 
     // Structural exemption: under a Fork AND feeding a Join. Wiring an error
-    // edge here would suppress MockExecutor's failed-JoinArrival delivery and
-    // hang `mode: 'all'` joins. See block comment above.
+    // edge here would suppress the executor's failed-JoinArrival delivery
+    // and hang `mode: 'all'` joins. See block comment above.
     if (hasForkAncestor(node.id) && reachesJoinForward(node.id)) continue;
 
     issues.push({

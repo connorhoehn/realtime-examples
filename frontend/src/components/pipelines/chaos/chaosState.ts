@@ -1,13 +1,13 @@
 // frontend/src/components/pipelines/chaos/chaosState.ts
 //
-// Global chaos injection knobs for Phase 1 MockExecutor runs. The observability
-// ChaosPanel writes to this module; MockExecutor reads from it on every sleep
-// and failure-roll. A lightweight pub/sub lets UI chips render the current
-// state reactively.
+// Global chaos injection knobs the executor consumes during runs. The
+// observability ChaosPanel writes to this module; the executor reads from
+// it on every sleep and failure-roll. A lightweight pub/sub lets UI chips
+// render the current state reactively.
 //
-// Not a React context on purpose — it's consumed from non-React code
-// (MockExecutor) so a plain module-scope singleton is the simplest path. Pair
-// with `useSyncExternalStore` or a `subscribeChaosState + useState` pattern on
+// Not a React context on purpose — it's consumed from non-React executor
+// code, so a plain module-scope singleton is the simplest path. Pair with
+// `useSyncExternalStore` or a `subscribeChaosState + useState` pattern on
 // the React side.
 
 export interface ChaosState {

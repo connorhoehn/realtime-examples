@@ -54,7 +54,7 @@ interface StepContextSnapshot {
 }
 
 // ---------------------------------------------------------------------------
-// Context accumulation logic (mirrors MockExecutor.accumulateContext)
+// Context accumulation logic (mirrors PipelineExecutor's accumulateContext)
 // ---------------------------------------------------------------------------
 
 function accumulateContext(

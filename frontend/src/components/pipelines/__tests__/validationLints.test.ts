@@ -164,7 +164,7 @@ describe('validatePipeline — advisory lints', () => {
     test('exempts a fork-branch action whose success edge feeds a downstream Join', () => {
       // trigger → fork → [a1, a2] → join → sink
       // a1 and a2 are llm/action nodes downstream of a Fork AND upstream of
-      // a Join — wiring their error handles would suppress MockExecutor's
+      // a Join — wiring their error handles would suppress the executor's
       // failed-JoinArrival delivery and hang `mode: 'all'` joins. The lint
       // exempts this exact topology.
       const t = validTrigger('t1');

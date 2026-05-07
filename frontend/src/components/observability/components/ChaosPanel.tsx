@@ -1,8 +1,8 @@
 // frontend/src/components/observability/components/ChaosPanel.tsx
 //
-// Left rail of /observability/nodes. Wired to the Phase-1 `chaosState`
-// module, which the `MockExecutor` reads on every sleep/failure-roll. Phase
-// 5 will replace the module-scoped state with the real distributed-core
+// Left rail of /observability/nodes. Wired to the `chaosState` module,
+// which the executor reads on every sleep/failure-roll. A future revision
+// will replace the module-scoped state with the real distributed-core
 // `ChaosInjector` (PIPELINES_PLAN.md §18.7).
 
 import { useEffect, useMemo, useState } from 'react';
@@ -46,17 +46,17 @@ const sectionStyle = {
 };
 
 function ChaosPanel(props: ChaosPanelProps) {
-  // Default handlers mutate the shared `chaosState` module that MockExecutor
-  // reads. NodesPage can still override with its own richer handlers (e.g.
-  // to layer additional observability behavior).
+  // Default handlers mutate the shared `chaosState` module that the
+  // executor reads. NodesPage can still override with its own richer
+  // handlers (e.g. to layer additional observability behavior).
   const {
     onInjectLatency = (ms) => setChaosState({ injectedLatencyMs: Math.max(0, ms) }),
     onInjectPartition = (ids) =>
-      // No partition semantics exist in Phase 1 mock land — map to pause so
-      // something visibly happens when you click Inject.
+      // No partition semantics exist locally — map to pause so something
+      // visibly happens when you click Inject.
       setChaosState({ paused: ids.length > 0 }),
     onDropMessages = (pct) =>
-      // Interpret drop % as bonus failure-rate so MockExecutor produces
+      // Interpret drop % as bonus failure-rate so the executor produces
       // roughly that many extra failed steps. Clamp 0..100.
       setChaosState({
         injectedFailureRate: Math.min(1, Math.max(0, pct / 100)),
