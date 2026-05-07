@@ -33,7 +33,12 @@ gateway:
     PIPELINE_LLM_PROVIDER: claude-code
     PIPELINE_LLM_AWS_REGION: us-west-2
     PIPELINE_PUBSUB_MODE: redis
-    CLAUDE_CODE_USE_BEDROCK: "1"
+    # CLAUDE_CODE_USE_BEDROCK intentionally unset — the local dev pod uses
+    # the operator's Claude Code subscription (OAuth creds mounted from
+    # the host via the Tilt claude-creds-extract resource into
+    # /root/.claude/.credentials.json). Setting CLAUDE_CODE_USE_BEDROCK=1
+    # silently forced the CLI into Bedrock mode and broke subscription
+    # runs.
     HOME: /home/websocket
   extraVolumes: []
   extraVolumeMounts:
@@ -71,7 +76,12 @@ socialApi:
     PIPELINE_LLM_PROVIDER: claude-code
     PIPELINE_LLM_AWS_REGION: us-west-2
     PIPELINE_PUBSUB_MODE: redis
-    CLAUDE_CODE_USE_BEDROCK: "1"
+    # CLAUDE_CODE_USE_BEDROCK intentionally unset — the local dev pod uses
+    # the operator's Claude Code subscription (OAuth creds mounted from
+    # the host via the Tilt claude-creds-extract resource into
+    # /root/.claude/.credentials.json). Setting CLAUDE_CODE_USE_BEDROCK=1
+    # silently forced the CLI into Bedrock mode and broke subscription
+    # runs.
     PIPELINE_RUN_PERSISTENCE_ENABLED: "true"
     COGNITO_REGION: us-east-1
     COGNITO_USER_POOL_ID: us-east-1_localdev000

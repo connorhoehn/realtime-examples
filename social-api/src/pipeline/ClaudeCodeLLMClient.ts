@@ -24,14 +24,16 @@ import type { LLMClient, LLMChunk, LLMStreamOptions } from './LLMClient';
 const CLAUDE_BIN = process.env['CLAUDE_CLI_PATH'] ?? 'claude';
 const KILL_GRACE_MS = 500;
 
-const MODEL_ALIAS: Record<string, string> = {
-  'opus':   'us.anthropic.claude-opus-4-20250514-v1:0',
-  'sonnet': 'us.anthropic.claude-sonnet-4-20250514-v1:0',
-  'haiku':  'us.anthropic.claude-haiku-4-5-20251001-v1:0',
-  'claude-opus-4-7':           'us.anthropic.claude-opus-4-20250514-v1:0',
-  'claude-sonnet-4-6':         'us.anthropic.claude-sonnet-4-20250514-v1:0',
-  'claude-haiku-4-5-20251001': 'us.anthropic.claude-haiku-4-5-20251001-v1:0',
-};
+// Pass model names through to claude CLI as-is. The CLI accepts simple
+// aliases ('opus', 'sonnet', 'haiku') and full names ('claude-sonnet-4-6')
+// natively for both subscription (OAuth from ~/.claude/.credentials.json)
+// and Bedrock modes — translation here only matters when CLAUDE_CODE_USE_BEDROCK=1
+// is forcing the CLI through Bedrock (which the operator's local dev no
+// longer uses). The previous Bedrock-ARN translation (`opus` →
+// `us.anthropic.claude-opus-4-20250514-v1:0`) silently broke subscription
+// runs by handing the OAuth-mode CLI a string it interpreted as an
+// unsupported model.
+const MODEL_ALIAS: Record<string, string> = {};
 
 export class ClaudeCodeLLMClient implements LLMClient {
   readonly provider = 'claude-code' as const;
@@ -50,9 +52,13 @@ export class ClaudeCodeLLMClient implements LLMClient {
           throw new DOMException('Aborted', 'AbortError');
         }
 
+        // Drop --bare: it forces ANTHROPIC_API_KEY auth and skips the
+        // OAuth keychain reads that the subscription path depends on.
+        // The Tilt mount at /root/.claude/.credentials.json IS where
+        // the OAuth tokens live, so leaving --bare off lets claude CLI
+        // pick them up. --no-session-persistence keeps each run clean.
         const args = [
           '-p',
-          '--bare',
           '--output-format', 'stream-json',
           '--include-partial-messages',
           '--no-session-persistence',
