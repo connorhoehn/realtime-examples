@@ -25,8 +25,8 @@ const TABLE = () => tableName('pipeline-writeback-events');
 
 const TTL_SECONDS = 30 * 24 * 60 * 60; // 30 days — operator review window
 
-// Minimal attribute marshaller — same approach as run-persistence-gateway.js
-// (avoid pulling in @aws-sdk/util-dynamodb for parity with the rest of src/).
+// Minimal attribute marshaller —
+// avoid pulling in @aws-sdk/util-dynamodb for parity with the rest of src/.
 function toAttr(val) {
   if (val === null || val === undefined) return undefined;
   if (typeof val === 'string') return { S: val };
@@ -227,6 +227,6 @@ class WriteBackEventRepository {
 
 module.exports = {
   WriteBackEventRepository,
-  // Exported for tests of the marshaller, mirroring run-persistence-gateway.
+  // Exported for tests of the marshaller.
   __test__: { marshallItem, unmarshallItem },
 };

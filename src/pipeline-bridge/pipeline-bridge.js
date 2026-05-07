@@ -624,40 +624,8 @@ class PipelineBridge {
   }
 }
 
-/**
- * Build the PipelineModule handler interface consumed by PipelineService.
- * Plug in the real PipelineModule from `~/Sandbox/distributed-core` here.
- *
- * The shim returned today simply delegates to the PipelineService's in-memory
- * mock store (it doesn't add behavior — it exists so server.js has one place
- * to swap in the real module). Use `bindPipelineModule(pipelineService, mod)`
- * once a PipelineModule instance is available.
- *
- * Expected `mod` surface (from the distributed-core handoff):
- *   trigger(pipelineId, definition, triggerPayload, triggeredBy) -> Promise<{runId}>
- *   getRun(runId) -> PipelineRun | null
- *   getHistory(runId, fromVersion) -> BusEvent[]
- *   resumeFromStep(runId, fromNodeId) -> Promise<void>
- *   resolveApproval(runId, stepId, userId, decision, comment?) -> Promise<void>
- *   deleteResource(runId) -> Promise<void>   // used as cancel
- */
-function bindPipelineModule(pipelineService, mod) {
-  if (!pipelineService) throw new Error('bindPipelineModule: pipelineService is required');
-  if (!mod) return;
-  pipelineService.setPipelineModule(mod);
-  if (typeof mod.deleteResource === 'function') {
-    pipelineService.setCancelHandler((runId) => mod.deleteResource(runId));
-  }
-  if (typeof mod.resolveApproval === 'function') {
-    pipelineService.setResolveApprovalHandler((runId, stepId, userId, decision, comment) =>
-      mod.resolveApproval(runId, stepId, userId, decision, comment),
-    );
-  }
-}
-
 module.exports = {
   PipelineBridge,
-  bindPipelineModule,
   mapBusEventToWireEvent,
   isBusEvent,
 };
