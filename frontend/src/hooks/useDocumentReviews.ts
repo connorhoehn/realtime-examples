@@ -7,7 +7,7 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import type { GatewayMessage } from '../types/gateway';
 import type { SectionReview } from '../types/document';
-import { SOCIAL_API_URL } from '../utils/socialApi';
+import { PLATFORM_API_URL } from '../utils/platformApi';
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -77,7 +77,7 @@ export function useDocumentReviews(
     if (!documentId || !idToken) return;
 
     setLoading(true);
-    fetch(`${SOCIAL_API_URL}/api/documents/${documentId}/reviews`, {
+    fetch(`${PLATFORM_API_URL}/api/documents/${documentId}/reviews`, {
       headers: { Authorization: `Bearer ${idToken}` },
     })
       .then(async (res) => {
@@ -141,7 +141,7 @@ export function useDocumentReviews(
       if (!idToken) return;
 
       const res = await fetch(
-        `${SOCIAL_API_URL}/api/documents/${documentIdRef.current}/sections/${sectionId}/reviews`,
+        `${PLATFORM_API_URL}/api/documents/${documentIdRef.current}/sections/${sectionId}/reviews`,
         {
           method: 'POST',
           headers: authHeaders,

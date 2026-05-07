@@ -361,7 +361,7 @@ class DistributedWebSocketServer {
 
         // Wire the ingest-relay (subscribes to Redis `ingest:events` channel
         // and re-emits onto ingestEventSource for the WS bridge). Decouples
-        // ingest event delivery from social-api being in the same process.
+        // ingest event delivery from platform-api being in the same process.
         try {
             // eslint-disable-next-line global-require
             const ingestRelay = require('./ingest-relay');
@@ -377,7 +377,7 @@ class DistributedWebSocketServer {
             });
         }
 
-        // Expose on HTTP server for external integrations (e.g. social-api ingest engine).
+        // Expose on HTTP server for external integrations (e.g. platform-api ingest engine).
         if (this.httpServer) {
             this.httpServer.ingestEventSource = this.ingestEventSource;
         }

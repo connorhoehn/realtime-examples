@@ -7,7 +7,7 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import type { GatewayMessage } from '../types/gateway';
 import type { CommentData, CommentThread } from '../types/document';
-import { SOCIAL_API_URL } from '../utils/socialApi';
+import { PLATFORM_API_URL } from '../utils/platformApi';
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -114,7 +114,7 @@ export function useDocumentComments(
     if (!documentId || !idToken) return;
 
     setLoading(true);
-    fetch(`${SOCIAL_API_URL}/api/documents/${documentId}/comments`, {
+    fetch(`${PLATFORM_API_URL}/api/documents/${documentId}/comments`, {
       headers: { Authorization: `Bearer ${idToken}` },
     })
       .then(async (res) => {
@@ -205,7 +205,7 @@ export function useDocumentComments(
       if (!idToken) return;
 
       const res = await fetch(
-        `${SOCIAL_API_URL}/api/documents/${documentIdRef.current}/comments`,
+        `${PLATFORM_API_URL}/api/documents/${documentIdRef.current}/comments`,
         {
           method: 'POST',
           headers: authHeaders,
@@ -238,7 +238,7 @@ export function useDocumentComments(
       if (!idToken) return;
 
       const res = await fetch(
-        `${SOCIAL_API_URL}/api/documents/${documentIdRef.current}/comments/${commentId}`,
+        `${PLATFORM_API_URL}/api/documents/${documentIdRef.current}/comments/${commentId}`,
         {
           method: 'PATCH',
           headers: authHeaders,
@@ -274,7 +274,7 @@ export function useDocumentComments(
       if (!idToken) return;
 
       const res = await fetch(
-        `${SOCIAL_API_URL}/api/documents/${documentIdRef.current}/comments/${commentId}`,
+        `${PLATFORM_API_URL}/api/documents/${documentIdRef.current}/comments/${commentId}`,
         {
           method: 'PATCH',
           headers: authHeaders,

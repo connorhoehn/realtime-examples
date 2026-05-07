@@ -3,7 +3,7 @@
 // Fetches past video session records for a document from the social-api.
 
 import { useState, useCallback } from 'react';
-import { SOCIAL_API_URL } from '../utils/socialApi';
+import { PLATFORM_API_URL } from '../utils/platformApi';
 
 export interface VideoSessionParticipant {
   userId: string;
@@ -36,7 +36,7 @@ export function useVideoSessions(documentId: string, idToken: string | null) {
       if (idToken) headers.Authorization = `Bearer ${idToken}`;
 
       const res = await fetch(
-        `${SOCIAL_API_URL}/api/video/sessions/document/${documentId}`,
+        `${PLATFORM_API_URL}/api/video/sessions/document/${documentId}`,
         { headers },
       );
       if (!res.ok) return;

@@ -7,7 +7,7 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import type { GatewayMessage } from '../types/gateway';
 import type { TaskItem } from '../types/document';
-import { SOCIAL_API_URL } from '../utils/socialApi';
+import { PLATFORM_API_URL } from '../utils/platformApi';
 
 // Backend stores itemId; frontend uses id. Normalize on the way in.
 function normalizeItem(raw: Record<string, unknown>): TaskItem {
@@ -90,7 +90,7 @@ export function useDocumentItems(
     const fetches = sectionIds.map(async (sectionId) => {
       try {
         const res = await fetch(
-          `${SOCIAL_API_URL}/api/documents/${documentId}/sections/${sectionId}/items`,
+          `${PLATFORM_API_URL}/api/documents/${documentId}/sections/${sectionId}/items`,
           { headers: { Authorization: `Bearer ${idToken}` } },
         );
         if (!res.ok) throw new Error(`Failed to load items for section ${sectionId} (${res.status})`);
@@ -213,7 +213,7 @@ export function useDocumentItems(
       if (!idToken) return;
 
       const res = await fetch(
-        `${SOCIAL_API_URL}/api/documents/${documentIdRef.current}/sections/${sectionId}/items`,
+        `${PLATFORM_API_URL}/api/documents/${documentIdRef.current}/sections/${sectionId}/items`,
         {
           method: 'POST',
           headers: authHeaders,
@@ -242,7 +242,7 @@ export function useDocumentItems(
       if (!idToken) return;
 
       const res = await fetch(
-        `${SOCIAL_API_URL}/api/documents/${documentIdRef.current}/sections/${sectionId}/items/${itemId}`,
+        `${PLATFORM_API_URL}/api/documents/${documentIdRef.current}/sections/${sectionId}/items/${itemId}`,
         {
           method: 'PATCH',
           headers: authHeaders,
@@ -274,7 +274,7 @@ export function useDocumentItems(
       if (!idToken) return;
 
       const res = await fetch(
-        `${SOCIAL_API_URL}/api/documents/${documentIdRef.current}/sections/${sectionId}/items/${itemId}`,
+        `${PLATFORM_API_URL}/api/documents/${documentIdRef.current}/sections/${sectionId}/items/${itemId}`,
         {
           method: 'DELETE',
           headers: authHeaders,
@@ -303,7 +303,7 @@ export function useDocumentItems(
       if (!idToken) return;
 
       const res = await fetch(
-        `${SOCIAL_API_URL}/api/documents/${documentIdRef.current}/sections/${sectionId}/items/${itemId}/ack`,
+        `${PLATFORM_API_URL}/api/documents/${documentIdRef.current}/sections/${sectionId}/items/${itemId}/ack`,
         {
           method: 'POST',
           headers: authHeaders,

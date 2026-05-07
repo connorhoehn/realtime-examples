@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "dev:all": "concurrently -n api,ui -c cyan,magenta \"cd ../social-api && npm run dev\" \"vite\"",
+    "dev:all": "concurrently -n api,ui -c cyan,magenta \"cd ../platform-api && npm run dev\" \"vite\"",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "preview": "vite preview",

@@ -6,7 +6,7 @@
 
 import { useState, useCallback, useRef, useEffect } from 'react';
 import type { DocumentMeta } from '../types/document';
-import { SOCIAL_API_URL } from '../utils/socialApi';
+import { PLATFORM_API_URL } from '../utils/platformApi';
 
 export interface UseVideoCallOptions {
   documentId: string;
@@ -60,7 +60,7 @@ export function useVideoCall(options: UseVideoCallOptions): UseVideoCallReturn {
       if (sid) {
         // End the VNL session — best-effort via sendBeacon
         navigator.sendBeacon(
-          `${SOCIAL_API_URL}/api/video/sessions/${sid}/end`,
+          `${PLATFORM_API_URL}/api/video/sessions/${sid}/end`,
           new Blob([JSON.stringify({ documentId })], { type: 'application/json' }),
         );
         // Note: Y.js meta and Redis metadata can't be cleared via sendBeacon
@@ -92,7 +92,7 @@ export function useVideoCall(options: UseVideoCallOptions): UseVideoCallReturn {
     setError(null);
     try {
       const res = await fetch(
-        `${SOCIAL_API_URL}/api/video/sessions/${sid}/join`,
+        `${PLATFORM_API_URL}/api/video/sessions/${sid}/join`,
         { method: 'POST', headers: getAuthHeaders(), body: JSON.stringify({ documentId, displayName }) },
       );
       if (!res.ok) {
@@ -128,7 +128,7 @@ export function useVideoCall(options: UseVideoCallOptions): UseVideoCallReturn {
     try {
       // Create session on VNL
       const createRes = await fetch(
-        `${SOCIAL_API_URL}/api/video/sessions`,
+        `${PLATFORM_API_URL}/api/video/sessions`,
         { method: 'POST', headers: getAuthHeaders(), body: JSON.stringify({ documentId, displayName }) },
       );
       if (!createRes.ok) {
@@ -164,7 +164,7 @@ export function useVideoCall(options: UseVideoCallOptions): UseVideoCallReturn {
     const sid = sessionIdRef.current;
     if (sid) {
       // Best-effort end session — log failures for debugging
-      fetch(`${SOCIAL_API_URL}/api/video/sessions/${sid}/end`, {
+      fetch(`${PLATFORM_API_URL}/api/video/sessions/${sid}/end`, {
         method: 'POST',
         headers: getAuthHeaders(),
         body: JSON.stringify({ documentId }),

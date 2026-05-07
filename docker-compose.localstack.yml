@@ -1,7 +1,7 @@
 version: '3.8'
 
 # LocalStack development environment.
-# Includes LocalStack (EventBridge, SQS, DynamoDB, Lambda), Redis, websocket-gateway, and social-api.
+# Includes LocalStack (EventBridge, SQS, DynamoDB, Lambda), Redis, and websocket-gateway.
 # Usage: make dev-localstack
 # Note: All app services depend on localstack being healthy before they start.
 
@@ -79,40 +79,6 @@ services:
     command: node src/server.js
     networks:
       - localstack-net
-
-  social-api:
-    build:
-      context: ./social-api
-      dockerfile: Dockerfile
-    container_name: social-api-local
-    ports:
-      - "3001:3001"
-    depends_on:
-      localstack:
-        condition: service_healthy
-      redis:
-        condition: service_started
-    environment:
-      - PORT=3001
-      - REDIS_ENDPOINT=redis
-      - REDIS_PORT=6379
-      - LOCALSTACK_ENDPOINT=http://localstack:4566
-      - AWS_ACCESS_KEY_ID=test
-      - AWS_SECRET_ACCESS_KEY=test
-      - AWS_REGION=us-east-1
-      - EVENT_BUS_NAME=social-events
-      - COGNITO_REGION=us-east-1
-      - COGNITO_USER_POOL_ID=us-east-1_localdev000
-      - NODE_ENV=development
-      - PIPELINE_WAL_PATH=/var/lib/social-api/pipeline-wal.log
-      - OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4318
-    volumes:
-      - social-api-state:/var/lib/social-api
-    networks:
-      - localstack-net
-
-volumes:
-  social-api-state:
 
 networks:
   localstack-net:

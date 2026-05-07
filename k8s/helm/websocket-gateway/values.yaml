@@ -60,68 +60,6 @@ gateway:
       mountPath: /home/websocket/.aws
       readOnly: true
 
-socialApi:
-  enabled: false
-  replicaCount: 1
-  image:
-    repository: social-api
-    tag: latest
-    pullPolicy: Never
-  port: 3001
-  # Tilt's live_update runs `npx tsc` inside the pod after each src/ sync.
-  # The full social-api type-graph needs ~1.2GB heap (V8 OOMs at 760MB
-  # under a 1Gi limit because resident memory > heap); 2Gi gives
-  # headroom for tsc + the running node process. Tiltfile pairs this
-  # with NODE_OPTIONS=--max-old-space-size=1536.
-  resources:
-    limits:
-      cpu: 500m
-      memory: 2Gi
-    requests:
-      cpu: 250m
-      memory: 512Mi
-  env:
-    NODE_ENV: development
-    SKIP_AUTH: "true"
-    PORT: "3001"
-    REDIS_PORT: "6379"
-    AWS_REGION: us-east-1
-    AWS_PROFILE: bedrock
-    PIPELINE_LLM_PROVIDER: claude-code
-    PIPELINE_LLM_AWS_REGION: us-west-2
-    PIPELINE_PUBSUB_MODE: redis
-    # See gateway.env CLAUDE_CODE_USE_BEDROCK comment block above for
-    # the subscription-vs-bedrock toggle. Flip both pods together via
-    # values-bedrock-local.yaml.
-    CLAUDE_CODE_USE_BEDROCK: ""
-    PIPELINE_RUN_PERSISTENCE_ENABLED: "true"
-    COGNITO_REGION: us-east-1
-    COGNITO_USER_POOL_ID: us-east-1_localdev000
-    EVENT_BUS_NAME: social-events
-    HOME: /root
-  # Local-dev only: run as root so the hostPath-mounted ~/.claude creds
-  # (whose owner uid is the host user, typically 501) are readable. The
-  # production overlay (values-production.yaml) disables socialApi entirely.
-  podSecurityContext:
-    runAsUser: 0
-    runAsGroup: 0
-    fsGroup: 0
-  # Mounts the host's Claude Code OAuth credentials into the pod so the
-  # `claude-code` provider can shell out to `claude -p` using the operator's
-  # subscription. The Tilt local_resource `claude-creds-extract` writes the
-  # credentials.json into ./.tilt-claude on `tilt up`. Colima exposes the
-  # macOS home dir to the VM at the same path, so hostPath works directly.
-  # The hostPath is set dynamically by the Tiltfile (os.getcwd()) so it
-  # works across machines without hardcoding the operator's home directory.
-  extraVolumes: []
-  extraVolumeMounts:
-    - name: claude-creds
-      mountPath: /root/.claude
-      readOnly: false
-    - name: aws-creds
-      mountPath: /root/.aws
-      readOnly: true
-
 platformApi:
   enabled: true
   replicaCount: 1
