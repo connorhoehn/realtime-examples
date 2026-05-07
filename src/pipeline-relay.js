@@ -10,12 +10,20 @@
  * elsewhere — e.g. social-api) publishes its `BusEvent` payloads on.
  *
  * Channel naming (verified live with `redis-cli psubscribe "*"`):
- *   pipeline.events.<nodeId>   per-node fan-out from PipelineModule's EventBus
+ *   dcore:topic:pipeline.events.<nodeId>   per-node fan-out from PipelineModule's EventBus
+ *
+ * The `dcore:topic:` prefix is added by distributed-core's RedisPubSubManager
+ * (see `gateway/pubsub/RedisPubSubManager.js`, default `channelPrefix`). The
+ * relay must include the prefix in its psubscribe pattern or it sees no
+ * events — symptom is "pipelines run to completion but the UI stays in
+ * 'Running' until refresh."
  *
  * Payload (per pmessage):
- *   JSON-encoded `BusEvent` — `{ id, type, payload, timestamp, sourceNodeId, version }`.
- *   The exact shape consumed by `PipelineBridge._handleEvent` once re-emitted
- *   on the EventEmitter as `'event'`.
+ *   JSON-encoded envelope from distributed-core's RedisPubSubManager —
+ *   `{ topic, payload, metadata }`. The `payload` field carries the actual
+ *   `BusEvent` (`{ id, type, payload, timestamp, sourceNodeId, version }`)
+ *   that `PipelineBridge._handleEvent` consumes once re-emitted as `'event'`.
+ *   We unwrap the envelope before forwarding.
  *
  * Contract (the bridge already understands raw `BusEvent` via `isBusEvent`,
  * so we forward verbatim — no shape transformation here).
@@ -28,7 +36,7 @@
 
 'use strict';
 
-const PATTERN = 'pipeline.events.*';
+const PATTERN = 'dcore:topic:pipeline.events.*';
 
 /**
  * Build the redis URL the gateway uses elsewhere — mirrors the resolution
@@ -60,7 +68,7 @@ function defaultRedisFactory(url) {
 }
 
 /**
- * Start the relay. Connects to Redis, psubscribes to `pipeline.events.*`,
+ * Start the relay. Connects to Redis, psubscribes to `dcore:topic:pipeline.events.*`,
  * and re-emits each parsed `BusEvent` on the supplied EventEmitter as
  * `'event'` — the exact contract `PipelineBridge._handleEvent` consumes.
  *
@@ -115,9 +123,9 @@ async function start({ eventSource, redisUrl, logger, _redisFactory } = {}) {
    * @param {string} channel
    */
   function onMessage(message, channel) {
-    let busEvent;
+    let parsed;
     try {
-      busEvent = JSON.parse(message);
+      parsed = JSON.parse(message);
     } catch (err) {
       log.warn?.('[pipeline-relay] failed to parse pmessage as JSON', {
         channel,
@@ -125,6 +133,13 @@ async function start({ eventSource, redisUrl, logger, _redisFactory } = {}) {
       });
       return;
     }
+    // Distributed-core's RedisPubSubManager wraps every publish in
+    // `{ topic, payload, metadata }`. Unwrap. Tolerate already-unwrapped
+    // shapes (raw BusEvent on top-level) for forward compatibility.
+    const busEvent =
+      parsed && typeof parsed === 'object' && parsed.payload && typeof parsed.payload === 'object'
+        ? parsed.payload
+        : parsed;
     if (!busEvent || typeof busEvent !== 'object' || typeof busEvent.type !== 'string') {
       log.warn?.('[pipeline-relay] dropping pmessage with no .type field', { channel });
       return;
