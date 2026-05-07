@@ -57,7 +57,7 @@ ingestDLQRouter.post(
     }
 
     const id = req.params.id;
-    const result = await dlq.redrive(id);
+    const result = await dlq.redrive([id]);
     if (result.redriven === 0) {
       throw new NotFoundError(`DLQ entry ${id} not found or already redriven`);
     }
@@ -77,7 +77,7 @@ ingestDLQRouter.delete(
     }
 
     const id = req.params.id;
-    const result = await dlq.purge(id);
+    const result = await dlq.purge([id]);
     if (result.purged === 0) {
       throw new NotFoundError(`DLQ entry ${id} not found`);
     }
