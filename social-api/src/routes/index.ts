@@ -48,6 +48,7 @@ import { ingestTemplatesRouter } from '../ingest/routes/ingestTemplates';
 import { ingestDevSeedRouter } from '../ingest/routes/ingestDevSeed';
 import { ingestDLQRouter } from '../ingest/routes/ingestDLQ';
 import { ingestSourceMetricsRouter } from '../ingest/routes/ingestSourceMetrics';
+import { ingestConflictsRouter } from '../ingest/routes/ingestConflicts';
 
 // Module-shaped pipeline router (Phase A of the distributed-core absorption
 // — see .planning/HANDOFF-distributed-core-social-api-absorption.md). Lives
@@ -231,5 +232,8 @@ router.use('/ingest/dlq', ingestDLQRouter);
 // Per-source SLO panel data — latency / error rate / queue depth.
 // Mounted as a nested router so the :id param threads through.
 router.use('/ingest/sources/:id/metrics', ingestSourceMetricsRouter);
+// Write-back conflict queue. Stub-only until slice F lands; persists
+// resolutions in-memory so the Resolved tab is exercisable.
+router.use('/sync/conflicts', ingestConflictsRouter);
 
 export default router;
