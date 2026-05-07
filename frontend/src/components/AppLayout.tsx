@@ -902,6 +902,53 @@ function AppLayoutInner({
                   </div>
                 )}
 
+                {/* Ingest sub-nav */}
+                {activeView === 'ingest' && (
+                  <div style={{
+                    display: 'flex', alignItems: 'center', gap: 4,
+                    padding: '6px 4px',
+                    borderBottom: '1px solid #e2e8f0',
+                    background: '#f8fafc',
+                  }}>
+                    {([
+                      ['/ingest',           'Dashboard',    (p: string) => p === '/ingest'],
+                      ['/ingest/sources',   'Sources',      (p: string) => p.startsWith('/ingest/sources')],
+                      ['/ingest/items',     'Items',        (p: string) => p === '/ingest/items'],
+                      ['/ingest/monitor',   'Sync Monitor', (p: string) => p === '/ingest/monitor'],
+                      ['/ingest/conflicts', 'Conflicts',    (p: string) => p === '/ingest/conflicts'],
+                    ] as const).map(([path, label, isActiveFn]) => {
+                      const isActive = isActiveFn(location.pathname);
+                      return (
+                        <button
+                          key={path}
+                          onClick={() => navigate(path)}
+                          style={{
+                            display: 'flex', alignItems: 'center', gap: 6,
+                            padding: '5px 12px',
+                            border: 'none',
+                            borderRadius: 6,
+                            background: isActive ? '#e0e7ff' : 'transparent',
+                            color: isActive ? '#1e1b4b' : '#64748b',
+                            fontWeight: isActive ? 600 : 500,
+                            fontSize: '0.8125rem',
+                            cursor: 'pointer',
+                            fontFamily: 'inherit',
+                            transition: 'background 120ms ease, color 120ms ease',
+                          }}
+                          onMouseEnter={e => {
+                            if (!isActive) (e.currentTarget as HTMLElement).style.background = '#f1f5f9';
+                          }}
+                          onMouseLeave={e => {
+                            if (!isActive) (e.currentTarget as HTMLElement).style.background = 'transparent';
+                          }}
+                        >
+                          <span>{label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
                 {/* Observability sub-nav */}
                 {activeView === 'observability' && (
                   <div style={{
