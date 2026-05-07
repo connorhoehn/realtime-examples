@@ -49,6 +49,7 @@ import { ingestDevSeedRouter } from '../ingest/routes/ingestDevSeed';
 import { ingestDLQRouter } from '../ingest/routes/ingestDLQ';
 import { ingestSourceMetricsRouter } from '../ingest/routes/ingestSourceMetrics';
 import { ingestConflictsRouter } from '../ingest/routes/ingestConflicts';
+import { ingestProposalsRouter } from '../ingest/routes/ingestProposals';
 
 // Module-shaped pipeline router (Phase A of the distributed-core absorption
 // — see .planning/HANDOFF-distributed-core-social-api-absorption.md). Lives

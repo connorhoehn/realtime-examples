@@ -85,6 +85,7 @@ const SyncMonitorPage = lazy(() => import('../components/ingest/SyncMonitorPage'
 const ConflictsPage = lazy(() => import('../components/ingest/ConflictsPage'));
 const MappingReviewPage = lazy(() => import('../components/ingest/MappingReviewPage'));
 const DeadLetterQueuePage = lazy(() => import('../components/ingest/DeadLetterQueuePage'));
+const DocTypeProposalsPage = lazy(() => import('../components/ingest/DocTypeProposalsPage'));
 
 // ---------------------------------------------------------------------------
 // Identity helper
@@ -551,6 +552,11 @@ function GatewayDemo({
               <Route path="/ingest/dlq" element={
                 <ErrorBoundary name="IngestDLQ">
                   <DeadLetterQueuePage />
+                </ErrorBoundary>
+              } />
+              <Route path="/ingest/doctype-proposals" element={
+                <ErrorBoundary name="DocTypeProposals">
+                  <DocTypeProposalsPage />
                 </ErrorBoundary>
               } />
               <Route index element={<Navigate to="/previews" replace />} />

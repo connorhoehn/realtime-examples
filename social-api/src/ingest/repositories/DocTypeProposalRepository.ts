@@ -11,7 +11,7 @@
 //   sourceId-status-index       — list pending proposals per source
 //   sourceId-signature-index    — fast lookup for "similar already proposed?"
 
-import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
+import { DynamoDBDocumentClient, ScanCommand } from '@aws-sdk/lib-dynamodb';
 import { BaseRepository } from '../../repositories/BaseRepository';
 import { tableName } from '../../lib/ddb-table-name';
 import type { DocTypeProposalEntry } from '../types';
@@ -50,6 +50,25 @@ export class DocTypeProposalRepository extends BaseRepository
       ExpressionAttributeValues: { ':sourceId': sourceId, ':sig': signature },
     });
     return all.filter((p) => p.status === 'pending');
+  }
+
+  /**
+   * Scan-based list of every pending proposal across all sources. Used by
+   * the operator UI's promotion-queue page when no source filter is set.
+   * v1 scale (≤ a few hundred proposals) — swap to a paged scan once scale
+   * warrants it.
+   */
+  async listAllPending(limit = 200): Promise<DocTypeProposalEntry[]> {
+    const result = await this.docClient.send(
+      new ScanCommand({
+        TableName: this.tableName,
+        FilterExpression: '#status = :status',
+        ExpressionAttributeNames: { '#status': 'status' },
+        ExpressionAttributeValues: { ':status': 'pending' },
+        Limit: Math.min(limit, 500),
+      }),
+    );
+    return (result.Items ?? []) as DocTypeProposalEntry[];
   }
 
   async resolve(
