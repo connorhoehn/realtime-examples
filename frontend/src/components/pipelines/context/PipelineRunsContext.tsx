@@ -593,7 +593,7 @@ function reduceEvent(
         [ev.runId]: {
           ...next,
           currentStepIds: Array.from(
-            new Set([...next.currentStepIds, ev.stepId]),
+            new Set([...(next.currentStepIds ?? []), ev.stepId]),
           ),
         },
       };
@@ -613,7 +613,7 @@ function reduceEvent(
         ...state,
         [ev.runId]: {
           ...next,
-          currentStepIds: next.currentStepIds.filter((id) => id !== ev.stepId),
+          currentStepIds: (next.currentStepIds ?? []).filter((id) => id !== ev.stepId),
         },
       };
     }
@@ -631,7 +631,7 @@ function reduceEvent(
         ...state,
         [ev.runId]: {
           ...next,
-          currentStepIds: next.currentStepIds.filter((id) => id !== ev.stepId),
+          currentStepIds: (next.currentStepIds ?? []).filter((id) => id !== ev.stepId),
         },
       };
     }
@@ -649,7 +649,7 @@ function reduceEvent(
         ...state,
         [ev.runId]: {
           ...next,
-          currentStepIds: next.currentStepIds.filter((id) => id !== ev.stepId),
+          currentStepIds: (next.currentStepIds ?? []).filter((id) => id !== ev.stepId),
         },
       };
     }
@@ -668,7 +668,7 @@ function reduceEvent(
         ...state,
         [ev.runId]: {
           ...next,
-          currentStepIds: next.currentStepIds.filter((id) => id !== ev.stepId),
+          currentStepIds: (next.currentStepIds ?? []).filter((id) => id !== ev.stepId),
         },
       };
     }
