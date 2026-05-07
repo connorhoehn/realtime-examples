@@ -2,15 +2,7 @@
 //
 // Backend-sourced trigger path. POSTs `/api/pipelines/:pipelineId/runs` with
 // the PipelineDefinition inline so the gateway forwards via PipelineBridge to
-// the (currently mocked) PipelineModule without a read-after-write against
-// pipeline storage.
-//
-// Source-mode auto-detection: this hook is the WebSocket-source path. The
-// in-browser MockExecutor path lives on `PipelineRunsContext.triggerRun` —
-// when `getPipelineSource()` returns `'mock'`, callers inside the pipelines
-// tree should prefer that. This hook still works in either mode (the gateway
-// has its own in-memory mock module under `pipeline-service.js`), so call
-// sites that don't have a `PipelineRunsProvider` can use it unconditionally.
+// the PipelineModule without a read-after-write against pipeline storage.
 //
 // On success returns the created `runId`; on failure returns `null` with the
 // reason on `lastError`. The optional `Idempotency-Key` header is forwarded
@@ -19,7 +11,6 @@
 import { useCallback, useState } from 'react';
 import { useIdentityContext } from '../../../contexts/IdentityContext';
 import { loadPipeline } from '../persistence/pipelineStorage';
-import { getPipelineSource } from './usePipelineSource';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -57,8 +48,6 @@ export interface UseTriggerRunReturn {
    * set). Resets to `false` on each new trigger attempt.
    */
   isReplay: boolean;
-  /** Active source mode read at call time. */
-  source: 'mock' | 'websocket';
 }
 
 // ---------------------------------------------------------------------------
@@ -142,5 +131,5 @@ export function useTriggerRun(): UseTriggerRunReturn {
     [baseUrl, idToken],
   );
 
-  return { triggerRun, isTriggering, lastError, isReplay, source: getPipelineSource() };
+  return { triggerRun, isTriggering, lastError, isReplay };
 }

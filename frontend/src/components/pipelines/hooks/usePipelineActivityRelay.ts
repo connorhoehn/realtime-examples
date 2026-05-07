@@ -9,12 +9,10 @@
 //     llm.token events are intentionally dropped: a single LLM stream can fire
 //     hundreds of token events, which would drown the activity feed and the
 //     BigBrotherPanel event list.
-//   - Source-aware: when `EventStreamContext.source === 'websocket'`, Phase 4+
-//     the gateway itself publishes pipeline events onto the activity bus as
-//     the authoritative source. The relay short-circuits in that mode so the
-//     same event isn't published twice (once by the gateway, once by us).
-//     While source === 'mock' (Phase 1 local executor), the relay is the only
-//     path that surfaces pipeline activity in cross-cutting feeds.
+//   - The relay reads from the EventStream (fed by the gateway WS bridge) and
+//     re-publishes a projected detail onto the activity bus so cross-cutting
+//     activity feeds (BigBrotherPanel / ActivityFeed / ActivityPanel) see the
+//     same entries that the pipeline observability surfaces get.
 
 import { useEffect, useRef } from 'react';
 import {
@@ -102,7 +100,7 @@ function buildDetail(
 export function usePipelineActivityRelay(
   activityPublish: (eventType: string, detail: Record<string, unknown>) => void,
 ): void {
-  const { subscribe, source } = useEventStreamContext();
+  const { subscribe } = useEventStreamContext();
 
   // Latest-ref pattern: callers pass a potentially changing closure, but we
   // want to subscribe once — not tear down/re-attach the listener on every
@@ -113,11 +111,6 @@ export function usePipelineActivityRelay(
   }, [activityPublish]);
 
   useEffect(() => {
-    // Short-circuit when the gateway is the source of truth — Phase 4 the
-    // bridge publishes pipeline events directly onto activity:broadcast, so
-    // relaying here would double-publish. See PIPELINES_PLAN.md §13.2.
-    if (source === 'websocket') return;
-
     const cleanup = subscribe('*', (envelope) => {
       // Wildcard handler: the dispatcher passes `{ eventType, payload }`.
       const wild = envelope as WildcardEvent;
@@ -131,5 +124,5 @@ export function usePipelineActivityRelay(
     });
 
     return cleanup;
-  }, [subscribe, source]);
+  }, [subscribe]);
 }

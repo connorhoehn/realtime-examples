@@ -7,11 +7,11 @@
 // triggerBinding is { event: 'webhook', webhookPath: '<same>' }, and fires a
 // run via `usePipelineRuns().triggerRun()` for every match.
 //
-// Phase 1: the EventStream source is the in-browser MockExecutor. The
-// social-api `/hooks/pipeline/:path` route currently logs + 202s; the gateway
-// bridge that would forward incoming webhooks onto the pipeline event source
-// isn't wired yet. As a result, this hook is a dormant subscriber today.
-// TODO Phase 4: wire bridge to forward webhook events.
+// The social-api `/hooks/pipeline/:path` route currently logs + 202s; the
+// gateway bridge that would forward incoming webhooks onto the pipeline
+// event source isn't wired yet. As a result, this hook is a dormant
+// subscriber today.
+// TODO: wire bridge to forward webhook events.
 //
 // Mount once near the top of the tree (AppLayoutInner) so webhook triggers
 // fire from anywhere in the app.

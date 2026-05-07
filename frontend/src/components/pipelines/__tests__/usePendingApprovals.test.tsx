@@ -95,7 +95,7 @@ function wrapper({ children }: { children: React.ReactNode }) {
           sessionToken: null,
         }}
       >
-        <EventStreamProvider source="mock">
+        <EventStreamProvider>
           <PipelineRunsProvider>{children}</PipelineRunsProvider>
         </EventStreamProvider>
       </WebSocketProvider>

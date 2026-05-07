@@ -28,14 +28,13 @@ import NewDocumentModal from './doc-editor/NewDocumentModal';
 import ShortcutsHelp from './shared/ShortcutsHelp';
 import { useDocuments } from '../hooks/useDocuments';
 import { ErrorBoundary } from './ErrorBoundary';
-import { EventStreamProvider } from './pipelines/context/EventStreamContext';
-import { getPipelineSource } from './pipelines/hooks/usePipelineSource';
+import { EventStreamProvider, useEventStreamContext } from './pipelines/context/EventStreamContext';
 import { PipelineRunsProvider } from './pipelines/context/PipelineRunsContext';
 import { useDocumentTriggers } from './pipelines/hooks/useDocumentTriggers';
 import { useWebhookTriggers } from './pipelines/hooks/useWebhookTriggers';
 import { usePendingApprovals } from './pipelines/hooks/usePendingApprovals';
 import { usePipelineActivityRelay } from './pipelines/hooks/usePipelineActivityRelay';
-import { usePipelineSource } from './pipelines/hooks/usePipelineSource';
+import { useWebSocketPipelineEvents } from './pipelines/context/WebSocketEventAdapter';
 import { type PipelineIndexEntry } from './pipelines/persistence/pipelineStorage';
 import { listPipelines } from './pipelines/persistence/pipelineStorageRemote';
 import { ObservabilityProvider } from './observability/context/ObservabilityContext';
@@ -172,12 +171,12 @@ export interface AppLayoutProps {
 /**
  * Wraps the layout body in the pipelines event-stream + runs providers so
  * the cross-pipeline approvals page and the document-trigger hook can
- * share a single runs store for the whole app. Phase 4 will swap the
- * event-stream source to the gateway WS bridge without any changes here.
+ * share a single runs store for the whole app. Events are sourced from the
+ * gateway WS bridge — there is no other producer.
  */
 export function AppLayout(props: AppLayoutProps) {
   return (
-    <EventStreamProvider source={getPipelineSource()}>
+    <EventStreamProvider>
       <PipelineRunsProvider>
         <ObservabilityProvider>
           <AppLayoutInner {...props} />
@@ -272,13 +271,18 @@ function AppLayoutInner({
   // EventStream and fires runs whose triggerBinding matches by webhookPath.
   useWebhookTriggers();
 
-  // Phase 4 WebSocket pipeline source. Dormant unless VITE_PIPELINE_SOURCE=
-  // 'websocket' — in which case this hook subscribes to 'pipeline:all' on
-  // the gateway and forwards decoded envelopes to EventStreamContext. Mounted
-  // here (rather than in GatewayDemo) because this is the first component
-  // inside both <WebSocketProvider> and <EventStreamProvider>, and it covers
-  // all routes (editor + observability + approvals).
-  usePipelineSource();
+  // WebSocket pipeline source — the only event producer. Subscribes to
+  // 'pipeline:all' on the gateway and forwards decoded envelopes to
+  // EventStreamContext. Mounted here (rather than in GatewayDemo) because
+  // this is the first component inside both <WebSocketProvider> and
+  // <EventStreamProvider>, and it covers all routes (editor + observability
+  // + approvals).
+  const { dispatchEnvelope } = useEventStreamContext();
+  useWebSocketPipelineEvents({
+    channel: 'pipeline:all',
+    onEvent: (env) => dispatchEnvelope(env),
+    enabled: true,
+  });
 
   // Cross-pipeline pending-approvals count — badged in the sub-nav.
   const pendingApprovals = usePendingApprovals();
