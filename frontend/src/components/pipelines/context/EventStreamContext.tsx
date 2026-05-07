@@ -1,9 +1,9 @@
 // frontend/src/components/pipelines/context/EventStreamContext.tsx
 //
 // Single dispatcher for pipeline events. The editor canvas, observability
-// dashboard, and approvals panel all subscribe here. Source is the WebSocket
-// frame handler (default) or MockExecutor (dev fallback). Swapping sources
-// requires no changes to subscribers. See PIPELINES_PLAN.md §13.2.
+// dashboard, and approvals panel all subscribe here. The only producer is
+// the gateway WebSocket bridge (see WebSocketEventAdapter). Tests can also
+// drive `dispatch` / `dispatchEnvelope` directly. See PIPELINES_PLAN.md §13.2.
 //
 // The provider owns a mutable `listeners` ref so subscribe/dispatch don't
 // trigger re-renders. `'*'` subscribers see every event tagged with its
@@ -41,18 +41,18 @@ export interface EventStreamValue {
     handler: (payload: PipelineEventMap[K] | WildcardEvent) => void,
   ): () => void;
   /**
-   * Convenience shim used by the in-browser MockExecutor path. Synthesizes a
+   * Convenience shim for tests / synthetic event sources. Synthesizes a
    * `PipelineWireEvent` (auto-incrementing local `seq`, `sourceNodeId =
-   * 'local-mock'`, `emittedAt = Date.now()`) and forwards to
-   * `dispatchEnvelope` so the mock and the future WS adapter share the exact
-   * same dedupe + fan-out pipeline.
+   * 'local'`, `emittedAt = Date.now()`) and forwards to `dispatchEnvelope`
+   * so synthetic and WS-sourced events share the exact same dedupe +
+   * fan-out pipeline.
    */
   dispatch<K extends keyof PipelineEventMap>(
     type: K,
     payload: PipelineEventMap[K],
   ): void;
   /**
-   * Primary entry point for any envelope-aware producer. Used by the Phase 4+
+   * Primary entry point for any envelope-aware producer. Used by the
    * WebSocket adapter to forward server-supplied envelopes verbatim. Dedupes
    * on `(runId, stepId, seq)` so replays after a ResourceRouter-orphaned run
    * is resumed on a new owner don't double-count. Timestamps are re-stamped
@@ -64,7 +64,6 @@ export interface EventStreamValue {
   subscribeToRun(runId: string): () => void;
   subscribeToAll(): () => void;
   subscribeToApprovals(): () => void;
-  source: 'mock' | 'websocket';
 }
 
 // ---------------------------------------------------------------------------
@@ -109,13 +108,10 @@ function buildDedupeKey(env: PipelineWireEvent): string {
 
 export interface EventStreamProviderProps {
   children: React.ReactNode;
-  /** Event source: 'websocket' (default) or 'mock' (dev fallback). */
-  source?: 'mock' | 'websocket';
 }
 
 export function EventStreamProvider({
   children,
-  source = 'mock',
 }: EventStreamProviderProps) {
   const listeners = useRef<Map<string, Set<AnyHandler>>>(new Map());
   // Insertion-order LRU of seen `(runId, stepId, seq)` triples. We use a plain
@@ -208,14 +204,14 @@ export function EventStreamProvider({
       type: K,
       payload: PipelineEventMap[K],
     ): void => {
-      // Synthesize a local envelope so the mock path and the future WS path
-      // both funnel through `dispatchEnvelope`. Dedupe is a pass-through for
-      // the mock source (seqs are unique by construction).
+      // Synthesize a local envelope so synthetic events (tests, manual
+      // simulation) funnel through `dispatchEnvelope`. Dedupe is a
+      // pass-through for synthetic events (seqs are unique by construction).
       const envelope: PipelineWireEvent<K> = {
         eventType: type,
         payload,
         seq: localSeqCounter.current++,
-        sourceNodeId: 'local-mock',
+        sourceNodeId: 'local',
         emittedAt: Date.now(),
       };
       dispatchEnvelope(envelope);
@@ -245,7 +241,6 @@ export function EventStreamProvider({
       subscribeToRun,
       subscribeToAll,
       subscribeToApprovals,
-      source,
     }),
     [
       subscribe,
@@ -254,7 +249,6 @@ export function EventStreamProvider({
       subscribeToRun,
       subscribeToAll,
       subscribeToApprovals,
-      source,
     ],
   );
 

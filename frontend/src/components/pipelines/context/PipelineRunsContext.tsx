@@ -2,9 +2,8 @@
 //
 // Per-pipeline active + recent runs. Subscribes to `EventStreamContext`
 // via the wildcard channel and folds every event into a `runs` map.
-// Events arrive from the gateway WS bridge (default) or MockExecutor
-// (dev fallback when VITE_PIPELINE_SOURCE=mock). Folding logic is
-// source-agnostic. See PIPELINES_PLAN.md §13.1 / §14.4.
+// Events arrive from the gateway WS bridge — the only source. Folding
+// logic is source-agnostic. See PIPELINES_PLAN.md §13.1 / §14.4.
 
 import React, {
   createContext,
@@ -23,19 +22,14 @@ import type {
 } from '../../../types/pipeline';
 import {
   useEventStream,
-  useEventStreamContext,
   type WildcardEvent,
 } from './EventStreamContext';
-import { ProxyLLMClient } from '../llm/ProxyLLMClient';
 import { retryFromNode } from '../../../api/pipelineRetry';
-import { loadPipeline } from '../persistence/pipelineStorage';
 import { appendRun, listRuns } from '../persistence/runHistory';
 import { listPipelineRuns } from '../../../api/pipelineRuns';
 import { PipelineEditorContext } from './PipelineEditorContext';
-import { getPipelineSource } from '../hooks/usePipelineSource';
 import { useTriggerRun } from '../hooks/useTriggerRun';
 import { usePipelineWsCommands } from './WebSocketEventAdapter';
-import { useWebSocketContext } from '../../../contexts/WebSocketContext';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -83,9 +77,8 @@ export interface PipelineRunsValue {
   /**
    * Retry the most recent failed run from a specific step (per §18.4.4 / §17.6).
    * Finds the newest run that contained `nodeId` AND ended in `failed` AND had
-   * `nodeId` itself fail; spawns a new run with the failed run's context plus
-   * the `_resumeFromStep` marker that MockExecutor uses to seed traversal at
-   * `nodeId` and emit `pipeline.step.skipped` for the upstream nodes. No-op +
+   * `nodeId` itself fail; calls the backend retry-from-node API to spawn a new
+   * run that resumes traversal at `nodeId` and skips upstream nodes. No-op +
    * console.warn when no eligible run is found.
    */
   retryFromStep: (nodeId: string) => Promise<void>;
@@ -167,19 +160,15 @@ export interface PipelineRunsProviderProps {
 }
 
 export function PipelineRunsProvider({ children }: PipelineRunsProviderProps) {
-  const eventStream = useEventStreamContext();
-
   // The editor provider mounts above us in the tree for /pipelines/:id —
   // but this provider is also usable standalone (e.g. observability views
   // that trigger ad-hoc runs). Read the editor context directly so a
   // missing provider is a null (not a throw).
   const editor = useContext(PipelineEditorContext);
 
-  // Phase 4: WebSocket-sourced triggers when VITE_PIPELINE_SOURCE=websocket.
+  // WebSocket-sourced triggers (the only path).
   const { triggerRun: triggerViaHttp } = useTriggerRun();
   const wsCommands = usePipelineWsCommands();
-  const { onMessage } = useWebSocketContext();
-  const pipelineSource = getPipelineSource();
 
   // Seed the in-memory runs map with historical runs for the pipeline in
   // scope so reload doesn't wipe the list view. The seed only runs once on
@@ -187,7 +176,6 @@ export function PipelineRunsProvider({ children }: PipelineRunsProviderProps) {
   const [runs, setRuns] = useState<Record<string, PipelineRun>>({});
   const [loadingHistory, setLoadingHistory] = useState(false);
 
-  const executorsRef = useRef<Map<string, any>>(new Map());
   // Track which runs have already been persisted so we don't re-write the
   // same terminal state every time the reducer returns a new reference.
   const persistedRef = useRef<Set<string>>(new Set());
@@ -249,96 +237,27 @@ export function PipelineRunsProvider({ children }: PipelineRunsProviderProps) {
     }
   }, [runs]);
 
-  // Drop executor refs for runs that have terminated so we don't leak.
-  useEffect(() => {
-    for (const [runId, exec] of executorsRef.current) {
-      const run = runs[runId];
-      if (
-        run &&
-        (run.status === 'completed' ||
-          run.status === 'failed' ||
-          run.status === 'cancelled')
-      ) {
-        executorsRef.current.delete(runId);
-        // MockExecutor has no dispose hook; dropping the reference is enough.
-        void exec;
-      }
-    }
-  }, [runs]);
-
   const triggerRun = useCallback(
     async (
       pipelineId: string,
       payload?: Record<string, unknown>,
     ): Promise<string> => {
-      // Phase 4: trigger via REST so social-api's PipelineModule runs the
-      // pipeline AND registerTrigger pre-populates the runs cache for DDB
-      // persistence. The previous websocket-only path went to the gateway
-      // (a separate process / EventBus) and never reached social-api, so
-      // runs never persisted and the side-pane stayed empty after a click.
-      if (pipelineSource === 'websocket') {
-        const runId = await triggerViaHttp(pipelineId, payload);
-        if (!runId) {
-          throw new Error('Trigger failed (REST POST did not return a runId)');
-        }
-        return runId;
+      // Trigger via REST so social-api's PipelineModule runs the pipeline AND
+      // registerTrigger pre-populates the runs cache for DDB persistence.
+      const runId = await triggerViaHttp(pipelineId, payload);
+      if (!runId) {
+        throw new Error('Trigger failed (REST POST did not return a runId)');
       }
-
-      // Phase 1-3: in-browser MockExecutor path (dev-only fallback).
-      // Lazy-import to avoid bundling in production where websocket is default.
-      const { MockExecutor } = await import('../mock/MockExecutor');
-
-      // Prefer the in-memory definition from the editor so unsaved edits
-      // are reflected in the run; fall back to localStorage otherwise.
-      const definition =
-        (editor?.definition && editor.definition.id === pipelineId
-          ? editor.definition
-          : null) ?? loadPipeline(pipelineId);
-      if (!definition) {
-        throw new Error(`Pipeline ${pipelineId} not found`);
-      }
-
-      // Wire ProxyLLMClient when VITE_USE_REAL_LLM is set (backend proxy available).
-      // Falls back to fixture mode when unset.
-      const llmClient = import.meta.env.VITE_USE_REAL_LLM === 'true'
-        ? new ProxyLLMClient()
-        : undefined;
-
-      const executor = new MockExecutor({
-        definition,
-        triggerPayload: payload,
-        llmClient,
-        onEvent: (type, evtPayload) => {
-          eventStream.dispatch(type, evtPayload);
-        },
-      });
-      executorsRef.current.set(executor.runId, executor);
-      // Fire-and-forget; the event stream drives all state.
-      void executor.run().catch((err) => {
-        // eslint-disable-next-line no-console
-        console.error('[PipelineRuns] executor.run() threw', err);
-      });
-      return executor.runId;
+      return runId;
     },
-    [editor, eventStream, pipelineSource, triggerViaHttp, wsCommands, onMessage],
+    [triggerViaHttp],
   );
 
   const cancelRun = useCallback(
     (runId: string): void => {
-      const exec = executorsRef.current.get(runId);
-      if (exec) {
-        exec.cancel();
-        return;
-      }
-      // Phase 4: when source is 'websocket' and no local executor exists,
-      // send cancel command via WebSocket.
-      if (pipelineSource === 'websocket') {
-        wsCommands.cancelRun(runId);
-        return;
-      }
-      // No local executor and not in websocket mode.
+      wsCommands.cancelRun(runId);
     },
-    [pipelineSource, wsCommands],
+    [wsCommands],
   );
 
   const resolveApproval = useCallback(
@@ -348,40 +267,9 @@ export function PipelineRunsProvider({ children }: PipelineRunsProviderProps) {
       decision: 'approve' | 'reject',
       comment?: string,
     ): void => {
-      const exec = executorsRef.current.get(runId);
-      if (exec) {
-        // MockExecutor doesn't accept comments; dispatch a `recorded` event
-        // tail with the comment so the UI can render it.
-        exec.resolveApproval(runId, stepId, 'local-user', decision);
-        if (comment) {
-          setRuns((prev) => {
-            const run = prev[runId];
-            if (!run) return prev;
-            const step = ensureStep(run, stepId);
-            const approvals: ApprovalRecord[] = [
-              ...(step.approvals ?? []),
-            ];
-            const last = approvals[approvals.length - 1];
-            if (last && !last.comment) {
-              approvals[approvals.length - 1] = { ...last, comment };
-            }
-            return {
-              ...prev,
-              [runId]: withStep(run, stepId, { approvals }),
-            };
-          });
-        }
-        return;
-      }
-      // Phase 4: when source is 'websocket' and no local executor exists,
-      // send resolveApproval command via WebSocket.
-      if (pipelineSource === 'websocket') {
-        wsCommands.resolveApproval(runId, stepId, decision, { comment });
-        return;
-      }
-      // No local executor and not in websocket mode.
+      wsCommands.resolveApproval(runId, stepId, decision, { comment });
     },
-    [pipelineSource, wsCommands],
+    [wsCommands],
   );
 
   // Snapshot the latest runs map for `retryFromStep` so the callback isn't
@@ -414,26 +302,15 @@ export function PipelineRunsProvider({ children }: PipelineRunsProviderProps) {
         return;
       }
 
-      // Phase 4+: when source is 'websocket', call the retry API endpoint
-      if (pipelineSource === 'websocket') {
-        try {
-          await retryFromNode(lastFailed.pipelineId, lastFailed.id, nodeId);
-          // New run will appear via WebSocket events
-        } catch (err) {
-          // eslint-disable-next-line no-console
-          console.error('[PipelineRuns] retryFromNode API failed', err);
-        }
-        return;
+      try {
+        await retryFromNode(lastFailed.pipelineId, lastFailed.id, nodeId);
+        // New run will appear via WebSocket events
+      } catch (err) {
+        // eslint-disable-next-line no-console
+        console.error('[PipelineRuns] retryFromNode API failed', err);
       }
-
-      // Mock path: in-browser executor uses _resumeFromStep marker
-      const ctx = lastFailed.context ?? {};
-      void triggerRun(lastFailed.pipelineId, {
-        ...ctx,
-        _resumeFromStep: nodeId,
-      });
     },
-    [triggerRun, pipelineSource],
+    [],
   );
 
   const triggerDebugRun = useCallback(
@@ -452,28 +329,23 @@ export function PipelineRunsProvider({ children }: PipelineRunsProviderProps) {
 
   const resolveBreakpoint = useCallback(
     (runId: string, stepId: string, action: 'continue' | 'resume_all' = 'continue'): void => {
-      // Phase 4: when source is 'websocket', POST to the resolve endpoint.
-      if (pipelineSource === 'websocket') {
-        const baseUrl = (import.meta.env as Record<string, string>).VITE_SOCIAL_API_URL ?? '';
-        // Find the pipelineId from the run record if available.
-        const run = runsRef.current[runId];
-        const pipelineId = run?.pipelineId ?? 'unknown';
-        void fetch(
-          `${baseUrl}/api/pipelines/${encodeURIComponent(pipelineId)}/runs/${encodeURIComponent(runId)}/breakpoint/${encodeURIComponent(stepId)}/resolve`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ action }),
-          },
-        ).catch((err) => {
-          // eslint-disable-next-line no-console
-          console.error('[PipelineRuns] resolveBreakpoint API failed', err);
-        });
-        return;
-      }
-      // MockExecutor has no breakpoint support; no-op.
+      const baseUrl = (import.meta.env as Record<string, string>).VITE_SOCIAL_API_URL ?? '';
+      // Find the pipelineId from the run record if available.
+      const run = runsRef.current[runId];
+      const pipelineId = run?.pipelineId ?? 'unknown';
+      void fetch(
+        `${baseUrl}/api/pipelines/${encodeURIComponent(pipelineId)}/runs/${encodeURIComponent(runId)}/breakpoint/${encodeURIComponent(stepId)}/resolve`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action }),
+        },
+      ).catch((err) => {
+        // eslint-disable-next-line no-console
+        console.error('[PipelineRuns] resolveBreakpoint API failed', err);
+      });
     },
-    [pipelineSource],
+    [],
   );
 
   const ingestRun = useCallback((run: PipelineRun): void => {

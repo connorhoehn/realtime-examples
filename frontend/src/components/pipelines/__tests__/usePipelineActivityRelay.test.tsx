@@ -6,11 +6,9 @@
 // ActivityFeed / ActivityPanel) see the same entries that the pipeline
 // observability surfaces get.
 //
-// The tests cover three guarantees:
+// The tests cover two guarantees:
 //   1. Run-lifecycle + approval events relay with the documented detail shape.
 //   2. Step-level events (and other noise) are filtered out.
-//   3. When the EventStreamContext source is 'websocket', the relay is a
-//      no-op — Phase 4+ the gateway bridge publishes directly.
 
 import React from 'react';
 import { describe, test, expect, vi } from 'vitest';
@@ -32,12 +30,9 @@ import type { ApprovalNodeData } from '../../../types/pipeline';
  */
 function renderRelay(opts: {
   activityPublish: (eventType: string, detail: Record<string, unknown>) => void;
-  source?: 'mock' | 'websocket';
 }) {
   const wrapper: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-    <EventStreamProvider source={opts.source ?? 'mock'}>
-      {children}
-    </EventStreamProvider>
+    <EventStreamProvider>{children}</EventStreamProvider>
   );
   return renderHook(
     () => {
@@ -157,30 +152,6 @@ describe('usePipelineActivityRelay', () => {
         runId: 'r-5',
         stepId: 's-1',
         token: 'hi',
-        at: 't',
-      });
-    });
-
-    expect(publish).not.toHaveBeenCalled();
-  });
-
-  test("short-circuits when EventStreamContext source === 'websocket' (avoids Phase-4 double-publish)", () => {
-    const publish = vi.fn();
-    const { result } = renderRelay({
-      activityPublish: publish,
-      source: 'websocket',
-    });
-
-    act(() => {
-      result.current.dispatch('pipeline.run.started', {
-        runId: 'r-ws',
-        pipelineId: 'p-ws',
-        triggeredBy: { userId: 'u', triggerType: 'manual', payload: {} },
-        at: 't',
-      });
-      result.current.dispatch('pipeline.run.completed', {
-        runId: 'r-ws',
-        durationMs: 5,
         at: 't',
       });
     });

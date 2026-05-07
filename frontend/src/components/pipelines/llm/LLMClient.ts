@@ -8,8 +8,8 @@
 //     POST /api/pipelines/llm/stream (API key stays server-side)
 //   - FixtureLLMClient: deterministic fixture responses for tests/demos
 //
-// The MockExecutor accepts an optional LLMClient; when provided, execLLM
-// uses it instead of the built-in fixture picker.
+// Used by frontend code that needs to make LLM calls directly (e.g. dev
+// utilities). Production pipeline runs go through the backend.
 
 export type LLMChunk =
   | {

@@ -1,26 +1,22 @@
 // frontend/src/components/pipelines/context/WebSocketEventAdapter.ts
 //
-// Non-invasive WebSocket source adapter for the pipeline EventStreamContext.
+// WebSocket source adapter for the pipeline EventStreamContext.
 //
-// Phase 1 feeds EventStreamContext from the in-browser MockExecutor. Phase 4
-// will feed it from the gateway, which bridges distributed-core's EventBus
-// onto WebSocket frames. This adapter is the bridge on the client side: it
-// subscribes to a gateway channel, decodes incoming `pipeline:event` frames
+// Subscribes to a gateway channel, decodes incoming `pipeline:event` frames
 // into `PipelineWireEvent` envelopes, and hands them to a caller-supplied
-// `onEvent` callback. The caller (see `usePipelineSource`) wires `onEvent`
-// to `EventStreamContext.dispatchEnvelope`.
+// `onEvent` callback. AppLayout wires `onEvent` to
+// `EventStreamContext.dispatchEnvelope`.
 //
 // Design notes:
 //  - Does NOT modify EventStreamContext.tsx. Consumers opt in via a hook
 //    that reads `dispatchEnvelope` and passes it through.
-//  - Default `enabled = false` so the adapter is dormant on every page until
-//    VITE_PIPELINE_SOURCE=websocket flips it on. Phase 1 behavior is
-//    unchanged.
-//  - Gaps in the Phase 1 local-emit wire format (missing seq / sourceNodeId
-//    / emittedAt) are filled with sentinel defaults — dedupe in
+//  - Default `enabled = false` so the adapter stays inert in tests / pages
+//    that don't want to subscribe.
+//  - Gaps in the local-emit wire format (missing seq / sourceNodeId /
+//    emittedAt) are filled with sentinel defaults — dedupe in
 //    dispatchEnvelope still works because each envelope gets a distinct
 //    local-counter-style key from the caller if seq is 0 repeatedly; the
-//    gateway bridge is expected to supply real monotonic seqs in Phase 4.
+//    gateway bridge supplies real monotonic seqs over the wire.
 //  - Handles reconnects by re-subscribing whenever `connectionState`
 //    transitions back to 'connected'.
 
@@ -83,7 +79,6 @@ export interface WebSocketEventAdapterOptions {
  * `onEvent` with each received `pipeline:event` wire envelope. No-op when
  * `enabled === false`.
  *
- * Phase 4: feature-flag via `VITE_PIPELINE_SOURCE=websocket`.
  * Phase 5: may be replaced by an EventSource (SSE) adapter for observability-only clients.
  */
 export function useWebSocketPipelineEvents({
@@ -305,8 +300,8 @@ export function usePipelineWsCommands(): PipelineWsCommands {
 /**
  * Subscribe to the per-run gateway channel `pipeline:run:{runId}` while the
  * caller (typically a run-detail page) is mounted. Complements the global
- * `pipeline:all` firehose subscribed by `usePipelineSource` — distributed-core
- * emits some lifecycle events (e.g. `pipeline:run:orphaned`,
+ * `pipeline:all` firehose subscribed by AppLayout — distributed-core emits
+ * some lifecycle events (e.g. `pipeline:run:orphaned`,
  * `pipeline:run:reassigned`, `pipeline:join:waiting`, `pipeline:join:fired`)
  * on per-run channels in addition to the firehose, so without this hook a
  * client viewing a single run can miss late-arriving membership transitions
@@ -316,8 +311,7 @@ export function usePipelineWsCommands(): PipelineWsCommands {
  *  - Only subscribes when the WS connection is `connected`. Reconnects re-fire
  *    the subscribe automatically because `connectionState` flips back to
  *    `'connected'` after recovery.
- *  - Only active when `enabled` (default: `true`). Gate this on the source
- *    mode at the call site if the caller is mounted in mock-source mode.
+ *  - Only active when `enabled` (default: `true`).
  *  - Sends a best-effort unsubscribe on unmount or `runId` change. If the
  *    socket has already dropped, the unsubscribe is a no-op and the gateway's
  *    session cleanup handles it.

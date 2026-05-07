@@ -37,7 +37,6 @@ import Chip from '../shared/Chip';
 import ConfirmDialog from '../shared/ConfirmDialog';
 import { useRunCost } from './cost/useRunCost';
 import { formatUsd } from './cost/llmPricing';
-import { getPipelineSource } from './hooks/usePipelineSource';
 import { colors } from '../../constants/styles';
 import type { NodeType, PipelineRun } from '../../types/pipeline';
 import { formatDate } from './utils/formatTime';
@@ -179,9 +178,7 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
     return { ...fetched, status: live.status, currentStepIds: live.currentStepIds };
   }, [runs.runs, runId, fetchedRun]);
 
-  usePipelineRunChannelSubscription(runId, {
-    enabled: getPipelineSource() === 'websocket',
-  });
+  usePipelineRunChannelSubscription(runId);
 
   const runCost = useRunCost(run ?? null);
 

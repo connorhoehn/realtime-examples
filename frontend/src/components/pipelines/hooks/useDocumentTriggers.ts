@@ -7,9 +7,7 @@
 // whose triggerBinding matches and invokes `usePipelineRuns().triggerRun()`
 // on each match.
 //
-// Phase 1 uses the MockExecutor fed by the shared EventStreamProvider; the
-// same wiring will forward runs to the gateway in Phase 4 without changing
-// this hook.
+// triggerRun goes through the backend POST /api/pipelines/:id/runs endpoint.
 //
 // Mount at the top of the app — see AppLayout.tsx — so triggers fire from
 // anywhere a `doc.*` activity event is published.

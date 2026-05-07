@@ -5,14 +5,9 @@
 // channel), §18.2 (badge in sub-nav), §18.20 (panel UX).
 //
 // Sources, in priority order:
-//   1. `GET /api/observability/dashboard?include=pendingApprovals` — Phase 4+
-//      authoritative source. Fetched once on mount; the WS event stream
-//      keeps it fresh thereafter.
-//   2. `MockExecutor.getPendingApprovals()` aggregated from the per-run
-//      executors in `PipelineRunsContext` — used while
-//      `EventStreamContext.source === 'mock'` so the demo / Phase 1 path
-//      shows pending approvals without a real backend.
-//   3. Event stream — `pipeline:approval:requested` adds rows;
+//   1. `GET /api/pipelines/approvals` — authoritative source. Fetched once on
+//      mount; the WS event stream keeps it fresh thereafter.
+//   2. Event stream — `pipeline:approval:requested` adds rows;
 //      `pipeline:approval:recorded` removes them when the recorded count
 //      meets the request's `requiredCount`.
 //
@@ -230,10 +225,6 @@ export function usePendingApprovalsState(): PendingApprovalsState {
             };
           }
           setApprovalsMap(next);
-        } else if (eventStream.source === 'mock') {
-          // Mock mode fallback: aggregate pending approvals from the
-          // PipelineRunsContext-derived seed (already populated in the
-          // useState initializer). Nothing to do here — the seed stands.
         }
         setIsLoading(false);
       } catch (err) {
@@ -254,7 +245,7 @@ export function usePendingApprovalsState(): PendingApprovalsState {
     return () => {
       cancelled = true;
     };
-  }, [eventStream.source, refreshTick]);
+  }, [refreshTick]);
 
   // -------------------------------------------------------------------------
   // Subscriptions — add on `requested`, remove on `recorded` (when the
