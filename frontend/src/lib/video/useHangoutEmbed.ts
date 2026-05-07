@@ -7,7 +7,7 @@
  */
 
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { Stage, type StageStrategy, SubscribeType, StageEvents, LocalStageStream } from 'amazon-ivs-web-broadcast';
+import { Stage, SubscribeType, StageEvents, LocalStageStream } from '@local-ivs/web-broadcast';
 import type { HangoutParticipant } from './types';
 
 export interface UseHangoutEmbedOptions {
@@ -91,8 +91,8 @@ export function useHangoutEmbed({
         }
 
         // Stage strategy: publish all, subscribe to all
-        const strategy: StageStrategy = {
-          stageStreamsToPublish: (): LocalStageStream[] => localStageStreamsRef.current,
+        const strategy: { stageStreamsToPublish: () => any[]; shouldPublishParticipant: () => boolean; shouldSubscribeToParticipant: () => any } = {
+          stageStreamsToPublish: (): any[] => localStageStreamsRef.current,
           shouldPublishParticipant: () => true,
           shouldSubscribeToParticipant: () => SubscribeType.AUDIO_VIDEO,
         };
@@ -100,8 +100,8 @@ export function useHangoutEmbed({
         const stage = new Stage(stageToken, strategy);
         stageRef.current = stage;
 
-        // Participant joined
-        stage.on(StageEvents.STAGE_PARTICIPANT_JOINED, (p: any) => {
+        // Participant published (remote media available)
+        stage.on(StageEvents.STAGE_PARTICIPANT_PUBLISHED, (p: any) => {
           if (!mounted || p.isLocal) return;
           setParticipants((prev) => [
             ...prev,
@@ -121,18 +121,21 @@ export function useHangoutEmbed({
           setParticipants((prev) => prev.filter((x) => x.participantId !== p.id));
         });
 
-        // Participant streams added — separate screen share from camera/mic
+        // Participant streams added — separate screen share from camera/mic.
+        // @local-ivs emits MediaStream objects (not LocalStageStream wrappers).
         stage.on(StageEvents.STAGE_PARTICIPANT_STREAMS_ADDED, (p: any, streams: any[]) => {
           if (!mounted || p.isLocal) return;
           const screenTracks: MediaStreamTrack[] = [];
           const cameraTracks: MediaStreamTrack[] = [];
           for (const s of streams) {
-            const track = s.mediaStreamTrack as MediaStreamTrack | undefined;
-            if (!track) continue;
-            if (track.contentHint === 'detail' || track.label?.toLowerCase().includes('screen')) {
-              screenTracks.push(track);
-            } else {
-              cameraTracks.push(track);
+            // @local-ivs passes MediaStream instances; extract tracks from each
+            const tracks: MediaStreamTrack[] = s.getTracks ? s.getTracks() : [];
+            for (const track of tracks) {
+              if (track.contentHint === 'detail' || track.label?.toLowerCase().includes('screen')) {
+                screenTracks.push(track);
+              } else {
+                cameraTracks.push(track);
+              }
             }
           }
           const cameraStream = cameraTracks.length > 0 ? new MediaStream(cameraTracks) : undefined;
@@ -150,7 +153,7 @@ export function useHangoutEmbed({
         });
 
         // Join
-        await stage.join();
+        await stage.join({ endpoint: import.meta.env.VITE_VIDEO_ENDPOINT });
 
         if (!mounted) {
           stage.leave();
@@ -205,8 +208,8 @@ export function useHangoutEmbed({
     if (!localStreamRef.current) return;
     const audioTrack = localStreamRef.current.getAudioTracks()[0];
     if (audioTrack) audioTrack.enabled = !muted;
-    localStageStreamsRef.current.forEach((lss) => {
-      if (lss.mediaStreamTrack.kind === 'audio') lss.setMuted(muted);
+    localStageStreamsRef.current.forEach((lss: any) => {
+      if (lss.getMediaStreamTrack().kind === 'audio') lss.setMuted(muted);
     });
   }, []);
 
@@ -226,7 +229,7 @@ export function useHangoutEmbed({
         const cameraStageStream = new LocalStageStream(cameraVideoTrack);
         // Replace: keep audio, swap video back to camera
         localStageStreamsRef.current = [
-          ...localStageStreamsRef.current.filter((lss) => lss.mediaStreamTrack.kind === 'audio'),
+          ...localStageStreamsRef.current.filter((lss: any) => lss.getMediaStreamTrack().kind === 'audio'),
           cameraStageStream,
         ];
       }
@@ -249,7 +252,7 @@ export function useHangoutEmbed({
 
       // SWAP: replace camera video with screen video (keep audio)
       localStageStreamsRef.current = [
-        ...localStageStreamsRef.current.filter((lss) => lss.mediaStreamTrack.kind === 'audio'),
+        ...localStageStreamsRef.current.filter((lss: any) => lss.getMediaStreamTrack().kind === 'audio'),
         screenStageStream,
       ];
       stageRef.current?.refreshStrategy();
@@ -269,8 +272,8 @@ export function useHangoutEmbed({
     if (!localStreamRef.current) return;
     const videoTrack = localStreamRef.current.getVideoTracks()[0];
     if (videoTrack) videoTrack.enabled = enabled;
-    localStageStreamsRef.current.forEach((lss) => {
-      if (lss.mediaStreamTrack.kind === 'video') lss.setMuted(!enabled);
+    localStageStreamsRef.current.forEach((lss: any) => {
+      if (lss.getMediaStreamTrack().kind === 'video') lss.setMuted(!enabled);
     });
   }, []);
 

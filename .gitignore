@@ -6,6 +6,7 @@
 !test/**/*.js
 !scripts/**/*.js
 *.d.ts
+!frontend/src/vite-env.d.ts
 
 # Dependencies
 node_modules/
