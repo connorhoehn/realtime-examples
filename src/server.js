@@ -1,5 +1,5 @@
 // server.js - Distributed WebSocket Gateway with Node Sharding
-// v2 — GatewayRunPersistence wired
+// v3 — gateway-side PipelineModule deleted; pipeline-relay installed (task #2200)
 const WebSocket = require("ws");
 const redis = require("redis");
 const http = require("http");
@@ -35,7 +35,7 @@ const SocialService = require("./services/social-service");
 const ActivityService = require("./services/activity-service");
 const DocumentEventsService = require("./services/document-events-service");
 const PipelineService = require("./services/pipeline-service");
-const { PipelineBridge, bindPipelineModule } = require("./pipeline-bridge/pipeline-bridge");
+const { PipelineBridge } = require("./pipeline-bridge/pipeline-bridge");
 const IngestService = require("./services/ingest-service");
 const { IngestBridge } = require("./ingest-bridge/ingest-bridge");
 
@@ -1071,240 +1071,6 @@ class DistributedWebSocketServer {
             });
     }
 
-    /**
-     * Wire the distributed-core PipelineModule into PipelineService so
-     * trigger / cancel / resolveApproval / getRun / getHistory /
-     * resumeFromStep go through the real executor instead of the in-memory
-     * mock shim.
-     *
-     * Non-blocking: if distributed-core is not available or the cluster is
-     * not enabled, we log a warning and leave the mock fallback in place.
-     * The gateway continues to work either way.
-     */
-    _wirePipelineModule(pipelineService) {
-        // Ensure the WAL data directory exists (gitignored).
-        const dataDir = path.join(__dirname, 'data');
-        try {
-            if (!fs.existsSync(dataDir)) {
-                fs.mkdirSync(dataDir, { recursive: true });
-            }
-        } catch (err) {
-            this.logger.warn('Failed to create data/ directory for pipeline WAL', {
-                error: err && err.message,
-            });
-        }
-
-        // eslint-disable-next-line global-require
-        const { getRoomOwnershipService } = require('./services/room-ownership-service');
-        Promise.resolve()
-            .then(() => getRoomOwnershipService({ logger: this.logger }))
-            .then(async (svc) => {
-                // The room-ownership bootstrap gives us a Cluster facade
-                // (when ownership routing is enabled). We need its pubsub
-                // and clusterManager to initialize PipelineModule.
-                const cluster = svc && svc.shutdown && svc._cluster
-                    ? svc._cluster
-                    : null;
-                // If no cluster, try to grab it from the bootstrap result
-                // stashed on the singleton.
-                const clusterFacade = cluster
-                    || (svc && svc.clusterHandle)
-                    || null;
-
-                // Fallback: construct a minimal standalone context so
-                // PipelineModule can initialize without the full cluster.
-                // This is the common path when ownership routing is
-                // disabled (WSG_ENABLE_OWNERSHIP_ROUTING != "true").
-                let PipelineModule, FixtureLLMClient;
-                try {
-                    // eslint-disable-next-line global-require
-                    ({ PipelineModule, FixtureLLMClient } = require('distributed-core'));
-                } catch (loadErr) {
-                    this.logger.warn(
-                        '[pipeline] distributed-core not available; PipelineModule wiring skipped — using mock fallback',
-                        { error: loadErr && loadErr.message },
-                    );
-                    return;
-                }
-
-                // Build a minimal ApplicationModuleContext. When the full
-                // cluster facade is available we use its pubsub +
-                // clusterManager; otherwise we construct in-memory stubs.
-                const { EventEmitter: EE } = require('events');
-                const nodeId = (clusterFacade && clusterFacade.clusterManager)
-                    ? clusterFacade.clusterManager.localNodeId
-                    : `wsg-pipeline-${Date.now()}`;
-
-                let pubsub;
-                if (clusterFacade && clusterFacade.pubsub) {
-                    pubsub = clusterFacade.pubsub;
-                } else {
-                    // Construct a minimal in-memory PubSub stub for the
-                    // PipelineModule's EventBus. The EventBus only needs
-                    // subscribe/unsubscribe/publish — same pattern used by
-                    // distributed-core's own test harness.
-                    const handlers = new Map();
-                    let counter = 0;
-                    pubsub = {
-                        subscribe(_topic, handler) {
-                            counter++;
-                            const id = `ps-${counter}`;
-                            handlers.set(id, handler);
-                            return id;
-                        },
-                        unsubscribe(id) { handlers.delete(id); },
-                        async publish(topic, payload) {
-                            const meta = {
-                                publisherNodeId: nodeId,
-                                messageId: String(Date.now()),
-                                timestamp: Date.now(),
-                                topic,
-                            };
-                            await Promise.all(
-                                Array.from(handlers.values()).map((h) => h(topic, payload, meta)),
-                            );
-                        },
-                    };
-                }
-
-                const stubEvents = new EE();
-                const clusterManager = (clusterFacade && clusterFacade.clusterManager)
-                    ? clusterFacade.clusterManager
-                    : {
-                        localNodeId: nodeId,
-                        on: stubEvents.on.bind(stubEvents),
-                        off: stubEvents.off.bind(stubEvents),
-                        emit: stubEvents.emit.bind(stubEvents),
-                    };
-
-                const context = {
-                    clusterManager,
-                    resourceRegistry: {
-                        registerResourceType: () => {},
-                        getResourcesByType: () => [],
-                    },
-                    topologyManager: {},
-                    moduleRegistry: {
-                        registerModule: async () => {},
-                        unregisterModule: async () => {},
-                        getModule: () => undefined,
-                        getAllModules: () => [],
-                        getModulesByResourceType: () => [],
-                    },
-                    configuration: { pubsub },
-                    logger: {
-                        info: (...a) => this.logger.info('[PipelineModule]', ...a),
-                        warn: (...a) => this.logger.warn('[PipelineModule]', ...a),
-                        error: (...a) => this.logger.error('[PipelineModule]', ...a),
-                        debug: (...a) => this.logger.debug && this.logger.debug('[PipelineModule]', ...a),
-                    },
-                };
-
-                const llmProvider = process.env.PIPELINE_LLM_PROVIDER || 'bedrock';
-                let llmClient;
-                if (llmProvider === 'claude-code') {
-                    const { ClaudeCodeLLMClient } = require('./pipeline-bridge/claude-code-llm-client');
-                    llmClient = new ClaudeCodeLLMClient();
-                    this.logger.info('[Pipeline] Using claude-code LLM provider');
-                } else {
-                    const { BedrockLLMClient } = require('./pipeline-bridge/bedrock-llm-client');
-                    llmClient = new BedrockLLMClient();
-                    this.logger.info('[Pipeline] Using bedrock LLM provider');
-                }
-                const pipelineModule = new PipelineModule({
-                    moduleId: 'pipeline',
-                    moduleName: 'Pipeline',
-                    version: '1.0.0',
-                    resourceTypes: ['pipeline-run'],
-                    configuration: {},
-                    llmClient,
-                    walFilePath: path.join(dataDir, 'pipeline-wal'),
-                    checkpointEveryN: 10,
-                    actionApiBaseUrl: process.env.ACTION_API_BASE_URL || 'http://localhost:3001',
-                });
-
-                await pipelineModule.initialize(context);
-                await pipelineModule.start();
-
-                // Use the existing bindPipelineModule helper to wire
-                // setPipelineModule + setCancelHandler + setResolveApprovalHandler.
-                bindPipelineModule(pipelineService, pipelineModule);
-
-                // Wire metrics subscriber to EventBus (task #371).
-                const { subscribePipelineMetrics } = require('./pipeline-metrics-subscriber');
-                // Import metrics recording functions from social-api.
-                // In production, social-api runs as separate process; here we import
-                // directly for single-process dev mode. Multi-process setups would
-                // export metrics via gateway's own registry.
-                try {
-                    // eslint-disable-next-line global-require
-                    const socialApiMetrics = require('../social-api/src/observability/metrics');
-                    const eventBus = pipelineModule.getEventBus && pipelineModule.getEventBus();
-                    if (eventBus && typeof eventBus.subscribeAll === 'function') {
-                        const unsubscribe = subscribePipelineMetrics(
-                            eventBus,
-                            {
-                                recordPipelineStepDuration: socialApiMetrics.recordPipelineStepDuration,
-                                recordPipelineRunInflightDelta: socialApiMetrics.recordPipelineRunInflightDelta,
-                                recordPipelineApprovalPendingDelta: socialApiMetrics.recordPipelineApprovalPendingDelta,
-                                recordLLMTokens: socialApiMetrics.recordLLMTokens,
-                            },
-                            this.logger,
-                        );
-                        // Stash unsubscribe for shutdown.
-                        this._pipelineMetricsUnsubscribe = unsubscribe;
-                    }
-                } catch (metricsErr) {
-                    this.logger.warn('[pipeline] metrics subscriber wiring failed; continuing without detailed telemetry', {
-                        error: metricsErr && metricsErr.message,
-                    });
-                }
-
-                // Bridge PipelineModule EventBus → pipelineEventSource so
-                // PipelineBridge can fan events to WebSocket clients (task #747).
-                const eventBus = pipelineModule.getEventBus && pipelineModule.getEventBus();
-                if (eventBus && typeof eventBus.subscribeAll === 'function') {
-                    const unsubscribe = eventBus.subscribeAll((busEvent) => {
-                        // Re-emit on pipelineEventSource so PipelineBridge picks it up.
-                        // The bridge normalizes BusEvent → wire shape in _handleEvent.
-                        if (this.pipelineEventSource && typeof this.pipelineEventSource.emit === 'function') {
-                            this.pipelineEventSource.emit('event', busEvent);
-                        }
-                    });
-                    // Stash unsubscribe for shutdown.
-                    this._pipelineEventBridgeUnsubscribe = unsubscribe;
-                    this.logger.info('[pipeline] EventBus → pipelineEventSource bridge wired');
-                }
-
-                // Gateway-side run persistence — write run state to DDB so the
-                // social-api REST endpoint can serve historical runs.
-                // TODO(γ): remove with task #2200 — file deleted; social-api owns run persistence.
-                try {
-                    const { GatewayRunPersistence } = require('./pipeline-bridge/run-persistence-gateway');
-                    this._gatewayRunPersistence = new GatewayRunPersistence({
-                        eventSource: this.pipelineEventSource,
-                        logger: this.logger,
-                    });
-                    this._gatewayRunPersistence.start();
-                } catch (persistErr) {
-                    this.logger.warn('[pipeline] GatewayRunPersistence failed to start; runs won\'t persist to DDB', {
-                        error: persistErr && persistErr.message,
-                    });
-                }
-
-                // Stash reference for shutdown.
-                this._pipelineModule = pipelineModule;
-
-                this.logger.info('✅ PipelineModule wired from distributed-core — real execution enabled');
-            })
-            .catch((err) => {
-                this.logger.warn(
-                    '[pipeline] PipelineModule wiring failed; continuing with mock fallback',
-                    { error: err && err.message },
-                );
-            });
-    }
-
     _attachPeerMessagingWhenReady() {
         // eslint-disable-next-line global-require
         const { getRoomOwnershipService } = require('./services/room-ownership-service');
@@ -1353,22 +1119,13 @@ class DistributedWebSocketServer {
             this.metricsInterval = null;
         }
 
-        // Unsubscribe EventBus → pipelineEventSource bridge
-        if (this._pipelineEventBridgeUnsubscribe && typeof this._pipelineEventBridgeUnsubscribe === 'function') {
+        // Stop pipeline relay (closes Redis subscriber, detaches from event source)
+        if (typeof this._pipelineRelayStop === 'function') {
             try {
-                this._pipelineEventBridgeUnsubscribe();
-                this._pipelineEventBridgeUnsubscribe = null;
+                await this._pipelineRelayStop();
+                this._pipelineRelayStop = null;
             } catch (err) {
-                this.logger.warn('Error unsubscribing pipeline EventBus bridge:', err.message);
-            }
-        }
-
-        // Stop PipelineModule (if wired from distributed-core)
-        if (this._pipelineModule && typeof this._pipelineModule.stop === 'function') {
-            try {
-                await this._pipelineModule.stop();
-            } catch (err) {
-                this.logger.warn('Error stopping PipelineModule:', err.message);
+                this.logger.warn('Error stopping pipeline relay:', err.message);
             }
         }
 
@@ -1434,22 +1191,13 @@ class DistributedWebSocketServer {
         this.logger.info('🛑 Shutting down WebSocket server...');
 
         try {
-            // Unsubscribe EventBus → pipelineEventSource bridge
-            if (this._pipelineEventBridgeUnsubscribe && typeof this._pipelineEventBridgeUnsubscribe === 'function') {
+            // Stop pipeline relay first so no more events arrive on the source
+            if (typeof this._pipelineRelayStop === 'function') {
                 try {
-                    this._pipelineEventBridgeUnsubscribe();
-                    this._pipelineEventBridgeUnsubscribe = null;
+                    await this._pipelineRelayStop();
+                    this._pipelineRelayStop = null;
                 } catch (err) {
-                    this.logger.warn('Error unsubscribing pipeline EventBus bridge during shutdown:', err.message);
-                }
-            }
-
-            // Stop PipelineModule before bridge so executors finish cleanly
-            if (this._pipelineModule && typeof this._pipelineModule.stop === 'function') {
-                try {
-                    await this._pipelineModule.stop();
-                } catch (err) {
-                    this.logger.warn('Error stopping PipelineModule during shutdown:', err.message);
+                    this.logger.warn('Error stopping pipeline relay during shutdown:', err.message);
                 }
             }
 
