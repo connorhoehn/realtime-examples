@@ -51,6 +51,83 @@ const TERMINAL_RUN_EVENTS = new Set([
   'pipeline.run.cancelled',
 ]);
 
+// ---------------------------------------------------------------------------
+// Dual-emit alias suppression (hub task #2210)
+// ---------------------------------------------------------------------------
+//
+// distributed-core's PipelineExecutor dual-publishes every lifecycle event
+// under both the canonical colon-form (e.g. `pipeline:run:started`) and a
+// deprecated dot-form alias (e.g. `pipeline.run.started`). The colon-form is
+// canonicalised to dot-form by `mapBusEventToWireEvent`, so for every entry
+// in this set the bridge receives TWO BusEvents that map to the same wire
+// `eventType` with identical payload — only `version` (→ `seq`) differs.
+//
+// Without suppression the gateway emits two `pipeline:event` frames per
+// logical event and EventStreamContext's `(runId, stepId, seq)` dedupe key
+// admits both (their `seq`s differ by 1). Downstream this causes:
+//   - `usePendingApprovals` increments n-of-m approval counts twice per click
+//   - `usePipelineRuns` accumulates `tokensOut` twice on `llm.token`
+//   - any non-idempotent listener double-fires
+//
+// Mirror the alias map in `distributed-core/src/applications/pipeline/
+// PipelineExecutor.ts` (CANONICAL_TO_DEPRECATED). Only the *deprecated form*
+// strings live here — the bridge skips events whose RAW BusEvent.type matches
+// one of these. The canonical colon-form passes through normally and is what
+// the wire frame is built from.
+//
+// Payload-safety note: in the executor's `emit()` helper, the canonical and
+// deprecated publishes pass the SAME payload object reference. Suppressing the
+// deprecated frame loses no information. If DC ever diverges the payloads,
+// this set must be revisited.
+//
+// Keep in sync with CANONICAL_TO_DEPRECATED in PipelineExecutor.ts:
+const DEPRECATED_DUAL_EMIT_ALIASES = new Set([
+  'pipeline.run.started',
+  'pipeline.run.completed',
+  'pipeline.run.failed',
+  'pipeline.run.cancelled',
+  'pipeline.run.orphaned',
+  'pipeline.run.reassigned',
+  'pipeline.run.checkpoint',
+  'pipeline.step.started',
+  'pipeline.step.completed',
+  'pipeline.step.failed',
+  'pipeline.step.skipped',
+  'pipeline.step.cancelled',
+  'pipeline.llm.prompt',
+  'pipeline.llm.token',
+  'pipeline.llm.response',
+  'pipeline.llm.stream.opened',
+  'pipeline.approval.requested',
+  'pipeline.approval.recorded',
+  'pipeline.run.paused',
+  'pipeline.run.resumed',
+  'pipeline.run.resumeFromStep',
+  'pipeline.run.retry',
+  'pipeline.join.waiting',
+  'pipeline.join.fired',
+  // pipeline:step:heartbeat and pipeline:run:stuck have no deprecated alias —
+  // they are new in v0.14.3 and were never published under the old naming.
+]);
+
+/**
+ * True when `busEvent` is the deprecated dot-form half of a known dual-emit
+ * pair from distributed-core's PipelineExecutor. Identified by the RAW
+ * `busEvent.type` string (no colon-form-to-dot canonicalisation) — colon-form
+ * canonical events do NOT match this set even though they map to the same
+ * wire `eventType` after `mapBusEventToWireEvent`.
+ *
+ * @param {{ type?: string }} busEvent
+ * @returns {boolean}
+ */
+function isDeprecatedDualEmitAlias(busEvent) {
+  return !!(
+    busEvent &&
+    typeof busEvent.type === 'string' &&
+    DEPRECATED_DUAL_EMIT_ALIASES.has(busEvent.type)
+  );
+}
+
 // Interpretation thresholds for the per-run histogram summary. Tuned against
 // the "steady stream ≈ 40 tok/s" assumption; tighten once real histogram data
 // is available.
@@ -211,6 +288,16 @@ class PipelineBridge {
         // Phase 4 distributed-core delivers a single BusEvent<T> argument.
         // Phase 1 callers may invoke (eventType, payload). Handle both.
         if (isBusEvent(arg1)) {
+          // Suppress the deprecated dot-form half of DC's dual-emit pairs
+          // (hub#2210). The canonical colon-form publish for the same logical
+          // event always arrives separately and is what the wire frame is
+          // built from.
+          if (isDeprecatedDualEmitAlias(arg1)) {
+            this.logger.debug?.(
+              `[pipeline-bridge] suppressing deprecated dual-emit alias type=${arg1.type}`,
+            );
+            return;
+          }
           this._handleEvent(mapBusEventToWireEvent(arg1));
         } else {
           this._handleEvent({ eventType: arg1, payload: arg2 });
@@ -301,6 +388,14 @@ class PipelineBridge {
 
     // Normalize: if upstream emitted a raw BusEvent, map it to wire shape.
     if (!evt.eventType && isBusEvent(evt)) {
+      // Suppress dual-emit deprecated alias half (hub#2210) before mapping —
+      // see DEPRECATED_DUAL_EMIT_ALIASES for the rationale and contract.
+      if (isDeprecatedDualEmitAlias(evt)) {
+        this.logger.debug?.(
+          `[pipeline-bridge] suppressing deprecated dual-emit alias type=${evt.type}`,
+        );
+        return;
+      }
       evt = mapBusEventToWireEvent(evt);
     }
 
@@ -660,4 +755,6 @@ module.exports = {
   bindPipelineModule,
   mapBusEventToWireEvent,
   isBusEvent,
+  isDeprecatedDualEmitAlias,
+  DEPRECATED_DUAL_EMIT_ALIASES,
 };

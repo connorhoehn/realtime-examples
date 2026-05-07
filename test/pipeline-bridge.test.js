@@ -12,6 +12,8 @@ const {
     bindPipelineModule,
     mapBusEventToWireEvent,
     isBusEvent,
+    isDeprecatedDualEmitAlias,
+    DEPRECATED_DUAL_EMIT_ALIASES,
 } = require('../src/pipeline-bridge/pipeline-bridge');
 
 class StubPipelineService {
@@ -202,9 +204,12 @@ describe('PipelineBridge BusEvent normalization', () => {
         const ps = new StubPipelineService();
         const bridge = new PipelineBridge({ eventSource: src, pipelineService: ps });
         bridge.start();
+        // Use the canonical colon-form: the dot-form alias is now suppressed
+        // by hub#2210 (it's the deprecated half of DC's dual-emit pair). The
+        // bridge's :→. canonicalisation still produces a dot-form wire eventType.
         captured({
             id: 'evt-1',
-            type: 'pipeline.run.started',
+            type: 'pipeline:run:started',
             payload: { runId: 'r42' },
             timestamp: Date.now(),
             sourceNodeId: 'node-x',
@@ -213,6 +218,9 @@ describe('PipelineBridge BusEvent normalization', () => {
         const channels = ps.emitted.map((e) => e.channel);
         expect(channels).toContain('pipeline:run:r42');
         expect(channels).toContain('pipeline:all');
+        // Wire eventType is dot-form even though the BusEvent was colon-form.
+        const runFrame = ps.emitted.find((e) => e.channel === 'pipeline:run:r42');
+        expect(runFrame.eventType).toBe('pipeline.run.started');
         bridge.stop();
     });
 
@@ -221,11 +229,11 @@ describe('PipelineBridge BusEvent normalization', () => {
         const ps = new StubPipelineService();
         const bridge = new PipelineBridge({ eventSource: src, pipelineService: ps });
         bridge.start();
-        // Some upstreams (or future test fixtures) may emit BusEvent shapes
-        // directly on the 'event' channel — bridge should handle both.
+        // Canonical colon-form on the 'event' channel — the dot-form alias is
+        // suppressed by hub#2210 in this exact same code path.
         src.emit('event', {
             id: 'e',
-            type: 'pipeline.approval.requested',
+            type: 'pipeline:approval:requested',
             payload: { runId: 'r5', stepId: 's1' },
             timestamp: Date.now(),
             sourceNodeId: 'n',
@@ -235,6 +243,262 @@ describe('PipelineBridge BusEvent normalization', () => {
         expect(channels).toContain('pipeline:run:r5');
         expect(channels).toContain('pipeline:all');
         expect(channels).toContain('pipeline:approvals');
+        bridge.stop();
+    });
+});
+
+describe('PipelineBridge dual-emit alias suppression (hub#2210)', () => {
+    /**
+     * distributed-core's PipelineExecutor dual-publishes every lifecycle event
+     * under both the canonical colon-form (e.g. `pipeline:run:started`) and a
+     * deprecated dot-form alias (e.g. `pipeline.run.started`). Without
+     * suppression at the bridge, the gateway emits TWO `pipeline:event` frames
+     * per logical event, which defeats EventStreamContext's
+     * `(runId, stepId, seq)` dedupe key (the `seq`s differ by 1) and causes
+     * downstream double-fire (n-of-m approvals double-increment, llm.token
+     * accumulators double-count, etc.).
+     *
+     * The bridge filters by raw `BusEvent.type`: deprecated dot-form aliases
+     * are dropped; canonical colon-form events pass through and become the
+     * sole wire frame for that logical event.
+     */
+
+    function silentLogger() {
+        return { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() };
+    }
+
+    test('isDeprecatedDualEmitAlias matches every known dot-form alias', () => {
+        // Spot-check the four pairs the audit doc explicitly named, plus a
+        // sampling across run/step/llm/approval/join families.
+        for (const t of [
+            'pipeline.run.started',
+            'pipeline.run.completed',
+            'pipeline.run.orphaned',
+            'pipeline.run.reassigned',
+            'pipeline.run.resumeFromStep',
+            'pipeline.step.completed',
+            'pipeline.llm.token',
+            'pipeline.approval.recorded',
+            'pipeline.join.fired',
+        ]) {
+            expect(isDeprecatedDualEmitAlias({ type: t })).toBe(true);
+        }
+    });
+
+    test('isDeprecatedDualEmitAlias does NOT match canonical colon-form types', () => {
+        for (const t of [
+            'pipeline:run:started',
+            'pipeline:run:resume-from-step',
+            'pipeline:approval:recorded',
+            'pipeline:llm:token',
+        ]) {
+            expect(isDeprecatedDualEmitAlias({ type: t })).toBe(false);
+        }
+    });
+
+    test('isDeprecatedDualEmitAlias is safe on bad input', () => {
+        expect(isDeprecatedDualEmitAlias(null)).toBe(false);
+        expect(isDeprecatedDualEmitAlias(undefined)).toBe(false);
+        expect(isDeprecatedDualEmitAlias({})).toBe(false);
+        expect(isDeprecatedDualEmitAlias({ type: 42 })).toBe(false);
+        expect(isDeprecatedDualEmitAlias({ type: 'unrelated.event' })).toBe(false);
+    });
+
+    test('alias set covers every entry the executor dual-emits (kept in sync with PipelineExecutor.ts)', () => {
+        // Mirrors CANONICAL_TO_DEPRECATED in
+        // distributed-core/src/applications/pipeline/PipelineExecutor.ts.
+        // If DC adds a new dual-emitted pair, the bridge must learn about it
+        // here or the deprecated half will leak through and cause double-fire.
+        const expected = new Set([
+            'pipeline.run.started',
+            'pipeline.run.completed',
+            'pipeline.run.failed',
+            'pipeline.run.cancelled',
+            'pipeline.run.orphaned',
+            'pipeline.run.reassigned',
+            'pipeline.run.checkpoint',
+            'pipeline.step.started',
+            'pipeline.step.completed',
+            'pipeline.step.failed',
+            'pipeline.step.skipped',
+            'pipeline.step.cancelled',
+            'pipeline.llm.prompt',
+            'pipeline.llm.token',
+            'pipeline.llm.response',
+            'pipeline.llm.stream.opened',
+            'pipeline.approval.requested',
+            'pipeline.approval.recorded',
+            'pipeline.run.paused',
+            'pipeline.run.resumed',
+            'pipeline.run.resumeFromStep',
+            'pipeline.run.retry',
+            'pipeline.join.waiting',
+            'pipeline.join.fired',
+        ]);
+        expect(new Set([...DEPRECATED_DUAL_EMIT_ALIASES])).toEqual(expected);
+    });
+
+    test('subscribeAll path: canonical + deprecated pair yields exactly ONE wire frame per channel', () => {
+        let captured = null;
+        const src = {
+            subscribeAll(handler) {
+                captured = handler;
+                return () => { captured = null; };
+            },
+        };
+        const ps = new StubPipelineService();
+        const bridge = new PipelineBridge({
+            eventSource: src,
+            pipelineService: ps,
+            logger: silentLogger(),
+        });
+        bridge.start();
+
+        const payload = { runId: 'r-dual-1', pipelineId: 'p1', at: '2026-05-06T00:00:00.000Z' };
+
+        // Canonical colon-form publish (version=N).
+        captured({
+            id: 'evt-canon',
+            type: 'pipeline:run:started',
+            payload,
+            timestamp: 1714000000000,
+            sourceNodeId: 'node-x',
+            version: 10,
+        });
+
+        // Deprecated dot-form alias publish (version=N+1, same payload).
+        captured({
+            id: 'evt-alias',
+            type: 'pipeline.run.started',
+            payload,
+            timestamp: 1714000000001,
+            sourceNodeId: 'node-x',
+            version: 11,
+        });
+
+        // Each canonical event fans to two channels: pipeline:run:{runId} and
+        // pipeline:all. With suppression we expect exactly one (canonical)
+        // frame per channel, never two.
+        const runFrames = ps.emitted.filter((e) => e.channel === 'pipeline:run:r-dual-1');
+        const allFrames = ps.emitted.filter((e) => e.channel === 'pipeline:all');
+        expect(runFrames).toHaveLength(1);
+        expect(allFrames).toHaveLength(1);
+
+        // The surviving frame must be the canonical one — its envelope's seq
+        // mirrors the canonical version (10), not the alias's (11).
+        expect(runFrames[0].eventType).toBe('pipeline.run.started');
+
+        bridge.stop();
+    });
+
+    test('subscribeAll path: deprecated alias arriving alone is suppressed (no frames)', () => {
+        let captured = null;
+        const src = {
+            subscribeAll(handler) {
+                captured = handler;
+                return () => { captured = null; };
+            },
+        };
+        const ps = new StubPipelineService();
+        const bridge = new PipelineBridge({
+            eventSource: src,
+            pipelineService: ps,
+            logger: silentLogger(),
+        });
+        bridge.start();
+
+        captured({
+            id: 'evt-alias-only',
+            type: 'pipeline.approval.recorded',
+            payload: { runId: 'r-x', stepId: 's-1' },
+            timestamp: 1714000000000,
+            sourceNodeId: 'node-x',
+            version: 1,
+        });
+
+        expect(ps.emitted).toHaveLength(0);
+        bridge.stop();
+    });
+
+    test('EventEmitter path: raw BusEvent with deprecated dot-form alias is suppressed', () => {
+        const src = new EventEmitter();
+        const ps = new StubPipelineService();
+        const bridge = new PipelineBridge({
+            eventSource: src,
+            pipelineService: ps,
+            logger: silentLogger(),
+        });
+        bridge.start();
+
+        // Deprecated alias: raw BusEvent shape on the 'event' channel.
+        src.emit('event', {
+            id: 'evt-alias',
+            type: 'pipeline.llm.token',
+            payload: { runId: 'r1', stepId: 's1', token: 'hi' },
+            timestamp: Date.now(),
+            sourceNodeId: 'n',
+            version: 7,
+        });
+
+        expect(ps.emitted).toHaveLength(0);
+
+        // For comparison: an already-shaped PipelineWireEvent (no `type`,
+        // already has `eventType`) MUST still pass through — the suppression
+        // is keyed on raw BusEvent.type, not on the wire eventType, so
+        // gateway-local synthesised events (e.g. handleResumeFromStep's local
+        // emit) keep working.
+        src.emit('event', {
+            eventType: 'pipeline.llm.token',
+            payload: { runId: 'r1', stepId: 's1', token: 'world' },
+            seq: 0,
+            sourceNodeId: 'gateway-local',
+            emittedAt: Date.now(),
+        });
+
+        // Two channels: pipeline:run:r1 + pipeline:all (token isn't an
+        // approval event so no pipeline:approvals fan-out).
+        expect(ps.emitted).toHaveLength(2);
+        expect(ps.emitted.map((e) => e.channel).sort()).toEqual(
+            ['pipeline:all', 'pipeline:run:r1'],
+        );
+
+        bridge.stop();
+    });
+
+    test('canonical colon-form `pipeline:run:resume-from-step` survives suppression and maps to kebab wire form', () => {
+        // hub#2209 + #2210 interplay: DC drops the `resumeFromStep` alias,
+        // canonical colon-form passes through, mapped to dot-form via :→.
+        // The resulting wire eventType is `pipeline.run.resume-from-step`
+        // (kebab) — the frontend WebSocketEventAdapter is responsible for
+        // renaming this to `pipeline.run.resumeFromStep` before dispatch.
+        let captured = null;
+        const src = {
+            subscribeAll(handler) {
+                captured = handler;
+                return () => { captured = null; };
+            },
+        };
+        const ps = new StubPipelineService();
+        const bridge = new PipelineBridge({
+            eventSource: src,
+            pipelineService: ps,
+            logger: silentLogger(),
+        });
+        bridge.start();
+
+        captured({
+            id: 'evt-rfs',
+            type: 'pipeline:run:resume-from-step',
+            payload: { runId: 'r-rfs', fromNodeId: 'n-2', at: '2026-05-06T00:00:00.000Z' },
+            timestamp: 1714000000000,
+            sourceNodeId: 'node-x',
+            version: 5,
+        });
+
+        const runFrames = ps.emitted.filter((e) => e.channel === 'pipeline:run:r-rfs');
+        expect(runFrames).toHaveLength(1);
+        expect(runFrames[0].eventType).toBe('pipeline.run.resume-from-step');
+
         bridge.stop();
     });
 });

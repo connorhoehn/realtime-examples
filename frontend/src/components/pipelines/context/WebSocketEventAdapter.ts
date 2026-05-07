@@ -33,6 +33,42 @@ import type {
 import { useWebSocketContext } from '../../../contexts/WebSocketContext';
 import type { GatewayMessage, PipelineEventFrame } from '../../../types/gateway';
 
+// ---------------------------------------------------------------------------
+// Wire-eventType aliasing (hub task #2209)
+// ---------------------------------------------------------------------------
+//
+// distributed-core publishes the canonical event `pipeline:run:resume-from-step`
+// on its EventBus. The websocket-gateway's `mapBusEventToWireEvent` performs a
+// naïve `:` → `.` substitution, which yields the kebab-form
+// `pipeline.run.resume-from-step` — a name the frontend's PipelineEventMap
+// (and therefore PipelineRunsContext / SimulatorPanel / eventGlyphs) does NOT
+// recognise.
+//
+// Until DC's deprecation window closed, the frontend only saw this event via
+// the dual-emitted dot-form alias `pipeline.run.resumeFromStep` (camelCase).
+// The gateway bridge now suppresses dual-emit deprecated aliases (hub#2210),
+// so without normalisation here this event would be silently dropped.
+//
+// Resolution: accept the canonical kebab-form at the wire boundary and rename
+// it to the in-app canonical (camelCase) so downstream consumers continue to
+// work unchanged. Either form arriving on the wire produces the same in-app
+// envelope. New callers should treat the kebab form as the canonical wire name.
+//
+// Keep this map small — only events whose colon→dot canonicalisation produces
+// a name that doesn't match a PipelineEventMap key need an entry here.
+const WIRE_EVENTTYPE_ALIASES: Readonly<Record<string, keyof PipelineEventMap>> = Object.freeze({
+  'pipeline.run.resume-from-step': 'pipeline.run.resumeFromStep',
+});
+
+/**
+ * Normalise an inbound wire `eventType` to its PipelineEventMap canonical key.
+ * Returns the input unchanged when no alias mapping is registered.
+ */
+function normaliseWireEventType(raw: string): keyof PipelineEventMap {
+  const aliased = WIRE_EVENTTYPE_ALIASES[raw];
+  return (aliased ?? (raw as keyof PipelineEventMap));
+}
+
 export interface WebSocketEventAdapterOptions {
   /** Subscribe to this channel on mount. Default: 'pipeline:all' (observability). */
   channel?: string;
@@ -82,8 +118,14 @@ export function useWebSocketPipelineEvents({
       // Decode the wire envelope, tolerating gaps for the Phase 1 local-emit
       // source. The gateway bridge is expected to supply full envelopes in
       // Phase 4; until then, sentinel defaults keep the dispatch path safe.
-      const eventType = frame.eventType;
-      if (!eventType) return;
+      const rawEventType = frame.eventType;
+      if (!rawEventType) return;
+
+      // Apply wire-form alias map (e.g. kebab `pipeline.run.resume-from-step`
+      // → camel `pipeline.run.resumeFromStep`) so downstream listeners that
+      // key on PipelineEventMap names continue to fire after DC drops the
+      // dual-emitted deprecated dot-form aliases. See WIRE_EVENTTYPE_ALIASES.
+      const eventType = normaliseWireEventType(rawEventType as string);
 
       const envelope: PipelineWireEvent<keyof PipelineEventMap> = {
         eventType,
