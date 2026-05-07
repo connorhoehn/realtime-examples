@@ -359,6 +359,24 @@ class DistributedWebSocketServer {
         });
         this.ingestBridge.start();
 
+        // Wire the ingest-relay (subscribes to Redis `ingest:events` channel
+        // and re-emits onto ingestEventSource for the WS bridge). Decouples
+        // ingest event delivery from social-api being in the same process.
+        try {
+            // eslint-disable-next-line global-require
+            const ingestRelay = require('./ingest-relay');
+            this._ingestRelayStop = ingestRelay.start({
+                eventSource: this.ingestEventSource,
+                redisUrl: config.redis.url,
+                logger: this.logger,
+            });
+            this.logger.info('✅ Ingest relay started');
+        } catch (err) {
+            this.logger.warn('[ingest] relay start failed; WS ingest events will not flow', {
+                error: err && err.message,
+            });
+        }
+
         // Expose on HTTP server for external integrations (e.g. social-api ingest engine).
         if (this.httpServer) {
             this.httpServer.ingestEventSource = this.ingestEventSource;
@@ -1138,6 +1156,16 @@ class DistributedWebSocketServer {
             }
         }
 
+        // Stop ingest relay (closes Redis subscriber)
+        if (typeof this._ingestRelayStop === 'function') {
+            try {
+                await this._ingestRelayStop();
+                this._ingestRelayStop = null;
+            } catch (err) {
+                this.logger.warn('Error stopping ingest relay:', err.message);
+            }
+        }
+
         // Stop ingest bridge (unsubscribe from event source)
         if (this.ingestBridge) {
             try {
@@ -1207,6 +1235,16 @@ class DistributedWebSocketServer {
                     this.pipelineBridge.stop();
                 } catch (err) {
                     this.logger.warn('Error stopping pipeline bridge:', err.message);
+                }
+            }
+
+            // Stop ingest relay
+            if (typeof this._ingestRelayStop === 'function') {
+                try {
+                    await this._ingestRelayStop();
+                    this._ingestRelayStop = null;
+                } catch (err) {
+                    this.logger.warn('Error stopping ingest relay during shutdown:', err.message);
                 }
             }
 

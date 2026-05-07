@@ -14,6 +14,9 @@ import { PipelineRunRepository } from './repositories/PipelineRunRepository';
 import { DLQRepository } from './repositories/DLQRepository';
 import { docClient } from './lib/aws-clients';
 import log from './lib/logger';
+import { RedisIngestEventBus } from './ingest/redis-event-bus';
+import { IngestEngine } from './ingest/engine';
+import { setIngestEngine } from './ingest/engine-singleton';
 
 const port = process.env.PORT ?? '3001';
 
@@ -74,6 +77,48 @@ bootstrapPipeline({ pipelineRunRepository, dlqRepository })
         'all triggers will fall back to in-memory stub and runs will NOT persist',
     );
   });
+
+// ---------------------------------------------------------------------------
+// Ingest engine bootstrap — wires IngestEngine with Redis-backed event bus so
+// progress events flow to the gateway via Redis pub/sub (decoupled from
+// gateway process). Non-fatal: routes return 503 if engine isn't available.
+// ---------------------------------------------------------------------------
+
+let ingestShutdown: (() => Promise<void>) | null = null;
+
+(async () => {
+  try {
+    const { ingestSourceRepo, ingestItemRepo, syncCursorRepo } = await import('./ingest/repositories');
+    const { typedDocumentRepo } = await import('./repositories');
+
+    const eventBus = new RedisIngestEventBus({ logger: log });
+    await eventBus.connect();
+
+    const engine = new IngestEngine({
+      sourceRepository: ingestSourceRepo,
+      itemRepository: ingestItemRepo,
+      cursorRepository: syncCursorRepo,
+      documentRepository: typedDocumentRepo,
+      eventBus,
+    });
+
+    await engine.start();
+    setIngestEngine(engine);
+
+    ingestShutdown = async () => {
+      await engine.stop();
+      await eventBus.disconnect();
+    };
+
+    log.info('IngestEngine bootstrapped (Redis event bus)');
+  } catch (err: unknown) {
+    const e = err as { message?: string };
+    log.error(
+      { errMessage: e?.message },
+      'IngestEngine bootstrap FAILED — ingest routes will return 503',
+    );
+  }
+})();
 
 // ---------------------------------------------------------------------------
 // Pipeline definitions cache — Scan-backed, refreshed every 60s.
@@ -140,6 +185,11 @@ async function shutdown(signal: string): Promise<void> {
   if (pipelineShutdown) {
     try { await pipelineShutdown(); } catch (err) {
       log.error({ err }, 'pipeline shutdown failed');
+    }
+  }
+  if (ingestShutdown) {
+    try { await ingestShutdown(); } catch (err) {
+      log.error({ err }, 'ingest shutdown failed');
     }
   }
   try { await tracingShutdown(); } catch (err) {
