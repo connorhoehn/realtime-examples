@@ -557,6 +557,274 @@ function AttemptCard({ attempt, label }: { attempt: StepAttempt; label: string }
 }
 
 // ---------------------------------------------------------------------------
+// hub#2226 — ContextEditTable: per-key edit affordances for the paused step's
+// input context. Renders one row per top-level key in `inputContext`, plus a
+// "+ Add field" affordance at the bottom. Mutations route through the
+// callbacks supplied by the parent so the dirty buffer stays in sync.
+// ---------------------------------------------------------------------------
+
+interface ContextEditTableProps {
+  inputContext: Record<string, unknown>;
+  buffer: Record<string, unknown>;
+  parseErrors: Record<string, string>;
+  newKeyDraft: { key: string; value: string };
+  setNewKeyDraft: (d: { key: string; value: string }) => void;
+  onCommitNewKey: () => void;
+  onBeginEditKey: (key: string, currentValue: unknown) => void;
+  onSetValue: (key: string, value: unknown) => void;
+  onRemoveKey: (key: string) => void;
+  onParseError: (key: string, msg: string) => void;
+}
+
+function classifyValue(v: unknown): 'string' | 'number' | 'boolean' | 'object' {
+  if (typeof v === 'string') return 'string';
+  if (typeof v === 'number') return 'number';
+  if (typeof v === 'boolean') return 'boolean';
+  return 'object';
+}
+
+const editRowStyle: CSSProperties = {
+  display: 'grid',
+  gridTemplateColumns: '120px 1fr auto',
+  gap: 8,
+  alignItems: 'flex-start',
+  padding: '6px 0',
+  borderBottom: '1px solid #313244',
+};
+
+const editKeyLabelStyle: CSSProperties = {
+  fontSize: 12,
+  color: '#89b4fa',
+  fontWeight: 500,
+  paddingTop: 4,
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
+};
+
+const editInputStyle: CSSProperties = {
+  width: '100%',
+  padding: '4px 6px',
+  fontSize: 12,
+  background: '#11111b',
+  color: '#cdd6f4',
+  border: '1px solid #313244',
+  borderRadius: 3,
+  fontFamily: 'inherit',
+  boxSizing: 'border-box',
+};
+
+const editTextareaStyle: CSSProperties = {
+  ...editInputStyle,
+  minHeight: 60,
+  resize: 'vertical',
+  fontFamily: '"JetBrains Mono", "Fira Code", "SF Mono", Menlo, Consolas, monospace',
+};
+
+function ContextEditTable({
+  inputContext,
+  buffer,
+  parseErrors,
+  newKeyDraft,
+  setNewKeyDraft,
+  onCommitNewKey,
+  onBeginEditKey,
+  onSetValue,
+  onRemoveKey,
+  onParseError,
+}: ContextEditTableProps) {
+  // Union of input-context keys + buffer keys (so newly-added fields render too).
+  const keys = useMemo(() => {
+    const set = new Set<string>([
+      ...Object.keys(inputContext),
+      ...Object.keys(buffer),
+    ]);
+    return Array.from(set);
+  }, [inputContext, buffer]);
+
+  return (
+    <div data-testid="context-edit-table">
+      {keys.map((key) => {
+        const inBuffer = key in buffer;
+        const baseValue = inBuffer ? buffer[key] : inputContext[key];
+        const kind = classifyValue(baseValue);
+        const dirty = inBuffer;
+
+        return (
+          <div key={key} style={editRowStyle} data-testid={`context-edit-row-${key}`}>
+            <span style={{
+              ...editKeyLabelStyle,
+              ...(dirty ? { color: '#a6e3a1', fontWeight: 700 } : {}),
+            }} title={key}>
+              {key}
+              {dirty && (
+                <span style={{ marginLeft: 4, fontSize: 9 }}>●</span>
+              )}
+            </span>
+            <div style={{ minWidth: 0 }}>
+              {kind === 'boolean' ? (
+                <select
+                  data-testid={`context-edit-input-${key}`}
+                  value={String(baseValue as boolean)}
+                  onChange={(e) => onSetValue(key, e.target.value === 'true')}
+                  onFocus={() => onBeginEditKey(key, baseValue)}
+                  style={editInputStyle}
+                >
+                  <option value="true">true</option>
+                  <option value="false">false</option>
+                </select>
+              ) : kind === 'number' ? (
+                <input
+                  data-testid={`context-edit-input-${key}`}
+                  type="number"
+                  value={String(baseValue as number)}
+                  onChange={(e) => {
+                    const n = e.target.value === '' ? 0 : Number(e.target.value);
+                    onSetValue(key, Number.isNaN(n) ? 0 : n);
+                  }}
+                  onFocus={() => onBeginEditKey(key, baseValue)}
+                  style={editInputStyle}
+                />
+              ) : kind === 'string' ? (
+                <input
+                  data-testid={`context-edit-input-${key}`}
+                  type="text"
+                  value={(baseValue as string) ?? ''}
+                  onChange={(e) => onSetValue(key, e.target.value)}
+                  onFocus={() => onBeginEditKey(key, baseValue)}
+                  style={editInputStyle}
+                />
+              ) : (
+                <ObjectEditor
+                  k={key}
+                  initial={baseValue}
+                  onCommit={(v) => onSetValue(key, v)}
+                  onError={(msg) => onParseError(key, msg)}
+                  onFocus={() => onBeginEditKey(key, baseValue)}
+                />
+              )}
+              {parseErrors[key] && (
+                <div
+                  data-testid={`context-edit-parse-error-${key}`}
+                  style={{ color: '#f38ba8', fontSize: 11, marginTop: 4 }}
+                >
+                  {parseErrors[key]}
+                </div>
+              )}
+            </div>
+            <div style={{ display: 'flex', gap: 4 }}>
+              {dirty && (
+                <button
+                  type="button"
+                  data-testid={`context-edit-revert-${key}`}
+                  onClick={() => onRemoveKey(key)}
+                  title="Drop change"
+                  style={{
+                    padding: '2px 6px',
+                    fontSize: 10,
+                    background: 'transparent',
+                    color: '#9399b2',
+                    border: '1px solid #313244',
+                    borderRadius: 3,
+                    cursor: 'pointer',
+                    fontFamily: 'inherit',
+                  }}
+                >
+                  ↺
+                </button>
+              )}
+            </div>
+          </div>
+        );
+      })}
+
+      {/* Add field row */}
+      <div
+        style={{ ...editRowStyle, borderBottom: 'none', marginTop: 8 }}
+        data-testid="context-edit-add-row"
+      >
+        <input
+          data-testid="context-edit-new-key"
+          type="text"
+          placeholder="key"
+          value={newKeyDraft.key}
+          onChange={(e) => setNewKeyDraft({ ...newKeyDraft, key: e.target.value })}
+          style={editInputStyle}
+        />
+        <input
+          data-testid="context-edit-new-value"
+          type="text"
+          placeholder='value (string or JSON)'
+          value={newKeyDraft.value}
+          onChange={(e) => setNewKeyDraft({ ...newKeyDraft, value: e.target.value })}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              onCommitNewKey();
+            }
+          }}
+          style={editInputStyle}
+        />
+        <button
+          type="button"
+          data-testid="context-edit-add-btn"
+          onClick={onCommitNewKey}
+          disabled={!newKeyDraft.key.trim()}
+          style={{
+            padding: '2px 10px',
+            fontSize: 11,
+            fontWeight: 600,
+            background: newKeyDraft.key.trim() ? '#a6e3a1' : 'transparent',
+            color: newKeyDraft.key.trim() ? '#1e1e2e' : '#45475a',
+            border: `1px solid ${newKeyDraft.key.trim() ? '#a6e3a1' : '#313244'}`,
+            borderRadius: 3,
+            cursor: newKeyDraft.key.trim() ? 'pointer' : 'not-allowed',
+            fontFamily: 'inherit',
+          }}
+        >
+          + Add field
+        </button>
+      </div>
+    </div>
+  );
+}
+
+interface ObjectEditorProps {
+  k: string;
+  initial: unknown;
+  onCommit: (v: unknown) => void;
+  onError: (msg: string) => void;
+  onFocus: () => void;
+}
+
+function ObjectEditor({ k, initial, onCommit, onError, onFocus }: ObjectEditorProps) {
+  const [text, setText] = useState<string>(() => {
+    try {
+      return JSON.stringify(initial, null, 2);
+    } catch {
+      return '';
+    }
+  });
+  return (
+    <textarea
+      data-testid={`context-edit-input-${k}`}
+      value={text}
+      onChange={(e) => setText(e.target.value)}
+      onFocus={onFocus}
+      onBlur={() => {
+        try {
+          const parsed = JSON.parse(text);
+          onCommit(parsed);
+        } catch (err) {
+          onError(`Invalid JSON: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }}
+      style={editTextareaStyle}
+    />
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Component
 // ---------------------------------------------------------------------------
 
@@ -570,12 +838,20 @@ export default function ContextInspector({
 }: ContextInspectorProps) {
   const [activeTab, setActiveTab] = useState<TabId>('input');
   const [compareIdx, setCompareIdx] = useState(0);
-  // hub#2226: edit-mode state. Buffer is a flat key→value map seeded from
-  // the input context when the user toggles edit on; mutations stay local
-  // until the parent's Apply combo button runs `applyContextPatch`.
+  // hub#2226: edit-mode state. Buffer is a flat key→value map (the merge
+  // values that will become `{ mode: 'merge', values: editBuffer }`). It is
+  // seeded empty when the user toggles edit on; mutations stay local until
+  // the parent's Apply combo button runs `applyPatch`.
   const [editMode, setEditMode] = useState(false);
   const [editBuffer, setEditBuffer] = useState<Record<string, unknown>>({});
   const [editBufferStepId, setEditBufferStepId] = useState<string | null>(null);
+  // Per-row JSON parse errors for object/array values (textarea blur).
+  const [editParseErrors, setEditParseErrors] = useState<Record<string, string>>({});
+  // Track in-flight new-key drafts (key name + raw value) before commit.
+  const [newKeyDraft, setNewKeyDraft] = useState<{ key: string; value: string }>({
+    key: '',
+    value: '',
+  });
   const [livePrompts, setLivePrompts] = useState<Map<string, string>>(new Map());
   const [liveCheckpoints, setLiveCheckpoints] = useState<Map<string, Record<string, unknown>>>(
     new Map(),
@@ -686,6 +962,128 @@ export default function ContextInspector({
     return new Set(activeSnapshot.newKeys);
   }, [activeSnapshot]);
 
+  // ── hub#2226 edit-mode: gating + buffer wiring ─────────────────────────
+  const isPausedAtActive = !!(
+    run &&
+    run.status === 'paused_at_breakpoint' &&
+    activeStepId &&
+    (run.currentStepIds?.includes(activeStepId) ||
+      // Some snapshots don't keep currentStepIds in sync; fall back to the
+      // step's own status.
+      activeSnapshot?.stepExecution.status === 'running' ||
+      activeSnapshot?.stepExecution.status === 'awaiting' ||
+      activeSnapshot?.stepExecution.status === 'pending')
+  );
+  const editingAllowed = !!editable && !!isPausedAtActive;
+
+  // Reset buffer when the active step changes or the run resumes past it.
+  useEffect(() => {
+    if (!editingAllowed) {
+      if (editMode) setEditMode(false);
+      if (Object.keys(editBuffer).length > 0) setEditBuffer({});
+      if (editBufferStepId) setEditBufferStepId(null);
+      if (Object.keys(editParseErrors).length > 0) setEditParseErrors({});
+    } else if (editBufferStepId && editBufferStepId !== activeStepId) {
+      setEditBuffer({});
+      setEditBufferStepId(null);
+      setEditParseErrors({});
+    }
+    // We deliberately depend on the gating + active-step inputs only; the
+    // setters are stable.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editingAllowed, activeStepId]);
+
+  // Imperative reset hook for the parent (e.g. after a successful Apply).
+  useEffect(() => {
+    if (resetEditBufferKey === undefined) return;
+    setEditBuffer({});
+    setEditBufferStepId(null);
+    setEditParseErrors({});
+    setNewKeyDraft({ key: '', value: '' });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resetEditBufferKey]);
+
+  // Notify parent on every buffer change so it can drive the Apply button.
+  useEffect(() => {
+    if (!editingAllowed || !activeStepId) return;
+    if (!onEditBufferChange) return;
+    if (Object.keys(editBuffer).length === 0) {
+      onEditBufferChange(activeStepId, null);
+    } else {
+      onEditBufferChange(activeStepId, editBuffer);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editBuffer, editingAllowed, activeStepId]);
+
+  const beginEditingKey = useCallback(
+    (key: string, currentValue: unknown) => {
+      setEditBufferStepId(activeStepId);
+      setEditBuffer((prev) => {
+        if (key in prev) return prev;
+        return { ...prev, [key]: currentValue };
+      });
+    },
+    [activeStepId],
+  );
+
+  const setBufferValue = useCallback(
+    (key: string, value: unknown) => {
+      setEditBufferStepId(activeStepId);
+      setEditBuffer((prev) => ({ ...prev, [key]: value }));
+      setEditParseErrors((prev) => {
+        if (!(key in prev)) return prev;
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+    },
+    [activeStepId],
+  );
+
+  const removeBufferKey = useCallback((key: string) => {
+    setEditBuffer((prev) => {
+      if (!(key in prev)) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+    setEditParseErrors((prev) => {
+      if (!(key in prev)) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  }, []);
+
+  const setParseError = useCallback((key: string, msg: string) => {
+    setEditParseErrors((prev) => ({ ...prev, [key]: msg }));
+  }, []);
+
+  const discardChanges = useCallback(() => {
+    setEditBuffer({});
+    setEditBufferStepId(null);
+    setEditParseErrors({});
+    setNewKeyDraft({ key: '', value: '' });
+  }, []);
+
+  const commitNewKey = useCallback(() => {
+    const key = newKeyDraft.key.trim();
+    if (!key) return;
+    // Parse the value text — try JSON first, fall back to string. Empty string
+    // becomes empty string (not undefined) so the user can intentionally set "".
+    let parsed: unknown = newKeyDraft.value;
+    const v = newKeyDraft.value;
+    if (v.trim().length > 0) {
+      try {
+        parsed = JSON.parse(v);
+      } catch {
+        parsed = v;
+      }
+    }
+    setBufferValue(key, parsed);
+    setNewKeyDraft({ key: '', value: '' });
+  }, [newKeyDraft, setBufferValue]);
+
   if (!run || enrichedSnapshots.length === 0) {
     return (
       <div style={panelStyle} data-testid="context-inspector">
@@ -793,13 +1191,76 @@ export default function ContextInspector({
             <div style={emptyStateStyle}>Select a step to inspect</div>
           ) : activeTab === 'input' ? (
             <div>
-              <div style={{ marginBottom: 8, fontSize: 10, color: '#6c7086', fontWeight: 600, textTransform: 'uppercase' }}>
-                Input context{activeSnapshot.stepId ? ` — step ${activeSnapshot.stepId.slice(0, 8)}` : ''}
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+                <div style={{ fontSize: 10, color: '#6c7086', fontWeight: 600, textTransform: 'uppercase' }}>
+                  Input context{activeSnapshot.stepId ? ` — step ${activeSnapshot.stepId.slice(0, 8)}` : ''}
+                </div>
+                {editingAllowed && (
+                  <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                    {editMode && Object.keys(editBuffer).length > 0 && (
+                      <button
+                        type="button"
+                        onClick={discardChanges}
+                        data-testid="context-inspector-discard"
+                        style={{
+                          padding: '2px 8px',
+                          fontSize: 10,
+                          fontWeight: 600,
+                          background: 'transparent',
+                          color: '#f38ba8',
+                          border: '1px solid #313244',
+                          borderRadius: 3,
+                          cursor: 'pointer',
+                          fontFamily: 'inherit',
+                        }}
+                      >
+                        Discard changes
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = !editMode;
+                        setEditMode(next);
+                        if (!next) discardChanges();
+                      }}
+                      data-testid="context-inspector-edit-toggle"
+                      style={{
+                        padding: '2px 8px',
+                        fontSize: 10,
+                        fontWeight: 600,
+                        background: editMode ? '#d97706' : 'transparent',
+                        color: editMode ? '#ffffff' : '#d97706',
+                        border: '1px solid #d97706',
+                        borderRadius: 3,
+                        cursor: 'pointer',
+                        fontFamily: 'inherit',
+                        textTransform: 'uppercase',
+                        letterSpacing: '0.04em',
+                      }}
+                    >
+                      {editMode ? 'Editing' : 'Edit'}
+                    </button>
+                  </div>
+                )}
               </div>
-              {Object.keys(activeSnapshot.inputContext).length === 0 ? (
+              {Object.keys(activeSnapshot.inputContext).length === 0 && !(editingAllowed && editMode) ? (
                 <div style={{ color: '#6c7086', fontSize: 12, fontStyle: 'italic' }}>
                   No input context (first step or no upstream output)
                 </div>
+              ) : editingAllowed && editMode ? (
+                <ContextEditTable
+                  inputContext={activeSnapshot.inputContext}
+                  buffer={editBuffer}
+                  parseErrors={editParseErrors}
+                  newKeyDraft={newKeyDraft}
+                  setNewKeyDraft={setNewKeyDraft}
+                  onCommitNewKey={commitNewKey}
+                  onBeginEditKey={beginEditingKey}
+                  onSetValue={setBufferValue}
+                  onRemoveKey={removeBufferKey}
+                  onParseError={setParseError}
+                />
               ) : (
                 <JsonTree
                   data={activeSnapshot.inputContext}
