@@ -6,13 +6,26 @@ import path from 'path'
 export default defineConfig({
   plugins: [react()],
   envPrefix: ['VITE_'],
+  // ui-components is linked via `file:` and declares react/react-dom as peer deps.
+  // Without dedupe + optimizeDeps.exclude, Vite pre-bundles its video chunk with
+  // a separate copy of React, which crashes any hook call ("Invalid hook call").
+  optimizeDeps: {
+    exclude: ['@connorhoehn/ui-components'],
+  },
   resolve: {
     preserveSymlinks: true,
+    dedupe: ['react', 'react-dom'],
     alias: {
       // Ensure collaboration-cursor's y-prosemirror imports resolve to the
       // same package that @tiptap/extension-collaboration uses internally.
       'y-prosemirror': '@tiptap/y-tiptap',
       '@schemas': path.resolve(__dirname, '../schemas'),
+      // ui-components' video bundle has an unguarded `import 'amazon-ivs-web-broadcast'`
+      // from its useHangoutEmbed code-path. We don't consume that hook (we use a
+      // local @local-ivs adapted copy), but Rollup still resolves the symbol when
+      // tree-shaking the shared video chunk. Alias to the shim so the import
+      // resolves to API-compatible code.
+      'amazon-ivs-web-broadcast': '@local-ivs/web-broadcast',
     },
   },
   build: {

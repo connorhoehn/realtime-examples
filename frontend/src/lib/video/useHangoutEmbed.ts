@@ -8,7 +8,22 @@
 
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { Stage, SubscribeType, StageEvents, LocalStageStream } from '@local-ivs/web-broadcast';
-import type { HangoutParticipant } from './types';
+import type { HangoutParticipant } from '@connorhoehn/ui-components/video';
+
+// Pull the `arn` claim out of a participant JWT without verifying the signature
+// (the SFU verifies it on connect). Used to build channel-prefixed endpoints
+// for WHIP/WHEP/`/ws` — the @local-ivs shim treats `endpoint` as a literal
+// prefix, so the caller is responsible for embedding the channel ARN.
+function decodeArnFromToken(token: string): string | null {
+  try {
+    const payload = token.split('.')[1];
+    const json = atob(payload.replace(/-/g, '+').replace(/_/g, '/'));
+    const claims = JSON.parse(json) as { arn?: string };
+    return claims.arn ?? null;
+  } catch {
+    return null;
+  }
+}
 
 export interface UseHangoutEmbedOptions {
   /** IVS RealTime Stage participant token (from CreateParticipantToken API). */
@@ -90,11 +105,13 @@ export function useHangoutEmbed({
           localVideoRef.current.srcObject = localStream;
         }
 
-        // Stage strategy: publish all, subscribe to all
-        const strategy: { stageStreamsToPublish: () => any[]; shouldPublishParticipant: () => boolean; shouldSubscribeToParticipant: () => any } = {
+        // Stage strategy: publish everything, subscribe to everyone except
+        // ourselves (subscribing to your own WHIP-published stream is a
+        // 409 Conflict on the SFU).
+        const strategy: { stageStreamsToPublish: () => any[]; shouldPublishParticipant: () => boolean; shouldSubscribeToParticipant: (p: { isLocal?: boolean }) => any } = {
           stageStreamsToPublish: (): any[] => localStageStreamsRef.current,
           shouldPublishParticipant: () => true,
-          shouldSubscribeToParticipant: () => SubscribeType.AUDIO_VIDEO,
+          shouldSubscribeToParticipant: (p) => p?.isLocal ? SubscribeType.NONE : SubscribeType.AUDIO_VIDEO,
         };
 
         const stage = new Stage(stageToken, strategy);
@@ -152,8 +169,16 @@ export function useHangoutEmbed({
           );
         });
 
-        // Join
-        await stage.join({ endpoint: import.meta.env.VITE_VIDEO_ENDPOINT });
+        // The shim's per-channel endpoints (WHIP, WHEP, /ws) are all built as
+        // `<endpoint>/<suffix>`, so `endpoint` must already include the channel
+        // path. Decode the participant JWT to pull the ARN claim and assemble
+        // <VIDEO_ENDPOINT>/api/channels/<arn>.
+        const arn = decodeArnFromToken(stageToken);
+        if (!arn) throw new Error('stageToken missing arn claim');
+        const base = import.meta.env.VITE_VIDEO_ENDPOINT;
+        if (!base) throw new Error('VITE_VIDEO_ENDPOINT is not set');
+        const endpoint = `${base.replace(/\/$/, '')}/api/channels/${encodeURIComponent(arn)}`;
+        await stage.join({ endpoint });
 
         if (!mounted) {
           stage.leave();

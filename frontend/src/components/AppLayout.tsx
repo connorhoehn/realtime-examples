@@ -26,6 +26,7 @@ import { ErrorPanel } from './ErrorPanel';
 import { TabbedEventLog } from './TabbedEventLog';
 import NewDocumentModal from './doc-editor/NewDocumentModal';
 import ShortcutsHelp from './shared/ShortcutsHelp';
+import { HangoutOverlay } from './hangout/HangoutOverlay';
 import { useDocuments } from '../hooks/useDocuments';
 import { ErrorBoundary } from './ErrorBoundary';
 import { EventStreamProvider, useEventStreamContext } from './pipelines/context/EventStreamContext';
@@ -243,6 +244,8 @@ function AppLayoutInner({
   const [showShortcuts, setShowShortcuts] = useState(false);
   // Video call docked to sidebar — persists across document navigation
   const [dockedVideoDocId, setDockedVideoDocId] = useState<string | null>(null);
+  // Global hangout overlay — independent of any document, floats over the app shell
+  const [hangoutOpen, setHangoutOpen] = useState(false);
   // Collapsible left sidebar — collapsed state shows a 56px icon strip,
   // not a fully-hidden surface (the previous behavior left the main content
   // edge-to-edge with only an overlay hamburger as the entry point).
@@ -512,6 +515,32 @@ function AppLayoutInner({
               {userEmail}
             </span>
           )}
+          <button
+            onClick={() => setHangoutOpen(true)}
+            disabled={hangoutOpen}
+            title={hangoutOpen ? 'Hangout in progress' : 'Start hangout'}
+            aria-label={hangoutOpen ? 'Hangout in progress' : 'Start hangout'}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              background: hangoutOpen ? (isDark ? '#312e81' : '#e0e7ff') : 'transparent',
+              border: `1px solid ${isDark ? '#475569' : '#e2e8f0'}`,
+              borderRadius: 6,
+              padding: '0.25rem 0.625rem',
+              cursor: hangoutOpen ? 'not-allowed' : 'pointer',
+              fontSize: '0.8125rem',
+              fontWeight: 500,
+              color: hangoutOpen
+                ? (isDark ? '#c7d2fe' : '#1e1b4b')
+                : (isDark ? '#cbd5e1' : '#374151'),
+              opacity: hangoutOpen ? 0.85 : 1,
+              fontFamily: 'inherit',
+            }}
+          >
+            <span style={{ fontSize: 14, lineHeight: 1 }}>📞</span>
+            <span>{hangoutOpen ? 'In Hangout' : 'Hangout'}</span>
+          </button>
           <button
             onClick={toggleTheme}
             title={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
@@ -1132,6 +1161,15 @@ function AppLayoutInner({
       <ShortcutsHelp
         open={showShortcuts}
         onClose={() => setShowShortcuts(false)}
+      />
+
+      {/* Free-floating hangout widget — survives route changes because it's
+          mounted at the AppLayout level. Backed by useVideoCall against a
+          global sentinel session ID, so it doesn't collide with any doc. */}
+      <HangoutOverlay
+        open={hangoutOpen}
+        onClose={() => setHangoutOpen(false)}
+        sendMessage={sendMessage}
       />
     </div>
   );

@@ -5,6 +5,7 @@
 !src/**/*.js
 !test/**/*.js
 !scripts/**/*.js
+!lib/web-broadcast-shim/**/*.js
 *.d.ts
 !frontend/src/vite-env.d.ts
 
