@@ -105,31 +105,48 @@ export function useHangoutEmbed({
           localVideoRef.current.srcObject = localStream;
         }
 
+        // Helper: is this event from the local user? The shim's `p.isLocal`
+        // can be wrong because the @local-ivs participant token doesn't carry
+        // the WHIP-assigned participantId as a JWT claim, so the shim's
+        // local-id detection falls back to `sub`/`arn` and never matches the
+        // `whip-<timestamp>` ID the SFU emits in producer/participant events.
+        // We know the SFU-assigned participantId from platform-api's join
+        // response, so explicit filter:
+        const isLocalEvent = (p: any) =>
+          p?.isLocal === true
+          || p?.id === participantId
+          || p?.participantId === participantId;
+
         // Stage strategy: publish everything, subscribe to everyone except
         // ourselves (subscribing to your own WHIP-published stream is a
         // 409 Conflict on the SFU).
-        const strategy: { stageStreamsToPublish: () => any[]; shouldPublishParticipant: () => boolean; shouldSubscribeToParticipant: (p: { isLocal?: boolean }) => any } = {
+        const strategy: { stageStreamsToPublish: () => any[]; shouldPublishParticipant: () => boolean; shouldSubscribeToParticipant: (p: any) => any } = {
           stageStreamsToPublish: (): any[] => localStageStreamsRef.current,
           shouldPublishParticipant: () => true,
-          shouldSubscribeToParticipant: (p) => p?.isLocal ? SubscribeType.NONE : SubscribeType.AUDIO_VIDEO,
+          shouldSubscribeToParticipant: (p) => isLocalEvent(p) ? SubscribeType.NONE : SubscribeType.AUDIO_VIDEO,
         };
 
         const stage = new Stage(stageToken, strategy);
         stageRef.current = stage;
 
-        // Participant published (remote media available)
+        // Participant published (remote media available). Dedupe by id so a
+        // double-event (the shim plus the SFU's own replay on subscribe) only
+        // produces one row.
         stage.on(StageEvents.STAGE_PARTICIPANT_PUBLISHED, (p: any) => {
-          if (!mounted || p.isLocal) return;
-          setParticipants((prev) => [
-            ...prev,
-            {
-              participantId: p.id,
-              userId: p.attributes?.userId || p.id,
-              isLocal: false,
-              streams: [],
-              isSpeaking: false,
-            },
-          ]);
+          if (!mounted || isLocalEvent(p)) return;
+          setParticipants((prev) => {
+            if (prev.some(x => x.participantId === p.id)) return prev;
+            return [
+              ...prev,
+              {
+                participantId: p.id,
+                userId: p.attributes?.userId || p.id,
+                isLocal: false,
+                streams: [],
+                isSpeaking: false,
+              },
+            ];
+          });
         });
 
         // Participant left
@@ -141,7 +158,7 @@ export function useHangoutEmbed({
         // Participant streams added — separate screen share from camera/mic.
         // @local-ivs emits MediaStream objects (not LocalStageStream wrappers).
         stage.on(StageEvents.STAGE_PARTICIPANT_STREAMS_ADDED, (p: any, streams: any[]) => {
-          if (!mounted || p.isLocal) return;
+          if (!mounted || isLocalEvent(p)) return;
           const screenTracks: MediaStreamTrack[] = [];
           const cameraTracks: MediaStreamTrack[] = [];
           for (const s of streams) {
