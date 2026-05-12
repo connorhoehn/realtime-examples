@@ -6,11 +6,12 @@ import path from 'path'
 export default defineConfig({
   plugins: [react()],
   envPrefix: ['VITE_'],
-  // ui-components is linked via `file:` and declares react/react-dom as peer deps.
-  // Without dedupe + optimizeDeps.exclude, Vite pre-bundles its video chunk with
-  // a separate copy of React, which crashes any hook call ("Invalid hook call").
+  // file:-linked deps need explicit optimizeDeps.exclude so Vite doesn't
+  // freeze a pre-bundled copy in node_modules/.vite/deps that ignores
+  // on-disk source changes. ui-components also needed this to avoid a
+  // second React copy crashing hooks.
   optimizeDeps: {
-    exclude: ['@connorhoehn/ui-components'],
+    exclude: ['@connorhoehn/ui-components', '@local-ivs/web-broadcast'],
   },
   resolve: {
     preserveSymlinks: true,
