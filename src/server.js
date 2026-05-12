@@ -32,6 +32,7 @@ const ReactionService = require("./services/reaction-service");
 const CRDTService = require("./services/crdt-service");
 const SessionService = require("./services/session-service");
 const SocialService = require("./services/social-service");
+const CallService = require("./services/call-service");
 const ActivityService = require("./services/activity-service");
 const DocumentEventsService = require("./services/document-events-service");
 const PipelineService = require("./services/pipeline-service");
@@ -278,6 +279,14 @@ class DistributedWebSocketServer {
         const socialService = new SocialService(this.messageRouter, this.logger, this.metricsCollector);
         this.services.set('social', socialService);
         this.logger.info('✅ Social service initialized');
+
+        // Call service — broadcasts hangout invitations to other connected
+        // clients. V1: stateless, broadcast-to-all (sender excluded). FE
+        // self-filters by callerId !== localUserId so the initiator's own
+        // other tabs don't ring.
+        const callService = new CallService(this.messageRouter, this.logger, this.metricsCollector);
+        this.services.set('call', callService);
+        this.logger.info('✅ Call service initialized');
 
         // Activity service is always enabled — required for real-time activity feed
         const activityService = new ActivityService(this.messageRouter, this.logger, this.metricsCollector, this.redisPublisher, this.dynamoClient);

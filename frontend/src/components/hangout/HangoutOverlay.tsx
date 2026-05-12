@@ -1,34 +1,64 @@
 // frontend/src/components/hangout/HangoutOverlay.tsx
 //
-// Free-floating hangout widget mounted in the app shell.
-// Lets a user start/join a hangout from anywhere in the app, independent
-// of any document. Uses CallWidget from @connorhoehn/ui-components/video
-// for the UI and useVideoCall / useHangoutEmbed for the call lifecycle.
+// Free-floating hangout widget mounted in the app shell. Two responsibilities:
+//   1. Manages the local call lifecycle (start/join/leave) via useVideoCall
+//      + useHangoutEmbed against a stable `global-hangout` lobby name.
+//   2. Broadcasts a call-invite event over the gateway WebSocket when the
+//      call transitions to active, so other connected sessions surface an
+//      incoming-call banner and can click Join to land in the same lobby.
 //
-// Backend: hits the same /api/video/sessions/* endpoints as the document
-// editor's VideoCallPanel, just with a global sentinel documentId so the
-// session doesn't collide with any real doc.
+// The actual hangout video grid is rendered via @connorhoehn/ui-components's
+// HangoutLayout passed into CallWidget's `layoutComponent` slot — so the
+// widget handles drag/minimize/controls while HangoutLayout owns the
+// multi-person geometry (active speaker spotlight when sharing screen,
+// 1 / 2 / 2x2 / 3x3 grid otherwise).
 
-import { useState, useMemo, useCallback, useEffect } from 'react';
+import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import {
   CallWidget,
+  HangoutLayout,
   type CallWidgetState,
   type CallWidgetParticipant,
+  type HangoutLayoutParticipant,
 } from '@connorhoehn/ui-components/video';
 import { useVideoCall } from '../../hooks/useVideoCall';
 import { useHangoutEmbed } from '../../lib/video/useHangoutEmbed';
+import { useActiveSpeaker } from '@connorhoehn/ui-components/video';
 import { useIdentityContext } from '../../contexts/IdentityContext';
 
 const GLOBAL_HANGOUT_ID = 'global-hangout';
+
+// Helper: wire a MediaStream into a <video> ref and yield the element for the
+// HangoutLayout `videoElement` slot. Manages the imperative srcObject set
+// outside the render loop (React doesn't pass MediaStream through the DOM
+// attribute system).
+function StreamVideo({ stream, muted = false }: { stream: MediaStream; muted?: boolean }) {
+  const ref = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (el && el.srcObject !== stream) el.srcObject = stream;
+  }, [stream]);
+  return (
+    <video
+      ref={ref}
+      autoPlay
+      playsInline
+      muted={muted}
+      style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+    />
+  );
+}
 
 interface HangoutSessionProps {
   stageToken: string;
   participantId: string;
   userId: string;
   displayName: string;
+  callId: string;
   onEnd: () => void;
   minimized: boolean;
   onToggleMinimize: () => void;
+  sendMessage: (msg: Record<string, unknown>) => void;
 }
 
 function HangoutSession({
@@ -36,9 +66,11 @@ function HangoutSession({
   participantId,
   userId,
   displayName,
+  callId,
   onEnd,
   minimized,
   onToggleMinimize,
+  sendMessage,
 }: HangoutSessionProps) {
   const {
     participants,
@@ -63,40 +95,93 @@ function HangoutSession({
     return () => clearInterval(t);
   }, [isJoined]);
 
+  // Broadcast a call invite EXACTLY ONCE per call (on first transition to
+  // joined). Other connected sessions filter by callerId and surface a
+  // CallStartedBanner. Receivers can click Join to enter the same lobby.
+  const invitedRef = useRef(false);
+  useEffect(() => {
+    if (!isJoined || invitedRef.current) return;
+    invitedRef.current = true;
+    try {
+      sendMessage({
+        service: 'call',
+        action: 'invite',
+        data: {
+          callId,
+          lobbyName: GLOBAL_HANGOUT_ID,
+          callerId: userId,
+          callerName: displayName,
+        },
+      });
+    } catch (e) {
+      console.warn('[HangoutSession] invite broadcast failed', e);
+    }
+  }, [isJoined, callId, userId, displayName, sendMessage]);
+
   const localParticipant = participants.find(p => p.isLocal);
   const remoteParticipants = participants.filter(p => !p.isLocal);
 
-  const widgetLocal = useMemo<CallWidgetParticipant | undefined>(() => {
-    if (!localParticipant) {
-      return {
-        id: participantId,
-        displayName,
-        videoStream: null,
-      };
-    }
+  // Filter "ghost" remotes (no stream attached) — typically the user's own
+  // producers re-emitted because the JWT doesn't carry the SFU's
+  // whip-<timestamp> participantId. Real remotes always have streams.
+  const realRemoteParticipants = useMemo(
+    () => remoteParticipants.filter(p => p.streams.length > 0),
+    [remoteParticipants],
+  );
+
+  const { activeSpeakerId } = useActiveSpeaker({
+    participants: [
+      ...(localParticipant ? [{ participantId: localParticipant.participantId, streams: localParticipant.streams }] : []),
+      ...realRemoteParticipants.map(p => ({ participantId: p.participantId, streams: p.streams })),
+    ],
+  });
+
+  // Build layout participants. ParticipantTile is purely presentational —
+  // we pre-render <video> elements with srcObject attached.
+  const layoutLocal = useMemo<HangoutLayoutParticipant | null>(() => {
+    if (!localParticipant) return null;
+    const stream = localParticipant.streams[0];
     return {
       id: localParticipant.participantId,
       displayName,
-      videoStream: localParticipant.streams[0] ?? null,
+      isMuted,
+      isLocal: true,
+      videoElement: stream ? <StreamVideo stream={stream} muted /> : undefined,
     };
-  }, [localParticipant, participantId, displayName]);
+  }, [localParticipant, displayName, isMuted]);
 
-  // Filter out "ghost" remote participants — those that the SFU emitted a
-  // producer.added event for but never delivered media for. Almost always
-  // these are our OWN producers: the @local-ivs Stage token doesn't carry
-  // the WHIP-assigned participantId as a JWT claim, so the shim can't
-  // recognize its own producers and counts them as remotes. Real remotes
-  // always have at least one stream within a couple seconds of joining.
-  const widgetRemote = useMemo<CallWidgetParticipant[]>(() =>
-    remoteParticipants
-      .filter(p => p.streams.length > 0)
-      .map(p => ({
-        id: p.participantId,
-        displayName: p.userId,
-        videoStream: p.streams[0] ?? null,
-        isMuted: false,
-      })),
-  [remoteParticipants]);
+  const layoutRemotes = useMemo<HangoutLayoutParticipant[]>(
+    () => realRemoteParticipants.map(p => ({
+      id: p.participantId,
+      displayName: p.userId,
+      videoElement: p.streams[0] ? <StreamVideo stream={p.streams[0]} /> : undefined,
+    })),
+    [realRemoteParticipants],
+  );
+
+  // If anyone is screen-sharing, surface that as the spotlight content.
+  const screenSharer = participants.find(p => p.screenStream);
+  const spotlightContent = screenSharer?.screenStream
+    ? <StreamVideo stream={screenSharer.screenStream} muted={screenSharer.isLocal} />
+    : undefined;
+
+  // CallWidget still needs CallWidgetParticipant[] for its own controls
+  // logic (mute/camera display, "X in call" count) — strip it down.
+  const widgetLocal = useMemo<CallWidgetParticipant>(() => ({
+    id: localParticipant?.participantId ?? participantId,
+    displayName,
+    videoStream: localParticipant?.streams[0] ?? null,
+  }), [localParticipant, participantId, displayName]);
+
+  const widgetRemote = useMemo<CallWidgetParticipant[]>(
+    () => realRemoteParticipants.map(p => ({
+      id: p.participantId,
+      displayName: p.userId,
+      videoStream: p.streams[0] ?? null,
+      isMuted: false,
+    })),
+    [realRemoteParticipants],
+  );
 
   const handleEnd = useCallback(() => {
     leave();
@@ -146,6 +231,17 @@ function HangoutSession({
       minimized={minimized}
       position="bottom-right"
       draggable
+      // Drop in the multi-person layout. CallWidget keeps the chrome
+      // (drag/minimize/controls); HangoutLayout owns the inner geometry.
+      layoutComponent={
+        <HangoutLayout
+          participants={layoutRemotes}
+          localParticipant={layoutLocal}
+          mode="auto"
+          activeSpeakerId={activeSpeakerId}
+          spotlightContent={spotlightContent}
+        />
+      }
     />
   );
 }
@@ -164,6 +260,9 @@ export interface HangoutOverlayProps {
 export function HangoutOverlay({ open, onClose, sendMessage }: HangoutOverlayProps) {
   const { idToken, displayName } = useIdentityContext();
   const [minimized, setMinimized] = useState(false);
+  // Stable callId per overlay-open session — used to dedup invite broadcasts
+  // and correlate accept/decline events.
+  const [callId] = useState(() => `call-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
 
   const {
     callState,
@@ -175,10 +274,6 @@ export function HangoutOverlay({ open, onClose, sendMessage }: HangoutOverlayPro
     endCall,
   } = useVideoCall({
     documentId: GLOBAL_HANGOUT_ID,
-    // findOrCreate makes platform-api hand back the existing active session
-    // for the `global-hangout` lobby instead of creating a new SFU channel
-    // every click. That's what lets a second browser (or incognito tab)
-    // join the same call the first user started.
     findOrCreate: true,
     idToken,
     meta: null,
@@ -187,15 +282,12 @@ export function HangoutOverlay({ open, onClose, sendMessage }: HangoutOverlayPro
     displayName,
   });
 
-  // Kick off the call when the overlay is opened.
   useEffect(() => {
     if (open && callState === 'idle') {
       void startCall();
     }
   }, [open, callState, startCall]);
 
-  // If the session create/join fails (e.g. platform-api unreachable), close
-  // the overlay so the user can retry. The error is surfaced via console.
   useEffect(() => {
     if (open && callState === 'error') {
       console.error('[HangoutOverlay] call failed:', error);
@@ -206,14 +298,20 @@ export function HangoutOverlay({ open, onClose, sendMessage }: HangoutOverlayPro
 
   const handleEnd = useCallback(() => {
     void endCall();
+    // Tell the rest of the room the call ended — banner can auto-dismiss.
+    try {
+      sendMessage({
+        service: 'call',
+        action: 'ended',
+        data: { callId, callerId: callUserId, lobbyName: GLOBAL_HANGOUT_ID },
+      });
+    } catch (_) { /* */ }
     onClose();
     setMinimized(false);
-  }, [endCall, onClose]);
+  }, [endCall, onClose, sendMessage, callId, callUserId]);
 
   if (!open) return null;
 
-  // Active call — defer to HangoutSession (mounts useHangoutEmbed only
-  // once we have a valid stage token, so we don't grab camera prematurely).
   if (callState === 'active' && stageToken && participantId && callUserId) {
     return (
       <HangoutSession
@@ -221,15 +319,15 @@ export function HangoutOverlay({ open, onClose, sendMessage }: HangoutOverlayPro
         participantId={participantId}
         userId={callUserId}
         displayName={displayName}
+        callId={callId}
         onEnd={handleEnd}
         minimized={minimized}
         onToggleMinimize={() => setMinimized(m => !m)}
+        sendMessage={sendMessage}
       />
     );
   }
 
-  // Pre-join phase — show CallWidget in 'connecting' state so the user
-  // sees activity and can cancel.
   const widgetState: CallWidgetState =
     callState === 'error' ? 'ended'
     : callState === 'creating' || callState === 'joining' ? 'connecting'

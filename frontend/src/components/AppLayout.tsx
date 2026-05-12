@@ -27,6 +27,7 @@ import { TabbedEventLog } from './TabbedEventLog';
 import NewDocumentModal from './doc-editor/NewDocumentModal';
 import ShortcutsHelp from './shared/ShortcutsHelp';
 import { HangoutOverlay } from './hangout/HangoutOverlay';
+import { IncomingCallToast } from './hangout/IncomingCallToast';
 import { useDocuments } from '../hooks/useDocuments';
 import { ErrorBoundary } from './ErrorBoundary';
 import { EventStreamProvider, useEventStreamContext } from './pipelines/context/EventStreamContext';
@@ -1170,6 +1171,16 @@ function AppLayoutInner({
         open={hangoutOpen}
         onClose={() => setHangoutOpen(false)}
         sendMessage={sendMessage}
+      />
+
+      {/* Incoming-call banner — listens for `service:'call'` invites broadcast
+          by other sessions. Click Join opens the same overlay (findOrCreate
+          drops the user into the existing lobby). Self-filtered by callerId
+          so the initiator's own tabs don't ring. */}
+      <IncomingCallToast
+        onMessage={onMessage}
+        localUserId={userId}
+        onJoin={() => setHangoutOpen(true)}
       />
     </div>
   );
