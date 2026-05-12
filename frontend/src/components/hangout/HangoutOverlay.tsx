@@ -81,13 +81,21 @@ function HangoutSession({
     };
   }, [localParticipant, participantId, displayName]);
 
+  // Filter out "ghost" remote participants — those that the SFU emitted a
+  // producer.added event for but never delivered media for. Almost always
+  // these are our OWN producers: the @local-ivs Stage token doesn't carry
+  // the WHIP-assigned participantId as a JWT claim, so the shim can't
+  // recognize its own producers and counts them as remotes. Real remotes
+  // always have at least one stream within a couple seconds of joining.
   const widgetRemote = useMemo<CallWidgetParticipant[]>(() =>
-    remoteParticipants.map(p => ({
-      id: p.participantId,
-      displayName: p.userId,
-      videoStream: p.streams[0] ?? null,
-      isMuted: false,
-    })),
+    remoteParticipants
+      .filter(p => p.streams.length > 0)
+      .map(p => ({
+        id: p.participantId,
+        displayName: p.userId,
+        videoStream: p.streams[0] ?? null,
+        isMuted: false,
+      })),
   [remoteParticipants]);
 
   const handleEnd = useCallback(() => {
