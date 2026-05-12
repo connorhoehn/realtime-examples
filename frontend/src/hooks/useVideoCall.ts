@@ -9,7 +9,22 @@ import type { DocumentMeta } from '../types/document';
 import { PLATFORM_API_URL } from '../utils/platformApi';
 
 export interface UseVideoCallOptions {
+  /**
+   * Lobby identity — opaque string used by platform-api to dedupe joiners
+   * onto the same SFU channel. For document-scoped calls this is the
+   * documentId (legacy); for the global hangout overlay it's a stable
+   * sentinel like 'global'; for 1:1 / room calls in future it'll be
+   * `dm:userA-userB`, `room:abc`, etc. Pass as either `lobbyName` or
+   * `documentId` — they're aliases for back-compat.
+   */
   documentId: string;
+  /**
+   * When true, platform-api will return an existing active session for this
+   * lobby (if its SFU channel is still alive) instead of creating a new one.
+   * Set this for global/named-lobby semantics; leave undefined/false for
+   * doc-scoped calls that use Y.js meta to coordinate.
+   */
+  findOrCreate?: boolean;
   idToken: string | null;
   /** Current document meta (from Y.js). */
   meta: DocumentMeta | null;
@@ -41,7 +56,7 @@ export interface UseVideoCallReturn {
 }
 
 export function useVideoCall(options: UseVideoCallOptions): UseVideoCallReturn {
-  const { documentId, idToken, meta, updateMeta, sendMessage, displayName } = options;
+  const { documentId, findOrCreate, idToken, meta, updateMeta, sendMessage, displayName } = options;
 
   const [callState, setCallState] = useState<CallState>('idle');
   const [sessionId, setSessionId] = useState<string | null>(null);
@@ -52,25 +67,29 @@ export function useVideoCall(options: UseVideoCallOptions): UseVideoCallReturn {
 
   const sessionIdRef = useRef(sessionId);
   useEffect(() => { sessionIdRef.current = sessionId; }, [sessionId]);
+  const userIdRef = useRef(userId);
+  useEffect(() => { userIdRef.current = userId; }, [userId]);
 
-  // Clean up call on tab close / reload
+  // Clean up call on tab close / reload. We include userId in the beacon body
+  // because sendBeacon has no auth header — platform-api uses optionalAuth on
+  // /end and falls back to req.body.userId for ref-counted leave semantics.
   useEffect(() => {
     const handleUnload = () => {
       const sid = sessionIdRef.current;
       if (sid) {
-        // End the VNL session — best-effort via sendBeacon
         navigator.sendBeacon(
           `${PLATFORM_API_URL}/api/video/sessions/${sid}/end`,
-          new Blob([JSON.stringify({ documentId })], { type: 'application/json' }),
+          new Blob([JSON.stringify({
+            lobbyName: documentId,
+            documentId, // back-compat
+            userId: userIdRef.current,
+          })], { type: 'application/json' }),
         );
-        // Note: Y.js meta and Redis metadata can't be cleared via sendBeacon
-        // (no REST endpoint). The VNL end handler will clean up server-side.
-        // Stale activeCallSessionId is handled by the frontend checking session validity.
       }
     };
     window.addEventListener('beforeunload', handleUnload);
     return () => window.removeEventListener('beforeunload', handleUnload);
-  }, []);
+  }, [documentId]);
 
   // Detect if another user started a call via Y.js meta
   const activeCallFromMeta = meta?.activeCallSessionId || null;
@@ -93,7 +112,11 @@ export function useVideoCall(options: UseVideoCallOptions): UseVideoCallReturn {
     try {
       const res = await fetch(
         `${PLATFORM_API_URL}/api/video/sessions/${sid}/join`,
-        { method: 'POST', headers: getAuthHeaders(), body: JSON.stringify({ documentId, displayName }) },
+        {
+          method: 'POST',
+          headers: getAuthHeaders(),
+          body: JSON.stringify({ lobbyName: documentId, documentId, displayName }),
+        },
       );
       if (!res.ok) {
         const body = await res.json().catch(() => ({ error: 'Join failed' }));
@@ -126,23 +149,37 @@ export function useVideoCall(options: UseVideoCallOptions): UseVideoCallReturn {
     setCallState('creating');
     setError(null);
     try {
-      // Create session on VNL
+      // Create-or-find session on platform-api → SFU. findOrCreate=true makes
+      // platform-api return any active session for this lobby instead of
+      // minting a fresh channel, which is what lets two browsers (or one
+      // browser refreshing) land in the same call.
       const createRes = await fetch(
         `${PLATFORM_API_URL}/api/video/sessions`,
-        { method: 'POST', headers: getAuthHeaders(), body: JSON.stringify({ documentId, displayName }) },
+        {
+          method: 'POST',
+          headers: getAuthHeaders(),
+          body: JSON.stringify({
+            lobbyName: documentId,
+            documentId, // back-compat
+            displayName,
+            ...(findOrCreate ? { findOrCreate: true } : {}),
+          }),
+        },
       );
       if (!createRes.ok) {
         const body = await createRes.json().catch(() => ({ error: 'Create failed' }));
         throw new Error((body as { error: string }).error);
       }
-      const createData = (await createRes.json()) as { sessionId: string };
+      const createData = (await createRes.json()) as { sessionId: string; reused?: boolean };
       const newSessionId = createData.sessionId;
 
       // Join FIRST — only persist activeCallSessionId after successful join
       // (prevents phantom calls if join fails due to permissions/network)
       await joinSession(newSessionId);
 
-      // Only write meta after join succeeds (callState is now 'active')
+      // Only write meta after join succeeds (callState is now 'active').
+      // Doc-scoped calls use this for Y.js coordination; global lobbies don't
+      // have a meta to write into (updateMeta is a no-op there).
       updateMeta({ activeCallSessionId: newSessionId });
       sendMessage({
         service: 'crdt',
@@ -154,7 +191,7 @@ export function useVideoCall(options: UseVideoCallOptions): UseVideoCallReturn {
       setError((err as Error).message);
       setCallState('error');
     }
-  }, [documentId, displayName, getAuthHeaders, updateMeta, sendMessage, joinSession]);
+  }, [documentId, findOrCreate, displayName, getAuthHeaders, updateMeta, sendMessage, joinSession]);
 
   const joinCall = useCallback(async (sid: string) => {
     await joinSession(sid);
@@ -163,11 +200,16 @@ export function useVideoCall(options: UseVideoCallOptions): UseVideoCallReturn {
   const endCall = useCallback(async () => {
     const sid = sessionIdRef.current;
     if (sid) {
-      // Best-effort end session — log failures for debugging
+      // Best-effort end session. Ref-counted on the server (D3): the SFU
+      // channel stays alive if other participants are still in it.
       fetch(`${PLATFORM_API_URL}/api/video/sessions/${sid}/end`, {
         method: 'POST',
         headers: getAuthHeaders(),
-        body: JSON.stringify({ documentId }),
+        body: JSON.stringify({
+          lobbyName: documentId,
+          documentId, // back-compat
+          userId: userIdRef.current,
+        }),
       }).catch((err) => {
         console.error('[useVideoCall] Failed to end session on server:', err);
       });

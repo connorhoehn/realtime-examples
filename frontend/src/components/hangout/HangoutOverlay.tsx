@@ -167,6 +167,11 @@ export function HangoutOverlay({ open, onClose, sendMessage }: HangoutOverlayPro
     endCall,
   } = useVideoCall({
     documentId: GLOBAL_HANGOUT_ID,
+    // findOrCreate makes platform-api hand back the existing active session
+    // for the `global-hangout` lobby instead of creating a new SFU channel
+    // every click. That's what lets a second browser (or incognito tab)
+    // join the same call the first user started.
+    findOrCreate: true,
     idToken,
     meta: null,
     updateMeta: () => { /* hangout is not document-scoped */ },
