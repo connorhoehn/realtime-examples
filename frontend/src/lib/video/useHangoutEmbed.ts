@@ -127,6 +127,12 @@ export function useHangoutEmbed({
         };
 
         const stage = new Stage(stageToken, strategy);
+        // Seed the shim's local participantId from platform-api's /join
+        // response — without this the shim falls back to JWT sub/arn (which
+        // doesn't match the SFU's WHIP-assigned ID), breaking isLocal
+        // detection. The shim now uses _localParticipant.id when WHIPing
+        // (`?participantId=X` query param), so both sides agree.
+        (stage as any)._localParticipant.id = participantId;
         stageRef.current = stage;
 
         // Participant published (remote media available). Dedupe by id so a
