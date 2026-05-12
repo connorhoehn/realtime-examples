@@ -138,3 +138,4 @@ data/
 # Claude Code OAuth creds extracted from Keychain by Tiltfile;
 # mounted into social-api pod for the `claude-code` provider.
 .tilt-claude/
+.ui-components/

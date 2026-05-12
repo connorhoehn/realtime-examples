@@ -4,6 +4,10 @@
 FROM node:20-alpine AS frontend-build
 WORKDIR /build
 COPY lib/web-broadcast-shim/ /lib/web-broadcast-shim/
+# Sibling ui-components synced by Tiltfile pre-build (see local('rsync ...')
+# call in Tiltfile). Mounted at container root so frontend's
+# `"file:../.ui-components"` resolves correctly from /build.
+COPY .ui-components/ /.ui-components/
 COPY frontend/package*.json ./
 RUN npm install --legacy-peer-deps
 COPY frontend/ ./

@@ -66,6 +66,15 @@ if SHARED_MODE:
 else:
     print('[tilt] standalone mode (no AGENT_HUB_ROOT/.shared-services.json detected)')
 
+# --- Sync sibling ui-components into the build context ---
+# frontend/package.json has `"@connorhoehn/ui-components": "file:../../ui-components"`
+# which on the host resolves to /Users/.../Projects/ui-components, but Docker
+# build can't escape its context. Rsync the dist (and src for type lookups)
+# into .ui-components/ inside the gateway repo so the file: link can be
+# rewritten to ./.ui-components/ before npm install runs. Mirrors the same
+# pattern live-video-streaming uses.
+local('rsync -a --delete --exclude node_modules --exclude .git ../ui-components/ .ui-components/')
+
 # --- Build gateway Docker image ---
 docker_build(
     'websocket-gateway',
@@ -88,6 +97,7 @@ docker_build(
         'cdk.json',
         'cdk-outputs.json',
         '.git',
+        '.ui-components/node_modules',
     ],
 )
 
