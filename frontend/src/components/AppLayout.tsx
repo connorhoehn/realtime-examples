@@ -257,17 +257,18 @@ function AppLayoutInner({
   const [hangout, setHangout] = useState<{
     open: boolean;
     lobbyName: string;
-    targetUserId: string | null;
-    /** Display name shown in the caller-side "Calling <name>..." status while
-     * the callee's tab is ringing. null for ambient/broadcast hangouts. */
-    targetDisplayName: string | null;
-  }>({ open: false, lobbyName: 'global-hangout', targetUserId: null, targetDisplayName: null });
+    /** Empty = ambient broadcast; 1-elem = 1:1 ring; N-elem = group call. */
+    targetUserIds: string[];
+    /** Display names paired with targetUserIds — drives "Calling Alice & Bob…"
+     * composition. Empty for ambient/broadcast hangouts. */
+    targetDisplayNames: string[];
+  }>({ open: false, lobbyName: 'global-hangout', targetUserIds: [], targetDisplayNames: [] });
 
   const openHangout = (
     lobbyName = 'global-hangout',
-    targetUserId: string | null = null,
-    targetDisplayName: string | null = null,
-  ) => setHangout({ open: true, lobbyName, targetUserId, targetDisplayName });
+    targetUserIds: string[] = [],
+    targetDisplayNames: string[] = [],
+  ) => setHangout({ open: true, lobbyName, targetUserIds, targetDisplayNames });
   const closeHangout = () =>
     setHangout(prev => ({ ...prev, open: false }));
   // Collapsible left sidebar — collapsed state shows a 56px icon strip,
@@ -784,7 +785,16 @@ function AppLayoutInner({
                 const me = userId;
                 if (!me) return;
                 const lobbyName = `dm:${[me, targetUserId].sort().join(':')}`;
-                openHangout(lobbyName, targetUserId, targetName ?? null);
+                openHangout(lobbyName, [targetUserId], [targetName]);
+              }}
+              onCallUsers={(targets) => {
+                // Group call from the multi-select pill. Deterministic lobby
+                // name so every callee's findOrCreate hits the same channel.
+                const me = userId;
+                if (!me || targets.length === 0) return;
+                const ids = targets.map(t => t.userId);
+                const lobbyName = `dm:${[me, ...ids].sort().join(':')}`;
+                openHangout(lobbyName, ids, targets.map(t => t.displayName));
               }}
             />
           ) : (
@@ -1205,10 +1215,10 @@ function AppLayoutInner({
         sendMessage={sendMessage}
         onMessage={onMessage}
         lobbyName={hangout.lobbyName}
-        targetUserId={hangout.targetUserId}
-        targetDisplayName={hangout.targetDisplayName}
-        onCalleeNoAnswer={(name) => toast(`${name ?? 'They'} didn't answer`, { type: 'info' })}
-        onCalleeDeclined={(name) => toast(`${name ?? 'They'} declined`, { type: 'info' })}
+        targetUserIds={hangout.targetUserIds}
+        targetDisplayNames={hangout.targetDisplayNames}
+        onCalleeNoAnswer={(label) => toast(`${label || 'They'} didn't answer`, { type: 'info' })}
+        onCalleeDeclined={(label) => toast(`${label || 'They'} declined`, { type: 'info' })}
       />
 
       {/* Incoming-call banner — listens for `service:'call'` invites. Click
@@ -1218,7 +1228,7 @@ function AppLayoutInner({
         onMessage={onMessage}
         sendMessage={sendMessage}
         localUserId={userId}
-        onJoin={(lobbyName) => openHangout(lobbyName, null /* we're joining, not calling */)}
+        onJoin={(lobbyName) => openHangout(lobbyName, [] /* we're joining, not calling */)}
       />
     </div>
   );

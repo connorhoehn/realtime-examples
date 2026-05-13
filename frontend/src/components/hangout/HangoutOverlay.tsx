@@ -60,19 +60,35 @@ interface HangoutSessionProps {
   /** Lobby this session is in — included in the invite payload so receivers
    * know which room to join. */
   lobbyName: string;
-  /** When set, the invite is delivered ONLY to that user's tabs (1:1 call).
-   * When null, the invite broadcasts to all other sessions (ambient hangout). */
-  targetUserId: string | null;
-  /** Display name of the call target — used for "Calling Carol..." status
-   * shown until the callee accepts. */
-  targetDisplayName: string | null;
+  /** When populated, the invite is delivered ONLY to those users' tabs
+   * (1-element = 1:1 ring; N-element = group call). Empty = broadcast to
+   * every session (ambient hangout). */
+  targetUserIds: string[];
+  /** Display names paired with targetUserIds — used to compose the caller-
+   * side "Calling Alice…" / "Calling Alice & Bob…" / "Calling 3 people…"
+   * status text. Length should match targetUserIds when provided. */
+  targetDisplayNames: string[];
   onEnd: () => void;
-  /** Fired alongside onEnd when the 30s ring timeout elapses without the
-   * callee joining. Lets the parent show a "<name> didn't answer" toast. */
-  onCalleeNoAnswer?: (targetDisplayName: string | null) => void;
+  /** Fired alongside onEnd when the 30s ring timeout elapses without any
+   * callee joining. Lets the parent show a "<names> didn't answer" toast. */
+  onCalleeNoAnswer?: (label: string) => void;
   minimized: boolean;
   onToggleMinimize: () => void;
   sendMessage: (msg: Record<string, unknown>) => void;
+}
+
+/**
+ * Compose the user-facing ringing label from a list of display names.
+ *   []                 → ''
+ *   ['Alice']          → 'Alice'
+ *   ['Alice', 'Bob']   → 'Alice & Bob'
+ *   ['A', 'B', 'C']    → '3 people'
+ */
+function composeRingingLabel(names: string[]): string {
+  if (names.length === 0) return '';
+  if (names.length === 1) return names[0];
+  if (names.length === 2) return `${names[0]} & ${names[1]}`;
+  return `${names.length} people`;
 }
 
 function HangoutSession({
@@ -82,14 +98,16 @@ function HangoutSession({
   displayName,
   callId,
   lobbyName,
-  targetUserId,
-  targetDisplayName,
+  targetUserIds,
+  targetDisplayNames,
   onEnd,
   onCalleeNoAnswer,
   minimized,
   onToggleMinimize,
   sendMessage,
 }: HangoutSessionProps) {
+  const isTargeted = targetUserIds.length > 0;
+  const ringingLabel = composeRingingLabel(targetDisplayNames);
   const {
     participants,
     isJoined,
@@ -129,15 +147,15 @@ function HangoutSession({
           lobbyName,
           callerId: userId,
           callerName: displayName,
-          // When present, gateway routes only to that user's connected tabs.
-          // When absent, gateway broadcasts to everyone else.
-          ...(targetUserId ? { targetUserId } : {}),
+          // When non-empty, gateway routes only to those users' tabs.
+          // When empty, gateway broadcasts to everyone else (ambient).
+          ...(isTargeted ? { targetUserIds } : {}),
         },
       });
     } catch (e) {
       console.warn('[HangoutSession] invite send failed', e);
     }
-  }, [isJoined, callId, userId, displayName, sendMessage, lobbyName, targetUserId]);
+  }, [isJoined, callId, userId, displayName, sendMessage, lobbyName, isTargeted, targetUserIds]);
 
   const localParticipant = participants.find(p => p.isLocal);
   const remoteParticipants = participants.filter(p => !p.isLocal);
@@ -150,22 +168,22 @@ function HangoutSession({
     [remoteParticipants],
   );
 
-  // Targeted-call ringing timeout. For 1:1 calls only, if the callee
-  // hasn't joined within 30s, auto-end so the caller's "Calling X…"
-  // doesn't hang forever. Ambient/broadcast hangouts have no timeout —
-  // the caller can sit alone in the lobby indefinitely.
+  // Targeted-call ringing timeout. For targeted (1:1 or group) calls only,
+  // if no callee has joined within 30s, auto-end so the caller's "Calling X…"
+  // doesn't hang forever. Ambient/broadcast hangouts have no timeout — the
+  // caller can sit alone in the lobby indefinitely.
   const TARGETED_RING_TIMEOUT_MS = 30_000;
   useEffect(() => {
-    if (!targetUserId) return;
+    if (!isTargeted) return;
     if (!isJoined) return;
     if (realRemoteParticipants.length > 0) return;
     const t = setTimeout(() => {
       console.info('[HangoutSession] targeted call timed out — no answer');
-      onCalleeNoAnswer?.(targetDisplayName);
+      onCalleeNoAnswer?.(ringingLabel);
       onEnd();
     }, TARGETED_RING_TIMEOUT_MS);
     return () => clearTimeout(t);
-  }, [targetUserId, targetDisplayName, isJoined, realRemoteParticipants.length, onEnd, onCalleeNoAnswer]);
+  }, [isTargeted, ringingLabel, isJoined, realRemoteParticipants.length, onEnd, onCalleeNoAnswer]);
 
   const { activeSpeakerId } = useActiveSpeaker({
     participants: [
@@ -283,7 +301,7 @@ function HangoutSession({
             activeSpeakerId={activeSpeakerId}
             spotlightContent={spotlightContent}
           />
-          {targetUserId && realRemoteParticipants.length === 0 && (
+          {isTargeted && realRemoteParticipants.length === 0 && (
             <div
               style={{
                 position: 'absolute',
@@ -300,7 +318,7 @@ function HangoutSession({
                 whiteSpace: 'nowrap',
               }}
             >
-              Calling {targetDisplayName ?? 'user'}…
+              Calling {ringingLabel || 'user'}…
             </div>
           )}
         </div>
@@ -318,21 +336,23 @@ export interface HangoutOverlayProps {
    * immediately instead of waiting for the 30s ring timeout. */
   onMessage?: (handler: (msg: GatewayMessage) => void) => () => void;
   /** Lobby name to create-or-join. Default = the global ambient hangout. For
-   * direct 1:1 calls, pass `dm:${[callerId, calleeId].sort().join(':')}` so
-   * both sides land in the same SFU channel via findOrCreate. */
+   * direct 1:1 calls, pass `dm:${[callerId, calleeId].sort().join(':')}`;
+   * for group calls, include every participantId in the sorted list so
+   * everyone's findOrCreate lands in the same SFU channel. */
   lobbyName?: string;
-  /** When set, the call's invite is delivered only to that user's tabs
-   * (1:1 ring). Unset = broadcast to all sessions (ambient hangout). */
-  targetUserId?: string | null;
-  /** Display name of the user being called — drives the caller-side
-   * "Calling <name>..." indicator. Ignored when targetUserId is null. */
-  targetDisplayName?: string | null;
-  /** Called when the 30s ring timeout fires without the callee joining.
-   * Parent typically surfaces a "<name> didn't answer" toast. */
-  onCalleeNoAnswer?: (targetDisplayName: string | null) => void;
-  /** Called when the callee explicitly declines the invite. Parent
-   * typically surfaces a "<name> declined" toast. */
-  onCalleeDeclined?: (targetDisplayName: string | null) => void;
+  /** When non-empty, the invite is delivered only to those users' tabs.
+   * 1-element = 1:1 ring; N-element = group call. Empty = broadcast. */
+  targetUserIds?: string[];
+  /** Display names paired with targetUserIds — drives the caller-side
+   * "Calling Alice…" / "Calling Alice & Bob…" / "Calling 3 people…"
+   * indicator. Ignored when targetUserIds is empty. */
+  targetDisplayNames?: string[];
+  /** Called when the 30s ring timeout fires without any callee joining.
+   * Parent typically surfaces a "<label> didn't answer" toast. */
+  onCalleeNoAnswer?: (label: string) => void;
+  /** Called when a callee explicitly declines the invite. Parent typically
+   * surfaces a "<label> declined" toast. */
+  onCalleeDeclined?: (label: string) => void;
 }
 
 /**
@@ -346,11 +366,13 @@ export function HangoutOverlay({
   sendMessage,
   onMessage,
   lobbyName = GLOBAL_HANGOUT_ID,
-  targetUserId = null,
-  targetDisplayName = null,
+  targetUserIds = [],
+  targetDisplayNames = [],
   onCalleeNoAnswer,
   onCalleeDeclined,
 }: HangoutOverlayProps) {
+  const isTargeted = targetUserIds.length > 0;
+  const ringingLabel = composeRingingLabel(targetDisplayNames);
   const { idToken, displayName } = useIdentityContext();
   const [minimized, setMinimized] = useState(false);
   // Stable callId per overlay-open session — used to dedup invite broadcasts
@@ -392,7 +414,7 @@ export function HangoutOverlay({
   const handleEnd = useCallback(() => {
     void endCall();
     // Tell the rest of the room the call ended — banner can auto-dismiss.
-    // Targeted calls send `ended` only to that user; broadcast calls fan out.
+    // Targeted calls send `ended` only to those users; broadcast fan-outs.
     try {
       sendMessage({
         service: 'call',
@@ -401,20 +423,22 @@ export function HangoutOverlay({
           callId,
           callerId: callUserId,
           lobbyName,
-          ...(targetUserId ? { targetUserId } : {}),
+          ...(isTargeted ? { targetUserIds } : {}),
         },
       });
     } catch (_) { /* */ }
     onClose();
     setMinimized(false);
-  }, [endCall, onClose, sendMessage, callId, callUserId, lobbyName, targetUserId]);
+  }, [endCall, onClose, sendMessage, callId, callUserId, lobbyName, isTargeted, targetUserIds]);
 
-  // Listen for decline events routed back from the callee. When this overlay
-  // is the original caller (targetUserId set) and the matching callId is
-  // declined, close immediately instead of waiting for the 30s timeout.
+  // Listen for decline events routed back from any callee. When this overlay
+  // is the original caller (targeted) and the matching callId is declined,
+  // close immediately instead of waiting for the 30s timeout. For group
+  // calls, a single decline still closes the call — keeps the UX simple;
+  // refine later if "partial accept" semantics are wanted.
   useEffect(() => {
     if (!onMessage) return;
-    if (!targetUserId) return;
+    if (!isTargeted) return;
     const unregister = onMessage((msg) => {
       if ((msg as unknown as { type?: string }).type !== 'call') return;
       const m = msg as unknown as { type: string; action?: string; data?: Record<string, unknown> };
@@ -422,11 +446,11 @@ export function HangoutOverlay({
       const data = m.data ?? {};
       if (typeof data.callId !== 'string' || data.callId !== callId) return;
       console.info('[HangoutOverlay] callee declined — closing overlay');
-      onCalleeDeclined?.(targetDisplayName);
+      onCalleeDeclined?.(ringingLabel);
       handleEnd();
     });
     return unregister;
-  }, [onMessage, targetUserId, targetDisplayName, callId, handleEnd, onCalleeDeclined]);
+  }, [onMessage, isTargeted, ringingLabel, callId, handleEnd, onCalleeDeclined]);
 
   if (!open) return null;
 
@@ -439,8 +463,8 @@ export function HangoutOverlay({
         displayName={displayName}
         callId={callId}
         lobbyName={lobbyName}
-        targetUserId={targetUserId}
-        targetDisplayName={targetDisplayName}
+        targetUserIds={targetUserIds}
+        targetDisplayNames={targetDisplayNames}
         onEnd={handleEnd}
         onCalleeNoAnswer={onCalleeNoAnswer}
         minimized={minimized}
@@ -457,11 +481,11 @@ export function HangoutOverlay({
 
   if (widgetState === 'idle') return null;
 
-  // While creating/joining a targeted call, surface "Calling <name>..." in
+  // While creating/joining a targeted call, surface "Calling <label>..." in
   // the widget chrome via callerName so Frank sees feedback before Carol's
   // tab even fires its accept event.
-  const pendingCallerName = targetUserId && targetDisplayName
-    ? `Calling ${targetDisplayName}…`
+  const pendingCallerName = isTargeted && ringingLabel
+    ? `Calling ${ringingLabel}…`
     : (error ?? undefined);
 
   return (

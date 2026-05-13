@@ -4,16 +4,22 @@
  *
  * Two routing modes:
  *
- *   1. Broadcast (no targetUserId) — fans out to every connected client
- *      except the sender. The original "📞 Hangout" button still uses this:
- *      every other tab/session sees the banner and can opt in. Sender is
- *      excluded so the initiator's own WebSocket doesn't echo; OTHER tabs
- *      of the initiator still receive and filter by callerId on the FE.
+ *   1. Broadcast (empty/missing targetUserIds) — fans out to every
+ *      connected client except the sender. The original "📞 Hangout"
+ *      button still uses this: every other tab/session sees the banner
+ *      and can opt in. Sender is excluded so the initiator's own
+ *      WebSocket doesn't echo; OTHER tabs of the initiator still
+ *      receive and filter by callerId on the FE.
  *
- *   2. Targeted (targetUserId present) — delivers to every connected
- *      client whose authenticated userId matches `targetUserId`. Backs the
- *      "Call <person>" buttons in the user list — only that user's tabs
- *      ring. Sender is still excluded.
+ *   2. Targeted (targetUserIds populated) — delivers to every connected
+ *      client whose authenticated userId is in `targetUserIds`. Backs
+ *      both the per-row "📞" button (1-element array = 1:1 call) and
+ *      the multi-select group-call CTA (N-element array). Sender is
+ *      still excluded.
+ *
+ * Legacy single-target field `targetUserId` is still accepted on the
+ * wire and coerced into a 1-element `targetUserIds` array — there are
+ * call sites (the decline back-route) that find it more natural.
  *
  * The deliberate decision NOT to introduce a user:${userId} channel
  * auto-subscribe for v1: scanning the localClients map is O(N) which is
@@ -52,9 +58,10 @@ class CallService {
     const payload = data || {};
     const callId = payload.callId;
     const lobbyName = payload.lobbyName;
-    const targetUserId = typeof payload.targetUserId === 'string' && payload.targetUserId.length
-      ? payload.targetUserId
-      : null;
+
+    // Normalize routing targets — accept either `targetUserIds: string[]`
+    // (preferred) or legacy `targetUserId: string`. Empty/missing = broadcast.
+    const targetUserIds = this.normalizeTargetUserIds(payload);
 
     if (action === 'invite' && (!callId || !lobbyName)) {
       this.sendError(clientId, 'callId and lobbyName are required on invite');
@@ -68,13 +75,13 @@ class CallService {
       timestamp: new Date().toISOString(),
     };
 
-    if (targetUserId) {
-      const recipients = this.findClientsForUser(targetUserId, /* excludeClientId */ clientId);
+    if (targetUserIds.length > 0) {
+      const recipients = this.findClientsForUsers(targetUserIds, /* excludeClientId */ clientId);
       for (const targetClientId of recipients) {
         this.messageRouter.sendToClient(targetClientId, envelope);
       }
       this.logger.info(
-        `Client ${clientId} sent call event '${action}' to user '${targetUserId}' ` +
+        `Client ${clientId} sent call event '${action}' to users [${targetUserIds.join(', ')}] ` +
         `(callId=${callId ?? '-'} lobby=${lobbyName ?? '-'} recipients=${recipients.length})`
       );
       if (this.metricsCollector && typeof this.metricsCollector.increment === 'function') {
@@ -94,18 +101,38 @@ class CallService {
   }
 
   /**
-   * Return the clientIds of every connected client authenticated as `userId`,
-   * excluding the sender. O(N) scan over localClients — fine at single-node
-   * scale; index when this becomes hot.
+   * Pull the target user-id list out of a call payload, accepting either
+   * the array form (`targetUserIds: string[]`) or the legacy single-target
+   * shape (`targetUserId: string`). Returns a deduped array — empty means
+   * the call should be broadcast.
    */
-  findClientsForUser(userId, excludeClientId) {
+  normalizeTargetUserIds(payload) {
+    const out = new Set();
+    if (Array.isArray(payload.targetUserIds)) {
+      for (const id of payload.targetUserIds) {
+        if (typeof id === 'string' && id.length) out.add(id);
+      }
+    }
+    if (typeof payload.targetUserId === 'string' && payload.targetUserId.length) {
+      out.add(payload.targetUserId);
+    }
+    return Array.from(out);
+  }
+
+  /**
+   * Return the clientIds of every connected client authenticated as any of
+   * the provided userIds, excluding the sender. O(N) scan over localClients
+   * — fine at single-node scale; index when this becomes hot.
+   */
+  findClientsForUsers(userIds, excludeClientId) {
     const out = [];
     const clients = this.messageRouter?.localClients;
     if (!clients || typeof clients.forEach !== 'function') return out;
+    const wanted = new Set(userIds);
     clients.forEach((client, clientId) => {
       if (clientId === excludeClientId) return;
       const ctx = client && client.metadata && client.metadata.userContext;
-      if (ctx && ctx.userId === userId) out.push(clientId);
+      if (ctx && wanted.has(ctx.userId)) out.push(clientId);
     });
     return out;
   }

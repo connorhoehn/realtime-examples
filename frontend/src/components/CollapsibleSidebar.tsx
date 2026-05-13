@@ -15,6 +15,9 @@ import { identityToColor, identityToInitials } from '../utils/identity';
 
 export interface PresenceUser {
   clientId: string;
+  /** Liveness label from the presence service — typically 'online' or
+   * 'typing'; the gateway expires stale entries so other values are rare. */
+  status: string;
   metadata: Record<string, unknown>;
 }
 
@@ -62,6 +65,14 @@ export interface CollapsibleSidebarProps {
    * Wires to the targeted-invite path on the gateway's call-service.
    */
   onCallUser?: (targetUserId: string, targetDisplayName: string) => void;
+
+  /**
+   * Optional handler — when provided, a "📞 Call N selected" pill appears
+   * above the user list once one or more rows are selected via the multi-
+   * select checkboxes. Fires with the deduped target list. The per-row 📞
+   * shortcut still works independently for 1:1 calls.
+   */
+  onCallUsers?: (targets: Array<{ userId: string; displayName: string }>) => void;
 }
 
 // ---------------------------------------------------------------------------
@@ -263,6 +274,7 @@ export function CollapsibleSidebar({
   onSeeAllPipelines,
   videoSlot,
   onCallUser,
+  onCallUsers,
 }: CollapsibleSidebarProps) {
   ensureKeyframes();
 
@@ -272,6 +284,39 @@ export function CollapsibleSidebar({
   const pipelineList = pipelines ?? [];
   const visiblePipelines = useMemo(() => pipelineList.slice(0, 12), [pipelineList]);
   const showPipelinesSection = pipelines !== undefined;
+
+  // Multi-select state for group calls. Keyed by userId (Cognito sub) so a
+  // user with multiple tabs only counts once even though presence has one
+  // row per clientId. Drives the "Call N selected" CTA below.
+  const [selectedUserIds, setSelectedUserIds] = useState<Set<string>>(new Set());
+  const toggleSelected = (id: string) => {
+    setSelectedUserIds(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+  // Map selected userIds → {userId, displayName} pairs by looking up the
+  // latest displayName from presenceUsers. Drops anyone who's since gone
+  // offline (their row disappeared between selection and CTA click).
+  const selectedTargets = useMemo(() => {
+    if (selectedUserIds.size === 0) return [];
+    const byUserId = new Map<string, string>(); // userId → displayName
+    for (const u of presenceUsers) {
+      const uid = u.metadata.userId as string | undefined;
+      if (!uid) continue;
+      const name = (u.metadata.displayName as string | undefined) ?? u.clientId.slice(0, 8);
+      byUserId.set(uid, name);
+    }
+    const out: Array<{ userId: string; displayName: string }> = [];
+    for (const id of selectedUserIds) {
+      const name = byUserId.get(id);
+      if (name) out.push({ userId: id, displayName: name });
+    }
+    return out;
+  }, [selectedUserIds, presenceUsers]);
+  const selectionAvailable = !!onCallUsers;
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 0 }}>
@@ -367,6 +412,73 @@ export function CollapsibleSidebar({
           }}>
             # {currentChannel}
           </div>
+
+          {/* Multi-select call CTA — appears once ≥1 user is checked. The
+              individual 📞 buttons still work as a 1:1 shortcut; this is
+              the path for group calls. */}
+          {selectionAvailable && selectedTargets.length > 0 && (
+            <div style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 6,
+              padding: '4px 8px',
+              marginBottom: 6,
+              borderRadius: 6,
+              background: '#eef2ff',
+              border: '1px solid #c7d2fe',
+              fontSize: 12,
+              color: '#1e1b4b',
+              fontFamily: 'system-ui, -apple-system, sans-serif',
+            }}>
+              <span style={{ flex: 1, minWidth: 0 }}>
+                {selectedTargets.length} selected
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  onCallUsers!(selectedTargets);
+                  setSelectedUserIds(new Set());
+                }}
+                title={`Call ${selectedTargets.length} selected ${selectedTargets.length === 1 ? 'user' : 'users'}`}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 4,
+                  padding: '2px 8px',
+                  border: 'none',
+                  borderRadius: 4,
+                  background: '#4f46e5',
+                  color: '#fff',
+                  fontSize: 12,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  fontFamily: 'inherit',
+                }}
+              >
+                📞 Call
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedUserIds(new Set())}
+                title="Clear selection"
+                aria-label="Clear selection"
+                style={{
+                  width: 18,
+                  height: 18,
+                  border: 'none',
+                  background: 'transparent',
+                  color: '#64748b',
+                  fontSize: 13,
+                  lineHeight: 1,
+                  cursor: 'pointer',
+                  padding: 0,
+                }}
+              >
+                {'✕'}
+              </button>
+            </div>
+          )}
+
           <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
             {presenceUsers.map(user => {
               const name = (user.metadata.displayName as string | undefined) ?? user.clientId.slice(0, 8);
@@ -386,6 +498,8 @@ export function CollapsibleSidebar({
               // won't reach anyone.
               const isReachable = user.status === 'online' || user.status === 'typing';
               const canCall = !isSelf && !!onCallUser && !!targetUserId && isReachable;
+              const canSelect = !isSelf && selectionAvailable && !!targetUserId && isReachable;
+              const isSelected = !!targetUserId && selectedUserIds.has(targetUserId);
 
               return (
                 <div
@@ -400,6 +514,22 @@ export function CollapsibleSidebar({
                     fontFamily: 'system-ui, -apple-system, sans-serif',
                   }}
                 >
+                  {canSelect && (
+                    <input
+                      type="checkbox"
+                      checked={isSelected}
+                      onChange={() => toggleSelected(targetUserId!)}
+                      title={isSelected ? `Deselect ${name}` : `Select ${name} for group call`}
+                      aria-label={`Select ${name} for group call`}
+                      style={{
+                        width: 13,
+                        height: 13,
+                        margin: 0,
+                        cursor: 'pointer',
+                        flexShrink: 0,
+                      }}
+                    />
+                  )}
                   <span style={{
                     width: 22,
                     height: 22,

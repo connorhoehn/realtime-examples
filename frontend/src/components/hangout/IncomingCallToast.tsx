@@ -42,8 +42,9 @@ export function IncomingCallToast({ onMessage, sendMessage, localUserId, onJoin 
           action: 'declined',
           data: {
             callId: current.callId,
-            // Route back to the original caller's tabs.
-            targetUserId: current.callerId,
+            // Route back to the original caller's tabs (1-element list —
+            // even in group calls the decline goes only to the caller).
+            targetUserIds: [current.callerId],
             callerId: localUserId,
             lobbyName: current.lobbyName,
           },

@@ -65,15 +65,25 @@ export function useIncomingCalls({
       // Self-filter: don't ring my own tabs when I'm the caller.
       if (localUserId && callerId === localUserId) return;
 
-      const targetUserId = typeof data.targetUserId === 'string' ? data.targetUserId : null;
+      // Accept either targetUserIds[] (preferred, supports group calls) or
+      // legacy single targetUserId. Empty/missing = ambient broadcast.
+      const targets = new Set<string>();
+      if (Array.isArray(data.targetUserIds)) {
+        for (const id of data.targetUserIds) {
+          if (typeof id === 'string' && id.length) targets.add(id);
+        }
+      }
+      if (typeof data.targetUserId === 'string' && data.targetUserId.length) {
+        targets.add(data.targetUserId);
+      }
       const incoming: IncomingCall = {
         callId,
         callerId,
         callerName: (typeof data.callerName === 'string' && data.callerName) || callerId,
         lobbyName: (typeof data.lobbyName === 'string' && data.lobbyName) || 'global-hangout',
-        // Targeted when the invite carries `targetUserId` AND it matches us.
-        // Broadcast invites have no `targetUserId` and reach every session.
-        targeted: !!(targetUserId && localUserId && targetUserId === localUserId),
+        // Targeted when the invite names us specifically (1:1 or group).
+        // Broadcast invites have an empty target set and reach every session.
+        targeted: !!(localUserId && targets.has(localUserId)),
         receivedAt: Date.now(),
       };
 
