@@ -1207,6 +1207,8 @@ function AppLayoutInner({
         lobbyName={hangout.lobbyName}
         targetUserId={hangout.targetUserId}
         targetDisplayName={hangout.targetDisplayName}
+        onCalleeNoAnswer={(name) => toast(`${name ?? 'They'} didn't answer`, { type: 'info' })}
+        onCalleeDeclined={(name) => toast(`${name ?? 'They'} declined`, { type: 'info' })}
       />
 
       {/* Incoming-call banner — listens for `service:'call'` invites. Click

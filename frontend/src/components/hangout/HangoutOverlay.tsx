@@ -67,6 +67,9 @@ interface HangoutSessionProps {
    * shown until the callee accepts. */
   targetDisplayName: string | null;
   onEnd: () => void;
+  /** Fired alongside onEnd when the 30s ring timeout elapses without the
+   * callee joining. Lets the parent show a "<name> didn't answer" toast. */
+  onCalleeNoAnswer?: (targetDisplayName: string | null) => void;
   minimized: boolean;
   onToggleMinimize: () => void;
   sendMessage: (msg: Record<string, unknown>) => void;
@@ -82,6 +85,7 @@ function HangoutSession({
   targetUserId,
   targetDisplayName,
   onEnd,
+  onCalleeNoAnswer,
   minimized,
   onToggleMinimize,
   sendMessage,
@@ -157,10 +161,11 @@ function HangoutSession({
     if (realRemoteParticipants.length > 0) return;
     const t = setTimeout(() => {
       console.info('[HangoutSession] targeted call timed out — no answer');
+      onCalleeNoAnswer?.(targetDisplayName);
       onEnd();
     }, TARGETED_RING_TIMEOUT_MS);
     return () => clearTimeout(t);
-  }, [targetUserId, isJoined, realRemoteParticipants.length, onEnd]);
+  }, [targetUserId, targetDisplayName, isJoined, realRemoteParticipants.length, onEnd, onCalleeNoAnswer]);
 
   const { activeSpeakerId } = useActiveSpeaker({
     participants: [
@@ -322,6 +327,12 @@ export interface HangoutOverlayProps {
   /** Display name of the user being called — drives the caller-side
    * "Calling <name>..." indicator. Ignored when targetUserId is null. */
   targetDisplayName?: string | null;
+  /** Called when the 30s ring timeout fires without the callee joining.
+   * Parent typically surfaces a "<name> didn't answer" toast. */
+  onCalleeNoAnswer?: (targetDisplayName: string | null) => void;
+  /** Called when the callee explicitly declines the invite. Parent
+   * typically surfaces a "<name> declined" toast. */
+  onCalleeDeclined?: (targetDisplayName: string | null) => void;
 }
 
 /**
@@ -337,6 +348,8 @@ export function HangoutOverlay({
   lobbyName = GLOBAL_HANGOUT_ID,
   targetUserId = null,
   targetDisplayName = null,
+  onCalleeNoAnswer,
+  onCalleeDeclined,
 }: HangoutOverlayProps) {
   const { idToken, displayName } = useIdentityContext();
   const [minimized, setMinimized] = useState(false);
@@ -409,10 +422,11 @@ export function HangoutOverlay({
       const data = m.data ?? {};
       if (typeof data.callId !== 'string' || data.callId !== callId) return;
       console.info('[HangoutOverlay] callee declined — closing overlay');
+      onCalleeDeclined?.(targetDisplayName);
       handleEnd();
     });
     return unregister;
-  }, [onMessage, targetUserId, callId, handleEnd]);
+  }, [onMessage, targetUserId, targetDisplayName, callId, handleEnd, onCalleeDeclined]);
 
   if (!open) return null;
 
@@ -428,6 +442,7 @@ export function HangoutOverlay({
         targetUserId={targetUserId}
         targetDisplayName={targetDisplayName}
         onEnd={handleEnd}
+        onCalleeNoAnswer={onCalleeNoAnswer}
         minimized={minimized}
         onToggleMinimize={() => setMinimized(m => !m)}
         sendMessage={sendMessage}

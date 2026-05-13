@@ -380,7 +380,12 @@ export function CollapsibleSidebar({
               // call invite at all of that user's tabs.
               const targetUserId =
                 (user.metadata.userId as string | undefined) ?? null;
-              const canCall = !isSelf && !!onCallUser && !!targetUserId;
+              // Don't surface 📞 for offline users — presence rows can briefly
+              // include them after a disconnect heartbeat miss before the
+              // gateway removes them, and we don't want to send invites that
+              // won't reach anyone.
+              const isReachable = user.status === 'online' || user.status === 'typing';
+              const canCall = !isSelf && !!onCallUser && !!targetUserId && isReachable;
 
               return (
                 <div
