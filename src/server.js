@@ -174,6 +174,16 @@ class DistributedWebSocketServer {
             });
             this._eventCatalog = catalog;
             this._eventCatalogShutdown = shutdown;
+
+            // Phase 57a: inject catalog into services that dual-publish
+            // durable events. Services keep working when catalog is null
+            // (dev/test without EVENT_CATALOG_URL).
+            if (catalog) {
+                const activityService = this.services.get('activity');
+                if (activityService && typeof activityService.setEventCatalog === 'function') {
+                    activityService.setEventCatalog(catalog);
+                }
+            }
         } catch (err) {
             this.logger.warn('[event-catalog] startup error (non-fatal)', { error: err && err.message });
         }

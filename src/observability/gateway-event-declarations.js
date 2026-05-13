@@ -49,10 +49,11 @@ function baseFrameSchema(typeLiteral, extraProperties = {}) {
 }
 
 /**
- * Canonical list of WS frame types emitted by this gateway.
- * Tagged with broad categories for the future topology UI.
+ * WS FRAMES — declarations for the structural frames the gateway emits to
+ * connected clients. Each has a top-level `type` const discriminator that
+ * matches the declaration name.
  */
-const GATEWAY_EVENT_DECLARATIONS = [
+const WS_FRAME_DECLARATIONS = [
     // ---- core service frames (one per validator-whitelisted service) ----
     {
         name: 'chat',
@@ -273,12 +274,53 @@ const GATEWAY_EVENT_DECLARATIONS = [
     },
 ];
 
+/**
+ * DOMAIN EVENTS — durable business events the gateway publishes alongside
+ * the WS frames. These don't necessarily flow as WS frames to clients;
+ * they flow to message-queue (durable) and optionally to Redis pub/sub
+ * (signal) for downstream consumers.
+ */
+const DOMAIN_EVENT_DECLARATIONS = [
+    {
+        name: 'activity.recorded',
+        schema: {
+            type: 'object',
+            properties: {
+                eventType: { type: 'string', description: 'Activity sub-type (e.g. doc.created, post.liked)' },
+                detail: { type: 'object', additionalProperties: true },
+                timestamp: { type: 'string', description: 'ISO-8601' },
+                userId: { type: ['string', 'null'] },
+                displayName: { type: 'string' },
+            },
+            required: ['eventType', 'timestamp'],
+            additionalProperties: true,
+        },
+        transport: 'both',
+        producer: PRODUCER,
+        description:
+            'User-initiated activity feed event — durable for analytics/billing/replay, '
+            + 'signal for live UI updates. Phase 57a dual-publishes this alongside the '
+            + 'existing inline DDB write; Phase 57c will remove the inline write once a '
+            + 'consumer drains the durable queue.',
+        tags: ['service:activity', 'durable', 'phase:57'],
+    },
+];
+
+/** Backwards-compat alias — both categories combined. */
+const GATEWAY_EVENT_DECLARATIONS = [
+    ...WS_FRAME_DECLARATIONS,
+    ...DOMAIN_EVENT_DECLARATIONS,
+];
+
 module.exports = {
     PRODUCER,
+    WS_FRAME_DECLARATIONS,
+    DOMAIN_EVENT_DECLARATIONS,
     GATEWAY_EVENT_DECLARATIONS,
     /**
-     * Declare every gateway frame type against an event-catalog instance.
-     * Intended to be called after `catalog.connect()` once we wire it in.
+     * Declare every gateway event (frames + domain events) against an
+     * event-catalog instance. Intended to be called after
+     * `catalog.connect()` once we wire it in.
      *
      * @param {{declare: (decl: object) => Promise<unknown>}} catalog
      */

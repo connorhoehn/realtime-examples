@@ -164,6 +164,49 @@ describe('ActivityService — publish', () => {
         const key = `activity:history:activity:broadcast`;
         expect(redis._store[key]?.length).toBeGreaterThan(0);
     });
+
+    test('publish dual-publishes to event-catalog when wired (Phase 57a)', async () => {
+        const { service, router } = makeService();
+        const catalogCalls = [];
+        service.setEventCatalog({
+            publish: async (name, payload) => { catalogCalls.push({ name, payload }); },
+        });
+        router._clientData['c1'] = { userContext: { userId: 'u-1' } };
+        await service.handleAction('c1', 'publish', {
+            event: { eventType: 'doc.created', detail: { docId: 'd-1' } },
+        });
+        await new Promise((r) => setTimeout(r, 10));
+        expect(catalogCalls).toHaveLength(1);
+        expect(catalogCalls[0].name).toBe('activity.recorded');
+        expect(catalogCalls[0].payload.eventType).toBe('doc.created');
+        expect(catalogCalls[0].payload.userId).toBe('u-1');
+        expect(catalogCalls[0].payload.detail).toEqual({ docId: 'd-1' });
+    });
+
+    test('publish does not call event-catalog when not wired (no-op)', async () => {
+        const { service } = makeService();
+        // catalog left unset
+        await service.handleAction('c1', 'publish', { event: { eventType: 'ping' } });
+        // Test passes if no exception thrown.
+        expect(service.eventCatalog).toBeNull();
+    });
+
+    test('event-catalog publish failure is logged but does not block the live broadcast', async () => {
+        const { router, service } = makeService();
+        let warnCount = 0;
+        service.logger = {
+            debug: () => {}, info: () => {}, error: () => {},
+            warn: () => { warnCount += 1; },
+        };
+        service.setEventCatalog({
+            publish: async () => { throw new Error('boom'); },
+        });
+        await service.handleAction('c1', 'publish', { event: { eventType: 'ping' } });
+        await new Promise((r) => setTimeout(r, 10));
+        expect(warnCount).toBe(1);
+        // Live broadcast still happened.
+        expect(router.channelSends.length).toBe(1);
+    });
 });
 
 // ─── getHistory ───────────────────────────────────────────────────────────────
