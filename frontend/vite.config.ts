@@ -43,6 +43,16 @@ export default defineConfig({
   server: {
     port: 15174,
     strictPort: true,
+    // Disable browser caching of dev assets — without this, Vite's `?v=HASH`
+    // optimizeDeps URLs get aggressively cached by Chrome, and any time we
+    // invalidate the deps cache (file: dep update, `rm .vite/deps`, etc.)
+    // the browser keeps serving stale bodies for the same `?v=` hash and
+    // throws "Outdated Optimize Dep" 504s on subsequent loads. `no-store`
+    // ends that whole class of "Empty Cache and Hard Reload" pain. Dev-only
+    // — production bundles are content-hashed and benefit from caching.
+    headers: {
+      'Cache-Control': 'no-store',
+    },
     proxy: {
       '/api': {
         // Project-prefixed port — see Tiltfile HOST_PORT_PLATFORM_API.
