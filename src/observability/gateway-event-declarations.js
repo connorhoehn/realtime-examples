@@ -1,0 +1,290 @@
+// gateway/src/observability/gateway-event-declarations.js
+//
+// Single source of truth for the WS frame types the websocket-gateway emits
+// to connected clients. Each entry is an event-catalog EventDeclaration
+// (`transport: 'signal'`, `producer: 'websocket-gateway'`).
+//
+// Phase 56 of v6.0 (.planning/ROADMAP.md). These declarations cover every
+// `type:` value the gateway emits via ws.send / broadcastBatch / etc.; they
+// are intentionally LOOSE today (additive-first per event-catalog's
+// CONSTITUTION) and will be tightened over time as consumers begin relying
+// on them.
+//
+// Runtime catalog registration (instantiating EventCatalog + calling
+// catalog.declare for each entry on startup) is deliberately deferred to a
+// follow-on phase — declaring as static data now gives:
+//   - documentation,
+//   - a reference fixture for consumer tests in sibling repos,
+//   - pre-staged data for E4 strict-mode enforcement (when it lands), and
+//   - a single edit point when frame shapes evolve.
+
+'use strict';
+
+const PRODUCER = 'websocket-gateway';
+
+/**
+ * Helper for the structural shape every gateway WS frame carries.
+ * Each frame is a JSON object with a `type` discriminator at the top level;
+ * `action` discriminates sub-types within a service; `channel` is present
+ * when the frame is room-scoped; `timestamp` is always an ISO-8601 string
+ * for outbound frames the gateway constructs.
+ *
+ * Most declarations extend this with `additionalProperties: true` so the
+ * existing varied payloads still validate. Tightening per-frame is a
+ * follow-on.
+ */
+function baseFrameSchema(typeLiteral, extraProperties = {}) {
+    return {
+        type: 'object',
+        properties: {
+            type: { const: typeLiteral },
+            action: { type: 'string' },
+            channel: { type: 'string' },
+            timestamp: { type: 'string' },
+            ...extraProperties,
+        },
+        required: ['type'],
+        additionalProperties: true,
+    };
+}
+
+/**
+ * Canonical list of WS frame types emitted by this gateway.
+ * Tagged with broad categories for the future topology UI.
+ */
+const GATEWAY_EVENT_DECLARATIONS = [
+    // ---- core service frames (one per validator-whitelisted service) ----
+    {
+        name: 'chat',
+        schema: baseFrameSchema('chat'),
+        transport: 'signal',
+        producer: PRODUCER,
+        description: 'Chat lifecycle + delivery confirmations (joined/left/sent/received).',
+        tags: ['service:chat'],
+    },
+    {
+        name: 'presence',
+        schema: baseFrameSchema('presence'),
+        transport: 'signal',
+        producer: PRODUCER,
+        description: 'Presence state changes + presence query responses.',
+        tags: ['service:presence'],
+    },
+    {
+        name: 'cursor',
+        schema: baseFrameSchema('cursor'),
+        transport: 'signal',
+        producer: PRODUCER,
+        description: 'Collaborative cursor position updates per channel.',
+        tags: ['service:cursor'],
+    },
+    {
+        name: 'reaction',
+        schema: baseFrameSchema('reaction'),
+        transport: 'signal',
+        producer: PRODUCER,
+        description: 'Ephemeral emoji reactions broadcast to channel members.',
+        tags: ['service:reaction'],
+    },
+    {
+        name: 'social',
+        schema: baseFrameSchema('social'),
+        transport: 'signal',
+        producer: PRODUCER,
+        description: 'Real-time social events relayed from platform-api (post/comment/like/member).',
+        tags: ['service:social'],
+    },
+    {
+        name: 'activity',
+        schema: baseFrameSchema('activity'),
+        transport: 'signal',
+        producer: PRODUCER,
+        description: 'Activity-feed lifecycle frames (subscribe/unsubscribe confirmations).',
+        tags: ['service:activity'],
+    },
+    {
+        name: 'document-events',
+        schema: baseFrameSchema('document-events'),
+        transport: 'signal',
+        producer: PRODUCER,
+        description: 'Document-level lifecycle events (renames, deletes, ownership).',
+        tags: ['service:document-events'],
+    },
+    {
+        name: 'call',
+        schema: baseFrameSchema('call'),
+        transport: 'signal',
+        producer: PRODUCER,
+        description: 'Voice/video call signaling — ring, accept, decline, end (multi-target groups).',
+        tags: ['service:call'],
+    },
+
+    // ---- CRDT family ----
+    {
+        name: 'crdt',
+        schema: baseFrameSchema('crdt'),
+        transport: 'signal',
+        producer: PRODUCER,
+        description: 'CRDT lifecycle frames (subscribe/unsubscribe/error responses).',
+        tags: ['service:crdt'],
+    },
+    {
+        name: 'crdt:update',
+        schema: baseFrameSchema('crdt:update', {
+            update: { type: 'string', description: 'base64-encoded Y.js update' },
+        }),
+        transport: 'signal',
+        producer: PRODUCER,
+        description: 'Y.js binary update propagated to channel subscribers (base64 over the wire).',
+        tags: ['service:crdt', 'crdt:update'],
+    },
+    {
+        name: 'crdt:snapshot',
+        schema: baseFrameSchema('crdt:snapshot', {
+            snapshot: { type: 'string', description: 'base64-encoded Y.js state' },
+        }),
+        transport: 'signal',
+        producer: PRODUCER,
+        description: 'Full Y.js document snapshot sent on initial subscribe or recovery.',
+        tags: ['service:crdt', 'crdt:snapshot'],
+    },
+    {
+        name: 'crdt:awareness',
+        schema: baseFrameSchema('crdt:awareness'),
+        transport: 'signal',
+        producer: PRODUCER,
+        description: 'Y.js awareness deltas (cursor positions, selections, user metadata).',
+        tags: ['service:crdt'],
+    },
+    {
+        name: 'crdt:doc-replaced',
+        schema: baseFrameSchema('crdt:doc-replaced'),
+        transport: 'signal',
+        producer: PRODUCER,
+        description: 'Notifies subscribers the underlying Y.Doc was rebuilt (clear/restore flows).',
+        tags: ['service:crdt'],
+    },
+
+    // ---- activity feed event frame ----
+    {
+        name: 'activity:event',
+        schema: baseFrameSchema('activity:event'),
+        transport: 'signal',
+        producer: PRODUCER,
+        description: 'Real-time activity log entry pushed to a subscribed user.',
+        tags: ['service:activity'],
+    },
+
+    // ---- pipeline family (gateway re-emits distributed-core BusEvents) ----
+    {
+        name: 'pipeline',
+        schema: baseFrameSchema('pipeline'),
+        transport: 'signal',
+        producer: PRODUCER,
+        description: 'Pipeline lifecycle frames (subscribe ACKs, generic confirmations).',
+        tags: ['service:pipeline'],
+    },
+    {
+        name: 'pipeline:ack',
+        schema: baseFrameSchema('pipeline:ack'),
+        transport: 'signal',
+        producer: PRODUCER,
+        description: 'Acknowledgement frame for a pipeline action (trigger/approve/cancel).',
+        tags: ['service:pipeline'],
+    },
+    {
+        name: 'pipeline:event',
+        schema: baseFrameSchema('pipeline:event', {
+            eventType: { type: 'string', description: 'distributed-core BusEvent canonical name' },
+            seq: { type: 'number' },
+            sourceNodeId: { type: 'string' },
+            emittedAt: { type: 'string' },
+            payload: { type: 'object', additionalProperties: true },
+        }),
+        transport: 'signal',
+        producer: PRODUCER,
+        description: 'Projection of a distributed-core PipelineModule BusEvent to channel subscribers.',
+        tags: ['service:pipeline', 'pipeline:event'],
+    },
+    {
+        name: 'pipeline:snapshot',
+        schema: baseFrameSchema('pipeline:snapshot'),
+        transport: 'signal',
+        producer: PRODUCER,
+        description: 'Snapshot of a pipeline run state sent on initial subscribe.',
+        tags: ['service:pipeline'],
+    },
+    {
+        name: 'pipeline:history',
+        schema: baseFrameSchema('pipeline:history'),
+        transport: 'signal',
+        producer: PRODUCER,
+        description: 'Replay of recent pipeline events for a channel.',
+        tags: ['service:pipeline'],
+    },
+
+    // ---- ingest family ----
+    {
+        name: 'ingest',
+        schema: baseFrameSchema('ingest'),
+        transport: 'signal',
+        producer: PRODUCER,
+        description: 'Ingest lifecycle frames (subscribe/unsubscribe confirmations).',
+        tags: ['service:ingest'],
+    },
+    {
+        name: 'ingest:event',
+        schema: baseFrameSchema('ingest:event'),
+        transport: 'signal',
+        producer: PRODUCER,
+        description: 'Per-source ingest progress relayed from platform-api (10 sub-types via payload.type).',
+        tags: ['service:ingest', 'ingest:event'],
+    },
+
+    // ---- documents presence ----
+    {
+        name: 'documents:presence',
+        schema: baseFrameSchema('documents:presence'),
+        transport: 'signal',
+        producer: PRODUCER,
+        description: 'Per-document presence — who has a given document open.',
+        tags: ['service:document-events'],
+    },
+
+    // ---- system error frame ----
+    {
+        name: 'error',
+        schema: {
+            type: 'object',
+            properties: {
+                type: { const: 'error' },
+                code: { type: 'string' },
+                message: { type: 'string' },
+                details: { type: 'object', additionalProperties: true },
+                timestamp: { type: 'string' },
+            },
+            required: ['type', 'code', 'message'],
+            additionalProperties: true,
+        },
+        transport: 'signal',
+        producer: PRODUCER,
+        description: 'Out-of-band error frame returned to a single client when their request fails.',
+        tags: ['service:system'],
+    },
+];
+
+module.exports = {
+    PRODUCER,
+    GATEWAY_EVENT_DECLARATIONS,
+    /**
+     * Declare every gateway frame type against an event-catalog instance.
+     * Intended to be called after `catalog.connect()` once we wire it in.
+     *
+     * @param {{declare: (decl: object) => Promise<unknown>}} catalog
+     */
+    async declareGatewayEvents(catalog) {
+        for (const decl of GATEWAY_EVENT_DECLARATIONS) {
+            await catalog.declare(decl);
+        }
+    },
+};
