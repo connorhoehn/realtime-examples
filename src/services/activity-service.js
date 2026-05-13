@@ -162,24 +162,28 @@ class ActivityService {
     this._persistEvent(ActivityService.BROADCAST_CHANNEL, enrichedPayload)
       .catch(err => this.logger.error('Failed to persist activity event to Redis:', err.message));
 
-    // Persist event to DynamoDB (fire-and-forget).
-    // Phase 57a: this inline write is being phased out — see the
-    // `activity.recorded` durable publish below. Both paths run in
-    // parallel until Phase 57c removes this one.
-    this._persistEventToDynamo(enrichedPayload).catch(err =>
-        this.logger.error('Failed to persist activity event to DynamoDB:', err.message));
-
-    // Phase 57a: dual-publish via event-catalog (transport: 'both' —
-    // fans out on the signal channel AND lands a durable copy on the
-    // message-queue). Fire-and-forget; failures are logged and do not
-    // affect the live broadcast below. Skipped silently when the
-    // catalog isn't wired (dev / test without EVENT_CATALOG_URL).
+    // Durable persistence — Phase 57c: when the event-catalog is wired,
+    // route through `catalog.publish('activity.recorded', ...)` which lands
+    // the event on the durable transport (message-queue). The platform-api
+    // activity-consumer (Phase 57b) drains the queue and writes DDB
+    // idempotently. Fire-and-forget; failures are logged and do not affect
+    // the live broadcast.
+    //
+    // Fallback: when the catalog is NOT wired (dev/test without
+    // EVENT_CATALOG_URL — or any operator-driven outage), we keep the
+    // legacy inline DDB write so activity persistence survives. Honesty
+    // about the dependency: in production the catalog should always be
+    // wired and this fallback is dead code.
     if (this.eventCatalog && typeof this.eventCatalog.publish === 'function') {
       this.eventCatalog.publish('activity.recorded', enrichedPayload).catch(err =>
         this.logger.warn('[activity] event-catalog publish failed (non-fatal)', {
           eventType: event.eventType,
           error: err && err.message,
         }));
+    } else {
+      // Legacy inline DDB write (Phase 57a). Active only when no catalog.
+      this._persistEventToDynamo(enrichedPayload).catch(err =>
+        this.logger.error('Failed to persist activity event to DynamoDB:', err.message));
     }
 
     // Broadcast to all subscribers of activity:broadcast

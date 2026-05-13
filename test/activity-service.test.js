@@ -207,6 +207,36 @@ describe('ActivityService — publish', () => {
         // Live broadcast still happened.
         expect(router.channelSends.length).toBe(1);
     });
+
+    test('Phase 57c: when catalog wired, inline DDB write is skipped', async () => {
+        const dynamoSends = [];
+        const dynamo = { send: async (cmd) => { dynamoSends.push(cmd); return {}; } };
+        const { service, router } = makeService({ dynamo });
+        const catalogCalls = [];
+        service.setEventCatalog({
+            publish: async (name, payload) => { catalogCalls.push({ name, payload }); },
+        });
+        router._clientData['c1'] = { userContext: { userId: 'u-1' } };
+        await service.handleAction('c1', 'publish', { event: { eventType: 'doc.created' } });
+        await new Promise((r) => setTimeout(r, 10));
+        // Catalog publish fired.
+        expect(catalogCalls).toHaveLength(1);
+        // Inline DDB write was skipped — platform-api's consumer (Phase 57b)
+        // handles durability now.
+        expect(dynamoSends).toHaveLength(0);
+    });
+
+    test('Phase 57c: fallback to inline DDB write when catalog is not wired', async () => {
+        const dynamoSends = [];
+        const dynamo = { send: async (cmd) => { dynamoSends.push(cmd); return {}; } };
+        const { service, router } = makeService({ dynamo });
+        // catalog left unset (dev/test path)
+        router._clientData['c1'] = { userContext: { userId: 'u-1' } };
+        await service.handleAction('c1', 'publish', { event: { eventType: 'doc.created' } });
+        await new Promise((r) => setTimeout(r, 10));
+        // Inline write fired — no catalog to take it.
+        expect(dynamoSends.length).toBe(1);
+    });
 });
 
 // ─── getHistory ───────────────────────────────────────────────────────────────
