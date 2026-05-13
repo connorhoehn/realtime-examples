@@ -3,6 +3,10 @@
 const { ValidationError, MessageValidator } = require('../validators/message-validator');
 const RateLimiter = require('../middleware/rate-limiter');
 const { BROADCAST_BATCH_SIZE } = require('../config/constants');
+const {
+    buildChannelMessageEnvelope,
+    channelMessageRedisChannel,
+} = require('@connorhoehn/event-catalog');
 
 /**
  * Handles intelligent message routing in a distributed WebSocket system
@@ -359,16 +363,13 @@ class MessageRouter {
                             // local subscribers identically. We do NOT
                             // include `targetNodes` here — peer-send is
                             // already point-to-point.
-                            const seq = this.getNextSequence(channel);
-                            const peerPayload = {
-                                type: this.messageTypes.CHANNEL_MESSAGE,
+                            const peerPayload = buildChannelMessageEnvelope({
                                 channel,
                                 message,
-                                excludeClientId,
                                 fromNode: this.nodeManager.nodeId,
-                                seq,
-                                timestamp: new Date().toISOString(),
-                            };
+                                seq: this.getNextSequence(channel),
+                                excludeClientId,
+                            });
                             try {
                                 await peerMessaging.sendToPeer(
                                     ownership.ownerId,
@@ -459,21 +460,20 @@ class MessageRouter {
                 return;
             }
 
-            const seq = this.getNextSequence(channel);
-            const routedMessage = {
-                type: this.messageTypes.CHANNEL_MESSAGE,
+            const routedMessage = buildChannelMessageEnvelope({
                 channel,
                 message,
-                excludeClientId,
                 fromNode: this.nodeManager.nodeId,
-                seq,
-                timestamp: new Date().toISOString(),
-                targetNodes
-            };
+                seq: this.getNextSequence(channel),
+                excludeClientId,
+                targetNodes,
+            });
 
             // Publish to Redis with node targeting
-            const redisChannel = `websocket:route:${channel}`;
-            await this.redisPublisher.publish(redisChannel, JSON.stringify(routedMessage));
+            await this.redisPublisher.publish(
+                channelMessageRedisChannel(channel),
+                JSON.stringify(routedMessage),
+            );
 
             this.logger.debug(`Message routed to ${targetNodes.length} nodes for channel ${channel}`);
         } catch (error) {
