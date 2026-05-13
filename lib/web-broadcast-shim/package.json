@@ -1,6 +1,6 @@
 {
   "name": "@local-ivs/web-broadcast",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Browser-side SDK that mimics @amazon-ivs/web-broadcast for the local IVS-compatible cluster.",
   "type": "module",
   "exports": "./src/index.js",
