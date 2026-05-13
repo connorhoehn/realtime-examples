@@ -30,6 +30,10 @@ export interface UsePresenceOptions {
   currentChannel: string;
   connectionState: ConnectionState;
   displayName: string;
+  /** Local user's stable id (Cognito sub). Included in presence metadata so
+   * other clients can target this user — required by the per-user call
+   * button in CollapsibleSidebar. */
+  userId?: string | null;
 }
 
 // Heartbeat interval in milliseconds
@@ -40,7 +44,7 @@ const HEARTBEAT_INTERVAL_MS = 30_000;
 // ---------------------------------------------------------------------------
 
 export function usePresence(options: UsePresenceOptions): UsePresenceReturn {
-  const { sendMessage, onMessage, currentChannel, connectionState, displayName } = options;
+  const { sendMessage, onMessage, currentChannel, connectionState, displayName, userId } = options;
 
   // ---- State ---------------------------------------------------------------
   const [users, setUsers] = useState<Map<string, PresenceUser>>(new Map());
@@ -64,6 +68,11 @@ export function usePresence(options: UsePresenceOptions): UsePresenceReturn {
   useEffect(() => {
     displayNameRef.current = displayName;
   }, [displayName]);
+
+  const userIdRef = useRef(userId);
+  useEffect(() => {
+    userIdRef.current = userId;
+  }, [userId]);
 
   // ---- Message handler -----------------------------------------------------
   useEffect(() => {
@@ -126,7 +135,7 @@ export function usePresence(options: UsePresenceOptions): UsePresenceReturn {
       service: 'presence',
       action: 'set',
       status: 'online',
-      metadata: { displayName: displayNameRef.current },
+      metadata: { displayName: displayNameRef.current, userId: userIdRef.current ?? undefined },
       channels: [currentChannel],
     });
 
@@ -135,7 +144,7 @@ export function usePresence(options: UsePresenceOptions): UsePresenceReturn {
       sendMessageRef.current({
         service: 'presence',
         action: 'heartbeat',
-        metadata: { displayName: displayNameRef.current, isTyping: false },
+        metadata: { displayName: displayNameRef.current, userId: userIdRef.current ?? undefined, isTyping: false },
         channels: [currentChannelRef.current],
       });
     }, HEARTBEAT_INTERVAL_MS);
@@ -165,7 +174,7 @@ export function usePresence(options: UsePresenceOptions): UsePresenceReturn {
         service: 'presence',
         action: 'set',
         status: isTyping ? 'typing' : 'online',
-        metadata: { displayName: displayNameRef.current, isTyping },
+        metadata: { displayName: displayNameRef.current, userId: userIdRef.current ?? undefined, isTyping },
         channels: [currentChannelRef.current],
       });
 
@@ -179,7 +188,7 @@ export function usePresence(options: UsePresenceOptions): UsePresenceReturn {
             service: 'presence',
             action: 'set',
             status: 'online',
-            metadata: { displayName: displayNameRef.current, isTyping: false },
+            metadata: { displayName: displayNameRef.current, userId: userIdRef.current ?? undefined, isTyping: false },
             channels: [currentChannelRef.current],
           });
           typingTimerRef.current = null;

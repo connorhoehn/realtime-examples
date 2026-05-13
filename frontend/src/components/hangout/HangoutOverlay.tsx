@@ -26,7 +26,8 @@ import { useHangoutEmbed } from '../../lib/video/useHangoutEmbed';
 import { useActiveSpeaker } from '@connorhoehn/ui-components/video';
 import { useIdentityContext } from '../../contexts/IdentityContext';
 
-const GLOBAL_HANGOUT_ID = 'global-hangout';
+/** Sentinel lobby name used by the broadcast 📞 Hangout header button. */
+export const GLOBAL_HANGOUT_ID = 'global-hangout';
 
 // Helper: wire a MediaStream into a <video> ref and yield the element for the
 // HangoutLayout `videoElement` slot. Manages the imperative srcObject set
@@ -55,6 +56,12 @@ interface HangoutSessionProps {
   userId: string;
   displayName: string;
   callId: string;
+  /** Lobby this session is in — included in the invite payload so receivers
+   * know which room to join. */
+  lobbyName: string;
+  /** When set, the invite is delivered ONLY to that user's tabs (1:1 call).
+   * When null, the invite broadcasts to all other sessions (ambient hangout). */
+  targetUserId: string | null;
   onEnd: () => void;
   minimized: boolean;
   onToggleMinimize: () => void;
@@ -67,6 +74,8 @@ function HangoutSession({
   userId,
   displayName,
   callId,
+  lobbyName,
+  targetUserId,
   onEnd,
   minimized,
   onToggleMinimize,
@@ -108,15 +117,18 @@ function HangoutSession({
         action: 'invite',
         data: {
           callId,
-          lobbyName: GLOBAL_HANGOUT_ID,
+          lobbyName,
           callerId: userId,
           callerName: displayName,
+          // When present, gateway routes only to that user's connected tabs.
+          // When absent, gateway broadcasts to everyone else.
+          ...(targetUserId ? { targetUserId } : {}),
         },
       });
     } catch (e) {
-      console.warn('[HangoutSession] invite broadcast failed', e);
+      console.warn('[HangoutSession] invite send failed', e);
     }
-  }, [isJoined, callId, userId, displayName, sendMessage]);
+  }, [isJoined, callId, userId, displayName, sendMessage, lobbyName, targetUserId]);
 
   const localParticipant = participants.find(p => p.isLocal);
   const remoteParticipants = participants.filter(p => !p.isLocal);
@@ -250,14 +262,27 @@ export interface HangoutOverlayProps {
   open: boolean;
   onClose: () => void;
   sendMessage: (msg: Record<string, unknown>) => void;
+  /** Lobby name to create-or-join. Default = the global ambient hangout. For
+   * direct 1:1 calls, pass `dm:${[callerId, calleeId].sort().join(':')}` so
+   * both sides land in the same SFU channel via findOrCreate. */
+  lobbyName?: string;
+  /** When set, the call's invite is delivered only to that user's tabs
+   * (1:1 ring). Unset = broadcast to all sessions (ambient hangout). */
+  targetUserId?: string | null;
 }
 
 /**
- * Renders nothing when `open` is false. When opened, kicks off a global
- * hangout session and surfaces it as a floating CallWidget that stays
- * visible across route changes (mounted at the AppLayout level).
+ * Renders nothing when `open` is false. When opened, kicks off a hangout
+ * session (broadcast or targeted) and surfaces it as a floating CallWidget
+ * that stays visible across route changes (mounted at the AppLayout level).
  */
-export function HangoutOverlay({ open, onClose, sendMessage }: HangoutOverlayProps) {
+export function HangoutOverlay({
+  open,
+  onClose,
+  sendMessage,
+  lobbyName = GLOBAL_HANGOUT_ID,
+  targetUserId = null,
+}: HangoutOverlayProps) {
   const { idToken, displayName } = useIdentityContext();
   const [minimized, setMinimized] = useState(false);
   // Stable callId per overlay-open session — used to dedup invite broadcasts
@@ -273,7 +298,7 @@ export function HangoutOverlay({ open, onClose, sendMessage }: HangoutOverlayPro
     startCall,
     endCall,
   } = useVideoCall({
-    documentId: GLOBAL_HANGOUT_ID,
+    documentId: lobbyName,
     findOrCreate: true,
     idToken,
     meta: null,
@@ -299,16 +324,22 @@ export function HangoutOverlay({ open, onClose, sendMessage }: HangoutOverlayPro
   const handleEnd = useCallback(() => {
     void endCall();
     // Tell the rest of the room the call ended — banner can auto-dismiss.
+    // Targeted calls send `ended` only to that user; broadcast calls fan out.
     try {
       sendMessage({
         service: 'call',
         action: 'ended',
-        data: { callId, callerId: callUserId, lobbyName: GLOBAL_HANGOUT_ID },
+        data: {
+          callId,
+          callerId: callUserId,
+          lobbyName,
+          ...(targetUserId ? { targetUserId } : {}),
+        },
       });
     } catch (_) { /* */ }
     onClose();
     setMinimized(false);
-  }, [endCall, onClose, sendMessage, callId, callUserId]);
+  }, [endCall, onClose, sendMessage, callId, callUserId, lobbyName, targetUserId]);
 
   if (!open) return null;
 
@@ -320,6 +351,8 @@ export function HangoutOverlay({ open, onClose, sendMessage }: HangoutOverlayPro
         userId={callUserId}
         displayName={displayName}
         callId={callId}
+        lobbyName={lobbyName}
+        targetUserId={targetUserId}
         onEnd={handleEnd}
         minimized={minimized}
         onToggleMinimize={() => setMinimized(m => !m)}

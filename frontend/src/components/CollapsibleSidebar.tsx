@@ -55,6 +55,13 @@ export interface CollapsibleSidebarProps {
 
   // Docked video panel slot (rendered between Activity and Documents)
   videoSlot?: React.ReactNode;
+
+  /**
+   * Optional handler — when provided, each non-self user in the presence list
+   * gets a 📞 button that calls onCallUser(targetUserId, targetDisplayName).
+   * Wires to the targeted-invite path on the gateway's call-service.
+   */
+  onCallUser?: (targetUserId: string, targetDisplayName: string) => void;
 }
 
 // ---------------------------------------------------------------------------
@@ -255,6 +262,7 @@ export function CollapsibleSidebar({
   onOpenPipeline,
   onSeeAllPipelines,
   videoSlot,
+  onCallUser,
 }: CollapsibleSidebarProps) {
   ensureKeyframes();
 
@@ -367,6 +375,12 @@ export function CollapsibleSidebar({
                 (user.metadata.email as string | undefined) ?? user.clientId
               );
               const initials = identityToInitials(name);
+              // The presence service stores Cognito sub as metadata.userId
+              // (auth-middleware writes it on connect). Required to target a
+              // call invite at all of that user's tabs.
+              const targetUserId =
+                (user.metadata.userId as string | undefined) ?? null;
+              const canCall = !isSelf && !!onCallUser && !!targetUserId;
 
               return (
                 <div
@@ -396,9 +410,36 @@ export function CollapsibleSidebar({
                   }}>
                     {initials}
                   </span>
-                  <span style={{ fontWeight: isSelf ? 600 : 400 }}>
+                  <span style={{ fontWeight: isSelf ? 600 : 400, flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                     {name}{isSelf ? ' (you)' : ''}
                   </span>
+                  {canCall && (
+                    <button
+                      type="button"
+                      onClick={() => onCallUser!(targetUserId!, name)}
+                      title={`Call ${name}`}
+                      aria-label={`Call ${name}`}
+                      style={{
+                        width: 22,
+                        height: 22,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        border: 'none',
+                        background: 'transparent',
+                        borderRadius: 4,
+                        cursor: 'pointer',
+                        fontSize: 13,
+                        color: '#64748b',
+                        padding: 0,
+                        flexShrink: 0,
+                      }}
+                      onMouseEnter={e => { (e.currentTarget as HTMLElement).style.background = '#e2e8f0'; (e.currentTarget as HTMLElement).style.color = '#0f172a'; }}
+                      onMouseLeave={e => { (e.currentTarget as HTMLElement).style.background = 'transparent'; (e.currentTarget as HTMLElement).style.color = '#64748b'; }}
+                    >
+                      📞
+                    </button>
+                  )}
                 </div>
               );
             })}

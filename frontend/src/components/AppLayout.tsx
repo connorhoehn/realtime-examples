@@ -245,8 +245,25 @@ function AppLayoutInner({
   const [showShortcuts, setShowShortcuts] = useState(false);
   // Video call docked to sidebar — persists across document navigation
   const [dockedVideoDocId, setDockedVideoDocId] = useState<string | null>(null);
-  // Global hangout overlay — independent of any document, floats over the app shell
-  const [hangoutOpen, setHangoutOpen] = useState(false);
+  // Global hangout overlay — independent of any document, floats over the app shell.
+  // Tracks both whether it's open AND which lobby it's for + (optionally) which user
+  // it's targeted at:
+  //   - The header 📞 Hangout button opens it with lobbyName='global-hangout',
+  //     targetUserId=null → ambient broadcast hangout.
+  //   - The per-user 📞 button in the sidebar opens it with
+  //     lobbyName=`dm:${sorted-ids}`, targetUserId=<that user> → 1:1 ring.
+  //   - The IncomingCallToast Join button opens it with the invite's lobbyName,
+  //     targetUserId=null (we're the JOINER, not the caller).
+  const [hangout, setHangout] = useState<{
+    open: boolean;
+    lobbyName: string;
+    targetUserId: string | null;
+  }>({ open: false, lobbyName: 'global-hangout', targetUserId: null });
+
+  const openHangout = (lobbyName = 'global-hangout', targetUserId: string | null = null) =>
+    setHangout({ open: true, lobbyName, targetUserId });
+  const closeHangout = () =>
+    setHangout(prev => ({ ...prev, open: false }));
   // Collapsible left sidebar — collapsed state shows a 56px icon strip,
   // not a fully-hidden surface (the previous behavior left the main content
   // edge-to-edge with only an overlay hamburger as the entry point).
@@ -517,30 +534,30 @@ function AppLayoutInner({
             </span>
           )}
           <button
-            onClick={() => setHangoutOpen(true)}
-            disabled={hangoutOpen}
-            title={hangoutOpen ? 'Hangout in progress' : 'Start hangout'}
-            aria-label={hangoutOpen ? 'Hangout in progress' : 'Start hangout'}
+            onClick={() => openHangout()}
+            disabled={hangout.open}
+            title={hangout.open ? 'Hangout in progress' : 'Start hangout'}
+            aria-label={hangout.open ? 'Hangout in progress' : 'Start hangout'}
             style={{
               display: 'inline-flex',
               alignItems: 'center',
               gap: 6,
-              background: hangoutOpen ? (isDark ? '#312e81' : '#e0e7ff') : 'transparent',
+              background: hangout.open ? (isDark ? '#312e81' : '#e0e7ff') : 'transparent',
               border: `1px solid ${isDark ? '#475569' : '#e2e8f0'}`,
               borderRadius: 6,
               padding: '0.25rem 0.625rem',
-              cursor: hangoutOpen ? 'not-allowed' : 'pointer',
+              cursor: hangout.open ? 'not-allowed' : 'pointer',
               fontSize: '0.8125rem',
               fontWeight: 500,
-              color: hangoutOpen
+              color: hangout.open
                 ? (isDark ? '#c7d2fe' : '#1e1b4b')
                 : (isDark ? '#cbd5e1' : '#374151'),
-              opacity: hangoutOpen ? 0.85 : 1,
+              opacity: hangout.open ? 0.85 : 1,
               fontFamily: 'inherit',
             }}
           >
             <span style={{ fontSize: 14, lineHeight: 1 }}>📞</span>
-            <span>{hangoutOpen ? 'In Hangout' : 'Hangout'}</span>
+            <span>{hangout.open ? 'In Hangout' : 'Hangout'}</span>
           </button>
           <button
             onClick={toggleTheme}
@@ -755,6 +772,14 @@ function AppLayoutInner({
               onOpenPipeline={(id: string) => navigate(`/pipelines/${id}`)}
               onSeeAllPipelines={() => navigate('/pipelines')}
               videoSlot={dockedVideoDocId ? <div id="sidebar-video-slot" /> : undefined}
+              onCallUser={(targetUserId) => {
+                // Both ends compute the same deterministic lobby name so
+                // findOrCreate puts them in the same SFU channel.
+                const me = userId;
+                if (!me) return;
+                const lobbyName = `dm:${[me, targetUserId].sort().join(':')}`;
+                openHangout(lobbyName, targetUserId);
+              }}
             />
           ) : (
             <CollapsedIconStrip
@@ -1165,22 +1190,24 @@ function AppLayoutInner({
       />
 
       {/* Free-floating hangout widget — survives route changes because it's
-          mounted at the AppLayout level. Backed by useVideoCall against a
-          global sentinel session ID, so it doesn't collide with any doc. */}
+          mounted at the AppLayout level. lobbyName + targetUserId vary per
+          trigger: header button = global broadcast; sidebar 📞 = direct DM;
+          banner Join = whichever lobby the inviter is in. */}
       <HangoutOverlay
-        open={hangoutOpen}
-        onClose={() => setHangoutOpen(false)}
+        open={hangout.open}
+        onClose={closeHangout}
         sendMessage={sendMessage}
+        lobbyName={hangout.lobbyName}
+        targetUserId={hangout.targetUserId}
       />
 
-      {/* Incoming-call banner — listens for `service:'call'` invites broadcast
-          by other sessions. Click Join opens the same overlay (findOrCreate
-          drops the user into the existing lobby). Self-filtered by callerId
-          so the initiator's own tabs don't ring. */}
+      {/* Incoming-call banner — listens for `service:'call'` invites. Click
+          Join opens HangoutOverlay against the invite's lobby (findOrCreate
+          drops the joiner into the SAME SFU channel as the caller). */}
       <IncomingCallToast
         onMessage={onMessage}
         localUserId={userId}
-        onJoin={() => setHangoutOpen(true)}
+        onJoin={(lobbyName) => openHangout(lobbyName, null /* we're joining, not calling */)}
       />
     </div>
   );

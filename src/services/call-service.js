@@ -2,31 +2,28 @@
 /**
  * CallService — gateway-side routing for hangout/call invitation signaling.
  *
- * V1 model (transient, no persistence):
- *   - User A sends `{service:'call', action:'invite', data:{callId, lobbyName,
- *     callerId, callerName, callerAvatarUrl?}}` over their WebSocket.
- *   - Gateway broadcasts the invitation to every other connected client
- *     (broadcast model — addresses the "open another tab and join" UX
- *     without requiring user discovery). Sender is excluded so the
- *     initiator's own other tabs don't ring.
- *   - Receivers either Accept (FE joins the lobby via useVideoCall +
- *     findOrCreate) or Decline (sends an `action:'declined'` back to the
- *     caller so their banner stops nagging).
+ * Two routing modes:
  *
- * V2 (not implemented here): targeted invitations to a specific userId
- * across all of that user's tabs. The pattern is the same — change
- * `broadcastToAll` → `sendToChannel('user:${invitedUserId}', ...)` once
- * the user-channel auto-subscribe is in place (server.js connection-init).
+ *   1. Broadcast (no targetUserId) — fans out to every connected client
+ *      except the sender. The original "📞 Hangout" button still uses this:
+ *      every other tab/session sees the banner and can opt in. Sender is
+ *      excluded so the initiator's own WebSocket doesn't echo; OTHER tabs
+ *      of the initiator still receive and filter by callerId on the FE.
  *
- * Persistence (durable invitations, missed-call recovery) is also deferred —
- * if needed, a future CallInvitationRepository in platform-api can persist
- * records and emit `publishSignal` events the gateway already knows how to
- * fan out via Redis pub/sub.
+ *   2. Targeted (targetUserId present) — delivers to every connected
+ *      client whose authenticated userId matches `targetUserId`. Backs the
+ *      "Call <person>" buttons in the user list — only that user's tabs
+ *      ring. Sender is still excluded.
  *
- * Identity self-filter: the FE includes its own `callerId` in the invite;
- * receivers filter `msg.callerId !== localUserId` client-side to avoid
- * ringing the initiator's own tabs (cheapest possible filter, no backend
- * userId→clientIds index required).
+ * The deliberate decision NOT to introduce a user:${userId} channel
+ * auto-subscribe for v1: scanning the localClients map is O(N) which is
+ * fine at gateway-single-node scale (≤a few hundred connections), keeps
+ * the connection lifecycle untouched, and lets us add proper indexing
+ * later when it becomes a hot path. See CONSTITUTION.md re: single-node
+ * posture today.
+ *
+ * Identity self-filter: receivers filter `msg.callerId !== localUserId`
+ * client-side to avoid ringing the initiator's own tabs.
  */
 
 const ALLOWED_ACTIONS = new Set(['invite', 'accepted', 'declined', 'cancelled', 'ended']);
@@ -44,24 +41,21 @@ class CallService {
         this.sendError(clientId, `Unknown call action: ${action}`);
         return;
       }
-      return await this.handleBroadcast(clientId, action, data);
+      return await this.handleCallEvent(clientId, action, data);
     } catch (error) {
       this.logger.error(`Error handling call action ${action} for client ${clientId}:`, error);
       this.sendError(clientId, 'Internal server error');
     }
   }
 
-  /**
-   * Broadcast a call event (invite, accepted, declined, cancelled, ended)
-   * to every connected client except the sender. The receiving FE is
-   * responsible for filtering by callerId / participation.
-   */
-  async handleBroadcast(clientId, action, data) {
+  async handleCallEvent(clientId, action, data) {
     const payload = data || {};
     const callId = payload.callId;
     const lobbyName = payload.lobbyName;
+    const targetUserId = typeof payload.targetUserId === 'string' && payload.targetUserId.length
+      ? payload.targetUserId
+      : null;
 
-    // Minimal validation — keep the schema loose for v1 so the FE can iterate.
     if (action === 'invite' && (!callId || !lobbyName)) {
       this.sendError(clientId, 'callId and lobbyName are required on invite');
       return;
@@ -74,36 +68,61 @@ class CallService {
       timestamp: new Date().toISOString(),
     };
 
-    // Broadcast to all connected clients except the sender. excludeClientId
-    // prevents the initiator's own WebSocket from receiving the invite
-    // (their other tabs will still receive it and filter by callerId).
+    if (targetUserId) {
+      const recipients = this.findClientsForUser(targetUserId, /* excludeClientId */ clientId);
+      for (const targetClientId of recipients) {
+        this.messageRouter.sendToClient(targetClientId, envelope);
+      }
+      this.logger.info(
+        `Client ${clientId} sent call event '${action}' to user '${targetUserId}' ` +
+        `(callId=${callId ?? '-'} lobby=${lobbyName ?? '-'} recipients=${recipients.length})`
+      );
+      if (this.metricsCollector && typeof this.metricsCollector.increment === 'function') {
+        try { this.metricsCollector.increment('call.targeted', { action }); } catch (_) { /* */ }
+      }
+      return;
+    }
+
+    // Broadcast path — everyone except the sender.
     await this.messageRouter.broadcastToAll(envelope, clientId);
-
-    this.logger.info(`Client ${clientId} broadcast call event '${action}' (callId=${callId ?? '-'} lobby=${lobbyName ?? '-'})`);
-
+    this.logger.info(
+      `Client ${clientId} broadcast call event '${action}' (callId=${callId ?? '-'} lobby=${lobbyName ?? '-'})`
+    );
     if (this.metricsCollector && typeof this.metricsCollector.increment === 'function') {
       try { this.metricsCollector.increment('call.broadcast', { action }); } catch (_) { /* */ }
     }
   }
 
-  async handleDisconnect(_clientId) {
-    // V1 is stateless — no per-client subscriptions to tear down.
-    // V2 will unsubscribe from user:${userId} if we add auto-sub.
+  /**
+   * Return the clientIds of every connected client authenticated as `userId`,
+   * excluding the sender. O(N) scan over localClients — fine at single-node
+   * scale; index when this becomes hot.
+   */
+  findClientsForUser(userId, excludeClientId) {
+    const out = [];
+    const clients = this.messageRouter?.localClients;
+    if (!clients || typeof clients.forEach !== 'function') return out;
+    clients.forEach((client, clientId) => {
+      if (clientId === excludeClientId) return;
+      const ctx = client && client.metadata && client.metadata.userContext;
+      if (ctx && ctx.userId === userId) out.push(clientId);
+    });
+    return out;
   }
 
-  sendToClient(clientId, message) {
-    if (this.messageRouter) {
-      this.messageRouter.sendToClient(clientId, message);
-    }
+  async handleDisconnect(_clientId) {
+    // Stateless — no per-client subscriptions to tear down.
   }
 
   sendError(clientId, message) {
-    this.sendToClient(clientId, {
-      type: 'error',
-      service: 'call',
-      message,
-      timestamp: new Date().toISOString(),
-    });
+    if (this.messageRouter) {
+      this.messageRouter.sendToClient(clientId, {
+        type: 'error',
+        service: 'call',
+        message,
+        timestamp: new Date().toISOString(),
+      });
+    }
   }
 
   getStats() {

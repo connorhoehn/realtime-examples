@@ -13,6 +13,9 @@ export interface IncomingCall {
   callerId: string;
   callerName: string;
   lobbyName: string;
+  /** True when the invite specifically targeted this user (vs an ambient
+   * broadcast). Drives the banner copy ("calling you" vs "started a call"). */
+  targeted: boolean;
   receivedAt: number;
 }
 
@@ -62,11 +65,15 @@ export function useIncomingCalls({
       // Self-filter: don't ring my own tabs when I'm the caller.
       if (localUserId && callerId === localUserId) return;
 
+      const targetUserId = typeof data.targetUserId === 'string' ? data.targetUserId : null;
       const incoming: IncomingCall = {
         callId,
         callerId,
         callerName: (typeof data.callerName === 'string' && data.callerName) || callerId,
         lobbyName: (typeof data.lobbyName === 'string' && data.lobbyName) || 'global-hangout',
+        // Targeted when the invite carries `targetUserId` AND it matches us.
+        // Broadcast invites have no `targetUserId` and reach every session.
+        targeted: !!(targetUserId && localUserId && targetUserId === localUserId),
         receivedAt: Date.now(),
       };
 

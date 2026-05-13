@@ -1,5 +1,5 @@
 // frontend/src/app/App.tsx
-import { useRef, useState, useCallback, useEffect, lazy } from 'react';
+import { useRef, useState, useCallback, useEffect, useMemo, lazy } from 'react';
 import { Routes, Route, Navigate, useParams, useNavigate, useOutletContext, useSearchParams } from 'react-router';
 import type { DockVideoContext } from '../components/AppLayout';
 import { useAuth } from '../hooks/useAuth';
@@ -264,12 +264,26 @@ function GatewayDemo({
     }
   }, [config.cognitoToken, connectionState, reconnect]);
 
+  // Cognito sub from the JWT. Included in presence metadata so other clients
+  // can target this user with a direct call invite (sidebar 📞 button → gateway
+  // call-service's targetUserId path).
+  const cognitoSub = useMemo<string | null>(() => {
+    if (!auth.idToken) return null;
+    try {
+      const payload = JSON.parse(
+        atob(auth.idToken.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))
+      ) as Record<string, unknown>;
+      return typeof payload.sub === 'string' ? payload.sub : null;
+    } catch { return null; }
+  }, [auth.idToken]);
+
   const { users: presenceUsers, setTyping } = usePresence({
     sendMessage: loggedSendMessage,
     onMessage,
     currentChannel,
     connectionState,
     displayName,
+    userId: cognitoSub,
   });
 
   const {
