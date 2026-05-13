@@ -62,6 +62,9 @@ interface HangoutSessionProps {
   /** When set, the invite is delivered ONLY to that user's tabs (1:1 call).
    * When null, the invite broadcasts to all other sessions (ambient hangout). */
   targetUserId: string | null;
+  /** Display name of the call target — used for "Calling Carol..." status
+   * shown until the callee accepts. */
+  targetDisplayName: string | null;
   onEnd: () => void;
   minimized: boolean;
   onToggleMinimize: () => void;
@@ -76,6 +79,7 @@ function HangoutSession({
   callId,
   lobbyName,
   targetUserId,
+  targetDisplayName,
   onEnd,
   minimized,
   onToggleMinimize,
@@ -245,14 +249,39 @@ function HangoutSession({
       draggable
       // Drop in the multi-person layout. CallWidget keeps the chrome
       // (drag/minimize/controls); HangoutLayout owns the inner geometry.
+      // When this is a targeted 1:1 call and the callee hasn't joined yet,
+      // overlay a "Calling <name>..." status pill so the caller knows the
+      // invite went out and is awaiting acceptance.
       layoutComponent={
-        <HangoutLayout
-          participants={layoutRemotes}
-          localParticipant={layoutLocal}
-          mode="auto"
-          activeSpeakerId={activeSpeakerId}
-          spotlightContent={spotlightContent}
-        />
+        <div style={{ position: 'relative', width: '100%', height: '100%' }}>
+          <HangoutLayout
+            participants={layoutRemotes}
+            localParticipant={layoutLocal}
+            mode="auto"
+            activeSpeakerId={activeSpeakerId}
+            spotlightContent={spotlightContent}
+          />
+          {targetUserId && realRemoteParticipants.length === 0 && (
+            <div
+              style={{
+                position: 'absolute',
+                top: 12,
+                left: '50%',
+                transform: 'translateX(-50%)',
+                padding: '6px 12px',
+                borderRadius: 9999,
+                background: 'rgba(0, 0, 0, 0.65)',
+                color: 'white',
+                fontSize: 13,
+                fontWeight: 500,
+                pointerEvents: 'none',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              Calling {targetDisplayName ?? 'user'}…
+            </div>
+          )}
+        </div>
       }
     />
   );
@@ -269,6 +298,9 @@ export interface HangoutOverlayProps {
   /** When set, the call's invite is delivered only to that user's tabs
    * (1:1 ring). Unset = broadcast to all sessions (ambient hangout). */
   targetUserId?: string | null;
+  /** Display name of the user being called — drives the caller-side
+   * "Calling <name>..." indicator. Ignored when targetUserId is null. */
+  targetDisplayName?: string | null;
 }
 
 /**
@@ -282,6 +314,7 @@ export function HangoutOverlay({
   sendMessage,
   lobbyName = GLOBAL_HANGOUT_ID,
   targetUserId = null,
+  targetDisplayName = null,
 }: HangoutOverlayProps) {
   const { idToken, displayName } = useIdentityContext();
   const [minimized, setMinimized] = useState(false);
@@ -353,6 +386,7 @@ export function HangoutOverlay({
         callId={callId}
         lobbyName={lobbyName}
         targetUserId={targetUserId}
+        targetDisplayName={targetDisplayName}
         onEnd={handleEnd}
         minimized={minimized}
         onToggleMinimize={() => setMinimized(m => !m)}
@@ -368,13 +402,20 @@ export function HangoutOverlay({
 
   if (widgetState === 'idle') return null;
 
+  // While creating/joining a targeted call, surface "Calling <name>..." in
+  // the widget chrome via callerName so Frank sees feedback before Carol's
+  // tab even fires its accept event.
+  const pendingCallerName = targetUserId && targetDisplayName
+    ? `Calling ${targetDisplayName}…`
+    : (error ?? undefined);
+
   return (
     <CallWidget
       state={widgetState}
       mode="video"
       participants={[]}
       localParticipant={{ id: 'local', displayName, videoStream: null }}
-      callerName={error ?? undefined}
+      callerName={pendingCallerName}
       onEndCall={handleEnd}
       onDecline={handleEnd}
       position="bottom-right"

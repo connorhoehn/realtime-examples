@@ -258,10 +258,16 @@ function AppLayoutInner({
     open: boolean;
     lobbyName: string;
     targetUserId: string | null;
-  }>({ open: false, lobbyName: 'global-hangout', targetUserId: null });
+    /** Display name shown in the caller-side "Calling <name>..." status while
+     * the callee's tab is ringing. null for ambient/broadcast hangouts. */
+    targetDisplayName: string | null;
+  }>({ open: false, lobbyName: 'global-hangout', targetUserId: null, targetDisplayName: null });
 
-  const openHangout = (lobbyName = 'global-hangout', targetUserId: string | null = null) =>
-    setHangout({ open: true, lobbyName, targetUserId });
+  const openHangout = (
+    lobbyName = 'global-hangout',
+    targetUserId: string | null = null,
+    targetDisplayName: string | null = null,
+  ) => setHangout({ open: true, lobbyName, targetUserId, targetDisplayName });
   const closeHangout = () =>
     setHangout(prev => ({ ...prev, open: false }));
   // Collapsible left sidebar — collapsed state shows a 56px icon strip,
@@ -772,13 +778,13 @@ function AppLayoutInner({
               onOpenPipeline={(id: string) => navigate(`/pipelines/${id}`)}
               onSeeAllPipelines={() => navigate('/pipelines')}
               videoSlot={dockedVideoDocId ? <div id="sidebar-video-slot" /> : undefined}
-              onCallUser={(targetUserId) => {
+              onCallUser={(targetUserId, targetName) => {
                 // Both ends compute the same deterministic lobby name so
                 // findOrCreate puts them in the same SFU channel.
                 const me = userId;
                 if (!me) return;
                 const lobbyName = `dm:${[me, targetUserId].sort().join(':')}`;
-                openHangout(lobbyName, targetUserId);
+                openHangout(lobbyName, targetUserId, targetName ?? null);
               }}
             />
           ) : (
@@ -1199,6 +1205,7 @@ function AppLayoutInner({
         sendMessage={sendMessage}
         lobbyName={hangout.lobbyName}
         targetUserId={hangout.targetUserId}
+        targetDisplayName={hangout.targetDisplayName}
       />
 
       {/* Incoming-call banner — listens for `service:'call'` invites. Click
