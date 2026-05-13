@@ -15,6 +15,7 @@ const Logger = require("./utils/logger");
 const MetricsCollector = require("./utils/metrics-collector");
 const promMetrics = require("./observability/metrics");
 const { handlePostmortem } = require("./observability/postmortem");
+const eventCatalogSetup = require("./observability/event-catalog-setup");
 const AuthMiddleware = require("./middleware/auth-middleware");
 const {
     KEEPALIVE_INTERVAL_MS,
@@ -161,7 +162,22 @@ class DistributedWebSocketServer {
 
         // Initialize services
         await this.initializeServices();
-        
+
+        // Phase 56.5: stand up EventCatalog and declare gateway WS frames.
+        // Non-fatal — gateway hot path doesn't depend on the catalog being up.
+        try {
+            const { catalog, shutdown } = await eventCatalogSetup.start({
+                redisUrl: eventCatalogSetup.resolveRedisUrl(process.env),
+                registryUrl: process.env.EVENT_CATALOG_URL || undefined,
+                messageQueueUrl: process.env.MESSAGE_QUEUE_URL || undefined,
+                logger: this.logger,
+            });
+            this._eventCatalog = catalog;
+            this._eventCatalogShutdown = shutdown;
+        } catch (err) {
+            this.logger.warn('[event-catalog] startup error (non-fatal)', { error: err && err.message });
+        }
+
         // Setup WebSocket server
         this.setupWebSocketServer();
 
@@ -1216,11 +1232,21 @@ class DistributedWebSocketServer {
             }
         }
         
+        // Disconnect event-catalog if it was set up
+        if (typeof this._eventCatalogShutdown === 'function') {
+            try {
+                await this._eventCatalogShutdown();
+                this._eventCatalogShutdown = null;
+            } catch (err) {
+                this.logger.warn('Error shutting down event-catalog:', err.message);
+            }
+        }
+
         // Close HTTP server
         if (this.httpServer) {
             this.httpServer.close();
         }
-        
+
         this.logger.info('WebSocket server cleanup completed');
     }
 
