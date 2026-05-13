@@ -134,12 +134,15 @@ async function start({ eventSource, redisUrl, logger, _redisFactory } = {}) {
       return;
     }
     // Distributed-core's RedisPubSubManager wraps every publish in
-    // `{ topic, payload, metadata }`. Unwrap. Tolerate already-unwrapped
-    // shapes (raw BusEvent on top-level) for forward compatibility.
-    const busEvent =
-      parsed && typeof parsed === 'object' && parsed.payload && typeof parsed.payload === 'object'
-        ? parsed.payload
-        : parsed;
+    // `{ topic, payload, metadata }`. Unwrap. Discriminate on `.topic`
+    // (wrapper-only field) rather than `.payload`-is-an-object — raw
+    // BusEvents carry their own `.payload` field and would otherwise be
+    // mis-classified as wrapped.
+    const isWrappedEnvelope =
+      parsed && typeof parsed === 'object'
+      && typeof parsed.topic === 'string'
+      && parsed.payload && typeof parsed.payload === 'object';
+    const busEvent = isWrappedEnvelope ? parsed.payload : parsed;
     if (!busEvent || typeof busEvent !== 'object' || typeof busEvent.type !== 'string') {
       log.warn?.('[pipeline-relay] dropping pmessage with no .type field', { channel });
       return;
