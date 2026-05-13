@@ -13,6 +13,10 @@ import type { GatewayMessage } from '../../types/gateway';
 export interface IncomingCallToastProps {
   /** Gateway message-bus registrar. */
   onMessage: (handler: (msg: GatewayMessage) => void) => () => void;
+  /** Gateway send fn — used to emit `action:'declined'` back to the caller
+   * when the user dismisses a targeted invite. Without this the caller has
+   * no way to know the callee said no (they'd wait for the ring timeout). */
+  sendMessage: (msg: Record<string, unknown>) => void;
   /** Local user's id — filters out self-invites + determines "targeted" framing. */
   localUserId: string | null;
   /** Called when the user clicks Join. Parent should open HangoutOverlay
@@ -22,10 +26,32 @@ export interface IncomingCallToastProps {
   onJoin: (lobbyName: string) => void;
 }
 
-export function IncomingCallToast({ onMessage, localUserId, onJoin }: IncomingCallToastProps) {
+export function IncomingCallToast({ onMessage, sendMessage, localUserId, onJoin }: IncomingCallToastProps) {
   const { current, dismiss, accept } = useIncomingCalls({ onMessage, localUserId });
 
   if (!current) return null;
+
+  const handleDismiss = () => {
+    // Notify the caller — but only for targeted invites where someone is
+    // actually waiting for an answer. Broadcast/ambient invites have no
+    // single counterparty to inform.
+    if (current.targeted) {
+      try {
+        sendMessage({
+          service: 'call',
+          action: 'declined',
+          data: {
+            callId: current.callId,
+            // Route back to the original caller's tabs.
+            targetUserId: current.callerId,
+            callerId: localUserId,
+            lobbyName: current.lobbyName,
+          },
+        });
+      } catch (_) { /* fire-and-forget */ }
+    }
+    dismiss();
+  };
 
   return (
     <div
@@ -44,7 +70,7 @@ export function IncomingCallToast({ onMessage, localUserId, onJoin }: IncomingCa
         mode={current.targeted ? 'calling' : 'started'}
         context={current.targeted ? undefined : 'hangout'}
         onJoin={() => { accept(); onJoin(current.lobbyName); }}
-        onDismiss={dismiss}
+        onDismiss={handleDismiss}
       />
     </div>
   );

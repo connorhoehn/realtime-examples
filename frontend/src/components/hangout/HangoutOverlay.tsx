@@ -25,6 +25,7 @@ import { useVideoCall } from '../../hooks/useVideoCall';
 import { useHangoutEmbed } from '../../lib/video/useHangoutEmbed';
 import { useActiveSpeaker } from '@connorhoehn/ui-components/video';
 import { useIdentityContext } from '../../contexts/IdentityContext';
+import type { GatewayMessage } from '../../types/gateway';
 
 /** Sentinel lobby name used by the broadcast 📞 Hangout header button. */
 export const GLOBAL_HANGOUT_ID = 'global-hangout';
@@ -144,6 +145,22 @@ function HangoutSession({
     () => remoteParticipants.filter(p => p.streams.length > 0),
     [remoteParticipants],
   );
+
+  // Targeted-call ringing timeout. For 1:1 calls only, if the callee
+  // hasn't joined within 30s, auto-end so the caller's "Calling X…"
+  // doesn't hang forever. Ambient/broadcast hangouts have no timeout —
+  // the caller can sit alone in the lobby indefinitely.
+  const TARGETED_RING_TIMEOUT_MS = 30_000;
+  useEffect(() => {
+    if (!targetUserId) return;
+    if (!isJoined) return;
+    if (realRemoteParticipants.length > 0) return;
+    const t = setTimeout(() => {
+      console.info('[HangoutSession] targeted call timed out — no answer');
+      onEnd();
+    }, TARGETED_RING_TIMEOUT_MS);
+    return () => clearTimeout(t);
+  }, [targetUserId, isJoined, realRemoteParticipants.length, onEnd]);
 
   const { activeSpeakerId } = useActiveSpeaker({
     participants: [
@@ -291,6 +308,10 @@ export interface HangoutOverlayProps {
   open: boolean;
   onClose: () => void;
   sendMessage: (msg: Record<string, unknown>) => void;
+  /** Gateway message-bus registrar — used to listen for decline events
+   * routed back from the callee so the caller's overlay can close
+   * immediately instead of waiting for the 30s ring timeout. */
+  onMessage?: (handler: (msg: GatewayMessage) => void) => () => void;
   /** Lobby name to create-or-join. Default = the global ambient hangout. For
    * direct 1:1 calls, pass `dm:${[callerId, calleeId].sort().join(':')}` so
    * both sides land in the same SFU channel via findOrCreate. */
@@ -312,6 +333,7 @@ export function HangoutOverlay({
   open,
   onClose,
   sendMessage,
+  onMessage,
   lobbyName = GLOBAL_HANGOUT_ID,
   targetUserId = null,
   targetDisplayName = null,
@@ -373,6 +395,24 @@ export function HangoutOverlay({
     onClose();
     setMinimized(false);
   }, [endCall, onClose, sendMessage, callId, callUserId, lobbyName, targetUserId]);
+
+  // Listen for decline events routed back from the callee. When this overlay
+  // is the original caller (targetUserId set) and the matching callId is
+  // declined, close immediately instead of waiting for the 30s timeout.
+  useEffect(() => {
+    if (!onMessage) return;
+    if (!targetUserId) return;
+    const unregister = onMessage((msg) => {
+      if ((msg as unknown as { type?: string }).type !== 'call') return;
+      const m = msg as unknown as { type: string; action?: string; data?: Record<string, unknown> };
+      if (m.action !== 'declined') return;
+      const data = m.data ?? {};
+      if (typeof data.callId !== 'string' || data.callId !== callId) return;
+      console.info('[HangoutOverlay] callee declined — closing overlay');
+      handleEnd();
+    });
+    return unregister;
+  }, [onMessage, targetUserId, callId, handleEnd]);
 
   if (!open) return null;
 

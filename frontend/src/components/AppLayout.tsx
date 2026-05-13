@@ -1203,6 +1203,7 @@ function AppLayoutInner({
         open={hangout.open}
         onClose={closeHangout}
         sendMessage={sendMessage}
+        onMessage={onMessage}
         lobbyName={hangout.lobbyName}
         targetUserId={hangout.targetUserId}
         targetDisplayName={hangout.targetDisplayName}
@@ -1213,6 +1214,7 @@ function AppLayoutInner({
           drops the joiner into the SAME SFU channel as the caller). */}
       <IncomingCallToast
         onMessage={onMessage}
+        sendMessage={sendMessage}
         localUserId={userId}
         onJoin={(lobbyName) => openHangout(lobbyName, null /* we're joining, not calling */)}
       />
