@@ -92,6 +92,15 @@ class MessageRouter {
         // single follow-up — every caller will use attachRoomOwnership().
         this._roomOwnershipService = null;
 
+        // ---- R2 bug #6: deferred dead-socket cleanups -------------------
+        // Tracks in-flight `unregisterLocalClient` promises that were
+        // scheduled via setImmediate from `sendToLocalClient`'s catch
+        // branch. Coalesces concurrent failures for the same clientId onto
+        // a single pending cleanup so K dead-socket failures during one
+        // broadcast produce K cleanups, not K^2. Drained on shutdown via
+        // `drainPendingUnregisters()`.
+        this._pendingUnregisters = new Map(); // clientId -> Promise<void>
+
         this.setupRedisHealthMonitoring();
         this.setupNodeMessageHandlers();
         this._startChannelSequencesSweeper();
@@ -213,9 +222,14 @@ class MessageRouter {
                     failures.push({ channel, error: error.message });
                     // Force-remove from local tracking even if Redis unsubscribe fails
                     client.channels.delete(channel);
-                    // Also clean the reverse index for this channel
-                    const reverseSet = this.nodeManager.getClientsForChannel(channel);
-                    if (reverseSet.size > 0) {
+                    // Also clean the reverse index for this channel. We must
+                    // mutate the LIVE Set on `nodeManager.channelToClients` —
+                    // `getClientsForChannel` now returns a defensive copy
+                    // (R2 bug #6 fix), so going through it would update only
+                    // the snapshot and leak the dead clientId in the live
+                    // index.
+                    const reverseSet = this.nodeManager.channelToClients.get(channel);
+                    if (reverseSet && reverseSet.size > 0) {
                         reverseSet.delete(clientId);
                         if (reverseSet.size === 0) {
                             this.nodeManager.channelToClients.delete(channel);
@@ -1078,11 +1092,69 @@ class MessageRouter {
                 return true;
             } catch (error) {
                 this.logger.error(`Failed to send to local client ${clientId}:`, error);
-                // Remove dead connection
-                this.unregisterLocalClient(clientId);
+                // Remove dead connection — DEFER via setImmediate so the cleanup
+                // runs AFTER the current broadcast macrotask completes. Without
+                // the defer, a broadcast hitting K dead sockets would synchronously
+                // kick off K floated unregisterLocalClient promises that race
+                // against the live `channelToClients` Set; a SECOND concurrent
+                // broadcast on the same channel could then iterate a partially-
+                // mutated snapshot and double-send or skip recipients. The
+                // defensive copy in nodeManager.getClientsForChannel bounds the
+                // iteration risk for the current broadcast; this defer bounds
+                // the cross-broadcast race by serializing cleanup behind the
+                // already-queued macrotask boundary.
+                this._scheduleDeferredUnregister(clientId);
             }
         }
         return false;
+    }
+
+    /**
+     * Schedule a deferred unregister of a client that was just observed dead
+     * during a send. Tracked in `_pendingUnregisters` for shutdown drain and
+     * test observability. Idempotent per clientId — a second concurrent
+     * sendToLocalClient failure for the same client coalesces onto the same
+     * pending promise instead of stacking duplicate cleanups.
+     *
+     * @param {string} clientId
+     * @returns {Promise<void>} resolves once the deferred unregister completes
+     * @private
+     */
+    _scheduleDeferredUnregister(clientId) {
+        const existing = this._pendingUnregisters.get(clientId);
+        if (existing) return existing;
+
+        const p = new Promise((resolve) => {
+            setImmediate(() => {
+                Promise.resolve()
+                    .then(() => this.unregisterLocalClient(clientId))
+                    .catch((err) => {
+                        this.logger.error &&
+                            this.logger.error(
+                                `Deferred unregister failed for ${clientId}`,
+                                { error: err && err.message },
+                            );
+                    })
+                    .finally(() => {
+                        this._pendingUnregisters.delete(clientId);
+                        resolve();
+                    });
+            });
+        });
+        this._pendingUnregisters.set(clientId, p);
+        return p;
+    }
+
+    /**
+     * Await all in-flight deferred unregisters. Useful for tests and for
+     * shutdown drain. Resolves immediately when none are pending.
+     * @returns {Promise<void>}
+     */
+    async drainPendingUnregisters() {
+        if (!this._pendingUnregisters || this._pendingUnregisters.size === 0) {
+            return;
+        }
+        await Promise.all(Array.from(this._pendingUnregisters.values()));
     }
 
     /**

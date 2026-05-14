@@ -205,6 +205,179 @@ describe('MessageRouter — subscribeToChannel / unsubscribeFromChannel', () => 
     });
 });
 
+// ─── R2 bug #6: concurrent broadcast / unregister race ──────────────────────
+//
+// Reproduces the race documented in R2's audit: when sendToLocalClient hits
+// a dead socket, it used to synchronously fire-and-forget unregisterLocalClient,
+// which mutates nodeManager.channelToClients. A second concurrent broadcast on
+// the same channel would iterate the live, mutating Set and could double-send
+// or skip recipients.
+//
+// Fix is two-layered:
+//   1. nodeManager.getClientsForChannel returns a defensive copy → bounds the
+//      iteration risk for any single broadcast loop
+//   2. sendToLocalClient defers the cleanup via setImmediate + coalesces
+//      duplicate scheduling per clientId → cross-broadcast cleanup runs after
+//      the current macrotask, never mid-iteration
+describe('MessageRouter — concurrent broadcast / unregister race (R2 #6)', () => {
+    function makeFakeWs({ dead = false } = {}) {
+        const sent = [];
+        return {
+            readyState: 1, // WebSocket.OPEN — broadcast still tries to send
+            sent,
+            send(msg) {
+                if (dead) {
+                    // Simulate a socket that errors on write (e.g. RST after
+                    // OPEN-state was last polled). This is the catch branch
+                    // that previously floated unregisterLocalClient.
+                    throw new Error('EPIPE: dead socket');
+                }
+                sent.push(msg);
+            },
+        };
+    }
+
+    // Real-shape nodeManager whose subscribeClientToChannel/unsubscribeClientFromChannel
+    // mutate channelToClients exactly like the production class — the race is in the
+    // mutation timing, so we need real Set mutations, not jest.fn() stubs.
+    function makeRealishNodeManager() {
+        const channelToClients = new Map();
+        return {
+            nodeId: 'node-test-race',
+            channelToClients,
+            registerClient: jest.fn(),
+            unregisterClient: jest.fn().mockResolvedValue(undefined),
+            subscribeClientToChannel: jest.fn(async (clientId, channel) => {
+                if (!channelToClients.has(channel)) {
+                    channelToClients.set(channel, new Set());
+                }
+                channelToClients.get(channel).add(clientId);
+            }),
+            unsubscribeClientFromChannel: jest.fn(async (clientId, channel) => {
+                const s = channelToClients.get(channel);
+                if (!s) return;
+                s.delete(clientId);
+                if (s.size === 0) channelToClients.delete(channel);
+            }),
+            getClientsForChannel(channel) {
+                // Mirror the production defensive copy
+                return new Set(channelToClients.get(channel) || []);
+            },
+        };
+    }
+
+    test('getClientsForChannel returns a defensive copy (mutation does not leak)', () => {
+        const NodeManager = require('../src/core/node-manager');
+        const nm = new NodeManager(null, new NoopLogger());
+        nm.channelToClients.set('room:1', new Set(['a', 'b', 'c']));
+
+        const snap = nm.getClientsForChannel('room:1');
+        snap.delete('a');
+        snap.add('z');
+
+        // Underlying live Set must be untouched
+        const live = nm.channelToClients.get('room:1');
+        expect(live.has('a')).toBe(true);
+        expect(live.has('z')).toBe(false);
+        expect(live.size).toBe(3);
+    });
+
+    test('sendToLocalClient defers unregister via setImmediate + coalesces duplicates', async () => {
+        const { router } = makeRouter({ nodeManager: makeRealishNodeManager() });
+        const ws = makeFakeWs({ dead: true });
+        router.registerLocalClient('dead-1', ws);
+
+        // First failure schedules the deferred cleanup
+        router.sendToLocalClient('dead-1', { type: 'x' });
+        expect(router._pendingUnregisters.has('dead-1')).toBe(true);
+        // Synchronously, the client is STILL present (not yet unregistered)
+        expect(router.localClients.has('dead-1')).toBe(true);
+
+        // Second failure on the same dead client coalesces — same Promise
+        const p1 = router._pendingUnregisters.get('dead-1');
+        router.sendToLocalClient('dead-1', { type: 'y' });
+        const p2 = router._pendingUnregisters.get('dead-1');
+        expect(p2).toBe(p1);
+
+        // Drain — now the unregister actually runs
+        await router.drainPendingUnregisters();
+        expect(router.localClients.has('dead-1')).toBe(false);
+        expect(router._pendingUnregisters.size).toBe(0);
+    });
+
+    test('concurrent broadcasts see consistent recipient set despite mid-flight dead-socket cleanup', async () => {
+        const nodeManager = makeRealishNodeManager();
+        const { router } = makeRouter({ nodeManager });
+
+        // 1 healthy, 2 dead, 1 healthy. All on the same channel.
+        const wsHealthy1 = makeFakeWs();
+        const wsDead1 = makeFakeWs({ dead: true });
+        const wsDead2 = makeFakeWs({ dead: true });
+        const wsHealthy2 = makeFakeWs();
+
+        router.registerLocalClient('h1', wsHealthy1);
+        router.registerLocalClient('d1', wsDead1);
+        router.registerLocalClient('d2', wsDead2);
+        router.registerLocalClient('h2', wsHealthy2);
+
+        await router.subscribeToChannel('h1', 'room:race');
+        await router.subscribeToChannel('d1', 'room:race');
+        await router.subscribeToChannel('d2', 'room:race');
+        await router.subscribeToChannel('h2', 'room:race');
+
+        // First broadcast: should attempt all 4 sends. The 2 dead sockets
+        // schedule deferred cleanups but DO NOT mutate channelToClients
+        // synchronously.
+        router.broadcastToLocalChannel('room:race', { type: 'first', n: 1 });
+
+        // Two cleanups should be pending; live channelToClients still has all 4.
+        expect(router._pendingUnregisters.size).toBe(2);
+        expect(nodeManager.channelToClients.get('room:race').size).toBe(4);
+
+        // Second concurrent broadcast (BEFORE setImmediate has fired). Even
+        // though it sees all 4 clients in the snapshot, the dead ones simply
+        // throw again and re-coalesce onto the same pending cleanup. Crucially,
+        // healthy recipients receive EXACTLY ONE copy each (no double-send,
+        // no skip).
+        router.broadcastToLocalChannel('room:race', { type: 'second', n: 2 });
+
+        // Healthy clients each got both broadcasts, in order
+        expect(wsHealthy1.sent.length).toBe(2);
+        expect(wsHealthy2.sent.length).toBe(2);
+        expect(JSON.parse(wsHealthy1.sent[0]).type).toBe('first');
+        expect(JSON.parse(wsHealthy1.sent[1]).type).toBe('second');
+        expect(JSON.parse(wsHealthy2.sent[0]).type).toBe('first');
+        expect(JSON.parse(wsHealthy2.sent[1]).type).toBe('second');
+
+        // Pending cleanups still coalesced to 2 (not 4)
+        expect(router._pendingUnregisters.size).toBe(2);
+
+        // Drain the deferred cleanups — dead clients should now be gone
+        await router.drainPendingUnregisters();
+
+        expect(router.localClients.has('d1')).toBe(false);
+        expect(router.localClients.has('d2')).toBe(false);
+        expect(router.localClients.has('h1')).toBe(true);
+        expect(router.localClients.has('h2')).toBe(true);
+
+        // After cleanup, channelToClients should reflect only the healthy 2
+        const remaining = nodeManager.channelToClients.get('room:race');
+        expect(remaining.size).toBe(2);
+        expect(remaining.has('h1')).toBe(true);
+        expect(remaining.has('h2')).toBe(true);
+
+        // A third broadcast post-cleanup hits only the healthy clients
+        router.broadcastToLocalChannel('room:race', { type: 'third', n: 3 });
+        expect(wsHealthy1.sent.length).toBe(3);
+        expect(wsHealthy2.sent.length).toBe(3);
+    });
+
+    test('drainPendingUnregisters resolves immediately when no cleanups are pending', async () => {
+        const { router } = makeRouter();
+        await expect(router.drainPendingUnregisters()).resolves.toBeUndefined();
+    });
+});
+
 // ─── getClientsByUserId ──────────────────────────────────────────────────────
 
 describe('MessageRouter — getClientsByUserId (M3 split seam)', () => {

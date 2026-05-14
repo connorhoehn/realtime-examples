@@ -323,11 +323,21 @@ class NodeManager {
     /**
      * Get the Set of local client IDs subscribed to a channel.
      * O(1) lookup via the channelToClients reverse index.
+     *
+     * Returns a DEFENSIVE COPY of the live Set rather than the underlying
+     * reference. This bounds the iteration risk during concurrent broadcasts:
+     * if a parallel `unregisterLocalClient` mutates `channelToClients` (e.g.
+     * a dead-socket cleanup races with a second broadcast on the same
+     * channel), the in-flight iterator works on its own snapshot and cannot
+     * double-send or skip recipients due to mid-iteration mutation. Callers
+     * that need to mutate must do so via subscribeClientToChannel /
+     * unsubscribeClientFromChannel, NOT by mutating the returned Set.
+     *
      * @param {string} channel
-     * @returns {Set<string>} Set of clientIds (empty set if none)
+     * @returns {Set<string>} Snapshot Set of clientIds (empty set if none)
      */
     getClientsForChannel(channel) {
-        return this.channelToClients.get(channel) || new Set();
+        return new Set(this.channelToClients.get(channel) || []);
     }
 
     /**
