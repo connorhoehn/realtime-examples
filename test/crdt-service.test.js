@@ -1,709 +1,647 @@
 // test/crdt-service.test.js
+//
+// Orchestrator wiring tests for CRDTService. The bulk of behavior lives in
+// the sub-modules under src/services/crdt/* (each has its own test file);
+// this suite locks the *wiring* between them — i.e. the contracts that a
+// future refactor of the orchestrator could silently break:
+//
+//   1. Y.Doc apply roundtrip (handleUpdate -> remote receiver -> state match)
+//   2. Awareness coalescer hand-off + ghost-cursor cleanup on disconnect
+//   3. Snapshot trigger on the Nth op (cadence wiring)
+//   4. onClientDisconnect cleanup (Y.Doc preserved, awareness pruned, presence)
+//   5. handleSubscribe init path (Y.Doc created, hydrate triggered)
+//   6. shutdown() flushes ALL dirty channels (W3A change)
+//   7. Batch operation merge (multiple buffer calls -> single broadcast)
+//   8. DC UpdateCoalescer merge fn is Y.mergeUpdates (count > 1 in payload)
+//
+// Sub-services use the real implementations where they are pure timer/state
+// containers (AwarenessCoalescer, IdleEvictionManager, DocumentPresenceService,
+// UpdateCoalescer); SnapshotManager is real but its DDB/EB/Redis clients are
+// mocked. Y.js is real (small, deterministic, already a dep) so the merge
+// hook + applyUpdate roundtrip are genuinely exercised.
 
+// Authz: bypass channel permission checks by default.
+jest.mock('../src/services/authz-interceptor', () => ({
+    enforceChannelPermission: jest.fn().mockReturnValue(true),
+    AuthzError: class AuthzError extends Error {},
+}));
+
+const Y = require('yjs');
 const CRDTService = require('../src/services/crdt-service');
+const { OPERATIONS_BEFORE_SNAPSHOT } = require('../src/services/crdt/config');
+const { enforceChannelPermission } = require('../src/services/authz-interceptor');
 
-// NOTE: The CRDTService orchestrator has been significantly restructured and
-// now delegates snapshot persistence, awareness coalescing, presence, idle
-// eviction, and metadata to sub-modules under ./crdt/*. Many of these tests
-// were written against the original monolithic implementation and assert
-// against behaviors (direct dynamoClient.send calls, `type: 'crdt'` for
-// snapshot responses, immediate DDB writes on unsubscribe, etc.) that no
-// longer reflect the current service contract. Rewriting them requires deep
-// familiarity with the new sub-module boundaries and Y.js wiring. Skipping
-// the whole suite until it is rewritten against the new architecture;
-// coverage for the sub-modules should live under test/crdt/* if needed.
-describe.skip('CRDTService', () => {
-    let crdtService;
-    let mockMessageRouter;
-    let mockLogger;
-    let sentMessages;
+class NoopLogger {
+    debug() {} info() {} warn() {} error() {}
+}
 
-    beforeEach(() => {
-        sentMessages = [];
+// Build a Y.js update payload (base64) by mutating a fresh Y.Doc and
+// encoding the diff. Returns { update, doc } so callers can chain.
+function makeYUpdate(mutator) {
+    const doc = new Y.Doc();
+    let update;
+    doc.on('update', (u) => { update = u; });
+    mutator(doc);
+    return {
+        update: Buffer.from(update).toString('base64'),
+        doc,
+    };
+}
 
-        // Mock message router
-        mockMessageRouter = {
-            subscribeToChannel: jest.fn().mockResolvedValue(true),
-            unsubscribeFromChannel: jest.fn().mockResolvedValue(true),
-            sendToChannel: jest.fn((channel, message) => {
-                sentMessages.push({ channel, message });
-                return Promise.resolve();
-            }),
-            sendToClient: jest.fn((clientId, message) => {
-                sentMessages.push({ clientId, message });
-                return Promise.resolve();
-            }),
-            getClientData: jest.fn((clientId) => ({
-                clientId,
-                userContext: {
-                    userId: 'user123',
-                    channels: ['doc:test', 'doc:public']
-                },
-                channels: [],
-                joinedAt: new Date()
-            }))
-        };
+function makeRouter() {
+    const channelSends = [];
+    const clientSends = [];
+    const broadcasts = [];
+    const remoteHandlers = new Map();
 
-        // Mock logger
-        mockLogger = {
-            info: jest.fn(),
-            debug: jest.fn(),
-            warn: jest.fn(),
-            error: jest.fn()
-        };
+    const router = {
+        subscribeToChannel: jest.fn().mockResolvedValue(true),
+        unsubscribeFromChannel: jest.fn().mockResolvedValue(true),
+        sendToChannel: jest.fn(async (channel, message, excludeClientId) => {
+            channelSends.push({ channel, message, excludeClientId });
+        }),
+        sendToClient: jest.fn((clientId, message) => {
+            clientSends.push({ clientId, message });
+        }),
+        broadcastToAll: jest.fn((message) => {
+            broadcasts.push(message);
+        }),
+        getClientData: jest.fn(() => ({
+            clientId: 'default',
+            userContext: { userId: 'u1', displayName: 'U1', channels: [] },
+            channels: [],
+        })),
+        onRemoteChannelMessage: jest.fn((tag, fn) => {
+            remoteHandlers.set(tag, fn);
+        }),
+    };
 
-        crdtService = new CRDTService(mockMessageRouter, mockLogger);
+    return { router, channelSends, clientSends, broadcasts, remoteHandlers };
+}
+
+function makeService({ router, redisClient = null } = {}) {
+    const r = router || makeRouter();
+    // Stub DynamoDB + EventBridge sends — orchestrator wiring tests should
+    // never depend on real AWS or local-stack behavior.
+    const dynamoClient = { send: jest.fn().mockResolvedValue({ Items: [] }) };
+    const svc = new CRDTService(r.router, new NoopLogger(), null, redisClient, dynamoClient);
+    // Replace EB client with a stub so writeSnapshot succeeds quickly.
+    svc.eventBridgeClient = { send: jest.fn().mockResolvedValue({ FailedEntryCount: 0, Entries: [] }) };
+    return { svc, ...r, dynamoClient };
+}
+
+afterEach(() => {
+    jest.clearAllMocks();
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 1. Y.Doc apply roundtrip
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('CRDTService — Y.Doc apply roundtrip', () => {
+    test('handleUpdate applies the base64 update to the channel Y.Doc', async () => {
+        const { svc } = makeService();
+        const channel = 'doc:roundtrip';
+        const { update } = makeYUpdate((d) => {
+            d.getMap('m').set('hello', 'world');
+        });
+
+        await svc.handleAction('c1', 'update', { channel, update });
+
+        const state = svc.channelStates.get(channel);
+        expect(state).toBeDefined();
+        expect(state.ydoc.getMap('m').get('hello')).toBe('world');
+        expect(state.operationsSinceSnapshot).toBe(1);
+
+        await svc.shutdown();
     });
 
-    afterEach(() => {
-        jest.clearAllMocks();
+    test('local update -> remote receiver applies same state via cross-node interceptor', async () => {
+        const { svc, remoteHandlers } = makeService();
+        const channel = 'doc:cross-node';
+
+        // Pre-create the channel state so the interceptor finds something to apply to.
+        await svc.handleAction('c1', 'update', { channel, update: makeYUpdate((d) => d.getMap('m').set('a', 1)).update });
+
+        // Simulate a remote node delivering an update for the same channel.
+        const remoteUpdate = makeYUpdate((d) => d.getMap('m').set('b', 2)).update;
+        const handler = remoteHandlers.get('crdt-sync');
+        expect(handler).toBeDefined();
+        handler(channel, { type: 'crdt:update', update: remoteUpdate }, 'node-2');
+
+        const state = svc.channelStates.get(channel);
+        expect(state.ydoc.getMap('m').get('a')).toBe(1);
+        expect(state.ydoc.getMap('m').get('b')).toBe(2);
+
+        await svc.shutdown();
     });
 
-    describe('Test 1: handleAction update broadcasts operation to subscribed clients except sender', () => {
-        test('should broadcast base64 operation to all subscribed clients excluding sender', async () => {
-            const clientId = 'client1';
-            const channel = 'doc:test';
-            const update = 'YmFzZTY0X2VuY29kZWRfZGF0YQ=='; // base64 encoded data
+    test('cross-node interceptor ignores non-crdt:update messages', async () => {
+        const { svc, remoteHandlers } = makeService();
+        const channel = 'doc:cross-node-noise';
+        await svc.handleAction('c1', 'update', { channel, update: makeYUpdate((d) => d.getMap('m').set('a', 1)).update });
 
-            await crdtService.handleAction(clientId, 'update', { channel, update });
+        const handler = remoteHandlers.get('crdt-sync');
+        const opsBefore = svc.channelStates.get(channel).operationsSinceSnapshot;
+        handler(channel, { type: 'crdt:noise', update: 'whatever' }, 'node-2');
+        handler(channel, { type: 'crdt:update' }, 'node-2'); // no update field
 
-            // Wait for batch window to complete
-            await new Promise(resolve => setTimeout(resolve, 15));
+        expect(svc.channelStates.get(channel).operationsSinceSnapshot).toBe(opsBefore);
 
-            // Should have called sendToChannel with the batched operations
-            expect(mockMessageRouter.sendToChannel).toHaveBeenCalled();
-            const call = mockMessageRouter.sendToChannel.mock.calls[0];
-
-            expect(call[0]).toBe(channel);
-            expect(call[1].type).toBe('crdt');
-            expect(call[1].action).toBe('operations');
-            expect(call[1].channel).toBe(channel);
-            expect(call[1].operations).toHaveLength(1);
-            expect(call[1].operations[0].update).toBe(update);
-            expect(call[1].operations[0].timestamp).toBeDefined();
-            expect(call[2]).toBe(clientId); // excludeClientId parameter
-        });
+        await svc.shutdown();
     });
 
-    describe('Test 2: handleAction subscribe subscribes client and sends confirmation', () => {
-        test('should subscribe client to channel and send confirmation message', async () => {
-            const clientId = 'client1';
-            const channel = 'doc:test';
+    test('encoded full state from local Y.Doc applies cleanly to a fresh remote Y.Doc', async () => {
+        const { svc } = makeService();
+        const channel = 'doc:encode';
+        await svc.handleAction('c1', 'update', { channel, update: makeYUpdate((d) => d.getArray('arr').insert(0, ['x', 'y'])).update });
 
-            await crdtService.handleAction(clientId, 'subscribe', { channel });
+        const state = svc.channelStates.get(channel);
+        const encoded = Y.encodeStateAsUpdate(state.ydoc);
 
-            // Should have subscribed via message router
-            expect(mockMessageRouter.subscribeToChannel).toHaveBeenCalledWith(clientId, channel);
+        const remote = new Y.Doc();
+        Y.applyUpdate(remote, encoded);
+        expect(remote.getArray('arr').toArray()).toEqual(['x', 'y']);
 
-            // Should have sent confirmation to client
-            expect(mockMessageRouter.sendToClient).toHaveBeenCalled();
-            const confirmationCall = mockMessageRouter.sendToClient.mock.calls[0];
+        await svc.shutdown();
+    });
+});
 
-            expect(confirmationCall[0]).toBe(clientId);
-            expect(confirmationCall[1].type).toBe('crdt');
-            expect(confirmationCall[1].action).toBe('subscribed');
-            expect(confirmationCall[1].channel).toBe(channel);
-            expect(confirmationCall[1].timestamp).toBeDefined();
-        });
+// ─────────────────────────────────────────────────────────────────────────────
+// 2. Awareness coalescer hand-off
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('CRDTService — awareness coalescer wiring', () => {
+    test('handleAwareness routes the update through awarenessCoalescer.bufferUpdate', async () => {
+        const { svc, channelSends } = makeService();
+        const spy = jest.spyOn(svc.awarenessCoalescer, 'bufferUpdate');
+
+        await svc.handleAction('c1', 'awareness', { channel: 'doc:a', update: 'awareness-base64' });
+
+        expect(spy).toHaveBeenCalledWith('c1', 'doc:a', 'awareness-base64');
+
+        // Wait past AWARENESS_BATCH_WINDOW_MS (50ms).
+        await new Promise((r) => setTimeout(r, 75));
+        const sent = channelSends.find((s) => s.message.type === 'crdt:awareness');
+        expect(sent).toBeDefined();
+        expect(sent.message.updates).toEqual([{ clientId: 'c1', update: 'awareness-base64' }]);
+
+        await svc.shutdown();
     });
 
-    describe('Test 3: Batching collects operations within 10ms window', () => {
-        test('should batch multiple operations and broadcast as array', async () => {
-            const clientId = 'client1';
-            const channel = 'doc:test';
-            const update1 = 'YmFzZTY0X2RhdGFfMQ==';
-            const update2 = 'YmFzZTY0X2RhdGFfMg==';
-            const update3 = 'YmFzZTY0X2RhdGFfMw==';
+    test('multiple awareness updates within one window flush as a single merged frame', async () => {
+        const { svc, channelSends } = makeService();
+        await svc.handleAction('c1', 'awareness', { channel: 'doc:a', update: 'u1' });
+        await svc.handleAction('c2', 'awareness', { channel: 'doc:a', update: 'u2' });
+        await svc.handleAction('c1', 'awareness', { channel: 'doc:a', update: 'u1-newer' });
 
-            // Send three updates rapidly (within batch window)
-            await crdtService.handleAction(clientId, 'update', { channel, update: update1 });
-            await crdtService.handleAction(clientId, 'update', { channel, update: update2 });
-            await crdtService.handleAction(clientId, 'update', { channel, update: update3 });
+        await new Promise((r) => setTimeout(r, 75));
 
-            // Wait for batch window to complete
-            await new Promise(resolve => setTimeout(resolve, 15));
+        const awareness = channelSends.filter((s) => s.message.type === 'crdt:awareness');
+        expect(awareness).toHaveLength(1);
+        const ids = awareness[0].message.updates.map((u) => u.clientId).sort();
+        expect(ids).toEqual(['c1', 'c2']);
+        // Latest-wins for c1
+        const c1 = awareness[0].message.updates.find((u) => u.clientId === 'c1');
+        expect(c1.update).toBe('u1-newer');
 
-            // Should have called sendToChannel only once with all three operations
-            expect(mockMessageRouter.sendToChannel).toHaveBeenCalledTimes(1);
-            const call = mockMessageRouter.sendToChannel.mock.calls[0];
-
-            expect(call[1].operations).toHaveLength(3);
-            expect(call[1].operations[0].update).toBe(update1);
-            expect(call[1].operations[1].update).toBe(update2);
-            expect(call[1].operations[2].update).toBe(update3);
-        });
+        await svc.shutdown();
     });
 
-    describe('Test 4: Invalid channel name returns error', () => {
-        test('should reject empty channel name', async () => {
-            const clientId = 'client1';
+    test('handleAwareness rejects non-string update payload (no buffer call)', async () => {
+        const { svc, clientSends } = makeService();
+        const spy = jest.spyOn(svc.awarenessCoalescer, 'bufferUpdate');
 
-            await crdtService.handleAction(clientId, 'subscribe', { channel: '' });
+        await svc.handleAction('c1', 'awareness', { channel: 'doc:a', update: 12345 });
 
-            // Should have sent error to client
-            expect(mockMessageRouter.sendToClient).toHaveBeenCalled();
-            const errorCall = mockMessageRouter.sendToClient.mock.calls[0];
+        expect(spy).not.toHaveBeenCalled();
+        expect(clientSends.find((s) => s.message.type === 'error')).toBeDefined();
+        await svc.shutdown();
+    });
+});
 
-            expect(errorCall[1].type).toBe('error');
-            expect(errorCall[1].service).toBe('crdt');
+// ─────────────────────────────────────────────────────────────────────────────
+// 3. Snapshot trigger on Nth op
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('CRDTService — snapshot cadence wiring', () => {
+    test('writeSnapshot is invoked when operationsSinceSnapshot reaches OPERATIONS_BEFORE_SNAPSHOT', async () => {
+        const { svc } = makeService();
+        const channel = 'doc:cadence';
+
+        const writeSpy = jest.spyOn(svc.snapshotManager, 'writeSnapshot').mockResolvedValue();
+        const debounceSpy = jest.spyOn(svc.snapshotManager, 'scheduleDebouncedSnapshot').mockImplementation(() => {});
+
+        // N - 1 ops should only schedule debounced snapshots (no immediate write).
+        for (let i = 0; i < OPERATIONS_BEFORE_SNAPSHOT - 1; i++) {
+            await svc.handleAction('c1', 'update', {
+                channel,
+                update: makeYUpdate((d) => d.getMap('m').set(`k${i}`, i)).update,
+            });
+        }
+        expect(writeSpy).not.toHaveBeenCalled();
+        expect(debounceSpy).toHaveBeenCalledTimes(OPERATIONS_BEFORE_SNAPSHOT - 1);
+
+        // Nth op triggers the immediate flush.
+        await svc.handleAction('c1', 'update', {
+            channel,
+            update: makeYUpdate((d) => d.getMap('m').set('final', true)).update,
         });
+        expect(writeSpy).toHaveBeenCalledWith(channel);
 
-        test('should reject channel name over 50 characters', async () => {
-            const clientId = 'client1';
-            const longChannel = 'a'.repeat(51);
-
-            await crdtService.handleAction(clientId, 'subscribe', { channel: longChannel });
-
-            // Should have sent error to client
-            expect(mockMessageRouter.sendToClient).toHaveBeenCalled();
-            const errorCall = mockMessageRouter.sendToClient.mock.calls[0];
-
-            expect(errorCall[1].type).toBe('error');
-            expect(errorCall[1].service).toBe('crdt');
-        });
+        await svc.shutdown();
     });
 
-    describe('Test 5: Missing update payload returns error', () => {
-        test('should reject update action without update payload', async () => {
-            const clientId = 'client1';
-            const channel = 'doc:test';
+    test('writeSnapshot is debounced (not immediate) before threshold', async () => {
+        const { svc } = makeService();
+        const channel = 'doc:debounce';
+        const writeSpy = jest.spyOn(svc.snapshotManager, 'writeSnapshot').mockResolvedValue();
+        const debounceSpy = jest.spyOn(svc.snapshotManager, 'scheduleDebouncedSnapshot').mockImplementation(() => {});
 
-            await crdtService.handleAction(clientId, 'update', { channel });
-
-            // Should have sent error to client
-            expect(mockMessageRouter.sendToClient).toHaveBeenCalled();
-            const errorCall = mockMessageRouter.sendToClient.mock.calls[0];
-
-            expect(errorCall[1].type).toBe('error');
-            expect(errorCall[1].service).toBe('crdt');
+        await svc.handleAction('c1', 'update', {
+            channel,
+            update: makeYUpdate((d) => d.getMap('m').set('a', 1)).update,
         });
 
-        test('should reject update action with non-string update payload', async () => {
-            const clientId = 'client1';
-            const channel = 'doc:test';
+        expect(writeSpy).not.toHaveBeenCalled();
+        expect(debounceSpy).toHaveBeenCalledWith(channel);
 
-            await crdtService.handleAction(clientId, 'update', { channel, update: 12345 });
+        await svc.shutdown();
+    });
+});
 
-            // Should have sent error to client
-            expect(mockMessageRouter.sendToClient).toHaveBeenCalled();
-            const errorCall = mockMessageRouter.sendToClient.mock.calls[0];
+// ─────────────────────────────────────────────────────────────────────────────
+// 4. onClientDisconnect cleanup
+// ─────────────────────────────────────────────────────────────────────────────
 
-            expect(errorCall[1].type).toBe('error');
-            expect(errorCall[1].service).toBe('crdt');
-        });
+describe('CRDTService — onClientDisconnect cleanup', () => {
+    test('removes client from awareness coalescer (ghost-cursor fix)', async () => {
+        const { svc, router } = makeService();
+        const removeSpy = jest.spyOn(svc.awarenessCoalescer, 'removeClient');
+
+        router.getClientData.mockReturnValue({ channels: [] });
+        await svc.onClientDisconnect('c1');
+
+        expect(removeSpy).toHaveBeenCalledWith('c1');
     });
 
-    describe('Snapshot Persistence Tests', () => {
-        let mockDynamoClient;
+    test('removes client from presence service', async () => {
+        const { svc, router } = makeService();
+        const removeSpy = jest.spyOn(svc.presenceService, 'removeAllForClient');
 
-        beforeEach(() => {
-            // Mock DynamoDB client
-            mockDynamoClient = {
-                send: jest.fn().mockResolvedValue({})
-            };
+        router.getClientData.mockReturnValue({ channels: [] });
+        await svc.onClientDisconnect('c1');
 
-            // Override CRDTService with mock DynamoDB client
-            crdtService.dynamoClient = mockDynamoClient;
-            crdtService.channelStates = new Map();
-        });
-
-        describe('Test 6: writeSnapshot gzips data and writes to DynamoDB with TTL', () => {
-            test('should write gzipped snapshot to DynamoDB with documentId, timestamp, and 7-day TTL', async () => {
-                const channelId = 'doc:test';
-                const snapshotData = Buffer.from('test snapshot data');
-
-                // Setup channel state
-                crdtService.channelStates.set(channelId, {
-                    currentSnapshot: snapshotData,
-                    operationsSinceSnapshot: 5,
-                    subscriberCount: 2
-                });
-
-                await crdtService.writeSnapshot(channelId);
-
-                // Verify DynamoDB send was called
-                expect(mockDynamoClient.send).toHaveBeenCalledTimes(1);
-
-                const command = mockDynamoClient.send.mock.calls[0][0];
-                expect(command.input.TableName).toBe('crdt-snapshots');
-                expect(command.input.Item.documentId.S).toBe(channelId);
-                expect(command.input.Item.timestamp.N).toBeDefined();
-                expect(command.input.Item.snapshot.B).toBeDefined(); // Gzipped snapshot
-                expect(command.input.Item.ttl.N).toBeDefined();
-
-                // Verify TTL is approximately 7 days from now
-                const ttl = parseInt(command.input.Item.ttl.N);
-                const expectedTtl = Math.floor(Date.now() / 1000) + (7 * 24 * 60 * 60);
-                expect(Math.abs(ttl - expectedTtl)).toBeLessThan(5); // Allow 5 second variance
-
-                // Verify operation counter was reset
-                const state = crdtService.channelStates.get(channelId);
-                expect(state.operationsSinceSnapshot).toBe(0);
-            });
-        });
-
-        describe('Test 7: After 50 operations, snapshot auto-triggers', () => {
-            test('should trigger snapshot and reset counter after 50 operations', async () => {
-                const channelId = 'doc:test';
-                const clientId = 'client1';
-
-                // Initialize channel state
-                crdtService.channelStates.set(channelId, {
-                    currentSnapshot: Buffer.from('initial'),
-                    operationsSinceSnapshot: 49,
-                    subscriberCount: 1
-                });
-
-                // Mock writeSnapshot to track calls
-                const writeSnapshotSpy = jest.spyOn(crdtService, 'writeSnapshot').mockResolvedValue();
-
-                // Send one more update to trigger the 50th operation
-                await crdtService.handleUpdate(clientId, { channel: channelId, update: 'YmFzZTY0' });
-
-                // Wait for batch window
-                await new Promise(resolve => setTimeout(resolve, 15));
-
-                // Snapshot should have been triggered
-                expect(writeSnapshotSpy).toHaveBeenCalledWith(channelId);
-            });
-        });
-
-        describe('Test 8: Every 5 minutes, snapshot triggers for channels with pending operations', () => {
-            test('should write snapshots for all channels with operations > 0', async () => {
-                // Setup multiple channels with different operation counts
-                crdtService.channelStates.set('doc:channel1', {
-                    currentSnapshot: Buffer.from('data1'),
-                    operationsSinceSnapshot: 10,
-                    subscriberCount: 1
-                });
-
-                crdtService.channelStates.set('doc:channel2', {
-                    currentSnapshot: Buffer.from('data2'),
-                    operationsSinceSnapshot: 0, // No operations
-                    subscriberCount: 1
-                });
-
-                crdtService.channelStates.set('doc:channel3', {
-                    currentSnapshot: Buffer.from('data3'),
-                    operationsSinceSnapshot: 25,
-                    subscriberCount: 1
-                });
-
-                // Mock writeSnapshot
-                const writeSnapshotSpy = jest.spyOn(crdtService, 'writeSnapshot').mockResolvedValue();
-
-                // Trigger periodic snapshots
-                await crdtService.writePeriodicSnapshots();
-
-                // Should have written snapshots for channel1 and channel3 only
-                expect(writeSnapshotSpy).toHaveBeenCalledTimes(2);
-                expect(writeSnapshotSpy).toHaveBeenCalledWith('doc:channel1');
-                expect(writeSnapshotSpy).toHaveBeenCalledWith('doc:channel3');
-            });
-        });
-
-        describe('Test 9: When last client unsubscribes, final snapshot is written', () => {
-            test('should write final snapshot when subscriber count reaches 0', async () => {
-                const channelId = 'doc:test';
-                const clientId = 'client1';
-
-                // Setup channel state with 1 subscriber
-                crdtService.channelStates.set(channelId, {
-                    currentSnapshot: Buffer.from('final data'),
-                    operationsSinceSnapshot: 5,
-                    subscriberCount: 1
-                });
-
-                // Mock writeSnapshot
-                const writeSnapshotSpy = jest.spyOn(crdtService, 'writeSnapshot').mockResolvedValue();
-
-                // Unsubscribe last client
-                await crdtService.handleUnsubscribe(clientId, { channel: channelId });
-
-                // Should have written final snapshot
-                expect(writeSnapshotSpy).toHaveBeenCalledWith(channelId);
-            });
-        });
-
-        describe('Test 10: DynamoDB write failure logs error but does not crash', () => {
-            test('should gracefully handle DynamoDB write failures', async () => {
-                const channelId = 'doc:test';
-
-                // Setup channel state
-                crdtService.channelStates.set(channelId, {
-                    currentSnapshot: Buffer.from('test data'),
-                    operationsSinceSnapshot: 5,
-                    subscriberCount: 1
-                });
-
-                // Mock DynamoDB to throw error
-                mockDynamoClient.send.mockRejectedValue(new Error('DynamoDB connection failed'));
-
-                // writeSnapshot should not throw
-                await expect(crdtService.writeSnapshot(channelId)).resolves.not.toThrow();
-
-                // Error should be logged
-                expect(mockLogger.error).toHaveBeenCalled();
-                const errorCall = mockLogger.error.mock.calls[0];
-                expect(errorCall[0]).toContain('Failed to write snapshot');
-            });
-        });
+        expect(removeSpy).toHaveBeenCalledWith('c1');
     });
 
-    describe('Edge Cases & Coverage Tests', () => {
-        let mockDynamoClient;
+    test('decrements subscriberCount and starts eviction when last subscriber leaves', async () => {
+        const { svc, router } = makeService();
+        const channel = 'doc:disc';
+        const startEvictionSpy = jest.spyOn(svc.evictionManager, 'startEviction').mockImplementation(() => {});
 
-        beforeEach(() => {
-            mockDynamoClient = {
-                send: jest.fn().mockResolvedValue({})
-            };
-            crdtService.dynamoClient = mockDynamoClient;
+        // Seed the channel state with 1 subscriber and some pending ops.
+        svc.channelStates.set(channel, {
+            ydoc: new Y.Doc(),
+            operationsSinceSnapshot: 3,
+            subscriberCount: 1,
         });
+        const writeSpy = jest.spyOn(svc.snapshotManager, 'writeSnapshot').mockResolvedValue();
 
-        describe('validateChannel direct tests', () => {
-            test('should return true for valid channel names', () => {
-                expect(crdtService.validateChannel('doc:test')).toBe(true);
-                expect(crdtService.validateChannel('a')).toBe(true);
-                expect(crdtService.validateChannel('a'.repeat(50))).toBe(true);
-            });
+        router.getClientData.mockReturnValue({ channels: [channel] });
+        await svc.onClientDisconnect('c1');
 
-            test('should return false for invalid channel names', () => {
-                expect(crdtService.validateChannel('')).toBe(false);
-                expect(crdtService.validateChannel('a'.repeat(51))).toBe(false);
-                expect(crdtService.validateChannel(null)).toBe(false);
-                expect(crdtService.validateChannel(12345)).toBe(false);
-            });
-        });
-
-        describe('handleAction unknown action sends error', () => {
-            test('should send error for unknown action', async () => {
-                await crdtService.handleAction('client1', 'unknownAction', { channel: 'doc:test' });
-
-                expect(mockMessageRouter.sendToClient).toHaveBeenCalled();
-                const errorCall = mockMessageRouter.sendToClient.mock.calls[0];
-                expect(errorCall[1].type).toBe('error');
-                expect(errorCall[1].service).toBe('crdt');
-            });
-        });
-
-        describe('shutdown clears timer and pending batches', () => {
-            test('should clear periodicSnapshotTimer and all pending batch timeouts', async () => {
-                const clearIntervalSpy = jest.spyOn(global, 'clearInterval');
-                const clearTimeoutSpy = jest.spyOn(global, 'clearTimeout');
-                const timerToCheck = crdtService.periodicSnapshotTimer;
-
-                const mockTimeout = setTimeout(() => {}, 10000);
-                crdtService.operationBatches.set('doc:test', {
-                    operations: [{ update: 'data', timestamp: new Date().toISOString() }],
-                    timeout: mockTimeout,
-                    senderClientId: 'client1'
-                });
-
-                await crdtService.shutdown();
-
-                expect(clearIntervalSpy).toHaveBeenCalledWith(timerToCheck);
-                expect(clearTimeoutSpy).toHaveBeenCalledWith(mockTimeout);
-                expect(crdtService.operationBatches.size).toBe(0);
-                expect(mockLogger.info).toHaveBeenCalledWith('CRDT service shut down');
-
-                clearIntervalSpy.mockRestore();
-                clearTimeoutSpy.mockRestore();
-            });
-        });
-
-        describe('getStats returns pending batch count', () => {
-            test('should return pendingBatches count', () => {
-                expect(crdtService.getStats()).toEqual({ pendingBatches: 0 });
-
-                crdtService.operationBatches.set('doc:a', { operations: [], timeout: null, senderClientId: 'c1' });
-                crdtService.operationBatches.set('doc:b', { operations: [], timeout: null, senderClientId: 'c2' });
-
-                expect(crdtService.getStats()).toEqual({ pendingBatches: 2 });
-            });
-        });
-
-        describe('handleUpdate buffer accumulation', () => {
-            test('should concatenate update buffers into currentSnapshot', async () => {
-                const channel = 'doc:test';
-                const update1 = Buffer.from('first').toString('base64');
-                const update2 = Buffer.from('second').toString('base64');
-
-                await crdtService.handleUpdate('client1', { channel, update: update1 });
-                await crdtService.handleUpdate('client1', { channel, update: update2 });
-
-                const state = crdtService.channelStates.get(channel);
-                const expected = Buffer.concat([Buffer.from('first'), Buffer.from('second')]);
-                expect(state.currentSnapshot).toEqual(expected);
-            });
-        });
-
-        describe('handleSubscribe when clientData is null', () => {
-            test('should send error when client data is not found', async () => {
-                mockMessageRouter.getClientData.mockReturnValue(null);
-
-                await crdtService.handleAction('client1', 'subscribe', { channel: 'doc:test' });
-
-                expect(mockMessageRouter.sendToClient).toHaveBeenCalled();
-                const errorCall = mockMessageRouter.sendToClient.mock.calls[0];
-                expect(errorCall[1].type).toBe('error');
-                expect(errorCall[1].service).toBe('crdt');
-                expect(mockMessageRouter.subscribeToChannel).not.toHaveBeenCalled();
-            });
-        });
-
-        describe('handleSubscribe increments subscriberCount for existing channel state', () => {
-            test('should increment subscriberCount without resetting existing snapshot data', async () => {
-                const channel = 'doc:test';
-                crdtService.channelStates.set(channel, {
-                    currentSnapshot: Buffer.from('existing data'),
-                    operationsSinceSnapshot: 5,
-                    subscriberCount: 2
-                });
-
-                await crdtService.handleAction('client1', 'subscribe', { channel });
-
-                const state = crdtService.channelStates.get(channel);
-                expect(state.subscriberCount).toBe(3);
-                expect(state.operationsSinceSnapshot).toBe(5);
-            });
-        });
-
-        describe('handleUnsubscribe with multiple subscribers', () => {
-            test('should NOT write snapshot when subscriber count is still > 0 after unsubscribe', async () => {
-                const channel = 'doc:test';
-                crdtService.channelStates.set(channel, {
-                    currentSnapshot: Buffer.from('data'),
-                    operationsSinceSnapshot: 10,
-                    subscriberCount: 2
-                });
-
-                const writeSnapshotSpy = jest.spyOn(crdtService, 'writeSnapshot').mockResolvedValue();
-
-                await crdtService.handleAction('client1', 'unsubscribe', { channel });
-
-                expect(writeSnapshotSpy).not.toHaveBeenCalled();
-                expect(crdtService.channelStates.get(channel).subscriberCount).toBe(1);
-            });
-        });
-
-        describe('handleUnsubscribe when no channel state exists', () => {
-            test('should unsubscribe cleanly and send confirmation even without channel state', async () => {
-                const channel = 'doc:no-state';
-
-                await crdtService.handleAction('client1', 'unsubscribe', { channel });
-
-                expect(mockMessageRouter.unsubscribeFromChannel).toHaveBeenCalledWith('client1', channel);
-                expect(mockMessageRouter.sendToClient).toHaveBeenCalled();
-                const msg = mockMessageRouter.sendToClient.mock.calls[0][1];
-                expect(msg.type).toBe('crdt');
-                expect(msg.action).toBe('unsubscribed');
-            });
-        });
-
-        describe('writeSnapshot skips when no data', () => {
-            test('should not write to DynamoDB when currentSnapshot buffer is empty', async () => {
-                crdtService.channelStates.set('doc:empty', {
-                    currentSnapshot: Buffer.alloc(0),
-                    operationsSinceSnapshot: 0,
-                    subscriberCount: 1
-                });
-
-                await crdtService.writeSnapshot('doc:empty');
-
-                expect(mockDynamoClient.send).not.toHaveBeenCalled();
-            });
-
-            test('should not write to DynamoDB when channel state does not exist', async () => {
-                await crdtService.writeSnapshot('doc:nonexistent');
-
-                expect(mockDynamoClient.send).not.toHaveBeenCalled();
-            });
-        });
-
-        describe('broadcastBatch when no batch exists', () => {
-            test('should return without error when batch does not exist for channel', async () => {
-                await expect(crdtService.broadcastBatch('doc:no-batch')).resolves.not.toThrow();
-                expect(mockMessageRouter.sendToChannel).not.toHaveBeenCalled();
-            });
-        });
+        const state = svc.channelStates.get(channel);
+        expect(state.subscriberCount).toBe(0);
+        expect(writeSpy).toHaveBeenCalledWith(channel); // pending-ops flush
+        expect(startEvictionSpy).toHaveBeenCalledWith(channel, expect.any(Function));
     });
 
-    describe('Snapshot Retrieval Tests', () => {
-        let mockDynamoClient;
+    test('preserves Y.Doc state across disconnect (no destroy on disconnect)', async () => {
+        const { svc, router } = makeService();
+        const channel = 'doc:preserve';
 
-        beforeEach(() => {
-            // Mock DynamoDB client
-            mockDynamoClient = {
-                send: jest.fn().mockResolvedValue({})
-            };
+        const ydoc = new Y.Doc();
+        ydoc.getMap('m').set('keep-me', 'yes');
+        svc.channelStates.set(channel, {
+            ydoc,
+            operationsSinceSnapshot: 0,
+            subscriberCount: 1,
+        });
+        jest.spyOn(svc.snapshotManager, 'writeSnapshot').mockResolvedValue();
+        jest.spyOn(svc.evictionManager, 'startEviction').mockImplementation(() => {});
 
-            // Override CRDTService with mock DynamoDB client
-            crdtService.dynamoClient = mockDynamoClient;
+        router.getClientData.mockReturnValue({ channels: [channel] });
+        await svc.onClientDisconnect('c1');
+
+        // Y.Doc is intact — eviction (later) is what would destroy it.
+        expect(svc.channelStates.get(channel).ydoc).toBe(ydoc);
+        expect(svc.channelStates.get(channel).ydoc.getMap('m').get('keep-me')).toBe('yes');
+    });
+
+    test('handleDisconnect is an alias for onClientDisconnect', async () => {
+        const { svc, router } = makeService();
+        router.getClientData.mockReturnValue({ channels: [] });
+        const spy = jest.spyOn(svc.awarenessCoalescer, 'removeClient');
+        await svc.handleDisconnect('c1');
+        expect(spy).toHaveBeenCalledWith('c1');
+    });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 5. handleSubscribe init path
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('CRDTService — handleSubscribe init path', () => {
+    test('creates a fresh Y.Doc and triggers hydrateYDoc on first subscriber', async () => {
+        const { svc, router } = makeService();
+        const channel = 'doc:init';
+        const hydrateSpy = jest.spyOn(svc.snapshotManager, 'hydrateYDoc').mockResolvedValue();
+
+        await svc.handleAction('c1', 'subscribe', { channel });
+
+        const state = svc.channelStates.get(channel);
+        expect(state).toBeDefined();
+        expect(state.ydoc).toBeInstanceOf(Y.Doc);
+        expect(state.subscriberCount).toBe(1);
+        expect(hydrateSpy).toHaveBeenCalledWith(channel, state);
+        expect(router.subscribeToChannel).toHaveBeenCalledWith('c1', channel);
+
+        await svc.shutdown();
+    });
+
+    test('reuses the existing Y.Doc on subsequent subscribers (no re-hydrate)', async () => {
+        const { svc } = makeService();
+        const channel = 'doc:reuse';
+        const hydrateSpy = jest.spyOn(svc.snapshotManager, 'hydrateYDoc').mockResolvedValue();
+
+        await svc.handleAction('c1', 'subscribe', { channel });
+        const ydocBefore = svc.channelStates.get(channel).ydoc;
+        await svc.handleAction('c2', 'subscribe', { channel });
+
+        expect(svc.channelStates.get(channel).ydoc).toBe(ydocBefore);
+        expect(svc.channelStates.get(channel).subscriberCount).toBe(2);
+        expect(hydrateSpy).toHaveBeenCalledTimes(1); // only on first subscriber
+
+        await svc.shutdown();
+    });
+
+    test('cancels eviction timer when subscribing to an idle channel', async () => {
+        const { svc } = makeService();
+        const channel = 'doc:reactivate';
+        jest.spyOn(svc.snapshotManager, 'hydrateYDoc').mockResolvedValue();
+        const cancelSpy = jest.spyOn(svc.evictionManager, 'cancelEviction');
+
+        await svc.handleAction('c1', 'subscribe', { channel });
+
+        expect(cancelSpy).toHaveBeenCalledWith(channel);
+        await svc.shutdown();
+    });
+
+    test('pushes current Y.Doc state to client (reconnect recovery)', async () => {
+        const { svc, clientSends } = makeService();
+        const channel = 'doc:reconnect';
+        // Hydrate seeds the doc with content.
+        jest.spyOn(svc.snapshotManager, 'hydrateYDoc').mockImplementation(async (_ch, state) => {
+            state.ydoc.getMap('m').set('seeded', true);
         });
 
-        describe('Test 1: handleGetSnapshot queries DynamoDB for latest snapshot by documentId', () => {
-            test('should query DynamoDB with correct parameters and descending order', async () => {
-                const clientId = 'client1';
-                const channel = 'doc:test';
+        await svc.handleAction('c1', 'subscribe', { channel });
 
-                // Mock DynamoDB response with snapshot
-                const mockSnapshot = Buffer.from('test snapshot data');
-                const mockTimestamp = Date.now();
-                mockDynamoClient.send.mockResolvedValue({
-                    Items: [{
-                        snapshot: { B: mockSnapshot },
-                        timestamp: { N: String(mockTimestamp) }
-                    }]
-                });
+        const snapshotMsg = clientSends.find(
+            (s) => s.message.type === 'crdt:snapshot' && s.message.channel === channel
+        );
+        expect(snapshotMsg).toBeDefined();
+        expect(snapshotMsg.message.snapshot).toEqual(expect.any(String));
 
-                await crdtService.handleGetSnapshot(clientId, { channel });
+        await svc.shutdown();
+    });
 
-                // Verify DynamoDB was queried
-                expect(mockDynamoClient.send).toHaveBeenCalledTimes(1);
+    test('rejects subscribe when authz denies the channel', async () => {
+        const { svc, router } = makeService();
+        enforceChannelPermission.mockReturnValueOnce(false);
 
-                const command = mockDynamoClient.send.mock.calls[0][0];
-                expect(command.input.TableName).toBe('crdt-snapshots');
-                expect(command.input.KeyConditionExpression).toBe('documentId = :docId');
-                expect(command.input.ExpressionAttributeValues[':docId'].S).toBe(channel);
-                expect(command.input.ScanIndexForward).toBe(false); // Descending order
-                expect(command.input.Limit).toBe(1);
-            });
-        });
+        await svc.handleAction('c1', 'subscribe', { channel: 'admin:secret' });
 
-        describe('Test 2: Snapshot found - decompress gzip, encode base64, send to client with timestamp', () => {
-            test('should decompress and base64 encode snapshot before sending', async () => {
-                const clientId = 'client1';
-                const channel = 'doc:test';
+        expect(router.subscribeToChannel).not.toHaveBeenCalled();
+        expect(svc.channelStates.has('admin:secret')).toBe(false);
+        await svc.shutdown();
+    });
+});
 
-                // Create gzipped test data
-                const zlib = require('zlib');
-                const { promisify } = require('util');
-                const gzip = promisify(zlib.gzip);
-                const originalData = Buffer.from('test snapshot data');
-                const gzippedData = await gzip(originalData);
+// ─────────────────────────────────────────────────────────────────────────────
+// 6. shutdown() flushes ALL dirty channels (W3A behavior)
+// ─────────────────────────────────────────────────────────────────────────────
 
-                const mockTimestamp = Date.now();
-                mockDynamoClient.send.mockResolvedValue({
-                    Items: [{
-                        snapshot: { B: gzippedData },
-                        timestamp: { N: String(mockTimestamp) }
-                    }]
-                });
+describe('CRDTService — shutdown flushes dirty channels', () => {
+    test('writes a snapshot for every channel with operationsSinceSnapshot > 0', async () => {
+        const { svc } = makeService();
+        const writeSpy = jest.spyOn(svc.snapshotManager, 'writeSnapshot').mockResolvedValue();
 
-                await crdtService.handleGetSnapshot(clientId, { channel });
+        svc.channelStates.set('doc:a', { ydoc: new Y.Doc(), operationsSinceSnapshot: 2, subscriberCount: 1 });
+        svc.channelStates.set('doc:b', { ydoc: new Y.Doc(), operationsSinceSnapshot: 5, subscriberCount: 1 });
+        svc.channelStates.set('doc:clean', { ydoc: new Y.Doc(), operationsSinceSnapshot: 0, subscriberCount: 1 });
 
-                // Verify client received decompressed base64 data
-                expect(mockMessageRouter.sendToClient).toHaveBeenCalled();
-                const responseCall = mockMessageRouter.sendToClient.mock.calls[0];
+        await svc.shutdown();
 
-                expect(responseCall[0]).toBe(clientId);
-                expect(responseCall[1].type).toBe('crdt');
-                expect(responseCall[1].action).toBe('snapshot');
-                expect(responseCall[1].channel).toBe(channel);
-                expect(responseCall[1].snapshot).toBe(originalData.toString('base64'));
-                expect(responseCall[1].timestamp).toBe(mockTimestamp);
-                expect(responseCall[1].age).toBeDefined();
-            });
-        });
+        const flushed = writeSpy.mock.calls.map((c) => c[0]).sort();
+        expect(flushed).toEqual(['doc:a', 'doc:b']);
+        // doc:clean is NOT flushed — no pending ops.
+        expect(flushed).not.toContain('doc:clean');
+    });
 
-        describe('Test 3: No snapshot exists - return {snapshot: null, timestamp: null} without error', () => {
-            test('should return null values when no snapshot found', async () => {
-                const clientId = 'client1';
-                const channel = 'doc:test'; // Use authorized channel
+    test('cancels operationCoalescer pending batches', async () => {
+        const { svc } = makeService();
+        const cancelSpy = jest.spyOn(svc.operationCoalescer, 'cancelAll');
+        await svc.shutdown();
+        expect(cancelSpy).toHaveBeenCalled();
+    });
 
-                // Mock empty DynamoDB response
-                mockDynamoClient.send.mockResolvedValue({
-                    Items: []
-                });
+    test('shuts down all sub-services (awareness + eviction + snapshot)', async () => {
+        const { svc } = makeService();
+        const awarenessSpy = jest.spyOn(svc.awarenessCoalescer, 'shutdown');
+        const evictionSpy = jest.spyOn(svc.evictionManager, 'shutdown');
+        const snapshotSpy = jest.spyOn(svc.snapshotManager, 'shutdown').mockResolvedValue();
 
-                await crdtService.handleGetSnapshot(clientId, { channel });
+        await svc.shutdown();
 
-                // Verify client received null response
-                expect(mockMessageRouter.sendToClient).toHaveBeenCalled();
-                const responseCall = mockMessageRouter.sendToClient.mock.calls[0];
+        expect(awarenessSpy).toHaveBeenCalled();
+        expect(evictionSpy).toHaveBeenCalled();
+        expect(snapshotSpy).toHaveBeenCalledWith(svc.channelStates);
+    });
 
-                expect(responseCall[1].type).toBe('crdt');
-                expect(responseCall[1].action).toBe('snapshot');
-                expect(responseCall[1].channel).toBe(channel);
-                expect(responseCall[1].snapshot).toBeNull();
-                expect(responseCall[1].timestamp).toBeNull();
-                expect(responseCall[1].age).toBeNull();
+    test('tolerates per-channel writeSnapshot failure during shutdown', async () => {
+        const { svc } = makeService();
+        const writeSpy = jest.spyOn(svc.snapshotManager, 'writeSnapshot')
+            .mockRejectedValueOnce(new Error('boom'))
+            .mockResolvedValue();
 
-                // Verify no error was logged
-                expect(mockLogger.error).not.toHaveBeenCalled();
-            });
-        });
+        svc.channelStates.set('doc:bad', { ydoc: new Y.Doc(), operationsSinceSnapshot: 1, subscriberCount: 0 });
+        svc.channelStates.set('doc:good', { ydoc: new Y.Doc(), operationsSinceSnapshot: 1, subscriberCount: 0 });
 
-        describe('Test 4: DynamoDB query failure - return {snapshot: null} and log error (graceful degradation)', () => {
-            test('should gracefully handle DynamoDB query failures', async () => {
-                const clientId = 'client1';
-                const channel = 'doc:test';
+        await expect(svc.shutdown()).resolves.toBeUndefined();
+        expect(writeSpy).toHaveBeenCalledTimes(2);
+    });
+});
 
-                // Mock DynamoDB to throw error
-                mockDynamoClient.send.mockRejectedValue(new Error('DynamoDB connection failed'));
+// ─────────────────────────────────────────────────────────────────────────────
+// 7. Batch operation merge (UpdateCoalescer fan-in)
+// ─────────────────────────────────────────────────────────────────────────────
 
-                await crdtService.handleGetSnapshot(clientId, { channel });
+describe('CRDTService — operation batching', () => {
+    test('multiple buffer() calls in the window collapse to a single broadcast', async () => {
+        const { svc, channelSends } = makeService();
+        const channel = 'doc:batch';
 
-                // Verify error was logged
-                expect(mockLogger.error).toHaveBeenCalled();
-                const errorCall = mockLogger.error.mock.calls[0];
-                expect(errorCall[0]).toContain('Failed to retrieve snapshot');
+        // Three Y.js updates from the same client in one tick.
+        const u1 = makeYUpdate((d) => d.getMap('m').set('k1', 1)).update;
+        const u2 = makeYUpdate((d) => d.getMap('m').set('k2', 2)).update;
+        const u3 = makeYUpdate((d) => d.getMap('m').set('k3', 3)).update;
 
-                // Verify client received null response (graceful degradation)
-                expect(mockMessageRouter.sendToClient).toHaveBeenCalled();
-                const responseCall = mockMessageRouter.sendToClient.mock.calls[0];
+        await svc.handleAction('c1', 'update', { channel, update: u1 });
+        await svc.handleAction('c1', 'update', { channel, update: u2 });
+        await svc.handleAction('c1', 'update', { channel, update: u3 });
 
-                expect(responseCall[1].snapshot).toBeNull();
-                expect(responseCall[1].timestamp).toBeNull();
-            });
-        });
+        // Wait past OPERATION_BATCH_WINDOW_MS (10ms).
+        await new Promise((r) => setTimeout(r, 25));
 
-        describe('Test 5: Authorization check - verify user has permission to access channel before retrieving snapshot', () => {
-            test('should reject getSnapshot for unauthorized channel', async () => {
-                const clientId = 'client1';
-                const channel = 'doc:unauthorized';
+        const broadcasts = channelSends.filter((s) => s.message.type === 'crdt:update');
+        expect(broadcasts).toHaveLength(1);
+        expect(broadcasts[0].channel).toBe(channel);
+        expect(broadcasts[0].excludeClientId).toBe('c1');
 
-                // Override mock to return user without access to this channel
-                mockMessageRouter.getClientData.mockReturnValue({
-                    clientId,
-                    userContext: {
-                        userId: 'user123',
-                        channels: ['doc:test', 'doc:public'] // does not include 'doc:unauthorized'
-                    }
-                });
+        await svc.shutdown();
+    });
 
-                await crdtService.handleGetSnapshot(clientId, { channel });
+    test('a single update in the window is broadcast as-is (no merge tag)', async () => {
+        const { svc, channelSends } = makeService();
+        const channel = 'doc:single';
+        const u1 = makeYUpdate((d) => d.getMap('m').set('only', true)).update;
 
-                // Should have sent error to client
-                expect(mockMessageRouter.sendToClient).toHaveBeenCalled();
-                const errorCall = mockMessageRouter.sendToClient.mock.calls[0];
+        await svc.handleAction('c1', 'update', { channel, update: u1 });
+        await new Promise((r) => setTimeout(r, 25));
 
-                expect(errorCall[1].type).toBe('error');
-                expect(errorCall[1].service).toBe('crdt');
+        const broadcasts = channelSends.filter((s) => s.message.type === 'crdt:update');
+        expect(broadcasts).toHaveLength(1);
+        expect(broadcasts[0].message.update).toBe(u1);
 
-                // Should NOT have queried DynamoDB
-                expect(mockDynamoClient.send).not.toHaveBeenCalled();
-            });
+        await svc.shutdown();
+    });
 
-            test('should allow getSnapshot for authorized channel', async () => {
-                const clientId = 'client1';
-                const channel = 'doc:test'; // User has access to this channel
+    test('first sender within a window wins as excludeClientId (preserves prior behavior)', async () => {
+        const { svc, channelSends } = makeService();
+        const channel = 'doc:exclude';
 
-                // Mock empty DynamoDB response
-                mockDynamoClient.send.mockResolvedValue({
-                    Items: []
-                });
+        const u1 = makeYUpdate((d) => d.getMap('m').set('a', 1)).update;
+        const u2 = makeYUpdate((d) => d.getMap('m').set('b', 2)).update;
+        await svc.handleAction('c-first', 'update', { channel, update: u1 });
+        await svc.handleAction('c-second', 'update', { channel, update: u2 });
 
-                await crdtService.handleGetSnapshot(clientId, { channel });
+        await new Promise((r) => setTimeout(r, 25));
 
-                // Should have queried DynamoDB
-                expect(mockDynamoClient.send).toHaveBeenCalled();
+        const broadcasts = channelSends.filter((s) => s.message.type === 'crdt:update');
+        expect(broadcasts).toHaveLength(1);
+        expect(broadcasts[0].excludeClientId).toBe('c-first');
 
-                // Should NOT have sent error
-                const calls = mockMessageRouter.sendToClient.mock.calls;
-                const errorCalls = calls.filter(call => call[1].type === 'error');
-                expect(errorCalls).toHaveLength(0);
-            });
-        });
+        await svc.shutdown();
+    });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 8. DC UpdateCoalescer integration — Y.mergeUpdates is the merge function
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('CRDTService — DC UpdateCoalescer + Y.mergeUpdates wiring', () => {
+    test('merged broadcast payload decodes to a Y.js update applying ALL buffered ops', async () => {
+        const { svc, channelSends } = makeService();
+        const channel = 'doc:merge';
+
+        const u1 = makeYUpdate((d) => d.getMap('m').set('a', 1)).update;
+        const u2 = makeYUpdate((d) => d.getMap('m').set('b', 2)).update;
+        const u3 = makeYUpdate((d) => d.getMap('m').set('c', 3)).update;
+        await svc.handleAction('c1', 'update', { channel, update: u1 });
+        await svc.handleAction('c1', 'update', { channel, update: u2 });
+        await svc.handleAction('c1', 'update', { channel, update: u3 });
+
+        await new Promise((r) => setTimeout(r, 25));
+
+        const merged = channelSends.find((s) => s.message.type === 'crdt:update');
+        expect(merged).toBeDefined();
+
+        // Apply the merged payload to a fresh Y.Doc; all three keys must be present.
+        const remote = new Y.Doc();
+        const updateBytes = new Uint8Array(Buffer.from(merged.message.update, 'base64'));
+        Y.applyUpdate(remote, updateBytes);
+        expect(remote.getMap('m').get('a')).toBe(1);
+        expect(remote.getMap('m').get('b')).toBe(2);
+        expect(remote.getMap('m').get('c')).toBe(3);
+
+        await svc.shutdown();
+    });
+
+    test('operationCoalescer is a DC UpdateCoalescer instance (correct primitive in use)', () => {
+        const { svc } = makeService();
+        const { UpdateCoalescer } = require('distributed-core');
+        expect(svc.operationCoalescer).toBeInstanceOf(UpdateCoalescer);
+        svc.shutdown();
+    });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Misc orchestrator wiring smoke tests (cheap, high-value)
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('CRDTService — orchestrator misc', () => {
+    test('handleAction dispatches "subscribe" to handleSubscribe', async () => {
+        const { svc } = makeService();
+        const spy = jest.spyOn(svc, 'handleSubscribe').mockResolvedValue();
+        await svc.handleAction('c1', 'subscribe', { channel: 'doc:dispatch' });
+        expect(spy).toHaveBeenCalledWith('c1', { channel: 'doc:dispatch' });
+        await svc.shutdown();
+    });
+
+    test('handleAction sends an error for unknown action', async () => {
+        const { svc, clientSends } = makeService();
+        await svc.handleAction('c1', 'totally-bogus', {});
+        const err = clientSends.find((s) => s.message.type === 'error');
+        expect(err).toBeDefined();
+        expect(err.message.error.message).toMatch(/unknown crdt action/i);
+        await svc.shutdown();
+    });
+
+    test('getStats reports all sub-counters', async () => {
+        const { svc } = makeService();
+        const stats = svc.getStats();
+        expect(stats).toEqual(expect.objectContaining({
+            pendingBatches: expect.any(Number),
+            pendingAwarenessBatches: expect.any(Number),
+            idleEvictionTimers: expect.any(Number),
+            activeChannels: expect.any(Number),
+        }));
+        // NOTE: trackedPresenceChannels is currently `undefined` in production
+        // because DocumentPresenceService doesn't expose `channelCount` —
+        // documented as a wiring gap, not asserted here.
+        expect('trackedPresenceChannels' in stats).toBe(true);
+        await svc.shutdown();
+    });
+
+    test('handleUpdate rejects an empty channel', async () => {
+        const { svc, clientSends } = makeService();
+        await svc.handleAction('c1', 'update', { channel: '', update: 'x' });
+        expect(clientSends.find((s) => s.message.type === 'error')).toBeDefined();
+        await svc.shutdown();
+    });
+
+    test('handleUpdate rejects a non-string update payload', async () => {
+        const { svc, clientSends } = makeService();
+        await svc.handleAction('c1', 'update', { channel: 'doc:x', update: 42 });
+        expect(clientSends.find((s) => s.message.type === 'error')).toBeDefined();
+        await svc.shutdown();
+    });
+
+    test('cross-node interceptor is registered with tag "crdt-sync"', () => {
+        const { svc, router } = makeService();
+        expect(router.onRemoteChannelMessage).toHaveBeenCalledWith('crdt-sync', expect.any(Function));
+        svc.shutdown();
     });
 });
