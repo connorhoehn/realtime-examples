@@ -124,6 +124,14 @@ class MessageRouter {
                         reverseSet.delete(clientId);
                         if (reverseSet.size === 0) {
                             this.nodeManager.channelToClients.delete(channel);
+                            // Last subscriber gone via the error path — drop the
+                            // sequence counter too. Otherwise unsubscribeFromChannel's
+                            // throw skipped both unsubscribeFromRedisChannel (which
+                            // deletes channelSequences on success) and the inline
+                            // delete() at the end of the same function, leaving
+                            // an orphaned entry that grows the Map unbounded over
+                            // weeks of churning ephemeral channels.
+                            this.channelSequences.delete(channel);
                         }
                     }
                 }

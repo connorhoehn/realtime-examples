@@ -167,6 +167,42 @@ describe('MessageRouter — subscribeToChannel / unsubscribeFromChannel', () => 
         );
         expect(routeCalls.length).toBe(1);
     });
+
+    test('last-subscriber unsubscribe clears channelSequences entry (happy path)', async () => {
+        const { router } = makeRouter();
+        router.registerLocalClient('c1', {});
+        await router.subscribeToChannel('c1', 'room:ephemeral');
+        // Bump sequence so an entry exists
+        router.getNextSequence('room:ephemeral');
+        expect(router.channelSequences.has('room:ephemeral')).toBe(true);
+        await router.unsubscribeFromChannel('c1', 'room:ephemeral');
+        expect(router.channelSequences.has('room:ephemeral')).toBe(false);
+    });
+
+    test('error path during unregisterLocalClient still clears channelSequences for last subscriber', async () => {
+        // Reproduces the leak path documented in QUALITY-ANALYSIS.md:218 —
+        // unsubscribeFromChannel throws, force-cleanup runs, must drop the
+        // sequence entry instead of leaking it forever.
+        const nodeManager = makeNodeManager();
+        // Make unsubscribeClientFromChannel throw to trigger the catch branch
+        nodeManager.unsubscribeClientFromChannel = jest.fn()
+            .mockRejectedValue(new Error('redis down'));
+        // Seed reverse index so the catch-branch's force-cleanup sees the client
+        nodeManager.channelToClients.set('room:dying', new Set(['c1']));
+        nodeManager.getClientsForChannel = (ch) =>
+            nodeManager.channelToClients.get(ch) || new Set();
+
+        const { router } = makeRouter({ nodeManager });
+        router.registerLocalClient('c1', {});
+        await router.subscribeToChannel('c1', 'room:dying');
+        router.getNextSequence('room:dying');
+        expect(router.channelSequences.has('room:dying')).toBe(true);
+
+        await router.unregisterLocalClient('c1');
+
+        expect(router.channelSequences.has('room:dying')).toBe(false);
+        expect(nodeManager.channelToClients.has('room:dying')).toBe(false);
+    });
 });
 
 // ─── getClientsByUserId ──────────────────────────────────────────────────────
