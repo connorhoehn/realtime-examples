@@ -621,6 +621,11 @@ class CRDTService {
         }
 
         this.presenceService.removeAllForClient(clientId);
+
+        // Prune buffered awareness state so the next coalescer flush doesn't
+        // re-broadcast the disconnected client's last cursor (ghost-cursor fix).
+        this.awarenessCoalescer.removeClient(clientId);
+
         this.logger.debug(`Client ${clientId} disconnected from CRDT service`);
     }
 

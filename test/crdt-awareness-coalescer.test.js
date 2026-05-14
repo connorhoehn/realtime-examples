@@ -98,4 +98,34 @@ describe('AwarenessCoalescer', () => {
         await jest.runAllTimersAsync();
         expect(channelSends[0].msg.channel).toBe('crdt:doc:X');
     });
+
+    test('removeClient prunes a disconnected client from all channels (ghost-cursor fix)', async () => {
+        const { coalescer, channelSends } = makeCoalescer();
+        // c1 is in two channels, c2 is in one channel
+        coalescer.bufferUpdate('c1', 'crdt:doc:A', 'upd-c1-A');
+        coalescer.bufferUpdate('c2', 'crdt:doc:A', 'upd-c2-A');
+        coalescer.bufferUpdate('c1', 'crdt:doc:B', 'upd-c1-B');
+
+        // c1 disconnects — should be removed from both channel batches
+        const removedCount = coalescer.removeClient('c1');
+        expect(removedCount).toBe(2);
+
+        await jest.runAllTimersAsync();
+
+        // doc:A should have only c2 (no c1 ghost cursor)
+        const docASend = channelSends.find((s) => s.ch === 'crdt:doc:A');
+        expect(docASend.msg.updates.length).toBe(1);
+        expect(docASend.msg.updates[0].clientId).toBe('c2');
+
+        // doc:B becomes empty — _flushBatch deletes the entry; no broadcast
+        const docBSend = channelSends.find((s) => s.ch === 'crdt:doc:B');
+        expect(docBSend).toBeUndefined();
+    });
+
+    test('removeClient is a no-op for an unknown client', () => {
+        const { coalescer } = makeCoalescer();
+        coalescer.bufferUpdate('c1', 'crdt:doc:1', 'upd');
+        expect(coalescer.removeClient('unknown')).toBe(0);
+        expect(coalescer.pendingCount).toBe(1);
+    });
 });

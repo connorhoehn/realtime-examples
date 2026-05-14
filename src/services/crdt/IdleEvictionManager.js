@@ -3,8 +3,16 @@
  * Manages idle Y.Doc eviction timers. When a CRDT channel has 0 subscribers,
  * a timer starts. After IDLE_EVICTION_MS (default 10 minutes), the provided
  * callback fires to write a final snapshot and evict the Y.Doc from memory.
+ *
+ * Thin wrapper around DC's `EvictionTimer` (gateway/eviction). DC's primitive
+ * is unref-safe and exposes schedule/cancel/cancelAll. This wrapper preserves
+ * the gateway's existing public surface (startEviction / cancelEviction /
+ * shutdown / pendingCount) AND its idempotent-start semantics (a second
+ * startEviction call while a timer is already running is a no-op, NOT a
+ * re-arm — DC's schedule() always re-arms).
  */
 
+const { EvictionTimer } = require('distributed-core');
 const { IDLE_EVICTION_MS } = require('./config');
 
 class IdleEvictionManager {
@@ -17,8 +25,8 @@ class IdleEvictionManager {
         this.logger = logger;
         this.IDLE_EVICTION_MS = config.idleEvictionMs || IDLE_EVICTION_MS;
 
-        // channelId -> NodeJS.Timeout
-        this.idleEvictionTimers = new Map();
+        // DC primitive: unref-safe Map<key, Timeout> with schedule/cancel/cancelAll.
+        this._timer = new EvictionTimer(this.IDLE_EVICTION_MS);
     }
 
     /**
@@ -30,19 +38,16 @@ class IdleEvictionManager {
      * @param {function(string): Promise<void>} callback - receives the channel; should handle snapshot + cleanup
      */
     startEviction(channel, callback) {
-        // Don't start a duplicate timer
-        if (this.idleEvictionTimers.has(channel)) return;
+        // Preserve gateway's idempotent-start semantics: do NOT re-arm.
+        if (this._timer.isScheduled(channel)) return;
 
-        const timer = setTimeout(async () => {
-            this.idleEvictionTimers.delete(channel);
+        this._timer.schedule(channel, async (key) => {
             try {
-                await callback(channel);
+                await callback(key);
             } catch (err) {
-                this.logger.error(`Error during idle eviction callback for channel ${channel}:`, err.message);
+                this.logger.error(`Error during idle eviction callback for channel ${key}:`, err.message);
             }
-        }, this.IDLE_EVICTION_MS);
-
-        this.idleEvictionTimers.set(channel, timer);
+        });
         this.logger.debug(`Idle eviction timer started for channel ${channel} (${this.IDLE_EVICTION_MS / 1000}s)`);
     }
 
@@ -52,10 +57,8 @@ class IdleEvictionManager {
      * @param {string} channel
      */
     cancelEviction(channel) {
-        const timer = this.idleEvictionTimers.get(channel);
-        if (timer) {
-            clearTimeout(timer);
-            this.idleEvictionTimers.delete(channel);
+        if (this._timer.isScheduled(channel)) {
+            this._timer.cancel(channel);
             this.logger.debug(`Idle eviction timer cancelled for channel ${channel}`);
         }
     }
@@ -64,10 +67,7 @@ class IdleEvictionManager {
      * Clear all pending eviction timers. Called during service shutdown.
      */
     shutdown() {
-        for (const [channel, timer] of this.idleEvictionTimers.entries()) {
-            clearTimeout(timer);
-        }
-        this.idleEvictionTimers.clear();
+        this._timer.cancelAll();
         this.logger.debug('IdleEvictionManager shut down');
     }
 
@@ -75,7 +75,7 @@ class IdleEvictionManager {
      * @returns {number} number of channels with active eviction timers
      */
     get pendingCount() {
-        return this.idleEvictionTimers.size;
+        return this._timer.pendingCount;
     }
 }
 

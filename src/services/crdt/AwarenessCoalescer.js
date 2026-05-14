@@ -84,6 +84,33 @@ class AwarenessCoalescer {
     }
 
     /**
+     * Remove a disconnected client's buffered awareness state from all channels.
+     * Without this, the next `_flushBatch` would re-broadcast the disconnected
+     * client's last awareness state, causing other tabs to render "ghost" cursors
+     * for clients that have already left.
+     *
+     * Iterates every channel batch (presence info isn't tracked per-coalescer-
+     * instance, so we sweep). If a batch becomes empty we leave the empty map
+     * + scheduled timer in place — the timer's _flushBatch handler already
+     * deletes the entry when it observes `updates.size === 0`.
+     *
+     * @param {string} clientId
+     * @returns {number} number of channel batches the client was removed from
+     */
+    removeClient(clientId) {
+        let removed = 0;
+        for (const batch of this.awarenessBatches.values()) {
+            if (batch.updates.delete(clientId)) {
+                removed++;
+            }
+        }
+        if (removed > 0) {
+            this.logger.debug(`Awareness state pruned for disconnected client ${clientId} across ${removed} channel(s)`);
+        }
+        return removed;
+    }
+
+    /**
      * Flush all pending awareness batches immediately and clear timers.
      * Called during service shutdown.
      */
