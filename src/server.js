@@ -46,7 +46,11 @@ const { IngestBridge } = require("./ingest-bridge/ingest-bridge");
 const { createDynamoClient } = require('./utils/dynamo-client');
 
 // Middleware
-const { handleReconnection } = require("./middleware/reconnection-handler");
+const {
+    handleReconnection,
+    resolveReconnection,
+    restoreSubscriptions,
+} = require("./middleware/reconnection-handler");
 
 // Configuration
 const config = {
@@ -610,19 +614,21 @@ class DistributedWebSocketServer {
             const clientIP = req.socket.remoteAddress;
 
             try {
-                // Handle reconnection with session token recovery
-                const reconnectionResult = await handleReconnection(
-                    ws,
+                // Phase 1: resolve session token → clientId/subscriptions only.
+                // Subscription restoration is intentionally deferred until
+                // AFTER registerLocalClient so subscribeToChannel sees a
+                // registered client (R2 bug #1).
+                const resolved = await resolveReconnection(
                     req,
                     this.sessionService,
-                    this.messageRouter,
                     this.logger,
                     this.metricsCollector
                 );
 
-                const clientId = reconnectionResult.clientId;
-                const restored = reconnectionResult.restored;
-                let sessionToken = reconnectionResult.sessionToken;
+                let clientId = resolved.clientId;
+                let restored = resolved.restored;
+                let sessionToken = resolved.sessionToken;
+                let userContextForClient = resolved.userContext || userContext;
 
                 // Record connection in metrics
                 this.metricsCollector.recordConnection(1);
@@ -647,17 +653,58 @@ class DistributedWebSocketServer {
                     sessionToken = await this.sessionService.createSession(clientId, userContext);
                 }
 
-                // Register client with message router
+                // Register client with message router FIRST so subscription
+                // restoration below can find this clientId (R2 bug #1).
                 const metadata = {
                     ip: clientIP,
                     userAgent: req.headers['user-agent'],
                     connectedAt: new Date().toISOString(),
-                    userContext: userContext,  // Store userContext in metadata
+                    userContext: userContextForClient,  // Store userContext in metadata
                     sessionToken: sessionToken  // Track session token
                 };
 
                 this.messageRouter.registerLocalClient(clientId, ws, metadata);
                 this.connections.set(clientId, { ws, metadata });
+
+                // Phase 2: now that the client is registered, restore the
+                // saved subscriptions. On failure, fall back to a fresh
+                // (un-restored) connection — matching the previous
+                // handleReconnection rollback behaviour.
+                if (restored && resolved.subscriptions.length > 0) {
+                    const subsResult = await restoreSubscriptions(
+                        this.messageRouter,
+                        clientId,
+                        resolved.subscriptions,
+                        this.logger
+                    );
+                    if (!subsResult.ok) {
+                        try { this.metricsCollector.recordReconnectionFailure('subscription_restore_failed'); } catch (e) { /* fail open */ }
+                        try { promMetrics.recordReconnectionFailure(); } catch (e) { /* fail open */ }
+
+                        this.logger.warn('Falling back to new connection after subscription restore failure', { clientId });
+
+                        // Tear down the registered (but broken) restored client
+                        // and re-register as a fresh connection.
+                        this.connections.delete(clientId);
+                        try { await this.messageRouter.unregisterLocalClient(clientId); } catch (e) { /* fail open */ }
+
+                        clientId = crypto.randomUUID();
+                        restored = false;
+                        sessionToken = await this.sessionService.createSession(clientId, userContext);
+                        metadata.sessionToken = sessionToken;
+                        metadata.userContext = userContext;
+                        userContextForClient = userContext;
+                        this.messageRouter.registerLocalClient(clientId, ws, metadata);
+                        this.connections.set(clientId, { ws, metadata });
+                    } else {
+                        try { this.metricsCollector.recordReconnectionSuccess(resolved.sessionAgeMs || 0); } catch (e) { /* fail open */ }
+                        try { promMetrics.recordReconnectionSuccess(); } catch (e) { /* fail open */ }
+                    }
+                } else if (restored) {
+                    // Restored session but no subscriptions to replay — still a success.
+                    try { this.metricsCollector.recordReconnectionSuccess(resolved.sessionAgeMs || 0); } catch (e) { /* fail open */ }
+                    try { promMetrics.recordReconnectionSuccess(); } catch (e) { /* fail open */ }
+                }
 
                 // Notify services that support onClientConnect lifecycle hook
                 for (const [serviceName, service] of this.services) {

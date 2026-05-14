@@ -553,6 +553,17 @@ class PresenceService {
 
     // Client lifecycle methods
     async onClientConnect(clientId) {
+        // R2 bug #2: if this same clientId is mid-disconnect (session-token
+        // reconnect within PRESENCE_DISCONNECT_DELAY_MS), cancel the pending
+        // cleanup timer so it doesn't fire and wipe the live client's
+        // presence + channel memberships.
+        const pendingTimer = this.disconnectTimers.get(clientId);
+        if (pendingTimer) {
+            clearTimeout(pendingTimer);
+            this.disconnectTimers.delete(clientId);
+            this.logger.debug(`Cancelled pending disconnect timer for reconnected client ${clientId}`);
+        }
+
         // Set initial presence as online
         await this.handleSetPresence(clientId, {
             status: 'online',
@@ -594,6 +605,14 @@ class PresenceService {
                 }
             }
 
+            // R2 bug #2: clear any prior in-flight timer for this clientId
+            // before scheduling a new one (prevents timer leak under rapid
+            // disconnect cycles).
+            const prevTimer = this.disconnectTimers.get(clientId);
+            if (prevTimer) {
+                clearTimeout(prevTimer);
+            }
+
             // Clean up after a delay to allow for reconnections
             const timerId = setTimeout(() => {
                 this.clientPresence.delete(clientId);
@@ -604,6 +623,9 @@ class PresenceService {
                 // never throws). No-op when the registry is null.
                 Promise.resolve(this._shadowReleasePresence(clientId)).catch(() => {});
             }, PRESENCE_DISCONNECT_DELAY_MS);
+            // R2 bug #5: unref so a pending disconnect-cleanup timer does
+            // not hold the event loop open past graceful shutdown.
+            if (timerId.unref) timerId.unref();
             this.disconnectTimers.set(clientId, timerId);
         }
 

@@ -161,3 +161,45 @@ describe('PresenceService — cleanupStaleClients', () => {
         expect(svc.clientPresence.size).toBe(0);
     });
 });
+
+// ─── disconnect-timer lifecycle (R2 bug #2) ──────────────────────────────────
+
+describe('PresenceService — disconnectTimers lifecycle', () => {
+    test('onClientConnect cancels a pending disconnect timer for the same clientId', async () => {
+        const { svc } = makeService();
+        // Seed: client was online and is now mid-disconnect.
+        svc.clientPresence.set('c1', makePresence('c1'));
+        await svc.onClientDisconnect('c1');
+        expect(svc.disconnectTimers.has('c1')).toBe(true);
+        const timerBefore = svc.disconnectTimers.get('c1');
+
+        // Same clientId reconnects within the disconnect-delay window.
+        await svc.onClientConnect('c1');
+
+        expect(svc.disconnectTimers.has('c1')).toBe(false);
+        // Timer was cancelled, so the live client's presence survives.
+        // (clientPresence is still populated by handleSetPresence inside
+        // onClientConnect.)
+        expect(svc.clientPresence.has('c1')).toBe(true);
+        expect(timerBefore).toBeDefined();
+    });
+
+    test('onClientDisconnect clears any existing timer before scheduling a new one', async () => {
+        const { svc } = makeService();
+        svc.clientPresence.set('c1', makePresence('c1'));
+
+        await svc.onClientDisconnect('c1');
+        const firstTimer = svc.disconnectTimers.get('c1');
+        expect(firstTimer).toBeDefined();
+
+        // A second disconnect for the same clientId (rapid disconnect cycle)
+        // should clear the previous timer rather than leaking it.
+        // Re-seed clientPresence so onClientDisconnect schedules again.
+        svc.clientPresence.set('c1', makePresence('c1'));
+        await svc.onClientDisconnect('c1');
+        const secondTimer = svc.disconnectTimers.get('c1');
+
+        expect(secondTimer).toBeDefined();
+        expect(secondTimer).not.toBe(firstTimer);
+    });
+});

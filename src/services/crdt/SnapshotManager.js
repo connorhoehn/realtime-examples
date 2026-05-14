@@ -449,6 +449,9 @@ class SnapshotManager {
                 await this.writeSnapshot(channelId);
             }
         }, this.SNAPSHOT_DEBOUNCE_MS);
+        // R2 bug #5: unref so a pending debounced snapshot does not hold
+        // the event loop open past graceful shutdown.
+        if (timer.unref) timer.unref();
         this.snapshotDebounceTimers.set(channelId, timer);
     }
 

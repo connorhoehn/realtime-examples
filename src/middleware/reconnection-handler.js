@@ -4,114 +4,156 @@ const crypto = require('crypto');
 const promMetrics = require('../observability/metrics');
 
 /**
- * Handle WebSocket reconnection with session token recovery
+ * Resolve a session token (if any) into a clientId WITHOUT touching the
+ * messageRouter. Subscription restoration is deferred to
+ * {@link restoreSubscriptions} so callers can `registerLocalClient` first
+ * — otherwise `subscribeToChannel` would fail with "unknown client" and
+ * silently drop every restored subscription (R2 bug #1).
  *
- * Workflow:
- * 1. Parse sessionToken from query params
- * 2. If token present and valid, restore clientId and subscriptions
- * 3. If token absent/invalid/expired, treat as new connection
- *
- * @param {WebSocket} ws - WebSocket connection
- * @param {http.IncomingMessage} req - HTTP request object
- * @param {SessionService} sessionService - Session management service
- * @param {MessageRouter} messageRouter - Message router for subscription restoration
- * @param {Logger} logger - Logger instance
- * @returns {Promise<object>} Connection result with clientId, sessionToken, restored flag
+ * @returns {Promise<{
+ *   clientId: string,
+ *   sessionToken: string|null,
+ *   userContext: object|null,
+ *   restored: boolean,
+ *   subscriptions: string[],
+ *   sessionAgeMs: number|null,
+ * }>}
  */
-async function handleReconnection(ws, req, sessionService, messageRouter, logger, metricsCollector = null) {
+async function resolveReconnection(req, sessionService, logger, metricsCollector = null) {
   const parsedUrl = url.parse(req.url, true);
   const sessionToken = parsedUrl.query.sessionToken;
 
-  // Handle empty string sessionToken (treated as no token)
   if (sessionToken && sessionToken.trim() !== '') {
-    // Record reconnection attempt
     if (metricsCollector) {
       try { metricsCollector.recordReconnectionAttempt(); } catch (e) { /* fail open */ }
       try { promMetrics.recordReconnectionAttempt(); } catch (e) { /* fail open */ }
     }
 
-    // Attempt session recovery
     const session = await sessionService.restoreSession(sessionToken);
 
     if (session) {
       logger.info(`Client reconnecting with session token, restoring clientId: ${session.clientId}`);
-
-      // Restore subscriptions atomically
-      const restoredChannels = [];
-      try {
-        for (const channel of session.subscriptions) {
-          await messageRouter.subscribeToChannel(session.clientId, channel);
-          restoredChannels.push(channel);
-        }
-      } catch (error) {
-        // Rollback: unsubscribe from all successfully restored channels
-        logger.error(`Subscription restoration failed at channel ${restoredChannels.length + 1}/${session.subscriptions.length}, rolling back`, {
-          clientId: session.clientId,
-          restoredCount: restoredChannels.length,
-          error: error.message
-        });
-
-        for (const channel of restoredChannels) {
-          try {
-            await messageRouter.unsubscribeFromChannel(session.clientId, channel);
-          } catch (rollbackError) {
-            logger.error(`Rollback failed for channel ${channel}`, { error: rollbackError.message });
-          }
-        }
-
-        // Record failed reconnection due to subscription restore failure
-        if (metricsCollector) {
-          try { metricsCollector.recordReconnectionFailure('subscription_restore_failed'); } catch (e) { /* fail open */ }
-          try { promMetrics.recordReconnectionFailure(); } catch (e) { /* fail open */ }
-        }
-
-        // Treat as new connection since restoration failed
-        logger.warn('Falling back to new connection after subscription restore failure');
-        const newClientId = crypto.randomUUID();
-        return {
-          clientId: newClientId,
-          sessionToken: null,
-          userContext: null,
-          restored: false
-        };
-      }
-
-      logger.info('Subscription restoration complete', { clientId: session.clientId, channelCount: restoredChannels.length });
-
-      // Record successful reconnection with session age
-      if (metricsCollector) {
-        try {
-          const sessionAgeMs = session.createdAt ? Date.now() - session.createdAt : 0;
-          metricsCollector.recordReconnectionSuccess(sessionAgeMs);
-          try { promMetrics.recordReconnectionSuccess(); } catch (e) { /* fail open */ }
-        } catch (e) { /* fail open */ }
-      }
-
       return {
         clientId: session.clientId,
-        sessionToken, // Return same token
+        sessionToken,
         userContext: session.userContext,
-        restored: true
+        restored: true,
+        subscriptions: Array.isArray(session.subscriptions) ? session.subscriptions : [],
+        sessionAgeMs: session.createdAt ? Date.now() - session.createdAt : 0,
       };
-    } else {
-      // Record failed reconnection
-      if (metricsCollector) {
-        try { metricsCollector.recordReconnectionFailure('expired'); } catch (e) { /* fail open */ }
-        try { promMetrics.recordReconnectionFailure(); } catch (e) { /* fail open */ }
-      }
-      logger.warn('Invalid or expired session token, treating as new connection');
     }
+
+    if (metricsCollector) {
+      try { metricsCollector.recordReconnectionFailure('expired'); } catch (e) { /* fail open */ }
+      try { promMetrics.recordReconnectionFailure(); } catch (e) { /* fail open */ }
+    }
+    logger.warn('Invalid or expired session token, treating as new connection');
   }
 
-  // New connection - generate new session
-  const newClientId = crypto.randomUUID();
-
   return {
-    clientId: newClientId,
-    sessionToken: null, // Will be created after user auth
+    clientId: crypto.randomUUID(),
+    sessionToken: null,
     userContext: null,
-    restored: false
+    restored: false,
+    subscriptions: [],
+    sessionAgeMs: null,
   };
 }
 
-module.exports = { handleReconnection };
+/**
+ * Restore a reconnected client's channel subscriptions through the
+ * messageRouter, with rollback on failure. The caller MUST have already
+ * invoked `messageRouter.registerLocalClient(clientId, ...)`; otherwise
+ * `subscribeToChannel` returns false (unknown client) and subscriptions
+ * are silently lost.
+ *
+ * On any subscribe failure, all already-restored channels are
+ * unsubscribed and the function returns `{ ok: false }`. On success
+ * returns `{ ok: true, restoredCount }`.
+ *
+ * @returns {Promise<{ ok: true, restoredCount: number } | { ok: false, restoredCount: number, error: Error }>}
+ */
+async function restoreSubscriptions(messageRouter, clientId, subscriptions, logger) {
+  const restoredChannels = [];
+  try {
+    for (const channel of subscriptions) {
+      await messageRouter.subscribeToChannel(clientId, channel);
+      restoredChannels.push(channel);
+    }
+    logger.info('Subscription restoration complete', {
+      clientId,
+      channelCount: restoredChannels.length,
+    });
+    return { ok: true, restoredCount: restoredChannels.length };
+  } catch (error) {
+    logger.error(
+      `Subscription restoration failed at channel ${restoredChannels.length + 1}/${subscriptions.length}, rolling back`,
+      { clientId, restoredCount: restoredChannels.length, error: error.message }
+    );
+
+    for (const channel of restoredChannels) {
+      try {
+        await messageRouter.unsubscribeFromChannel(clientId, channel);
+      } catch (rollbackError) {
+        logger.error(`Rollback failed for channel ${channel}`, { error: rollbackError.message });
+      }
+    }
+    return { ok: false, restoredCount: restoredChannels.length, error };
+  }
+}
+
+/**
+ * Handle WebSocket reconnection with session token recovery.
+ *
+ * NOTE: this combined entry-point is retained for backward compatibility
+ * with existing tests/consumers. Production code (server.js) uses
+ * {@link resolveReconnection} + `registerLocalClient` + {@link restoreSubscriptions}
+ * directly so that subscription restoration runs against a registered
+ * client (R2 bug #1).
+ *
+ * @returns {Promise<object>} { clientId, sessionToken, userContext, restored }
+ */
+async function handleReconnection(ws, req, sessionService, messageRouter, logger, metricsCollector = null) {
+  const resolved = await resolveReconnection(req, sessionService, logger, metricsCollector);
+
+  if (!resolved.restored) {
+    return {
+      clientId: resolved.clientId,
+      sessionToken: resolved.sessionToken,
+      userContext: resolved.userContext,
+      restored: false,
+    };
+  }
+
+  const result = await restoreSubscriptions(messageRouter, resolved.clientId, resolved.subscriptions, logger);
+
+  if (!result.ok) {
+    if (metricsCollector) {
+      try { metricsCollector.recordReconnectionFailure('subscription_restore_failed'); } catch (e) { /* fail open */ }
+      try { promMetrics.recordReconnectionFailure(); } catch (e) { /* fail open */ }
+    }
+    logger.warn('Falling back to new connection after subscription restore failure');
+    return {
+      clientId: crypto.randomUUID(),
+      sessionToken: null,
+      userContext: null,
+      restored: false,
+    };
+  }
+
+  if (metricsCollector) {
+    try {
+      metricsCollector.recordReconnectionSuccess(resolved.sessionAgeMs || 0);
+      try { promMetrics.recordReconnectionSuccess(); } catch (e) { /* fail open */ }
+    } catch (e) { /* fail open */ }
+  }
+
+  return {
+    clientId: resolved.clientId,
+    sessionToken: resolved.sessionToken,
+    userContext: resolved.userContext,
+    restored: true,
+  };
+}
+
+module.exports = { handleReconnection, resolveReconnection, restoreSubscriptions };
