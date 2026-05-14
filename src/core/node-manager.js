@@ -6,6 +6,7 @@ const {
     HEARTBEAT_EXPIRE_SEC,
     CHANNEL_NODES_CACHE_TTL_MS,
 } = require('../config/constants');
+const { recordClusterMemberCount } = require('../observability/metrics');
 
 /**
  * Manages node registration, client mapping, and message routing in a distributed WebSocket system
@@ -129,6 +130,11 @@ class NodeManager {
         this.heartbeatInterval = setInterval(async () => {
             try {
                 await this.updateHeartbeat();
+                // Sample the cluster member count on every heartbeat tick so
+                // the wsg_cluster_member_count gauge tracks Redis registry
+                // state. Cheap — getClusterInfo() pages already on the heartbeat
+                // path (Redis hot cache). Errors land in updateHeartbeat's catch.
+                this._updateClusterMemberGauge();
             } catch (error) {
                 this.logger.error('Heartbeat failed:', error);
             }
@@ -137,6 +143,24 @@ class NodeManager {
         // socket handles that in prod; tests can exit cleanly if they forget
         // to call shutdown().
         if (this.heartbeatInterval.unref) this.heartbeatInterval.unref();
+    }
+
+    /**
+     * Best-effort: read the cluster member count and surface it via the
+     * shadow prom gauge. Swallows errors so observability failures don't
+     * derail the heartbeat. Standalone single-node case (no Redis) reports 1.
+     */
+    async _updateClusterMemberGauge() {
+        try {
+            if (!this.redis) {
+                recordClusterMemberCount(1);
+                return;
+            }
+            const nodeIds = await this.redis.sMembers(this.keys.nodes);
+            recordClusterMemberCount(Array.isArray(nodeIds) ? nodeIds.length : 0);
+        } catch (error) {
+            // Don't escalate — heartbeat catches everything else.
+        }
     }
 
     async updateHeartbeat() {

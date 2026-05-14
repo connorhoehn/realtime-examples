@@ -226,6 +226,21 @@ const peerReceivedHandlerError = registry.counter(
     'Inbound peer-addressed channel deliveries fanned out locally (per-outcome).',
 );
 
+// Cluster membership gauge — surfaced from nodeManager.getClusterInfo() so
+// operators can answer "how many gateway pods are alive right now?" without
+// scraping every pod individually. Set by the periodic heartbeat tick in
+// node-manager; falls to 1 (this node) when Redis is disconnected.
+const clusterMemberCount = registry.gauge(
+    'wsg_cluster_member_count',
+    BASE_LABELS,
+    'Number of gateway nodes currently in the Redis-backed cluster registry.',
+);
+
+function recordClusterMemberCount(count) {
+    if (typeof count !== 'number' || count < 0 || !Number.isFinite(count)) return;
+    clusterMemberCount.set(count);
+}
+
 function recordConnection(delta) {
     if (delta > 0) activeConnections.inc(delta);
     else if (delta < 0) activeConnections.dec(-delta);
@@ -338,6 +353,7 @@ module.exports = {
     recordWritebackOutcome,
     recordCrdtSnapshot,
     recordPresenceShadow,
+    recordClusterMemberCount,
     classifyCloseCode,
     renderPrometheusText,
     getRegistry,

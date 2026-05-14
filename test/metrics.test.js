@@ -445,6 +445,27 @@ describe('metrics — recordPresenceShadow', () => {
     });
 });
 
+// ─── recordClusterMemberCount (W3C deferred; surfaced 2026-05-14) ────────────
+
+describe('metrics — recordClusterMemberCount', () => {
+    test('sets wsg_cluster_member_count to the provided value', () => {
+        metrics.recordClusterMemberCount(3);
+        expect(getGaugeValue(metrics.getRegistry(), 'wsg_cluster_member_count')).toBe(3);
+        metrics.recordClusterMemberCount(7);
+        expect(getGaugeValue(metrics.getRegistry(), 'wsg_cluster_member_count')).toBe(7);
+    });
+
+    test('silently ignores negative / NaN / non-numeric inputs', () => {
+        metrics.recordClusterMemberCount(5);
+        const before = getGaugeValue(metrics.getRegistry(), 'wsg_cluster_member_count');
+        expect(() => metrics.recordClusterMemberCount(-1)).not.toThrow();
+        expect(() => metrics.recordClusterMemberCount(NaN)).not.toThrow();
+        expect(() => metrics.recordClusterMemberCount('not-a-number')).not.toThrow();
+        const after = getGaugeValue(metrics.getRegistry(), 'wsg_cluster_member_count');
+        expect(after).toBe(before);
+    });
+});
+
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 /**
