@@ -39,7 +39,8 @@
 
 'use strict';
 
-const QUEUE_NAME = 'pipeline-events';
+const { MQ_QUEUE_NAMES } = require('@connorhoehn/event-catalog');
+const QUEUE_NAME = MQ_QUEUE_NAMES.PIPELINE_EVENTS;
 const DEFAULT_WAIT_TIME_SECONDS = 20;
 const DEFAULT_MAX_MESSAGES = 10;
 // Backoff bounds for the startup queue-existence probe. Polled state, not a
