@@ -134,7 +134,7 @@ describe('PipelineService action surface', () => {
             correlationId: 'cid',
         });
         expect(seen.length).toBe(1);
-        expect(seen[0].eventType).toBe('pipeline.run.resumeFromStep');
+        expect(seen[0].eventType).toBe('pipeline:run:resumeFromStep');
         expect(seen[0].payload.runId).toBe('r1');
         expect(seen[0].payload.fromNodeId).toBe('n5');
     });

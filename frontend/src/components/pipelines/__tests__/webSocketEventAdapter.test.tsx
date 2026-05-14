@@ -193,16 +193,12 @@ describe('useWebSocketPipelineEvents', () => {
     expect(env.emittedAt).toBeLessThanOrEqual(after);
   });
 
-  test('renames kebab-form pipeline.run.resume-from-step to camelCase canonical (hub#2209)', () => {
+  test('renames kebab-form pipeline.run.resume-from-step to colon-form canonical (hub#2209, wave10-e)', () => {
     // distributed-core publishes the canonical event `pipeline:run:resume-from-step`.
     // The gateway bridge canonicalises `:` -> `.`, producing the kebab wire
     // form `pipeline.run.resume-from-step` — which is NOT a key of
-    // PipelineEventMap. Until DC's deprecation window closed, the frontend
-    // only saw this event via the camelCase alias `pipeline.run.resumeFromStep`,
-    // dual-emitted by DC. The bridge now suppresses that alias, so the adapter
-    // is responsible for renaming the kebab wire form back to the in-app
-    // canonical (camelCase) so existing listeners (PipelineRunsContext,
-    // SimulatorPanel, eventGlyphs) continue to fire.
+    // PipelineEventMap. The adapter normalises it to the in-app canonical
+    // colon-form `pipeline:run:resumeFromStep` (renamed from camelCase in wave10-e).
     const onEvent = vi.fn();
     render(<Harness enabled onEvent={onEvent} />);
 
@@ -223,8 +219,8 @@ describe('useWebSocketPipelineEvents', () => {
 
     expect(onEvent).toHaveBeenCalledTimes(1);
     const env = onEvent.mock.calls[0][0];
-    // Renamed at the boundary -> in-app canonical key.
-    expect(env.eventType).toBe('pipeline.run.resumeFromStep');
+    // Renamed at the boundary -> in-app canonical colon-form key.
+    expect(env.eventType).toBe('pipeline:run:resumeFromStep');
     // Payload + envelope metadata pass through unchanged.
     expect(env.payload).toEqual({
       runId: 'run-rfs',
@@ -236,18 +232,17 @@ describe('useWebSocketPipelineEvents', () => {
     expect(env.emittedAt).toBe(1_714_000_000_000);
   });
 
-  test('camelCase pipeline.run.resumeFromStep also passes through unchanged (back-compat)', () => {
-    // During the migration window a frame may still arrive in the camelCase
-    // form (e.g. an older gateway peer or a synthetic mock event). Accept it
-    // as-is — the alias map is one-way (kebab -> camel), so camel passes
-    // through untouched.
+  test('colon-form pipeline:run:resumeFromStep passes through unchanged (gateway local-emit path)', () => {
+    // The gateway's handleResumeFromStep fallback emits `pipeline:run:resumeFromStep`
+    // (colon-form) directly on the EventEmitter — the bridge forwards it unchanged.
+    // The adapter must pass it through as-is since it's already the in-app key.
     const onEvent = vi.fn();
     render(<Harness enabled onEvent={onEvent} />);
 
     act(() => {
       dispatch({
         type: 'pipeline:event',
-        eventType: 'pipeline.run.resumeFromStep',
+        eventType: 'pipeline:run:resumeFromStep',
         payload: { runId: 'r', fromNodeId: 'n', at: 'now' },
         seq: 1,
         sourceNodeId: 'n',
@@ -256,7 +251,7 @@ describe('useWebSocketPipelineEvents', () => {
     });
 
     expect(onEvent).toHaveBeenCalledTimes(1);
-    expect(onEvent.mock.calls[0][0].eventType).toBe('pipeline.run.resumeFromStep');
+    expect(onEvent.mock.calls[0][0].eventType).toBe('pipeline:run:resumeFromStep');
   });
 
   test('ignores non-pipeline:event traffic and frames missing eventType', () => {

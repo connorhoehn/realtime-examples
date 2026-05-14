@@ -163,7 +163,13 @@ const EVENT_FIXTURES = {
     'pipeline.run.resumed': {
         payload: { runId: 'run-1', at: ISO },
     },
-    'pipeline.run.resumeFromStep': {
+    // Note: `pipeline:run:resumeFromStep` (colon-form) is the in-app
+    // PipelineEventMap key emitted by the gateway's local handleResumeFromStep
+    // fallback — it is NOT a DC BusEvent type and does NOT go through
+    // mapBusEventToWireEvent. Excluded from this fixture catalogue.
+    'pipeline.run.resumed-from-step': {
+        // DC emits pipeline:run:resumed-from-step; after `:` → `.` that is
+        // pipeline.run.resumed-from-step on the wire.
         payload: { runId: 'run-1', fromNodeId: 'n-2', at: ISO },
     },
     'pipeline.run.retry': {
@@ -222,7 +228,7 @@ const PIPELINE_EVENT_MAP_KEYS = [
     'pipeline.approval.recorded',
     'pipeline.run.paused',
     'pipeline.run.resumed',
-    'pipeline.run.resumeFromStep',
+    'pipeline.run.resumed-from-step',
     'pipeline.run.retry',
     'pipeline.webhook.triggered',
     'pipeline.join.waiting',
