@@ -1,11 +1,20 @@
 // test/pipeline-event-bus-subscriber.test.js
 /**
- * Coverage for the M4.4 v1 message-queue → pipelineEventSource consumer.
+ * Coverage for the M4.4 message-queue → pipelineEventSource consumer.
  *
  * Strategy: inject a fake `_fetch` that the subscriber uses instead of the
  * global fetch. The fake routes by URL/method and lets each test seed a
  * scripted sequence of receiveMessages responses. No real HTTP, no real
  * timers (we feed a sync `_setTimeout` shim so backoffs resolve immediately).
+ *
+ * M4.4 v1 (shipped) — lifecycle: pipeline.run.{started,completed,failed}
+ * M4.4 v2 (wave4)   — adds approval: pipeline.approval.{requested,recorded}
+ *
+ * Note: the consumer is intentionally shape-agnostic — it forwards whatever
+ * BusEvent JSON it pulls from the queue. The producer-side whitelist is
+ * what gates which event types reach this consumer. The v2 end-to-end tests
+ * (bottom of this file) wire the subscriber to a real PipelineBridge and
+ * assert approval events project to the `pipeline:approvals` WS channel.
  */
 
 'use strict';
@@ -410,5 +419,217 @@ describe('startEventBusSubscriber', () => {
     // Two consecutive stops resolve cleanly.
     await sub.stop();
     await sub.stop();
+  });
+});
+
+// =============================================================================
+// M4.4 v2 (wave4) — end-to-end subscriber → PipelineBridge → WS channel
+// =============================================================================
+//
+// The subscriber is intentionally shape-agnostic: it re-emits whatever BusEvent
+// JSON it pulled from the queue onto `pipelineEventSource`. The bridge is the
+// component that does the actual approval-channel projection. These tests pin
+// the FULL local hop (subscriber receive → JSON.parse → emit → bridge fan-out
+// → StubPipelineService.emitEvent) for the two approval event types that v2
+// adds to the upstream producer whitelist.
+//
+// Why test here vs. pipeline-bridge.test.js: the bridge-only tests use
+// hand-rolled BusEvents. These tests verify that BusEvents serialised by the
+// producer and dropped onto the queue body survive the consumer's JSON.parse
+// + emit step intact, with the bridge attached as the actual listener.
+
+const { PipelineBridge } = require('../src/pipeline-bridge/pipeline-bridge');
+
+/**
+ * Minimal stub matching the PipelineService surface the bridge calls.
+ * Captures every emitEvent() invocation so the test can assert channel
+ * fan-out for the BusEvents it published into the queue.
+ */
+class StubPipelineService {
+  constructor() {
+    this.emitted = [];
+  }
+  emitEvent(channel, eventType, payload, envelope) {
+    this.emitted.push({ channel, eventType, payload, envelope });
+  }
+}
+
+describe('M4.4 v2 subscriber → PipelineBridge end-to-end (approval events)', () => {
+  test('pipeline.approval.requested fans to pipeline:approvals + pipeline:run:{runId} + pipeline:all', async () => {
+    const eventSource = new EventEmitter();
+    const pipelineService = new StubPipelineService();
+    const bridge = new PipelineBridge({
+      eventSource,
+      pipelineService,
+      logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() },
+    });
+    bridge.start();
+
+    // Canonical colon-form on the wire (what PipelineExecutor's canonical
+    // publish produces). The dot-form alias is suppressed by the bridge —
+    // see DEPRECATED_DUAL_EMIT_ALIASES.
+    const busEvent = {
+      id: 'evt-appr-req',
+      type: 'pipeline:approval:requested',
+      payload: {
+        runId: 'run-appr-1',
+        stepId: 'step-decide',
+        pipelineId: 'p-appr',
+        approval: { kind: 'manual', requiredCount: 1 },
+      },
+      timestamp: 1714000000000,
+      sourceNodeId: 'pipeline-worker-1',
+      version: 11,
+    };
+
+    const { fakeFetch } = makeFakeFetch({
+      receiveScript: [
+        { messages: [{ message_id: 'srv-appr-1', body: JSON.stringify(busEvent), receipt_handle: 'rh-appr-1' }] },
+      ],
+    });
+
+    const sub = startEventBusSubscriber({
+      eventSource,
+      queueServiceUrl: 'http://message-queue:3100',
+      logger: makeLogger(),
+      _fetch: fakeFetch,
+      _setTimeout: makeSyncSetTimeout(),
+    });
+
+    await drainOnce(sub);
+    bridge.stop();
+
+    // Bridge fans the approval event to three channels: run-specific,
+    // firehose, and the approvals dedicated channel.
+    const byChannel = pipelineService.emitted.reduce((acc, e) => {
+      acc[e.channel] = acc[e.channel] || [];
+      acc[e.channel].push(e);
+      return acc;
+    }, {});
+    expect(byChannel['pipeline:run:run-appr-1']).toHaveLength(1);
+    expect(byChannel['pipeline:all']).toHaveLength(1);
+    expect(byChannel['pipeline:approvals']).toHaveLength(1);
+
+    // The bridge canonicalises colon-form to dot-form for the wire frame.
+    const apprFrame = byChannel['pipeline:approvals'][0];
+    expect(apprFrame.eventType).toBe('pipeline.approval.requested');
+    expect(apprFrame.payload.runId).toBe('run-appr-1');
+    expect(apprFrame.payload.stepId).toBe('step-decide');
+    // Approval-specific payload survives the round-trip unchanged.
+    expect(apprFrame.payload.approval).toEqual({ kind: 'manual', requiredCount: 1 });
+    // BusEvent.version becomes envelope.seq for FE dedupe.
+    expect(apprFrame.envelope.seq).toBe(11);
+    expect(apprFrame.envelope.sourceNodeId).toBe('pipeline-worker-1');
+  });
+
+  test('pipeline.approval.recorded fans to pipeline:approvals with the decision payload preserved', async () => {
+    const eventSource = new EventEmitter();
+    const pipelineService = new StubPipelineService();
+    const bridge = new PipelineBridge({
+      eventSource,
+      pipelineService,
+      logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() },
+    });
+    bridge.start();
+
+    const busEvent = {
+      id: 'evt-appr-rec',
+      type: 'pipeline:approval:recorded',
+      payload: {
+        runId: 'run-appr-2',
+        stepId: 'step-decide',
+        pipelineId: 'p-appr',
+        decision: 'approve',
+        reviewer: 'alice',
+      },
+      timestamp: 1714000000500,
+      sourceNodeId: 'pipeline-worker-1',
+      version: 12,
+    };
+
+    const { fakeFetch } = makeFakeFetch({
+      receiveScript: [
+        { messages: [{ message_id: 'srv-appr-2', body: JSON.stringify(busEvent), receipt_handle: 'rh-appr-2' }] },
+      ],
+    });
+
+    const sub = startEventBusSubscriber({
+      eventSource,
+      queueServiceUrl: 'http://message-queue:3100',
+      logger: makeLogger(),
+      _fetch: fakeFetch,
+      _setTimeout: makeSyncSetTimeout(),
+    });
+
+    await drainOnce(sub);
+    bridge.stop();
+
+    const apprFrames = pipelineService.emitted.filter((e) => e.channel === 'pipeline:approvals');
+    expect(apprFrames).toHaveLength(1);
+    expect(apprFrames[0].eventType).toBe('pipeline.approval.recorded');
+    expect(apprFrames[0].payload.decision).toBe('approve');
+    expect(apprFrames[0].payload.reviewer).toBe('alice');
+  });
+
+  test('dual-emit pair (colon canonical + dot alias) yields exactly ONE pipeline:approvals frame', async () => {
+    // PipelineExecutor publishes every approval event twice — canonical
+    // colon-form and deprecated dot-form alias. v2 forwards BOTH to MQ
+    // (the producer whitelist is intentionally form-agnostic so an upstream
+    // translator switch doesn't silently drop messages). The gateway
+    // bridge's existing dual-emit suppression collapses them back to one
+    // wire frame per logical event. This test pins that promise — without
+    // it, FE approval counters would double-fire.
+    const eventSource = new EventEmitter();
+    const pipelineService = new StubPipelineService();
+    const bridge = new PipelineBridge({
+      eventSource,
+      pipelineService,
+      logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() },
+    });
+    bridge.start();
+
+    const payload = { runId: 'run-appr-dual', stepId: 'step-decide', pipelineId: 'p1' };
+    const canonical = {
+      id: 'evt-canon',
+      type: 'pipeline:approval:requested',
+      payload,
+      timestamp: 1714000000000,
+      sourceNodeId: 'pipeline-worker-1',
+      version: 20,
+    };
+    const alias = {
+      id: 'evt-alias',
+      type: 'pipeline.approval.requested',
+      payload,
+      timestamp: 1714000000001,
+      sourceNodeId: 'pipeline-worker-1',
+      version: 21,
+    };
+
+    const { fakeFetch } = makeFakeFetch({
+      receiveScript: [
+        { messages: [
+          { message_id: 'srv-canon', body: JSON.stringify(canonical), receipt_handle: 'rh-canon' },
+          { message_id: 'srv-alias', body: JSON.stringify(alias), receipt_handle: 'rh-alias' },
+        ] },
+      ],
+    });
+
+    const sub = startEventBusSubscriber({
+      eventSource,
+      queueServiceUrl: 'http://message-queue:3100',
+      logger: makeLogger(),
+      _fetch: fakeFetch,
+      _setTimeout: makeSyncSetTimeout(),
+    });
+
+    await drainOnce(sub);
+    bridge.stop();
+
+    const apprFrames = pipelineService.emitted.filter((e) => e.channel === 'pipeline:approvals');
+    expect(apprFrames).toHaveLength(1);
+    // The surviving frame mirrors the canonical version (20), not the
+    // alias's (21) — confirms dual-emit suppression ran on the alias.
+    expect(apprFrames[0].envelope.seq).toBe(20);
   });
 });
