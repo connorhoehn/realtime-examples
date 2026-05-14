@@ -23,6 +23,16 @@ class DocumentPresenceService {
     }
 
     /**
+     * Number of doc: channels currently tracking presence. Surfaced via
+     * `crdtService.getStats().trackedPresenceChannels`. Was missing pre-fix:
+     * the orchestrator read this without the getter existing, so the stat
+     * was silently `undefined` (W4C wiring-gap finding).
+     */
+    get channelCount() {
+        return this.documentPresenceMap.size;
+    }
+
+    /**
      * Add a client to the document presence map for a doc: channel.
      * Broadcasts updated presence to all connected clients.
      *
