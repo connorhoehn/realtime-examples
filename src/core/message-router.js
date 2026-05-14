@@ -101,6 +101,49 @@ class MessageRouter {
         // `drainPendingUnregisters()`.
         this._pendingUnregisters = new Map(); // clientId -> Promise<void>
 
+        // ---- wave4-gw-6: EventCatalog wiring ----------------------------
+        // The catalog is opt-in (wired in via attachEventCatalog() after
+        // server.js stands up the EventCatalog instance). When attached,
+        // `sendToChannel()` validates the outgoing frame against the
+        // catalog's declared schema for `message.type`. The check is on
+        // the hot path so we keep it minimal:
+        //   - flag-off by env var (`WSG_CATALOG_VALIDATION=off`): skipped
+        //     entirely (zero cost — the early-return below)
+        //   - catalog-not-attached: skipped (zero cost — same path)
+        //   - undeclared `type`: skipped (registry lookup misses; the
+        //     declared-event Set lookup is O(1))
+        //   - declared `type`: ajv validate (cached compiled validator
+        //     per schema in the registry; sub-microsecond for the loose
+        //     `additionalProperties: true` schemas the gateway uses)
+        //
+        // Validation outcome:
+        //   - `warn` mode (default when catalog is attached): log a
+        //     warning, continue with publish — wire shape unchanged
+        //   - `strict` mode (`WSG_CATALOG_VALIDATION=strict`): throw,
+        //     caller sees the error
+        //
+        // Wire shape is intentionally NOT changed (Wave 4 GW-6
+        // constraint): we deliberately do NOT route through
+        // `catalog.publishSignal()` because that wraps the frame in a
+        // `SignalMessage { type, channel, payload, timestamp }`, which
+        // would break the WS-client-facing contract — gateway WS frames
+        // historically carry payload fields inline at the top level.
+        // Routing through publishSignal would require rewriting every
+        // frame producer (chat/presence/cursor/crdt/pipeline/etc.) AND
+        // the FE consumers in lock-step. Validation via the catalog's
+        // registry gives us the enforcement benefit without the wire
+        // break.
+        this._eventCatalog = null;
+        this._catalogDeclaredEvents = null; // Set<string> of declared event names
+        this._catalogValidationMode = null; // 'off' | 'warn' | 'strict' — resolved on attach
+        this._catalogValidationMetrics = {
+            checks: 0,
+            misses: 0, // undeclared event-name lookups
+            ok: 0,
+            warned: 0,
+            thrown: 0,
+        };
+
         this.setupRedisHealthMonitoring();
         this.setupNodeMessageHandlers();
         this._startChannelSequencesSweeper();
@@ -449,6 +492,18 @@ class MessageRouter {
      * Send a message to a specific channel with intelligent routing
      */
     async sendToChannel(channel, message, excludeClientId = null) {
+        // ---- wave4-gw-6: catalog validation (zero cost when off) -------------
+        // Validates `message.type` against the EventCatalog's declared schema
+        // (when both catalog is attached AND mode != 'off'). In 'warn' mode
+        // failures are logged and we proceed; in 'strict' mode failures throw
+        // out of sendToChannel — the caller sees the error. Wire shape is
+        // preserved on the wire (no SignalMessage wrap) so the WS-client
+        // contract is byte-identical to today.
+        if (this._eventCatalog && this._catalogValidationMode !== 'off') {
+            this._validateFrameAgainstCatalog(channel, message);
+        }
+        // ---------------------------------------------------------------------
+
         // ---- Wave 4c step 2: owner-aware routing (flag-gated) ----------------
         // The env-var pre-check below is the *only* code that runs on the
         // hot path when WSG_ENABLE_OWNERSHIP_ROUTING is unset/false — so the
@@ -852,6 +907,176 @@ class MessageRouter {
         this._roomOwnershipService = svc;
         this.logger.info && this.logger.info(
             'RoomOwnershipService attached for owner-aware routing',
+        );
+    }
+
+    /**
+     * Wire an EventCatalog instance into this router (wave4-gw-6).
+     *
+     * Once attached, `sendToChannel()` validates each outgoing frame
+     * against the catalog's declared schema for `message.type` (when
+     * declared). Wire shape is unchanged — validation only.
+     *
+     * Mode is resolved from `WSG_CATALOG_VALIDATION` env var:
+     *   - `off`    → no-op (zero cost)
+     *   - `warn`   → log a warning on failure, continue publish (default)
+     *   - `strict` → throw on failure
+     *
+     * The set of declared event names is snapshot at attach time AND
+     * additionally checked dynamically against the catalog's registry,
+     * so events declared AFTER attach are honored too. We keep the
+     * snapshot as a hot-path fast reject for the (more common) case of
+     * non-frame internal sendToChannel calls (e.g. `__ack` heartbeats).
+     *
+     * Idempotent: re-attaching the same instance is a no-op.
+     *
+     * @param {object} catalog - EventCatalog instance (or compatible:
+     *   must expose `getRegistry()` → { validate(name, payload) }).
+     */
+    attachEventCatalog(catalog) {
+        if (!catalog) {
+            this.logger.debug && this.logger.debug(
+                'attachEventCatalog: instance missing; skipping',
+            );
+            return;
+        }
+        if (this._eventCatalog === catalog) return; // idempotent
+        if (typeof catalog.getRegistry !== 'function') {
+            this.logger.warn && this.logger.warn(
+                'attachEventCatalog: instance does not expose getRegistry(); skipping',
+            );
+            return;
+        }
+        this._eventCatalog = catalog;
+        this._catalogValidationMode = this._resolveCatalogValidationMode();
+
+        // Snapshot the declared event names. Best-effort — if the
+        // registry doesn't expose a way to enumerate, we still hit the
+        // per-call `registry.get()` path below and validation works.
+        try {
+            const registry = catalog.getRegistry();
+            const names = new Set();
+            if (typeof registry.list === 'function') {
+                for (const decl of registry.list()) {
+                    if (decl && typeof decl.name === 'string') names.add(decl.name);
+                }
+            } else if (typeof registry.all === 'function') {
+                for (const decl of registry.all()) {
+                    if (decl && typeof decl.name === 'string') names.add(decl.name);
+                }
+            } else if (typeof registry.entries === 'function') {
+                for (const [name] of registry.entries()) names.add(name);
+            }
+            this._catalogDeclaredEvents = names;
+        } catch (err) {
+            this._catalogDeclaredEvents = null; // fall through to per-call lookup
+            this.logger.debug && this.logger.debug(
+                'attachEventCatalog: declared-events snapshot failed',
+                { error: err && err.message },
+            );
+        }
+
+        this.logger.info && this.logger.info(
+            'EventCatalog attached for outgoing frame validation',
+            {
+                mode: this._catalogValidationMode,
+                declaredEventCount: this._catalogDeclaredEvents
+                    ? this._catalogDeclaredEvents.size : 'unknown',
+            },
+        );
+    }
+
+    /**
+     * Resolve catalog validation mode from env var. Off when explicitly
+     * disabled OR when no catalog is attached. Defaults to 'warn'.
+     *
+     * @returns {'off'|'warn'|'strict'}
+     * @private
+     */
+    _resolveCatalogValidationMode() {
+        const raw = process.env.WSG_CATALOG_VALIDATION;
+        if (!raw) return 'warn';
+        const v = String(raw).trim().toLowerCase();
+        if (v === 'off' || v === 'false' || v === '0') return 'off';
+        if (v === 'strict') return 'strict';
+        return 'warn';
+    }
+
+    /**
+     * Hot-path validation against the attached EventCatalog. Returns
+     * false-y to indicate "no fail" (either skipped, declared and valid,
+     * or declared but mode=warn). Returns/throws an error only when
+     * mode=strict and validation fails.
+     *
+     * Performance contract (wave4-gw-6):
+     *   - No catalog attached OR mode=off → 1 boolean check, 0 alloc
+     *   - Undeclared event → 1 Set.has() check (O(1)), 0 alloc
+     *   - Declared event → ajv validator call (compiled once, cached
+     *     in registry); on success ~sub-µs, on failure ~few µs to
+     *     stringify errors
+     *
+     * @param {string} channel
+     * @param {object} message
+     * @returns {void}
+     * @private
+     */
+    _validateFrameAgainstCatalog(channel, message) {
+        const catalog = this._eventCatalog;
+        const mode = this._catalogValidationMode;
+        if (!catalog || mode === 'off') return;
+
+        const eventName = message && typeof message === 'object' ? message.type : undefined;
+        if (typeof eventName !== 'string' || eventName.length === 0) return;
+
+        this._catalogValidationMetrics.checks++;
+
+        // Fast-reject path: snapshotted declared-events Set lookup.
+        if (this._catalogDeclaredEvents) {
+            if (!this._catalogDeclaredEvents.has(eventName)) {
+                // Re-check the registry in case the event was declared
+                // AFTER attach. This double-check is cheap (one Map.get
+                // in the registry) and avoids stale-snapshot misses.
+                let registry;
+                try { registry = catalog.getRegistry(); } catch (_e) { /* noop */ }
+                if (!registry || typeof registry.get !== 'function' || !registry.get(eventName)) {
+                    this._catalogValidationMetrics.misses++;
+                    return;
+                }
+                // Backfill the snapshot so the next hit is fast.
+                this._catalogDeclaredEvents.add(eventName);
+            }
+        }
+
+        // Validate. Registry.validate uses a cached compiled ajv validator.
+        let result;
+        try {
+            const registry = catalog.getRegistry();
+            result = registry.validate(eventName, message);
+        } catch (err) {
+            // Validation infrastructure threw — don't block the publish.
+            this.logger.warn && this.logger.warn(
+                'catalog validation infrastructure error',
+                { channel, eventName, error: err && err.message },
+            );
+            return;
+        }
+
+        if (!result || result.valid) {
+            this._catalogValidationMetrics.ok++;
+            return;
+        }
+
+        const errorMsgs = (result.errors || []).map(e => e.message).join('; ') || 'unknown error';
+        if (mode === 'strict') {
+            this._catalogValidationMetrics.thrown++;
+            throw new Error(
+                `[message-router] catalog validation failed for "${eventName}" on ${channel}: ${errorMsgs}`,
+            );
+        }
+        this._catalogValidationMetrics.warned++;
+        this.logger.warn && this.logger.warn(
+            'catalog validation failed (warn mode)',
+            { channel, eventName, errors: errorMsgs },
         );
     }
 

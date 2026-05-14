@@ -198,6 +198,11 @@ class DistributedWebSocketServer {
                 if (activityService && typeof activityService.setEventCatalog === 'function') {
                     activityService.setEventCatalog(catalog);
                 }
+                // wave4-gw-6: wire catalog into message-router for outgoing
+                // frame validation (validation-only; wire shape unchanged).
+                if (this.messageRouter && typeof this.messageRouter.attachEventCatalog === 'function') {
+                    this.messageRouter.attachEventCatalog(catalog);
+                }
             }
         } catch (err) {
             this.logger.warn('[event-catalog] startup error (non-fatal)', { error: err && err.message });
