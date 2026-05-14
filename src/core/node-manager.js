@@ -111,7 +111,7 @@ class NodeManager {
             // Start heartbeat interval
             this.startHeartbeat();
             
-            this.logger.info(`Node ${this.nodeId} registered successfully`);
+            this.logger.info('Node registered successfully', { nodeId: this.nodeId });
             return true;
         } catch (error) {
             this.logger.error('Failed to register node:', error);
@@ -204,9 +204,9 @@ class NodeManager {
                 await this.redis.hSet(`websocket:client:${clientId}:metadata`, serializedMetadata);
             }
 
-            this.logger.debug(`Client ${clientId} registered to node ${this.nodeId}`);
+            this.logger.debug('Client registered to node', { clientId, nodeId: this.nodeId });
         } catch (error) {
-            this.logger.error(`Failed to register client ${clientId}:`, error);
+            this.logger.error('Failed to register client', { clientId, errorMessage: error && error.message });
         }
     }
 
@@ -226,9 +226,9 @@ class NodeManager {
             // Clean up client metadata
             await this.redis.del(`websocket:client:${clientId}:metadata`);
 
-            this.logger.debug(`Client ${clientId} unregistered from node ${this.nodeId}`);
+            this.logger.debug('Client unregistered from node', { clientId, nodeId: this.nodeId });
         } catch (error) {
-            this.logger.error(`Failed to unregister client ${clientId}:`, error);
+            this.logger.error('Failed to unregister client', { clientId, errorMessage: error && error.message });
         }
     }
 
@@ -257,9 +257,9 @@ class NodeManager {
             // Invalidate local cache since this node's channel membership changed
             this.invalidateChannelNodesCache(channel);
 
-            this.logger.debug(`Client ${clientId} subscribed to channel ${channel} on node ${this.nodeId}`);
+            this.logger.debug('Client subscribed to channel on node', { clientId, channel, nodeId: this.nodeId });
         } catch (error) {
-            this.logger.error(`Failed to subscribe client ${clientId} to channel ${channel}:`, error);
+            this.logger.error('Failed to subscribe client to channel', { clientId, channel, errorMessage: error && error.message });
         }
     }
 
@@ -300,9 +300,9 @@ class NodeManager {
             // Invalidate local cache since this node's channel membership may have changed
             this.invalidateChannelNodesCache(channel);
 
-            this.logger.debug(`Client ${clientId} unsubscribed from channel ${channel}`);
+            this.logger.debug('Client unsubscribed from channel', { clientId, channel });
         } catch (error) {
-            this.logger.error(`Failed to unsubscribe client ${clientId} from channel ${channel}:`, error);
+            this.logger.error('Failed to unsubscribe client from channel', { clientId, channel, errorMessage: error && error.message });
         }
     }
 
@@ -331,7 +331,7 @@ class NodeManager {
 
             return result;
         } catch (error) {
-            this.logger.error(`Failed to get nodes for channel ${channel}:`, error);
+            this.logger.error('Failed to get nodes for channel', { channel, errorMessage: error && error.message });
             return [this.nodeId];
         }
     }
@@ -402,7 +402,7 @@ class NodeManager {
             const nodeId = await this.redis.get(this.keys.clientNode(clientId));
             return nodeId || null;
         } catch (error) {
-            this.logger.error(`Failed to get node for client ${clientId}:`, error);
+            this.logger.error('Failed to get node for client', { clientId, errorMessage: error && error.message });
             return null;
         }
     }
@@ -450,7 +450,7 @@ class NodeManager {
                     try {
                         deserializedNodeInfo.networks = JSON.parse(nodeInfo.networks);
                     } catch (e) {
-                        this.logger.warn(`Failed to parse networks for node ${nodeId}:`, e);
+                        this.logger.warn('Failed to parse networks for node', { nodeId, errorMessage: e && e.message });
                         deserializedNodeInfo.networks = [];
                     }
                 }
@@ -483,7 +483,7 @@ class NodeManager {
      * Gracefully shutdown this node
      */
     async shutdown() {
-        this.logger.info(`Shutting down node ${this.nodeId}...`);
+        this.logger.info('Shutting down node', { nodeId: this.nodeId });
 
         // Stop heartbeat
         if (this.heartbeatInterval) {
@@ -522,7 +522,7 @@ class NodeManager {
                 this.channelNodesCache.clear();
                 this.channelToClients.clear();
 
-                this.logger.info(`Node ${this.nodeId} cleanup completed`);
+                this.logger.info('Node cleanup completed', { nodeId: this.nodeId });
             } catch (error) {
                 // Only log as warning if it's a client closed error during shutdown
                 if (error.name === 'ClientClosedError') {

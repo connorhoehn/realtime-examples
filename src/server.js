@@ -216,11 +216,11 @@ class DistributedWebSocketServer {
         // Add cleanup handler to node manager
         this.nodeManager.addShutdownHandler(() => this.cleanup());
 
-        this.logger.info(`Server initialized with node ID: ${this.nodeManager.nodeId}`);
+        this.logger.info('Server initialized', { nodeId: this.nodeManager.nodeId });
     }
 
     async initializeRedis(retries = 3) {
-        this.logger.info(`Attempting to connect to Redis at: ${config.redis.url} (attempt ${4 - retries})`);
+        this.logger.info('Attempting to connect to Redis', { redisUrl: config.redis.url, attempt: 4 - retries });
 
         try {
             this.redisPublisher = redis.createClient({
@@ -260,14 +260,14 @@ class DistributedWebSocketServer {
             await this.redisPublisher.connect();
             await this.redisSubscriber.connect();
 
-            this.logger.info(`✅ Connected to Redis at ${config.redis.url}`);
+            this.logger.info('Connected to Redis', { redisUrl: config.redis.url });
             this.redisConnected = true;
             return true;
         } catch (error) {
             this.logger.error('❌ Redis connection error:', error.message);
 
             if (retries > 0) {
-                this.logger.info(`🔄 Retrying in 2 seconds... (${retries} attempts left)`);
+                this.logger.info('Retrying Redis connection in 2 seconds', { retriesRemaining: retries });
                 await new Promise(resolve => setTimeout(resolve, REDIS_RETRY_DELAY_MS));
                 return this.initializeRedis(retries - 1);
             } else {
@@ -281,7 +281,7 @@ class DistributedWebSocketServer {
     }
 
     async initializeServices() {
-        this.logger.info(`Initializing services: ${config.server.enabledServices.join(', ')}`);
+        this.logger.info('Initializing services', { services: config.server.enabledServices });
 
         // Create shared DynamoDB client for all services
         this.dynamoClient = createDynamoClient();
@@ -612,7 +612,7 @@ class DistributedWebSocketServer {
             // Check connection limits BEFORE authentication to save resources
             // Check global connection limit
             if (this.totalConnections >= this.MAX_TOTAL_CONNECTIONS) {
-                this.logger.warn(`Global connection limit reached: ${this.totalConnections}/${this.MAX_TOTAL_CONNECTIONS}`);
+                this.logger.warn('Global connection limit reached', { totalConnections: this.totalConnections, maxConnections: this.MAX_TOTAL_CONNECTIONS });
                 socket.write('HTTP/1.1 503 Service Unavailable\r\n\r\n');
                 socket.destroy();
                 return;
@@ -621,7 +621,7 @@ class DistributedWebSocketServer {
             // Check per-IP connection limit
             const ipCount = this.connectionsByIp.get(clientIp) || 0;
             if (ipCount >= this.MAX_CONNECTIONS_PER_IP) {
-                this.logger.warn(`Per-IP connection limit reached for ${clientIp}: ${ipCount}/${this.MAX_CONNECTIONS_PER_IP}`);
+                this.logger.warn('Per-IP connection limit reached', { clientIp, ipCount, maxConnectionsPerIp: this.MAX_CONNECTIONS_PER_IP });
                 socket.write('HTTP/1.1 429 Too Many Requests\r\n\r\n');
                 socket.destroy();
                 return;
@@ -630,7 +630,7 @@ class DistributedWebSocketServer {
             try {
                 // Validate JWT token BEFORE accepting WebSocket upgrade
                 const userContext = await this.authMiddleware.validateToken(request);
-                this.logger.info(`Client authenticated: ${userContext.userId}`);
+                this.logger.info('Client authenticated', { userId: userContext.userId });
 
                 // Increment connection counters after successful auth
                 this.totalConnections++;
@@ -770,7 +770,7 @@ class DistributedWebSocketServer {
                         try {
                             await service.onClientConnect(clientId);
                         } catch (error) {
-                            this.logger.error(`Error in ${serviceName} onClientConnect handler:`, error);
+                            this.logger.error('Error in service onClientConnect handler', { serviceName, errorMessage: error && error.message });
                         }
                     }
                 }
@@ -779,12 +779,12 @@ class DistributedWebSocketServer {
                 const pingInterval = setInterval(() => {
                     if (ws.readyState === WebSocket.OPEN) {
                         ws.ping();
-                        this.logger.debug(`[keepalive] Ping sent to client ${clientId}`);
+                        this.logger.debug('[keepalive] Ping sent to client', { clientId });
                     }
                 }, KEEPALIVE_INTERVAL_MS);
 
                 ws.on('pong', () => {
-                    this.logger.debug(`[keepalive] Pong received from client ${clientId}`);
+                    this.logger.debug('[keepalive] Pong received from client', { clientId });
                 });
 
                 // Setup message handler with error boundary
@@ -974,7 +974,7 @@ class DistributedWebSocketServer {
                 try {
                     await handler.call(service, clientId);
                 } catch (error) {
-                    this.logger.error(`Error in ${serviceName} disconnect handler:`, error);
+                    this.logger.error('Error in service disconnect handler', { serviceName, errorMessage: error && error.message });
                 }
             }
         }
@@ -1591,7 +1591,7 @@ class DistributedWebSocketServer {
                     try {
                         await service.shutdown();
                     } catch (err) {
-                        this.logger.warn(`Error shutting down ${name} service:`, err.message);
+                        this.logger.warn('Error shutting down service', { serviceName: name, errorMessage: err && err.message });
                     }
                 }
             }
@@ -1635,7 +1635,7 @@ class DistributedWebSocketServer {
         // This prevents ECS circuit breaker from killing the task during Redis retry.
         await new Promise(resolve => {
             this.httpServer.listen(port, () => {
-                this.logger.info(`🚀 HTTP server listening on port ${port} (initializing services...)`);
+                this.logger.info('HTTP server listening (initializing services)', { port });
                 resolve();
             });
         });
@@ -1643,10 +1643,10 @@ class DistributedWebSocketServer {
         await this.initialize();
 
         this.logger.info(`✅ All services initialized`);
-        this.logger.info(`📊 Health check: http://localhost:${port}/health`);
-        this.logger.info(`🆔 Node ID: ${this.nodeManager.nodeId}`);
-        this.logger.info(`🔧 Enabled services: ${config.server.enabledServices.join(', ')}`);
-        this.logger.info(`💾 Redis: ${this.redisConnected ? 'Connected' : 'Standalone mode'}`);
+        this.logger.info('Health check endpoint ready', { healthUrl: `http://localhost:${port}/health` });
+        this.logger.info('Node ID assigned', { nodeId: this.nodeManager.nodeId });
+        this.logger.info('Enabled services', { services: config.server.enabledServices });
+        this.logger.info('Redis status', { status: this.redisConnected ? 'Connected' : 'Standalone mode' });
     }
 }
 

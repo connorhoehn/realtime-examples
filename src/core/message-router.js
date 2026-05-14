@@ -184,7 +184,7 @@ class MessageRouter {
         // Register with node manager
         this.nodeManager.registerClient(clientId, metadata);
 
-        this.logger.debug(`Registered local client ${clientId}`);
+        this.logger.debug('Registered local client', { clientId });
     }
 
     /**
@@ -248,7 +248,7 @@ class MessageRouter {
             }
 
             if (failures.length > 0) {
-                this.logger.warn(`Cleanup failures for client ${clientId}`, { failures });
+                this.logger.warn('Cleanup failures for client', { clientId, failures });
             }
 
             this.localClients.delete(clientId);
@@ -257,10 +257,10 @@ class MessageRouter {
             try {
                 await this.nodeManager.unregisterClient(clientId);
             } catch (error) {
-                this.logger.warn(`Failed to unregister client ${clientId} from node manager`, { error: error.message });
+                this.logger.warn('Failed to unregister client from node manager', { clientId, errorMessage: error && error.message });
             }
 
-            this.logger.debug(`Unregistered local client ${clientId}`);
+            this.logger.debug('Unregistered local client', { clientId });
         }
     }
 
@@ -270,7 +270,7 @@ class MessageRouter {
     async subscribeToChannel(clientId, channel) {
         const client = this.localClients.get(clientId);
         if (!client) {
-            this.logger.warn(`Attempted to subscribe unknown client ${clientId} to ${channel}`);
+            this.logger.warn('Attempted to subscribe unknown client', { clientId, channel });
             return false;
         }
 
@@ -285,7 +285,7 @@ class MessageRouter {
         // Update session subscriptions if session service is available
         await this.updateSessionSubscriptions(clientId);
 
-        this.logger.debug(`Client ${clientId} subscribed to channel ${channel}`);
+        this.logger.debug('Client subscribed to channel', { clientId, channel });
         return true;
     }
 
@@ -314,7 +314,7 @@ class MessageRouter {
             // Update session subscriptions if session service is available
             await this.updateSessionSubscriptions(clientId);
 
-            this.logger.debug(`Client ${clientId} unsubscribed from channel ${channel}`);
+            this.logger.debug('Client unsubscribed from channel', { clientId, channel });
         }
     }
 
@@ -335,14 +335,14 @@ class MessageRouter {
         // Get session token from client metadata
         const sessionToken = client.metadata?.sessionToken;
         if (!sessionToken) {
-            this.logger.debug(`No session token for client ${clientId}, skipping subscription update`);
+            this.logger.debug('No session token for client, skipping subscription update', { clientId });
             return;
         }
 
         // Update session with current channels
         const channels = Array.from(client.channels);
         await this.sessionService.updateSubscriptions(sessionToken, channels);
-        this.logger.debug(`Updated session subscriptions for client ${clientId}: ${channels.length} channels`);
+        this.logger.debug('Updated session subscriptions for client', { clientId, channelCount: channels.length });
     }
 
     /**
@@ -423,7 +423,7 @@ class MessageRouter {
                 });
                 this.sendError(clientId, 'INVALID_JSON', 'Message must be valid JSON');
             } else {
-                this.logger.error(`Message validation error for ${clientId}:`, { message: error.message, stack: error.stack, rawPreview: typeof rawMessage === 'string' ? rawMessage.slice(0, 200) : 'binary' });
+                this.logger.error('Message validation error', { clientId, errorMessage: error.message, stack: error.stack, rawPreview: typeof rawMessage === 'string' ? rawMessage.slice(0, 200) : 'binary' });
                 this.sendError(clientId, 'INTERNAL_ERROR', 'Failed to process message');
             }
             return null;
@@ -586,7 +586,7 @@ class MessageRouter {
             const targetNodes = await this.nodeManager.getNodesForChannel(channel);
 
             if (targetNodes.length === 0) {
-                this.logger.debug(`No nodes found for channel ${channel}`);
+                this.logger.debug('No nodes found for channel', { channel });
                 return;
             }
 
@@ -605,9 +605,9 @@ class MessageRouter {
                 JSON.stringify(routedMessage),
             );
 
-            this.logger.debug(`Message routed to ${targetNodes.length} nodes for channel ${channel}`);
+            this.logger.debug('Message routed to nodes', { channel, targetNodeCount: targetNodes.length });
         } catch (error) {
-            this.logger.error(`Failed to route message to channel ${channel}:`, error);
+            this.logger.error('Failed to route message to channel', { channel, errorMessage: error && error.message });
             // Fallback to local broadcast
             this.broadcastToLocalChannel(channel, message, excludeClientId);
         }
@@ -623,7 +623,7 @@ class MessageRouter {
         }
 
         if (!this.redisPublisher) {
-            this.logger.warn(`Client ${clientId} not found locally and Redis not available`);
+            this.logger.warn('Client not found locally and Redis not available', { clientId });
             return false;
         }
 
@@ -632,7 +632,7 @@ class MessageRouter {
             const targetNode = await this.nodeManager.getClientNode(clientId);
 
             if (!targetNode) {
-                this.logger.warn(`Client ${clientId} not found in any node`);
+                this.logger.warn('Client not found in any node', { clientId });
                 return false;
             }
 
@@ -649,10 +649,10 @@ class MessageRouter {
             const redisChannel = `websocket:direct:${targetNode}`;
             await this.redisPublisher.publish(redisChannel, JSON.stringify(routedMessage));
 
-            this.logger.debug(`Direct message sent to client ${clientId} on node ${targetNode}`);
+            this.logger.debug('Direct message sent to client', { clientId, targetNode });
             return true;
         } catch (error) {
-            this.logger.error(`Failed to send message to client ${clientId}:`, error);
+            this.logger.error('Failed to send message to client', { clientId, errorMessage: error && error.message });
             return false;
         }
     }
@@ -744,7 +744,7 @@ class MessageRouter {
             // Subscribe to broadcast messages
             await this.redisSubscriber.subscribe('websocket:broadcast:all', this.handleBroadcastMessage.bind(this));
 
-            this.logger.info(`Node message handlers setup for node ${this.nodeManager.nodeId}`);
+            this.logger.info('Node message handlers setup', { nodeId: this.nodeManager.nodeId });
         } catch (error) {
             this.logger.error('Failed to setup node message handlers:', error);
         }
@@ -774,9 +774,9 @@ class MessageRouter {
             await this.redisSubscriber.subscribe(redisChannel, this.handleChannelMessage.bind(this));
             this.subscribedChannels.add(channel);
 
-            this.logger.debug(`Subscribed to Redis channel: ${redisChannel}`);
+            this.logger.debug('Subscribed to Redis channel', { redisChannel });
         } catch (error) {
-            this.logger.error(`Failed to subscribe to Redis channel ${channel}:`, error);
+            this.logger.error('Failed to subscribe to Redis channel', { channel, errorMessage: error && error.message });
             // Still add to subscribedChannels to mark the attempt
             this.subscribedChannels.add(channel);
         }
@@ -799,9 +799,9 @@ class MessageRouter {
             this.channelSequences.delete(channel);
             this.channelSequenceLastTouch.delete(channel);
 
-            this.logger.debug(`Unsubscribed from Redis channel: ${redisChannel}`);
+            this.logger.debug('Unsubscribed from Redis channel', { redisChannel });
         } catch (error) {
-            this.logger.error(`Failed to unsubscribe from Redis channel ${channel}:`, error);
+            this.logger.error('Failed to unsubscribe from Redis channel', { channel, errorMessage: error && error.message });
         }
     }
 
@@ -1091,7 +1091,7 @@ class MessageRouter {
                 client.ws.send(messageStr);
                 return true;
             } catch (error) {
-                this.logger.error(`Failed to send to local client ${clientId}:`, error);
+                this.logger.error('Failed to send to local client', { clientId, errorMessage: error && error.message });
                 // Remove dead connection — DEFER via setImmediate so the cleanup
                 // runs AFTER the current broadcast macrotask completes. Without
                 // the defer, a broadcast hitting K dead sockets would synchronously
@@ -1183,7 +1183,7 @@ class MessageRouter {
                     sentCount++;
                 }
             }
-            this.logger.debug(`Broadcasted to ${sentCount} local clients on channel ${channel}`);
+            this.logger.debug('Broadcasted to local clients on channel', { sentCount, channel });
             return sentCount;
         }
 
@@ -1202,7 +1202,7 @@ class MessageRouter {
             if (index < recipients.length) {
                 setImmediate(sendBatch);
             } else {
-                this.logger.debug(`Broadcasted to ${sentCount}/${recipients.length} local clients on channel ${channel} (batched)`);
+                this.logger.debug('Broadcasted to local clients on channel (batched)', { sentCount, recipientCount: recipients.length, channel });
             }
         };
 
@@ -1233,7 +1233,7 @@ class MessageRouter {
                     sentCount++;
                 }
             }
-            this.logger.debug(`Broadcasted to ${sentCount} local clients`);
+            this.logger.debug('Broadcasted to local clients', { sentCount });
             return sentCount;
         }
 
@@ -1252,7 +1252,7 @@ class MessageRouter {
             if (index < recipients.length) {
                 setImmediate(sendBatch);
             } else {
-                this.logger.debug(`Broadcasted to ${sentCount}/${recipients.length} local clients (batched)`);
+                this.logger.debug('Broadcasted to local clients (batched)', { sentCount, recipientCount: recipients.length });
             }
         };
 
@@ -1342,7 +1342,7 @@ class MessageRouter {
                 await this.unregisterLocalClient(clientId);
             } catch (error) {
                 if (error.name !== 'ClientClosedError') {
-                    this.logger.warn(`Error unregistering client ${clientId} during cleanup:`, error.message);
+                    this.logger.warn('Error unregistering client during cleanup', { clientId, errorMessage: error && error.message });
                 }
             }
         }
@@ -1353,7 +1353,7 @@ class MessageRouter {
                 await this.unsubscribeFromRedisChannel(channel);
             } catch (error) {
                 if (error.name !== 'ClientClosedError') {
-                    this.logger.warn(`Error unsubscribing from channel ${channel} during cleanup:`, error.message);
+                    this.logger.warn('Error unsubscribing from channel during cleanup', { channel, errorMessage: error && error.message });
                 }
             }
         }

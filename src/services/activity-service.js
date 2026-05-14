@@ -65,7 +65,7 @@ class ActivityService {
           this.sendError(clientId, `Unknown activity action: ${action}`);
       }
     } catch (error) {
-      this.logger.error(`Error handling activity action ${action} for client ${clientId}:`, error);
+      this.logger.error('Error handling activity action', { action, clientId, errorMessage: error && error.message });
       this.sendError(clientId, 'Internal server error');
     }
   }
@@ -92,7 +92,7 @@ class ActivityService {
       timestamp: new Date().toISOString(),
     });
 
-    this.logger.info(`Client ${clientId} subscribed to activity channel ${channelId}`);
+    this.logger.info('Client subscribed to activity channel', { clientId, channelId });
   }
 
   async handleUnsubscribe(clientId, { channelId }) {
@@ -118,7 +118,7 @@ class ActivityService {
       timestamp: new Date().toISOString(),
     });
 
-    this.logger.info(`Client ${clientId} unsubscribed from activity channel ${channelId}`);
+    this.logger.info('Client unsubscribed from activity channel', { clientId, channelId });
   }
 
   async handlePublish(clientId, data) {
@@ -202,7 +202,7 @@ class ActivityService {
       timestamp,
     });
 
-    this.logger.info(`Client ${clientId} published activity event: ${event.eventType}`);
+    this.logger.info('Client published activity event', { clientId, eventType: event.eventType });
   }
 
   /**
@@ -212,9 +212,9 @@ class ActivityService {
   async onClientConnect(clientId) {
     try {
       await this.handleSubscribe(clientId, { channelId: ActivityService.BROADCAST_CHANNEL });
-      this.logger.debug(`Client ${clientId} auto-subscribed to ${ActivityService.BROADCAST_CHANNEL}`);
+      this.logger.debug('Client auto-subscribed to broadcast channel', { clientId, channel: ActivityService.BROADCAST_CHANNEL });
     } catch (error) {
-      this.logger.error(`Failed to auto-subscribe client ${clientId} to ${ActivityService.BROADCAST_CHANNEL}:`, error);
+      this.logger.error('Failed to auto-subscribe client to broadcast channel', { clientId, channel: ActivityService.BROADCAST_CHANNEL, errorMessage: error && error.message });
     }
   }
 
@@ -272,7 +272,7 @@ class ActivityService {
       // Set a TTL so old history eventually expires
       await this.redisClient.expire(key, ACTIVITY_HISTORY_TTL_SEC);
     } catch (err) {
-      this.logger.error(`Failed to persist activity event:`, err.message);
+      this.logger.error('Failed to persist activity event', { errorMessage: err && err.message });
     }
   }
 
@@ -311,9 +311,9 @@ class ActivityService {
         timestamp: new Date().toISOString(),
       });
 
-      this.logger.info(`Sent ${events.length} history events to client ${clientId}`);
+      this.logger.info('Sent history events to client', { clientId, eventCount: events.length });
     } catch (err) {
-      this.logger.error(`Error retrieving activity history for ${clientId}:`, err.message);
+      this.logger.error('Error retrieving activity history', { clientId, errorMessage: err && err.message });
       this.sendToClient(clientId, {
         type: 'activity',
         action: 'history',
@@ -331,12 +331,12 @@ class ActivityService {
         try {
           await this.messageRouter.unsubscribeFromChannel(clientId, channelId);
         } catch (error) {
-          this.logger.error(`Error unsubscribing client ${clientId} from activity channel ${channelId}:`, error);
+          this.logger.error('Error unsubscribing client from activity channel', { clientId, channelId, errorMessage: error && error.message });
         }
       }
       this.clientChannels.delete(clientId);
     }
-    this.logger.debug(`Client ${clientId} disconnected from activity service`);
+    this.logger.debug('Client disconnected from activity service', { clientId });
   }
 
   sendToClient(clientId, message) {

@@ -51,7 +51,7 @@ class SessionService {
     if (this.isRedisAvailable()) {
       try {
         await this.redis.setEx(key, this.sessionTTL, value);
-        this.logger.debug(`Session created in Redis: ${sessionToken}`);
+        this.logger.debug('Session created in Redis', { sessionToken });
       } catch (err) {
         this.logger.warn('Redis unavailable, session cached locally only');
       }
@@ -78,12 +78,12 @@ class SessionService {
           if (session.expiresAt < Date.now()) {
             await this.redis.del(key);
             this.localSessionStore.delete(key);
-            this.logger.debug(`Session expired: ${sessionToken}`);
+            this.logger.debug('Session expired', { sessionToken });
             return null;
           }
           // Sync to local cache
           this.localSessionStore.set(key, session);
-          this.logger.debug(`Session restored from Redis: ${sessionToken}`);
+          this.logger.debug('Session restored from Redis', { sessionToken });
           return session;
         }
       } catch (err) {
@@ -94,11 +94,11 @@ class SessionService {
     // Fallback to local cache (LRU cache handles TTL expiry automatically)
     const session = this.localSessionStore.get(key);
     if (!session) {
-      this.logger.debug(`Session not found: ${sessionToken}`);
+      this.logger.debug('Session not found', { sessionToken });
       return null;
     }
 
-    this.logger.debug(`Session restored from local cache: ${sessionToken}`);
+    this.logger.debug('Session restored from local cache', { sessionToken });
     return session;
   }
 
@@ -112,7 +112,7 @@ class SessionService {
     const key = `session:${sessionToken}`;
     const session = await this.restoreSession(sessionToken);
     if (!session) {
-      this.logger.debug(`Cannot update subscriptions for non-existent session: ${sessionToken}`);
+      this.logger.debug('Cannot update subscriptions for non-existent session', { sessionToken });
       return false;
     }
 
@@ -124,7 +124,7 @@ class SessionService {
     if (this.isRedisAvailable()) {
       try {
         await this.redis.setEx(key, this.sessionTTL, value);
-        this.logger.debug(`Subscriptions updated in Redis for session: ${sessionToken}`);
+        this.logger.debug('Subscriptions updated in Redis for session', { sessionToken });
       } catch (err) {
         this.logger.warn('Redis unavailable, subscriptions updated locally only');
       }
