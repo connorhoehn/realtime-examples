@@ -12,6 +12,24 @@ const {
  * Handles intelligent message routing in a distributed WebSocket system
  * Routes messages only to nodes that have clients subscribed to specific channels
  */
+// ---- channelSequences eviction tunables (E2 follow-up) -------------------
+// A node that ONLY publishes to a channel (never subscribes locally) calls
+// getNextSequence(channel) on every broadcast but never reaches the
+// subscriber-side cleanup path in unsubscribeFromChannel /
+// unsubscribeFromRedisChannel. Without a sweeper the Map would grow
+// unbounded across the lifetime of an ephemeral-channel-heavy workload.
+//
+// We sweep on a fixed interval and evict any entry whose last-touch
+// timestamp is older than CHANNEL_SEQUENCES_TTL_MS *and* is NOT currently
+// in `subscribedChannels`. The locally-subscribed guard means the sweeper
+// is a no-op for the subscriber-side flow (which already cleans up
+// proactively) and only fires on the send-only leak vector. Sequence
+// numbers reset to 1 after eviction; this is acceptable because the
+// receiving side performs gap detection per (channel, fromNode) pair and
+// already tolerates publisher restarts (which also reset to 1).
+const CHANNEL_SEQUENCES_TTL_MS = 5 * 60 * 1000; // 5 min idle TTL
+const CHANNEL_SEQUENCES_SWEEP_INTERVAL_MS = 60 * 1000; // sweep every 60s
+
 class MessageRouter {
     constructor(nodeManager, redisPublisher, redisSubscriber, logger, sessionService = null) {
         this.nodeManager = nodeManager;
@@ -24,6 +42,13 @@ class MessageRouter {
         this.localClients = new Map(); // clientId -> WebSocket connection
         this.subscribedChannels = new Set();
         this.channelSequences = new Map(); // channel -> monotonic sequence counter
+        // Last touch timestamp (ms) per channel for the send-only eviction
+        // sweeper. Written on every getNextSequence() call; read by
+        // _sweepIdleChannelSequences().
+        this.channelSequenceLastTouch = new Map(); // channel -> epoch ms
+        this._channelSequencesTtlMs = CHANNEL_SEQUENCES_TTL_MS;
+        this._channelSequencesSweepIntervalMs = CHANNEL_SEQUENCES_SWEEP_INTERVAL_MS;
+        this._channelSequencesSweepTimer = null;
 
         // Redis health tracking
         this.redisAvailable = true; // Assume Redis is available initially
@@ -69,6 +94,61 @@ class MessageRouter {
 
         this.setupRedisHealthMonitoring();
         this.setupNodeMessageHandlers();
+        this._startChannelSequencesSweeper();
+    }
+
+    /**
+     * Start the periodic sweeper that purges idle channelSequences entries
+     * for send-only channels (E2 follow-up). Idempotent — calling twice is
+     * a no-op. The timer is unref()'d so it never blocks process exit.
+     */
+    _startChannelSequencesSweeper() {
+        if (this._channelSequencesSweepTimer) return;
+        this._channelSequencesSweepTimer = setInterval(
+            () => {
+                try {
+                    this._sweepIdleChannelSequences();
+                } catch (err) {
+                    this.logger.warn && this.logger.warn(
+                        'channelSequences sweeper error',
+                        { error: err && err.message },
+                    );
+                }
+            },
+            this._channelSequencesSweepIntervalMs,
+        );
+        if (this._channelSequencesSweepTimer && typeof this._channelSequencesSweepTimer.unref === 'function') {
+            this._channelSequencesSweepTimer.unref();
+        }
+    }
+
+    /**
+     * Evict channelSequences entries that have been idle longer than the
+     * configured TTL AND are not currently in subscribedChannels (so we
+     * never drop counters for channels we're actively serving — those are
+     * already cleaned up proactively by unsubscribeFromChannel).
+     *
+     * Exposed (underscore-prefixed) so tests can drive it deterministically
+     * without waiting for the interval timer.
+     *
+     * @returns {number} number of entries evicted
+     */
+    _sweepIdleChannelSequences(now = Date.now()) {
+        const ttl = this._channelSequencesTtlMs;
+        let evicted = 0;
+        for (const [channel, lastTouch] of this.channelSequenceLastTouch) {
+            if (this.subscribedChannels.has(channel)) continue;
+            if ((now - lastTouch) < ttl) continue;
+            this.channelSequences.delete(channel);
+            this.channelSequenceLastTouch.delete(channel);
+            evicted++;
+        }
+        if (evicted > 0) {
+            this.logger.debug && this.logger.debug(
+                `channelSequences sweeper evicted ${evicted} send-only entries`,
+            );
+        }
+        return evicted;
     }
 
     /**
@@ -147,6 +227,7 @@ class MessageRouter {
                             // an orphaned entry that grows the Map unbounded over
                             // weeks of churning ephemeral channels.
                             this.channelSequences.delete(channel);
+                            this.channelSequenceLastTouch.delete(channel);
                         }
                     }
                 }
@@ -213,6 +294,7 @@ class MessageRouter {
                 // (e.g. when redisSubscriber is null). unsubscribeFromRedisChannel
                 // handles its own delete, so this is a no-op when it already ran.
                 this.channelSequences.delete(channel);
+                this.channelSequenceLastTouch.delete(channel);
             }
 
             // Update session subscriptions if session service is available
@@ -250,12 +332,18 @@ class MessageRouter {
     }
 
     /**
-     * Get next monotonic sequence number for a channel
+     * Get next monotonic sequence number for a channel.
+     *
+     * Also stamps the last-touch timestamp so the periodic sweeper
+     * (`_sweepIdleChannelSequences`) can evict entries on send-only
+     * channels — i.e. channels this node publishes to but never subscribes
+     * to locally, which previously had no cleanup path.
      */
     getNextSequence(channel) {
         const current = this.channelSequences.get(channel) || 0;
         const next = current + 1;
         this.channelSequences.set(channel, next);
+        this.channelSequenceLastTouch.set(channel, Date.now());
         return next;
     }
 
@@ -695,6 +783,7 @@ class MessageRouter {
             await this.redisSubscriber.unsubscribe(redisChannel);
             this.subscribedChannels.delete(channel);
             this.channelSequences.delete(channel);
+            this.channelSequenceLastTouch.delete(channel);
 
             this.logger.debug(`Unsubscribed from Redis channel: ${redisChannel}`);
         } catch (error) {
@@ -1201,9 +1290,17 @@ class MessageRouter {
         // listeners or fire callbacks against a torn-down router.
         this.detachPeerMessaging();
 
+        // Stop the channelSequences sweeper so cleanup() never leaves a
+        // stray timer keeping the event loop (or test runner) alive.
+        if (this._channelSequencesSweepTimer) {
+            clearInterval(this._channelSequencesSweepTimer);
+            this._channelSequencesSweepTimer = null;
+        }
+
         this.localClients.clear();
         this.subscribedChannels.clear();
         this.channelSequences.clear();
+        this.channelSequenceLastTouch.clear();
 
         this.logger.info('Message router cleanup completed');
     }

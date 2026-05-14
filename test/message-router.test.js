@@ -278,6 +278,87 @@ describe('MessageRouter — getNextSequence', () => {
     });
 });
 
+// ─── channelSequences send-only eviction (E2 follow-up) ──────────────────────
+//
+// A node that ONLY publishes to a channel (no local subscribers) bumps
+// channelSequences via getNextSequence() but never hits the subscriber-side
+// cleanup. The periodic sweeper bounds the Map by evicting entries idle
+// longer than the TTL — but only for channels NOT currently in
+// subscribedChannels, so we never drop counters for channels we're actively
+// serving.
+describe('MessageRouter — channelSequences send-only eviction', () => {
+    test('sweeper evicts entries idle past TTL on send-only channels', () => {
+        const { router } = makeRouter();
+        // Tighten TTL so the test does not have to fast-forward 5 minutes
+        router._channelSequencesTtlMs = 50;
+
+        // Simulate the publish-only path: getNextSequence is called but
+        // the channel was never subscribed locally.
+        router.getNextSequence('room:send-only-1');
+        router.getNextSequence('room:send-only-2');
+        expect(router.channelSequences.has('room:send-only-1')).toBe(true);
+        expect(router.channelSequences.has('room:send-only-2')).toBe(true);
+
+        // Fast-forward virtually past TTL by passing a forged "now"
+        const future = Date.now() + 10_000;
+        const evicted = router._sweepIdleChannelSequences(future);
+        expect(evicted).toBe(2);
+        expect(router.channelSequences.has('room:send-only-1')).toBe(false);
+        expect(router.channelSequences.has('room:send-only-2')).toBe(false);
+        expect(router.channelSequenceLastTouch.size).toBe(0);
+    });
+
+    test('sweeper does NOT evict entries for channels still in subscribedChannels', async () => {
+        const { router } = makeRouter();
+        router._channelSequencesTtlMs = 50;
+
+        router.registerLocalClient('c1', {});
+        await router.subscribeToChannel('c1', 'room:active');
+        router.getNextSequence('room:active');
+        expect(router.subscribedChannels.has('room:active')).toBe(true);
+
+        const future = Date.now() + 10_000;
+        const evicted = router._sweepIdleChannelSequences(future);
+        expect(evicted).toBe(0);
+        expect(router.channelSequences.has('room:active')).toBe(true);
+    });
+
+    test('Map size stays bounded under repeated send-only publishing across many channels', () => {
+        const { router } = makeRouter();
+        router._channelSequencesTtlMs = 1; // any positive value
+
+        // Simulate a node that fan-publishes to 500 ephemeral channels with
+        // no local subscriber for any of them.
+        for (let i = 0; i < 500; i++) {
+            router.getNextSequence(`room:ephem:${i}`);
+        }
+        expect(router.channelSequences.size).toBe(500);
+
+        const future = Date.now() + 1000;
+        router._sweepIdleChannelSequences(future);
+        expect(router.channelSequences.size).toBe(0);
+        expect(router.channelSequenceLastTouch.size).toBe(0);
+    });
+
+    test('cleanup() stops the sweep timer (no dangling interval)', async () => {
+        const { router } = makeRouter();
+        expect(router._channelSequencesSweepTimer).not.toBeNull();
+        await router.cleanup();
+        expect(router._channelSequencesSweepTimer).toBeNull();
+    });
+
+    test('recent (sub-TTL) entries are NOT evicted', () => {
+        const { router } = makeRouter();
+        router._channelSequencesTtlMs = 5 * 60 * 1000; // default
+
+        router.getNextSequence('room:fresh');
+        // "Now" — entry is freshly written, should survive sweep
+        const evicted = router._sweepIdleChannelSequences(Date.now());
+        expect(evicted).toBe(0);
+        expect(router.channelSequences.has('room:fresh')).toBe(true);
+    });
+});
+
 // ─── getStats / getChannelDistribution ───────────────────────────────────────
 
 describe('MessageRouter — getStats / getChannelDistribution', () => {
