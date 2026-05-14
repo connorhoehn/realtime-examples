@@ -21,18 +21,31 @@
  * wire and coerced into a 1-element `targetUserIds` array — there are
  * call sites (the decline back-route) that find it more natural.
  *
- * The deliberate decision NOT to introduce a user:${userId} channel
- * auto-subscribe for v1: scanning the localClients map is O(N) which is
- * fine at gateway-single-node scale (≤a few hundred connections), keeps
- * the connection lifecycle untouched, and lets us add proper indexing
- * later when it becomes a hot path. See CONSTITUTION.md re: single-node
- * posture today.
+ * Recipient resolution goes through `messageRouter.getClientsByUserId`
+ * (the M3 seam). CallService no longer touches `localClients` directly —
+ * the future cross-replica resolver (Redis `wsg:user:${userId}:nodes`
+ * index) can drop in without touching this file.
  *
  * Identity self-filter: receivers filter `msg.callerId !== localUserId`
  * client-side to avoid ringing the initiator's own tabs.
  */
 
 const ALLOWED_ACTIONS = new Set(['invite', 'accepted', 'declined', 'cancelled', 'ended']);
+
+// Lazy-required so this module remains importable in unit-test contexts
+// that never wire the prom registry. The require itself is cheap and the
+// module is a singleton.
+let _metricsModule;
+function getMetricsModule() {
+  if (_metricsModule !== undefined) return _metricsModule;
+  try {
+    // eslint-disable-next-line global-require
+    _metricsModule = require('../observability/metrics');
+  } catch (_e) {
+    _metricsModule = null;
+  }
+  return _metricsModule;
+}
 
 class CallService {
   constructor(messageRouter, logger, metricsCollector = null) {
@@ -77,16 +90,52 @@ class CallService {
 
     if (targetUserIds.length > 0) {
       const recipients = this.findClientsForUsers(targetUserIds, /* excludeClientId */ clientId);
-      for (const targetClientId of recipients) {
-        this.messageRouter.sendToClient(targetClientId, envelope);
-      }
-      this.logger.info(
-        `Client ${clientId} sent call event '${action}' to users [${targetUserIds.join(', ')}] ` +
-        `(callId=${callId ?? '-'} lobby=${lobbyName ?? '-'} recipients=${recipients.length})`
+      const planned = recipients.length;
+
+      // Promise.allSettled — never short-circuit on a single send failure.
+      // sendToClient itself returns false on a closed socket and may throw
+      // (sync OR async) when the Redis publish path errors; either way we
+      // count this as a delivery failure and keep going. The wrapper
+      // converts a synchronous throw into a rejected promise so allSettled
+      // can observe it without aborting the whole map.
+      const results = await Promise.allSettled(
+        recipients.map((targetClientId) => {
+          try {
+            return Promise.resolve(this.messageRouter.sendToClient(targetClientId, envelope));
+          } catch (err) {
+            return Promise.reject(err);
+          }
+        }),
       );
-      if (this.metricsCollector && typeof this.metricsCollector.increment === 'function') {
-        try { this.metricsCollector.increment('call.targeted', { action }); } catch (_) { /* */ }
+
+      let delivered = 0;
+      const failures = [];
+      results.forEach((result, idx) => {
+        const targetClientId = recipients[idx];
+        if (result.status === 'fulfilled' && result.value !== false) {
+          delivered += 1;
+        } else {
+          const reason = result.status === 'rejected'
+            ? (result.reason && result.reason.message) || String(result.reason)
+            : 'sendToClient returned false';
+          failures.push({ targetClientId, reason });
+        }
+      });
+
+      if (failures.length > 0) {
+        this.logger.warn(
+          `Client ${clientId} call event '${action}': ${delivered}/${planned} delivered ` +
+          `(callId=${callId ?? '-'} lobby=${lobbyName ?? '-'})`,
+          { failures },
+        );
+      } else {
+        this.logger.info(
+          `Client ${clientId} sent call event '${action}' to users [${targetUserIds.join(', ')}] ` +
+          `(callId=${callId ?? '-'} lobby=${lobbyName ?? '-'} delivered=${delivered}/${planned})`,
+        );
       }
+
+      this.recordCallActionMetric(action, 'targeted');
       return;
     }
 
@@ -95,9 +144,7 @@ class CallService {
     this.logger.info(
       `Client ${clientId} broadcast call event '${action}' (callId=${callId ?? '-'} lobby=${lobbyName ?? '-'})`
     );
-    if (this.metricsCollector && typeof this.metricsCollector.increment === 'function') {
-      try { this.metricsCollector.increment('call.broadcast', { action }); } catch (_) { /* */ }
-    }
+    this.recordCallActionMetric(action, 'broadcast');
   }
 
   /**
@@ -121,20 +168,44 @@ class CallService {
 
   /**
    * Return the clientIds of every connected client authenticated as any of
-   * the provided userIds, excluding the sender. O(N) scan over localClients
-   * — fine at single-node scale; index when this becomes hot.
+   * the provided userIds, excluding the sender. Delegates to MessageRouter's
+   * `getClientsByUserId` seam — that method is the single chokepoint that
+   * the M3 split will swap for a Redis-backed cross-replica resolver.
    */
   findClientsForUsers(userIds, excludeClientId) {
-    const out = [];
-    const clients = this.messageRouter?.localClients;
-    if (!clients || typeof clients.forEach !== 'function') return out;
-    const wanted = new Set(userIds);
-    clients.forEach((client, clientId) => {
-      if (clientId === excludeClientId) return;
-      const ctx = client && client.metadata && client.metadata.userContext;
-      if (ctx && wanted.has(ctx.userId)) out.push(clientId);
-    });
-    return out;
+    if (!this.messageRouter || typeof this.messageRouter.getClientsByUserId !== 'function') {
+      return [];
+    }
+    const matches = this.messageRouter.getClientsByUserId(userIds, excludeClientId);
+    // Return the legacy `string[]` shape (clientIds only) — this is the
+    // contract every existing call site expects.
+    return matches.map((m) => m.clientId);
+  }
+
+  /**
+   * Emit BOTH the legacy CloudWatch counter (via MetricsCollector) AND
+   * the prom shadow counter so dashboards see call activity for the first
+   * time. Previously this called `metricsCollector.increment(...)` — a
+   * method that doesn't exist — so every call was a silent no-op swallowed
+   * by try/catch. Use the real `recordMetric(name, value)` API now.
+   */
+  recordCallActionMetric(action, targetKind) {
+    // Prom shadow counter (always; bounded label cardinality enforced at
+    // registration time in src/observability/metrics.js).
+    try {
+      const m = getMetricsModule();
+      if (m && typeof m.recordCallAction === 'function') {
+        m.recordCallAction(action, targetKind);
+      }
+    } catch (_e) { /* metrics are optional */ }
+
+    // Legacy CloudWatch path — remains best-effort. recordMetric exists
+    // (unlike the old `increment`) so this actually emits now.
+    if (this.metricsCollector && typeof this.metricsCollector.recordMetric === 'function') {
+      try {
+        this.metricsCollector.recordMetric(`Call.${targetKind}.${action}`, 1);
+      } catch (_e) { /* fail open */ }
+    }
   }
 
   async handleDisconnect(_clientId) {

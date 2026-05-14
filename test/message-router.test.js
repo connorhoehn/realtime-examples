@@ -169,6 +169,56 @@ describe('MessageRouter — subscribeToChannel / unsubscribeFromChannel', () => 
     });
 });
 
+// ─── getClientsByUserId ──────────────────────────────────────────────────────
+
+describe('MessageRouter — getClientsByUserId (M3 split seam)', () => {
+    function registerWithUser(router, clientId, userId) {
+        router.registerLocalClient(clientId, {}, { userContext: { userId } });
+    }
+
+    test('returns empty array when userIds is empty or non-array', () => {
+        const { router } = makeRouter();
+        registerWithUser(router, 'c1', 'u1');
+        expect(router.getClientsByUserId([])).toEqual([]);
+        expect(router.getClientsByUserId(null)).toEqual([]);
+        expect(router.getClientsByUserId(undefined)).toEqual([]);
+    });
+
+    test('resolves matching clientIds via userContext.userId', () => {
+        const { router } = makeRouter();
+        registerWithUser(router, 'c1', 'u1');
+        registerWithUser(router, 'c2', 'u2');
+        registerWithUser(router, 'c3', 'u1'); // 2nd tab for u1
+        const matches = router.getClientsByUserId(['u1']);
+        const clientIds = matches.map((m) => m.clientId).sort();
+        expect(clientIds).toEqual(['c1', 'c3']);
+        expect(matches.every((m) => m.userId === 'u1')).toBe(true);
+    });
+
+    test('respects excludeClientId (sender exclusion)', () => {
+        const { router } = makeRouter();
+        registerWithUser(router, 'c1', 'u1');
+        registerWithUser(router, 'c2', 'u1');
+        const matches = router.getClientsByUserId(['u1'], 'c1');
+        expect(matches.map((m) => m.clientId)).toEqual(['c2']);
+    });
+
+    test('skips clients without userContext (anonymous connections)', () => {
+        const { router } = makeRouter();
+        router.registerLocalClient('anon', {}, {}); // no userContext
+        registerWithUser(router, 'c1', 'u1');
+        const matches = router.getClientsByUserId(['u1']);
+        expect(matches.map((m) => m.clientId)).toEqual(['c1']);
+    });
+
+    test('returns shape { clientId, userId } per match (M3 forward-compat)', () => {
+        const { router } = makeRouter();
+        registerWithUser(router, 'c1', 'u1');
+        const matches = router.getClientsByUserId(['u1']);
+        expect(matches[0]).toEqual({ clientId: 'c1', userId: 'u1' });
+    });
+});
+
 // ─── getNextSequence ──────────────────────────────────────────────────────────
 
 describe('MessageRouter — getNextSequence', () => {

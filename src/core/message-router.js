@@ -1040,6 +1040,39 @@ class MessageRouter {
     }
 
     /**
+     * Resolve clientIds for a set of authenticated userIds, optionally
+     * excluding a single sender clientId.
+     *
+     * Today this walks `localClients` in O(N) (single-node behavior). The
+     * shape returned — `Array<{ clientId, userId }>` — is intentionally a
+     * superset of what callers currently need (CallService only uses
+     * `clientId`) so the M3 split can swap in a Redis-backed
+     * `wsg:user:${userId}:nodes` index without breaking the seam.
+     *
+     * @param {Array<string>} userIds - userIds to resolve
+     * @param {string} [excludeClientId] - sender clientId to exclude
+     * @returns {Array<{ clientId: string, userId: string }>}
+     */
+    getClientsByUserId(userIds, excludeClientId = null) {
+        const out = [];
+        if (!Array.isArray(userIds) || userIds.length === 0) return out;
+        const wanted = new Set();
+        for (const id of userIds) {
+            if (typeof id === 'string' && id.length) wanted.add(id);
+        }
+        if (wanted.size === 0) return out;
+
+        this.localClients.forEach((client, clientId) => {
+            if (clientId === excludeClientId) return;
+            const ctx = client && client.metadata && client.metadata.userContext;
+            if (ctx && wanted.has(ctx.userId)) {
+                out.push({ clientId, userId: ctx.userId });
+            }
+        });
+        return out;
+    }
+
+    /**
      * Get statistics about this node's routing
      */
     getStats() {

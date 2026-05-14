@@ -57,6 +57,36 @@ const peerRoutedFailed = registry.counter(
     'Owner-aware peer-addressed deliveries from message-router (per-outcome).',
 );
 
+// Call signaling action counters. Bounded cardinality:
+//   action       ∈ ALLOWED_CALL_ACTIONS  (CallService whitelist)
+//   target_kind  ∈ { 'targeted', 'broadcast' }
+// Pre-registered so a Prometheus scrape always sees the time-series even
+// before any call traffic, and so we never lazily create metrics with
+// label values pulled from the wire.
+const ALLOWED_CALL_ACTIONS = Object.freeze(['invite', 'accepted', 'declined', 'cancelled', 'ended']);
+const ALLOWED_CALL_TARGET_KINDS = Object.freeze(['targeted', 'broadcast']);
+const callActionCounters = new Map();
+for (const action of ALLOWED_CALL_ACTIONS) {
+    for (const targetKind of ALLOWED_CALL_TARGET_KINDS) {
+        const key = `${action}|${targetKind}`;
+        callActionCounters.set(
+            key,
+            registry.counter(
+                'wsg_call_actions_total',
+                { ...BASE_LABELS, action, target_kind: targetKind },
+                'Call signaling actions handled by CallService (per action and target kind).',
+            ),
+        );
+    }
+}
+
+function recordCallAction(action, targetKind) {
+    if (!ALLOWED_CALL_ACTIONS.includes(action)) return;
+    if (!ALLOWED_CALL_TARGET_KINDS.includes(targetKind)) return;
+    const counter = callActionCounters.get(`${action}|${targetKind}`);
+    if (counter) counter.inc();
+}
+
 // Receive-side counterpart of gateway_message_peer_routed_count. Increments
 // when an inbound `wsg.channel.<channel>` envelope from another node is
 // successfully fanned out to this node's local subscribers (or when the
@@ -182,8 +212,11 @@ module.exports = {
     recordPeerRoutedFallback,
     recordPeerReceivedOk,
     recordPeerReceivedHandlerError,
+    recordCallAction,
     renderPrometheusText,
     getRegistry,
     getQueueMetrics,
     ALLOWED_QUEUE_NAMES,
+    ALLOWED_CALL_ACTIONS,
+    ALLOWED_CALL_TARGET_KINDS,
 };

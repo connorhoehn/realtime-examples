@@ -32,6 +32,7 @@ describe('metrics — exported record functions exist', () => {
         'recordPeerRoutedFallback',
         'recordPeerReceivedOk',
         'recordPeerReceivedHandlerError',
+        'recordCallAction',
     ];
 
     test.each(recordFns)('%s is exported as a function', (name) => {
@@ -184,6 +185,70 @@ describe('metrics — ALLOWED_QUEUE_NAMES', () => {
     });
 });
 
+// ─── recordCallAction ────────────────────────────────────────────────────────
+
+describe('metrics — recordCallAction', () => {
+    test('increments wsg_call_actions_total for valid (action, target_kind)', () => {
+        const before = getCounterValueByLabels(
+            metrics.getRegistry(),
+            'wsg_call_actions_total',
+            { action: 'invite', target_kind: 'targeted' },
+        );
+        metrics.recordCallAction('invite', 'targeted');
+        const after = getCounterValueByLabels(
+            metrics.getRegistry(),
+            'wsg_call_actions_total',
+            { action: 'invite', target_kind: 'targeted' },
+        );
+        expect(after).toBe(before + 1);
+    });
+
+    test('increments separate counters for broadcast vs targeted', () => {
+        metrics.recordCallAction('ended', 'broadcast');
+        const broadcastVal = getCounterValueByLabels(
+            metrics.getRegistry(),
+            'wsg_call_actions_total',
+            { action: 'ended', target_kind: 'broadcast' },
+        );
+        const targetedVal = getCounterValueByLabels(
+            metrics.getRegistry(),
+            'wsg_call_actions_total',
+            { action: 'ended', target_kind: 'targeted' },
+        );
+        expect(broadcastVal).toBe(1);
+        expect(targetedVal).toBe(0);
+    });
+
+    test('silently ignores unknown action (cardinality guard)', () => {
+        expect(() => metrics.recordCallAction('explode', 'targeted')).not.toThrow();
+    });
+
+    test('silently ignores unknown target_kind (cardinality guard)', () => {
+        expect(() => metrics.recordCallAction('invite', 'multicast')).not.toThrow();
+    });
+
+    test('renderPrometheusText output contains wsg_call_actions_total', () => {
+        const text = metrics.renderPrometheusText();
+        expect(text).toMatch(/wsg_call_actions_total/);
+    });
+});
+
+describe('metrics — ALLOWED_CALL_ACTIONS / ALLOWED_CALL_TARGET_KINDS', () => {
+    test('ALLOWED_CALL_ACTIONS is frozen', () => {
+        expect(Object.isFrozen(metrics.ALLOWED_CALL_ACTIONS)).toBe(true);
+    });
+
+    test('ALLOWED_CALL_TARGET_KINDS is frozen', () => {
+        expect(Object.isFrozen(metrics.ALLOWED_CALL_TARGET_KINDS)).toBe(true);
+    });
+
+    test('ALLOWED_CALL_ACTIONS matches CallService whitelist', () => {
+        expect(metrics.ALLOWED_CALL_ACTIONS).toEqual(
+            expect.arrayContaining(['invite', 'accepted', 'declined', 'cancelled', 'ended']),
+        );
+    });
+});
+
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 /**
@@ -206,4 +271,19 @@ function getCounterValue(registry, metricName) {
     const sample = snapshot.metrics.find((m) => m.name === metricName && m.type === 'counter');
     if (!sample) throw new Error(`Counter "${metricName}" not found in registry snapshot`);
     return sample.value;
+}
+
+/**
+ * Read the current numeric value of a counter from the registry snapshot
+ * matching ALL of the provided label key/value pairs (label superset OK).
+ * Returns 0 when the labelled time-series isn't found.
+ */
+function getCounterValueByLabels(registry, metricName, wantedLabels) {
+    const snapshot = registry.getSnapshot();
+    const sample = snapshot.metrics.find((m) => {
+        if (m.name !== metricName || m.type !== 'counter') return false;
+        const labels = m.labels || {};
+        return Object.entries(wantedLabels).every(([k, v]) => labels[k] === v);
+    });
+    return sample ? sample.value : 0;
 }
