@@ -42,6 +42,7 @@ const ActivityService = require("./services/activity-service");
 const DocumentEventsService = require("./services/document-events-service");
 const PipelineService = require("./services/pipeline-service");
 const { PipelineBridge } = require("./pipeline-bridge/pipeline-bridge");
+const { startEventBusSubscriber } = require("./pipeline-bridge/event-bus-subscriber");
 const IngestService = require("./services/ingest-service");
 const { IngestBridge } = require("./ingest-bridge/ingest-bridge");
 
@@ -344,6 +345,42 @@ class DistributedWebSocketServer {
         // synthesize events directly onto it without extra wiring.
         // TODO Phase 3: real events will flow from distributed-core EventBus.
         this.pipelineEventSource = new EventEmitter();
+
+        // M4.4 v1 — conditionally subscribe to the message-queue `pipeline-events`
+        // queue when PIPELINE_EVENT_BUS_URL is set. The subscriber long-polls the
+        // queue and re-emits each BusEvent onto pipelineEventSource as `'event'`
+        // — the exact contract PipelineBridge already consumes. When the env var
+        // is unset we do nothing (no behavior change from pre-M4.4 gateways).
+        //
+        // The subscriber lives alongside (not instead of) the existing
+        // pipeline-relay Redis bridge. Once M4.4 settles and the durable bus
+        // becomes the source-of-truth, the Redis hop can be retired in a later
+        // phase. For now, both can flow; PipelineBridge dedupes downstream by
+        // (runId, stepId, seq) on the wire so duplicates from dual-source are
+        // collapsed before reaching the FE.
+        const pipelineEventBusUrl = process.env.PIPELINE_EVENT_BUS_URL;
+        if (pipelineEventBusUrl && pipelineEventBusUrl.trim()) {
+            try {
+                this._pipelineEventBusSubscriber = startEventBusSubscriber({
+                    eventSource: this.pipelineEventSource,
+                    queueServiceUrl: pipelineEventBusUrl.trim(),
+                    logger: this.logger,
+                });
+                this.logger.info(
+                    `[pipeline] event-bus subscriber started against ${pipelineEventBusUrl.trim()}`,
+                );
+            } catch (err) {
+                // Subscriber bootstrap is best-effort — never crash the gateway.
+                this.logger.warn(
+                    '[pipeline] event-bus subscriber failed to start',
+                    { error: err && err.message },
+                );
+            }
+        } else {
+            this.logger.info(
+                'pipeline event bus subscriber disabled (PIPELINE_EVENT_BUS_URL unset)',
+            );
+        }
 
         // Pipeline service is always enabled — Phase 4 scaffold pinning the WS message-routing shape.
         // Phase 4 will register cancelHandler / resolveApprovalHandler that call
@@ -1378,6 +1415,16 @@ class DistributedWebSocketServer {
             this.metricsInterval = null;
         }
 
+        // Stop pipeline event-bus subscriber (M4.4 v1 consumer). Idempotent.
+        if (this._pipelineEventBusSubscriber) {
+            try {
+                await this._pipelineEventBusSubscriber.stop();
+                this._pipelineEventBusSubscriber = null;
+            } catch (err) {
+                this.logger.warn('Error stopping pipeline event-bus subscriber:', err.message);
+            }
+        }
+
         // Stop pipeline relay (closes Redis subscriber, detaches from event source)
         if (typeof this._pipelineRelayStop === 'function') {
             try {
@@ -1470,6 +1517,17 @@ class DistributedWebSocketServer {
         this.logger.info('🛑 Shutting down WebSocket server...');
 
         try {
+            // Stop pipeline event-bus subscriber first so no more durable-bus
+            // events arrive on the source (M4.4 v1).
+            if (this._pipelineEventBusSubscriber) {
+                try {
+                    await this._pipelineEventBusSubscriber.stop();
+                    this._pipelineEventBusSubscriber = null;
+                } catch (err) {
+                    this.logger.warn('Error stopping pipeline event-bus subscriber during shutdown:', err.message);
+                }
+            }
+
             // Stop pipeline relay first so no more events arrive on the source
             if (typeof this._pipelineRelayStop === 'function') {
                 try {
