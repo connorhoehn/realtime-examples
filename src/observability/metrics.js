@@ -87,6 +87,43 @@ function recordCallAction(action, targetKind) {
     if (counter) counter.inc();
 }
 
+// WS disconnect taxonomy. Bounded `code_class` cardinality so an attacker
+// can't blow up the time-series by spraying arbitrary close codes:
+//   - 'normal'   : 1000, 1001 (graceful client/server-initiated close)
+//   - 'abnormal' : 1006 (no close frame received — TCP-level drop, ping timeout)
+//   - 'app'      : 4xxx (application-defined close codes)
+//   - 'protocol' : other 1xxx (1002 protocol error, 1011 server error, etc.)
+//   - 'unknown'  : everything else (incl. missing code)
+// Pre-registered so a Prometheus scrape always sees the time-series even
+// before any disconnects occur.
+const ALLOWED_DISCONNECT_CODE_CLASSES = Object.freeze(['normal', 'abnormal', 'app', 'protocol', 'unknown']);
+const disconnectCounters = new Map();
+for (const codeClass of ALLOWED_DISCONNECT_CODE_CLASSES) {
+    disconnectCounters.set(
+        codeClass,
+        registry.counter(
+            'wsg_disconnect_total',
+            { ...BASE_LABELS, code_class: codeClass },
+            'WebSocket close events bucketed by close-code taxonomy.',
+        ),
+    );
+}
+
+function classifyCloseCode(code) {
+    if (code === 1000 || code === 1001) return 'normal';
+    if (code === 1006) return 'abnormal';
+    if (typeof code !== 'number' || !Number.isFinite(code)) return 'unknown';
+    if (code >= 4000 && code <= 4999) return 'app';
+    if (code >= 1000 && code <= 1999) return 'protocol';
+    return 'unknown';
+}
+
+function recordDisconnect(code) {
+    const codeClass = classifyCloseCode(code);
+    const counter = disconnectCounters.get(codeClass);
+    if (counter) counter.inc();
+}
+
 // Receive-side counterpart of gateway_message_peer_routed_count. Increments
 // when an inbound `wsg.channel.<channel>` envelope from another node is
 // successfully fanned out to this node's local subscribers (or when the
@@ -213,10 +250,13 @@ module.exports = {
     recordPeerReceivedOk,
     recordPeerReceivedHandlerError,
     recordCallAction,
+    recordDisconnect,
+    classifyCloseCode,
     renderPrometheusText,
     getRegistry,
     getQueueMetrics,
     ALLOWED_QUEUE_NAMES,
     ALLOWED_CALL_ACTIONS,
     ALLOWED_CALL_TARGET_KINDS,
+    ALLOWED_DISCONNECT_CODE_CLASSES,
 };

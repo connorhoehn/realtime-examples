@@ -12,11 +12,14 @@ const { EventEmitter } = require("events");
 const NodeManager = require("./core/node-manager");
 const MessageRouter = require("./core/message-router");
 const Logger = require("./utils/logger");
+const structuredLogger = require("./utils/structured-logger");
 const MetricsCollector = require("./utils/metrics-collector");
 const promMetrics = require("./observability/metrics");
-const { handlePostmortem } = require("./observability/postmortem");
+const { handlePostmortem, _internal: postmortemInternal } = require("./observability/postmortem");
 const eventCatalogSetup = require("./observability/event-catalog-setup");
 const { makeHealthHandler } = require("@connorhoehn/service-runtime");
+const { DescribeTableCommand } = require('@aws-sdk/client-dynamodb');
+const { tableName } = require('./lib/ddb-table-name');
 const AuthMiddleware = require("./middleware/auth-middleware");
 const {
     KEEPALIVE_INTERVAL_MS,
@@ -663,6 +666,18 @@ class DistributedWebSocketServer {
                     sessionToken: sessionToken  // Track session token
                 };
 
+                // Per-connection pino child logger. Binds clientId (and userId
+                // when available) so any subsequent log call via `metadata.log`
+                // automatically tags the right connection. Stored on the
+                // connection metadata so services can pull it from
+                // `messageRouter.getClient(clientId).metadata.log` (Wave 2
+                // call-site migration); for now the close/error handlers below
+                // exercise it as the canonical example call sites.
+                metadata.log = structuredLogger.child({
+                    clientId,
+                    userId: userContext && userContext.userId,
+                });
+
                 this.messageRouter.registerLocalClient(clientId, ws, metadata);
                 this.connections.set(clientId, { ws, metadata });
 
@@ -750,12 +765,26 @@ class DistributedWebSocketServer {
                     }
                 });
 
-                // Setup close handler
-                ws.on("close", () => {
+                // Setup close handler. `code` + `reason` are surfaced so
+                // operators can answer "why did this client disconnect?"
+                // (R3 #2 — was a blind spot until now).
+                ws.on("close", (code, reason) => {
                     clearInterval(pingInterval);
                     this.metricsCollector.recordConnection(-1);
                     promMetrics.recordConnection(-1);
-                    this.logger.info('Client disconnected', { clientId, totalConnections: this.connections.size - 1 });
+                    promMetrics.recordDisconnect(code);
+                    const reasonText = reason && reason.toString
+                        ? reason.toString('utf8').slice(0, 120)
+                        : '';
+                    metadata.log.info(
+                        {
+                            code,
+                            codeClass: promMetrics.classifyCloseCode(code),
+                            reason: reasonText || undefined,
+                            totalConnections: this.connections.size - 1,
+                        },
+                        'Client disconnected',
+                    );
                     this.handleClientDisconnect(clientId, clientIP);
                 });
 
@@ -764,7 +793,7 @@ class DistributedWebSocketServer {
                     clearInterval(pingInterval);
                     this.metricsCollector.recordConnection(-1);
                     promMetrics.recordConnection(-1);
-                    this.logger.error('WebSocket error', { clientId, error: error.message });
+                    metadata.log.error({ error: error.message }, 'WebSocket error');
                     this.handleClientDisconnect(clientId, clientIP);
                 });
 
@@ -779,6 +808,11 @@ class DistributedWebSocketServer {
                     enabledServices: config.server.enabledServices,
                     timestamp: new Date().toISOString()
                 });
+
+                // Example child-logger call site: subsequent service-level logs
+                // can `client.metadata.log.info(...)` to inherit the bound
+                // clientId/userId without restating them at every call.
+                metadata.log.info({ restored }, 'Session welcome dispatched');
             } catch (error) {
                 this.logger.error('Unhandled error in connection handler', {
                     ip: clientIP,
@@ -925,6 +959,11 @@ class DistributedWebSocketServer {
         // `details` so operators don't lose the gateway-specific context that
         // the legacy handler exposed.
         if (!this._healthHandler) {
+            // Heartbeat staleness threshold for the cluster-membership check.
+            // 30s is comfortably wider than the prod heartbeatMs (1s) so a
+            // brief gossip hiccup doesn't flap /health, but tight enough to
+            // catch a partitioned/isolated node within one ALB drain cycle.
+            const HEARTBEAT_STALE_MS = 30_000;
             this._healthHandler = makeHealthHandler({
                 service: 'gateway',
                 version: process.env.SERVICE_VERSION || '0.1.0',
@@ -945,6 +984,76 @@ class DistributedWebSocketServer {
                                     memoryUsage: process.memoryUsage(),
                                 },
                             };
+                        },
+                    },
+                    {
+                        // R3 #6: gossip-alive check. Fails if the local node
+                        // is not in the membership snapshot, isn't ALIVE, or
+                        // its lastSeen is older than HEARTBEAT_STALE_MS — any
+                        // of which means a partitioned/isolated node was
+                        // previously reporting healthy.
+                        // Returns ok:true when ownership routing is OFF
+                        // (no cluster wired) — the gateway runs single-node
+                        // and the check is intentionally a no-op.
+                        name: 'cluster-membership',
+                        check: async () => {
+                            let cluster = null;
+                            try {
+                                cluster = await postmortemInternal.resolveCluster({ logger: this.logger });
+                            } catch (_) { cluster = null; }
+                            if (!cluster) {
+                                return { ok: true, details: { wired: false } };
+                            }
+                            try {
+                                const snap = cluster.snapshot();
+                                const selfId = snap.nodeId;
+                                const self = (snap.membership || []).find((m) => m.id === selfId);
+                                if (!self) {
+                                    return { ok: false, details: { wired: true, reason: 'self-missing-from-membership', nodeId: selfId } };
+                                }
+                                const ageMs = Date.now() - (self.lastSeen || 0);
+                                const ok = self.status === 'ALIVE' && ageMs < HEARTBEAT_STALE_MS;
+                                return {
+                                    ok,
+                                    details: {
+                                        wired: true,
+                                        nodeId: selfId,
+                                        status: self.status,
+                                        lastSeenAgeMs: ageMs,
+                                        membershipSize: (snap.membership || []).length,
+                                    },
+                                };
+                            } catch (err) {
+                                return { ok: false, details: { wired: true, error: err && err.message } };
+                            }
+                        },
+                    },
+                    {
+                        // R3 #6: DDB reachability. Lightweight DescribeTable
+                        // against the two tables this gateway depends on
+                        // (CRDT snapshots + documents). Honors DDB_TABLE_PREFIX
+                        // so shared-services local-dev sees the right names.
+                        name: 'dynamodb',
+                        check: async () => {
+                            if (!this.dynamoClient) {
+                                return { ok: true, details: { wired: false } };
+                            }
+                            const tables = [
+                                tableName(process.env.DYNAMODB_CRDT_TABLE || 'crdt-snapshots'),
+                                tableName(process.env.DYNAMODB_DOCUMENTS_TABLE || 'crdt-documents'),
+                            ];
+                            const results = {};
+                            let allOk = true;
+                            for (const t of tables) {
+                                try {
+                                    await this.dynamoClient.send(new DescribeTableCommand({ TableName: t }));
+                                    results[t] = 'ok';
+                                } catch (err) {
+                                    allOk = false;
+                                    results[t] = (err && err.name) || 'error';
+                                }
+                            }
+                            return { ok: allOk, details: { tables: results } };
                         },
                     },
                 ],

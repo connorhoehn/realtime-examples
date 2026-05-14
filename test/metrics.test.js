@@ -33,10 +33,92 @@ describe('metrics — exported record functions exist', () => {
         'recordPeerReceivedOk',
         'recordPeerReceivedHandlerError',
         'recordCallAction',
+        'recordDisconnect',
+        'classifyCloseCode',
     ];
 
     test.each(recordFns)('%s is exported as a function', (name) => {
         expect(typeof metrics[name]).toBe('function');
+    });
+});
+
+// ─── recordDisconnect / classifyCloseCode ───────────────────────────────────
+
+describe('metrics — classifyCloseCode (cardinality guard)', () => {
+    test.each([
+        [1000, 'normal'],
+        [1001, 'normal'],
+        [1006, 'abnormal'],
+        [1002, 'protocol'],
+        [1011, 'protocol'],
+        [4000, 'app'],
+        [4999, 'app'],
+        [undefined, 'unknown'],
+        [null, 'unknown'],
+        [9999, 'unknown'],
+        [0, 'unknown'],
+    ])('code %p classifies as %p', (code, expected) => {
+        expect(metrics.classifyCloseCode(code)).toBe(expected);
+    });
+});
+
+describe('metrics — recordDisconnect', () => {
+    test('increments wsg_disconnect_total for the matching code_class', () => {
+        const before = getCounterValueByLabels(
+            metrics.getRegistry(),
+            'wsg_disconnect_total',
+            { code_class: 'normal' },
+        );
+        metrics.recordDisconnect(1000);
+        const after = getCounterValueByLabels(
+            metrics.getRegistry(),
+            'wsg_disconnect_total',
+            { code_class: 'normal' },
+        );
+        expect(after).toBe(before + 1);
+    });
+
+    test('1006 lands in abnormal bucket', () => {
+        metrics.recordDisconnect(1006);
+        expect(getCounterValueByLabels(
+            metrics.getRegistry(),
+            'wsg_disconnect_total',
+            { code_class: 'abnormal' },
+        )).toBe(1);
+    });
+
+    test('4xxx codes land in app bucket', () => {
+        metrics.recordDisconnect(4001);
+        expect(getCounterValueByLabels(
+            metrics.getRegistry(),
+            'wsg_disconnect_total',
+            { code_class: 'app' },
+        )).toBe(1);
+    });
+
+    test('unknown codes land in unknown bucket (no cardinality leak)', () => {
+        metrics.recordDisconnect(undefined);
+        metrics.recordDisconnect(7777);
+        expect(getCounterValueByLabels(
+            metrics.getRegistry(),
+            'wsg_disconnect_total',
+            { code_class: 'unknown' },
+        )).toBe(2);
+    });
+
+    test('emits exactly 5 wsg_disconnect_total time-series (frozen at registration)', () => {
+        const snapshot = metrics.getRegistry().getSnapshot();
+        const series = snapshot.metrics.filter((m) => m.name === 'wsg_disconnect_total');
+        expect(series).toHaveLength(metrics.ALLOWED_DISCONNECT_CODE_CLASSES.length);
+    });
+});
+
+describe('metrics — ALLOWED_DISCONNECT_CODE_CLASSES', () => {
+    test('is frozen', () => {
+        expect(Object.isFrozen(metrics.ALLOWED_DISCONNECT_CODE_CLASSES)).toBe(true);
+    });
+    test('has exactly 5 buckets', () => {
+        expect(metrics.ALLOWED_DISCONNECT_CODE_CLASSES).toHaveLength(5);
     });
 });
 
