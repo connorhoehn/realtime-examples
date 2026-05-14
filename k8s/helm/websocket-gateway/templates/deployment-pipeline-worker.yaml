@@ -1,0 +1,16 @@
+{{- if .Values.pipelineWorker.enabled }}
+{{- include "websocket-gateway.deployment" (dict
+  "root" .
+  "name" "pipeline-worker"
+  "component" "pipeline-worker"
+  "image" .Values.pipelineWorker.image
+  "port" .Values.pipelineWorker.port
+  "envFromConfigMap" "pipeline-worker-config"
+  "replicas" .Values.pipelineWorker.replicaCount
+  "resources" .Values.pipelineWorker.resources
+  "probes" (dict "livenessPath" "/health" "readinessPath" "/health")
+  "extraVolumes" .Values.pipelineWorker.extraVolumes
+  "extraVolumeMounts" .Values.pipelineWorker.extraVolumeMounts
+  "podSecurityContext" .Values.pipelineWorker.podSecurityContext
+) }}
+{{- end }}

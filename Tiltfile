@@ -42,6 +42,7 @@ metadata:
 # unchanged — only the host-facing port-forwards differ.
 HOST_PORT_GATEWAY = 18080
 HOST_PORT_PLATFORM_API = 13001
+HOST_PORT_PIPELINE_WORKER = 18088
 HOST_PORT_REDIS = 16379
 HOST_PORT_DYNAMODB = 18000
 
@@ -130,6 +131,36 @@ docker_build(
     ],
 )
 
+# --- Build pipeline-worker Docker image ---
+# M4.5 — sibling service that owns the pipeline runtime extracted from
+# platform-api. Build context is `..` (parent dir) because the Dockerfile
+# COPYs from sibling repos pipeline-runtime/ and service-runtime/ via the
+# file: pinned dependencies in pipeline-worker/package.json.
+docker_build(
+    'pipeline-worker',
+    '..',
+    dockerfile='../pipeline-worker/Dockerfile',
+    only=['pipeline-worker', 'pipeline-runtime', 'service-runtime'],
+    ssh='default',
+    live_update=[
+        sync('../pipeline-worker/src', '/pipeline-worker/src'),
+        run(
+            'cd /pipeline-worker && NODE_OPTIONS="--max-old-space-size=512" ' +
+            'npx tsc 2>&1 || ' +
+            '{ echo "##### [live-update] tsc FAILED — pipeline-worker pod still running prior dist/. #####"; exit 0; }; ' +
+            'kill 1 || true',
+            trigger=['../pipeline-worker/src'],
+        ),
+    ],
+    ignore=[
+        'node_modules',
+        'dist',
+        '.git',
+        '*/.git',
+        '**/node_modules',
+    ],
+)
+
 # --- Deploy Helm chart ---
 HELM_VALUES = []
 if SHARED_MODE:
@@ -185,6 +216,14 @@ k8s_resource('wsg-websocket-gateway-platform-api',
     port_forwards=[str(HOST_PORT_PLATFORM_API) + ':3001'],
     labels=['app'],
     resource_deps=GATEWAY_DEPS,
+)
+k8s_resource('wsg-websocket-gateway-pipeline-worker',
+    port_forwards=[str(HOST_PORT_PIPELINE_WORKER) + ':8088'],
+    labels=['app'],
+    # No infra deps today — the M4.3c stub-bridge boot path doesn't touch
+    # Redis or DDB. M4.4 (durable-bus subscription) will add EventCatalog
+    # wiring; M4.3-followup (real bridge) will add DDB.
+    resource_deps=[],
 )
 
 # --- Frontend dev server (runs locally, not in K8s) ---

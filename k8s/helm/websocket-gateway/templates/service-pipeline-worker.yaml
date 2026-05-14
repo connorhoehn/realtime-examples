@@ -1,0 +1,20 @@
+{{- if .Values.pipelineWorker.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "websocket-gateway.fullname" . }}-pipeline-worker
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "websocket-gateway.labels" . | nindent 4 }}
+    app.kubernetes.io/component: pipeline-worker
+spec:
+  type: ClusterIP
+  ports:
+    - port: {{ .Values.pipelineWorker.port }}
+      targetPort: http
+      protocol: TCP
+      name: http
+  selector:
+    {{- include "websocket-gateway.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: pipeline-worker
+{{- end }}
