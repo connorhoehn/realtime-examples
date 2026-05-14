@@ -3,9 +3,26 @@
  * Buffers awareness updates per channel in a coalescing window (default 50ms),
  * then broadcasts a single merged payload instead of one message per client.
  * Reduces Redis pub/sub volume significantly at scale.
+ *
+ * Thin wrapper around DC's `UpdateCoalescer` (gateway/coalescing). DC owns the
+ * unref-safe per-key timer + window/flush loop; this wrapper supplies the
+ * awareness-specific semantics:
+ *   - latest-update-per-client wins (we maintain a per-channel
+ *     Map<clientId, update> so we never buffer duplicates)
+ *   - `removeClient(clientId)` ghost-cursor pruning (surgical mutation of
+ *     the per-channel maps)
+ *
+ * DC's UpdateCoalescer doesn't expose mid-window buffer mutation (no per-item
+ * removal), and its `merge` hook isn't passed the key — so we keep the buffer
+ * ourselves and hand DC a sentinel just to drive the timer.
  */
 
+const { UpdateCoalescer } = require('distributed-core');
 const { AWARENESS_BATCH_WINDOW_MS } = require('./config');
+
+// Sentinel pushed into DC's buffer purely to drive its window timer.
+// We never read it back; the real buffer lives in `_batches`.
+const TICK = 1;
 
 class AwarenessCoalescer {
     /**
@@ -16,8 +33,16 @@ class AwarenessCoalescer {
         this.messageRouter = messageRouter;
         this.logger = logger;
 
-        // channelId -> { updates: Map<clientId, base64Update>, timeout: NodeJS.Timeout | null }
-        this.awarenessBatches = new Map();
+        // channel -> Map<clientId, base64Update>. Latest-wins per clientId;
+        // surgical mutation by removeClient.
+        this._batches = new Map();
+
+        // DC primitive: unref-safe per-key timer + window/flush loop. We use
+        // it purely as a timer driver — actual updates live in `_batches`.
+        this._coalescer = new UpdateCoalescer({
+            windowMs: AWARENESS_BATCH_WINDOW_MS,
+            onFlush: (channel) => this._broadcast(channel),
+        });
     }
 
     /**
@@ -31,76 +56,31 @@ class AwarenessCoalescer {
      * @param {string} update - base64-encoded awareness state
      */
     bufferUpdate(clientId, channel, update) {
-        let batch = this.awarenessBatches.get(channel);
+        let batch = this._batches.get(channel);
         if (!batch) {
-            batch = { updates: new Map(), timeout: null };
-            this.awarenessBatches.set(channel, batch);
+            batch = new Map();
+            this._batches.set(channel, batch);
         }
+        batch.set(clientId, update);
 
-        // Store latest update per client (overwrites previous — only latest matters)
-        batch.updates.set(clientId, update);
-
-        // Schedule broadcast if not already scheduled
-        if (!batch.timeout) {
-            batch.timeout = setTimeout(() => {
-                this._flushBatch(channel);
-            }, AWARENESS_BATCH_WINDOW_MS);
-        }
-    }
-
-    /**
-     * Flush coalesced awareness updates for a channel.
-     * Broadcasts a single message containing all buffered client awareness states.
-     * @param {string} channel
-     */
-    async _flushBatch(channel) {
-        const batch = this.awarenessBatches.get(channel);
-        if (!batch || batch.updates.size === 0) {
-            this.awarenessBatches.delete(channel);
-            return;
-        }
-
-        try {
-            // Build merged awareness payload: array of { clientId, update }
-            const merged = [];
-            for (const [cid, upd] of batch.updates) {
-                merged.push({ clientId: cid, update: upd });
-            }
-
-            // Broadcast merged awareness to channel (exclude no one — each entry
-            // already identifies its source client so the frontend can skip self)
-            await this.messageRouter.sendToChannel(channel, {
-                type: 'crdt:awareness',
-                channel,
-                updates: merged  // array of {clientId, update} for merged broadcast
-            });
-
-            this.logger.debug(`Awareness flushed for channel ${channel}: ${merged.length} client(s)`);
-        } catch (error) {
-            this.logger.error(`Error flushing awareness batch for channel ${channel}:`, error);
-        } finally {
-            this.awarenessBatches.delete(channel);
-        }
+        // Drive DC's timer (idempotent within a window — DC only opens a new
+        // window when no timer is currently scheduled for the key).
+        this._coalescer.buffer(channel, TICK);
     }
 
     /**
      * Remove a disconnected client's buffered awareness state from all channels.
-     * Without this, the next `_flushBatch` would re-broadcast the disconnected
-     * client's last awareness state, causing other tabs to render "ghost" cursors
-     * for clients that have already left.
-     *
-     * Iterates every channel batch (presence info isn't tracked per-coalescer-
-     * instance, so we sweep). If a batch becomes empty we leave the empty map
-     * + scheduled timer in place — the timer's _flushBatch handler already
-     * deletes the entry when it observes `updates.size === 0`.
+     * Without this, the next flush would re-broadcast the disconnected client's
+     * last awareness state, causing other tabs to render "ghost" cursors for
+     * clients that have already left.
      *
      * @param {string} clientId
      * @returns {number} number of channel batches the client was removed from
      */
     removeClient(clientId) {
         let removed = 0;
-        for (const batch of this.awarenessBatches.values()) {
-            if (batch.updates.delete(clientId)) {
+        for (const batch of this._batches.values()) {
+            if (batch.delete(clientId)) {
                 removed++;
             }
         }
@@ -115,12 +95,8 @@ class AwarenessCoalescer {
      * Called during service shutdown.
      */
     shutdown() {
-        for (const [channel, batch] of this.awarenessBatches.entries()) {
-            if (batch.timeout) {
-                clearTimeout(batch.timeout);
-            }
-        }
-        this.awarenessBatches.clear();
+        this._coalescer.cancelAll();
+        this._batches.clear();
         this.logger.debug('AwarenessCoalescer shut down');
     }
 
@@ -128,7 +104,40 @@ class AwarenessCoalescer {
      * @returns {number} number of channels with pending awareness batches
      */
     get pendingCount() {
-        return this.awarenessBatches.size;
+        return this._batches.size;
+    }
+
+    // ---- internals -------------------------------------------------------
+
+    /**
+     * Broadcast coalesced awareness updates for a channel. Invoked by DC
+     * when its window timer fires.
+     */
+    async _broadcast(channel) {
+        const batch = this._batches.get(channel);
+        this._batches.delete(channel);
+
+        if (!batch || batch.size === 0) {
+            // All buffered clients were pruned via removeClient — nothing to broadcast.
+            return;
+        }
+
+        try {
+            const merged = [];
+            for (const [clientId, update] of batch) {
+                merged.push({ clientId, update });
+            }
+
+            await this.messageRouter.sendToChannel(channel, {
+                type: 'crdt:awareness',
+                channel,
+                updates: merged,
+            });
+
+            this.logger.debug(`Awareness flushed for channel ${channel}: ${merged.length} client(s)`);
+        } catch (error) {
+            this.logger.error(`Error flushing awareness batch for channel ${channel}:`, error);
+        }
     }
 }
 
