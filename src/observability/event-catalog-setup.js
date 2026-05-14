@@ -4,15 +4,32 @@
 // every WS frame type on startup. Gracefully degrades when EVENT_CATALOG_URL
 // is unset (declarations stay in-process only — no remote sync).
 //
+// wave2-gw-4 update: declare-all now also covers the imported pipeline
+// inner-event schemas pulled from `@connorhoehn/event-catalog`. The gateway
+// is the *carrier* of these events (re-broadcast inside `pipeline:event`
+// frames), so declaring them here registers the gateway as a known consumer
+// in the central topology view.
+//
 // The catalog instance is OPT-IN. Callers receive a `{ catalog, shutdown }`
 // pair; if catalog construction or connect fails, shutdown is a no-op and
 // catalog is null. The gateway's hot path does not depend on this — the
 // purpose is topology + governance, not message delivery.
+//
+// Routing decision (wave2-gw-4): we deliberately do NOT route the
+// pipeline-bridge through `catalog.publishSignal()` today. The bridge
+// emits via `pipelineService.emitEvent` → `messageRouter.sendToChannel`,
+// which already builds the canonical Phase 55 `channel_message` envelope
+// and addresses gateway-node fan-out. Switching to `publishSignal` would
+// add per-event schema validation to the LLM-token hot path (~40/s
+// sustained) without an enforcement benefit until strict-mode lands
+// (Wave 3). Re-evaluate when EC strict mode is on.
 
 'use strict';
 
 const {
+    ALL_DECLARATIONS,
     GATEWAY_EVENT_DECLARATIONS,
+    IMPORTED_PIPELINE_DECLARATIONS,
     declareGatewayEvents,
 } = require('./gateway-event-declarations');
 
@@ -80,7 +97,9 @@ async function start({
     try {
         await declareGatewayEvents(catalog);
         logger.info(
-            `[event-catalog] declared ${GATEWAY_EVENT_DECLARATIONS.length} signal events`,
+            `[event-catalog] declared ${ALL_DECLARATIONS.length} events `
+            + `(${GATEWAY_EVENT_DECLARATIONS.length} gateway-owned + `
+            + `${IMPORTED_PIPELINE_DECLARATIONS.length} imported from event-catalog)`,
             { registryUrl: registryUrl || '(none)' },
         );
     } catch (err) {

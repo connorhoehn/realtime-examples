@@ -15,12 +15,14 @@ const {
     GATEWAY_EVENT_DECLARATIONS,
     WS_FRAME_DECLARATIONS,
     DOMAIN_EVENT_DECLARATIONS,
+    IMPORTED_PIPELINE_DECLARATIONS,
+    ALL_DECLARATIONS,
     PRODUCER,
     declareGatewayEvents,
 } = require('../src/observability/gateway-event-declarations');
 
 describe('gateway-event-declarations', () => {
-    test('every declaration has the EventDeclaration required fields', () => {
+    test('every gateway-owned declaration has the EventDeclaration required fields', () => {
         const validTransports = new Set(['signal', 'durable', 'both']);
         for (const decl of GATEWAY_EVENT_DECLARATIONS) {
             expect(typeof decl.name).toBe('string');
@@ -97,13 +99,75 @@ describe('gateway-event-declarations', () => {
         }
     });
 
-    test('declareGatewayEvents forwards each declaration to catalog.declare', async () => {
+    test('declareGatewayEvents forwards every gateway + imported declaration', async () => {
         const calls = [];
         const fakeCatalog = {
             declare: async (decl) => { calls.push(decl); },
         };
         await declareGatewayEvents(fakeCatalog);
-        expect(calls).toHaveLength(GATEWAY_EVENT_DECLARATIONS.length);
-        expect(calls[0]).toBe(GATEWAY_EVENT_DECLARATIONS[0]);
+        expect(calls).toHaveLength(ALL_DECLARATIONS.length);
+        expect(calls[0]).toBe(ALL_DECLARATIONS[0]);
+    });
+
+    // ---- wave2-gw-4: event-catalog adoption ----
+    describe('imported pipeline declarations (wave2-gw-4)', () => {
+        test('imports at least the 3 P0 + 18 P1 = 21 inner-event schemas from event-catalog', () => {
+            // Confirms the file:../event-catalog pin actually exposes
+            // the new declaration aggregators. If this drops to 0 we've
+            // either regressed the pin or the library stopped exporting
+            // pipeline*Declarations.
+            expect(IMPORTED_PIPELINE_DECLARATIONS.length).toBeGreaterThanOrEqual(21);
+        });
+
+        test('imports the 3 P0 approval/checkpoint declarations by canonical name', () => {
+            const names = new Set(IMPORTED_PIPELINE_DECLARATIONS.map((d) => d.name));
+            expect(names.has('pipeline.approval.requested')).toBe(true);
+            expect(names.has('pipeline.approval.recorded')).toBe(true);
+            expect(names.has('pipeline.run.checkpoint')).toBe(true);
+        });
+
+        test('imports the P1 colon-form step/llm/context declarations', () => {
+            const names = new Set(IMPORTED_PIPELINE_DECLARATIONS.map((d) => d.name));
+            // Sample one from each P1 family — full enumeration is the
+            // library's responsibility, the gateway just needs awareness.
+            expect(names.has('pipeline:step:started')).toBe(true);
+            expect(names.has('pipeline:llm:token')).toBe(true);
+            expect(names.has('pipeline:step:context.patched')).toBe(true);
+            expect(names.has('pipeline:run:cancelled')).toBe(true);
+        });
+
+        test('no imported declaration overlaps a gateway-owned name', () => {
+            // The gateway carries inner events inside its `pipeline:event`
+            // frame; the gateway-owned set declares the OUTER frame names
+            // (`pipeline:event`, `pipeline:snapshot`, etc.). They must not
+            // collide — collisions would indicate a redundancy that should
+            // be resolved in favour of the library declaration.
+            const gatewayNames = new Set(GATEWAY_EVENT_DECLARATIONS.map((d) => d.name));
+            const overlapping = IMPORTED_PIPELINE_DECLARATIONS
+                .map((d) => d.name)
+                .filter((n) => gatewayNames.has(n));
+            expect(overlapping).toEqual([]);
+        });
+
+        test('imported declarations record producer as distributed-core (not gateway)', () => {
+            // The gateway is the carrier of these inner events, not the
+            // producer. Producer correctness is what makes catalog
+            // topology meaningful.
+            for (const decl of IMPORTED_PIPELINE_DECLARATIONS) {
+                const producers = Array.isArray(decl.producer)
+                    ? decl.producer
+                    : [decl.producer];
+                expect(producers).toContain('distributed-core');
+                expect(producers).not.toContain(PRODUCER);
+            }
+        });
+
+        test('ALL_DECLARATIONS = gateway-owned + imported, no duplicate names', () => {
+            expect(ALL_DECLARATIONS.length).toBe(
+                GATEWAY_EVENT_DECLARATIONS.length + IMPORTED_PIPELINE_DECLARATIONS.length,
+            );
+            const names = ALL_DECLARATIONS.map((d) => d.name);
+            expect(new Set(names).size).toBe(names.length);
+        });
     });
 });

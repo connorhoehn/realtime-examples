@@ -20,6 +20,31 @@
 
 'use strict';
 
+// wave2-gw-4: pull canonical pipeline declarations from event-catalog
+// instead of redeclaring inline. These names are the *inner* events
+// (e.g. `pipeline.approval.requested`, `pipeline:step:started`) that
+// distributed-core's PipelineExecutor emits and the gateway re-broadcasts
+// inside its `pipeline:event` WS frame. The gateway is the "carrier",
+// not the producer — `producer` on each import is `distributed-core`
+// (and/or `platform-api` for the durable side of approvals).
+//
+// Wrap the require so older versions of `@connorhoehn/event-catalog`
+// (pre-wave1 — exports only EventCatalog/envelopes) degrade gracefully:
+// the gateway keeps booting, just without the inner-event declarations.
+let importedPipelineDeclarations = [];
+try {
+    // eslint-disable-next-line global-require
+    const ec = require('@connorhoehn/event-catalog');
+    if (Array.isArray(ec.pipelineDeclarations)) {
+        importedPipelineDeclarations = importedPipelineDeclarations.concat(ec.pipelineDeclarations);
+    }
+    if (Array.isArray(ec.pipelineP1Declarations)) {
+        importedPipelineDeclarations = importedPipelineDeclarations.concat(ec.pipelineP1Declarations);
+    }
+} catch (_err) {
+    importedPipelineDeclarations = [];
+}
+
 const PRODUCER = 'websocket-gateway';
 
 /**
@@ -306,26 +331,55 @@ const DOMAIN_EVENT_DECLARATIONS = [
     },
 ];
 
-/** Backwards-compat alias — both categories combined. */
+/**
+ * IMPORTED PIPELINE DECLARATIONS — inner-event schemas pulled live from
+ * `@connorhoehn/event-catalog`. These are events emitted by
+ * `distributed-core` (or `platform-api` for the durable side of
+ * approvals) that the gateway re-broadcasts inside its `pipeline:event`
+ * frame. Declaring them here makes the gateway a *known consumer* of
+ * the canonical schemas — declaration mismatches surface at boot.
+ *
+ * Source of truth: `event-catalog/src/declarations/pipeline*.ts`.
+ * Producer on each entry is `distributed-core` (and/or `platform-api`),
+ * NOT `websocket-gateway` — the gateway is the carrier.
+ */
+const IMPORTED_PIPELINE_DECLARATIONS = importedPipelineDeclarations;
+
+/** Backwards-compat alias — gateway-owned categories combined. */
 const GATEWAY_EVENT_DECLARATIONS = [
     ...WS_FRAME_DECLARATIONS,
     ...DOMAIN_EVENT_DECLARATIONS,
+];
+
+/**
+ * Full declaration set the gateway registers on startup — gateway-owned
+ * frames + domain events PLUS the imported pipeline inner-event schemas.
+ * Iteration order is stable: gateway-local first, then imports.
+ */
+const ALL_DECLARATIONS = [
+    ...GATEWAY_EVENT_DECLARATIONS,
+    ...IMPORTED_PIPELINE_DECLARATIONS,
 ];
 
 module.exports = {
     PRODUCER,
     WS_FRAME_DECLARATIONS,
     DOMAIN_EVENT_DECLARATIONS,
+    IMPORTED_PIPELINE_DECLARATIONS,
     GATEWAY_EVENT_DECLARATIONS,
+    ALL_DECLARATIONS,
     /**
-     * Declare every gateway event (frames + domain events) against an
-     * event-catalog instance. Intended to be called after
-     * `catalog.connect()` once we wire it in.
+     * Declare every gateway event (frames + domain events + imported
+     * pipeline inner-events) against an event-catalog instance.
+     * Intended to be called after `catalog.connect()`.
+     *
+     * Duplicate-declare is idempotent in the catalog (registry.set
+     * overwrites), so re-running this on a hot-reloaded catalog is safe.
      *
      * @param {{declare: (decl: object) => Promise<unknown>}} catalog
      */
     async declareGatewayEvents(catalog) {
-        for (const decl of GATEWAY_EVENT_DECLARATIONS) {
+        for (const decl of ALL_DECLARATIONS) {
             await catalog.declare(decl);
         }
     },
