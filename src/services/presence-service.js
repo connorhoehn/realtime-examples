@@ -48,12 +48,23 @@ class PresenceService {
      * @param {object|null} [metricsCollector]
      * @param {object} [opts]
      * @param {object} [opts.presenceRegistry] — optional DC EntityRegistry used as a
-     *   *shadow-write* secondary path. When provided, every set/update/heartbeat
+     *   *dual-write* secondary path. When provided, every set/update/heartbeat
      *   ALSO writes/refreshes a TTL-bounded entry under `presence:<clientId>`,
-     *   and disconnects ALSO release it. Reads still come from the in-memory
-     *   maps; the registry path is observation-only for now and a follow-up
-     *   PR can flip the read source over after parity is verified. Default:
-     *   undefined (no shadow writes — behaviour is byte-identical to today).
+     *   and disconnects ALSO release it. Writes always dual-write to both the
+     *   in-memory maps and the registry, so the in-memory path remains a
+     *   complete fallback. Reads default to the in-memory maps (parity with
+     *   pre-Phase-58 behaviour); set `opts.authoritativeReads = true` (or
+     *   export `WSG_PRESENCE_REGISTRY_AUTHORITATIVE=true`) to flip reads
+     *   over to the registry with the in-memory maps as a tactical fallback.
+     *   Default: undefined (no dual writes — behaviour is byte-identical to
+     *   pre-Phase-53).
+     * @param {boolean} [opts.authoritativeReads] — when true and a
+     *   presenceRegistry is wired, read paths consult the registry first and
+     *   fall back to the in-memory maps only when the registry returns no
+     *   result. Default: read the env var WSG_PRESENCE_REGISTRY_AUTHORITATIVE.
+     *   On a single-node gateway the registry IS the authoritative store for
+     *   that node, so flag-ON behaviour is byte-identical to flag-OFF; on the
+     *   M3 split this same path works across edge/fanout replicas.
      */
     constructor(messageRouter, nodeManager, logger, metricsCollector = null, opts = {}) {
         this.messageRouter = messageRouter;
@@ -61,10 +72,19 @@ class PresenceService {
         this.logger = logger;
         this.metricsCollector = metricsCollector;
 
-        // Shadow-write secondary path. Optional; undefined means "off" (the
+        // Dual-write secondary path. Optional; undefined means "off" (the
         // default). Wrapped in try/catch at every call site so registry
         // failures never affect the live in-memory presence path.
         this.presenceRegistry = opts.presenceRegistry || null;
+
+        // Authoritative-reads flag (Phase 58, M3 prep). Defaults from env so
+        // server.js does not need to thread the option explicitly. The flag
+        // only takes effect when a presenceRegistry is also wired; without
+        // one the in-memory maps remain the only source.
+        this.authoritativeReads = opts.authoritativeReads !== undefined
+            ? !!opts.authoritativeReads
+            : String(process.env.WSG_PRESENCE_REGISTRY_AUTHORITATIVE || '')
+                .trim().toLowerCase() === 'true';
 
         // Local state management
         this.clientPresence = new Map(); // clientId -> presence data
@@ -114,6 +134,17 @@ class PresenceService {
         );
     }
 
+    /**
+     * Toggle authoritative-reads at runtime. Primarily for tests; production
+     * sets the env var at process start. Has no effect unless a presence
+     * registry is also wired.
+     *
+     * @param {boolean} enabled
+     */
+    setAuthoritativeReads(enabled) {
+        this.authoritativeReads = !!enabled;
+    }
+
     // -----------------------------------------------------------------
      // Shadow-write helpers (TTL-aware EntityRegistry secondary path).
      //
@@ -130,6 +161,11 @@ class PresenceService {
         if (!this.presenceRegistry) return;
 
         const entityId = `presence:${clientId}`;
+        // Store the FULL presenceData inside metadata so the registry can
+        // serve as a parity-complete read source under
+        // WSG_PRESENCE_REGISTRY_AUTHORITATIVE. The top-level convenience
+        // fields (roomId, userId, metadata, lastHeartbeat) are preserved for
+        // backward-compatibility with anything that consumed the prior shape.
         const data = {
             roomId: Array.isArray(presenceData.channels) && presenceData.channels.length > 0
                 ? presenceData.channels[0]
@@ -137,6 +173,7 @@ class PresenceService {
             userId: (presenceData.metadata && presenceData.metadata.userId) || presenceData.userId || null,
             metadata: presenceData.metadata || {},
             lastHeartbeat: presenceData.lastHeartbeat || Date.now(),
+            presence: { ...presenceData },
         };
 
         try {
@@ -159,6 +196,92 @@ class PresenceService {
             this.logger.warn(`presence-service: shadow-write proposeEntity failed for ${entityId}`, {
                 error: err && err.message,
             });
+        }
+    }
+
+    /**
+     * Read a single client's presence from the registry. Returns the
+     * stored presence object (the same shape produced by handleSetPresence)
+     * or null when the registry has no entry, is unwired, or throws.
+     * Never propagates registry errors — the caller falls back to the
+     * in-memory map.
+     *
+     * @param {string} targetClientId
+     * @returns {object|null}
+     * @private
+     */
+    _readClientPresenceFromRegistry(targetClientId) {
+        if (!this.presenceRegistry || typeof this.presenceRegistry.getEntity !== 'function') {
+            return null;
+        }
+        try {
+            const record = this.presenceRegistry.getEntity(`presence:${targetClientId}`);
+            if (!record) return null;
+            const meta = record.metadata || {};
+            // Preferred shape: full presence stored under metadata.presence.
+            // Legacy fallback: synthesise from the convenience fields.
+            if (meta.presence && typeof meta.presence === 'object') {
+                return meta.presence;
+            }
+            return {
+                clientId: targetClientId,
+                metadata: meta.metadata || {},
+                channels: meta.roomId ? [meta.roomId] : [],
+                lastHeartbeat: meta.lastHeartbeat || record.lastUpdated,
+            };
+        } catch (err) {
+            this.logger.warn(
+                `presence-service: registry-read failed for presence:${targetClientId}`,
+                { error: err && err.message }
+            );
+            return null;
+        }
+    }
+
+    /**
+     * Read all clients present in a channel from the registry. Walks the
+     * `presence:` prefix and filters by channel membership recorded in each
+     * stored presence object. Returns an array (possibly empty). Returns
+     * null when the registry is unwired or throws — the caller falls back
+     * to the in-memory map.
+     *
+     * @param {string} channel
+     * @returns {Array<object>|null}
+     * @private
+     */
+    _readChannelPresenceFromRegistry(channel) {
+        if (!this.presenceRegistry || typeof this.presenceRegistry.getEntitiesByPrefix !== 'function') {
+            return null;
+        }
+        try {
+            const records = this.presenceRegistry.getEntitiesByPrefix('presence:') || [];
+            const out = [];
+            for (const record of records) {
+                const meta = record.metadata || {};
+                const presence = (meta.presence && typeof meta.presence === 'object')
+                    ? meta.presence
+                    : null;
+                if (presence) {
+                    if (Array.isArray(presence.channels) && presence.channels.includes(channel)) {
+                        out.push(presence);
+                    }
+                } else if (meta.roomId === channel) {
+                    // Legacy synthesised shape.
+                    out.push({
+                        clientId: (record.entityId || '').replace(/^presence:/, ''),
+                        metadata: meta.metadata || {},
+                        channels: [channel],
+                        lastHeartbeat: meta.lastHeartbeat || record.lastUpdated,
+                    });
+                }
+            }
+            return out;
+        } catch (err) {
+            this.logger.warn(
+                `presence-service: registry-read-channel failed for ${channel}`,
+                { error: err && err.message }
+            );
+            return null;
         }
     }
 
@@ -264,15 +387,34 @@ class PresenceService {
             let presenceData;
 
             if (targetClientId) {
-                // Get specific client's presence
-                presenceData = this.clientPresence.get(targetClientId);
+                // Get specific client's presence. When authoritative-reads
+                // is on AND a registry is wired, consult the registry first
+                // and fall back to the in-memory map only when the registry
+                // returns nothing (resilience: registry miss MUST NOT take
+                // down the live read path).
+                if (this.authoritativeReads && this.presenceRegistry) {
+                    presenceData = this._readClientPresenceFromRegistry(targetClientId);
+                }
+                if (!presenceData) {
+                    presenceData = this.clientPresence.get(targetClientId);
+                }
                 if (!presenceData) {
                     this.sendError(clientId, 'Client not found');
                     return;
                 }
             } else if (channel) {
-                // Get all presence data for a channel
-                presenceData = this.getChannelPresence(channel);
+                // Get all presence data for a channel. Same registry-first
+                // pattern: an empty registry array OR a registry error
+                // falls through to the in-memory map.
+                if (this.authoritativeReads && this.presenceRegistry) {
+                    const fromRegistry = this._readChannelPresenceFromRegistry(channel);
+                    if (Array.isArray(fromRegistry) && fromRegistry.length > 0) {
+                        presenceData = fromRegistry;
+                    }
+                }
+                if (!presenceData) {
+                    presenceData = this.getChannelPresence(channel);
+                }
             } else {
                 this.sendError(clientId, 'Either targetClientId or channel is required');
                 return;
