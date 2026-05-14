@@ -273,3 +273,403 @@ describe('CallService — passthrough behaviors preserved', () => {
     );
   });
 });
+
+// =====================================================================
+// R4 scenario expansion — gaps not covered by C's initial 13-test bring-up.
+// All tests below mirror C's `getClientsByUserId` mock pattern; none read
+// the deprecated `localClients` Map.
+// =====================================================================
+
+describe('CallService — ALLOWED_ACTIONS validation (R4 #1)', () => {
+  test.each([
+    ['unknown verb',  'ringing'],
+    ['empty string',  ''],
+    ['wrong case',    'Invite'],
+    ['random token',  'foobar'],
+  ])('rejects %s ("%s") with an error frame and never routes', async (_label, action) => {
+    const router = makeRouter({ userIndex: { c1: 'u1' } });
+    const svc = new CallService(router, new MockLogger());
+
+    await svc.handleAction('c0', action, { callId: 'c1', lobbyName: 'lob', targetUserIds: ['u1'] });
+
+    // The single sendToClient call is the error frame back to the sender;
+    // no recipient frames went out.
+    expect(router.sendToClient).toHaveBeenCalledTimes(1);
+    expect(router.sendToClient).toHaveBeenCalledWith(
+      'c0',
+      expect.objectContaining({ type: 'error', service: 'call' }),
+    );
+    expect(router.broadcastToAll).not.toHaveBeenCalled();
+    expect(router.getClientsByUserId).not.toHaveBeenCalled();
+  });
+
+  test('null action is rejected (defensive — no String coercion)', async () => {
+    const router = makeRouter();
+    const svc = new CallService(router, new MockLogger());
+    await svc.handleAction('c0', null, {});
+    expect(router.sendToClient).toHaveBeenCalledWith(
+      'c0',
+      expect.objectContaining({ type: 'error' }),
+    );
+    expect(router.broadcastToAll).not.toHaveBeenCalled();
+  });
+
+  test.each(['invite', 'accepted', 'declined', 'cancelled', 'ended'])(
+    'accepts allowed action "%s" without error',
+    async (action) => {
+      const router = makeRouter({ userIndex: { c1: 'u1' } });
+      const svc = new CallService(router, new MockLogger());
+      // Provide both callId+lobbyName so 'invite' doesn't trip its own validator.
+      await svc.handleAction('c0', action, {
+        callId: 'c1',
+        lobbyName: 'lob',
+        targetUserIds: ['u1'],
+      });
+      // None of the sends should be the synchronous error-frame shape.
+      const errorFrames = router.sent.filter((s) => s.message && s.message.type === 'error');
+      expect(errorFrames).toHaveLength(0);
+    },
+  );
+});
+
+describe('CallService — invite required-field validation (R4 #2)', () => {
+  test('invite missing callId only is rejected', async () => {
+    const router = makeRouter({ userIndex: { c1: 'u1' } });
+    const svc = new CallService(router, new MockLogger());
+    await svc.handleCallEvent('c0', 'invite', { lobbyName: 'lob', targetUserIds: ['u1'] });
+
+    expect(router.sendToClient).toHaveBeenCalledTimes(1);
+    expect(router.sendToClient).toHaveBeenCalledWith(
+      'c0',
+      expect.objectContaining({
+        type: 'error',
+        service: 'call',
+        message: expect.stringMatching(/callId.*lobbyName/),
+      }),
+    );
+  });
+
+  test('invite missing lobbyName only is rejected', async () => {
+    const router = makeRouter({ userIndex: { c1: 'u1' } });
+    const svc = new CallService(router, new MockLogger());
+    await svc.handleCallEvent('c0', 'invite', { callId: 'c1', targetUserIds: ['u1'] });
+
+    expect(router.sendToClient).toHaveBeenCalledWith(
+      'c0',
+      expect.objectContaining({ type: 'error', service: 'call' }),
+    );
+  });
+
+  test('non-invite actions do NOT require callId/lobbyName (only invite gates them)', async () => {
+    const router = makeRouter({ userIndex: { c1: 'u1' } });
+    const svc = new CallService(router, new MockLogger());
+
+    // 'declined' with no callId/lobbyName must NOT generate the validation error.
+    await svc.handleCallEvent('c0', 'declined', { targetUserIds: ['u1'] });
+
+    const errorFrames = router.sent.filter((s) => s.message && s.message.type === 'error');
+    expect(errorFrames).toHaveLength(0);
+    // The decline still routed to u1's tab.
+    expect(router.sendToClient).toHaveBeenCalledWith(
+      'c1',
+      expect.objectContaining({ type: 'call', action: 'declined' }),
+    );
+  });
+});
+
+describe('CallService — target shape variants (R4 #3, #4, #7)', () => {
+  test('singular legacy targetUserId actually delivers (1:1 call shape)', async () => {
+    const router = makeRouter({ userIndex: { c1: 'u1', c2: 'u2' } });
+    const svc = new CallService(router, new MockLogger());
+
+    await svc.handleCallEvent('c0', 'invite', {
+      callId: 'call-1to1',
+      lobbyName: 'lob',
+      targetUserId: 'u2', // legacy singular
+    });
+
+    expect(router.getClientsByUserId).toHaveBeenCalledWith(['u2'], 'c0');
+    expect(router.sendToClient).toHaveBeenCalledTimes(1);
+    expect(router.sent[0].clientId).toBe('c2');
+    expect(router.sent[0].message).toMatchObject({
+      type: 'call',
+      action: 'invite',
+      data: expect.objectContaining({ callId: 'call-1to1', lobbyName: 'lob' }),
+    });
+    expect(router.broadcastToAll).not.toHaveBeenCalled();
+  });
+
+  test('plural targetUserIds with N entries delivers to N tabs (group call)', async () => {
+    const router = makeRouter({
+      userIndex: { c1: 'u1', c2: 'u2', c3: 'u3', c4: 'u4' },
+    });
+    const svc = new CallService(router, new MockLogger());
+
+    await svc.handleCallEvent('c0', 'invite', {
+      callId: 'call-group',
+      lobbyName: 'lob',
+      targetUserIds: ['u2', 'u3', 'u4'],
+    });
+
+    expect(router.sendToClient).toHaveBeenCalledTimes(3);
+    expect(router.sent.map((s) => s.clientId).sort()).toEqual(['c2', 'c3', 'c4']);
+    expect(router.broadcastToAll).not.toHaveBeenCalled();
+  });
+
+  test('mixed shape (singular + plural) is merged and deduped', async () => {
+    const router = makeRouter({
+      userIndex: { c1: 'u1', c2: 'u2', c3: 'u3' },
+    });
+    const svc = new CallService(router, new MockLogger());
+
+    // u2 appears in BOTH fields — must collapse to one resolve call.
+    await svc.handleCallEvent('c0', 'invite', {
+      callId: 'call-mix',
+      lobbyName: 'lob',
+      targetUserIds: ['u2', 'u3'],
+      targetUserId: 'u2',
+    });
+
+    const [argUserIds] = router.getClientsByUserId.mock.calls[0];
+    // Order doesn't matter, but u2 must appear exactly once.
+    expect([...argUserIds].sort()).toEqual(['u2', 'u3']);
+    expect(router.sendToClient).toHaveBeenCalledTimes(2);
+  });
+
+  test('targetUserIds with non-string entries are filtered out', async () => {
+    const router = makeRouter({ userIndex: { c1: 'u1', c2: 'u2' } });
+    const svc = new CallService(router, new MockLogger());
+
+    await svc.handleCallEvent('c0', 'invite', {
+      callId: 'c1',
+      lobbyName: 'lob',
+      targetUserIds: ['u2', null, undefined, 42, '', 'u1'],
+    });
+
+    const [argUserIds] = router.getClientsByUserId.mock.calls[0];
+    expect(argUserIds.sort()).toEqual(['u1', 'u2']);
+  });
+});
+
+describe('CallService — broadcast routing (R4 #5)', () => {
+  test('truly empty payload broadcasts and never resolves users', async () => {
+    const router = makeRouter({ userIndex: { c1: 'u1', c2: 'u2' } });
+    const svc = new CallService(router, new MockLogger());
+
+    await svc.handleCallEvent('c0', 'cancelled', {});
+
+    expect(router.broadcastToAll).toHaveBeenCalledTimes(1);
+    expect(router.getClientsByUserId).not.toHaveBeenCalled();
+    expect(router.sendToClient).not.toHaveBeenCalled();
+  });
+
+  test('broadcast envelope includes the sender-exclusion clientId', async () => {
+    const router = makeRouter();
+    const svc = new CallService(router, new MockLogger());
+
+    await svc.handleCallEvent('sender-X', 'ended', { callId: 'c1', lobbyName: 'lob' });
+
+    expect(router.broadcasts).toHaveLength(1);
+    expect(router.broadcasts[0].excludeClientId).toBe('sender-X');
+    expect(router.broadcasts[0].message).toMatchObject({
+      type: 'call',
+      action: 'ended',
+    });
+  });
+
+  test('targetUserIds = [] (explicit empty array) falls through to broadcast', async () => {
+    const router = makeRouter({ userIndex: { c1: 'u1' } });
+    const svc = new CallService(router, new MockLogger());
+
+    await svc.handleCallEvent('c0', 'cancelled', {
+      callId: 'c1',
+      lobbyName: 'lob',
+      targetUserIds: [],
+    });
+
+    expect(router.broadcastToAll).toHaveBeenCalledTimes(1);
+    expect(router.sendToClient).not.toHaveBeenCalled();
+  });
+});
+
+describe('CallService — sender exclusion / multi-tab semantics (R4 #6, #10)', () => {
+  test("sender's own tab is excluded; other tabs of same userId still receive", async () => {
+    // u-self has TWO tabs: cSelf-A (the sender) and cSelf-B (another tab).
+    // Targeted call addressed back to u-self should reach cSelf-B but NOT cSelf-A.
+    const router = makeRouter({
+      userIndex: {
+        'cSelf-A': 'u-self',
+        'cSelf-B': 'u-self',
+        'c-other': 'u-other',
+      },
+    });
+    const svc = new CallService(router, new MockLogger());
+
+    await svc.handleCallEvent('cSelf-A', 'invite', {
+      callId: 'call-multitab',
+      lobbyName: 'lob',
+      targetUserIds: ['u-self', 'u-other'],
+    });
+
+    // Sender's own tab MUST NOT appear in the recipient set.
+    const recipientIds = router.sent.map((s) => s.clientId);
+    expect(recipientIds).not.toContain('cSelf-A');
+    // Other tab of the same user DOES receive (cross-tab fan-out).
+    expect(recipientIds).toContain('cSelf-B');
+    expect(recipientIds).toContain('c-other');
+    expect(router.sendToClient).toHaveBeenCalledTimes(2);
+
+    // The exclusion was passed to the resolver, not done in CallService itself.
+    expect(router.getClientsByUserId).toHaveBeenCalledWith(
+      ['u-self', 'u-other'],
+      'cSelf-A',
+    );
+  });
+
+  test('single-tab user calling themselves resolves to zero recipients', async () => {
+    // sender == only tab for u-self; calling u-self leaves nobody to deliver to.
+    const router = makeRouter({
+      userIndex: { 'cSelf': 'u-self' },
+    });
+    const logger = new MockLogger();
+    const svc = new CallService(router, logger);
+
+    await svc.handleCallEvent('cSelf', 'invite', {
+      callId: 'call-solo',
+      lobbyName: 'lob',
+      targetUserIds: ['u-self'],
+    });
+
+    expect(router.sendToClient).not.toHaveBeenCalled();
+    // 0/0 path is the info log (no failures, planned == 0).
+    const infoEntry = logger.logs.info.find((e) => /delivered=0\/0/.test(e.msg));
+    expect(infoEntry).toBeDefined();
+  });
+});
+
+describe('CallService — per-action propagation shapes (R4 #8, #9)', () => {
+  test('decline reaches only the original inviter when targeted at them', async () => {
+    // Inviter is u-A on tab cA; declining user is u-B on tab cB; an
+    // unrelated participant u-C is connected on cC and must NOT receive.
+    const router = makeRouter({
+      userIndex: { cA: 'u-A', cB: 'u-B', cC: 'u-C' },
+    });
+    const svc = new CallService(router, new MockLogger());
+
+    // u-B (cB) declines back to u-A (single targetUserId, legacy decline shape).
+    await svc.handleCallEvent('cB', 'declined', {
+      callId: 'call-decline',
+      lobbyName: 'lob',
+      targetUserId: 'u-A',
+    });
+
+    expect(router.sendToClient).toHaveBeenCalledTimes(1);
+    expect(router.sent[0].clientId).toBe('cA');
+    expect(router.sent[0].message).toMatchObject({
+      type: 'call',
+      action: 'declined',
+    });
+    expect(router.broadcastToAll).not.toHaveBeenCalled();
+  });
+
+  test("end propagates to every participant via broadcast (sender excluded)", async () => {
+    const router = makeRouter({
+      userIndex: { cA: 'u-A', cB: 'u-B', cC: 'u-C' },
+    });
+    const svc = new CallService(router, new MockLogger());
+
+    // No targetUserIds on 'ended' — broadcast path.
+    await svc.handleCallEvent('cA', 'ended', { callId: 'call-end', lobbyName: 'lob' });
+
+    expect(router.broadcastToAll).toHaveBeenCalledTimes(1);
+    const [envelope, excludeClientId] = router.broadcastToAll.mock.calls[0];
+    expect(envelope).toMatchObject({ type: 'call', action: 'ended' });
+    expect(excludeClientId).toBe('cA');
+    // Targeted path must NOT have been used.
+    expect(router.sendToClient).not.toHaveBeenCalled();
+  });
+
+  test('accepted with targetUserIds delivers to inviter only', async () => {
+    const router = makeRouter({
+      userIndex: { cInviter: 'u-A', cAccepter: 'u-B', cBystander: 'u-C' },
+    });
+    const svc = new CallService(router, new MockLogger());
+
+    await svc.handleCallEvent('cAccepter', 'accepted', {
+      callId: 'c1',
+      lobbyName: 'lob',
+      targetUserIds: ['u-A'],
+    });
+
+    expect(router.sendToClient).toHaveBeenCalledTimes(1);
+    expect(router.sent[0].clientId).toBe('cInviter');
+    expect(router.sent[0].message).toMatchObject({ type: 'call', action: 'accepted' });
+  });
+});
+
+describe('CallService — no matching recipients (R4 #11)', () => {
+  test('targeted invite where no userIds resolve does not crash and logs cleanly', async () => {
+    const router = makeRouter({ userIndex: { c1: 'u1' } });
+    const logger = new MockLogger();
+    const svc = new CallService(router, logger);
+
+    await expect(
+      svc.handleCallEvent('c0', 'invite', {
+        callId: 'call-ghost',
+        lobbyName: 'lob',
+        targetUserIds: ['nobody-home'],
+      }),
+    ).resolves.toBeUndefined();
+
+    expect(router.sendToClient).not.toHaveBeenCalled();
+    expect(router.broadcastToAll).not.toHaveBeenCalled();
+    expect(logger.logs.error).toHaveLength(0);
+    // 0/0 delivered → info path.
+    expect(logger.logs.info.some((e) => /delivered=0\/0/.test(e.msg))).toBe(true);
+  });
+
+  test('async sendToClient rejection is captured (not propagated)', async () => {
+    const router = makeRouter({
+      userIndex: { c1: 'u1' },
+      sendBehavior: () => Promise.reject(new Error('async pub failed')),
+    });
+    const logger = new MockLogger();
+    const svc = new CallService(router, logger);
+
+    await expect(
+      svc.handleCallEvent('c0', 'invite', {
+        callId: 'c1', lobbyName: 'lob', targetUserIds: ['u1'],
+      }),
+    ).resolves.toBeUndefined();
+
+    const warnEntry = logger.logs.warn.find((e) => /delivered/.test(e.msg));
+    expect(warnEntry).toBeDefined();
+    expect(warnEntry.msg).toMatch(/0\/1 delivered/);
+    // Make sure the async-reject reason was actually surfaced in the failures meta.
+    const failureMeta = warnEntry.args.find((a) => a && Array.isArray(a.failures));
+    expect(failureMeta).toBeDefined();
+    expect(failureMeta.failures[0].reason).toMatch(/async pub failed/);
+  });
+});
+
+describe('CallService — envelope shape integrity', () => {
+  test('every routed envelope carries type/action/data/timestamp', async () => {
+    const router = makeRouter({ userIndex: { c1: 'u1' } });
+    const svc = new CallService(router, new MockLogger());
+    await svc.handleCallEvent('c0', 'invite', {
+      callId: 'c1', lobbyName: 'lob', targetUserIds: ['u1'], extraField: 'preserved',
+    });
+    expect(router.sent[0].message).toMatchObject({
+      type: 'call',
+      action: 'invite',
+      data: expect.objectContaining({
+        callId: 'c1',
+        lobbyName: 'lob',
+        extraField: 'preserved', // payload pass-through
+      }),
+      timestamp: expect.any(String),
+    });
+    // Timestamp parses as a real ISO date.
+    expect(Number.isFinite(Date.parse(router.sent[0].message.timestamp))).toBe(true);
+  });
+});
