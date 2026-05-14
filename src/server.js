@@ -1319,6 +1319,17 @@ class DistributedWebSocketServer {
         Promise.resolve()
             .then(() => getRoomOwnershipService({ logger: this.logger }))
             .then((svc) => {
+                // R5 #3: DI the room-ownership service into MessageRouter so
+                // its hot path no longer does an inline require(). Done here
+                // because we already resolved the singleton; cheaper than
+                // duplicating the bootstrap. Safe even when ownership
+                // routing is off — attachRoomOwnership() is idempotent and
+                // the hot path still gates on WSG_ENABLE_OWNERSHIP_ROUTING.
+                if (svc && this.messageRouter
+                    && typeof this.messageRouter.attachRoomOwnership === 'function') {
+                    this.messageRouter.attachRoomOwnership(svc);
+                }
+
                 const peerMessaging = svc && typeof svc.getPeerMessaging === 'function'
                     ? svc.getPeerMessaging()
                     : null;

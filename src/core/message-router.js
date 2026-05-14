@@ -52,6 +52,21 @@ class MessageRouter {
         // channel -> Unsubscribe fn returned by peerMessaging.onPeerMessage
         this._peerMessageUnsubs = new Map();
 
+        // ---- R5 #3: DI seam for RoomOwnershipService --------------------
+        // Preferred path: server/cluster bootstrap calls
+        // attachRoomOwnership(svc) once the gateway cluster is up. The
+        // hot path in sendToChannel() then reads `this._roomOwnershipService`
+        // directly (no `require()` and no transitive cluster bootstrap).
+        //
+        // Backward-compat: if attachRoomOwnership() was never called (older
+        // bootstrap paths, tests that flip WSG_ENABLE_OWNERSHIP_ROUTING
+        // without wiring DI), the lazy-require fallback at the bottom of
+        // sendToChannel() still kicks in and memoizes the singleton on
+        // `_roomOwnershipServiceCached` exactly as before. Once M3 splits
+        // off realtime-fanout, the lazy-require path can be deleted in a
+        // single follow-up — every caller will use attachRoomOwnership().
+        this._roomOwnershipService = null;
+
         this.setupRedisHealthMonitoring();
         this.setupNodeMessageHandlers();
     }
@@ -359,7 +374,9 @@ class MessageRouter {
         const ownershipFlagRaw = process.env.WSG_ENABLE_OWNERSHIP_ROUTING;
         if (ownershipFlagRaw && String(ownershipFlagRaw).trim().toLowerCase() === 'true') {
             try {
-                const svc = this._roomOwnershipServiceCached;
+                // R5 #3: prefer DI'd service from attachRoomOwnership(); fall
+                // through to the lazy-require cache if no one wired it.
+                const svc = this._roomOwnershipService || this._roomOwnershipServiceCached;
                 if (svc && svc.isEnabled && svc.isEnabled()) {
                     const ownership = svc.getOwner(channel);
                     if (ownership && ownership.isLocal === false) {
@@ -434,11 +451,14 @@ class MessageRouter {
                             );
                         }
                     }
-                } else if (svc === undefined) {
-                    // First flag-on call: kick off lazy resolution and cache
-                    // the resolved instance. We do not await — broadcasts
-                    // must not block on cluster bootstrap. Subsequent calls
-                    // see the cached instance.
+                } else if (svc === undefined && !this._roomOwnershipService) {
+                    // First flag-on call AND no DI service was attached:
+                    // kick off lazy resolution and cache the resolved
+                    // instance. We do not await — broadcasts must not block
+                    // on cluster bootstrap. Subsequent calls see the cached
+                    // instance. (When attachRoomOwnership() has been called,
+                    // this branch is dead code — `svc` resolves to the DI'd
+                    // instance above.)
                     this._roomOwnershipServiceCached = null; // pending sentinel
                     // eslint-disable-next-line global-require
                     const { getRoomOwnershipService } = require('../services/room-ownership-service');
@@ -699,6 +719,38 @@ class MessageRouter {
     // Redis route handler uses (handleChannelMessage above) so subscribers
     // see byte-identical payloads from either path.
     // -------------------------------------------------------------------------
+
+    /**
+     * Wire the RoomOwnershipService instance into this router (R5 #3).
+     *
+     * The owner-aware routing path in `sendToChannel()` previously did an
+     * inline `require('../services/room-ownership-service')` and lazily
+     * memoized the singleton. That hidden import made the M3 split
+     * (edge-gateway hands ownership to realtime-fanout) a grep-and-rewrite
+     * exercise. Calling `attachRoomOwnership(svc)` at bootstrap turns the
+     * coupling into a constructor-wire concern: when M3 lands, swap the
+     * argument source (or stop calling it altogether) and the hot path
+     * is untouched.
+     *
+     * Idempotent. The lazy-require fallback in `sendToChannel()` still
+     * fires when this method is never called, so existing tests and
+     * legacy bootstrap paths keep working.
+     *
+     * @param {object} svc - RoomOwnershipService (or compatible) instance
+     */
+    attachRoomOwnership(svc) {
+        if (!svc) {
+            this.logger.debug && this.logger.debug(
+                'attachRoomOwnership: instance missing; skipping',
+            );
+            return;
+        }
+        if (this._roomOwnershipService === svc) return; // idempotent
+        this._roomOwnershipService = svc;
+        this.logger.info && this.logger.info(
+            'RoomOwnershipService attached for owner-aware routing',
+        );
+    }
 
     /**
      * Wire a distributed-core PeerMessaging instance into this router.

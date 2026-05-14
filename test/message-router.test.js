@@ -303,6 +303,87 @@ describe('MessageRouter — getStats / getChannelDistribution', () => {
     });
 });
 
+// ─── attachRoomOwnership (R5 #3 — DI seam) ───────────────────────────────────
+
+describe('MessageRouter — attachRoomOwnership (DI seam)', () => {
+    const PRIOR_FLAG = process.env.WSG_ENABLE_OWNERSHIP_ROUTING;
+
+    afterEach(() => {
+        if (PRIOR_FLAG === undefined) {
+            delete process.env.WSG_ENABLE_OWNERSHIP_ROUTING;
+        } else {
+            process.env.WSG_ENABLE_OWNERSHIP_ROUTING = PRIOR_FLAG;
+        }
+    });
+
+    test('attachRoomOwnership wires the service onto _roomOwnershipService', () => {
+        const { router } = makeRouter();
+        const svc = { isEnabled: () => true, getOwner: () => null };
+        expect(router._roomOwnershipService).toBeNull();
+        router.attachRoomOwnership(svc);
+        expect(router._roomOwnershipService).toBe(svc);
+    });
+
+    test('attachRoomOwnership is idempotent for the same instance', () => {
+        const { router } = makeRouter();
+        const svc = { isEnabled: () => true, getOwner: () => null };
+        router.attachRoomOwnership(svc);
+        router.attachRoomOwnership(svc);
+        expect(router._roomOwnershipService).toBe(svc);
+    });
+
+    test('attachRoomOwnership ignores falsy input', () => {
+        const { router } = makeRouter();
+        router.attachRoomOwnership(null);
+        router.attachRoomOwnership(undefined);
+        expect(router._roomOwnershipService).toBeNull();
+    });
+
+    test('DI-attached service is preferred over the lazy-require fallback in sendToChannel', async () => {
+        // With DI attached and the ownership flag on, the broadcast path
+        // must consult the DI'd service (isEnabled / getOwner) and never
+        // touch the lazy-require cache.
+        process.env.WSG_ENABLE_OWNERSHIP_ROUTING = 'true';
+        const { router } = makeRouter({ pub: null, sub: null });
+
+        const isEnabled = jest.fn().mockReturnValue(true);
+        const getOwner = jest.fn().mockReturnValue({ isLocal: true, ownerId: 'self' });
+        const svc = {
+            isEnabled,
+            getOwner,
+            getPeerMessaging: () => null,
+        };
+        router.attachRoomOwnership(svc);
+
+        await router.sendToChannel('room:di', { type: 'x' });
+
+        expect(isEnabled).toHaveBeenCalled();
+        expect(getOwner).toHaveBeenCalledWith('room:di');
+        // Lazy-require cache must NOT have been initialized — DI short-circuits.
+        expect(router._roomOwnershipServiceCached).toBeUndefined();
+    });
+
+    test('lazy-require fallback still kicks in when attachRoomOwnership was never called', async () => {
+        // Backward-compat: tests/bootstrap paths that flip the flag without
+        // wiring DI must still see the lazy-bootstrap path engage. We don't
+        // assert on the singleton itself (would pull in the cluster); we
+        // just assert the pending-sentinel transition happens.
+        process.env.WSG_ENABLE_OWNERSHIP_ROUTING = 'true';
+        const { router } = makeRouter({ pub: null, sub: null });
+
+        expect(router._roomOwnershipService).toBeNull();
+        expect(router._roomOwnershipServiceCached).toBeUndefined();
+
+        await router.sendToChannel('room:lazy', { type: 'x' });
+
+        // Sentinel was set (null = "pending" or "failed"); the value
+        // transitioned away from `undefined`, proving the fallback ran.
+        expect(router).toHaveProperty('_roomOwnershipServiceCached');
+        expect(router._roomOwnershipServiceCached === null
+            || typeof router._roomOwnershipServiceCached === 'object').toBe(true);
+    });
+});
+
 // ─── onRemoteChannelMessage ───────────────────────────────────────────────────
 
 describe('MessageRouter — onRemoteChannelMessage', () => {
