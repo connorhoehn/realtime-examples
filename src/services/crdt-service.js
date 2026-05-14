@@ -21,6 +21,7 @@ const { DynamoDBClient } = require('@aws-sdk/client-dynamodb');
 const { EventBridgeClient } = require('@aws-sdk/client-eventbridge');
 const Y = require('yjs');
 const { mergeUpdates } = Y;
+const { UpdateCoalescer } = require('distributed-core');
 
 // Sub-modules (may not exist on disk yet — that's OK for wait-free decomposition)
 const DocumentMetadataService = require('./crdt/DocumentMetadataService');
@@ -67,8 +68,23 @@ class CRDTService {
         // channelId -> { ydoc: Y.Doc, operationsSinceSnapshot: number, subscriberCount: number }
         this.channelStates = new Map();
 
-        // Operation batching for reduced Redis message volume
-        this.operationBatches = new Map();
+        // Operation batching: DC's UpdateCoalescer drives the per-channel
+        // window timer; `merge` hook squashes buffered Y.js updates into one
+        // payload. First sender in the window wins as excludeClientId
+        // (preserves prior behavior).
+        this.operationCoalescer = new UpdateCoalescer({
+            windowMs: config.OPERATION_BATCH_WINDOW_MS,
+            merge: (items) => {
+                if (items.length === 1) return items;
+                const buffers = items.map(it => new Uint8Array(Buffer.from(it.update, 'base64')));
+                return [{
+                    update: Buffer.from(mergeUpdates(buffers)).toString('base64'),
+                    senderClientId: items[0].senderClientId,
+                    count: items.length,
+                }];
+            },
+            onFlush: (channel, items) => this._broadcastCoalescedOps(channel, items),
+        });
 
         // ---------------------------------------------------------------
         // Sub-services
@@ -468,8 +484,9 @@ class CRDTService {
                     .catch(err => this.logger.error(`Non-blocking Redis cache update failed for ${channel}:`, err.message));
             }
 
-            // Batch the operation for broadcast
-            this._batchOperation(channel, { update, timestamp: new Date().toISOString() }, clientId);
+            // Batch the operation for broadcast (DC drives the window timer +
+            // flush; merge hook squashes buffered Y.js updates).
+            this.operationCoalescer.buffer(channel, { update, senderClientId: clientId });
 
             this.logger.debug(`CRDT update batched for channel ${channel} from client ${clientId}`);
         } catch (error) {
@@ -629,45 +646,18 @@ class CRDTService {
         this.logger.debug(`Client ${clientId} disconnected from CRDT service`);
     }
 
-    // ===================================================================
-    // Operation batching (kept in orchestrator — tightly coupled to broadcast)
-    // ===================================================================
-
-    _batchOperation(channel, operation, senderClientId) {
-        let batch = this.operationBatches.get(channel);
-        if (!batch) {
-            batch = { operations: [], timeout: null, senderClientId };
-            this.operationBatches.set(channel, batch);
-        }
-        batch.operations.push(operation);
-
-        if (!batch.timeout) {
-            batch.timeout = setTimeout(() => {
-                this._broadcastBatch(channel);
-            }, config.OPERATION_BATCH_WINDOW_MS);
-        }
-    }
-
-    async _broadcastBatch(channel) {
-        const batch = this.operationBatches.get(channel);
-        if (!batch || batch.operations.length === 0) return;
-
+    // Flush handler invoked by DC's UpdateCoalescer. After `merge`, items has
+    // length 1 (the merged frame).
+    async _broadcastCoalescedOps(channel, items) {
+        if (!items || items.length === 0) return;
+        const { update, senderClientId, count } = items[0];
         try {
-            const buffers = batch.operations.map(op => new Uint8Array(Buffer.from(op.update, 'base64')));
-            const merged = buffers.length === 1 ? buffers[0] : mergeUpdates(buffers);
-            const mergedBase64 = Buffer.from(merged).toString('base64');
-
             await this.messageRouter.sendToChannel(channel, {
-                type: 'crdt:update',
-                channel,
-                update: mergedBase64
-            }, batch.senderClientId);
-
-            this.logger.debug(`Broadcasted ${batch.operations.length} CRDT operations for channel ${channel}`);
+                type: 'crdt:update', channel, update,
+            }, senderClientId);
+            this.logger.debug(`Broadcasted ${count || 1} CRDT operation(s) for channel ${channel}`);
         } catch (error) {
             this.logger.error(`Error broadcasting CRDT operations for channel ${channel}:`, error);
-        } finally {
-            this.operationBatches.delete(channel);
         }
     }
 
@@ -741,11 +731,8 @@ class CRDTService {
             clearInterval(this.periodicSnapshotTimer);
         }
 
-        // Clear pending operation batches
-        for (const [, batch] of this.operationBatches.entries()) {
-            if (batch.timeout) clearTimeout(batch.timeout);
-        }
-        this.operationBatches.clear();
+        // Drop pending operation batches + cancel DC timers
+        this.operationCoalescer.cancelAll();
 
         // Delegate sub-service shutdown
         this.awarenessCoalescer.shutdown();
@@ -759,7 +746,7 @@ class CRDTService {
 
     getStats() {
         return {
-            pendingBatches: this.operationBatches.size,
+            pendingBatches: this.operationCoalescer.pendingCount,
             pendingAwarenessBatches: this.awarenessCoalescer.pendingCount,
             idleEvictionTimers: this.evictionManager.pendingCount,
             activeChannels: this.channelStates.size,
