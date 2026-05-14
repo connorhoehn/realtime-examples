@@ -16,6 +16,7 @@ const MetricsCollector = require("./utils/metrics-collector");
 const promMetrics = require("./observability/metrics");
 const { handlePostmortem } = require("./observability/postmortem");
 const eventCatalogSetup = require("./observability/event-catalog-setup");
+const { makeHealthHandler } = require("@connorhoehn/service-runtime");
 const AuthMiddleware = require("./middleware/auth-middleware");
 const {
     KEEPALIVE_INTERVAL_MS,
@@ -869,22 +870,54 @@ class DistributedWebSocketServer {
     }
 
     async handleHealthCheck(req, res) {
-        const isHealthy = this.redisConnected;
-        const health = {
-            status: isHealthy ? 'healthy' : 'degraded',
-            timestamp: new Date().toISOString(),
-            nodeId: this.nodeManager?.nodeId,
-            redis: this.redisConnected ? 'connected' : 'disconnected',
-            websocket: 'running',
-            uptime: process.uptime(),
-            connections: this.connections.size,
-            enabledServices: config.server.enabledServices,
-            memoryUsage: process.memoryUsage()
-        };
+        // Adopt @connorhoehn/service-runtime makeHealthHandler so the gateway
+        // emits the platform-wide health body shape ({ service, version,
+        // status: 'healthy'|'unhealthy'|'degraded', checks: HealthCheckReport[],
+        // timestamp }). Per-check details (nodeId, uptime, connections,
+        // enabledServices, memoryUsage) ride along inside the redis check's
+        // `details` so operators don't lose the gateway-specific context that
+        // the legacy handler exposed.
+        if (!this._healthHandler) {
+            this._healthHandler = makeHealthHandler({
+                service: 'gateway',
+                version: process.env.SERVICE_VERSION || '0.1.0',
+                checks: [
+                    {
+                        name: 'redis',
+                        check: async () => {
+                            const ok = this.redisConnected === true;
+                            return {
+                                ok,
+                                details: {
+                                    redis: ok ? 'connected' : 'disconnected',
+                                    nodeId: this.nodeManager?.nodeId,
+                                    websocket: 'running',
+                                    uptime: process.uptime(),
+                                    connections: this.connections.size,
+                                    enabledServices: config.server.enabledServices,
+                                    memoryUsage: process.memoryUsage(),
+                                },
+                            };
+                        },
+                    },
+                ],
+            });
+        }
 
-        const statusCode = isHealthy ? 200 : 503;
-        res.writeHead(statusCode, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify(health, null, 2));
+        // Adapter: translate the lib's express-style `res.status(c).json(b)`
+        // contract onto Node's raw http ServerResponse (writeHead + end).
+        const adapter = {
+            status(code) {
+                this._code = code;
+                return this;
+            },
+            json(body) {
+                res.writeHead(this._code || 200, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify(body, null, 2));
+                return this;
+            },
+        };
+        await this._healthHandler(req, adapter);
     }
 
     async handleClusterInfo(req, res) {
