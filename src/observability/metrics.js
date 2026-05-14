@@ -226,6 +226,22 @@ const peerReceivedHandlerError = registry.counter(
     'Inbound peer-addressed channel deliveries fanned out locally (per-outcome).',
 );
 
+// Activity publish failure counter — wave2-gw-5. Increments once per
+// `activity.recorded` payload that exhausted all message-queue publish
+// retries. Single time-series (no per-eventType label, to keep cardinality
+// bounded). Operators alert on rate(activity_publish_failures_total[5m]) > 0
+// — non-zero means durable analytics/replay copy is at risk for some events
+// while message-queue is unhealthy. The live WS broadcast is unaffected.
+const activityPublishFailuresTotal = registry.counter(
+    'activity_publish_failures_total',
+    BASE_LABELS,
+    'Activity.recorded publishes that exhausted all message-queue retry attempts.',
+);
+
+function recordActivityPublishFailure() {
+    activityPublishFailuresTotal.inc();
+}
+
 // Cluster membership gauge — surfaced from nodeManager.getClusterInfo() so
 // operators can answer "how many gateway pods are alive right now?" without
 // scraping every pod individually. Set by the periodic heartbeat tick in
@@ -353,6 +369,7 @@ module.exports = {
     recordWritebackOutcome,
     recordCrdtSnapshot,
     recordPresenceShadow,
+    recordActivityPublishFailure,
     recordClusterMemberCount,
     classifyCloseCode,
     renderPrometheusText,

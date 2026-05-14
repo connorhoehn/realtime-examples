@@ -176,6 +176,22 @@ const ACTIVITY_MAX_HISTORY_ITEMS = 200;
 /** TTL for activity history lists in Redis (seconds). */
 const ACTIVITY_HISTORY_TTL_SEC = 86400;
 
+/**
+ * Max attempts to publish `activity.recorded` to the message-queue via the
+ * event-catalog before giving up. After this many failures we increment the
+ * `activity_publish_failures_total` counter and drop the durable copy. The
+ * live WS broadcast is unaffected — only the durable analytics/replay copy is
+ * at risk, which the operator can backfill from logs if necessary.
+ *
+ * Phase Wave 2 / GW-5 introduced this when the inline-DDB fallback was
+ * removed; message-queue is now the sole durable path (MQ Phase 1 added
+ * `MESSAGE_QUEUE_STORE=ddb` durable persistence).
+ */
+const ACTIVITY_PUBLISH_MAX_ATTEMPTS = 3;
+
+/** Exponential-backoff base delay (ms) between activity-publish retries. */
+const ACTIVITY_PUBLISH_BACKOFF_BASE_MS = 50;
+
 // ---------------------------------------------------------------------------
 // Redis key prefixes
 // ---------------------------------------------------------------------------
@@ -260,6 +276,8 @@ module.exports = {
     // Activity
     ACTIVITY_MAX_HISTORY_ITEMS,
     ACTIVITY_HISTORY_TTL_SEC,
+    ACTIVITY_PUBLISH_MAX_ATTEMPTS,
+    ACTIVITY_PUBLISH_BACKOFF_BASE_MS,
 
     // Redis
     REDIS_KEY_PREFIXES,

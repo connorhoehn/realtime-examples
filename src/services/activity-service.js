@@ -12,37 +12,49 @@
  * Published events are broadcast to all subscribers of the 'activity:broadcast' channel.
  *
  * On connect, clients are auto-subscribed to 'activity:broadcast' for global activity events.
+ *
+ * Durability path (wave2-gw-5):
+ * `activity.recorded` flows exclusively through the event-catalog →
+ * message-queue (durable, persisted via `MESSAGE_QUEUE_STORE=ddb`). The
+ * platform-api activity-consumer drains the queue and writes DynamoDB
+ * idempotently. The legacy inline DDB write fallback was removed once
+ * message-queue gained durable persistence (MQ Phase 1, commit 5600876)
+ * — keeping it was double-bookkeeping.
  */
-const { PutItemCommand } = require('@aws-sdk/client-dynamodb');
 const {
     ACTIVITY_MAX_HISTORY_ITEMS,
     ACTIVITY_HISTORY_TTL_SEC,
+    ACTIVITY_PUBLISH_MAX_ATTEMPTS,
+    ACTIVITY_PUBLISH_BACKOFF_BASE_MS,
 } = require('../config/constants');
+const { recordActivityPublishFailure } = require('../observability/metrics');
 
 class ActivityService {
   static BROADCAST_CHANNEL = 'activity:broadcast';
   static HISTORY_KEY_PREFIX = 'activity:history:';
   static MAX_HISTORY_ITEMS = ACTIVITY_MAX_HISTORY_ITEMS;
 
-  constructor(messageRouter, logger, metricsCollector = null, redisClient = null, dynamoClient = null) {
+  constructor(messageRouter, logger, metricsCollector = null, redisClient = null, _dynamoClient = null) {
     this.messageRouter = messageRouter;
     this.logger = logger;
     this.metricsCollector = metricsCollector;
     this.redisClient = redisClient;
-    this.dynamoClient = dynamoClient;
-    const { tableName } = require('../lib/ddb-table-name');
-    this.activityTableName = tableName(process.env.DYNAMODB_ACTIVITY_TABLE || 'user-activity');
+    // _dynamoClient is accepted for backward-compatible wiring from server.js
+    // but is no longer used: as of wave2-gw-5 the inline-DDB fallback for
+    // `activity.recorded` was dropped; durability is owned by message-queue
+    // via the event-catalog. The platform-api activity-consumer writes DDB.
     this.clientChannels = new Map(); // clientId -> Set of channelIds
-    // Phase 57a — optional event-catalog handle. Injected after the
-    // catalog completes startup in server.js; null until then (and may
-    // stay null in dev/test environments without EVENT_CATALOG_URL).
+    // Optional event-catalog handle. Injected after the catalog completes
+    // startup in server.js; null until then (and may stay null in
+    // dev/test environments without EVENT_CATALOG_URL).
     this.eventCatalog = null;
   }
 
   /**
-   * Phase 57a — inject the event-catalog instance once the server has
-   * stood it up. Until set, the durable activity publish is a no-op
-   * (the inline DDB write continues to handle durability).
+   * Inject the event-catalog instance once the server has stood it up.
+   * Until set, the durable activity publish is a no-op — events still
+   * broadcast live to subscribers, but no durable copy is recorded.
+   * In production the catalog should always be wired.
    *
    * @param {object|null} catalog
    */
@@ -162,28 +174,24 @@ class ActivityService {
     this._persistEvent(ActivityService.BROADCAST_CHANNEL, enrichedPayload)
       .catch(err => this.logger.error('Failed to persist activity event to Redis:', err.message));
 
-    // Durable persistence — Phase 57c: when the event-catalog is wired,
-    // route through `catalog.publish('activity.recorded', ...)` which lands
-    // the event on the durable transport (message-queue). The platform-api
-    // activity-consumer (Phase 57b) drains the queue and writes DDB
-    // idempotently. Fire-and-forget; failures are logged and do not affect
-    // the live broadcast.
+    // Durable persistence (wave2-gw-5) — route exclusively through the
+    // event-catalog. Message-queue is the sole durable transport now that
+    // MQ Phase 1 provides `MESSAGE_QUEUE_STORE=ddb` persistence; the
+    // platform-api activity-consumer writes DDB idempotently downstream.
+    // No inline-DDB fallback — that path was retired to avoid double-
+    // bookkeeping.
     //
-    // Fallback: when the catalog is NOT wired (dev/test without
-    // EVENT_CATALOG_URL — or any operator-driven outage), we keep the
-    // legacy inline DDB write so activity persistence survives. Honesty
-    // about the dependency: in production the catalog should always be
-    // wired and this fallback is dead code.
+    // Best-effort with bounded retries: on transient MQ failure we retry
+    // with exponential backoff up to ACTIVITY_PUBLISH_MAX_ATTEMPTS. On
+    // final failure we increment `activity_publish_failures_total` and
+    // log an error. Fire-and-forget so the live WS broadcast + client
+    // acknowledgement are unaffected by MQ health.
     if (this.eventCatalog && typeof this.eventCatalog.publish === 'function') {
-      this.eventCatalog.publish('activity.recorded', enrichedPayload).catch(err =>
-        this.logger.warn('[activity] event-catalog publish failed (non-fatal)', {
-          eventType: event.eventType,
-          error: err && err.message,
-        }));
-    } else {
-      // Legacy inline DDB write (Phase 57a). Active only when no catalog.
-      this._persistEventToDynamo(enrichedPayload).catch(err =>
-        this.logger.error('Failed to persist activity event to DynamoDB:', err.message));
+      this._publishActivityToCatalogWithRetry(enrichedPayload).catch(() => {
+        // _publishActivityToCatalogWithRetry already handles logging +
+        // metrics. Outer catch is just to silence the unhandled-rejection
+        // contract on the fire-and-forget promise.
+      });
     }
 
     // Broadcast to all subscribers of activity:broadcast
@@ -237,25 +245,45 @@ class ActivityService {
   }
 
   /**
-   * Persist an activity event to DynamoDB for durable storage.
-   * Skips if no dynamoClient or no userId on the payload.
+   * Publish an `activity.recorded` payload to the event-catalog (which
+   * lands it on the durable message-queue). Retries with exponential
+   * backoff up to ACTIVITY_PUBLISH_MAX_ATTEMPTS times. On final failure
+   * increments `activity_publish_failures_total` and logs an error;
+   * never throws. Safe to fire-and-forget.
+   *
+   * Exposed for tests via the underscore-prefixed name; not part of the
+   * service's public contract.
    */
-  async _persistEventToDynamo(enrichedPayload) {
-    if (!this.dynamoClient) return;
-    if (!enrichedPayload.userId) return;
-
-    const item = {
-      userId: { S: enrichedPayload.userId },
-      timestamp: { S: `${enrichedPayload.timestamp}#${enrichedPayload.id || Date.now()}` },
-      eventType: { S: enrichedPayload.eventType },
-      detail: { S: JSON.stringify(enrichedPayload.detail || {}) },
-      displayName: { S: enrichedPayload.displayName || 'anonymous' },
-    };
-
-    await this.dynamoClient.send(new PutItemCommand({
-      TableName: this.activityTableName,
-      Item: item,
-    }));
+  async _publishActivityToCatalogWithRetry(enrichedPayload) {
+    let lastError;
+    for (let attempt = 1; attempt <= ACTIVITY_PUBLISH_MAX_ATTEMPTS; attempt += 1) {
+      try {
+        await this.eventCatalog.publish('activity.recorded', enrichedPayload);
+        return;
+      } catch (err) {
+        lastError = err;
+        // On any attempt before the last, log a warn + backoff. Don't
+        // burn an operator's logs on transient blips that resolve on
+        // retry — only the final-failure path is an error.
+        if (attempt < ACTIVITY_PUBLISH_MAX_ATTEMPTS) {
+          this.logger.warn('[activity] event-catalog publish failed; retrying', {
+            eventType: enrichedPayload.eventType,
+            attempt,
+            maxAttempts: ACTIVITY_PUBLISH_MAX_ATTEMPTS,
+            error: err && err.message,
+          });
+          const delayMs = ACTIVITY_PUBLISH_BACKOFF_BASE_MS * Math.pow(2, attempt - 1);
+          await new Promise((resolve) => setTimeout(resolve, delayMs));
+        }
+      }
+    }
+    // All attempts exhausted — durable copy is lost for this event.
+    try { recordActivityPublishFailure(); } catch (_) { /* metrics best-effort */ }
+    this.logger.error('[activity] event-catalog publish failed after retries; durable copy dropped', {
+      eventType: enrichedPayload.eventType,
+      attempts: ACTIVITY_PUBLISH_MAX_ATTEMPTS,
+      error: lastError && lastError.message,
+    });
   }
 
   /**

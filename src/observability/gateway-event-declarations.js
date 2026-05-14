@@ -324,9 +324,10 @@ const DOMAIN_EVENT_DECLARATIONS = [
         producer: PRODUCER,
         description:
             'User-initiated activity feed event — durable for analytics/billing/replay, '
-            + 'signal for live UI updates. Phase 57a dual-publishes this alongside the '
-            + 'existing inline DDB write; Phase 57c will remove the inline write once a '
-            + 'consumer drains the durable queue.',
+            + 'signal for live UI updates. Routed exclusively through the event-catalog → '
+            + 'message-queue (MQ Phase 1 durable persistence); platform-api activity-consumer '
+            + 'drains the queue and writes DynamoDB idempotently. Inline-DDB fallback was '
+            + 'removed in wave2-gw-5.',
         tags: ['service:activity', 'durable', 'phase:57'],
     },
 ];

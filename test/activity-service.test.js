@@ -6,6 +6,15 @@
 // handleDisconnect cleanup, and unknown actions.
 
 const ActivityService = require('../src/services/activity-service');
+const metrics = require('../src/observability/metrics');
+
+function getActivityPublishFailuresCount() {
+    const snapshot = metrics.getRegistry().getSnapshot();
+    const sample = snapshot.metrics.find(
+        (m) => m.name === 'activity_publish_failures_total' && m.type === 'counter',
+    );
+    return sample ? sample.value : 0;
+}
 
 class MockRouter {
     constructor() {
@@ -165,7 +174,7 @@ describe('ActivityService — publish', () => {
         expect(redis._store[key]?.length).toBeGreaterThan(0);
     });
 
-    test('publish dual-publishes to event-catalog when wired (Phase 57a)', async () => {
+    test('publish routes through event-catalog when wired', async () => {
         const { service, router } = makeService();
         const catalogCalls = [];
         service.setEventCatalog({
@@ -191,25 +200,17 @@ describe('ActivityService — publish', () => {
         expect(service.eventCatalog).toBeNull();
     });
 
-    test('event-catalog publish failure is logged but does not block the live broadcast', async () => {
-        const { router, service } = makeService();
-        let warnCount = 0;
-        service.logger = {
-            debug: () => {}, info: () => {}, error: () => {},
-            warn: () => { warnCount += 1; },
-        };
-        service.setEventCatalog({
-            publish: async () => { throw new Error('boom'); },
-        });
-        await service.handleAction('c1', 'publish', { event: { eventType: 'ping' } });
-        await new Promise((r) => setTimeout(r, 10));
-        expect(warnCount).toBe(1);
-        // Live broadcast still happened.
-        expect(router.channelSends.length).toBe(1);
-    });
+    // ── wave2-gw-5: MQ is the sole durable transport ───────────────────────
+    // The inline-DDB fallback was removed once message-queue gained durable
+    // persistence (MQ Phase 1). These tests verify the new behaviour:
+    //   (a) MQ-up → publish succeeds, no DDB write attempted
+    //   (b) MQ-down → bounded retries, then counter increment + log
+    //   (c) WS client request completes regardless of MQ outcome
 
-    test('Phase 57c: when catalog wired, inline DDB write is skipped', async () => {
+    test('wave2-gw-5: MQ-up — single catalog publish, no DDB write attempted', async () => {
         const dynamoSends = [];
+        // Pass a dynamo client just to prove it is unused; if the legacy path
+        // were still alive `.send` would be invoked.
         const dynamo = { send: async (cmd) => { dynamoSends.push(cmd); return {}; } };
         const { service, router } = makeService({ dynamo });
         const catalogCalls = [];
@@ -219,23 +220,96 @@ describe('ActivityService — publish', () => {
         router._clientData['c1'] = { userContext: { userId: 'u-1' } };
         await service.handleAction('c1', 'publish', { event: { eventType: 'doc.created' } });
         await new Promise((r) => setTimeout(r, 10));
-        // Catalog publish fired.
+        // Single catalog publish — no retry needed.
         expect(catalogCalls).toHaveLength(1);
-        // Inline DDB write was skipped — platform-api's consumer (Phase 57b)
-        // handles durability now.
+        // No DDB write — inline fallback is gone.
         expect(dynamoSends).toHaveLength(0);
     });
 
-    test('Phase 57c: fallback to inline DDB write when catalog is not wired', async () => {
+    test('wave2-gw-5: catalog unwired — no DDB write attempted, no error', async () => {
         const dynamoSends = [];
         const dynamo = { send: async (cmd) => { dynamoSends.push(cmd); return {}; } };
         const { service, router } = makeService({ dynamo });
-        // catalog left unset (dev/test path)
+        // catalog left unset (dev/test path) — used to fall back to inline DDB,
+        // now it is a quiet no-op for the durable copy.
         router._clientData['c1'] = { userContext: { userId: 'u-1' } };
         await service.handleAction('c1', 'publish', { event: { eventType: 'doc.created' } });
         await new Promise((r) => setTimeout(r, 10));
-        // Inline write fired — no catalog to take it.
-        expect(dynamoSends.length).toBe(1);
+        expect(dynamoSends).toHaveLength(0);
+        // Live broadcast still happened — the durable copy is a separate
+        // concern from real-time fan-out.
+        expect(router.channelSends).toHaveLength(1);
+    });
+
+    test('wave2-gw-5: MQ-down — retries fired, then counter increments + error logged', async () => {
+        const { service, router } = makeService();
+        const calls = [];
+        let errorCount = 0;
+        service.logger = {
+            debug: () => {}, info: () => {},
+            warn: () => {},
+            error: () => { errorCount += 1; },
+        };
+        service.setEventCatalog({
+            publish: async (...args) => {
+                calls.push(args);
+                throw new Error('mq-unreachable');
+            },
+        });
+        // Bound the wait — backoffs are 50ms + 100ms = 150ms; pad to 300ms.
+        router._clientData['c1'] = { userContext: { userId: 'u-1' } };
+        const beforeCounter = getActivityPublishFailuresCount();
+        await service.handleAction('c1', 'publish', { event: { eventType: 'doc.created' } });
+        await new Promise((r) => setTimeout(r, 300));
+        // 3 attempts fired (ACTIVITY_PUBLISH_MAX_ATTEMPTS).
+        expect(calls.length).toBe(3);
+        // Final-failure error logged exactly once.
+        expect(errorCount).toBe(1);
+        // Prometheus counter ticked exactly once.
+        expect(getActivityPublishFailuresCount()).toBe(beforeCounter + 1);
+        // Live broadcast happened despite durable copy failing.
+        expect(router.channelSends).toHaveLength(1);
+    });
+
+    test('wave2-gw-5: WS published-ack returns regardless of MQ outcome', async () => {
+        const { service, router } = makeService();
+        // Catalog that hangs forever on publish — should NOT block the ack.
+        service.setEventCatalog({
+            publish: () => new Promise(() => { /* never resolves */ }),
+        });
+        router._clientData['c1'] = { userContext: { userId: 'u-1' } };
+        // handleAction must resolve immediately even though the catalog
+        // publish never settles.
+        await service.handleAction('c1', 'publish', { event: { eventType: 'doc.created' } });
+        const ack = findSent(router, (m) => m.type === 'activity' && m.action === 'published');
+        expect(ack).toBeDefined();
+        expect(ack.eventType).toBe('doc.created');
+        // Broadcast also went through.
+        expect(router.channelSends).toHaveLength(1);
+    });
+
+    test('wave2-gw-5: transient MQ failure that recovers on retry succeeds without error log', async () => {
+        const { service, router } = makeService();
+        let errorCount = 0;
+        let attempts = 0;
+        service.logger = {
+            debug: () => {}, info: () => {}, warn: () => {},
+            error: () => { errorCount += 1; },
+        };
+        service.setEventCatalog({
+            publish: async () => {
+                attempts += 1;
+                if (attempts === 1) throw new Error('transient');
+                return undefined;
+            },
+        });
+        router._clientData['c1'] = { userContext: { userId: 'u-1' } };
+        await service.handleAction('c1', 'publish', { event: { eventType: 'doc.created' } });
+        // Wait long enough for one 50ms backoff + retry.
+        await new Promise((r) => setTimeout(r, 150));
+        expect(attempts).toBe(2);
+        // No final-failure error — retry succeeded.
+        expect(errorCount).toBe(0);
     });
 });
 
