@@ -34,6 +34,7 @@ describe('metrics — exported record functions exist', () => {
         'recordPeerReceivedHandlerError',
         'recordCallAction',
         'recordDisconnect',
+        'recordPresenceShadow',
         'classifyCloseCode',
     ];
 
@@ -401,6 +402,46 @@ describe('metrics — recordCrdtSnapshot', () => {
     test('ALLOWED_SNAPSHOT_OUTCOMES and ALLOWED_SNAPSHOT_SOURCES are frozen', () => {
         expect(Object.isFrozen(metrics.ALLOWED_SNAPSHOT_OUTCOMES)).toBe(true);
         expect(Object.isFrozen(metrics.ALLOWED_SNAPSHOT_SOURCES)).toBe(true);
+    });
+});
+
+// ─── recordPresenceShadow (R3 quick win #4) ──────────────────────────────────
+
+describe('metrics — recordPresenceShadow', () => {
+    test('increments wsg_presence_shadow_total for valid (op, outcome)', () => {
+        const before = getCounterValueByLabels(
+            metrics.getRegistry(),
+            'wsg_presence_shadow_total',
+            { op: 'write', outcome: 'ok' },
+        );
+        metrics.recordPresenceShadow('write', 'ok');
+        const after = getCounterValueByLabels(
+            metrics.getRegistry(),
+            'wsg_presence_shadow_total',
+            { op: 'write', outcome: 'ok' },
+        );
+        expect(after).toBe(before + 1);
+    });
+
+    test('silently ignores unknown op (cardinality guard)', () => {
+        expect(() => metrics.recordPresenceShadow('purge', 'ok')).not.toThrow();
+    });
+
+    test('silently ignores unknown outcome (cardinality guard)', () => {
+        expect(() => metrics.recordPresenceShadow('write', 'maybe')).not.toThrow();
+    });
+
+    test('emits exactly 4 wsg_presence_shadow_total time-series (2 ops x 2 outcomes)', () => {
+        const snapshot = metrics.getRegistry().getSnapshot();
+        const series = snapshot.metrics.filter((m) => m.name === 'wsg_presence_shadow_total');
+        expect(series).toHaveLength(
+            metrics.ALLOWED_PRESENCE_SHADOW_OPS.length * metrics.ALLOWED_PRESENCE_SHADOW_OUTCOMES.length,
+        );
+    });
+
+    test('ALLOWED_PRESENCE_SHADOW_OPS and ALLOWED_PRESENCE_SHADOW_OUTCOMES are frozen', () => {
+        expect(Object.isFrozen(metrics.ALLOWED_PRESENCE_SHADOW_OPS)).toBe(true);
+        expect(Object.isFrozen(metrics.ALLOWED_PRESENCE_SHADOW_OUTCOMES)).toBe(true);
     });
 });
 

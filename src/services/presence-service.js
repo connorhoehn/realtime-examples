@@ -6,6 +6,7 @@
 
 const { enforceChannelPermission } = require('./authz-interceptor');
 const { ErrorCodes, createErrorResponse } = require('../utils/error-codes');
+const { recordPresenceShadow } = require('../observability/metrics');
 const {
     MAX_METADATA_KEYS,
     MAX_METADATA_SIZE,
@@ -178,6 +179,7 @@ class PresenceService {
 
         try {
             await this.presenceRegistry.proposeEntity(entityId, data, { ttlMs: PRESENCE_TIMEOUT_MS });
+            recordPresenceShadow('write', 'ok');
         } catch (err) {
             const isAlreadyExists = err && (err.name === 'EntityAlreadyExistsError'
                 || (err.code && err.code === 'ENTITY_ALREADY_EXISTS')
@@ -185,14 +187,17 @@ class PresenceService {
             if (isAlreadyExists && typeof this.presenceRegistry.updateEntity === 'function') {
                 try {
                     await this.presenceRegistry.updateEntity(entityId, data, { ttlMs: PRESENCE_TIMEOUT_MS });
+                    recordPresenceShadow('write', 'ok');
                     return;
                 } catch (updateErr) {
+                    recordPresenceShadow('write', 'fail');
                     this.logger.warn(`presence-service: shadow-write updateEntity failed for ${entityId}`, {
                         error: updateErr && updateErr.message,
                     });
                     return;
                 }
             }
+            recordPresenceShadow('write', 'fail');
             this.logger.warn(`presence-service: shadow-write proposeEntity failed for ${entityId}`, {
                 error: err && err.message,
             });
@@ -290,13 +295,19 @@ class PresenceService {
         const entityId = `presence:${clientId}`;
         try {
             await this.presenceRegistry.releaseEntity(entityId);
+            recordPresenceShadow('release', 'ok');
         } catch (err) {
             // EntityNotFound is benign — the entry may have already TTL-expired
-            // or been released by an earlier disconnect path.
+            // or been released by an earlier disconnect path. Counted as `ok`
+            // because the post-condition (entity absent) is satisfied.
             const isNotFound = err && (err.name === 'EntityNotFoundError'
                 || (err.code && err.code === 'ENTITY_NOT_FOUND')
                 || (err.message && /not found/i.test(err.message)));
-            if (isNotFound) return;
+            if (isNotFound) {
+                recordPresenceShadow('release', 'ok');
+                return;
+            }
+            recordPresenceShadow('release', 'fail');
             this.logger.warn(`presence-service: shadow-release failed for ${entityId}`, {
                 error: err && err.message,
             });

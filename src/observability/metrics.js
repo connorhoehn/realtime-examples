@@ -178,6 +178,36 @@ function recordCrdtSnapshot(outcome, source) {
     if (counter) counter.inc();
 }
 
+// Presence shadow-write counters (R3 quick win #4). Bounded cardinality:
+//   op      ∈ { 'write', 'release' }
+//   outcome ∈ { 'ok', 'fail' }
+// = 4 time-series. Lets operators observe shadow-write divergence rate
+// before flipping authoritative-reads on the registry, replacing the
+// blind `.warn` log on the `_shadowWritePresence` / `_shadowReleasePresence`
+// failure path.
+const ALLOWED_PRESENCE_SHADOW_OPS = Object.freeze(['write', 'release']);
+const ALLOWED_PRESENCE_SHADOW_OUTCOMES = Object.freeze(['ok', 'fail']);
+const presenceShadowCounters = new Map();
+for (const op of ALLOWED_PRESENCE_SHADOW_OPS) {
+    for (const outcome of ALLOWED_PRESENCE_SHADOW_OUTCOMES) {
+        presenceShadowCounters.set(
+            `${op}|${outcome}`,
+            registry.counter(
+                'wsg_presence_shadow_total',
+                { ...BASE_LABELS, op, outcome },
+                'Presence shadow-write/release outcomes against the dual-write EntityRegistry (per op and outcome).',
+            ),
+        );
+    }
+}
+
+function recordPresenceShadow(op, outcome) {
+    if (!ALLOWED_PRESENCE_SHADOW_OPS.includes(op)) return;
+    if (!ALLOWED_PRESENCE_SHADOW_OUTCOMES.includes(outcome)) return;
+    const counter = presenceShadowCounters.get(`${op}|${outcome}`);
+    if (counter) counter.inc();
+}
+
 // Receive-side counterpart of gateway_message_peer_routed_count. Increments
 // when an inbound `wsg.channel.<channel>` envelope from another node is
 // successfully fanned out to this node's local subscribers (or when the
@@ -307,6 +337,7 @@ module.exports = {
     recordDisconnect,
     recordWritebackOutcome,
     recordCrdtSnapshot,
+    recordPresenceShadow,
     classifyCloseCode,
     renderPrometheusText,
     getRegistry,
@@ -318,4 +349,6 @@ module.exports = {
     ALLOWED_WRITEBACK_OUTCOMES,
     ALLOWED_SNAPSHOT_OUTCOMES,
     ALLOWED_SNAPSHOT_SOURCES,
+    ALLOWED_PRESENCE_SHADOW_OPS,
+    ALLOWED_PRESENCE_SHADOW_OUTCOMES,
 };
