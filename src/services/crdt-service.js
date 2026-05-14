@@ -65,8 +65,21 @@ class CRDTService {
         // ---------------------------------------------------------------
         // Core state — stays in orchestrator (handlers need direct access)
         // ---------------------------------------------------------------
-        // channelId -> { ydoc: Y.Doc, operationsSinceSnapshot: number, subscriberCount: number }
+        // channelId -> { ydoc: Y.Doc, operationsSinceSnapshot: number, subscriberCount: number, hydrated: boolean }
         this.channelStates = new Map();
+
+        // R2 bug #7: Buffer for remote crdt:update frames that arrive before
+        // local hydration completes. Without this, late-joining nodes silently
+        // drop remote ops between subscribeToChannel() and the moment the
+        // local Y.Doc finishes hydrating from snapshot, leaving them
+        // permanently behind until the next snapshot reconciles.
+        // channelId -> Array<Uint8Array>
+        this.pendingRemoteUpdates = new Map();
+        // Cap to prevent unbounded growth if hydrate hangs (e.g., DDB outage).
+        // 100 ops ≈ a few seconds of active typing on one channel; if a hydrate
+        // is still pending after that, the snapshot path will reconcile state
+        // on the next pull anyway.
+        this.PENDING_REMOTE_UPDATES_CAP = 100;
 
         // Operation batching: DC's UpdateCoalescer drives the per-channel
         // window timer; `merge` hook squashes buffered Y.js updates into one
@@ -122,6 +135,7 @@ class CRDTService {
             }
             if (state.ydoc) state.ydoc.destroy();
             this.channelStates.delete(channel);
+            this.pendingRemoteUpdates.delete(channel);
             this.snapshotManager.cancelDebouncedSnapshot(channel);
             this.logger.info(`Y.Doc evicted for idle channel ${channel}`);
         };
@@ -151,21 +165,90 @@ class CRDTService {
         if (this.messageRouter && typeof this.messageRouter.onRemoteChannelMessage === 'function') {
             this.messageRouter.onRemoteChannelMessage('crdt-sync', (channel, message, _fromNode) => {
                 if (message && message.type === 'crdt:update' && message.update) {
+                    let updateBytes;
+                    try {
+                        updateBytes = new Uint8Array(Buffer.from(message.update, 'base64'));
+                    } catch (err) {
+                        this.logger.error(`Malformed remote CRDT update for ${channel}:`, err.message);
+                        return;
+                    }
+
                     const state = this.channelStates.get(channel);
-                    if (state && state.ydoc) {
-                        try {
-                            const updateBytes = new Uint8Array(Buffer.from(message.update, 'base64'));
-                            Y.applyUpdate(state.ydoc, updateBytes);
-                            state.operationsSinceSnapshot++;
-                            this.snapshotManager.scheduleDebouncedSnapshot(channel);
-                            this.logger.debug(`Applied remote CRDT update to local Y.Doc for channel ${channel}`);
-                        } catch (err) {
-                            this.logger.error(`Failed to apply remote CRDT update for ${channel}:`, err.message);
-                        }
+                    if (state && state.ydoc && state.hydrated) {
+                        this._applyRemoteUpdate(channel, state, updateBytes);
+                    } else {
+                        // R2 bug #7: state is missing or hydrate is in flight —
+                        // buffer the update so it doesn't get silently dropped.
+                        this._bufferRemoteUpdate(channel, updateBytes);
                     }
                 }
             });
         }
+    }
+
+    // ===================================================================
+    // Remote update buffering (R2 bug #7)
+    // ===================================================================
+
+    /**
+     * Apply a remote crdt:update to the local Y.Doc and bump snapshot tracking.
+     * Caller has already verified that `state.ydoc` exists and the doc is hydrated.
+     */
+    _applyRemoteUpdate(channel, state, updateBytes) {
+        try {
+            Y.applyUpdate(state.ydoc, updateBytes);
+            state.operationsSinceSnapshot++;
+            this.snapshotManager.scheduleDebouncedSnapshot(channel);
+            this.logger.debug(`Applied remote CRDT update to local Y.Doc for channel ${channel}`);
+        } catch (err) {
+            this.logger.error(`Failed to apply remote CRDT update for ${channel}:`, err.message);
+        }
+    }
+
+    /**
+     * Buffer a remote update that arrived before hydrate completed. Capped per
+     * channel to prevent unbounded memory growth if hydrate hangs.
+     */
+    _bufferRemoteUpdate(channel, updateBytes) {
+        let buf = this.pendingRemoteUpdates.get(channel);
+        if (!buf) {
+            buf = [];
+            this.pendingRemoteUpdates.set(channel, buf);
+        }
+        if (buf.length >= this.PENDING_REMOTE_UPDATES_CAP) {
+            // Drop oldest to keep buffer bounded; log so the operator can see
+            // hydrate is taking pathologically long.
+            buf.shift();
+            this.logger.warn(
+                `Pending remote-update buffer for ${channel} exceeded cap ` +
+                `(${this.PENDING_REMOTE_UPDATES_CAP}); dropping oldest. ` +
+                `Hydrate may be stuck.`
+            );
+        }
+        buf.push(updateBytes);
+    }
+
+    /**
+     * Drain any remote updates that were buffered while the channel was being
+     * hydrated. Caller must hold a hydrated `state` for the channel.
+     * Called from handleSubscribe immediately after hydrateYDoc resolves.
+     */
+    _drainPendingRemoteUpdates(channel, state) {
+        const buf = this.pendingRemoteUpdates.get(channel);
+        if (!buf || buf.length === 0) {
+            this.pendingRemoteUpdates.delete(channel);
+            return 0;
+        }
+        // Remove first so a re-entrant remote update during drain goes through
+        // the normal apply path (state is now hydrated).
+        this.pendingRemoteUpdates.delete(channel);
+        for (const updateBytes of buf) {
+            this._applyRemoteUpdate(channel, state, updateBytes);
+        }
+        this.logger.info(
+            `Drained ${buf.length} buffered remote CRDT update(s) for channel ${channel}`
+        );
+        return buf.length;
     }
 
     // ===================================================================
@@ -270,6 +353,7 @@ class CRDTService {
                     if (state) {
                         if (state.ydoc) state.ydoc.destroy();
                         this.channelStates.delete(channel);
+                        this.pendingRemoteUpdates.delete(channel);
                         this.snapshotManager.cancelDebouncedSnapshot(channel);
                     }
                     this.messageRouter.broadcastToAll({ type: 'crdt', action: 'documentDeleted', documentId: docId });
@@ -370,11 +454,21 @@ class CRDTService {
             // Initialize or reuse channel state
             let state = this.channelStates.get(channel);
             if (!state) {
-                state = { ydoc: new Y.Doc(), operationsSinceSnapshot: 0, subscriberCount: 0 };
+                // R2 bug #7: hydrated=false until hydrateYDoc resolves so
+                // remote updates that race the await get buffered, not dropped.
+                state = { ydoc: new Y.Doc(), operationsSinceSnapshot: 0, subscriberCount: 0, hydrated: false };
                 this.channelStates.set(channel, state);
 
-                // Hydrate Y.Doc: Redis hot-cache first, then DynamoDB
-                await this.snapshotManager.hydrateYDoc(channel, state);
+                try {
+                    // Hydrate Y.Doc: Redis hot-cache first, then DynamoDB
+                    await this.snapshotManager.hydrateYDoc(channel, state);
+                } finally {
+                    // Mark hydrated even if hydration errored — the Y.Doc is
+                    // still a valid empty doc and we don't want to permanently
+                    // route remote updates through the buffer.
+                    state.hydrated = true;
+                    this._drainPendingRemoteUpdates(channel, state);
+                }
             }
             state.subscriberCount++;
 
@@ -429,8 +523,14 @@ class CRDTService {
         try {
             let state = this.channelStates.get(channel);
             if (!state) {
-                state = { ydoc: new Y.Doc(), operationsSinceSnapshot: 0, subscriberCount: 0 };
+                // No async hydrate happens on this path, so mark hydrated=true
+                // immediately so any remote update that races us still applies
+                // directly rather than getting buffered indefinitely.
+                state = { ydoc: new Y.Doc(), operationsSinceSnapshot: 0, subscriberCount: 0, hydrated: true };
                 this.channelStates.set(channel, state);
+                // Drain any remote updates that arrived for this channel
+                // before the state existed (no subscribers had hydrated yet).
+                this._drainPendingRemoteUpdates(channel, state);
             }
 
             // Apply update to the channel's Y.Doc (proper CRDT merge)
@@ -731,12 +831,18 @@ class CRDTService {
     }
 
     getStats() {
+        let pendingRemoteUpdatesTotal = 0;
+        for (const buf of this.pendingRemoteUpdates.values()) {
+            pendingRemoteUpdatesTotal += buf.length;
+        }
         return {
             pendingBatches: this.operationCoalescer.pendingCount,
             pendingAwarenessBatches: this.awarenessCoalescer.pendingCount,
             idleEvictionTimers: this.evictionManager.pendingCount,
             activeChannels: this.channelStates.size,
             trackedPresenceChannels: this.presenceService.channelCount,
+            pendingRemoteUpdateChannels: this.pendingRemoteUpdates.size,
+            pendingRemoteUpdatesTotal,
         };
     }
 }
