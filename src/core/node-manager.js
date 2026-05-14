@@ -516,33 +516,11 @@ class NodeManager {
         this.shutdownHandlers.push(handler);
     }
 
-    /**
-     * Setup graceful shutdown handlers
-     */
-    setupGracefulShutdown() {
-        const gracefulShutdown = async (signal) => {
-            this.logger.info(`Received ${signal}, initiating graceful shutdown...`);
-            await this.shutdown();
-            process.exit(0);
-        };
-
-        process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
-        process.on('SIGINT', () => gracefulShutdown('SIGINT'));
-        process.on('SIGUSR2', () => gracefulShutdown('SIGUSR2')); // Nodemon restart
-
-        // Handle uncaught exceptions
-        process.on('uncaughtException', async (error) => {
-            this.logger.error('Uncaught exception:', error);
-            await this.shutdown();
-            process.exit(1);
-        });
-
-        process.on('unhandledRejection', async (reason, promise) => {
-            this.logger.error('Unhandled rejection at:', promise, 'reason:', reason);
-            await this.shutdown();
-            process.exit(1);
-        });
-    }
+    // NOTE: Process signal handling (SIGTERM/SIGINT/SIGUSR2/uncaughtException/
+    // unhandledRejection) is owned exclusively by src/server.js. Each service
+    // exposes a `shutdown()` method that the centralized handler invokes.
+    // See R2 bug #3: per-service `process.on` registrations leaked listeners
+    // and raced server.js's shutdown chain (which owns process.exit).
 }
 
 module.exports = NodeManager;

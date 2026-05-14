@@ -132,9 +132,15 @@ class DistributedWebSocketServer {
         await this.initializeRedis();
         
         // Initialize node management
+        // NOTE: Signal handling (SIGTERM/SIGINT/SIGUSR2/uncaughtException/
+        // unhandledRejection) is registered once at the bottom of this file
+        // — the single coordination point for the entire process. Per-service
+        // process.on registrations were removed (R2 bug #3) to prevent
+        // MaxListeners warnings under tests and signal-handler races in prod
+        // where CRDT's flushAndExit could be killed by an unrelated handler
+        // calling process.exit before pending DDB writes completed.
         this.nodeManager = new NodeManager(this.redisPublisher, this.logger);
         await this.nodeManager.registerNode();
-        this.nodeManager.setupGracefulShutdown();
         
         // Initialize session service first (MessageRouter needs it)
         this.sessionService = new SessionService(
@@ -1589,27 +1595,48 @@ class DistributedWebSocketServer {
 // Start the server
 const server = new DistributedWebSocketServer();
 
-// Graceful shutdown handling
-process.on('SIGTERM', async () => {
-    console.log('SIGTERM received, shutting down gracefully');
-    await server.shutdown();
-    process.exit(0);
-});
+// ---------------------------------------------------------------------------
+// Single, centralized shutdown coordination (R2 bug #3)
+// ---------------------------------------------------------------------------
+// All process-level signal handlers live here so:
+//   1. We never trip Node's MaxListeners warning under multi-instance test
+//      runs (each old per-service registration added 2 listeners with no
+//      cleanup on shutdown()).
+//   2. Pending work (CRDT snapshot flushes, Redis quits, HTTP server close)
+//      always completes BEFORE process.exit. Previously, CRDT's per-instance
+//      flushAndExit ran in parallel with this handler — and this one wins
+//      the exit race, killing in-flight DDB writes.
+//
+// server.shutdown() iterates `this.services` and awaits each `service.shutdown()`
+// in order; CRDTService.shutdown() flushes all dirty Y.Doc snapshots before
+// returning. nodeManager.shutdown() runs at the end of the chain.
+// ---------------------------------------------------------------------------
+let shuttingDown = false;
+async function gracefulShutdown(signal, exitCode = 0) {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`${signal} received, shutting down gracefully`);
+    try {
+        await server.shutdown();
+    } catch (err) {
+        console.error('Error during graceful shutdown:', err);
+        exitCode = exitCode || 1;
+    }
+    process.exit(exitCode);
+}
 
-process.on('SIGINT', async () => {
-    console.log('SIGINT received, shutting down gracefully');
-    await server.shutdown();
-    process.exit(0);
-});
+process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+process.on('SIGUSR2', () => gracefulShutdown('SIGUSR2')); // Nodemon restart
 
 process.on('uncaughtException', (error) => {
     console.error('Uncaught Exception:', error);
-    process.exit(1);
+    gracefulShutdown('uncaughtException', 1);
 });
 
 process.on('unhandledRejection', (reason, promise) => {
     console.error('Unhandled Rejection at:', promise, 'reason:', reason);
-    process.exit(1);
+    gracefulShutdown('unhandledRejection', 1);
 });
 
 server.start().catch((error) => {

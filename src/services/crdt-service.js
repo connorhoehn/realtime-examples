@@ -146,11 +146,6 @@ class CRDTService {
         }
 
         // ---------------------------------------------------------------
-        // Shutdown hooks (flush dirty snapshots before exit)
-        // ---------------------------------------------------------------
-        this._registerShutdownHandlers();
-
-        // ---------------------------------------------------------------
         // Cross-node sync interceptor
         // ---------------------------------------------------------------
         if (this.messageRouter && typeof this.messageRouter.onRemoteChannelMessage === 'function') {
@@ -171,33 +166,6 @@ class CRDTService {
                 }
             });
         }
-    }
-
-    // ===================================================================
-    // Shutdown helpers
-    // ===================================================================
-
-    _registerShutdownHandlers() {
-        const flushAndExit = async (signal) => {
-            this.logger.info(`${signal} received — flushing dirty CRDT snapshots before exit`);
-            const promises = [];
-            for (const [channelId, state] of this.channelStates.entries()) {
-                if (state && state.operationsSinceSnapshot > 0) {
-                    promises.push(
-                        this.snapshotManager.writeSnapshot(channelId).catch(err =>
-                            this.logger.error(`Failed to flush snapshot for ${channelId} on ${signal}:`, err.message)
-                        )
-                    );
-                }
-            }
-            if (promises.length > 0) {
-                await Promise.allSettled(promises);
-                this.logger.info(`Flushed ${promises.length} dirty snapshots on ${signal}`);
-            }
-        };
-
-        process.on('SIGTERM', () => flushAndExit('SIGTERM'));
-        process.on('SIGINT', () => flushAndExit('SIGINT'));
     }
 
     // ===================================================================
@@ -738,8 +706,26 @@ class CRDTService {
         this.awarenessCoalescer.shutdown();
         this.evictionManager.shutdown();
 
-        // Flush pending debounced snapshots
+        // Flush pending debounced snapshots (clears any active debounce timers)
         await this.snapshotManager.shutdown(this.channelStates);
+
+        // Flush ALL remaining dirty channels (those without an active debounce timer
+        // still need to persist their pending Y.Doc updates before the process exits).
+        // Server.js owns the process.exit decision; this method must complete first.
+        const pendingFlushes = [];
+        for (const [channelId, state] of this.channelStates.entries()) {
+            if (state && state.operationsSinceSnapshot > 0) {
+                pendingFlushes.push(
+                    this.snapshotManager.writeSnapshot(channelId).catch(err =>
+                        this.logger.error(`Failed to flush snapshot for ${channelId} during shutdown:`, err.message)
+                    )
+                );
+            }
+        }
+        if (pendingFlushes.length > 0) {
+            await Promise.allSettled(pendingFlushes);
+            this.logger.info(`Flushed ${pendingFlushes.length} dirty CRDT snapshots during shutdown`);
+        }
 
         this.logger.info('CRDT service shut down');
     }
