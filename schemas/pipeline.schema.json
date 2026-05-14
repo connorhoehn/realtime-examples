@@ -506,7 +506,7 @@
         "pipeline.approval.recorded",
         "pipeline.run.paused",
         "pipeline.run.resumed",
-        "pipeline.run.resumeFromStep",
+        "pipeline:run:resumeFromStep",
         "pipeline.run.retry",
         "pipeline.join.waiting",
         "pipeline.join.fired"
