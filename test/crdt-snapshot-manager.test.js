@@ -225,3 +225,40 @@ describe('SnapshotManager — flushAndClearTimers', () => {
         expect(spy).not.toHaveBeenCalled();
     });
 });
+
+// ─── prom metric mirror (R3 wave 3 #3) ───────────────────────────────────────
+
+describe('SnapshotManager — prom metric mirror', () => {
+    test('hydrateYDoc with no snapshot increments wsg_crdt_snapshot_total{outcome="ok",source="empty"}', async () => {
+        jest.resetModules();
+        const metrics = require('../src/observability/metrics');
+        const SM = require('../src/services/crdt/SnapshotManager');
+
+        const dynamoSend = jest.fn().mockResolvedValue({ Items: [] });
+        const svc = new SM({
+            dynamoClient: { send: dynamoSend },
+            redisClient: null,
+            eventBridgeClient: { send: jest.fn() },
+            logger: new NoopLogger(),
+            getChannelState: jest.fn(),
+            isRedisAvailable: () => false,
+        });
+
+        const before = readSnapshotCounter(metrics, { outcome: 'ok', source: 'empty' });
+        // Pass a placeholder ydoc-like object — we never apply since base64 is null.
+        await svc.hydrateYDoc('doc:1', { ydoc: {} });
+        const after = readSnapshotCounter(metrics, { outcome: 'ok', source: 'empty' });
+
+        expect(after).toBe(before + 1);
+    });
+});
+
+function readSnapshotCounter(metrics, wantedLabels) {
+    const snapshot = metrics.getRegistry().getSnapshot();
+    const sample = snapshot.metrics.find((m) => {
+        if (m.name !== 'wsg_crdt_snapshot_total' || m.type !== 'counter') return false;
+        const labels = m.labels || {};
+        return Object.entries(wantedLabels).every(([k, v]) => labels[k] === v);
+    });
+    return sample ? sample.value : 0;
+}

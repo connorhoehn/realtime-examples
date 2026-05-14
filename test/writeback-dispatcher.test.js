@@ -391,6 +391,56 @@ describe('WriteBackDispatcher — no-source-mapping is a no-op', () => {
     });
 });
 
+describe('WriteBackDispatcher — prom metric mirror (R3 wave 3 #8)', () => {
+    test('an acked dispatch increments wsg_writeback_total{outcome="acked"}', async () => {
+        // Reset module cache so the metrics singleton starts at zero for this test.
+        jest.resetModules();
+        const metrics = require('../src/observability/metrics');
+        const { WriteBackDispatcher: Dispatcher } = require('../src/sync/writeback-dispatcher');
+        const { InMemoryWriteBackDriverRegistry: Registry } = require('../src/sync/writeback-driver-registry');
+
+        const src = new EventEmitter();
+        const driver = {
+            kind: 'google-drive',
+            push: jest.fn().mockResolvedValue({ status: 'ack', newRevision: 'rev-8' }),
+        };
+        const registry = new Registry();
+        registry.register(driver);
+        const lookup = new StubSyncCursorLookup();
+        lookup.entries.set('doc-1', {
+            sourceId: 'src-drive',
+            filePath: 'folder/file.md',
+            sourceType: 'google-drive',
+        });
+        const dispatcher = new Dispatcher({
+            eventSource: src,
+            syncCursorLookup: lookup,
+            driverRegistry: registry,
+            eventRepo: new StubEventRepo(),
+            conflictRepo: new StubConflictRepo(),
+            logger: { info() {}, warn() {}, error() {}, debug() {} },
+        });
+
+        const before = readCounter(metrics, 'wsg_writeback_total', { outcome: 'acked' });
+        dispatcher.start();
+        src.emit('event', makeBusEvent());
+        await flushAsync();
+        const after = readCounter(metrics, 'wsg_writeback_total', { outcome: 'acked' });
+
+        expect(after).toBe(before + 1);
+    });
+});
+
+function readCounter(metrics, name, wantedLabels) {
+    const snapshot = metrics.getRegistry().getSnapshot();
+    const sample = snapshot.metrics.find((m) => {
+        if (m.name !== name || m.type !== 'counter') return false;
+        const labels = m.labels || {};
+        return Object.entries(wantedLabels).every(([k, v]) => labels[k] === v);
+    });
+    return sample ? sample.value : 0;
+}
+
 // -------- helper: dispatcher factory ---------------------------------------
 
 function makeDispatcher(opts = {}) {

@@ -34,6 +34,23 @@ const {
     EVENT_BUS_NAME,
 } = require('./config');
 
+// Lazy-required so SnapshotManager remains importable in unit-test
+// contexts that never wire the prom registry.
+let _metricsModule;
+function _recordCrdtSnapshot(outcome, source) {
+    if (_metricsModule === undefined) {
+        try {
+            // eslint-disable-next-line global-require
+            _metricsModule = require('../../observability/metrics');
+        } catch (_e) {
+            _metricsModule = null;
+        }
+    }
+    if (_metricsModule && typeof _metricsModule.recordCrdtSnapshot === 'function') {
+        _metricsModule.recordCrdtSnapshot(outcome, source);
+    }
+}
+
 class SnapshotManager {
     /**
      * @param {object} opts
@@ -155,6 +172,7 @@ class SnapshotManager {
                     Item: item,
                 }));
                 state.operationsSinceSnapshot = 0;
+                _recordCrdtSnapshot('ok', 'ddb');
                 this.logger.info(`Snapshot written directly to DynamoDB for channel ${channelId} (type=${versionType}, author=${author})`);
                 return;
             }
@@ -181,6 +199,9 @@ class SnapshotManager {
             if (response.FailedEntryCount && response.FailedEntryCount > 0) {
                 const failed = (response.Entries || []).filter(e => e.ErrorCode);
                 this.logger.error(`EventBridge rejected crdt.checkpoint for channel ${channelId}:`, failed);
+                _recordCrdtSnapshot('error', 'ddb');
+            } else {
+                _recordCrdtSnapshot('ok', 'ddb');
             }
 
             // Reset operation counter
@@ -189,6 +210,7 @@ class SnapshotManager {
             this.logger.info(`Snapshot published to EventBridge for channel ${channelId} (type=${versionType}, author=${author})`);
         } catch (error) {
             // Log-and-continue: publish failure must not crash the gateway
+            _recordCrdtSnapshot('error', 'ddb');
             this.logger.error(`Failed to publish snapshot for ${channelId}:`, error.message);
         }
     }
@@ -527,11 +549,15 @@ class SnapshotManager {
             try {
                 const update = new Uint8Array(Buffer.from(base64, 'base64'));
                 Y.applyUpdate(state.ydoc, update);
+                // Map internal `source` token to the bounded prom label set.
+                _recordCrdtSnapshot('ok', source === 'dynamodb' ? 'ddb' : 'redis');
                 this.logger.info(`Y.Doc hydrated from ${source} for channel ${channel}`);
             } catch (err) {
+                _recordCrdtSnapshot('error', source === 'dynamodb' ? 'ddb' : 'redis');
                 this.logger.error(`Failed to apply hydration update for ${channel}:`, err.message);
             }
         } else {
+            _recordCrdtSnapshot('ok', 'empty');
             this.logger.info(`No existing snapshot for channel ${channel} — starting fresh`);
         }
     }

@@ -124,6 +124,60 @@ function recordDisconnect(code) {
     if (counter) counter.inc();
 }
 
+// Writeback dispatcher outcome counters (R3 wave 3 #8). Mirrors the
+// `_stats` shape exposed by /internal/stats so operators can answer
+// "is writeback healthy?" from a Prometheus scrape. Bounded cardinality
+// — outcomes are baked at registration. Each `_stats` increment in the
+// dispatcher also calls recordWritebackOutcome().
+const ALLOWED_WRITEBACK_OUTCOMES = Object.freeze(['acked', 'conflict', 'error', 'ignored']);
+const writebackCounters = new Map();
+for (const outcome of ALLOWED_WRITEBACK_OUTCOMES) {
+    writebackCounters.set(
+        outcome,
+        registry.counter(
+            'wsg_writeback_total',
+            { ...BASE_LABELS, outcome },
+            'Writeback dispatcher outcomes (per-outcome).',
+        ),
+    );
+}
+
+function recordWritebackOutcome(outcome) {
+    if (!ALLOWED_WRITEBACK_OUTCOMES.includes(outcome)) return;
+    const counter = writebackCounters.get(outcome);
+    if (counter) counter.inc();
+}
+
+// CRDT snapshot outcome counters (R3 wave 3 #3). Bounded cardinality:
+//   outcome ∈ { 'ok', 'error' }
+//   source  ∈ { 'redis', 'ddb', 'empty' }  -- hydration source path
+// The dimension is dual-purpose: snapshot writes use source='ddb'
+// (eventbridge → ddb terminal store) since that's the durable target;
+// hydration uses 'redis' / 'ddb' / 'empty' depending on which path won.
+const ALLOWED_SNAPSHOT_OUTCOMES = Object.freeze(['ok', 'error']);
+const ALLOWED_SNAPSHOT_SOURCES = Object.freeze(['redis', 'ddb', 'empty']);
+const snapshotCounters = new Map();
+for (const outcome of ALLOWED_SNAPSHOT_OUTCOMES) {
+    for (const source of ALLOWED_SNAPSHOT_SOURCES) {
+        const key = `${outcome}|${source}`;
+        snapshotCounters.set(
+            key,
+            registry.counter(
+                'wsg_crdt_snapshot_total',
+                { ...BASE_LABELS, outcome, source },
+                'CRDT snapshot write/hydrate outcomes (per outcome and source).',
+            ),
+        );
+    }
+}
+
+function recordCrdtSnapshot(outcome, source) {
+    if (!ALLOWED_SNAPSHOT_OUTCOMES.includes(outcome)) return;
+    if (!ALLOWED_SNAPSHOT_SOURCES.includes(source)) return;
+    const counter = snapshotCounters.get(`${outcome}|${source}`);
+    if (counter) counter.inc();
+}
+
 // Receive-side counterpart of gateway_message_peer_routed_count. Increments
 // when an inbound `wsg.channel.<channel>` envelope from another node is
 // successfully fanned out to this node's local subscribers (or when the
@@ -251,6 +305,8 @@ module.exports = {
     recordPeerReceivedHandlerError,
     recordCallAction,
     recordDisconnect,
+    recordWritebackOutcome,
+    recordCrdtSnapshot,
     classifyCloseCode,
     renderPrometheusText,
     getRegistry,
@@ -259,4 +315,7 @@ module.exports = {
     ALLOWED_CALL_ACTIONS,
     ALLOWED_CALL_TARGET_KINDS,
     ALLOWED_DISCONNECT_CODE_CLASSES,
+    ALLOWED_WRITEBACK_OUTCOMES,
+    ALLOWED_SNAPSHOT_OUTCOMES,
+    ALLOWED_SNAPSHOT_SOURCES,
 };

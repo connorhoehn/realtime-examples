@@ -331,6 +331,79 @@ describe('metrics — ALLOWED_CALL_ACTIONS / ALLOWED_CALL_TARGET_KINDS', () => {
     });
 });
 
+// ─── recordWritebackOutcome (R3 wave 3 #8) ──────────────────────────────────
+
+describe('metrics — recordWritebackOutcome', () => {
+    test('increments wsg_writeback_total{outcome="acked"}', () => {
+        const before = getCounterValueByLabels(
+            metrics.getRegistry(),
+            'wsg_writeback_total',
+            { outcome: 'acked' },
+        );
+        metrics.recordWritebackOutcome('acked');
+        const after = getCounterValueByLabels(
+            metrics.getRegistry(),
+            'wsg_writeback_total',
+            { outcome: 'acked' },
+        );
+        expect(after).toBe(before + 1);
+    });
+
+    test('silently ignores unknown outcomes (cardinality guard)', () => {
+        expect(() => metrics.recordWritebackOutcome('explode')).not.toThrow();
+    });
+
+    test('emits exactly 4 wsg_writeback_total time-series (frozen at registration)', () => {
+        const snapshot = metrics.getRegistry().getSnapshot();
+        const series = snapshot.metrics.filter((m) => m.name === 'wsg_writeback_total');
+        expect(series).toHaveLength(metrics.ALLOWED_WRITEBACK_OUTCOMES.length);
+    });
+
+    test('ALLOWED_WRITEBACK_OUTCOMES is frozen', () => {
+        expect(Object.isFrozen(metrics.ALLOWED_WRITEBACK_OUTCOMES)).toBe(true);
+    });
+});
+
+// ─── recordCrdtSnapshot (R3 wave 3 #3) ───────────────────────────────────────
+
+describe('metrics — recordCrdtSnapshot', () => {
+    test('increments wsg_crdt_snapshot_total for valid (outcome, source)', () => {
+        const before = getCounterValueByLabels(
+            metrics.getRegistry(),
+            'wsg_crdt_snapshot_total',
+            { outcome: 'ok', source: 'redis' },
+        );
+        metrics.recordCrdtSnapshot('ok', 'redis');
+        const after = getCounterValueByLabels(
+            metrics.getRegistry(),
+            'wsg_crdt_snapshot_total',
+            { outcome: 'ok', source: 'redis' },
+        );
+        expect(after).toBe(before + 1);
+    });
+
+    test('silently ignores unknown outcome (cardinality guard)', () => {
+        expect(() => metrics.recordCrdtSnapshot('weird', 'redis')).not.toThrow();
+    });
+
+    test('silently ignores unknown source (cardinality guard)', () => {
+        expect(() => metrics.recordCrdtSnapshot('ok', 's3')).not.toThrow();
+    });
+
+    test('emits exactly 6 wsg_crdt_snapshot_total time-series (2 outcomes x 3 sources)', () => {
+        const snapshot = metrics.getRegistry().getSnapshot();
+        const series = snapshot.metrics.filter((m) => m.name === 'wsg_crdt_snapshot_total');
+        expect(series).toHaveLength(
+            metrics.ALLOWED_SNAPSHOT_OUTCOMES.length * metrics.ALLOWED_SNAPSHOT_SOURCES.length,
+        );
+    });
+
+    test('ALLOWED_SNAPSHOT_OUTCOMES and ALLOWED_SNAPSHOT_SOURCES are frozen', () => {
+        expect(Object.isFrozen(metrics.ALLOWED_SNAPSHOT_OUTCOMES)).toBe(true);
+        expect(Object.isFrozen(metrics.ALLOWED_SNAPSHOT_SOURCES)).toBe(true);
+    });
+});
+
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 /**

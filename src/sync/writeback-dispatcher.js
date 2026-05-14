@@ -52,6 +52,23 @@
 
 const { isWriteBackChange, VALID_CHANGE_KINDS } = require('./writeback-types');
 
+// Lazy-required so this module remains importable in unit-test contexts
+// that never wire the prom registry. Mirrors src/services/call-service.js.
+let _metricsModule;
+function _recordWritebackOutcome(outcome) {
+    if (_metricsModule === undefined) {
+        try {
+            // eslint-disable-next-line global-require
+            _metricsModule = require('../observability/metrics');
+        } catch (_e) {
+            _metricsModule = null;
+        }
+    }
+    if (_metricsModule && typeof _metricsModule.recordWritebackOutcome === 'function') {
+        _metricsModule.recordWritebackOutcome(outcome);
+    }
+}
+
 /**
  * @typedef {import('./writeback-types').WriteBackChange} WriteBackChange
  * @typedef {import('./writeback-types').WriteBackDriver} WriteBackDriver
@@ -204,6 +221,7 @@ class WriteBackDispatcher {
     const payload = evt.payload && typeof evt.payload === 'object' ? evt.payload : null;
     if (!payload || typeof payload.documentId !== 'string') {
       this._stats.ignoredMalformed += 1;
+      _recordWritebackOutcome('ignored');
       this.logger.warn?.('[writeback-dispatcher] event missing documentId — dropping', { eventType });
       return;
     }
@@ -213,6 +231,7 @@ class WriteBackDispatcher {
       // ultimate backstop so we don't leak unhandled rejections out of
       // the EventEmitter callback.
       this._stats.errors += 1;
+      _recordWritebackOutcome('error');
       this.logger.error?.('[writeback-dispatcher] unhandled dispatch error', err?.message || err);
     });
 
@@ -237,6 +256,7 @@ class WriteBackDispatcher {
     if (!cursor) {
       // Document was created platform-side — nothing to write back to.
       this._stats.ignoredNoMapping += 1;
+      _recordWritebackOutcome('ignored');
       this.logger.debug?.('[writeback-dispatcher] no source mapping for document — skipping', {
         documentId: payload.documentId,
       });
@@ -258,6 +278,7 @@ class WriteBackDispatcher {
 
     if (!isWriteBackChange(change)) {
       this._stats.ignoredMalformed += 1;
+      _recordWritebackOutcome('ignored');
       this.logger.warn?.('[writeback-dispatcher] dropping malformed change after assembly', { change });
       return;
     }
@@ -301,6 +322,7 @@ class WriteBackDispatcher {
       result = await driver.push(change);
     } catch (err) {
       this._stats.errors += 1;
+      _recordWritebackOutcome('error');
       await this.eventRepo.updateStatus(row.eventId, {
         status: 'failed',
         lastError: err?.message || String(err),
@@ -315,6 +337,7 @@ class WriteBackDispatcher {
 
     if (!result || typeof result !== 'object') {
       this._stats.errors += 1;
+      _recordWritebackOutcome('error');
       await this.eventRepo.updateStatus(row.eventId, {
         status: 'failed',
         lastError: 'driver returned non-object result',
@@ -324,12 +347,14 @@ class WriteBackDispatcher {
 
     if (result.status === 'ack') {
       this._stats.acked += 1;
+      _recordWritebackOutcome('acked');
       await this.eventRepo.updateStatus(row.eventId, { status: 'acked' });
       return;
     }
 
     if (result.status === 'conflict') {
       this._stats.conflicts += 1;
+      _recordWritebackOutcome('conflict');
       await this.conflictRepo.recordConflict({
         eventId: row.eventId,
         documentId: change.documentId,
@@ -346,6 +371,7 @@ class WriteBackDispatcher {
 
     // status === 'error' or unknown
     this._stats.errors += 1;
+    _recordWritebackOutcome('error');
     await this.eventRepo.updateStatus(row.eventId, {
       status: 'failed',
       lastError: result.message || `driver error code=${result.code || 'unknown'}`,
