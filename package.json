@@ -1,6 +1,7 @@
 {
   "name": "websocker_gateway",
   "version": "0.1.0",
+  "engines": { "node": ">=20" },
   "bin": {
     "websocker_gateway": "bin/websocker_gateway.js"
   },
