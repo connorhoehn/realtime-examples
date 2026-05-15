@@ -267,7 +267,7 @@ class PipelineService {
   /**
    * Resume a paused / failed run from a specific node. Delegates to the
    * PipelineModule when registered; without one, emits the
-   * `pipeline:run:resumeFromStep` event onto the local source so subscribers
+   * `pipeline:run:resumed-from-step` event onto the local source so subscribers
    * still observe the resume request.
    */
   async handleResumeFromStep(clientId: string, data: any): Promise<void> {
@@ -280,7 +280,8 @@ class PipelineService {
         await this.pipelineModule.resumeFromStep(runId, fromNodeId);
       } else if (this.eventSource && typeof this.eventSource.emit === 'function') {
         this.eventSource.emit('event', {
-          eventType: 'pipeline:run:resumeFromStep',
+          // DC canonical form: matches PipelineExecutor 'pipeline:run:resumed-from-step'
+          eventType: 'pipeline:run:resumed-from-step',
           payload: { runId, fromNodeId, at: new Date().toISOString() },
           seq: 0,
           sourceNodeId: 'gateway-local',

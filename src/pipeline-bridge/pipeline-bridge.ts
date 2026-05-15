@@ -102,7 +102,7 @@ const DEPRECATED_DUAL_EMIT_ALIASES = new Set([
   'pipeline.approval.recorded',
   'pipeline.run.paused',
   'pipeline.run.resumed',
-  'pipeline.run.resumeFromStep',
+  'pipeline.run.resumed-from-step', // DC canonical form: matches PipelineExecutor 'pipeline:run:resumed-from-step'
   'pipeline.run.retry',
   'pipeline.join.waiting',
   'pipeline.join.fired',
