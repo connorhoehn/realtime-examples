@@ -1,0 +1,37 @@
+// realtime-fanout/index.ts
+// Single import point for all realtime-fanout domain services.
+// This module boundary is the result of M3 Phase 58 — in-process split
+// before the eventual out-of-process extraction (Phase 59+).
+//
+// Note: services use CommonJS `export =` pattern; consumers should require
+// each module directly (e.g. require('./realtime-fanout/chat-service')) or
+// use this barrel for documentation purposes.
+
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const ChatService = require('./chat-service');
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const PresenceService = require('./presence-service');
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const CRDTService = require('./crdt-service');
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const CursorService = require('./cursor-service');
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const ReactionService = require('./reaction-service');
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const ActivityService = require('./activity-service');
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const DocumentEventsService = require('./document-events-service');
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { enforceChannelPermission, AuthzError } = require('./authz-interceptor');
+
+module.exports = {
+    ChatService,
+    PresenceService,
+    CRDTService,
+    CursorService,
+    ReactionService,
+    ActivityService,
+    DocumentEventsService,
+    enforceChannelPermission,
+    AuthzError,
+};

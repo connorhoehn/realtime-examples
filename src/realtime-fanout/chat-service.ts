@@ -128,7 +128,7 @@ class ChatService {
 
         try {
             // eslint-disable-next-line global-require
-            const { getOwnershipCleanupCoordinator } = require('./ownership-cleanup-coordinator');
+            const { getOwnershipCleanupCoordinator } = require('../services/ownership-cleanup-coordinator');
             const coordinator = getOwnershipCleanupCoordinator();
             coordinator.registerCleanupHandler('chat', {
                 onLost: async (roomId: string) => this._cleanupRoom(roomId),

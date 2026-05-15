@@ -3,7 +3,7 @@
 // Tests for IdleEvictionManager: start/cancel timer lifecycle, idempotent
 // startEviction, callback invocation, shutdown cleanup.
 
-const IdleEvictionManager = require('../src/services/crdt/IdleEvictionManager');
+const IdleEvictionManager = require('../src/realtime-fanout/crdt/IdleEvictionManager');
 
 class NoopLogger {
     debug() {} info() {} warn() {} error() {}

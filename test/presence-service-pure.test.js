@@ -5,7 +5,7 @@
 // mutations, removeClientFromAllChannels cleanup, getChannelPresence lookup,
 // and cleanupStaleClients TTL eviction.
 
-const PresenceService = require('../src/services/presence-service');
+const PresenceService = require('../src/realtime-fanout/presence-service');
 
 class NoopLogger {
     debug() {} info() {} warn() {} error() {}

@@ -6,7 +6,7 @@
 // makes shadow-write divergence rate observable before flipping
 // authoritative-reads on the registry.
 
-const PresenceService = require('../src/services/presence-service');
+const PresenceService = require('../src/realtime-fanout/presence-service');
 const metrics = require('../src/observability/metrics');
 
 class NoopLogger {

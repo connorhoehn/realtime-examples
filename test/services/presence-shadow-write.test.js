@@ -14,7 +14,7 @@
  *     occur — preserving byte-identical pre-flag behaviour.
  */
 
-const PresenceService = require('../../src/services/presence-service');
+const PresenceService = require('../../src/realtime-fanout/presence-service');
 const { PRESENCE_TIMEOUT_MS } = require('../../src/config/constants');
 
 class MockMessageRouter {

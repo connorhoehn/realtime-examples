@@ -7,7 +7,7 @@
 // messages are observable. enforceChannelPermission is mocked to return true
 // by default so authz doesn't shadow the logic under test.
 
-jest.mock('../src/services/authz-interceptor', () => ({
+jest.mock('../src/realtime-fanout/authz-interceptor', () => ({
     enforceChannelPermission: jest.fn().mockReturnValue(true),
     AuthzError: class AuthzError extends Error {},
 }));
@@ -18,8 +18,8 @@ jest.mock('../src/services/ownership-cleanup-coordinator', () => ({
     }),
 }));
 
-const ReactionService = require('../src/services/reaction-service');
-const { enforceChannelPermission } = require('../src/services/authz-interceptor');
+const ReactionService = require('../src/realtime-fanout/reaction-service');
+const { enforceChannelPermission } = require('../src/realtime-fanout/authz-interceptor');
 
 class MockRouter {
     constructor() {

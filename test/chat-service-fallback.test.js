@@ -4,7 +4,7 @@
  * Ensures chat service continues operating with local delivery when Redis is unavailable
  */
 
-const ChatService = require('../src/services/chat-service');
+const ChatService = require('../src/realtime-fanout/chat-service');
 
 // Mock MessageRouter with redisAvailable control
 class MockMessageRouter {

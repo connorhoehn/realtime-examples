@@ -21,15 +21,15 @@
 // hook + applyUpdate roundtrip are genuinely exercised.
 
 // Authz: bypass channel permission checks by default.
-jest.mock('../src/services/authz-interceptor', () => ({
+jest.mock('../src/realtime-fanout/authz-interceptor', () => ({
     enforceChannelPermission: jest.fn().mockReturnValue(true),
     AuthzError: class AuthzError extends Error {},
 }));
 
 const Y = require('yjs');
-const CRDTService = require('../src/services/crdt-service');
-const { OPERATIONS_BEFORE_SNAPSHOT } = require('../src/services/crdt/config');
-const { enforceChannelPermission } = require('../src/services/authz-interceptor');
+const CRDTService = require('../src/realtime-fanout/crdt-service');
+const { OPERATIONS_BEFORE_SNAPSHOT } = require('../src/realtime-fanout/crdt/config');
+const { enforceChannelPermission } = require('../src/realtime-fanout/authz-interceptor');
 
 class NoopLogger {
     debug() {} info() {} warn() {} error() {}

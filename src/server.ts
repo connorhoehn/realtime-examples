@@ -37,27 +37,29 @@ import {
     REDIS_RECONNECT_MAX_MS,
 } from './config/constants';
 
-// Service modules - Unified services supporting both local and distributed modes
+// Realtime-fanout domain services (M3 Phase 58 — in-process module boundary)
 // eslint-disable-next-line @typescript-eslint/no-var-requires
-const ChatService = require('./services/chat-service') as any;
+const ChatService = require('./realtime-fanout/chat-service') as any;
 // eslint-disable-next-line @typescript-eslint/no-var-requires
-const PresenceService = require('./services/presence-service') as any;
+const PresenceService = require('./realtime-fanout/presence-service') as any;
 // eslint-disable-next-line @typescript-eslint/no-var-requires
-const CursorService = require('./services/cursor-service') as any;
+const CursorService = require('./realtime-fanout/cursor-service') as any;
 // eslint-disable-next-line @typescript-eslint/no-var-requires
-const ReactionService = require('./services/reaction-service') as any;
+const ReactionService = require('./realtime-fanout/reaction-service') as any;
 // eslint-disable-next-line @typescript-eslint/no-var-requires
-const CRDTService = require('./services/crdt-service') as any;
+const CRDTService = require('./realtime-fanout/crdt-service') as any;
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const ActivityService = require('./realtime-fanout/activity-service') as any;
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const DocumentEventsService = require('./realtime-fanout/document-events-service') as any;
+
+// Edge-gateway domain services (remain in src/services/)
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const SessionService = require('./services/session-service') as any;
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const SocialService = require('./services/social-service') as any;
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const CallService = require('./services/call-service') as any;
-// eslint-disable-next-line @typescript-eslint/no-var-requires
-const ActivityService = require('./services/activity-service') as any;
-// eslint-disable-next-line @typescript-eslint/no-var-requires
-const DocumentEventsService = require('./services/document-events-service') as any;
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const PipelineService = require('./services/pipeline-service') as any;
 import { PipelineBridge } from './pipeline-bridge/pipeline-bridge';

@@ -4,7 +4,7 @@
  * Validates WebSocket subscription management for real-time document events
  */
 
-const DocumentEventsService = require('../src/services/document-events-service');
+const DocumentEventsService = require('../src/realtime-fanout/document-events-service');
 
 // Mock MessageRouter
 class MockMessageRouter {

@@ -4,7 +4,7 @@
 // doc: channel guard, userInfo extraction fallbacks, setIdle change
 // detection, and broadcastPresence userId deduplication.
 
-const DocumentPresenceService = require('../src/services/crdt/DocumentPresenceService');
+const DocumentPresenceService = require('../src/realtime-fanout/crdt/DocumentPresenceService');
 
 class NoopLogger {
     debug() {} info() {} warn() {} error() {}

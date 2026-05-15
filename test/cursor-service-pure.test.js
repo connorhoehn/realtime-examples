@@ -5,7 +5,7 @@
 // unknown), generateInitials, generateUserColor, storeLocalCursorData,
 // getLocalChannelCursors, shouldUpdateCursor throttle, and handleGetCursors.
 
-const CursorService = require('../src/services/cursor-service');
+const CursorService = require('../src/realtime-fanout/cursor-service');
 
 class NoopLogger {
     debug() {} info() {} warn() {} error() {}

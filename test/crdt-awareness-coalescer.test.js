@@ -3,7 +3,7 @@
 // Tests for AwarenessCoalescer: coalescing window, latest-wins per client,
 // merged broadcast, idempotent timer scheduling, and shutdown cleanup.
 
-const AwarenessCoalescer = require('../src/services/crdt/AwarenessCoalescer');
+const AwarenessCoalescer = require('../src/realtime-fanout/crdt/AwarenessCoalescer');
 
 class NoopLogger {
     debug() {} info() {} warn() {} error() {}

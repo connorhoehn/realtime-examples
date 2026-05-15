@@ -14,7 +14,7 @@
 // the cross-node sync interceptor directly via the captured callback.
 
 const Y = require('yjs');
-const CRDTService = require('../src/services/crdt-service');
+const CRDTService = require('../src/realtime-fanout/crdt-service');
 
 class NoopLogger {
     constructor() {

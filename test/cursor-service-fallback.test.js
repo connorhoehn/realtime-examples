@@ -4,7 +4,7 @@
  * Ensures cursor service continues operating with local cache when Redis is unavailable
  */
 
-const CursorService = require('../src/services/cursor-service');
+const CursorService = require('../src/realtime-fanout/cursor-service');
 
 // Mock MessageRouter with redisAvailable control
 class MockMessageRouter {

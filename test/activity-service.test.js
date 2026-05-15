@@ -5,7 +5,7 @@
 // getHistory (with and without Redis), onClientConnect auto-subscribe,
 // handleDisconnect cleanup, and unknown actions.
 
-const ActivityService = require('../src/services/activity-service');
+const ActivityService = require('../src/realtime-fanout/activity-service');
 const metrics = require('../src/observability/metrics');
 
 function getActivityPublishFailuresCount() {

@@ -6,7 +6,7 @@
 // list (empty + populated, sorted newest-first), delete (fallback + DDB),
 // and update (allowed-field merge, updatedAt bump, unknown-doc null).
 
-const DocumentMetadataService = require('../src/services/crdt/DocumentMetadataService');
+const DocumentMetadataService = require('../src/realtime-fanout/crdt/DocumentMetadataService');
 
 class NoopLogger {
     debug() {} info() {} warn() {} error() {}

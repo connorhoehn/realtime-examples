@@ -27,7 +27,7 @@ jest.mock('jwks-rsa', () =>
 const http = require('http');
 const WebSocket = require('ws');
 
-const { createStandalone } = require('../src/services/activity-service-standalone');
+const { createStandalone } = require('../src/realtime-fanout/activity-service-standalone');
 
 function makeLogger() {
     return {

@@ -7,7 +7,7 @@
 // sendChannelHistory (sends / no-op), and handleGetHistory (missing channel
 // error + history response).
 
-const ChatService = require('../src/services/chat-service');
+const ChatService = require('../src/realtime-fanout/chat-service');
 
 class NoopLogger {
     debug() {} info() {} warn() {} error() {}

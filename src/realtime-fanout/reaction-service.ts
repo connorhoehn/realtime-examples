@@ -82,7 +82,7 @@ class ReactionService {
 
         try {
             // eslint-disable-next-line global-require
-            const { getOwnershipCleanupCoordinator } = require('./ownership-cleanup-coordinator') as any;
+            const { getOwnershipCleanupCoordinator } = require('../services/ownership-cleanup-coordinator') as any;
             const coordinator = getOwnershipCleanupCoordinator();
             coordinator.registerCleanupHandler('reactions', {
                 onLost: async (roomId: string) => this._cleanupRoom(roomId),

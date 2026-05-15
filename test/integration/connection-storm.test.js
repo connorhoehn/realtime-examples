@@ -20,7 +20,7 @@
 // suite settles in well under three seconds.
 
 const MessageRouter = require('../../src/core/message-router');
-const PresenceService = require('../../src/services/presence-service');
+const PresenceService = require('../../src/realtime-fanout/presence-service');
 const { PRESENCE_DISCONNECT_DELAY_MS } = require('../../src/config/constants');
 
 // Disconnect-cleanup timer + a generous flush margin. Used in every

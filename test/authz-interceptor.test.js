@@ -24,7 +24,7 @@ const {
 const {
     enforceChannelPermission,
     AuthzError: ReExportedAuthzError,
-} = require('../src/services/authz-interceptor');
+} = require('../src/realtime-fanout/authz-interceptor');
 const { ErrorCodes } = require('../src/utils/error-codes');
 
 /**

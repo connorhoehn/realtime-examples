@@ -4,7 +4,7 @@
  * Ensures presence service continues operating with local cache when Redis is unavailable
  */
 
-const PresenceService = require('../src/services/presence-service');
+const PresenceService = require('../src/realtime-fanout/presence-service');
 
 // Mock MessageRouter with redisAvailable control
 class MockMessageRouter {

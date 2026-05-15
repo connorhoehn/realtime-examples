@@ -4,8 +4,8 @@
 // function, handleListSnapshots DynamoDB query mapping, and flushAndClearTimers.
 // No yjs required — getChannelState is mocked.
 
-const SnapshotManager = require('../src/services/crdt/SnapshotManager');
-const { TTL_30_DAYS_SEC, TTL_90_DAYS_SEC } = require('../src/services/crdt/config');
+const SnapshotManager = require('../src/realtime-fanout/crdt/SnapshotManager');
+const { TTL_30_DAYS_SEC, TTL_90_DAYS_SEC } = require('../src/realtime-fanout/crdt/config');
 
 class NoopLogger {
     debug() {} info() {} warn() {} error() {}
@@ -232,7 +232,7 @@ describe('SnapshotManager — prom metric mirror', () => {
     test('hydrateYDoc with no snapshot increments wsg_crdt_snapshot_total{outcome="ok",source="empty"}', async () => {
         jest.resetModules();
         const metrics = require('../src/observability/metrics');
-        const SM = require('../src/services/crdt/SnapshotManager');
+        const SM = require('../src/realtime-fanout/crdt/SnapshotManager');
 
         const dynamoSend = jest.fn().mockResolvedValue({ Items: [] });
         const svc = new SM({

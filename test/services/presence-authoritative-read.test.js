@@ -16,7 +16,7 @@
  * in-memory map.
  */
 
-const PresenceService = require('../../src/services/presence-service');
+const PresenceService = require('../../src/realtime-fanout/presence-service');
 
 class MockMessageRouter {
     constructor() {
