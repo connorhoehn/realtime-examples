@@ -29,6 +29,7 @@ import {
     GATEWAY_EVENT_DECLARATIONS,
     IMPORTED_PIPELINE_DECLARATIONS,
     IMPORTED_GATEWAY_SIGNAL_DECLARATIONS,
+    WS_NAMESPACE,
     declareGatewayEvents,
 } from './gateway-event-declarations';
 
@@ -109,12 +110,22 @@ async function start({
 
     try {
         await declareGatewayEvents(catalog);
+        // Phase E7 (EC v0.3.12): report namespace breakdown. All
+        // WS_FRAME_DECLARATIONS carry namespace: 'ws' explicitly; the
+        // imported gateway-signal declarations (ws.*) carry the same.
+        const wsCount = ALL_DECLARATIONS.filter((d) => d.namespace === WS_NAMESPACE).length;
+        const pipelineCount = ALL_DECLARATIONS.filter(
+            (d) => d.namespace === 'pipeline' || (typeof d.name === 'string' && d.name.startsWith('pipeline')),
+        ).length;
         logger.info(
             `[event-catalog] declared ${ALL_DECLARATIONS.length} events `
             + `(${GATEWAY_EVENT_DECLARATIONS.length} gateway-owned + `
             + `${IMPORTED_PIPELINE_DECLARATIONS.length} pipeline + `
             + `${IMPORTED_GATEWAY_SIGNAL_DECLARATIONS.length} gateway-signal from event-catalog)`,
-            { registryUrl: registryUrl || '(none)' },
+            {
+                registryUrl: registryUrl || '(none)',
+                namespaces: { ws: wsCount, pipeline: pipelineCount },
+            },
         );
     } catch (err: any) {
         logger.warn('[event-catalog] declareGatewayEvents failed', {

@@ -111,10 +111,25 @@ function baseFrameSchema(typeLiteral: string, extraProperties: Record<string, an
  * connected clients. Each has a top-level `type` const discriminator that
  * matches the declaration name.
  */
+/**
+ * Phase E7 (EC v0.3.12) — explicit namespace for gateway WS frames.
+ *
+ * All WS_FRAME_DECLARATIONS use `namespace: 'ws'`. This is the namespace
+ * that `registry.list({ namespace: 'ws' })` uses to scope outbound-payload
+ * schema pre-loading in the message-router — pipeline inner events live in
+ * the `pipeline` namespace and do not need outbound WS validation.
+ *
+ * The EC registry auto-derives the namespace from the event name when the
+ * field is omitted, but explicit declaration is preferred to make intent
+ * clear and to survive future naming changes.
+ */
+const WS_NAMESPACE = 'ws';
+
 const WS_FRAME_DECLARATIONS: any[] = [
     // ---- core service frames (one per validator-whitelisted service) ----
     {
         name: 'chat',
+        namespace: WS_NAMESPACE,
         schema: baseFrameSchema('chat'),
         transport: 'signal',
         producer: PRODUCER,
@@ -123,6 +138,7 @@ const WS_FRAME_DECLARATIONS: any[] = [
     },
     {
         name: 'presence',
+        namespace: WS_NAMESPACE,
         schema: baseFrameSchema('presence'),
         transport: 'signal',
         producer: PRODUCER,
@@ -131,6 +147,7 @@ const WS_FRAME_DECLARATIONS: any[] = [
     },
     {
         name: 'cursor',
+        namespace: WS_NAMESPACE,
         schema: baseFrameSchema('cursor'),
         transport: 'signal',
         producer: PRODUCER,
@@ -139,6 +156,7 @@ const WS_FRAME_DECLARATIONS: any[] = [
     },
     {
         name: 'reaction',
+        namespace: WS_NAMESPACE,
         schema: baseFrameSchema('reaction'),
         transport: 'signal',
         producer: PRODUCER,
@@ -147,6 +165,7 @@ const WS_FRAME_DECLARATIONS: any[] = [
     },
     {
         name: 'social',
+        namespace: WS_NAMESPACE,
         schema: baseFrameSchema('social'),
         transport: 'signal',
         producer: PRODUCER,
@@ -155,6 +174,7 @@ const WS_FRAME_DECLARATIONS: any[] = [
     },
     {
         name: 'activity',
+        namespace: WS_NAMESPACE,
         schema: baseFrameSchema('activity'),
         transport: 'signal',
         producer: PRODUCER,
@@ -163,6 +183,7 @@ const WS_FRAME_DECLARATIONS: any[] = [
     },
     {
         name: 'document-events',
+        namespace: WS_NAMESPACE,
         schema: baseFrameSchema('document-events'),
         transport: 'signal',
         producer: PRODUCER,
@@ -171,6 +192,7 @@ const WS_FRAME_DECLARATIONS: any[] = [
     },
     {
         name: 'call',
+        namespace: WS_NAMESPACE,
         schema: baseFrameSchema('call'),
         transport: 'signal',
         producer: PRODUCER,
@@ -181,6 +203,7 @@ const WS_FRAME_DECLARATIONS: any[] = [
     // ---- CRDT family ----
     {
         name: 'crdt',
+        namespace: WS_NAMESPACE,
         schema: baseFrameSchema('crdt'),
         transport: 'signal',
         producer: PRODUCER,
@@ -189,6 +212,7 @@ const WS_FRAME_DECLARATIONS: any[] = [
     },
     {
         name: 'crdt:update',
+        namespace: WS_NAMESPACE,
         schema: baseFrameSchema('crdt:update', {
             update: { type: 'string', description: 'base64-encoded Y.js update' },
         }),
@@ -199,6 +223,7 @@ const WS_FRAME_DECLARATIONS: any[] = [
     },
     {
         name: 'crdt:snapshot',
+        namespace: WS_NAMESPACE,
         schema: baseFrameSchema('crdt:snapshot', {
             snapshot: { type: 'string', description: 'base64-encoded Y.js state' },
         }),
@@ -209,6 +234,7 @@ const WS_FRAME_DECLARATIONS: any[] = [
     },
     {
         name: 'crdt:awareness',
+        namespace: WS_NAMESPACE,
         schema: baseFrameSchema('crdt:awareness'),
         transport: 'signal',
         producer: PRODUCER,
@@ -217,6 +243,7 @@ const WS_FRAME_DECLARATIONS: any[] = [
     },
     {
         name: 'crdt:doc-replaced',
+        namespace: WS_NAMESPACE,
         schema: baseFrameSchema('crdt:doc-replaced'),
         transport: 'signal',
         producer: PRODUCER,
@@ -227,6 +254,7 @@ const WS_FRAME_DECLARATIONS: any[] = [
     // ---- activity feed event frame ----
     {
         name: 'activity:event',
+        namespace: WS_NAMESPACE,
         schema: baseFrameSchema('activity:event'),
         transport: 'signal',
         producer: PRODUCER,
@@ -237,6 +265,7 @@ const WS_FRAME_DECLARATIONS: any[] = [
     // ---- pipeline family (gateway re-emits distributed-core BusEvents) ----
     {
         name: 'pipeline',
+        namespace: WS_NAMESPACE,
         schema: baseFrameSchema('pipeline'),
         transport: 'signal',
         producer: PRODUCER,
@@ -245,6 +274,7 @@ const WS_FRAME_DECLARATIONS: any[] = [
     },
     {
         name: 'pipeline:ack',
+        namespace: WS_NAMESPACE,
         schema: baseFrameSchema('pipeline:ack'),
         transport: 'signal',
         producer: PRODUCER,
@@ -253,6 +283,7 @@ const WS_FRAME_DECLARATIONS: any[] = [
     },
     {
         name: 'pipeline:event',
+        namespace: WS_NAMESPACE,
         schema: baseFrameSchema('pipeline:event', {
             eventType: { type: 'string', description: 'distributed-core BusEvent canonical name' },
             seq: { type: 'number' },
@@ -267,6 +298,7 @@ const WS_FRAME_DECLARATIONS: any[] = [
     },
     {
         name: 'pipeline:snapshot',
+        namespace: WS_NAMESPACE,
         schema: baseFrameSchema('pipeline:snapshot'),
         transport: 'signal',
         producer: PRODUCER,
@@ -275,6 +307,7 @@ const WS_FRAME_DECLARATIONS: any[] = [
     },
     {
         name: 'pipeline:history',
+        namespace: WS_NAMESPACE,
         schema: baseFrameSchema('pipeline:history'),
         transport: 'signal',
         producer: PRODUCER,
@@ -285,6 +318,7 @@ const WS_FRAME_DECLARATIONS: any[] = [
     // ---- ingest family ----
     {
         name: 'ingest',
+        namespace: WS_NAMESPACE,
         schema: baseFrameSchema('ingest'),
         transport: 'signal',
         producer: PRODUCER,
@@ -293,6 +327,7 @@ const WS_FRAME_DECLARATIONS: any[] = [
     },
     {
         name: 'ingest:event',
+        namespace: WS_NAMESPACE,
         schema: baseFrameSchema('ingest:event'),
         transport: 'signal',
         producer: PRODUCER,
@@ -303,6 +338,7 @@ const WS_FRAME_DECLARATIONS: any[] = [
     // ---- documents presence ----
     {
         name: 'documents:presence',
+        namespace: WS_NAMESPACE,
         schema: baseFrameSchema('documents:presence'),
         transport: 'signal',
         producer: PRODUCER,
@@ -313,6 +349,7 @@ const WS_FRAME_DECLARATIONS: any[] = [
     // ---- system error frame ----
     {
         name: 'error',
+        namespace: WS_NAMESPACE,
         schema: {
             type: 'object',
             properties: {
@@ -341,6 +378,7 @@ const WS_FRAME_DECLARATIONS: any[] = [
 const DOMAIN_EVENT_DECLARATIONS: any[] = [
     {
         name: 'activity.recorded',
+        namespace: 'activity',
         schema: {
             type: 'object',
             properties: {
@@ -429,6 +467,7 @@ async function declareGatewayEvents(catalog: { declare: (decl: any) => Promise<u
 
 export {
     PRODUCER,
+    WS_NAMESPACE,
     WS_FRAME_DECLARATIONS,
     DOMAIN_EVENT_DECLARATIONS,
     IMPORTED_PIPELINE_DECLARATIONS,

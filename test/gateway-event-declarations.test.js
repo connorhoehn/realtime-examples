@@ -19,6 +19,7 @@ const {
     IMPORTED_GATEWAY_SIGNAL_DECLARATIONS,
     ALL_DECLARATIONS,
     PRODUCER,
+    WS_NAMESPACE,
     declareGatewayEvents,
 } = require('../src/observability/gateway-event-declarations');
 
@@ -177,6 +178,69 @@ describe('gateway-event-declarations', () => {
             );
             const names = ALL_DECLARATIONS.map((d) => d.name);
             expect(new Set(names).size).toBe(names.length);
+        });
+    });
+
+    // ---- wave21-c: EC v0.3.12 namespace types adoption ----
+    describe('namespace field adoption (wave21-c / EC v0.3.12)', () => {
+        test('WS_NAMESPACE constant equals "ws"', () => {
+            expect(WS_NAMESPACE).toBe('ws');
+        });
+
+        test('every WS frame declaration carries namespace: "ws"', () => {
+            for (const decl of WS_FRAME_DECLARATIONS) {
+                expect(decl.namespace).toBe(WS_NAMESPACE);
+            }
+        });
+
+        test('activity.recorded domain event carries namespace: "activity"', () => {
+            const decl = DOMAIN_EVENT_DECLARATIONS.find((d) => d.name === 'activity.recorded');
+            expect(decl).toBeDefined();
+            expect(decl.namespace).toBe('activity');
+        });
+
+        test('imported gateway-signal declarations carry namespace: "ws" (EC v0.3.12)', () => {
+            // EC v0.3.12 added explicit namespace: 'ws' to all gatewaySignalDeclarations.
+            // If any are missing, the EC pin likely predates v0.3.12.
+            const missing = IMPORTED_GATEWAY_SIGNAL_DECLARATIONS.filter(
+                (d) => d.namespace !== 'ws',
+            );
+            expect(missing).toEqual([]);
+        });
+
+        test('registry.list({ namespace }) filters by namespace (EC v0.3.12 API)', () => {
+            // Smoke-test the EC v0.3.12 Registry.list({ namespace }) API with a
+            // local registry so the gateway's schema-scoping path in
+            // attachEventCatalog is exercised outside of message-router integration.
+            let Registry;
+            try {
+                ({ Registry } = require('@connorhoehn/event-catalog'));
+            } catch {
+                // If EC is unavailable (older install), skip gracefully.
+                return;
+            }
+            if (typeof Registry !== 'function') return;
+
+            const registry = new Registry();
+            for (const decl of WS_FRAME_DECLARATIONS) {
+                registry.declare(decl);
+            }
+            // Declare one non-ws event to confirm it's excluded.
+            registry.declare({
+                name: 'pipeline.approval.requested',
+                namespace: 'pipeline',
+                schema: { type: 'object' },
+                transport: 'durable',
+                producer: 'distributed-core',
+            });
+
+            const wsEntries = registry.list({ namespace: 'ws' });
+            expect(wsEntries.length).toBe(WS_FRAME_DECLARATIONS.length);
+            expect(wsEntries.every((e) => e.namespace === 'ws')).toBe(true);
+
+            const pipelineEntries = registry.list({ namespace: 'pipeline' });
+            expect(pipelineEntries.length).toBe(1);
+            expect(pipelineEntries[0].name).toBe('pipeline.approval.requested');
         });
     });
 

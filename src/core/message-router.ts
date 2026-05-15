@@ -979,16 +979,54 @@ class MessageRouter {
           : null;
 
       if (getDecls) {
+        // Phase E7 (EC v0.3.12): scope _declarationSchemas preload to the
+        // 'ws' namespace only. Outbound payload validation fires on frames
+        // the gateway sends to clients — pipeline inner events live in the
+        // 'pipeline' namespace and are never emitted bare as top-level WS
+        // frames. Scoping keeps the schema map lean and avoids false-positive
+        // validation warnings when the broad declared-events set is walked.
+        //
+        // When registry.list supports namespace filtering (v0.3.12+), we
+        // make two passes: one for all event names (broad declared-events
+        // snapshot) and one for ws-only schemas. For older registries that
+        // don't support namespace filtering, fall back to the old broad walk.
+        const supportsNamespaceFilter =
+          typeof registry.list === 'function' &&
+          (() => {
+            try {
+              registry.list({ namespace: '_probe_' });
+              return true;
+            } catch {
+              return false;
+            }
+          })();
+
         for (const decl of getDecls()) {
           if (!decl || typeof decl.name !== 'string') continue;
           names.add(decl.name);
-          // wave20-c1: stash non-empty schemas for payload validation.
-          if (
-            decl.schema &&
-            typeof decl.schema === 'object' &&
-            Object.keys(decl.schema).length > 0
-          ) {
-            this._declarationSchemas.set(decl.name, decl.schema as Record<string, unknown>);
+          if (!supportsNamespaceFilter) {
+            // Legacy path: pre-load all schemas as before (wave20-c1 behaviour).
+            if (
+              decl.schema &&
+              typeof decl.schema === 'object' &&
+              Object.keys(decl.schema).length > 0
+            ) {
+              this._declarationSchemas.set(decl.name, decl.schema as Record<string, unknown>);
+            }
+          }
+        }
+
+        if (supportsNamespaceFilter) {
+          // Namespace-scoped schema preload: only 'ws' frames need outbound validation.
+          for (const decl of registry.list({ namespace: 'ws' }) as any[]) {
+            if (!decl || typeof decl.name !== 'string') continue;
+            if (
+              decl.schema &&
+              typeof decl.schema === 'object' &&
+              Object.keys(decl.schema).length > 0
+            ) {
+              this._declarationSchemas.set(decl.name, decl.schema as Record<string, unknown>);
+            }
           }
         }
       } else {
