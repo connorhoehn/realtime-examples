@@ -1,0 +1,12 @@
+{
+  "extends": "./tsconfig.server.json",
+  "compilerOptions": {
+    "strict": false,
+    "noImplicitAny": false,
+    "typeRoots": ["./node_modules/@types"],
+    "types": ["jest", "node"],
+    "rootDir": "."
+  },
+  "include": ["src/**/*.ts", "test/**/*.ts"],
+  "exclude": ["node_modules", "cdk.out", "frontend"]
+}

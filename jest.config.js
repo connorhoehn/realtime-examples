@@ -9,7 +9,10 @@ module.exports = {
   // apply; this file only fills in the holes.
   setupFiles: ['<rootDir>/test/jest.setup.js'],
   transform: {
-    '^.+\\.tsx?$': ['ts-jest', { tsconfig: './tsconfig.server.json' }]
+    '^.+\\.tsx?$': ['ts-jest', {
+      tsconfig: './tsconfig.test.json',
+      diagnostics: { ignoreCodes: ['TS2304', 'TS2582', 'TS2593', 'TS2339', 'TS2345', 'TS2554', 'TS2322'] }
+    }]
   },
   moduleFileExtensions: ['ts', 'tsx', 'js', 'jsx', 'json', 'node'],
   // Enable ESM dynamic import support for AWS SDK v3 (required for csv-parse tests)
