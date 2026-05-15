@@ -12,6 +12,17 @@ import {
   buildBroadcastEnvelope,
   broadcastRedisChannel,
 } from '@connorhoehn/event-catalog';
+// wave20-d1: operation timeout wrapper for critical async paths (Redis publish).
+// Uses require() so CommonJS module resolution path in tsconfig.server.json
+// can find it without needing full NodeNext exports-map support.
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { withOperationTimeout, OperationTimeoutError } = require('distributed-core') as {
+  withOperationTimeout: <T>(fn: (signal: AbortSignal) => Promise<T>, timeoutMs: number) => Promise<T>;
+  OperationTimeoutError: new (timeoutMs: number) => Error;
+};
+// Timeout constants for Redis publish operations (wave20-d1).
+const REDIS_PUBLISH_TIMEOUT_MS = 5_000;
+const REDIS_SUBSCRIBE_TIMEOUT_MS = 5_000;
 // wave19-b2: JSON schema validator for inbound frame warn-mode validation.
 // JsonSchemaValidator is a lightweight validator (ajv when available, hand-rolled
 // fallback otherwise) that does NOT add a mandatory ajv peer-dep.
@@ -686,10 +697,11 @@ class MessageRouter {
         targetNodes,
       });
 
-      // Publish to Redis with node targeting
-      await this.redisPublisher.publish(
-        channelMessageRedisChannel(channel),
-        JSON.stringify(routedMessage),
+      // Publish to Redis with node targeting (wave20-d1: timeout guard)
+      const _channelPayload = JSON.stringify(routedMessage);
+      await withOperationTimeout(
+        () => this.redisPublisher.publish(channelMessageRedisChannel(channel), _channelPayload),
+        REDIS_PUBLISH_TIMEOUT_MS,
       );
 
       this.logger.debug('Message routed to nodes', { channel, targetNodeCount: targetNodes.length });
@@ -733,9 +745,11 @@ class MessageRouter {
         fromNode: this.nodeManager.nodeId,
         targetNode,
       });
-      await this.redisPublisher.publish(
-        directMessageRedisChannel(targetNode),
-        JSON.stringify(routedMessage),
+      // wave20-d1: timeout guard for direct-message publish
+      const _directPayload = JSON.stringify(routedMessage);
+      await withOperationTimeout(
+        () => this.redisPublisher.publish(directMessageRedisChannel(targetNode), _directPayload),
+        REDIS_PUBLISH_TIMEOUT_MS,
       );
 
       this.logger.debug('Direct message sent to client', { clientId, targetNode });
@@ -766,7 +780,12 @@ class MessageRouter {
         fromNode: this.nodeManager.nodeId,
       });
       // Broadcast to all nodes (remote nodes only — local already handled above)
-      await this.redisPublisher.publish(broadcastRedisChannel, JSON.stringify(routedMessage));
+      // wave20-d1: timeout guard for broadcast publish
+      const _broadcastPayload = JSON.stringify(routedMessage);
+      await withOperationTimeout(
+        () => this.redisPublisher.publish(broadcastRedisChannel, _broadcastPayload),
+        REDIS_PUBLISH_TIMEOUT_MS,
+      );
 
       this.logger.debug('Message broadcasted to all nodes');
     } catch (error: any) {
@@ -825,12 +844,18 @@ class MessageRouter {
     if (!this.redisSubscriber) return;
 
     try {
-      // Subscribe to direct messages for this node
+      // Subscribe to direct messages for this node (wave20-d1: timeout guard)
       const directChannel = `websocket:direct:${this.nodeManager.nodeId}`;
-      await this.redisSubscriber.subscribe(directChannel, this.handleDirectMessage.bind(this));
+      await withOperationTimeout(
+        () => this.redisSubscriber.subscribe(directChannel, this.handleDirectMessage.bind(this)),
+        REDIS_SUBSCRIBE_TIMEOUT_MS,
+      );
 
-      // Subscribe to broadcast messages
-      await this.redisSubscriber.subscribe('websocket:broadcast:all', this.handleBroadcastMessage.bind(this));
+      // Subscribe to broadcast messages (wave20-d1: timeout guard)
+      await withOperationTimeout(
+        () => this.redisSubscriber.subscribe('websocket:broadcast:all', this.handleBroadcastMessage.bind(this)),
+        REDIS_SUBSCRIBE_TIMEOUT_MS,
+      );
 
       this.logger.info('Node message handlers setup', { nodeId: this.nodeManager.nodeId });
     } catch (error: any) {
@@ -859,7 +884,11 @@ class MessageRouter {
 
     try {
       const redisChannel = `websocket:route:${channel}`;
-      await this.redisSubscriber.subscribe(redisChannel, this.handleChannelMessage.bind(this));
+      // wave20-d1: timeout guard for per-channel subscribe
+      await withOperationTimeout(
+        () => this.redisSubscriber.subscribe(redisChannel, this.handleChannelMessage.bind(this)),
+        REDIS_SUBSCRIBE_TIMEOUT_MS,
+      );
       this.subscribedChannels.add(channel);
 
       this.logger.debug('Subscribed to Redis channel', { redisChannel });
