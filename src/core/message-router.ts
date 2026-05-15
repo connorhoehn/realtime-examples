@@ -6,11 +6,19 @@ import { BROADCAST_BATCH_SIZE } from '../config/constants';
 import {
   buildChannelMessageEnvelope,
   channelMessageRedisChannel,
+  channelMessageEnvelopeSchema,
   buildDirectMessageEnvelope,
   directMessageRedisChannel,
   buildBroadcastEnvelope,
   broadcastRedisChannel,
 } from '@connorhoehn/event-catalog';
+// wave19-b2: JSON schema validator for inbound frame warn-mode validation.
+// JsonSchemaValidator is a lightweight validator (ajv when available, hand-rolled
+// fallback otherwise) that does NOT add a mandatory ajv peer-dep.
+// Use require() so the CommonJS module resolution path in tsconfig.server.json
+// can find it without needing full NodeNext exports-map support.
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { JsonSchemaValidator } = require('distributed-core/messaging-queue') as { JsonSchemaValidator: new () => { validate(schema: unknown, payload: unknown): { ok: boolean; errors?: readonly { path: string; message: string }[] } } };
 
 /**
  * Handles intelligent message routing in a distributed WebSocket system
@@ -73,6 +81,7 @@ class MessageRouter {
     warned: number;
     thrown: number;
   };
+  _inboundValidator: any;
 
   constructor(nodeManager: any, redisPublisher: any, redisSubscriber: any, logger: any, sessionService: any = null) {
     this.nodeManager = nodeManager;
@@ -155,6 +164,12 @@ class MessageRouter {
       warned: 0,
       thrown: 0,
     };
+
+    // ---- wave19-b2: inbound frame warn-mode validation --------------
+    // Initialized once; validates frames that carry type:'channel_message'
+    // (the Redis pub/sub envelope shape) against the canonical JSON schema.
+    // Warn-only — never rejects; purpose is drift detection.
+    this._inboundValidator = new JsonSchemaValidator();
 
     this.setupRedisHealthMonitoring();
     this.setupNodeMessageHandlers();
@@ -426,6 +441,23 @@ class MessageRouter {
     try {
       // Parse JSON
       const message = JSON.parse(rawMessage);
+
+      // ---- wave19-b2: inbound frame validation (warn-mode) ----------
+      // Validate channel_message envelopes against the canonical schema.
+      // Only frames with type:'channel_message' are validated here — client
+      // frames (service/action shape) are covered by validateStructure below.
+      // Warn-only: log schema violations but never reject the message.
+      if (message && typeof message === 'object' && message.type === 'channel_message') {
+        const schemaResult = this._inboundValidator.validate(channelMessageEnvelopeSchema, message);
+        if (!schemaResult.ok) {
+          this.logger.warn && this.logger.warn(
+            'Inbound frame failed schema validation',
+            { errors: schemaResult.errors, clientId, frameType: message.type },
+          );
+          // do NOT throw — warn-mode only
+        }
+      }
+      // ---------------------------------------------------------------
 
       // Validate structure (service + action required, service whitelist)
       this.validator.validateStructure(message);
