@@ -82,6 +82,24 @@ class MessageRouter {
     thrown: number;
   };
   _inboundValidator: any;
+  // ---- wave20-c1: outbound signal payload validation ----------------------
+  // Pre-loaded schemas from all registered EventDeclarations that carry a
+  // non-empty `schema` field. Populated at attachEventCatalog() time.
+  // Key: declaration.name  Value: declaration.schema
+  _declarationSchemas: Map<string, Record<string, unknown>>;
+  // Dedicated JsonSchemaValidator for outbound payload validation. Uses
+  // schema-direct API (validate(schema, payload)) so no separate "register by
+  // name" step is needed; schemas are stored in _declarationSchemas above.
+  _payloadValidator: any;
+  // Metrics for the payload validation path (separate from the catalog frame
+  // validation counters already tracked in _catalogValidationMetrics).
+  _payloadValidationMetrics: {
+    checks: number;
+    schemaNotFound: number;
+    ok: number;
+    warned: number;
+    thrown: number;
+  };
 
   constructor(nodeManager: any, redisPublisher: any, redisSubscriber: any, logger: any, sessionService: any = null) {
     this.nodeManager = nodeManager;
@@ -170,6 +188,19 @@ class MessageRouter {
     // (the Redis pub/sub envelope shape) against the canonical JSON schema.
     // Warn-only — never rejects; purpose is drift detection.
     this._inboundValidator = new JsonSchemaValidator();
+
+    // ---- wave20-c1: outbound signal payload validation --------------
+    // Pre-loaded at attachEventCatalog() time from declaration.schema fields.
+    // Zero-cost when the catalog is not attached.
+    this._declarationSchemas = new Map();
+    this._payloadValidator = new JsonSchemaValidator();
+    this._payloadValidationMetrics = {
+      checks: 0,
+      schemaNotFound: 0, // event had no schema or was not declared
+      ok: 0,
+      warned: 0,
+      thrown: 0,
+    };
 
     this.setupRedisHealthMonitoring();
     this.setupNodeMessageHandlers();
@@ -539,6 +570,14 @@ class MessageRouter {
     // ---- wave4-gw-6: catalog validation (zero cost when off) -------------
     if (this._eventCatalog && this._catalogValidationMode !== 'off') {
       this._validateFrameAgainstCatalog(channel, message);
+      // wave20-c1: payload validation against pre-loaded declaration schemas.
+      // Only runs when a catalog is attached and validation is not off.
+      // Handles both ws.* per-action declarations and frame-level declarations.
+      const eventType = message && typeof message === 'object'
+        ? (message as any).type : undefined;
+      if (typeof eventType === 'string' && eventType.length > 0) {
+        this._validatePayloadAgainstDeclaration(eventType, message);
+      }
     }
     // ---------------------------------------------------------------------
 
@@ -895,26 +934,44 @@ class MessageRouter {
     this._eventCatalog = catalog;
     this._catalogValidationMode = this._resolveCatalogValidationMode();
 
-    // Snapshot the declared event names.
+    // Snapshot the declared event names AND pre-load payload schemas in a
+    // single registry.getRegistry() call (wave20-c1 merged the two formerly
+    // separate walks to avoid double-calling getRegistry()).
     try {
       const registry = catalog.getRegistry();
       const names = new Set<string>();
-      if (typeof registry.list === 'function') {
-        for (const decl of registry.list()) {
-          if (decl && typeof decl.name === 'string') names.add(decl.name);
+
+      // Determine the iteration strategy (list > all > entries).
+      const getDecls: (() => Iterable<any>) | null =
+        typeof registry.list === 'function' ? () => registry.list()
+        : typeof registry.all === 'function' ? () => registry.all()
+        : typeof registry.entries === 'function'
+          ? () => { const pairs: any[] = []; for (const [n] of registry.entries()) pairs.push({ name: n }); return pairs; }
+          : null;
+
+      if (getDecls) {
+        for (const decl of getDecls()) {
+          if (!decl || typeof decl.name !== 'string') continue;
+          names.add(decl.name);
+          // wave20-c1: stash non-empty schemas for payload validation.
+          if (
+            decl.schema &&
+            typeof decl.schema === 'object' &&
+            Object.keys(decl.schema).length > 0
+          ) {
+            this._declarationSchemas.set(decl.name, decl.schema as Record<string, unknown>);
+          }
         }
-      } else if (typeof registry.all === 'function') {
-        for (const decl of registry.all()) {
-          if (decl && typeof decl.name === 'string') names.add(decl.name);
-        }
-      } else if (typeof registry.entries === 'function') {
+      } else {
+        // Fallback for entries-only registries that can't easily yield decls.
         for (const [name] of registry.entries()) names.add(name);
       }
+
       this._catalogDeclaredEvents = names;
     } catch (err: any) {
       this._catalogDeclaredEvents = null; // fall through to per-call lookup
       this.logger.debug && this.logger.debug(
-        'attachEventCatalog: declared-events snapshot failed',
+        'attachEventCatalog: declared-events snapshot/schema pre-load failed',
         { error: err && err.message },
       );
     }
@@ -925,6 +982,7 @@ class MessageRouter {
         mode: this._catalogValidationMode,
         declaredEventCount: this._catalogDeclaredEvents
           ? this._catalogDeclaredEvents.size : 'unknown',
+        payloadSchemaCount: this._declarationSchemas.size,
       },
     );
   }
@@ -997,6 +1055,66 @@ class MessageRouter {
     this.logger.warn && this.logger.warn(
       'catalog validation failed (warn mode)',
       { channel, eventName, errors: errorMsgs },
+    );
+  }
+
+  /**
+   * wave20-c1: validate an outbound signal frame payload against the
+   * pre-loaded EventDeclaration schema for the given event type.
+   *
+   * Called from sendToChannel() immediately after _validateFrameAgainstCatalog
+   * when a catalog is attached. Zero-cost when no schema is registered for
+   * the event type (unknown events, type-level umbrella declarations without
+   * a per-action schema, etc.).
+   *
+   * Mode is controlled by WSG_CATALOG_VALIDATION (same env as frame check):
+   *   - warn (default): log warning on failure, do not throw
+   *   - strict:         throw to reject the outbound frame
+   *   - off:            skip entirely (guarded by caller)
+   *
+   * @param eventType - Value of message.type (declaration name)
+   * @param message   - The full outbound frame
+   */
+  private _validatePayloadAgainstDeclaration(eventType: string, message: unknown): void {
+    const schema = this._declarationSchemas.get(eventType);
+    if (!schema) {
+      this._payloadValidationMetrics.schemaNotFound++;
+      return;
+    }
+
+    this._payloadValidationMetrics.checks++;
+
+    let result: { ok: boolean; errors?: ReadonlyArray<{ path: string; message: string }> };
+    try {
+      result = this._payloadValidator.validate(schema, message);
+    } catch (err: any) {
+      // Validator infrastructure error — absorb silently to never break sendToChannel.
+      this.logger.debug && this.logger.debug(
+        'outbound payload validator infrastructure error',
+        { eventType, error: err && err.message },
+      );
+      return;
+    }
+
+    if (result.ok) {
+      this._payloadValidationMetrics.ok++;
+      return;
+    }
+
+    const errorMsgs = (result.errors ?? []).map((e: any) => e.message).join('; ') || 'unknown error';
+    const mode = this._catalogValidationMode;
+
+    if (mode === 'strict') {
+      this._payloadValidationMetrics.thrown++;
+      throw new Error(
+        `[message-router] outbound payload validation failed for "${eventType}": ${errorMsgs}`,
+      );
+    }
+
+    this._payloadValidationMetrics.warned++;
+    this.logger.warn && this.logger.warn(
+      'Outbound signal payload failed schema validation',
+      { eventType, errors: errorMsgs },
     );
   }
 
