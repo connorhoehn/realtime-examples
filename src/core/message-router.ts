@@ -6,6 +6,10 @@ import { BROADCAST_BATCH_SIZE } from '../config/constants';
 import {
   buildChannelMessageEnvelope,
   channelMessageRedisChannel,
+  buildDirectMessageEnvelope,
+  directMessageRedisChannel,
+  buildBroadcastEnvelope,
+  broadcastRedisChannel,
 } from '@connorhoehn/event-catalog';
 
 /**
@@ -648,18 +652,20 @@ class MessageRouter {
         return false;
       }
 
-      const routedMessage = {
-        type: this.messageTypes.DIRECT_MESSAGE,
+      // wave18-c — use the shared builder + Redis channel helper. The
+      // shape is identical to the prior hand-rolled object; the import
+      // anchors a single source of truth in @connorhoehn/event-catalog
+      // so producers in other repos can't drift.
+      const routedMessage = buildDirectMessageEnvelope({
         clientId,
         message,
         fromNode: this.nodeManager.nodeId,
         targetNode,
-        timestamp: new Date().toISOString(),
-      };
-
-      // Publish to the specific node's direct message channel
-      const redisChannel = `websocket:direct:${targetNode}`;
-      await this.redisPublisher.publish(redisChannel, JSON.stringify(routedMessage));
+      });
+      await this.redisPublisher.publish(
+        directMessageRedisChannel(targetNode),
+        JSON.stringify(routedMessage),
+      );
 
       this.logger.debug('Direct message sent to client', { clientId, targetNode });
       return true;
@@ -681,16 +687,15 @@ class MessageRouter {
     }
 
     try {
-      const routedMessage = {
-        type: this.messageTypes.BROADCAST,
+      // wave18-c — shared broadcast builder + fixed Redis channel
+      // constant from @connorhoehn/event-catalog.
+      const routedMessage = buildBroadcastEnvelope({
         message,
         excludeClientId,
         fromNode: this.nodeManager.nodeId,
-        timestamp: new Date().toISOString(),
-      };
-
+      });
       // Broadcast to all nodes (remote nodes only — local already handled above)
-      await this.redisPublisher.publish('websocket:broadcast:all', JSON.stringify(routedMessage));
+      await this.redisPublisher.publish(broadcastRedisChannel, JSON.stringify(routedMessage));
 
       this.logger.debug('Message broadcasted to all nodes');
     } catch (error: any) {
