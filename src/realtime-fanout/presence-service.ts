@@ -595,29 +595,18 @@ class PresenceService {
         // Check if Redis is available
         const redisAvailable = this.messageRouter && this.messageRouter.redisAvailable !== false;
 
-        // Broadcast to all channels the client is in
+        // messageRouter is always present; local-only mode is not supported.
         for (const channel of channels) {
-            if (this.isDistributed) {
-                // MessageRouter will handle fallback to local-only broadcast if Redis is down
-                await this.messageRouter.sendToChannel(
-                    `presence:${channel}`,
-                    message,
-                    clientId
-                );
-            } else {
-                await this.broadcastToLocalClients(channel, message, clientId);
-            }
+            await this.messageRouter.sendToChannel(
+                `presence:${channel}`,
+                message,
+                clientId
+            );
         }
 
         if (!redisAvailable && channels.length > 0) {
             this.logger.debug(`Redis unavailable, presence update local only`);
         }
-    }
-
-    async broadcastToLocalClients(_channel: string, _message: any, _excludeClientId: string): Promise<void> {
-        // This method would need to be implemented if we support local-only mode
-        // For now, we'll assume we're always in distributed mode with messageRouter
-        this.logger.warn('Local-only mode not implemented for presence service');
     }
 
     startPresenceHeartbeat(): void {
@@ -699,11 +688,8 @@ class PresenceService {
     }
 
     sendToClient(clientId: string, message: any): void {
-        if (this.messageRouter) {
-            this.messageRouter.sendToClient(clientId, message);
-        } else {
-            this.logger.warn(`Cannot send message to client ${clientId}: no message router`);
-        }
+        if (!this.messageRouter) throw new Error('PresenceService: messageRouter is required');
+        this.messageRouter.sendToClient(clientId, message);
     }
 
     sendError(clientId: string, message: string, errorCode: any = ErrorCodes.SERVICE_INTERNAL_ERROR): void {
@@ -768,13 +754,11 @@ class PresenceService {
                     timestamp: new Date().toISOString()
                 };
                 for (const channel of channels) {
-                    if (this.messageRouter) {
-                        await this.messageRouter.sendToChannel(
-                            `presence:${channel}`,
-                            offlineMsg,
-                            clientId
-                        );
-                    }
+                    await this.messageRouter.sendToChannel(
+                        `presence:${channel}`,
+                        offlineMsg,
+                        clientId
+                    );
                 }
             }
 

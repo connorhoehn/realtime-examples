@@ -411,31 +411,17 @@ class CursorService {
             timestamp: new Date().toISOString()
         };
 
-        if (this.isDistributed) {
-            // In distributed mode, publish to Redis channel
-            await this.messageRouter.sendToChannel(
-                `cursor:${channel}`,
-                message,
-                excludeClientId
-            );
-        } else {
-            // In local mode, broadcast directly to local clients
-            await this.broadcastToLocalClients(channel, message, excludeClientId);
-        }
-    }
-
-    async broadcastToLocalClients(_channel: string, _message: any, _excludeClientId?: string) {
-        // This method would need to be implemented if we support local-only mode
-        // For now, we'll assume we're always in distributed mode with messageRouter
-        this.logger.warn('Local-only mode not implemented for cursor service');
+        // messageRouter is always present; local-only mode is not supported.
+        await this.messageRouter.sendToChannel(
+            `cursor:${channel}`,
+            message,
+            excludeClientId
+        );
     }
 
     sendToClient(clientId: string, message: any) {
-        if (this.messageRouter) {
-            this.messageRouter.sendToClient(clientId, message);
-        } else {
-            this.logger.warn(`Cannot send message to client ${clientId}: no message router`);
-        }
+        if (!this.messageRouter) throw new Error('CursorService: messageRouter is required');
+        this.messageRouter.sendToClient(clientId, message);
     }
 
     sendError(clientId: string, message: string, errorCode: any = ErrorCodes.SERVICE_INTERNAL_ERROR) {

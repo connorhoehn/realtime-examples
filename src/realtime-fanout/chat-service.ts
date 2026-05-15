@@ -450,30 +450,13 @@ class ChatService {
             timestamp: new Date().toISOString()
         };
 
-        if (this.isDistributed) {
-            // Check if Redis is available
-            const redisAvailable = this.messageRouter.redisAvailable !== false;
+        // messageRouter is always present; local-only mode is not supported.
+        const redisAvailable = this.messageRouter.redisAvailable !== false;
+        await this.messageRouter.sendToChannel(channel, broadcastMessage);
 
-            // In distributed mode, publish to Redis channel
-            // MessageRouter will handle fallback to local-only broadcast if Redis is down
-            await this.messageRouter.sendToChannel(
-                channel,
-                broadcastMessage
-            );
-
-            if (!redisAvailable) {
-                this.logger.debug(`Redis unavailable, message delivered to local clients only`);
-            }
-        } else {
-            // In local mode, broadcast directly to local clients
-            await this.broadcastToLocalClients(channel, broadcastMessage);
+        if (!redisAvailable) {
+            this.logger.debug(`Redis unavailable, message delivered to local clients only`);
         }
-    }
-
-    async broadcastToLocalClients(_channel: string, _message: any): Promise<void> {
-        // This method would need to be implemented if we support local-only mode
-        // For now, we'll assume we're always in distributed mode with messageRouter
-        this.logger.warn('Local-only mode not implemented for chat service');
     }
 
     generateMessageId(): string {
@@ -481,11 +464,8 @@ class ChatService {
     }
 
     sendToClient(clientId: string, message: any): void {
-        if (this.messageRouter) {
-            this.messageRouter.sendToClient(clientId, message);
-        } else {
-            this.logger.warn(`Cannot send message to client ${clientId}: no message router`);
-        }
+        if (!this.messageRouter) throw new Error('ChatService: messageRouter is required');
+        this.messageRouter.sendToClient(clientId, message);
     }
 
     sendError(clientId: string, message: string, errorCode: any = ErrorCodes.SERVICE_INTERNAL_ERROR): void {
