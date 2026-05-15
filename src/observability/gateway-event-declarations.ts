@@ -26,10 +26,17 @@
 // not the producer — `producer` on each import is `distributed-core`
 // (and/or `platform-api` for the durable side of approvals).
 //
+// wave19-b1: also pull the canonical gatewaySignalDeclarations from
+// event-catalog. These are per-action granular declarations (e.g.
+// `ws.chat.message`, `ws.cursor.update`) that complement the
+// broader type-level WS_FRAME_DECLARATIONS (e.g. `chat`, `cursor`).
+// Sourced from event-catalog/declarations/gateway-signal.ts.
+//
 // Wrap the require so older versions of `@connorhoehn/event-catalog`
 // (pre-wave1 — exports only EventCatalog/envelopes) degrade gracefully:
 // the gateway keeps booting, just without the inner-event declarations.
 let importedPipelineDeclarations: any[] = [];
+let importedGatewaySignalDeclarations: any[] = [];
 try {
     // eslint-disable-next-line global-require
     const ec = require('@connorhoehn/event-catalog') as any;
@@ -39,8 +46,28 @@ try {
     if (Array.isArray(ec.pipelineP1Declarations)) {
         importedPipelineDeclarations = importedPipelineDeclarations.concat(ec.pipelineP1Declarations);
     }
+    // wave19-b1: gateway-signal declarations — live in the declarations
+    // sub-module (not re-exported from the main index). The package exports
+    // map only exposes '.', so we resolve the dist root via require.resolve
+    // and require the declarations file directly. Graceful fallback for older
+    // builds without gateway-signal.ts.
+    try {
+        // eslint-disable-next-line global-require
+        const path = require('path') as typeof import('path');
+        // eslint-disable-next-line global-require
+        const ecDist = path.dirname(require.resolve('@connorhoehn/event-catalog'));
+        // eslint-disable-next-line global-require
+        const ecDecls = require(path.join(ecDist, 'declarations/index')) as any;
+        if (Array.isArray(ecDecls.gatewaySignalDeclarations)) {
+            importedGatewaySignalDeclarations = ecDecls.gatewaySignalDeclarations;
+        }
+    } catch (_declErr) {
+        // Older builds without gateway-signal.ts — degrade silently.
+        importedGatewaySignalDeclarations = [];
+    }
 } catch (_err) {
     importedPipelineDeclarations = [];
+    importedGatewaySignalDeclarations = [];
 }
 
 const PRODUCER = 'websocket-gateway';
@@ -344,6 +371,20 @@ const DOMAIN_EVENT_DECLARATIONS: any[] = [
  */
 const IMPORTED_PIPELINE_DECLARATIONS: any[] = importedPipelineDeclarations;
 
+/**
+ * IMPORTED GATEWAY SIGNAL DECLARATIONS — per-action granular WS frame
+ * declarations pulled from `@connorhoehn/event-catalog` (wave19-b1).
+ * These are the canonical 50+ per-action signal declarations (e.g.
+ * `ws.chat.message`, `ws.cursor.update`, `ws.activity.event`) that live
+ * in `event-catalog/src/declarations/gateway-signal.ts` as the single
+ * source of truth.
+ *
+ * These complement WS_FRAME_DECLARATIONS (broad type-level entries like
+ * `chat`, `cursor`) with granular per-action entries used for topology
+ * tracing and E4 strict-mode enforcement.
+ */
+const IMPORTED_GATEWAY_SIGNAL_DECLARATIONS: any[] = importedGatewaySignalDeclarations;
+
 /** Backwards-compat alias — gateway-owned categories combined. */
 const GATEWAY_EVENT_DECLARATIONS: any[] = [
     ...WS_FRAME_DECLARATIONS,
@@ -352,12 +393,14 @@ const GATEWAY_EVENT_DECLARATIONS: any[] = [
 
 /**
  * Full declaration set the gateway registers on startup — gateway-owned
- * frames + domain events PLUS the imported pipeline inner-event schemas.
+ * frames + domain events PLUS the imported pipeline inner-event schemas
+ * PLUS the per-action gateway-signal declarations from event-catalog.
  * Iteration order is stable: gateway-local first, then imports.
  */
 const ALL_DECLARATIONS: any[] = [
     ...GATEWAY_EVENT_DECLARATIONS,
     ...IMPORTED_PIPELINE_DECLARATIONS,
+    ...IMPORTED_GATEWAY_SIGNAL_DECLARATIONS,
 ];
 
 /**
@@ -381,6 +424,7 @@ export {
     WS_FRAME_DECLARATIONS,
     DOMAIN_EVENT_DECLARATIONS,
     IMPORTED_PIPELINE_DECLARATIONS,
+    IMPORTED_GATEWAY_SIGNAL_DECLARATIONS,
     GATEWAY_EVENT_DECLARATIONS,
     ALL_DECLARATIONS,
     declareGatewayEvents,

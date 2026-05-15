@@ -28,6 +28,7 @@ import {
     ALL_DECLARATIONS,
     GATEWAY_EVENT_DECLARATIONS,
     IMPORTED_PIPELINE_DECLARATIONS,
+    IMPORTED_GATEWAY_SIGNAL_DECLARATIONS,
     declareGatewayEvents,
 } from './gateway-event-declarations';
 
@@ -111,7 +112,8 @@ async function start({
         logger.info(
             `[event-catalog] declared ${ALL_DECLARATIONS.length} events `
             + `(${GATEWAY_EVENT_DECLARATIONS.length} gateway-owned + `
-            + `${IMPORTED_PIPELINE_DECLARATIONS.length} imported from event-catalog)`,
+            + `${IMPORTED_PIPELINE_DECLARATIONS.length} pipeline + `
+            + `${IMPORTED_GATEWAY_SIGNAL_DECLARATIONS.length} gateway-signal from event-catalog)`,
             { registryUrl: registryUrl || '(none)' },
         );
     } catch (err: any) {

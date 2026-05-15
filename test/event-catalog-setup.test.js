@@ -9,6 +9,7 @@ const { start, resolveRedisUrl } = require('../src/observability/event-catalog-s
 const {
     GATEWAY_EVENT_DECLARATIONS,
     IMPORTED_PIPELINE_DECLARATIONS,
+    IMPORTED_GATEWAY_SIGNAL_DECLARATIONS,
     ALL_DECLARATIONS,
 } = require('../src/observability/gateway-event-declarations');
 
@@ -62,10 +63,12 @@ describe('event-catalog-setup.start', () => {
         expect(catalog).toBeInstanceOf(FakeCatalog);
         expect(calls.construct).toBe(1);
         expect(calls.connect).toBe(1);
-        // wave2-gw-4: declare-all now spans gateway-owned + imported pipeline decls
+        // wave19-b1: declare-all now spans gateway-owned + pipeline + gateway-signal decls
         expect(calls.declare).toHaveLength(ALL_DECLARATIONS.length);
         expect(calls.declare.length).toBe(
-            GATEWAY_EVENT_DECLARATIONS.length + IMPORTED_PIPELINE_DECLARATIONS.length,
+            GATEWAY_EVENT_DECLARATIONS.length
+            + IMPORTED_PIPELINE_DECLARATIONS.length
+            + IMPORTED_GATEWAY_SIGNAL_DECLARATIONS.length,
         );
         const cfg = getLastConfig();
         expect(cfg.redis.url).toBe('redis://localhost:6379');

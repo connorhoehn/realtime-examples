@@ -16,6 +16,7 @@ const {
     WS_FRAME_DECLARATIONS,
     DOMAIN_EVENT_DECLARATIONS,
     IMPORTED_PIPELINE_DECLARATIONS,
+    IMPORTED_GATEWAY_SIGNAL_DECLARATIONS,
     ALL_DECLARATIONS,
     PRODUCER,
     declareGatewayEvents,
@@ -162,12 +163,68 @@ describe('gateway-event-declarations', () => {
             }
         });
 
-        test('ALL_DECLARATIONS = gateway-owned + imported, no duplicate names', () => {
+        test('ALL_DECLARATIONS = gateway-owned + pipeline + gateway-signal, no duplicate names', () => {
             expect(ALL_DECLARATIONS.length).toBe(
-                GATEWAY_EVENT_DECLARATIONS.length + IMPORTED_PIPELINE_DECLARATIONS.length,
+                GATEWAY_EVENT_DECLARATIONS.length
+                + IMPORTED_PIPELINE_DECLARATIONS.length
+                + IMPORTED_GATEWAY_SIGNAL_DECLARATIONS.length,
             );
             const names = ALL_DECLARATIONS.map((d) => d.name);
             expect(new Set(names).size).toBe(names.length);
+        });
+    });
+
+    // ---- wave19-b1: gateway-signal declarations from event-catalog ----
+    describe('imported gateway-signal declarations (wave19-b1)', () => {
+        test('imports at least 41 per-action signal declarations', () => {
+            // Confirms the event-catalog pin exposes gatewaySignalDeclarations.
+            // If this drops to 0, either the pin regressed or the library stopped
+            // exporting the gateway-signal declarations file.
+            expect(IMPORTED_GATEWAY_SIGNAL_DECLARATIONS.length).toBeGreaterThanOrEqual(41);
+        });
+
+        test('key declarations are findable by canonical name', () => {
+            const names = new Set(IMPORTED_GATEWAY_SIGNAL_DECLARATIONS.map((d) => d.name));
+            // Core per-action declarations that every consumer depends on.
+            expect(names.has('ws.chat.message')).toBe(true);
+            expect(names.has('ws.activity.event')).toBe(true);
+            expect(names.has('ws.cursor.update')).toBe(true);
+        });
+
+        test('all imported gateway-signal declarations have transport: "signal"', () => {
+            for (const decl of IMPORTED_GATEWAY_SIGNAL_DECLARATIONS) {
+                expect(decl.transport).toBe('signal');
+            }
+        });
+
+        test('all imported gateway-signal declarations have producer: websocket-gateway', () => {
+            for (const decl of IMPORTED_GATEWAY_SIGNAL_DECLARATIONS) {
+                const producers = Array.isArray(decl.producer)
+                    ? decl.producer
+                    : [decl.producer];
+                expect(producers).toContain('websocket-gateway');
+            }
+        });
+
+        test('no gateway-signal declaration overlaps a gateway-owned WS_FRAME name', () => {
+            // WS_FRAME_DECLARATIONS uses broad type-level names (e.g. 'chat', 'cursor').
+            // IMPORTED_GATEWAY_SIGNAL_DECLARATIONS uses per-action names (e.g. 'ws.chat.message').
+            // They must not collide.
+            const frameNames = new Set(GATEWAY_EVENT_DECLARATIONS.map((d) => d.name));
+            const overlapping = IMPORTED_GATEWAY_SIGNAL_DECLARATIONS
+                .map((d) => d.name)
+                .filter((n) => frameNames.has(n));
+            expect(overlapping).toEqual([]);
+        });
+
+        test('declareGatewayEvents registers gateway-signal declarations', async () => {
+            const registered = [];
+            const fakeCatalog = { declare: async (decl) => { registered.push(decl.name); } };
+            await declareGatewayEvents(fakeCatalog);
+            // wsChatMessage, wsActivityEvent, wsCursorUpdate must be in the registered set
+            expect(registered).toContain('ws.chat.message');
+            expect(registered).toContain('ws.activity.event');
+            expect(registered).toContain('ws.cursor.update');
         });
     });
 });
