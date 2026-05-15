@@ -413,20 +413,30 @@ class DistributedWebSocketServer {
         });
         this.pipelineBridge.start();
 
-        // Wire the pipeline-relay
-        try {
-            // eslint-disable-next-line global-require
-            const pipelineRelay = require('./pipeline-relay');
-            this._pipelineRelayStop = pipelineRelay.start({
-                eventSource: this.pipelineEventSource,
-                redisUrl: config.redis.url,
-                logger: this.logger,
-            });
-            this.logger.info('✅ Pipeline relay started');
-        } catch (err: any) {
-            this.logger.warn('[pipeline] relay start failed; WS pipeline events will not flow', {
-                error: err && err.message,
-            });
+        // Wire the pipeline-relay (Redis pub/sub → pipelineEventSource).
+        // M4.4 v3 — skip when PIPELINE_EVENT_BUS_URL is set: the MQ event-bus
+        // subscriber above already delivers pipeline events to pipelineEventSource
+        // so the Redis hop is redundant and would cause duplicate delivery.
+        if (!pipelineEventBusUrl || !pipelineEventBusUrl.trim()) {
+            try {
+                // eslint-disable-next-line global-require
+                const pipelineRelay = require('./pipeline-relay');
+                this._pipelineRelayStop = pipelineRelay.start({
+                    eventSource: this.pipelineEventSource,
+                    redisUrl: config.redis.url,
+                    logger: this.logger,
+                });
+                this.logger.info('✅ Pipeline relay started');
+            } catch (err: any) {
+                this.logger.warn('[pipeline] relay start failed; WS pipeline events will not flow', {
+                    error: err && err.message,
+                });
+            }
+        } else {
+            this.logger.info(
+                '[pipeline] Redis pipeline-relay skipped — PIPELINE_EVENT_BUS_URL is set; ' +
+                'MQ event-bus subscriber is the active transport',
+            );
         }
 
         if (this.httpServer) {
