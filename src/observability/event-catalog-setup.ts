@@ -30,8 +30,12 @@ import {
     IMPORTED_PIPELINE_DECLARATIONS,
     IMPORTED_GATEWAY_SIGNAL_DECLARATIONS,
     WS_NAMESPACE,
+    WS_FRAME_DECLARATIONS,
     declareGatewayEvents,
 } from './gateway-event-declarations';
+
+/** eventName → sha256 hex fingerprint of the local declaration schema. */
+export type SchemaFingerprintMap = Map<string, string>;
 
 export interface EventCatalogStartOptions {
     redisUrl: string;
@@ -45,6 +49,8 @@ export interface EventCatalogStartOptions {
 export interface EventCatalogStartResult {
     catalog: any | null;
     shutdown: () => Promise<void>;
+    /** Local schema fingerprints built at startup; empty when catalog is null. */
+    fingerprintMap: SchemaFingerprintMap;
 }
 
 /**
@@ -73,17 +79,22 @@ async function start({
     }
     if (!redisUrl) {
         logger.info('[event-catalog] no REDIS URL — skipping catalog setup');
-        return { catalog: null, shutdown: async () => {} };
+        return { catalog: null, shutdown: async () => {}, fingerprintMap: new Map() };
     }
 
     let EventCatalog: any;
+    let computeSchemaFingerprint: ((schema: unknown) => string) | null = null;
     try {
-        ({ EventCatalog } = require('@connorhoehn/event-catalog') as any);
+        const ecModule = require('@connorhoehn/event-catalog') as any;
+        ({ EventCatalog } = ecModule);
+        if (typeof ecModule.computeSchemaFingerprint === 'function') {
+            computeSchemaFingerprint = ecModule.computeSchemaFingerprint;
+        }
     } catch (err: any) {
         logger.warn('[event-catalog] @connorhoehn/event-catalog not available — skipping setup', {
             error: err && err.message,
         });
-        return { catalog: null, shutdown: async () => {} };
+        return { catalog: null, shutdown: async () => {}, fingerprintMap: new Map() };
     }
 
     const Ctor = _catalogFactory || EventCatalog;
@@ -105,8 +116,25 @@ async function start({
         logger.warn('[event-catalog] connect failed — declarations not registered remotely', {
             error: err && err.message,
         });
-        return { catalog, shutdown: async () => {} };
+        return { catalog, shutdown: async () => {}, fingerprintMap: new Map() };
     }
+
+    // Build local schema fingerprint map (eventName → sha256 hex).
+    // Populated before declare so it's available even if declare partially fails.
+    const fingerprintMap: SchemaFingerprintMap = new Map();
+    if (computeSchemaFingerprint) {
+        for (const decl of ALL_DECLARATIONS) {
+            if (decl && typeof decl.name === 'string' && decl.schema) {
+                try {
+                    fingerprintMap.set(decl.name, computeSchemaFingerprint(decl.schema));
+                } catch {
+                    // Non-fatal — schema may be malformed; skip this entry.
+                }
+            }
+        }
+    }
+
+    let driftTimer: ReturnType<typeof setInterval> | null = null;
 
     try {
         await declareGatewayEvents(catalog);
@@ -117,16 +145,53 @@ async function start({
         const pipelineCount = ALL_DECLARATIONS.filter(
             (d) => d.namespace === 'pipeline' || (typeof d.name === 'string' && d.name.startsWith('pipeline')),
         ).length;
+        const uniqueFingerprints = new Set(fingerprintMap.values()).size;
         logger.info(
             `[event-catalog] declared ${ALL_DECLARATIONS.length} events `
             + `(${GATEWAY_EVENT_DECLARATIONS.length} gateway-owned + `
             + `${IMPORTED_PIPELINE_DECLARATIONS.length} pipeline + `
-            + `${IMPORTED_GATEWAY_SIGNAL_DECLARATIONS.length} gateway-signal from event-catalog)`,
+            + `${IMPORTED_GATEWAY_SIGNAL_DECLARATIONS.length} gateway-signal from event-catalog); `
+            + `fingerprint map built (${uniqueFingerprints} unique schemas)`,
             {
                 registryUrl: registryUrl || '(none)',
                 namespaces: { ws: wsCount, pipeline: pipelineCount },
+                fingerprintCount: fingerprintMap.size,
             },
         );
+
+        // Periodic drift check — compare local fingerprints against the remote
+        // registry every 60 s. Only active when a registryUrl is configured and
+        // getSchemaFingerprint is available on the catalog instance.
+        // Scope: WS frame declarations only (the gateway's own produced events).
+        if (
+            registryUrl
+            && typeof catalog.getSchemaFingerprint === 'function'
+            && fingerprintMap.size > 0
+        ) {
+            const wsFrameNames = WS_FRAME_DECLARATIONS.map((d) => d.name as string);
+            driftTimer = setInterval(async () => {
+                for (const eventName of wsFrameNames) {
+                    const localFp = fingerprintMap.get(eventName);
+                    if (!localFp) continue;
+                    try {
+                        const remoteFp: string | null = await catalog.getSchemaFingerprint(eventName);
+                        if (remoteFp !== null && remoteFp !== localFp) {
+                            logger.warn(
+                                `[event-catalog] schema drift detected for ${eventName}: `
+                                + `local=${localFp} remote=${remoteFp}`,
+                                { eventName, local: localFp, remote: remoteFp },
+                            );
+                        }
+                    } catch {
+                        // Non-fatal — remote may be temporarily unreachable.
+                    }
+                }
+            }, 60_000);
+            // Allow the timer to be GC'd if the process wants to exit.
+            if (typeof driftTimer.unref === 'function') {
+                driftTimer.unref();
+            }
+        }
     } catch (err: any) {
         logger.warn('[event-catalog] declareGatewayEvents failed', {
             error: err && err.message,
@@ -134,6 +199,10 @@ async function start({
     }
 
     async function shutdown(): Promise<void> {
+        if (driftTimer !== null) {
+            clearInterval(driftTimer);
+            driftTimer = null;
+        }
         try {
             if (typeof catalog.disconnect === 'function') {
                 await catalog.disconnect();
@@ -145,7 +214,7 @@ async function start({
         }
     }
 
-    return { catalog, shutdown };
+    return { catalog, shutdown, fingerprintMap };
 }
 
 /**
