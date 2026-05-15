@@ -23,17 +23,17 @@
     "lint:fix": "eslint 'src/**/*.ts' 'test/**/*.ts' 'test/**/*.js' --fix"
   },
   "devDependencies": {
+    "@eslint/js": "^9.0.0",
     "@types/jest": "^30.0.0",
     "@types/node": "22.7.9",
     "@types/ws": "^8.18.1",
     "aws-cdk": "2.1016.0",
     "concurrently": "^9.2.1",
+    "eslint": "^9.0.0",
     "jest": "^30.0.0",
     "ts-jest": "^29.4.9",
     "ts-node": "^10.9.2",
-    "typescript": "~5.6.3",
-    "@eslint/js": "^9.0.0",
-    "eslint": "^9.0.0"
+    "typescript": "~5.6.3"
   },
   "dependencies": {
     "@aws-cdk/aws-dynamodb": "^1.203.0",
@@ -58,7 +58,7 @@
     "aws-cdk-lib": "2.195.0",
     "constructs": "^10.0.0",
     "csv-parse": "^6.2.1",
-    "distributed-core": "github:connorhoehn/distributed-core#v0.19.3",
+    "distributed-core": "github:connorhoehn/distributed-core#v0.19.4",
     "jsonwebtoken": "^9.0.3",
     "jwks-rsa": "^3.2.2",
     "lib0": "^0.2.117",
