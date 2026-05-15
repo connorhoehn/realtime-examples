@@ -46,6 +46,14 @@ try {
     if (Array.isArray(ec.pipelineP1Declarations)) {
         importedPipelineDeclarations = importedPipelineDeclarations.concat(ec.pipelineP1Declarations);
     }
+    // v0.3.12+: P2 events (run:started, run:completed, run:failed, join:*, etc.)
+    if (Array.isArray(ec.pipelineP2Declarations)) {
+        importedPipelineDeclarations = importedPipelineDeclarations.concat(ec.pipelineP2Declarations);
+    }
+    // v0.3.12+: Raft state machine declarations (pipeline:raft:run:* namespace).
+    if (Array.isArray(ec.pipelineRaftDeclarations)) {
+        importedPipelineDeclarations = importedPipelineDeclarations.concat(ec.pipelineRaftDeclarations);
+    }
     // wave19-b1: gateway-signal declarations — live in the declarations
     // sub-module (not re-exported from the main index). The package exports
     // map only exposes '.', so we resolve the dist root via require.resolve

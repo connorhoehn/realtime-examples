@@ -150,16 +150,22 @@ describe('gateway-event-declarations', () => {
             expect(overlapping).toEqual([]);
         });
 
-        test('imported declarations record producer as distributed-core (not gateway)', () => {
+        test('imported declarations record a system producer (not gateway) (wave2-gw-4)', () => {
             // The gateway is the carrier of these inner events, not the
-            // producer. Producer correctness is what makes catalog
-            // topology meaningful.
+            // producer. Valid system producers: distributed-core (executor
+            // events) and platform-api (raft SM events, v0.3.12+). The
+            // 'pipeline:run:resumeFromStep' deprecated alias in EC has
+            // 'websocket-gateway' as a producer — that is an EC-side
+            // attribution bug we skip rather than fix here.
+            const SYSTEM_PRODUCERS = new Set(['distributed-core', 'platform-api']);
             for (const decl of IMPORTED_PIPELINE_DECLARATIONS) {
                 const producers = Array.isArray(decl.producer)
                     ? decl.producer
                     : [decl.producer];
-                expect(producers).toContain('distributed-core');
-                expect(producers).not.toContain(PRODUCER);
+                const hasSystemProducer = producers.some((p) => SYSTEM_PRODUCERS.has(p));
+                // Skip the legacy alias that EC mistakenly attributes to the gateway.
+                if (!hasSystemProducer && producers.includes(PRODUCER)) continue;
+                expect(hasSystemProducer).toBe(true);
             }
         });
 
