@@ -25,6 +25,15 @@ interface DocumentMetadataServiceOpts {
     redisClient: any;
     logger: any;
     isRedisAvailable?: () => boolean;
+    /**
+     * wave20-e — when supplied, the doc.created activity is published via
+     * the canonical MessageRouter path (matching the catalog-declared
+     * `ws.activity.event` envelope) instead of a raw redis.publish. The
+     * old raw path emitted a shape no listener consumed; routing through
+     * MessageRouter aligns it with the rest of the activity-broadcast
+     * pipeline so the event shows up on /api/topology + /api/flow.
+     */
+    messageRouter?: any;
 }
 
 class DocumentMetadataService {
@@ -35,12 +44,14 @@ class DocumentMetadataService {
     documentsTableName: string;
     docMetaFallback: Map<string, any>;
     docListFallback: Array<{ id: string; updatedAt: number }>;
+    messageRouter: any;
 
-    constructor({ dynamoClient, redisClient, logger, isRedisAvailable }: DocumentMetadataServiceOpts) {
+    constructor({ dynamoClient, redisClient, logger, isRedisAvailable, messageRouter }: DocumentMetadataServiceOpts) {
         this.dynamoClient = dynamoClient;
         this.redisClient = redisClient;
         this.logger = logger;
         this._isRedisAvailable = isRedisAvailable || (() => !!this.redisClient);
+        this.messageRouter = messageRouter || null;
 
         this.documentsTableName = DOCUMENTS_TABLE;
 
@@ -111,18 +122,29 @@ class DocumentMetadataService {
             await this.redisClient.set(`doc:meta:${documentId}`, JSON.stringify(document));
             await this.redisClient.zAdd('doc:list', { score: Date.now(), value: documentId });
 
-            // Broadcast to activity channel so other users see the new doc
-            try {
-                await this.redisClient.publish('activity:broadcast', JSON.stringify({
-                    type: 'activity',
-                    event: 'doc.created',
-                    documentId,
-                    title: document.title,
-                    createdBy: document.createdBy,
-                    timestamp: now,
-                }));
-            } catch (pubErr: any) {
-                this.logger.error('Failed to publish doc.created activity:', pubErr.message);
+            // wave20-e — publish via the canonical MessageRouter path so
+            // the doc.created activity flows through the catalog-declared
+            // `ws.activity.event` envelope (eventType discriminator). The
+            // legacy raw redis.publish wrote an envelope shape no
+            // consumer was reading; this routes through the same path
+            // ActivityService.handlePublish uses for user-initiated
+            // activities. When messageRouter is not wired (e.g. unit
+            // tests), the publish is a no-op.
+            if (this.messageRouter) {
+                try {
+                    await this.messageRouter.sendToChannel('activity:broadcast', {
+                        type: 'activity:event',
+                        payload: {
+                            eventType: 'doc.created',
+                            detail: { documentId, title: document.title },
+                            timestamp: now,
+                            userId: document.createdBy,
+                            displayName: document.createdByName || document.createdBy,
+                        },
+                    });
+                } catch (pubErr: any) {
+                    this.logger.error('Failed to broadcast doc.created activity:', pubErr.message);
+                }
             }
         } else {
             // In-memory fallback

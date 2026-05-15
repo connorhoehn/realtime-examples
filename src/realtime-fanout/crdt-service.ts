@@ -123,6 +123,9 @@ class CRDTService {
             redisClient: this.redisClient,
             logger: this.logger,
             isRedisAvailable: () => !!(this.redisClient && this.redisClient.isReady),
+            // wave20-e — let DocumentMetadataService publish doc.created
+            // via the canonical activity-broadcast envelope.
+            messageRouter: this.messageRouter,
         });
 
         this.snapshotManager = new SnapshotManager({
