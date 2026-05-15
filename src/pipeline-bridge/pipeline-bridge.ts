@@ -73,15 +73,29 @@ const TERMINAL_RUN_EVENTS = new Set([
 //
 // Source of truth: `@connorhoehn/event-catalog` exports
 // `DEPRECATED_DUAL_EMIT_ALIASES` (a ReadonlySet<string>) derived from the
-// `aliases` arrays on each canonical colon-form pipeline declaration. The
-// gateway extends that set with three additional dot-form aliases that were
-// present in the local gateway set but not yet backfilled into the catalog
-// declarations: `pipeline.run.checkpoint`, `pipeline.approval.requested`,
-// and `pipeline.approval.recorded`. These remain here as gateway-local
-// extras until the catalog declarations are updated.
+// `aliases` arrays on each canonical colon-form P1/P2 pipeline declaration.
+// The gateway extends that set with three gateway-local entries for the P0
+// canonical dot-form names (`pipeline.run.checkpoint`,
+// `pipeline.approval.requested`, `pipeline.approval.recorded`). EC's alias
+// derivation only covers P1/P2 where dot-form is the deprecated alias side;
+// P0 uses the reverse direction (dot-form canonical, colon-form alias), so
+// the P0 dot-form names are absent from EC's set. DC removed dot-form
+// dual-emit in v0.18.0; these entries are kept as a safety net for older
+// event-sources or replay scenarios (suppression is harmless if the events
+// never arrive, protective if they do).
 const DEPRECATED_DUAL_EMIT_ALIASES: ReadonlySet<string> = new Set([
   ...EC_DEPRECATED_DUAL_EMIT_ALIASES,
-  // Gateway-local extras not yet in event-catalog declarations:
+  // Gateway-local extras — these three are the P0 canonical dot-form names
+  // (pipeline.ts declares them as canonical; colon-form is the deprecated
+  // alias direction). EC's `DEPRECATED_DUAL_EMIT_ALIASES` is built only from
+  // the P1/P2 declarations where dot-form is the deprecated alias side, so
+  // these P0 names are never included by that derivation.
+  //
+  // DC's PipelineExecutor removed dot-form dual-emit in v0.18.0, so these
+  // entries are dead at runtime against DC ≥ v0.18.0. They are kept as a
+  // safety net in case an older event-source or a replay scenario emits the
+  // dot-form for these three events — suppression is harmless if the events
+  // never arrive, and protective if they do.
   'pipeline.run.checkpoint',
   'pipeline.approval.requested',
   'pipeline.approval.recorded',
