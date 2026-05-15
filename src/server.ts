@@ -1,0 +1,1511 @@
+// server.ts - Distributed WebSocket Gateway with Node Sharding
+// v3 — gateway-side PipelineModule deleted; pipeline-relay installed (task #2200)
+import * as WebSocket from 'ws';
+import * as redis from 'redis';
+import * as http from 'http';
+import * as crypto from 'crypto';
+import * as path from 'path';
+import * as fs from 'fs';
+import { EventEmitter } from 'events';
+
+// Import our distributed architecture components
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const NodeManager = require('./core/node-manager') as any;
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const MessageRouter = require('./core/message-router') as any;
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const Logger = require('./utils/logger') as any;
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const structuredLogger = require('./utils/structured-logger') as any;
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const MetricsCollector = require('./utils/metrics-collector') as any;
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const promMetrics = require('./observability/metrics') as any;
+import { handlePostmortem, _internal as postmortemInternal } from './observability/postmortem';
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const eventCatalogSetup = require('./observability/event-catalog-setup') as any;
+import { makeHealthHandler } from '@connorhoehn/service-runtime';
+import { DescribeTableCommand } from '@aws-sdk/client-dynamodb';
+import { tableName } from './lib/ddb-table-name';
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const AuthMiddleware = require('./middleware/auth-middleware') as any;
+import {
+    KEEPALIVE_INTERVAL_MS,
+    METRICS_FLUSH_INTERVAL_MS,
+    REDIS_RETRY_DELAY_MS,
+    REDIS_RECONNECT_BASE_MS,
+    REDIS_RECONNECT_MAX_MS,
+} from './config/constants';
+
+// Service modules - Unified services supporting both local and distributed modes
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const ChatService = require('./services/chat-service') as any;
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const PresenceService = require('./services/presence-service') as any;
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const CursorService = require('./services/cursor-service') as any;
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const ReactionService = require('./services/reaction-service') as any;
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const CRDTService = require('./services/crdt-service') as any;
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const SessionService = require('./services/session-service') as any;
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const SocialService = require('./services/social-service') as any;
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const CallService = require('./services/call-service') as any;
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const ActivityService = require('./services/activity-service') as any;
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const DocumentEventsService = require('./services/document-events-service') as any;
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const PipelineService = require('./services/pipeline-service') as any;
+import { PipelineBridge } from './pipeline-bridge/pipeline-bridge';
+import { startEventBusSubscriber } from './pipeline-bridge/event-bus-subscriber';
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const IngestService = require('./services/ingest-service') as any;
+import { IngestBridge } from './ingest-bridge/ingest-bridge';
+
+// Utilities
+import { createDynamoClient } from './utils/dynamo-client';
+
+// Middleware
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { handleReconnection, resolveReconnection, restoreSubscriptions } = require('./middleware/reconnection-handler') as any;
+
+// Configuration
+const config = {
+    redis: {
+        host: process.env.REDIS_ENDPOINT || 'redis',
+        port: process.env.REDIS_PORT || 6379,
+        url: `redis://${process.env.REDIS_ENDPOINT || 'redis'}:${process.env.REDIS_PORT || 6379}`,
+    },
+    server: {
+        port: process.env.PORT || 8080,
+        enabledServices: (process.env.ENABLED_SERVICES || 'chat,presence,cursor,reaction,crdt').split(','),
+    },
+};
+
+class DistributedWebSocketServer {
+    logger: any;
+    nodeManager: any;
+    messageRouter: any;
+    sessionService: any;
+    services: Map<string, any>;
+    authMiddleware: any;
+    metricsCollector: any;
+    metricsInterval: any;
+    redisPublisher: any;
+    redisSubscriber: any;
+    redisConnected: boolean;
+    httpServer: any;
+    wss: any;
+    connections: Map<string, any>;
+    _metrics: any;
+    connectionsByIp: Map<string, number>;
+    totalConnections: number;
+    MAX_CONNECTIONS_PER_IP: number;
+    MAX_TOTAL_CONNECTIONS: number;
+    allowedOrigins: string[];
+    dynamoClient: any;
+    pipelineEventSource: any;
+    pipelineBridge: any;
+    ingestEventSource: any;
+    ingestBridge: any;
+    _pipelineRelayStop: any;
+    _ingestRelayStop: any;
+    _pipelineEventBusSubscriber: any;
+    _eventCatalog: any;
+    _eventCatalogShutdown: any;
+    _healthHandler: any;
+
+    constructor() {
+        this.logger = new Logger('WebSocketServer');
+        this.nodeManager = null;
+        this.messageRouter = null;
+        this.sessionService = null;
+        this.services = new Map();
+
+        // Validate required environment variables for authentication
+        if (!process.env.COGNITO_REGION || !process.env.COGNITO_USER_POOL_ID) {
+            this.logger.error('Missing required environment variables: COGNITO_REGION and COGNITO_USER_POOL_ID');
+            process.exit(1);
+        }
+
+        // Initialize authentication middleware
+        this.authMiddleware = new AuthMiddleware(this.logger);
+
+        // Initialize metrics collector
+        this.metricsCollector = new MetricsCollector(this.logger);
+        this.metricsInterval = null;
+
+        // Redis clients
+        this.redisPublisher = null;
+        this.redisSubscriber = null;
+        this.redisConnected = false;
+
+        // HTTP server and WebSocket server
+        this.httpServer = null;
+        this.wss = null;
+
+        // Connection tracking
+        this.connections = new Map(); // clientId -> { ws, metadata }
+
+        // Observability counters
+        this._metrics = {
+            peakConnections: 0,
+            messagesReceived: 0,
+            messagesSent: 0,
+            messageErrors: 0,
+            startTime: Date.now(),
+        };
+
+        // Connection limits (configurable via environment variables)
+        this.connectionsByIp = new Map(); // IP -> count
+        this.totalConnections = 0;
+        this.MAX_CONNECTIONS_PER_IP = parseInt(process.env.MAX_CONNECTIONS_PER_IP || '100', 10);
+        this.MAX_TOTAL_CONNECTIONS = parseInt(process.env.MAX_TOTAL_CONNECTIONS || '10000', 10);
+
+        // CORS configuration
+        this.allowedOrigins = process.env.ALLOWED_ORIGINS
+            ? process.env.ALLOWED_ORIGINS.split(',').map((o: string) => o.trim())
+            : ['*'];
+
+        this.setupHttpServer();
+    }
+
+    async initialize(): Promise<void> {
+        this.logger.info('Initializing Distributed WebSocket Server...');
+
+        // Initialize Redis connections
+        await this.initializeRedis();
+
+        this.nodeManager = new NodeManager(this.redisPublisher, this.logger);
+        await this.nodeManager.registerNode();
+
+        // Initialize session service first (MessageRouter needs it)
+        this.sessionService = new SessionService(
+            this.redisPublisher,
+            this.logger,
+            null  // Will set messageRouter reference after creation
+        );
+
+        // Initialize message router with session service
+        this.messageRouter = new MessageRouter(
+            this.nodeManager,
+            this.redisPublisher,
+            this.redisSubscriber,
+            this.logger,
+            this.sessionService
+        );
+
+        // Set messageRouter reference in session service for Redis health check
+        this.sessionService.messageRouter = this.messageRouter;
+
+        this.logger.info('✅ Session service initialized');
+
+        this._attachPeerMessagingWhenReady();
+        this._attachPresenceRegistryWhenReady();
+
+        // Initialize services
+        await this.initializeServices();
+
+        // Phase 56.5: stand up EventCatalog and declare gateway WS frames.
+        try {
+            const { catalog, shutdown } = await eventCatalogSetup.start({
+                redisUrl: eventCatalogSetup.resolveRedisUrl(process.env),
+                registryUrl: process.env.EVENT_CATALOG_URL || undefined,
+                messageQueueUrl: process.env.MESSAGE_QUEUE_URL || undefined,
+                logger: this.logger,
+            });
+            this._eventCatalog = catalog;
+            this._eventCatalogShutdown = shutdown;
+
+            if (catalog) {
+                const activityService = this.services.get('activity');
+                if (activityService && typeof activityService.setEventCatalog === 'function') {
+                    activityService.setEventCatalog(catalog);
+                }
+                if (this.messageRouter && typeof this.messageRouter.attachEventCatalog === 'function') {
+                    this.messageRouter.attachEventCatalog(catalog);
+                }
+            }
+        } catch (err: any) {
+            this.logger.warn('[event-catalog] startup error (non-fatal)', { error: err && err.message });
+        }
+
+        // Setup WebSocket server
+        this.setupWebSocketServer();
+
+        // Start metrics emission
+        this.metricsInterval = setInterval(() => {
+            this.metricsCollector.flush();
+            this.logger.info('Metrics emitted to CloudWatch', this.metricsCollector.getMetricsSummary());
+        }, METRICS_FLUSH_INTERVAL_MS);
+        if (this.metricsInterval.unref) this.metricsInterval.unref();
+
+        // Add cleanup handler to node manager
+        this.nodeManager.addShutdownHandler(() => this.cleanup());
+
+        this.logger.info('Server initialized', { nodeId: this.nodeManager.nodeId });
+    }
+
+    async initializeRedis(retries: number = 3): Promise<boolean> {
+        this.logger.info('Attempting to connect to Redis', { redisUrl: config.redis.url, attempt: 4 - retries });
+
+        try {
+            this.redisPublisher = redis.createClient({
+                url: config.redis.url,
+                socket: {
+                    reconnectStrategy: (r: number) => Math.min(r * REDIS_RECONNECT_BASE_MS, REDIS_RECONNECT_MAX_MS),
+                },
+            });
+
+            this.redisSubscriber = redis.createClient({
+                url: config.redis.url,
+                socket: {
+                    reconnectStrategy: (r: number) => Math.min(r * REDIS_RECONNECT_BASE_MS, REDIS_RECONNECT_MAX_MS),
+                },
+            });
+
+            // Add error handlers
+            this.redisPublisher.on('error', (err: any) => {
+                this.logger.error('Redis Publisher Error:', err.message);
+                this.redisConnected = false;
+            });
+
+            this.redisSubscriber.on('error', (err: any) => {
+                this.logger.error('Redis Subscriber Error:', err.message);
+                this.redisConnected = false;
+            });
+
+            this.redisPublisher.on('connect', () => {
+                this.logger.info('Redis Publisher connected');
+                this.redisConnected = true;
+            });
+
+            this.redisSubscriber.on('connect', () => {
+                this.logger.info('Redis Subscriber connected');
+            });
+
+            await this.redisPublisher.connect();
+            await this.redisSubscriber.connect();
+
+            this.logger.info('Connected to Redis', { redisUrl: config.redis.url });
+            this.redisConnected = true;
+            return true;
+        } catch (error: any) {
+            this.logger.error('❌ Redis connection error:', error.message);
+
+            if (retries > 0) {
+                this.logger.info('Retrying Redis connection in 2 seconds', { retriesRemaining: retries });
+                await new Promise((resolve) => setTimeout(resolve, REDIS_RETRY_DELAY_MS));
+                return this.initializeRedis(retries - 1);
+            } else {
+                this.logger.warn('🔄 Max retries reached. Running in standalone mode');
+                this.redisPublisher = null;
+                this.redisSubscriber = null;
+                this.redisConnected = false;
+                return false;
+            }
+        }
+    }
+
+    async initializeServices(): Promise<void> {
+        this.logger.info('Initializing services', { services: config.server.enabledServices });
+
+        // Create shared DynamoDB client for all services
+        this.dynamoClient = createDynamoClient();
+
+        if (config.server.enabledServices.includes('chat')) {
+            const chatService = new ChatService(this.messageRouter, this.logger, this.metricsCollector, this.dynamoClient);
+            this.services.set('chat', chatService);
+            this.logger.info('✅ Chat service initialized');
+        }
+
+        if (config.server.enabledServices.includes('presence')) {
+            const presenceService = new PresenceService(this.messageRouter, this.nodeManager, this.logger, this.metricsCollector);
+            this.services.set('presence', presenceService);
+            this.logger.info('✅ Presence service initialized');
+        }
+
+        if (config.server.enabledServices.includes('cursor')) {
+            const cursorService = new CursorService(this.messageRouter, this.logger, this.metricsCollector);
+            this.services.set('cursor', cursorService);
+            this.logger.info('✅ Cursor service initialized');
+        }
+
+        if (config.server.enabledServices.includes('reaction')) {
+            const reactionService = new ReactionService(this.messageRouter, this.logger, this.metricsCollector);
+            this.services.set('reaction', reactionService);
+            this.logger.info('✅ Reaction service initialized');
+        }
+
+        if (config.server.enabledServices.includes('crdt')) {
+            const crdtService = new CRDTService(this.messageRouter, this.logger, this.metricsCollector, this.redisPublisher, this.dynamoClient);
+            this.services.set('crdt', crdtService);
+            this.logger.info('✅ CRDT service initialized');
+        }
+
+        // Social service is always enabled
+        const socialService = new SocialService(this.messageRouter, this.logger, this.metricsCollector);
+        this.services.set('social', socialService);
+        this.logger.info('✅ Social service initialized');
+
+        // Call service
+        const callService = new CallService(this.messageRouter, this.logger, this.metricsCollector);
+        this.services.set('call', callService);
+        this.logger.info('✅ Call service initialized');
+
+        // Activity service
+        const activityService = new ActivityService(this.messageRouter, this.logger, this.metricsCollector, this.redisPublisher, this.dynamoClient);
+        this.services.set('activity', activityService);
+        this.logger.info('✅ Activity service initialized');
+
+        // Document events service
+        const docEventsService = new DocumentEventsService(this.messageRouter, this.logger, this.metricsCollector);
+        this.services.set('document-events', docEventsService);
+        this.logger.info('✅ Document events service initialized');
+
+        // Phase 1: a local EventEmitter acts as the pipeline event source.
+        this.pipelineEventSource = new EventEmitter();
+
+        // M4.4 v1 — conditionally subscribe to the message-queue `pipeline-events` queue.
+        const pipelineEventBusUrl = process.env.PIPELINE_EVENT_BUS_URL;
+        if (pipelineEventBusUrl && pipelineEventBusUrl.trim()) {
+            try {
+                this._pipelineEventBusSubscriber = startEventBusSubscriber({
+                    eventSource: this.pipelineEventSource,
+                    queueServiceUrl: pipelineEventBusUrl.trim(),
+                    logger: this.logger,
+                });
+                this.logger.info(
+                    `[pipeline] event-bus subscriber started against ${pipelineEventBusUrl.trim()}`,
+                );
+            } catch (err: any) {
+                this.logger.warn(
+                    '[pipeline] event-bus subscriber failed to start',
+                    { error: err && err.message },
+                );
+            }
+        } else {
+            this.logger.info(
+                'pipeline event bus subscriber disabled (PIPELINE_EVENT_BUS_URL unset)',
+            );
+        }
+
+        // Pipeline service
+        const pipelineService = new PipelineService(
+            this.messageRouter,
+            this.logger,
+            this.metricsCollector,
+            { eventSource: this.pipelineEventSource },
+        );
+        this.services.set('pipeline', pipelineService);
+        this.logger.info('✅ Pipeline service initialized (stub — Phase 4 integration pending)');
+
+        this.pipelineBridge = new PipelineBridge({
+            eventSource: this.pipelineEventSource,
+            pipelineService,
+            logger: this.logger,
+        });
+        this.pipelineBridge.start();
+
+        // Wire the pipeline-relay
+        try {
+            // eslint-disable-next-line global-require
+            const pipelineRelay = require('./pipeline-relay');
+            this._pipelineRelayStop = pipelineRelay.start({
+                eventSource: this.pipelineEventSource,
+                redisUrl: config.redis.url,
+                logger: this.logger,
+            });
+            this.logger.info('✅ Pipeline relay started');
+        } catch (err: any) {
+            this.logger.warn('[pipeline] relay start failed; WS pipeline events will not flow', {
+                error: err && err.message,
+            });
+        }
+
+        if (this.httpServer) {
+            this.httpServer.pipelineEventSource = this.pipelineEventSource;
+        }
+        this.logger.info('✅ Pipeline bridge started (Phase 1 stub — EventEmitter source)');
+
+        // Ingest service
+        this.ingestEventSource = new EventEmitter();
+
+        const ingestService = new IngestService(
+            this.messageRouter,
+            this.logger,
+            this.metricsCollector,
+        );
+        this.services.set('ingest', ingestService);
+
+        this.ingestBridge = new IngestBridge({
+            eventSource: this.ingestEventSource,
+            ingestService,
+            logger: this.logger,
+        });
+        this.ingestBridge.start();
+
+        // Wire the ingest-relay
+        try {
+            // eslint-disable-next-line global-require
+            const ingestRelay = require('./ingest-relay');
+            this._ingestRelayStop = ingestRelay.start({
+                eventSource: this.ingestEventSource,
+                redisUrl: config.redis.url,
+                logger: this.logger,
+            });
+            this.logger.info('✅ Ingest relay started');
+        } catch (err: any) {
+            this.logger.warn('[ingest] relay start failed; WS ingest events will not flow', {
+                error: err && err.message,
+            });
+        }
+
+        if (this.httpServer) {
+            this.httpServer.ingestEventSource = this.ingestEventSource;
+        }
+        this.logger.info('✅ Ingest service + bridge initialized (ingest:progress channel)');
+    }
+
+    setupHttpServer(): void {
+        const MIME_TYPES: Record<string, string> = {
+            '.html': 'text/html',
+            '.js': 'application/javascript',
+            '.css': 'text/css',
+            '.json': 'application/json',
+            '.png': 'image/png',
+            '.jpg': 'image/jpeg',
+            '.svg': 'image/svg+xml',
+            '.ico': 'image/x-icon',
+            '.woff': 'font/woff',
+            '.woff2': 'font/woff2',
+            '.map': 'application/json',
+        };
+
+        const publicDir = path.join(__dirname, 'public');
+
+        this.httpServer = http.createServer((req: any, res: any) => {
+            const urlPathOnly = (req.url || '').split('?')[0];
+
+            if (req.url === '/health' && req.method === 'GET') {
+                this.handleHealthCheck(req, res);
+            } else if (req.url === '/cluster' && req.method === 'GET') {
+                this.handleClusterInfo(req, res);
+            } else if (req.url === '/stats' && req.method === 'GET') {
+                this.handleStats(req, res);
+            } else if (req.url === '/metrics' && req.method === 'GET') {
+                this.handleMetrics(req, res);
+            } else if (req.url === '/internal/metrics' && req.method === 'GET') {
+                res.writeHead(200, { 'Content-Type': 'text/plain; version=0.0.4; charset=utf-8' });
+                res.end(promMetrics.renderPrometheusText());
+            } else if (req.url === '/internal/postmortem' && req.method === 'GET') {
+                handlePostmortem(req, res, { logger: this.logger });
+            } else if (req.method === 'POST' && urlPathOnly.startsWith('/hooks/pipeline/')) {
+                this.handlePipelineWebhook(req, res, urlPathOnly);
+            } else if (req.method === 'GET') {
+                this.serveStatic(req, res, publicDir, MIME_TYPES);
+            } else {
+                res.writeHead(404, { 'Content-Type': 'text/plain' });
+                res.end('Not Found');
+            }
+        });
+    }
+
+    serveStatic(req: any, res: any, publicDir: string, MIME_TYPES: Record<string, string>): void {
+        const urlPath = req.url.split('?')[0];
+        const safePath = path.normalize(urlPath).replace(/^(\.\.[\/\\])+/, '');
+        const filePath = path.join(publicDir, safePath);
+
+        if (!filePath.startsWith(publicDir)) {
+            res.writeHead(403, { 'Content-Type': 'text/plain' });
+            res.end('Forbidden');
+            return;
+        }
+
+        fs.stat(filePath, (err: any, stats: any) => {
+            if (!err && stats.isFile()) {
+                const ext = path.extname(filePath).toLowerCase();
+                const contentType = MIME_TYPES[ext] || 'application/octet-stream';
+
+                const cacheControl = ext === '.html'
+                    ? 'no-cache, no-store, must-revalidate'
+                    : 'public, max-age=31536000, immutable';
+
+                res.writeHead(200, {
+                    'Content-Type': contentType,
+                    'Cache-Control': cacheControl,
+                });
+
+                const stream = fs.createReadStream(filePath);
+                stream.pipe(res);
+                stream.on('error', () => {
+                    res.writeHead(500, { 'Content-Type': 'text/plain' });
+                    res.end('Internal Server Error');
+                });
+            } else {
+                const indexPath = path.join(publicDir, 'index.html');
+                fs.stat(indexPath, (indexErr: any, indexStats: any) => {
+                    if (!indexErr && indexStats.isFile()) {
+                        res.writeHead(200, {
+                            'Content-Type': 'text/html',
+                            'Cache-Control': 'no-cache, no-store, must-revalidate',
+                        });
+                        const stream = fs.createReadStream(indexPath);
+                        stream.pipe(res);
+                        stream.on('error', () => {
+                            res.writeHead(500, { 'Content-Type': 'text/plain' });
+                            res.end('Internal Server Error');
+                        });
+                    } else {
+                        res.writeHead(404, { 'Content-Type': 'text/plain' });
+                        res.end('Not Found');
+                    }
+                });
+            }
+        });
+    }
+
+    setupWebSocketServer(): void {
+        this.wss = new (WebSocket as any).Server({
+            noServer: true,
+            handleProtocols: (protocols: any) => {
+                const has = typeof protocols.has === 'function'
+                    ? protocols.has('bearer-token-v1')
+                    : protocols.includes('bearer-token-v1');
+                return has ? 'bearer-token-v1' : false;
+            },
+        });
+
+        this.httpServer.on('upgrade', async (request: any, socket: any, head: any) => {
+            const clientIp = request.socket.remoteAddress;
+
+            if (this.totalConnections >= this.MAX_TOTAL_CONNECTIONS) {
+                this.logger.warn('Global connection limit reached', { totalConnections: this.totalConnections, maxConnections: this.MAX_TOTAL_CONNECTIONS });
+                socket.write('HTTP/1.1 503 Service Unavailable\r\n\r\n');
+                socket.destroy();
+                return;
+            }
+
+            const ipCount = this.connectionsByIp.get(clientIp) || 0;
+            if (ipCount >= this.MAX_CONNECTIONS_PER_IP) {
+                this.logger.warn('Per-IP connection limit reached', { clientIp, ipCount, maxConnectionsPerIp: this.MAX_CONNECTIONS_PER_IP });
+                socket.write('HTTP/1.1 429 Too Many Requests\r\n\r\n');
+                socket.destroy();
+                return;
+            }
+
+            try {
+                const userContext = await this.authMiddleware.validateToken(request);
+                this.logger.info('Client authenticated', { userId: userContext.userId });
+
+                this.totalConnections++;
+                this.connectionsByIp.set(clientIp, ipCount + 1);
+
+                this.wss.handleUpgrade(request, socket, head, (ws: any) => {
+                    this.wss.emit('connection', ws, request, userContext);
+                });
+            } catch (error: any) {
+                this.metricsCollector.recordMetric('ConnectionFailures', 1);
+                promMetrics.recordConnectionFailure();
+
+                this.logger.error('Connection authentication failed', {
+                    ip: request.socket.remoteAddress,
+                    reason: 'invalid_token',
+                    error: error.message,
+                });
+
+                socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+                socket.destroy();
+            }
+        });
+
+        this.wss.on('connection', async (ws: any, req: any, userContext: any) => {
+            const clientIP = req.socket.remoteAddress;
+
+            try {
+                const resolved = await resolveReconnection(
+                    req,
+                    this.sessionService,
+                    this.logger,
+                    this.metricsCollector
+                );
+
+                let clientId = resolved.clientId;
+                let restored = resolved.restored;
+                let sessionToken = resolved.sessionToken;
+                let userContextForClient = resolved.userContext || userContext;
+
+                this.metricsCollector.recordConnection(1);
+                promMetrics.recordConnection(1);
+
+                const currentCount = this.connections.size + 1;
+                if (currentCount > this._metrics.peakConnections) {
+                    this._metrics.peakConnections = currentCount;
+                }
+
+                this.logger.info('Client connected', {
+                    clientId,
+                    ip: clientIP,
+                    userId: userContext.userId,
+                    restored,
+                    totalConnections: this.connections.size + 1,
+                });
+
+                if (!restored) {
+                    sessionToken = await this.sessionService.createSession(clientId, userContext);
+                }
+
+                const metadata: any = {
+                    ip: clientIP,
+                    userAgent: req.headers['user-agent'],
+                    connectedAt: new Date().toISOString(),
+                    userContext: userContextForClient,
+                    sessionToken,
+                };
+
+                metadata.log = structuredLogger.child({
+                    clientId,
+                    userId: userContext && userContext.userId,
+                });
+
+                this.messageRouter.registerLocalClient(clientId, ws, metadata);
+                this.connections.set(clientId, { ws, metadata });
+
+                if (restored && resolved.subscriptions.length > 0) {
+                    const subsResult = await restoreSubscriptions(
+                        this.messageRouter,
+                        clientId,
+                        resolved.subscriptions,
+                        this.logger
+                    );
+                    if (!subsResult.ok) {
+                        try { this.metricsCollector.recordReconnectionFailure('subscription_restore_failed'); } catch (e) { /* fail open */ }
+                        try { promMetrics.recordReconnectionFailure(); } catch (e) { /* fail open */ }
+
+                        this.logger.warn('Falling back to new connection after subscription restore failure', { clientId });
+
+                        this.connections.delete(clientId);
+                        try { await this.messageRouter.unregisterLocalClient(clientId); } catch (e) { /* fail open */ }
+
+                        clientId = crypto.randomUUID();
+                        restored = false;
+                        sessionToken = await this.sessionService.createSession(clientId, userContext);
+                        metadata.sessionToken = sessionToken;
+                        metadata.userContext = userContext;
+                        userContextForClient = userContext;
+                        this.messageRouter.registerLocalClient(clientId, ws, metadata);
+                        this.connections.set(clientId, { ws, metadata });
+                    } else {
+                        try { this.metricsCollector.recordReconnectionSuccess(resolved.sessionAgeMs || 0); } catch (e) { /* fail open */ }
+                        try { promMetrics.recordReconnectionSuccess(); } catch (e) { /* fail open */ }
+                    }
+                } else if (restored) {
+                    try { this.metricsCollector.recordReconnectionSuccess(resolved.sessionAgeMs || 0); } catch (e) { /* fail open */ }
+                    try { promMetrics.recordReconnectionSuccess(); } catch (e) { /* fail open */ }
+                }
+
+                for (const [serviceName, service] of this.services) {
+                    if (typeof service.onClientConnect === 'function') {
+                        try {
+                            await service.onClientConnect(clientId);
+                        } catch (error: any) {
+                            this.logger.error('Error in service onClientConnect handler', { serviceName, errorMessage: error && error.message });
+                        }
+                    }
+                }
+
+                const pingInterval = setInterval(() => {
+                    if (ws.readyState === (WebSocket as any).OPEN) {
+                        ws.ping();
+                        this.logger.debug('[keepalive] Ping sent to client', { clientId });
+                    }
+                }, KEEPALIVE_INTERVAL_MS);
+
+                ws.on('pong', () => {
+                    this.logger.debug('[keepalive] Pong received from client', { clientId });
+                });
+
+                ws.on('message', async (message: any) => {
+                    try {
+                        const rawMessage = Buffer.isBuffer(message) ? message.toString('utf8') : message;
+                        await this.handleMessage(clientId, rawMessage);
+                    } catch (error: any) {
+                        this.logger.error('Unhandled error in message handler', {
+                            clientId,
+                            error: error.message,
+                            stack: error.stack,
+                        });
+                        this.sendToClient(clientId, {
+                            type: 'error',
+                            code: 'INTERNAL_ERROR',
+                            message: 'Internal server error',
+                            timestamp: new Date().toISOString(),
+                        });
+                    }
+                });
+
+                ws.on('close', (code: number, reason: any) => {
+                    clearInterval(pingInterval);
+                    this.metricsCollector.recordConnection(-1);
+                    promMetrics.recordConnection(-1);
+                    promMetrics.recordDisconnect(code);
+                    const reasonText = reason && reason.toString
+                        ? reason.toString('utf8').slice(0, 120)
+                        : '';
+                    metadata.log.info(
+                        {
+                            code,
+                            codeClass: promMetrics.classifyCloseCode(code),
+                            reason: reasonText || undefined,
+                            totalConnections: this.connections.size - 1,
+                        },
+                        'Client disconnected',
+                    );
+                    this.handleClientDisconnect(clientId, clientIP);
+                });
+
+                ws.on('error', (error: any) => {
+                    clearInterval(pingInterval);
+                    this.metricsCollector.recordConnection(-1);
+                    promMetrics.recordConnection(-1);
+                    metadata.log.error({ error: error.message }, 'WebSocket error');
+                    this.handleClientDisconnect(clientId, clientIP);
+                });
+
+                this.sendToClient(clientId, {
+                    type: 'session',
+                    status: 'connected',
+                    clientId,
+                    sessionToken,
+                    restored,
+                    nodeId: this.nodeManager.nodeId,
+                    enabledServices: config.server.enabledServices,
+                    timestamp: new Date().toISOString(),
+                });
+
+                metadata.log.info({ restored }, 'Session welcome dispatched');
+            } catch (error: any) {
+                this.logger.error('Unhandled error in connection handler', {
+                    ip: clientIP,
+                    error: error.message,
+                    stack: error.stack,
+                });
+                if (ws.readyState === (WebSocket as any).OPEN || ws.readyState === (WebSocket as any).CONNECTING) {
+                    ws.close(1011, 'Unexpected server error');
+                }
+            }
+        });
+    }
+
+    async handleMessage(clientId: string, rawMessage: any): Promise<void> {
+        const correlationId = crypto.randomUUID();
+        const correlatedLogger = this.logger.withCorrelation(correlationId);
+
+        try {
+            const startTime = Date.now();
+            this._metrics.messagesReceived++;
+
+            const message = await this.messageRouter.validateAndRateLimit(clientId, rawMessage);
+
+            if (!message) {
+                return;
+            }
+
+            correlatedLogger.debug('Message received', { clientId, service: message.service, action: message.action });
+
+            const { service, action, ...data } = message;
+
+            const serviceInstance = this.services.get(service);
+            if (!serviceInstance) {
+                this.sendToClient(clientId, {
+                    type: 'error',
+                    code: 'SERVICE_NOT_AVAILABLE',
+                    message: `Service '${service}' not available`,
+                    availableServices: Array.from(this.services.keys()),
+                    timestamp: new Date().toISOString(),
+                });
+                return;
+            }
+
+            try {
+                if (!data.correlationId) {
+                    data.correlationId = correlationId;
+                }
+
+                await serviceInstance.handleAction(clientId, action, data);
+
+                const latency = Date.now() - startTime;
+                this.metricsCollector.recordMessage(latency);
+                promMetrics.recordMessage();
+            } catch (error: any) {
+                this._metrics.messageErrors++;
+                correlatedLogger.error('Message routing failed', {
+                    error: error.message,
+                    clientId,
+                    service,
+                    action,
+                });
+                this.sendToClient(clientId, {
+                    type: 'error',
+                    code: 'SERVICE_ERROR',
+                    message: 'Failed to process message',
+                    timestamp: new Date().toISOString(),
+                });
+
+                const latency = Date.now() - startTime;
+                this.metricsCollector.recordMessage(latency);
+            }
+        } catch (error: any) {
+            correlatedLogger.error('Unhandled error in message handler', {
+                clientId,
+                error: error.message,
+                stack: error.stack,
+            });
+            this.sendToClient(clientId, {
+                type: 'error',
+                code: 'INTERNAL_ERROR',
+                message: 'Internal server error',
+                timestamp: new Date().toISOString(),
+            });
+        }
+    }
+
+    async handleClientDisconnect(clientId: string, clientIP: string): Promise<void> {
+        this.totalConnections--;
+
+        const ipCount = this.connectionsByIp.get(clientIP);
+        if (ipCount !== undefined) {
+            if (ipCount <= 1) {
+                this.connectionsByIp.delete(clientIP);
+            } else {
+                this.connectionsByIp.set(clientIP, ipCount - 1);
+            }
+        }
+
+        for (const [serviceName, service] of this.services) {
+            const handler = service.handleDisconnect || service.onClientDisconnect;
+            if (handler) {
+                try {
+                    await handler.call(service, clientId);
+                } catch (error: any) {
+                    this.logger.error('Error in service disconnect handler', { serviceName, errorMessage: error && error.message });
+                }
+            }
+        }
+
+        await this.messageRouter.unregisterLocalClient(clientId);
+        this.connections.delete(clientId);
+    }
+
+    sendToClient(clientId: string, message: any): any {
+        this._metrics.messagesSent++;
+        return this.messageRouter.sendToClient(clientId, message);
+    }
+
+    generateClientId(): string {
+        return `client_${Date.now()}_${crypto.randomBytes(8).toString('hex')}`;
+    }
+
+    async handleHealthCheck(req: any, res: any): Promise<void> {
+        if (!this._healthHandler) {
+            const HEARTBEAT_STALE_MS = 30_000;
+            this._healthHandler = makeHealthHandler({
+                service: 'gateway',
+                version: process.env.SERVICE_VERSION || '0.1.0',
+                checks: [
+                    {
+                        name: 'redis',
+                        check: async () => {
+                            const ok = this.redisConnected === true;
+                            return {
+                                ok,
+                                details: {
+                                    redis: ok ? 'connected' : 'disconnected',
+                                    nodeId: this.nodeManager?.nodeId,
+                                    websocket: 'running',
+                                    uptime: process.uptime(),
+                                    connections: this.connections.size,
+                                    enabledServices: config.server.enabledServices,
+                                    memoryUsage: process.memoryUsage(),
+                                },
+                            };
+                        },
+                    },
+                    {
+                        name: 'cluster-membership',
+                        check: async () => {
+                            let cluster: any = null;
+                            try {
+                                cluster = await postmortemInternal.resolveCluster({ logger: this.logger });
+                            } catch (_) { cluster = null; }
+                            if (!cluster) {
+                                return { ok: true, details: { wired: false } };
+                            }
+                            try {
+                                const snap = cluster.snapshot();
+                                const selfId = snap.nodeId;
+                                const self = (snap.membership || []).find((m: any) => m.id === selfId);
+                                if (!self) {
+                                    return { ok: false, details: { wired: true, reason: 'self-missing-from-membership', nodeId: selfId } };
+                                }
+                                const ageMs = Date.now() - (self.lastSeen || 0);
+                                const ok = self.status === 'ALIVE' && ageMs < HEARTBEAT_STALE_MS;
+                                return {
+                                    ok,
+                                    details: {
+                                        wired: true,
+                                        nodeId: selfId,
+                                        status: self.status,
+                                        lastSeenAgeMs: ageMs,
+                                        membershipSize: (snap.membership || []).length,
+                                    },
+                                };
+                            } catch (err: any) {
+                                return { ok: false, details: { wired: true, error: err && err.message } };
+                            }
+                        },
+                    },
+                    {
+                        name: 'dynamodb',
+                        check: async () => {
+                            if (!this.dynamoClient) {
+                                return { ok: true, details: { wired: false } };
+                            }
+                            const tables = [
+                                tableName(process.env.DYNAMODB_CRDT_TABLE || 'crdt-snapshots'),
+                                tableName(process.env.DYNAMODB_DOCUMENTS_TABLE || 'crdt-documents'),
+                            ];
+                            const results: Record<string, string> = {};
+                            let allOk = true;
+                            for (const t of tables) {
+                                try {
+                                    await this.dynamoClient.send(new DescribeTableCommand({ TableName: t }));
+                                    results[t] = 'ok';
+                                } catch (err: any) {
+                                    allOk = false;
+                                    results[t] = (err && err.name) || 'error';
+                                }
+                            }
+                            return { ok: allOk, details: { tables: results } };
+                        },
+                    },
+                ],
+            });
+        }
+
+        const adapter: any = {
+            status(code: number) {
+                this._code = code;
+                return this;
+            },
+            json(body: any) {
+                res.writeHead(this._code || 200, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify(body, null, 2));
+                return this;
+            },
+        };
+        await this._healthHandler(req, adapter);
+    }
+
+    async handleClusterInfo(req: any, res: any): Promise<void> {
+        const clusterInfo = await this.nodeManager?.getClusterInfo() || {
+            nodes: [],
+            totalNodes: 1,
+            totalConnections: this.connections.size,
+        };
+
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(clusterInfo, null, 2));
+    }
+
+    async handleStats(req: any, res: any): Promise<void> {
+        const stats: any = {
+            node: this.messageRouter?.getStats() || {},
+            services: {},
+        };
+
+        for (const [serviceName, service] of this.services) {
+            if (service.getStats) {
+                stats.services[serviceName] = service.getStats();
+            }
+        }
+
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(stats, null, 2));
+    }
+
+    async handleMetrics(req: any, res: any): Promise<void> {
+        const crdtService = this.services.get('crdt');
+        const crdtStats = crdtService ? crdtService.getStats() : {};
+        let totalYDocMemoryMB = 0;
+        if (crdtService && crdtService.channelStates) {
+            const Y = require('yjs');
+            for (const state of crdtService.channelStates.values()) {
+                if (state.ydoc) {
+                    try {
+                        const encoded = Y.encodeStateAsUpdate(state.ydoc);
+                        totalYDocMemoryMB += encoded.byteLength;
+                    } catch (_) { /* ignore encoding errors */ }
+                }
+            }
+            totalYDocMemoryMB = Math.round((totalYDocMemoryMB / (1024 * 1024)) * 100) / 100;
+        }
+
+        const metrics = {
+            connections: {
+                current: this.connections.size,
+                peak: this._metrics.peakConnections,
+            },
+            messages: {
+                received: this._metrics.messagesReceived,
+                sent: this._metrics.messagesSent,
+                errors: this._metrics.messageErrors,
+            },
+            crdt: {
+                activeDocuments: crdtStats.activeChannels || 0,
+                totalYDocMemoryMB,
+            },
+            redis: {
+                status: this.redisConnected ? 'connected' : 'disconnected',
+            },
+            uptime: Math.round((Date.now() - this._metrics.startTime) / 1000),
+        };
+
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(metrics, null, 2));
+    }
+
+    /**
+     * POST /hooks/pipeline/:path — external webhook endpoint.
+     */
+    async handlePipelineWebhook(req: any, res: any, urlPathOnly: string): Promise<void> {
+        const PREFIX = '/hooks/pipeline/';
+        let webhookPath = urlPathOnly.slice(PREFIX.length);
+        webhookPath = webhookPath.replace(/\/+$/, '');
+
+        if (!webhookPath) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: 'webhook path is required' }));
+            return;
+        }
+
+        const MAX_BODY_BYTES = 1024 * 1024; // 1 MiB
+
+        const chunks: Buffer[] = [];
+        let received = 0;
+        let tooLarge = false;
+
+        req.on('data', (chunk: Buffer) => {
+            if (tooLarge) return;
+            received += chunk.length;
+            if (received > MAX_BODY_BYTES) {
+                tooLarge = true;
+                return;
+            }
+            chunks.push(chunk);
+        });
+
+        req.on('end', () => {
+            if (tooLarge) {
+                res.writeHead(413, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ error: 'payload too large' }));
+                return;
+            }
+
+            const raw = Buffer.concat(chunks).toString('utf8');
+            const contentType = (req.headers['content-type'] || '').toLowerCase();
+            let body: any;
+            if (raw.length === 0) {
+                body = null;
+            } else if (contentType.includes('application/json')) {
+                try {
+                    body = JSON.parse(raw);
+                } catch (err: any) {
+                    res.writeHead(400, { 'Content-Type': 'application/json' });
+                    res.end(JSON.stringify({ error: 'invalid JSON body' }));
+                    return;
+                }
+            } else {
+                body = raw;
+            }
+
+            const safeHeaders: Record<string, string> = {};
+            for (const [name, value] of Object.entries(req.headers)) {
+                const lower = name.toLowerCase();
+                if (lower === 'authorization' || lower === 'cookie' || lower === 'proxy-authorization') {
+                    continue;
+                }
+                safeHeaders[lower] = Array.isArray(value) ? value.join(', ') : (value as string);
+            }
+
+            const payload = {
+                webhookPath,
+                body,
+                headers: safeHeaders,
+                at: new Date().toISOString(),
+            };
+
+            if (this.pipelineEventSource && typeof this.pipelineEventSource.emit === 'function') {
+                try {
+                    this.pipelineEventSource.emit('event', {
+                        eventType: 'pipeline.webhook.triggered',
+                        payload,
+                    });
+                } catch (err: any) {
+                    this.logger.error('[pipeline-webhook] emit failed', err?.message || err);
+                }
+            } else {
+                this.logger.warn('[pipeline-webhook] pipelineEventSource not available');
+            }
+
+            res.writeHead(202, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ accepted: true, path: webhookPath }));
+        });
+
+        req.on('error', (err: any) => {
+            this.logger.warn('[pipeline-webhook] request error', err?.message || err);
+            try {
+                res.writeHead(400, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ error: 'request aborted' }));
+            } catch (_) { /* connection already closed */ }
+        });
+    }
+
+    _attachPresenceRegistryWhenReady(): void {
+        // eslint-disable-next-line global-require
+        const { getRoomOwnershipService } = require('./services/room-ownership-service');
+        Promise.resolve()
+            .then(() => getRoomOwnershipService({ logger: this.logger }))
+            .then((svc: any) => {
+                const registry = svc && svc.presenceRegistry ? svc.presenceRegistry : null;
+                if (!registry) {
+                    this.logger.debug && this.logger.debug(
+                        'Presence shadow-write registry unavailable (flag off or bootstrap returned null); skipping',
+                    );
+                    return;
+                }
+                const presenceService = this.services && this.services.get
+                    ? this.services.get('presence')
+                    : null;
+                if (!presenceService || typeof presenceService.setPresenceRegistry !== 'function') {
+                    this.logger.debug && this.logger.debug(
+                        'Presence service not present or missing setPresenceRegistry(); skipping',
+                    );
+                    return;
+                }
+                presenceService.setPresenceRegistry(registry);
+                this.logger.info('✅ Presence shadow-write registry attached');
+            })
+            .catch((err: any) => {
+                this.logger.warn && this.logger.warn(
+                    'Failed to attach presence shadow-write registry',
+                    { error: err && err.message },
+                );
+            });
+    }
+
+    _attachPeerMessagingWhenReady(): void {
+        // eslint-disable-next-line global-require
+        const { getRoomOwnershipService } = require('./services/room-ownership-service');
+        Promise.resolve()
+            .then(() => getRoomOwnershipService({ logger: this.logger }))
+            .then((svc: any) => {
+                if (svc && this.messageRouter
+                    && typeof this.messageRouter.attachRoomOwnership === 'function') {
+                    this.messageRouter.attachRoomOwnership(svc);
+                }
+
+                const peerMessaging = svc && typeof svc.getPeerMessaging === 'function'
+                    ? svc.getPeerMessaging()
+                    : null;
+                if (!peerMessaging) {
+                    this.logger.debug && this.logger.debug(
+                        'PeerMessaging unavailable (ownership routing disabled or older distributed-core); peer receive-side fan-out skipped',
+                    );
+                    return;
+                }
+                if (!this.messageRouter || typeof this.messageRouter.attachPeerMessaging !== 'function') {
+                    this.logger.warn && this.logger.warn(
+                        'message-router missing attachPeerMessaging(); peer receive-side fan-out skipped',
+                    );
+                    return;
+                }
+                this.messageRouter.attachPeerMessaging(peerMessaging);
+                this.logger.info(
+                    '✅ Peer-addressed channel receive-side fan-out wired (DC-PIPELINE-7)',
+                );
+            })
+            .catch((err: any) => {
+                this.logger.warn && this.logger.warn(
+                    'Failed to attach PeerMessaging for receive-side fan-out',
+                    { error: err && err.message },
+                );
+            });
+    }
+
+    async cleanup(): Promise<void> {
+        this.logger.info('Cleaning up WebSocket server...');
+
+        if (this.metricsCollector) {
+            await this.metricsCollector.flush();
+        }
+
+        if (this.metricsInterval) {
+            clearInterval(this.metricsInterval);
+            this.metricsInterval = null;
+        }
+
+        if (this._pipelineEventBusSubscriber) {
+            try {
+                await this._pipelineEventBusSubscriber.stop();
+                this._pipelineEventBusSubscriber = null;
+            } catch (err: any) {
+                this.logger.warn('Error stopping pipeline event-bus subscriber:', err.message);
+            }
+        }
+
+        if (typeof this._pipelineRelayStop === 'function') {
+            try {
+                await this._pipelineRelayStop();
+                this._pipelineRelayStop = null;
+            } catch (err: any) {
+                this.logger.warn('Error stopping pipeline relay:', err.message);
+            }
+        }
+
+        if (this.pipelineBridge) {
+            try {
+                this.pipelineBridge.stop();
+            } catch (err: any) {
+                this.logger.warn('Error stopping pipeline bridge:', err.message);
+            }
+        }
+
+        if (typeof this._ingestRelayStop === 'function') {
+            try {
+                await this._ingestRelayStop();
+                this._ingestRelayStop = null;
+            } catch (err: any) {
+                this.logger.warn('Error stopping ingest relay:', err.message);
+            }
+        }
+
+        if (this.ingestBridge) {
+            try {
+                this.ingestBridge.stop();
+            } catch (err: any) {
+                this.logger.warn('Error stopping ingest bridge:', err.message);
+            }
+        }
+
+        for (const [clientId, { ws }] of this.connections) {
+            if (ws.readyState === (WebSocket as any).OPEN) {
+                ws.close(1001, 'Server shutting down');
+            }
+        }
+
+        if (this.messageRouter) {
+            await this.messageRouter.cleanup();
+        }
+
+        if (this.redisPublisher) {
+            try {
+                await this.redisPublisher.quit();
+            } catch (error: any) {
+                if (error.name !== 'ClientClosedError') {
+                    this.logger.warn('Error closing Redis publisher:', error.message);
+                }
+            }
+        }
+        if (this.redisSubscriber) {
+            try {
+                await this.redisSubscriber.quit();
+            } catch (error: any) {
+                if (error.name !== 'ClientClosedError') {
+                    this.logger.warn('Error closing Redis subscriber:', error.message);
+                }
+            }
+        }
+
+        if (typeof this._eventCatalogShutdown === 'function') {
+            try {
+                await this._eventCatalogShutdown();
+                this._eventCatalogShutdown = null;
+            } catch (err: any) {
+                this.logger.warn('Error shutting down event-catalog:', err.message);
+            }
+        }
+
+        if (this.httpServer) {
+            this.httpServer.close();
+        }
+
+        this.logger.info('WebSocket server cleanup completed');
+    }
+
+    async shutdown(): Promise<void> {
+        this.logger.info('🛑 Shutting down WebSocket server...');
+
+        try {
+            if (this._pipelineEventBusSubscriber) {
+                try {
+                    await this._pipelineEventBusSubscriber.stop();
+                    this._pipelineEventBusSubscriber = null;
+                } catch (err: any) {
+                    this.logger.warn('Error stopping pipeline event-bus subscriber during shutdown:', err.message);
+                }
+            }
+
+            if (typeof this._pipelineRelayStop === 'function') {
+                try {
+                    await this._pipelineRelayStop();
+                    this._pipelineRelayStop = null;
+                } catch (err: any) {
+                    this.logger.warn('Error stopping pipeline relay during shutdown:', err.message);
+                }
+            }
+
+            if (this.pipelineBridge) {
+                try {
+                    this.pipelineBridge.stop();
+                } catch (err: any) {
+                    this.logger.warn('Error stopping pipeline bridge:', err.message);
+                }
+            }
+
+            if (typeof this._ingestRelayStop === 'function') {
+                try {
+                    await this._ingestRelayStop();
+                    this._ingestRelayStop = null;
+                } catch (err: any) {
+                    this.logger.warn('Error stopping ingest relay during shutdown:', err.message);
+                }
+            }
+
+            if (this.ingestBridge) {
+                try {
+                    this.ingestBridge.stop();
+                } catch (err: any) {
+                    this.logger.warn('Error stopping ingest bridge:', err.message);
+                }
+            }
+
+            if (this.wss) {
+                this.wss.clients.forEach((ws: any) => {
+                    if (ws.readyState === (WebSocket as any).OPEN) {
+                        ws.close(1001, 'Server shutting down');
+                    }
+                });
+            }
+
+            if (this.httpServer) {
+                await new Promise<void>((resolve, reject) => {
+                    this.httpServer.close((err: any) => {
+                        if (err) reject(err);
+                        else resolve();
+                    });
+                });
+            }
+
+            for (const [name, service] of this.services.entries()) {
+                if (typeof service.shutdown === 'function') {
+                    try {
+                        await service.shutdown();
+                    } catch (err: any) {
+                        this.logger.warn('Error shutting down service', { serviceName: name, errorMessage: err && err.message });
+                    }
+                }
+            }
+
+            if (this.redisPublisher) {
+                try {
+                    await this.redisPublisher.quit();
+                } catch (error: any) {
+                    if (error.name !== 'ClientClosedError') {
+                        this.logger.warn('Error closing Redis publisher during shutdown:', error.message);
+                    }
+                }
+            }
+            if (this.redisSubscriber) {
+                try {
+                    await this.redisSubscriber.quit();
+                } catch (error: any) {
+                    if (error.name !== 'ClientClosedError') {
+                        this.logger.warn('Error closing Redis subscriber during shutdown:', error.message);
+                    }
+                }
+            }
+
+            if (this.nodeManager) {
+                await this.nodeManager.shutdown();
+            }
+
+            this.logger.info('✅ Server shutdown complete');
+        } catch (error: any) {
+            this.logger.error('❌ Error during shutdown:', error);
+            throw error;
+        }
+    }
+
+    async start(): Promise<void> {
+        const port = config.server.port;
+
+        await new Promise<void>((resolve) => {
+            this.httpServer.listen(port, () => {
+                this.logger.info('HTTP server listening (initializing services)', { port });
+                resolve();
+            });
+        });
+
+        await this.initialize();
+
+        this.logger.info('✅ All services initialized');
+        this.logger.info('Health check endpoint ready', { healthUrl: `http://localhost:${port}/health` });
+        this.logger.info('Node ID assigned', { nodeId: this.nodeManager.nodeId });
+        this.logger.info('Enabled services', { services: config.server.enabledServices });
+        this.logger.info('Redis status', { status: this.redisConnected ? 'Connected' : 'Standalone mode' });
+    }
+}
+
+// Start the server
+const server = new DistributedWebSocketServer();
+
+// ---------------------------------------------------------------------------
+// Single, centralized shutdown coordination (R2 bug #3)
+// ---------------------------------------------------------------------------
+let shuttingDown = false;
+async function gracefulShutdown(signal: string, exitCode: number = 0): Promise<void> {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`${signal} received, shutting down gracefully`);
+    try {
+        await server.shutdown();
+    } catch (err) {
+        console.error('Error during graceful shutdown:', err);
+        exitCode = exitCode || 1;
+    }
+    process.exit(exitCode);
+}
+
+process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+process.on('SIGUSR2', () => gracefulShutdown('SIGUSR2')); // Nodemon restart
+
+process.on('uncaughtException', (error) => {
+    console.error('Uncaught Exception:', error);
+    gracefulShutdown('uncaughtException', 1);
+});
+
+process.on('unhandledRejection', (reason, promise) => {
+    console.error('Unhandled Rejection at:', promise, 'reason:', reason);
+    gracefulShutdown('unhandledRejection', 1);
+});
+
+server.start().catch((error) => {
+    console.error('Failed to start server:', error);
+    process.exit(1);
+});

@@ -1,0 +1,549 @@
+// core/node-manager.ts
+import crypto from 'crypto';
+import os from 'os';
+import {
+  HEARTBEAT_INTERVAL_MS,
+  HEARTBEAT_EXPIRE_SEC,
+  CHANNEL_NODES_CACHE_TTL_MS,
+} from '../config/constants';
+import { recordClusterMemberCount } from '../observability/metrics';
+
+/**
+ * Manages node registration, client mapping, and message routing in a distributed WebSocket system
+ */
+class NodeManager {
+  redis: any;
+  logger: any;
+  nodeId: string;
+  nodeInfo: Record<string, any>;
+  heartbeatInterval: ReturnType<typeof setInterval> | null;
+  shutdownHandlers: Array<() => Promise<void>>;
+  keys: {
+    nodes: string;
+    nodeInfo: (nodeId: string) => string;
+    nodeClients: (nodeId: string) => string;
+    clientNode: (clientId: string) => string;
+    channelNodes: (channel: string) => string;
+    nodeChannels: (nodeId: string) => string;
+    nodeHeartbeat: (nodeId: string) => string;
+  };
+  channelNodesCache: Map<string, { nodes: string[]; expiry: number }>;
+  CHANNEL_NODES_CACHE_TTL_MS: number;
+  channelToClients: Map<string, Set<string>>;
+
+  constructor(redisClient: any, logger: any) {
+    this.redis = redisClient;
+    this.logger = logger;
+    this.nodeId = this.generateNodeId();
+    this.nodeInfo = this.getNodeInfo();
+    this.heartbeatInterval = null;
+    this.shutdownHandlers = [];
+
+    // Redis key patterns
+    this.keys = {
+      nodes: 'websocket:nodes',
+      nodeInfo: (nodeId: string) => `websocket:node:${nodeId}:info`,
+      nodeClients: (nodeId: string) => `websocket:node:${nodeId}:clients`,
+      clientNode: (clientId: string) => `websocket:client:${clientId}:node`,
+      channelNodes: (channel: string) => `websocket:channel:${channel}:nodes`,
+      nodeChannels: (nodeId: string) => `websocket:node:${nodeId}:channels`,
+      nodeHeartbeat: (nodeId: string) => `websocket:node:${nodeId}:heartbeat`,
+    };
+
+    // Local in-memory cache for channel -> nodes mapping to reduce Redis SMEMBERS calls.
+    this.channelNodesCache = new Map();
+    this.CHANNEL_NODES_CACHE_TTL_MS = CHANNEL_NODES_CACHE_TTL_MS;
+
+    // Reverse index: channel -> Set<clientId> for O(1) lookups during broadcasting.
+    this.channelToClients = new Map();
+  }
+
+  generateNodeId(): string {
+    const hostname = os.hostname();
+    const pid = process.pid;
+    const timestamp = Date.now();
+    const random = crypto.randomBytes(4).toString('hex');
+    return `${hostname}-${pid}-${timestamp}-${random}`;
+  }
+
+  getNodeInfo(): Record<string, any> {
+    return {
+      nodeId: this.nodeId,
+      hostname: os.hostname(),
+      pid: process.pid,
+      startTime: new Date().toISOString(),
+      version: process.env.npm_package_version || '1.0.0',
+      port: process.env.PORT || 8080,
+      // Network interfaces for direct node-to-node communication if needed
+      networks: this.getNetworkInterfaces(),
+    };
+  }
+
+  getNetworkInterfaces(): Array<{ interface: string; address: string; netmask: string }> {
+    const interfaces = os.networkInterfaces();
+    const addresses: Array<{ interface: string; address: string; netmask: string }> = [];
+
+    Object.keys(interfaces).forEach((name) => {
+      (interfaces[name] || []).forEach((iface) => {
+        if (!iface.internal && iface.family === 'IPv4') {
+          addresses.push({
+            interface: name,
+            address: iface.address,
+            netmask: iface.netmask,
+          });
+        }
+      });
+    });
+
+    return addresses;
+  }
+
+  /**
+   * Register this node in the cluster
+   */
+  async registerNode(): Promise<boolean> {
+    if (!this.redis) {
+      this.logger.warn('Redis not available, running in standalone mode');
+      return false;
+    }
+
+    try {
+      // Add node to the active nodes set
+      await this.redis.sAdd(this.keys.nodes, this.nodeId);
+
+      // Store detailed node information - serialize complex objects to JSON strings
+      const serializedNodeInfo: Record<string, string> = {};
+      for (const [key, value] of Object.entries(this.nodeInfo)) {
+        if (typeof value === 'object' && value !== null) {
+          serializedNodeInfo[key] = JSON.stringify(value);
+        } else {
+          serializedNodeInfo[key] = String(value);
+        }
+      }
+      await this.redis.hSet(this.keys.nodeInfo(this.nodeId), serializedNodeInfo);
+
+      // Set initial heartbeat
+      await this.updateHeartbeat();
+
+      // Start heartbeat interval
+      this.startHeartbeat();
+
+      this.logger.info('Node registered successfully', { nodeId: this.nodeId });
+      return true;
+    } catch (error: any) {
+      this.logger.error('Failed to register node:', error);
+      return false;
+    }
+  }
+
+  /**
+   * Start sending periodic heartbeat signals
+   */
+  startHeartbeat(): void {
+    if (this.heartbeatInterval) {
+      clearInterval(this.heartbeatInterval);
+    }
+
+    this.heartbeatInterval = setInterval(async () => {
+      try {
+        await this.updateHeartbeat();
+        this._updateClusterMemberGauge();
+      } catch (error: any) {
+        this.logger.error('Heartbeat failed:', error);
+      }
+    }, HEARTBEAT_INTERVAL_MS);
+    // Don't keep the event loop alive just for heartbeats
+    if ((this.heartbeatInterval as any).unref) (this.heartbeatInterval as any).unref();
+  }
+
+  /**
+   * Best-effort: read the cluster member count and surface it via the
+   * shadow prom gauge.
+   */
+  async _updateClusterMemberGauge(): Promise<void> {
+    try {
+      if (!this.redis) {
+        recordClusterMemberCount(1);
+        return;
+      }
+      const nodeIds = await this.redis.sMembers(this.keys.nodes);
+      recordClusterMemberCount(Array.isArray(nodeIds) ? nodeIds.length : 0);
+    } catch (error: any) {
+      // Don't escalate — heartbeat catches everything else.
+    }
+  }
+
+  async updateHeartbeat(): Promise<void> {
+    if (!this.redis) return;
+
+    const heartbeatData = {
+      timestamp: new Date().toISOString(),
+      uptime: String(process.uptime()),
+      memoryUsage: JSON.stringify(process.memoryUsage()),
+      connectionCount: String(await this.getConnectionCount()),
+    };
+
+    await this.redis.hSet(this.keys.nodeHeartbeat(this.nodeId), heartbeatData);
+    await this.redis.expire(this.keys.nodeHeartbeat(this.nodeId), HEARTBEAT_EXPIRE_SEC);
+  }
+
+  /**
+   * Register a client connection to this node
+   */
+  async registerClient(clientId: string, metadata: Record<string, any> = {}): Promise<void> {
+    if (!this.redis) return;
+
+    try {
+      // Map client to this node
+      await this.redis.set(this.keys.clientNode(clientId), this.nodeId);
+
+      // Add client to this node's client set
+      await this.redis.sAdd(this.keys.nodeClients(this.nodeId), clientId);
+
+      // Store client metadata if provided
+      if (Object.keys(metadata).length > 0) {
+        const serializedMetadata: Record<string, string> = {};
+        for (const [key, value] of Object.entries(metadata)) {
+          if (typeof value === 'object' && value !== null) {
+            serializedMetadata[key] = JSON.stringify(value);
+          } else {
+            serializedMetadata[key] = String(value);
+          }
+        }
+        await this.redis.hSet(`websocket:client:${clientId}:metadata`, serializedMetadata);
+      }
+
+      this.logger.debug('Client registered to node', { clientId, nodeId: this.nodeId });
+    } catch (error: any) {
+      this.logger.error('Failed to register client', { clientId, errorMessage: error && error.message });
+    }
+  }
+
+  /**
+   * Unregister a client connection from this node
+   */
+  async unregisterClient(clientId: string): Promise<void> {
+    if (!this.redis) return;
+
+    try {
+      // Remove client-to-node mapping
+      await this.redis.del(this.keys.clientNode(clientId));
+
+      // Remove client from this node's client set
+      await this.redis.sRem(this.keys.nodeClients(this.nodeId), clientId);
+
+      // Clean up client metadata
+      await this.redis.del(`websocket:client:${clientId}:metadata`);
+
+      this.logger.debug('Client unregistered from node', { clientId, nodeId: this.nodeId });
+    } catch (error: any) {
+      this.logger.error('Failed to unregister client', { clientId, errorMessage: error && error.message });
+    }
+  }
+
+  /**
+   * Subscribe a client to a channel and track which nodes serve this channel
+   */
+  async subscribeClientToChannel(clientId: string, channel: string): Promise<void> {
+    // Update local reverse index regardless of Redis availability
+    if (!this.channelToClients.has(channel)) {
+      this.channelToClients.set(channel, new Set());
+    }
+    this.channelToClients.get(channel)!.add(clientId);
+
+    if (!this.redis) return;
+
+    try {
+      // Add this node to the channel's node set
+      await this.redis.sAdd(this.keys.channelNodes(channel), this.nodeId);
+
+      // Add channel to this node's channel set
+      await this.redis.sAdd(this.keys.nodeChannels(this.nodeId), channel);
+
+      // Store client's channel subscription
+      await this.redis.sAdd(`websocket:client:${clientId}:channels`, channel);
+
+      // Invalidate local cache since this node's channel membership changed
+      this.invalidateChannelNodesCache(channel);
+
+      this.logger.debug('Client subscribed to channel on node', { clientId, channel, nodeId: this.nodeId });
+    } catch (error: any) {
+      this.logger.error('Failed to subscribe client to channel', { clientId, channel, errorMessage: error && error.message });
+    }
+  }
+
+  /**
+   * Unsubscribe a client from a channel.
+   */
+  async unsubscribeClientFromChannel(clientId: string, channel: string): Promise<void> {
+    // Update local reverse index regardless of Redis availability
+    const clientsInChannel = this.channelToClients.get(channel);
+    if (clientsInChannel) {
+      clientsInChannel.delete(clientId);
+      if (clientsInChannel.size === 0) {
+        this.channelToClients.delete(channel);
+      }
+    }
+
+    if (!this.redis) return;
+
+    try {
+      const hasChannelClients = this.channelToClients.has(channel);
+
+      if (!hasChannelClients) {
+        // No local clients left for this channel — batch all Redis cleanup into a pipeline
+        const pipeline = this.redis.multi();
+        pipeline.sRem(`websocket:client:${clientId}:channels`, channel);
+        pipeline.sRem(this.keys.channelNodes(channel), this.nodeId);
+        pipeline.sRem(this.keys.nodeChannels(this.nodeId), channel);
+        await pipeline.exec();
+      } else {
+        // Other local clients still use this channel — only remove the client's subscription
+        await this.redis.sRem(`websocket:client:${clientId}:channels`, channel);
+      }
+
+      // Invalidate local cache since this node's channel membership may have changed
+      this.invalidateChannelNodesCache(channel);
+
+      this.logger.debug('Client unsubscribed from channel', { clientId, channel });
+    } catch (error: any) {
+      this.logger.error('Failed to unsubscribe client from channel', { clientId, channel, errorMessage: error && error.message });
+    }
+  }
+
+  /**
+   * Get all nodes that have clients subscribed to a specific channel.
+   */
+  async getNodesForChannel(channel: string): Promise<string[]> {
+    if (!this.redis) return [this.nodeId];
+
+    // Check local cache first
+    const cached = this.channelNodesCache.get(channel);
+    if (cached && Date.now() < cached.expiry) {
+      return cached.nodes;
+    }
+
+    try {
+      const nodes = await this.redis.sMembers(this.keys.channelNodes(channel));
+      const result = nodes.length > 0 ? nodes : [this.nodeId];
+
+      // Cache the result
+      this.channelNodesCache.set(channel, {
+        nodes: result,
+        expiry: Date.now() + this.CHANNEL_NODES_CACHE_TTL_MS,
+      });
+
+      return result;
+    } catch (error: any) {
+      this.logger.error('Failed to get nodes for channel', { channel, errorMessage: error && error.message });
+      return [this.nodeId];
+    }
+  }
+
+  /**
+   * Invalidate the local channel-nodes cache for a specific channel.
+   */
+  invalidateChannelNodesCache(channel: string): void {
+    this.channelNodesCache.delete(channel);
+  }
+
+  /**
+   * Get the Set of local client IDs subscribed to a channel.
+   * Returns a DEFENSIVE COPY of the live Set.
+   */
+  getClientsForChannel(channel: string): Set<string> {
+    return new Set(this.channelToClients.get(channel) || []);
+  }
+
+  /**
+   * Remove a client from ALL channels in the reverse index.
+   */
+  removeClientFromAllChannels(clientId: string): void {
+    for (const [channel, clients] of this.channelToClients) {
+      clients.delete(clientId);
+      if (clients.size === 0) {
+        this.channelToClients.delete(channel);
+      }
+    }
+  }
+
+  /**
+   * Get all clients connected to this node
+   */
+  async getNodeClients(): Promise<string[]> {
+    if (!this.redis) return [];
+
+    try {
+      return await this.redis.sMembers(this.keys.nodeClients(this.nodeId));
+    } catch (error: any) {
+      this.logger.error('Failed to get node clients:', error);
+      return [];
+    }
+  }
+
+  /**
+   * Get the node that serves a specific client
+   */
+  async getClientNode(clientId: string): Promise<string | null> {
+    if (!this.redis) return this.nodeId;
+
+    try {
+      const nodeId = await this.redis.get(this.keys.clientNode(clientId));
+      return nodeId || null;
+    } catch (error: any) {
+      this.logger.error('Failed to get node for client', { clientId, errorMessage: error && error.message });
+      return null;
+    }
+  }
+
+  /**
+   * Get connection count for this node
+   */
+  async getConnectionCount(): Promise<number> {
+    if (!this.redis) return 0;
+
+    try {
+      return await this.redis.sCard(this.keys.nodeClients(this.nodeId));
+    } catch (error: any) {
+      return 0;
+    }
+  }
+
+  /**
+   * Get information about all active nodes
+   */
+  async getClusterInfo(): Promise<{ nodes: any[]; totalNodes: number; totalConnections: number }> {
+    if (!this.redis) {
+      return {
+        nodes: [{ ...this.nodeInfo, connectionCount: 0 }],
+        totalNodes: 1,
+        totalConnections: 0,
+      };
+    }
+
+    try {
+      const nodeIds = await this.redis.sMembers(this.keys.nodes);
+      const nodes: any[] = [];
+      let totalConnections = 0;
+
+      for (const nodeId of nodeIds) {
+        const nodeInfo = await this.redis.hGetAll(this.keys.nodeInfo(nodeId));
+        const heartbeat = await this.redis.hGetAll(this.keys.nodeHeartbeat(nodeId));
+        const connectionCount = parseInt(heartbeat.connectionCount || '0', 10);
+
+        totalConnections += connectionCount;
+
+        // Deserialize JSON fields from nodeInfo
+        const deserializedNodeInfo: Record<string, any> = { ...nodeInfo };
+        if (nodeInfo.networks && typeof nodeInfo.networks === 'string') {
+          try {
+            deserializedNodeInfo.networks = JSON.parse(nodeInfo.networks);
+          } catch (e: any) {
+            this.logger.warn('Failed to parse networks for node', { nodeId, errorMessage: e && e.message });
+            deserializedNodeInfo.networks = [];
+          }
+        }
+
+        nodes.push({
+          ...deserializedNodeInfo,
+          connectionCount,
+          lastHeartbeat: heartbeat.timestamp,
+          uptime: parseFloat(heartbeat.uptime || '0'),
+          memoryUsage: heartbeat.memoryUsage ? JSON.parse(heartbeat.memoryUsage) : null,
+        });
+      }
+
+      return {
+        nodes,
+        totalNodes: nodes.length,
+        totalConnections,
+      };
+    } catch (error: any) {
+      this.logger.error('Failed to get cluster info:', error);
+      return {
+        nodes: [],
+        totalNodes: 0,
+        totalConnections: 0,
+      };
+    }
+  }
+
+  /**
+   * Gracefully shutdown this node
+   */
+  async shutdown(): Promise<void> {
+    this.logger.info('Shutting down node', { nodeId: this.nodeId });
+
+    // Stop heartbeat
+    if (this.heartbeatInterval) {
+      clearInterval(this.heartbeatInterval);
+      this.heartbeatInterval = null;
+    }
+
+    if (this.redis) {
+      try {
+        // Get all clients connected to this node
+        const clients = await this.redis.sMembers(this.keys.nodeClients(this.nodeId));
+
+        // Clean up all client mappings
+        for (const clientId of clients) {
+          await this.unregisterClient(clientId);
+        }
+
+        // Get all channels this node was serving
+        const channels = await this.redis.sMembers(this.keys.nodeChannels(this.nodeId));
+
+        // Remove this node from all channel mappings
+        for (const channel of channels) {
+          await this.redis.sRem(this.keys.channelNodes(channel), this.nodeId);
+        }
+
+        // Clean up node data
+        await this.redis.del(this.keys.nodeInfo(this.nodeId));
+        await this.redis.del(this.keys.nodeClients(this.nodeId));
+        await this.redis.del(this.keys.nodeChannels(this.nodeId));
+        await this.redis.del(this.keys.nodeHeartbeat(this.nodeId));
+
+        // Remove node from active nodes set
+        await this.redis.sRem(this.keys.nodes, this.nodeId);
+
+        // Clear local caches
+        this.channelNodesCache.clear();
+        this.channelToClients.clear();
+
+        this.logger.info('Node cleanup completed', { nodeId: this.nodeId });
+      } catch (error: any) {
+        // Only log as warning if it's a client closed error during shutdown
+        if (error.name === 'ClientClosedError') {
+          this.logger.warn('Redis client already closed during shutdown');
+        } else {
+          this.logger.error('Error during node shutdown:', error);
+        }
+      }
+    }
+
+    // Execute any additional shutdown handlers
+    for (const handler of this.shutdownHandlers) {
+      try {
+        await handler();
+      } catch (error: any) {
+        this.logger.error('Error in shutdown handler:', error);
+      }
+    }
+  }
+
+  /**
+   * Add a custom shutdown handler
+   */
+  addShutdownHandler(handler: () => Promise<void>): void {
+    this.shutdownHandlers.push(handler);
+  }
+
+  // NOTE: Process signal handling (SIGTERM/SIGINT/SIGUSR2/uncaughtException/
+  // unhandledRejection) is owned exclusively by src/server.js. Each service
+  // exposes a `shutdown()` method that the centralized handler invokes.
+  // See R2 bug #3: per-service `process.on` registrations leaked listeners
+  // and raced server.js's shutdown chain (which owns process.exit).
+}
+
+export = NodeManager;

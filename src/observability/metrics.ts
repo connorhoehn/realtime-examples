@@ -1,0 +1,388 @@
+// src/observability/metrics.ts
+//
+// Shadow Prometheus metrics layer. Coexists with the legacy
+// CloudWatch-pushing MetricsCollector at src/utils/metrics-collector.js;
+// the legacy collector is the source of truth for production dashboards
+// today. This module exposes the same observations through
+// distributed-core's MetricsRegistry so a Prometheus scrape at
+// `GET /internal/metrics` can pick them up.
+//
+// Cutover from CloudWatch push → Prometheus pull is a separate phase
+// (see .planning/DISTRIBUTED-CORE-INTEGRATION-SPEC.md, Track 2). Until
+// then this is additive and side-effect-free with respect to existing
+// CloudWatch dashboards.
+
+import * as os from 'os';
+import { MetricsRegistry, formatPrometheus } from 'distributed-core';
+
+const SERVICE = process.env.WSG_SERVICE_NAME || 'gateway';
+const NODE_ID = process.env.WSG_NODE_ID || os.hostname();
+const BASE_LABELS: Record<string, string> = { service: SERVICE, node_id: NODE_ID };
+
+const registry = new MetricsRegistry(NODE_ID);
+
+// Pre-register the shadowed metrics so the snapshot is non-empty even
+// before any traffic arrives (Prometheus scrapes prefer presence to
+// gaps). One Counter/Gauge per (name, labels) tuple — labels are baked
+// at creation time in distributed-core's MetricsRegistry.
+const activeConnections = registry.gauge('wsg_active_connections', BASE_LABELS, 'Currently open WebSocket connections.');
+const messagesTotal = registry.counter('wsg_messages_total', BASE_LABELS, 'Total inbound WebSocket messages processed.');
+const reconnectAttemptsTotal = registry.counter('wsg_reconnect_attempts_total', BASE_LABELS, 'Reconnection attempts received from clients with a sessionToken.');
+const reconnectSuccessesTotal = registry.counter('wsg_reconnect_successes_total', BASE_LABELS, 'Reconnection attempts that successfully restored the previous session.');
+const reconnectFailuresTotal = registry.counter('wsg_reconnect_failures_total', BASE_LABELS, 'Reconnection attempts that failed (token expired, restore error, etc).');
+const connectionFailuresTotal = registry.counter('wsg_connection_failures_total', BASE_LABELS, 'WebSocket connection attempts rejected before/at handshake.');
+
+// Pipeline lifecycle counters. Pre-registered so a scrape sees zero before traffic;
+// call-site wiring lands in Wave 2.
+const pipelineTriggersTotal = registry.counter('pipeline_triggers_total', BASE_LABELS, 'Pipeline runs created via trigger or webhook.');
+const pipelineApprovalsTotal = registry.counter('pipeline_approvals_total', BASE_LABELS, 'Pipeline approval decisions resolved (approved or rejected).');
+const pipelineCancelsTotal = registry.counter('pipeline_cancels_total', BASE_LABELS, 'Pipeline runs explicitly cancelled by an operator.');
+const pipelineErrorsTotal = registry.counter('pipeline_errors_total', BASE_LABELS, 'Pipeline operations that failed (bridge throw, probe timeout, etc).');
+
+// Owner-aware routing (Wave 4c step 2 / DC-PIPELINE-7). Counts message-router
+// `sendToChannel` invocations that resolved to a non-local room owner and
+// attempted peer-addressed delivery via distributed-core's PeerMessaging.
+// Outcomes:
+//   - ok: peer-send resolved successfully.
+//   - peer_failed_fallback: peer-send threw; we fell back to Redis fan-out
+//     so the message is NOT dropped.
+const peerRoutedOk = registry.counter(
+    'gateway_message_peer_routed_count',
+    { ...BASE_LABELS, outcome: 'ok' },
+    'Owner-aware peer-addressed deliveries from message-router (per-outcome).',
+);
+const peerRoutedFailed = registry.counter(
+    'gateway_message_peer_routed_count',
+    { ...BASE_LABELS, outcome: 'peer_failed_fallback' },
+    'Owner-aware peer-addressed deliveries from message-router (per-outcome).',
+);
+
+// Call signaling action counters. Bounded cardinality:
+//   action       ∈ ALLOWED_CALL_ACTIONS  (CallService whitelist)
+//   target_kind  ∈ { 'targeted', 'broadcast' }
+// Pre-registered so a Prometheus scrape always sees the time-series even
+// before any call traffic, and so we never lazily create metrics with
+// label values pulled from the wire.
+const ALLOWED_CALL_ACTIONS: readonly string[] = Object.freeze(['invite', 'accepted', 'declined', 'cancelled', 'ended']);
+const ALLOWED_CALL_TARGET_KINDS: readonly string[] = Object.freeze(['targeted', 'broadcast']);
+const callActionCounters = new Map<string, any>();
+for (const action of ALLOWED_CALL_ACTIONS) {
+    for (const targetKind of ALLOWED_CALL_TARGET_KINDS) {
+        const key = `${action}|${targetKind}`;
+        callActionCounters.set(
+            key,
+            registry.counter(
+                'wsg_call_actions_total',
+                { ...BASE_LABELS, action, target_kind: targetKind },
+                'Call signaling actions handled by CallService (per action and target kind).',
+            ),
+        );
+    }
+}
+
+function recordCallAction(action: string, targetKind: string): void {
+    if (!ALLOWED_CALL_ACTIONS.includes(action)) return;
+    if (!ALLOWED_CALL_TARGET_KINDS.includes(targetKind)) return;
+    const counter = callActionCounters.get(`${action}|${targetKind}`);
+    if (counter) counter.inc();
+}
+
+// WS disconnect taxonomy. Bounded `code_class` cardinality so an attacker
+// can't blow up the time-series by spraying arbitrary close codes:
+//   - 'normal'   : 1000, 1001 (graceful client/server-initiated close)
+//   - 'abnormal' : 1006 (no close frame received — TCP-level drop, ping timeout)
+//   - 'app'      : 4xxx (application-defined close codes)
+//   - 'protocol' : other 1xxx (1002 protocol error, 1011 server error, etc.)
+//   - 'unknown'  : everything else (incl. missing code)
+// Pre-registered so a Prometheus scrape always sees the time-series even
+// before any disconnects occur.
+const ALLOWED_DISCONNECT_CODE_CLASSES: readonly string[] = Object.freeze(['normal', 'abnormal', 'app', 'protocol', 'unknown']);
+const disconnectCounters = new Map<string, any>();
+for (const codeClass of ALLOWED_DISCONNECT_CODE_CLASSES) {
+    disconnectCounters.set(
+        codeClass,
+        registry.counter(
+            'wsg_disconnect_total',
+            { ...BASE_LABELS, code_class: codeClass },
+            'WebSocket close events bucketed by close-code taxonomy.',
+        ),
+    );
+}
+
+function classifyCloseCode(code: any): string {
+    if (code === 1000 || code === 1001) return 'normal';
+    if (code === 1006) return 'abnormal';
+    if (typeof code !== 'number' || !Number.isFinite(code)) return 'unknown';
+    if (code >= 4000 && code <= 4999) return 'app';
+    if (code >= 1000 && code <= 1999) return 'protocol';
+    return 'unknown';
+}
+
+function recordDisconnect(code: any): void {
+    const codeClass = classifyCloseCode(code);
+    const counter = disconnectCounters.get(codeClass);
+    if (counter) counter.inc();
+}
+
+// Writeback dispatcher outcome counters (R3 wave 3 #8). Mirrors the
+// `_stats` shape exposed by /internal/stats so operators can answer
+// "is writeback healthy?" from a Prometheus scrape. Bounded cardinality
+// — outcomes are baked at registration. Each `_stats` increment in the
+// dispatcher also calls recordWritebackOutcome().
+const ALLOWED_WRITEBACK_OUTCOMES: readonly string[] = Object.freeze(['acked', 'conflict', 'error', 'ignored']);
+const writebackCounters = new Map<string, any>();
+for (const outcome of ALLOWED_WRITEBACK_OUTCOMES) {
+    writebackCounters.set(
+        outcome,
+        registry.counter(
+            'wsg_writeback_total',
+            { ...BASE_LABELS, outcome },
+            'Writeback dispatcher outcomes (per-outcome).',
+        ),
+    );
+}
+
+function recordWritebackOutcome(outcome: string): void {
+    if (!ALLOWED_WRITEBACK_OUTCOMES.includes(outcome)) return;
+    const counter = writebackCounters.get(outcome);
+    if (counter) counter.inc();
+}
+
+// CRDT snapshot outcome counters (R3 wave 3 #3). Bounded cardinality:
+//   outcome ∈ { 'ok', 'error' }
+//   source  ∈ { 'redis', 'ddb', 'empty' }  -- hydration source path
+// The dimension is dual-purpose: snapshot writes use source='ddb'
+// (eventbridge → ddb terminal store) since that's the durable target;
+// hydration uses 'redis' / 'ddb' / 'empty' depending on which path won.
+const ALLOWED_SNAPSHOT_OUTCOMES: readonly string[] = Object.freeze(['ok', 'error']);
+const ALLOWED_SNAPSHOT_SOURCES: readonly string[] = Object.freeze(['redis', 'ddb', 'empty']);
+const snapshotCounters = new Map<string, any>();
+for (const outcome of ALLOWED_SNAPSHOT_OUTCOMES) {
+    for (const source of ALLOWED_SNAPSHOT_SOURCES) {
+        const key = `${outcome}|${source}`;
+        snapshotCounters.set(
+            key,
+            registry.counter(
+                'wsg_crdt_snapshot_total',
+                { ...BASE_LABELS, outcome, source },
+                'CRDT snapshot write/hydrate outcomes (per outcome and source).',
+            ),
+        );
+    }
+}
+
+function recordCrdtSnapshot(outcome: string, source: string): void {
+    if (!ALLOWED_SNAPSHOT_OUTCOMES.includes(outcome)) return;
+    if (!ALLOWED_SNAPSHOT_SOURCES.includes(source)) return;
+    const counter = snapshotCounters.get(`${outcome}|${source}`);
+    if (counter) counter.inc();
+}
+
+// Presence shadow-write counters (R3 quick win #4). Bounded cardinality:
+//   op      ∈ { 'write', 'release' }
+//   outcome ∈ { 'ok', 'fail' }
+// = 4 time-series. Lets operators observe shadow-write divergence rate
+// before flipping authoritative-reads on the registry, replacing the
+// blind `.warn` log on the `_shadowWritePresence` / `_shadowReleasePresence`
+// failure path.
+const ALLOWED_PRESENCE_SHADOW_OPS: readonly string[] = Object.freeze(['write', 'release']);
+const ALLOWED_PRESENCE_SHADOW_OUTCOMES: readonly string[] = Object.freeze(['ok', 'fail']);
+const presenceShadowCounters = new Map<string, any>();
+for (const op of ALLOWED_PRESENCE_SHADOW_OPS) {
+    for (const outcome of ALLOWED_PRESENCE_SHADOW_OUTCOMES) {
+        presenceShadowCounters.set(
+            `${op}|${outcome}`,
+            registry.counter(
+                'wsg_presence_shadow_total',
+                { ...BASE_LABELS, op, outcome },
+                'Presence shadow-write/release outcomes against the dual-write EntityRegistry (per op and outcome).',
+            ),
+        );
+    }
+}
+
+function recordPresenceShadow(op: string, outcome: string): void {
+    if (!ALLOWED_PRESENCE_SHADOW_OPS.includes(op)) return;
+    if (!ALLOWED_PRESENCE_SHADOW_OUTCOMES.includes(outcome)) return;
+    const counter = presenceShadowCounters.get(`${op}|${outcome}`);
+    if (counter) counter.inc();
+}
+
+// Receive-side counterpart of gateway_message_peer_routed_count. Increments
+// when an inbound `wsg.channel.<channel>` envelope from another node is
+// successfully fanned out to this node's local subscribers (or when the
+// fan-out callback throws).
+//   - ok:            envelope dispatched to broadcastToLocalChannel without error.
+//   - handler_error: fan-out threw (logger + metric only — PeerMessaging
+//                    auto-acks regardless so the sender does not retry).
+const peerReceivedOk = registry.counter(
+    'gateway_message_peer_received_count',
+    { ...BASE_LABELS, outcome: 'ok' },
+    'Inbound peer-addressed channel deliveries fanned out locally (per-outcome).',
+);
+const peerReceivedHandlerError = registry.counter(
+    'gateway_message_peer_received_count',
+    { ...BASE_LABELS, outcome: 'handler_error' },
+    'Inbound peer-addressed channel deliveries fanned out locally (per-outcome).',
+);
+
+// Activity publish failure counter — wave2-gw-5. Increments once per
+// `activity.recorded` payload that exhausted all message-queue publish
+// retries. Single time-series (no per-eventType label, to keep cardinality
+// bounded). Operators alert on rate(activity_publish_failures_total[5m]) > 0
+// — non-zero means durable analytics/replay copy is at risk for some events
+// while message-queue is unhealthy. The live WS broadcast is unaffected.
+const activityPublishFailuresTotal = registry.counter(
+    'activity_publish_failures_total',
+    BASE_LABELS,
+    'Activity.recorded publishes that exhausted all message-queue retry attempts.',
+);
+
+function recordActivityPublishFailure(): void {
+    activityPublishFailuresTotal.inc();
+}
+
+// Cluster membership gauge — surfaced from nodeManager.getClusterInfo() so
+// operators can answer "how many gateway pods are alive right now?" without
+// scraping every pod individually. Set by the periodic heartbeat tick in
+// node-manager; falls to 1 (this node) when Redis is disconnected.
+const clusterMemberCount = registry.gauge(
+    'wsg_cluster_member_count',
+    BASE_LABELS,
+    'Number of gateway nodes currently in the Redis-backed cluster registry.',
+);
+
+function recordClusterMemberCount(count: number): void {
+    if (typeof count !== 'number' || count < 0 || !Number.isFinite(count)) return;
+    clusterMemberCount.set(count);
+}
+
+function recordConnection(delta: number): void {
+    if (delta > 0) activeConnections.inc(delta);
+    else if (delta < 0) activeConnections.dec(-delta);
+}
+
+function recordMessage(): void {
+    messagesTotal.inc();
+}
+
+function recordReconnectionAttempt(): void {
+    reconnectAttemptsTotal.inc();
+}
+
+function recordReconnectionSuccess(): void {
+    reconnectSuccessesTotal.inc();
+}
+
+function recordReconnectionFailure(): void {
+    reconnectFailuresTotal.inc();
+}
+
+function recordConnectionFailure(): void {
+    connectionFailuresTotal.inc();
+}
+
+function recordPipelineTrigger(): void {
+    pipelineTriggersTotal.inc();
+}
+
+function recordPipelineApproval(): void {
+    pipelineApprovalsTotal.inc();
+}
+
+function recordPipelineCancel(): void {
+    pipelineCancelsTotal.inc();
+}
+
+function recordPipelineError(): void {
+    pipelineErrorsTotal.inc();
+}
+
+function recordPeerRoutedOk(): void {
+    peerRoutedOk.inc();
+}
+
+function recordPeerRoutedFallback(): void {
+    peerRoutedFailed.inc();
+}
+
+function recordPeerReceivedOk(): void {
+    peerReceivedOk.inc();
+}
+
+function recordPeerReceivedHandlerError(): void {
+    peerReceivedHandlerError.inc();
+}
+
+// Renders the registry snapshot as Prometheus 0.0.4 text format.
+// Suitable for `Content-Type: text/plain; version=0.0.4; charset=utf-8`.
+// Canonical helper from distributed-core (see docs/observability/prometheus.md
+// in the library); replaces the older `new MetricsExporter(registry)` pattern.
+function renderPrometheusText(): string {
+    return formatPrometheus(registry.getSnapshot());
+}
+
+// Returns the singleton MetricsRegistry for callers that want to register
+// additional metrics inline (e.g., a feature module wanting a custom counter).
+function getRegistry(): MetricsRegistry {
+    return registry;
+}
+
+// Bounded enum: cardinality of the `queue` label is gateway-owned (the
+// distributed-core library does not enforce a cap). Adding a fourth queue
+// requires a deliberate edit here — it must NOT be a tenant id, run id,
+// or any other unbounded identifier.
+const ALLOWED_QUEUE_NAMES: readonly string[] = Object.freeze(['run-queue', 'trigger-queue', 'dlq']);
+const queueMetricsByName = new Map<string, any>();
+
+function getQueueMetrics(queueName: string): any {
+    if (!ALLOWED_QUEUE_NAMES.includes(queueName)) {
+        throw new Error(
+            `getQueueMetrics: unknown queueName ${JSON.stringify(queueName)}; allowed: ${ALLOWED_QUEUE_NAMES.join(', ')}`,
+        );
+    }
+    let metrics = queueMetricsByName.get(queueName);
+    if (!metrics) {
+        const { QueueMetrics } = require('distributed-core/messaging-queue') as any;
+        metrics = new QueueMetrics({ registry, queueName });
+        queueMetricsByName.set(queueName, metrics);
+    }
+    return metrics;
+}
+
+export {
+    recordConnection,
+    recordMessage,
+    recordReconnectionAttempt,
+    recordReconnectionSuccess,
+    recordReconnectionFailure,
+    recordConnectionFailure,
+    recordPipelineTrigger,
+    recordPipelineApproval,
+    recordPipelineCancel,
+    recordPipelineError,
+    recordPeerRoutedOk,
+    recordPeerRoutedFallback,
+    recordPeerReceivedOk,
+    recordPeerReceivedHandlerError,
+    recordCallAction,
+    recordDisconnect,
+    recordWritebackOutcome,
+    recordCrdtSnapshot,
+    recordPresenceShadow,
+    recordActivityPublishFailure,
+    recordClusterMemberCount,
+    classifyCloseCode,
+    renderPrometheusText,
+    getRegistry,
+    getQueueMetrics,
+    ALLOWED_QUEUE_NAMES,
+    ALLOWED_CALL_ACTIONS,
+    ALLOWED_CALL_TARGET_KINDS,
+    ALLOWED_DISCONNECT_CODE_CLASSES,
+    ALLOWED_WRITEBACK_OUTCOMES,
+    ALLOWED_SNAPSHOT_OUTCOMES,
+    ALLOWED_SNAPSHOT_SOURCES,
+    ALLOWED_PRESENCE_SHADOW_OPS,
+    ALLOWED_PRESENCE_SHADOW_OUTCOMES,
+};

@@ -8,17 +8,19 @@
     "websocker_gateway": "bin/websocker_gateway.js"
   },
   "scripts": {
-    "dev": "concurrently -n gw,ui -c green,magenta \"REDIS_ENDPOINT=localhost LOCALSTACK_ENDPOINT=http://localhost:8000 SKIP_AUTH=true AWS_REGION=us-east-1 COGNITO_REGION=us-east-1 COGNITO_USER_POOL_ID=us-east-1_localdev000 node src/server.js\" \"cd frontend && npm run dev\"",
-    "build": "tsc",
-    "watch": "tsc -w",
+    "dev": "concurrently -n gw,ui -c green,magenta \"REDIS_ENDPOINT=localhost LOCALSTACK_ENDPOINT=http://localhost:8000 SKIP_AUTH=true AWS_REGION=us-east-1 COGNITO_REGION=us-east-1 COGNITO_USER_POOL_ID=us-east-1_localdev000 ts-node --project tsconfig.server.json src/server.ts\" \"cd frontend && npm run dev\"",
+    "dev:gw": "REDIS_ENDPOINT=localhost LOCALSTACK_ENDPOINT=http://localhost:8000 SKIP_AUTH=true AWS_REGION=us-east-1 COGNITO_REGION=us-east-1 COGNITO_USER_POOL_ID=us-east-1_localdev000 ts-node --project tsconfig.server.json src/server.ts",
+    "build": "tsc --project tsconfig.server.json",
+    "build:cdk": "tsc",
+    "watch": "tsc --project tsconfig.server.json -w",
     "test": "node --experimental-vm-modules node_modules/.bin/jest",
     "cdk": "cdk",
     "cdk:synth-all": "cdk synth --all --quiet",
     "deploy": "./scripts/deploy.sh",
     "check:types-sync": "node scripts/check-types-sync.mjs",
     "check:contract-test-sync": "node scripts/check-contract-test-sync.mjs",
-    "lint": "eslint 'src/**/*.js' 'test/**/*.js'",
-    "lint:fix": "eslint 'src/**/*.js' 'test/**/*.js' --fix"
+    "lint": "eslint 'src/**/*.ts' 'test/**/*.ts' 'test/**/*.js'",
+    "lint:fix": "eslint 'src/**/*.ts' 'test/**/*.ts' 'test/**/*.js' --fix"
   },
   "devDependencies": {
     "@types/jest": "^30.0.0",

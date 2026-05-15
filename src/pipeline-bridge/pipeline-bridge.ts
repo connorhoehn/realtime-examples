@@ -1,0 +1,568 @@
+// pipeline-bridge/pipeline-bridge.ts
+/**
+ * PipelineBridge — subscribes to a pipeline event source and forwards each
+ * event over the gateway's WebSocket via PipelineService.emitEvent.
+ *
+ * Phase 1 (current): `eventSource` is a plain Node EventEmitter that emits
+ *   `'event'` with payload `{ eventType, payload }` (or already-shaped
+ *   `PipelineWireEvent` from the dev simulator).
+ * Phase 3 (future): `eventSource` is a distributed-core `EventBus` instance.
+ *   Provided it exposes either:
+ *     - `.subscribeAll(handler)` returning an `unsubscribe()` function, or
+ *     - the EventEmitter `.on('event', handler)` / `.off('event', handler)` shape,
+ *   this bridge will work without modification.
+ *
+ * Channel fan-out (see PIPELINES_PLAN.md §14.1):
+ *   - `pipeline:run:{runId}`  — when payload.runId is present
+ *   - `pipeline:all`          — every event (observability)
+ *   - `pipeline:approvals`    — events whose type starts with `pipeline.approval.`
+ *
+ * Frame shape delivered to subscribers is produced by PipelineService.emitEvent
+ * (see PIPELINES_PLAN.md §14.3).
+ */
+
+// Token-rate ring buffer constants (see Part 1, Phase 4 wiring prep).
+// 5000 entries ~= 2 minutes at 40 tok/s — enough for the 1s/10s/60s windows.
+const TOKEN_RING_CAPACITY = Number(process.env.TOKEN_RING_CAPACITY) || 5000;
+const TOKEN_EVENT_TYPE = 'pipeline.llm.token';
+
+// Inter-token-arrival histogram bucket upper bounds (ms, exclusive on right
+// except the last which is a catch-all). Chosen to cover the realistic range
+// for LLM token deltas: the first few buckets zero in on healthy streaming
+// (<50ms), the mid buckets surface first-token / stall signatures, and the
+// 1000+ bucket catches anything pathological. Keep in sync with the
+// BUCKET_LABELS array used for log output.
+const INTER_TOKEN_BUCKETS_MS = [10, 25, 50, 100, 250, 500, 1000, Infinity];
+const INTER_TOKEN_BUCKET_LABELS = [
+  '0-10ms',
+  '10-25ms',
+  '25-50ms',
+  '50-100ms',
+  '100-250ms',
+  '250-500ms',
+  '500-1000ms',
+  '1000+ms',
+];
+
+// Terminal run-event types that should flush the histogram for a runId.
+const TERMINAL_RUN_EVENTS = new Set([
+  'pipeline.run.completed',
+  'pipeline.run.failed',
+  'pipeline.run.cancelled',
+]);
+
+// ---------------------------------------------------------------------------
+// Dual-emit alias suppression (hub task #2210)
+// ---------------------------------------------------------------------------
+//
+// distributed-core's PipelineExecutor dual-publishes every lifecycle event
+// under both the canonical colon-form (e.g. `pipeline:run:started`) and a
+// deprecated dot-form alias (e.g. `pipeline.run.started`). The colon-form is
+// canonicalised to dot-form by `mapBusEventToWireEvent`, so for every entry
+// in this set the bridge receives TWO BusEvents that map to the same wire
+// `eventType` with identical payload — only `version` (→ `seq`) differs.
+//
+// Without suppression the gateway emits two `pipeline:event` frames per
+// logical event and EventStreamContext's `(runId, stepId, seq)` dedupe key
+// admits both (their `seq`s differ by 1). Downstream this causes:
+//   - `usePendingApprovals` increments n-of-m approval counts twice per click
+//   - `usePipelineRuns` accumulates `tokensOut` twice on `llm.token`
+//   - any non-idempotent listener double-fires
+//
+// Mirror the alias map in `distributed-core/src/applications/pipeline/
+// PipelineExecutor.ts` (CANONICAL_TO_DEPRECATED). Only the *deprecated form*
+// strings live here — the bridge skips events whose RAW BusEvent.type matches
+// one of these. The canonical colon-form passes through normally and is what
+// the wire frame is built from.
+//
+// Payload-safety note: in the executor's `emit()` helper, the canonical and
+// deprecated publishes pass the SAME payload object reference. Suppressing the
+// deprecated frame loses no information. If DC ever diverges the payloads,
+// this set must be revisited.
+//
+// Keep in sync with CANONICAL_TO_DEPRECATED in PipelineExecutor.ts:
+const DEPRECATED_DUAL_EMIT_ALIASES = new Set([
+  'pipeline.run.started',
+  'pipeline.run.completed',
+  'pipeline.run.failed',
+  'pipeline.run.cancelled',
+  'pipeline.run.orphaned',
+  'pipeline.run.reassigned',
+  'pipeline.run.checkpoint',
+  'pipeline.step.started',
+  'pipeline.step.completed',
+  'pipeline.step.failed',
+  'pipeline.step.skipped',
+  'pipeline.step.cancelled',
+  'pipeline.llm.prompt',
+  'pipeline.llm.token',
+  'pipeline.llm.response',
+  'pipeline.llm.stream.opened',
+  'pipeline.approval.requested',
+  'pipeline.approval.recorded',
+  'pipeline.run.paused',
+  'pipeline.run.resumed',
+  'pipeline.run.resumeFromStep',
+  'pipeline.run.retry',
+  'pipeline.join.waiting',
+  'pipeline.join.fired',
+  // pipeline:step:heartbeat and pipeline:run:stuck have no deprecated alias —
+  // they are new in v0.14.3 and were never published under the old naming.
+]);
+
+/**
+ * True when `busEvent` is the deprecated dot-form half of a known dual-emit
+ * pair from distributed-core's PipelineExecutor. Identified by the RAW
+ * `busEvent.type` string (no colon-form-to-dot canonicalisation) — colon-form
+ * canonical events do NOT match this set even though they map to the same
+ * wire `eventType` after `mapBusEventToWireEvent`.
+ */
+function isDeprecatedDualEmitAlias(busEvent: any): boolean {
+  return !!(
+    busEvent &&
+    typeof busEvent.type === 'string' &&
+    DEPRECATED_DUAL_EMIT_ALIASES.has(busEvent.type)
+  );
+}
+
+// Interpretation thresholds for the per-run histogram summary. Tuned against
+// the "steady stream ≈ 40 tok/s" assumption; tighten once real histogram data
+// is available.
+const STEADY_MEDIAN_MAX_MS = Number(process.env.STEADY_MEDIAN_MAX_MS) || 25;
+const STEADY_P95_MAX_MS = Number(process.env.STEADY_P95_MAX_MS) || 100;
+const BURSTY_MEDIAN_MIN_MS = Number(process.env.BURSTY_MEDIAN_MIN_MS) || 100;
+const BURSTY_P95_MIN_MS = Number(process.env.BURSTY_P95_MIN_MS) || 500;
+
+/**
+ * True when `o` looks like a distributed-core `BusEvent<T>`:
+ *   { id, type, payload, timestamp, sourceNodeId, version }
+ * Distinguished from an already-shaped PipelineWireEvent (which uses
+ * `eventType` + `emittedAt` and has no `version`).
+ */
+function isBusEvent(o: any): boolean {
+  return !!(
+    o &&
+    typeof o === 'object' &&
+    typeof o.type === 'string' &&
+    o.version != null &&
+    o.timestamp != null
+  );
+}
+
+/**
+ * Map a distributed-core `BusEvent<T>` to the gateway's `PipelineWireEvent`
+ * envelope. Pure — no side effects.
+ *
+ *   BusEvent<T>:        { id, type, payload, timestamp, sourceNodeId, version }
+ *   PipelineWireEvent:  { eventType, payload, seq, sourceNodeId, emittedAt }
+ */
+function mapBusEventToWireEvent(busEvent: any): any {
+  return {
+    eventType: typeof busEvent.type === 'string' ? busEvent.type.replace(/:/g, '.') : busEvent.type,
+    payload: busEvent.payload,
+    seq: busEvent.version,
+    sourceNodeId: busEvent.sourceNodeId,
+    emittedAt: busEvent.timestamp,
+  };
+}
+
+/**
+ * Nearest-rank percentile over an ascending-sorted numeric array. Returns 0
+ * for an empty input. `q` is a fraction in [0, 1].
+ */
+function percentile(sorted: number[], q: number): number {
+  if (!sorted.length) return 0;
+  if (q <= 0) return sorted[0];
+  if (q >= 1) return sorted[sorted.length - 1];
+  const rank = Math.ceil(q * sorted.length) - 1;
+  return sorted[Math.max(0, Math.min(sorted.length - 1, rank))];
+}
+
+interface PipelineBridgeOpts {
+  eventSource: any;
+  pipelineService: any;
+  logger?: any;
+  backpressureController?: any;
+}
+
+interface InterTokenEntry {
+  lastTs: number;
+  buckets: number[];
+  gaps: number[];
+  total: number;
+  maxGap: number;
+}
+
+class PipelineBridge {
+  eventSource: any;
+  pipelineService: any;
+  logger: any;
+
+  _started: boolean;
+  _unsubscribe: (() => void) | null;
+  _boundHandler: (evt: any) => void;
+  _lastEventAt: number | null;
+
+  _tokenRingCap: number;
+  _tokenRing: number[];
+  _tokenRingHead: number;
+  _tokenRingSize: number;
+  _tokenRateTimer: any;
+
+  _interTokenByRun: Map<string, InterTokenEntry>;
+
+  _backpressureController: any;
+  _backpressureTotalDropped: number;
+  _backpressureByStrategy: Record<string, number>;
+  _backpressureDropHandler: ((evt: any) => void) | null;
+
+  constructor({ eventSource, pipelineService, logger, backpressureController }: PipelineBridgeOpts = {} as any) {
+    if (!eventSource) {
+      throw new Error('PipelineBridge: eventSource is required');
+    }
+    if (!pipelineService || typeof pipelineService.emitEvent !== 'function') {
+      throw new Error('PipelineBridge: pipelineService with .emitEvent is required');
+    }
+
+    this.eventSource = eventSource;
+    this.pipelineService = pipelineService;
+    this.logger = logger || console;
+
+    this._started = false;
+    this._unsubscribe = null;
+    this._boundHandler = this._handleEvent.bind(this);
+
+    this._lastEventAt = null;
+
+    this._tokenRingCap = TOKEN_RING_CAPACITY;
+    this._tokenRing = new Array(this._tokenRingCap);
+    this._tokenRingHead = 0;
+    this._tokenRingSize = 0;
+    this._tokenRateTimer = null;
+
+    this._interTokenByRun = new Map();
+
+    this._backpressureController = backpressureController || null;
+    this._backpressureTotalDropped = 0;
+    this._backpressureByStrategy = Object.create(null);
+    this._backpressureDropHandler = null;
+    if (this._backpressureController && typeof this._backpressureController.on === 'function') {
+      this._backpressureDropHandler = (evt: any) => this._handleBackpressureDrop(evt);
+      this._backpressureController.on('bp.dropped.count', this._backpressureDropHandler);
+    }
+  }
+
+  start(): void {
+    if (this._started) {
+      this.logger.warn?.('[pipeline-bridge] start() called but bridge already started');
+      return;
+    }
+
+    if (typeof this.eventSource.subscribeAll === 'function') {
+      const unsub = this.eventSource.subscribeAll((arg1: any, arg2: any) => {
+        if (isBusEvent(arg1)) {
+          if (isDeprecatedDualEmitAlias(arg1)) {
+            this.logger.debug?.(
+              `[pipeline-bridge] suppressing deprecated dual-emit alias type=${arg1.type}`,
+            );
+            return;
+          }
+          this._handleEvent(mapBusEventToWireEvent(arg1));
+        } else {
+          this._handleEvent({ eventType: arg1, payload: arg2 });
+        }
+      });
+      this._unsubscribe = typeof unsub === 'function' ? unsub : null;
+    } else if (typeof this.eventSource.on === 'function') {
+      this.eventSource.on('event', this._boundHandler);
+    } else {
+      throw new Error(
+        'PipelineBridge: eventSource must expose subscribeAll(handler) or on(event, handler)'
+      );
+    }
+
+    this._tokenRateTimer = setInterval(() => this._reportTokenRate(), 1000);
+    if (typeof this._tokenRateTimer.unref === 'function') {
+      this._tokenRateTimer.unref();
+    }
+
+    this._started = true;
+    this.logger.info?.('[pipeline-bridge] started');
+  }
+
+  stop(): void {
+    if (!this._started) return;
+
+    try {
+      if (this._unsubscribe) {
+        this._unsubscribe();
+      } else if (typeof this.eventSource.off === 'function') {
+        this.eventSource.off('event', this._boundHandler);
+      } else if (typeof this.eventSource.removeListener === 'function') {
+        this.eventSource.removeListener('event', this._boundHandler);
+      }
+    } catch (err: any) {
+      this.logger.warn?.('[pipeline-bridge] error during stop()', err?.message || err);
+    }
+
+    if (this._tokenRateTimer) {
+      clearInterval(this._tokenRateTimer);
+      this._tokenRateTimer = null;
+    }
+
+    if (this._backpressureController && this._backpressureDropHandler) {
+      try {
+        if (typeof this._backpressureController.off === 'function') {
+          this._backpressureController.off('bp.dropped.count', this._backpressureDropHandler);
+        } else if (typeof this._backpressureController.removeListener === 'function') {
+          this._backpressureController.removeListener(
+            'bp.dropped.count',
+            this._backpressureDropHandler,
+          );
+        }
+      } catch (err: any) {
+        this.logger.debug?.(
+          '[pipeline-bridge] error detaching backpressure listener',
+          err?.message || err,
+        );
+      }
+      this._backpressureDropHandler = null;
+    }
+
+    this._unsubscribe = null;
+    this._started = false;
+    this.logger.info?.('[pipeline-bridge] stopped');
+  }
+
+  _handleEvent(evt: any): void {
+    if (!evt || typeof evt !== 'object') {
+      this.logger.warn?.('[pipeline-bridge] received malformed event (not an object)', evt);
+      return;
+    }
+
+    if (!evt.eventType && isBusEvent(evt)) {
+      if (isDeprecatedDualEmitAlias(evt)) {
+        this.logger.debug?.(
+          `[pipeline-bridge] suppressing deprecated dual-emit alias type=${evt.type}`,
+        );
+        return;
+      }
+      evt = mapBusEventToWireEvent(evt);
+    }
+
+    const { eventType, payload } = evt;
+    if (!eventType || typeof eventType !== 'string') {
+      this.logger.warn?.('[pipeline-bridge] received event with missing/invalid eventType', evt);
+      return;
+    }
+
+    this._lastEventAt = Date.now();
+
+    const safePayload = payload && typeof payload === 'object' ? payload : {};
+    const runId = safePayload.runId;
+
+    if (eventType === TOKEN_EVENT_TYPE) {
+      const now = Date.now();
+      this._recordTokenEvent(now);
+      if (runId) {
+        this._recordInterTokenGap(runId, now);
+      }
+    }
+
+    if (runId && TERMINAL_RUN_EVENTS.has(eventType)) {
+      this._finalizeInterTokenHistogram(runId);
+    }
+
+    const envelope = { seq: evt.seq, sourceNodeId: evt.sourceNodeId, emittedAt: evt.emittedAt };
+
+    if (runId) {
+      this._emit(`pipeline:run:${runId}`, eventType, safePayload, envelope);
+    }
+
+    this._emit('pipeline:all', eventType, safePayload, envelope);
+
+    if (eventType.startsWith('pipeline.approval.')) {
+      this._emit('pipeline:approvals', eventType, safePayload, envelope);
+    }
+  }
+
+  getLastEventAt(): number | null {
+    return this._lastEventAt;
+  }
+
+  getTokenRate(): { perSec1s: number; perSec10s: number; perSec60s: number; windowSize: number } {
+    const now = Date.now();
+    const counts = this._countTokensInWindows(now, [1000, 10000, 60000]);
+    return {
+      perSec1s: counts[0] / 1,
+      perSec10s: counts[1] / 10,
+      perSec60s: counts[2] / 60,
+      windowSize: this._tokenRingSize,
+    };
+  }
+
+  _recordTokenEvent(tsMs: number): void {
+    this._tokenRing[this._tokenRingHead] = tsMs;
+    this._tokenRingHead = (this._tokenRingHead + 1) % this._tokenRingCap;
+    if (this._tokenRingSize < this._tokenRingCap) {
+      this._tokenRingSize += 1;
+    }
+  }
+
+  _countTokensInWindows(now: number, windowsMs: number[]): number[] {
+    const counts = new Array(windowsMs.length).fill(0);
+    const cutoffs = windowsMs.map((w) => now - w);
+    for (let i = 0; i < this._tokenRingSize; i++) {
+      const idx = (this._tokenRingHead - this._tokenRingSize + i + this._tokenRingCap) % this._tokenRingCap;
+      const ts = this._tokenRing[idx];
+      for (let w = 0; w < windowsMs.length; w++) {
+        if (ts >= cutoffs[w]) counts[w] += 1;
+      }
+    }
+    return counts;
+  }
+
+  _reportTokenRate(): void {
+    const r = this.getTokenRate();
+    if (r.perSec1s === 0 && r.perSec10s === 0 && r.perSec60s === 0) {
+      return;
+    }
+    this.logger.info?.(
+      `[pipeline-bridge] token-rate 1s=${r.perSec1s}ps 10s=${r.perSec10s}ps 60s=${r.perSec60s}ps (window=${r.windowSize}tok)`
+    );
+  }
+
+  getInterTokenHistogram(runId: string): any | null {
+    const entry = this._interTokenByRun.get(runId);
+    if (!entry || entry.total === 0) return null;
+    return this._summarizeInterTokenEntry(entry);
+  }
+
+  getBackpressureStats(): { totalDropped: number; byStrategy: Record<string, number> } {
+    return {
+      totalDropped: this._backpressureTotalDropped,
+      byStrategy: { ...this._backpressureByStrategy },
+    };
+  }
+
+  _recordInterTokenGap(runId: string, nowMs: number): void {
+    let entry = this._interTokenByRun.get(runId);
+    if (!entry) {
+      entry = {
+        lastTs: nowMs,
+        buckets: new Array(INTER_TOKEN_BUCKETS_MS.length).fill(0),
+        gaps: [],
+        total: 0,
+        maxGap: 0,
+      };
+      this._interTokenByRun.set(runId, entry);
+      return;
+    }
+
+    const gap = nowMs - entry.lastTs;
+    entry.lastTs = nowMs;
+    if (gap < 0) return;
+
+    for (let i = 0; i < INTER_TOKEN_BUCKETS_MS.length; i++) {
+      if (gap < INTER_TOKEN_BUCKETS_MS[i]) {
+        entry.buckets[i] += 1;
+        break;
+      }
+    }
+
+    entry.total += 1;
+    if (gap > entry.maxGap) entry.maxGap = gap;
+    entry.gaps.push(gap);
+  }
+
+  _finalizeInterTokenHistogram(runId: string): void {
+    const entry = this._interTokenByRun.get(runId);
+    if (!entry) return;
+
+    this._interTokenByRun.delete(runId);
+
+    if (entry.total === 0) return;
+
+    const summary = this._summarizeInterTokenEntry(entry);
+    const header = `[pipeline-bridge] inter-token histogram for run ${runId}:`;
+    const bucketLines = summary.buckets
+      .filter((b: any) => b.count > 0)
+      .map((b: any) => `  ${b.label.padEnd(11, ' ')}${String(b.count).padStart(4, ' ')} (${b.pct}%)`);
+    const stats = `  median: ${summary.median}ms · p95: ${summary.p95}ms · max: ${summary.max}ms`;
+    this.logger.info?.([header, ...bucketLines, stats].join('\n'));
+
+    if (summary.median < STEADY_MEDIAN_MAX_MS && summary.p95 < STEADY_P95_MAX_MS) {
+      this.logger.info?.(
+        '[pipeline-bridge] stream is steady — drop-oldest is appropriate',
+      );
+    } else if (summary.median > BURSTY_MEDIAN_MIN_MS || summary.p95 > BURSTY_P95_MIN_MS) {
+      this.logger.info?.(
+        '[pipeline-bridge] stream is bursty — consider reject strategy',
+      );
+    }
+  }
+
+  _summarizeInterTokenEntry(entry: InterTokenEntry): any {
+    const total = entry.total;
+    const buckets = entry.buckets.map((count, i) => ({
+      label: INTER_TOKEN_BUCKET_LABELS[i],
+      count,
+      pct: total > 0 ? Math.round((count / total) * 100) : 0,
+    }));
+
+    const sorted = entry.gaps.slice().sort((a, b) => a - b);
+    const median = percentile(sorted, 0.5);
+    const p95 = percentile(sorted, 0.95);
+
+    return {
+      buckets,
+      total,
+      median,
+      p95,
+      max: entry.maxGap,
+    };
+  }
+
+  _handleBackpressureDrop(evt: any): void {
+    if (!evt || typeof evt !== 'object') return;
+    const count = Number(evt.count) || 0;
+    if (count <= 0) return;
+    const strategy = typeof evt.strategy === 'string' ? evt.strategy : 'unknown';
+    const key = evt.key != null ? String(evt.key) : 'unknown';
+
+    this._backpressureTotalDropped += count;
+    this._backpressureByStrategy[strategy] =
+      (this._backpressureByStrategy[strategy] || 0) + count;
+
+    this.logger.warn?.(
+      `[pipeline-bridge] backpressure dropped count=${count} strategy=${strategy} key=${key}`,
+    );
+  }
+
+  _emit(channel: string, eventType: string, payload: object, envelope?: any): void {
+    try {
+      const maybePromise = this.pipelineService.emitEvent(channel, eventType, payload, envelope);
+      if (maybePromise && typeof maybePromise.catch === 'function') {
+        maybePromise.catch((err: any) => {
+          this.logger.error?.(
+            `[pipeline-bridge] emitEvent rejected for channel=${channel} eventType=${eventType}:`,
+            err?.message || err
+          );
+        });
+      }
+    } catch (err: any) {
+      this.logger.error?.(
+        `[pipeline-bridge] emitEvent threw for channel=${channel} eventType=${eventType}:`,
+        err?.message || err
+      );
+    }
+  }
+}
+
+export {
+  PipelineBridge,
+  mapBusEventToWireEvent,
+  isBusEvent,
+  isDeprecatedDualEmitAlias,
+  DEPRECATED_DUAL_EMIT_ALIASES,
+};

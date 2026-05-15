@@ -1,0 +1,1424 @@
+// core/message-router.ts
+
+import { ValidationError, MessageValidator } from '../validators/message-validator';
+import RateLimiter from '../middleware/rate-limiter';
+import { BROADCAST_BATCH_SIZE } from '../config/constants';
+import {
+  buildChannelMessageEnvelope,
+  channelMessageRedisChannel,
+} from '@connorhoehn/event-catalog';
+
+/**
+ * Handles intelligent message routing in a distributed WebSocket system
+ * Routes messages only to nodes that have clients subscribed to specific channels
+ */
+// ---- channelSequences eviction tunables (E2 follow-up) -------------------
+// A node that ONLY publishes to a channel (never subscribes locally) calls
+// getNextSequence(channel) on every broadcast but never reaches the
+// subscriber-side cleanup path in unsubscribeFromChannel /
+// unsubscribeFromRedisChannel. Without a sweeper the Map would grow
+// unbounded across the lifetime of an ephemeral-channel-heavy workload.
+//
+// We sweep on a fixed interval and evict any entry whose last-touch
+// timestamp is older than CHANNEL_SEQUENCES_TTL_MS *and* is NOT currently
+// in `subscribedChannels`. The locally-subscribed guard means the sweeper
+// is a no-op for the subscriber-side flow (which already cleans up
+// proactively) and only fires on the send-only leak vector. Sequence
+// numbers reset to 1 after eviction; this is acceptable because the
+// receiving side performs gap detection per (channel, fromNode) pair and
+// already tolerates publisher restarts (which also reset to 1).
+const CHANNEL_SEQUENCES_TTL_MS = 5 * 60 * 1000; // 5 min idle TTL
+const CHANNEL_SEQUENCES_SWEEP_INTERVAL_MS = 60 * 1000; // sweep every 60s
+
+class MessageRouter {
+  nodeManager: any;
+  redisPublisher: any;
+  redisSubscriber: any;
+  logger: any;
+  sessionService: any;
+  validator: MessageValidator;
+  rateLimiter: any;
+  localClients: Map<string, any>;
+  subscribedChannels: Set<string>;
+  channelSequences: Map<string, number>;
+  channelSequenceLastTouch: Map<string, number>;
+  _channelSequencesTtlMs: number;
+  _channelSequencesSweepIntervalMs: number;
+  _channelSequencesSweepTimer: ReturnType<typeof setInterval> | null;
+  redisAvailable: boolean;
+  messageTypes: {
+    DIRECT_MESSAGE: string;
+    BROADCAST: string;
+    CHANNEL_MESSAGE: string;
+    PRESENCE_UPDATE: string;
+    CURSOR_UPDATE: string;
+  };
+  channelMessageInterceptors: Map<string, (channel: string, message: any, fromNode: any) => void>;
+  peerMessaging: any;
+  _peerMessageUnsubs: Map<string, any>;
+  _roomOwnershipService: any;
+  _roomOwnershipServiceCached: any;
+  _pendingUnregisters: Map<string, Promise<void>>;
+  _eventCatalog: any;
+  _catalogDeclaredEvents: Set<string> | null;
+  _catalogValidationMode: 'off' | 'warn' | 'strict' | null;
+  _catalogValidationMetrics: {
+    checks: number;
+    misses: number;
+    ok: number;
+    warned: number;
+    thrown: number;
+  };
+
+  constructor(nodeManager: any, redisPublisher: any, redisSubscriber: any, logger: any, sessionService: any = null) {
+    this.nodeManager = nodeManager;
+    this.redisPublisher = redisPublisher;
+    this.redisSubscriber = redisSubscriber;
+    this.logger = logger;
+    this.sessionService = sessionService; // Optional session service for subscription tracking
+    this.validator = new MessageValidator();
+    this.rateLimiter = new RateLimiter(logger);
+    this.localClients = new Map(); // clientId -> WebSocket connection
+    this.subscribedChannels = new Set();
+    this.channelSequences = new Map(); // channel -> monotonic sequence counter
+    // Last touch timestamp (ms) per channel for the send-only eviction
+    // sweeper. Written on every getNextSequence() call; read by
+    // _sweepIdleChannelSequences().
+    this.channelSequenceLastTouch = new Map(); // channel -> epoch ms
+    this._channelSequencesTtlMs = CHANNEL_SEQUENCES_TTL_MS;
+    this._channelSequencesSweepIntervalMs = CHANNEL_SEQUENCES_SWEEP_INTERVAL_MS;
+    this._channelSequencesSweepTimer = null;
+
+    // Redis health tracking
+    this.redisAvailable = true; // Assume Redis is available initially
+
+    // Message types for node-to-node communication
+    this.messageTypes = {
+      DIRECT_MESSAGE: 'direct_message',
+      BROADCAST: 'broadcast',
+      CHANNEL_MESSAGE: 'channel_message',
+      PRESENCE_UPDATE: 'presence_update',
+      CURSOR_UPDATE: 'cursor_update',
+    };
+
+    // Interceptors called when a remote channel message is received via Redis pub/sub.
+    // Map of callback functions keyed by a label: (channel, message, fromNode) => void
+    this.channelMessageInterceptors = new Map();
+
+    // ---- DC-PIPELINE-7 receive side ----------------------------------
+    // PeerMessaging instance (attached post-bootstrap via attachPeerMessaging).
+    // When wired, every locally-subscribed channel also gets an exact-match
+    // `wsg.channel.<channel>` handler so peer-addressed envelopes from
+    // other nodes fan out locally instead of being silently auto-acked.
+    // PeerMessaging.onPeerMessage is exact-match only (no wildcards), so
+    // handlers are registered per-channel as channels are subscribed.
+    this.peerMessaging = null;
+    // channel -> Unsubscribe fn returned by peerMessaging.onPeerMessage
+    this._peerMessageUnsubs = new Map();
+
+    // ---- R5 #3: DI seam for RoomOwnershipService --------------------
+    // Preferred path: server/cluster bootstrap calls
+    // attachRoomOwnership(svc) once the gateway cluster is up. The
+    // hot path in sendToChannel() then reads `this._roomOwnershipService`
+    // directly (no `require()` and no transitive cluster bootstrap).
+    //
+    // Backward-compat: if attachRoomOwnership() was never called (older
+    // bootstrap paths, tests that flip WSG_ENABLE_OWNERSHIP_ROUTING
+    // without wiring DI), the lazy-require fallback at the bottom of
+    // sendToChannel() still kicks in and memoizes the singleton on
+    // `_roomOwnershipServiceCached` exactly as before. Once M3 splits
+    // off realtime-fanout, the lazy-require path can be deleted in a
+    // single follow-up — every caller will use attachRoomOwnership().
+    this._roomOwnershipService = null;
+
+    // ---- R2 bug #6: deferred dead-socket cleanups -------------------
+    // Tracks in-flight `unregisterLocalClient` promises that were
+    // scheduled via setImmediate from `sendToLocalClient`'s catch
+    // branch. Coalesces concurrent failures for the same clientId onto
+    // a single pending cleanup so K dead-socket failures during one
+    // broadcast produce K cleanups, not K^2. Drained on shutdown via
+    // `drainPendingUnregisters()`.
+    this._pendingUnregisters = new Map(); // clientId -> Promise<void>
+
+    // ---- wave4-gw-6: EventCatalog wiring ----------------------------
+    this._eventCatalog = null;
+    this._catalogDeclaredEvents = null; // Set<string> of declared event names
+    this._catalogValidationMode = null; // 'off' | 'warn' | 'strict' — resolved on attach
+    this._catalogValidationMetrics = {
+      checks: 0,
+      misses: 0, // undeclared event-name lookups
+      ok: 0,
+      warned: 0,
+      thrown: 0,
+    };
+
+    this.setupRedisHealthMonitoring();
+    this.setupNodeMessageHandlers();
+    this._startChannelSequencesSweeper();
+  }
+
+  /**
+   * Start the periodic sweeper that purges idle channelSequences entries
+   * for send-only channels (E2 follow-up). Idempotent — calling twice is
+   * a no-op. The timer is unref()'d so it never blocks process exit.
+   */
+  _startChannelSequencesSweeper(): void {
+    if (this._channelSequencesSweepTimer) return;
+    this._channelSequencesSweepTimer = setInterval(
+      () => {
+        try {
+          this._sweepIdleChannelSequences();
+        } catch (err: any) {
+          this.logger.warn && this.logger.warn(
+            'channelSequences sweeper error',
+            { error: err && err.message },
+          );
+        }
+      },
+      this._channelSequencesSweepIntervalMs,
+    );
+    if (this._channelSequencesSweepTimer && typeof (this._channelSequencesSweepTimer as any).unref === 'function') {
+      (this._channelSequencesSweepTimer as any).unref();
+    }
+  }
+
+  /**
+   * Evict channelSequences entries that have been idle longer than the
+   * configured TTL AND are not currently in subscribedChannels (so we
+   * never drop counters for channels we're actively serving — those are
+   * already cleaned up proactively by unsubscribeFromChannel).
+   *
+   * Exposed (underscore-prefixed) so tests can drive it deterministically
+   * without waiting for the interval timer.
+   *
+   * @returns number of entries evicted
+   */
+  _sweepIdleChannelSequences(now = Date.now()): number {
+    const ttl = this._channelSequencesTtlMs;
+    let evicted = 0;
+    for (const [channel, lastTouch] of this.channelSequenceLastTouch) {
+      if (this.subscribedChannels.has(channel)) continue;
+      if ((now - lastTouch) < ttl) continue;
+      this.channelSequences.delete(channel);
+      this.channelSequenceLastTouch.delete(channel);
+      evicted++;
+    }
+    if (evicted > 0) {
+      this.logger.debug && this.logger.debug(
+        `channelSequences sweeper evicted ${evicted} send-only entries`,
+      );
+    }
+    return evicted;
+  }
+
+  /**
+   * Register a callback to be invoked when a remote channel message arrives via Redis pub/sub.
+   * Useful for services that need to apply remote updates to local state (e.g. CRDT Y.Doc sync).
+   * @param label - Unique label for the interceptor
+   * @param callback - (channel, message, fromNode) => void
+   */
+  onRemoteChannelMessage(label: string, callback: (channel: string, message: any, fromNode: any) => void): void {
+    this.channelMessageInterceptors.set(label, callback);
+  }
+
+  /**
+   * Register a local WebSocket connection
+   */
+  registerLocalClient(clientId: string, ws: any, metadata: any = {}): void {
+    this.localClients.set(clientId, {
+      ws,
+      metadata,
+      channels: new Set(),
+      joinedAt: new Date(),
+    });
+
+    // Register with node manager
+    this.nodeManager.registerClient(clientId, metadata);
+
+    this.logger.debug('Registered local client', { clientId });
+  }
+
+  /**
+   * Get client data including userContext
+   */
+  getClientData(clientId: string): any {
+    const client = this.localClients.get(clientId);
+    if (!client) {
+      return null;
+    }
+    return {
+      clientId,
+      metadata: client.metadata,
+      userContext: client.metadata.userContext,
+      channels: Array.from(client.channels),
+      joinedAt: client.joinedAt,
+    };
+  }
+
+  /**
+   * Unregister a local WebSocket connection
+   */
+  async unregisterLocalClient(clientId: string): Promise<void> {
+    const client = this.localClients.get(clientId);
+    if (client) {
+      // Collect channels before deletion to ensure cleanup
+      const channels = Array.from(client.channels) as string[];
+
+      // Unsubscribe from all channels with error isolation
+      const failures: { channel: string; error: string }[] = [];
+      for (const channel of channels) {
+        try {
+          await this.unsubscribeFromChannel(clientId, channel);
+        } catch (error: any) {
+          failures.push({ channel, error: error.message });
+          // Force-remove from local tracking even if Redis unsubscribe fails
+          client.channels.delete(channel);
+          // Also clean the reverse index for this channel. We must
+          // mutate the LIVE Set on `nodeManager.channelToClients` —
+          // `getClientsForChannel` now returns a defensive copy
+          // (R2 bug #6 fix), so going through it would update only
+          // the snapshot and leak the dead clientId in the live
+          // index.
+          const reverseSet = this.nodeManager.channelToClients.get(channel);
+          if (reverseSet && reverseSet.size > 0) {
+            reverseSet.delete(clientId);
+            if (reverseSet.size === 0) {
+              this.nodeManager.channelToClients.delete(channel);
+              // Last subscriber gone via the error path — drop the
+              // sequence counter too. Otherwise unsubscribeFromChannel's
+              // throw skipped both unsubscribeFromRedisChannel (which
+              // deletes channelSequences on success) and the inline
+              // delete() at the end of the same function, leaving
+              // an orphaned entry that grows the Map unbounded over
+              // weeks of churning ephemeral channels.
+              this.channelSequences.delete(channel);
+              this.channelSequenceLastTouch.delete(channel);
+            }
+          }
+        }
+      }
+
+      if (failures.length > 0) {
+        this.logger.warn('Cleanup failures for client', { clientId, failures });
+      }
+
+      this.localClients.delete(clientId);
+      this.rateLimiter.removeClient(clientId);
+
+      try {
+        await this.nodeManager.unregisterClient(clientId);
+      } catch (error: any) {
+        this.logger.warn('Failed to unregister client from node manager', { clientId, errorMessage: error && error.message });
+      }
+
+      this.logger.debug('Unregistered local client', { clientId });
+    }
+  }
+
+  /**
+   * Subscribe a client to a channel
+   */
+  async subscribeToChannel(clientId: string, channel: string): Promise<boolean> {
+    const client = this.localClients.get(clientId);
+    if (!client) {
+      this.logger.warn('Attempted to subscribe unknown client', { clientId, channel });
+      return false;
+    }
+
+    client.channels.add(channel);
+    await this.nodeManager.subscribeClientToChannel(clientId, channel);
+
+    // Subscribe to Redis channel if not already subscribed
+    if (!this.subscribedChannels.has(channel)) {
+      await this.subscribeToRedisChannel(channel);
+    }
+
+    // Update session subscriptions if session service is available
+    await this.updateSessionSubscriptions(clientId);
+
+    this.logger.debug('Client subscribed to channel', { clientId, channel });
+    return true;
+  }
+
+  /**
+   * Unsubscribe a client from a channel
+   */
+  async unsubscribeFromChannel(clientId: string, channel: string): Promise<void> {
+    const client = this.localClients.get(clientId);
+    if (client) {
+      client.channels.delete(channel);
+      await this.nodeManager.unsubscribeClientFromChannel(clientId, channel);
+
+      // Check if we still need to listen to this channel
+      const stillNeeded = Array.from(this.localClients.values())
+        .some((c: any) => c.channels.has(channel));
+
+      if (!stillNeeded) {
+        await this.unsubscribeFromRedisChannel(channel);
+        // Also clean up channelSequences even if Redis unsubscribe was skipped
+        // (e.g. when redisSubscriber is null). unsubscribeFromRedisChannel
+        // handles its own delete, so this is a no-op when it already ran.
+        this.channelSequences.delete(channel);
+        this.channelSequenceLastTouch.delete(channel);
+      }
+
+      // Update session subscriptions if session service is available
+      await this.updateSessionSubscriptions(clientId);
+
+      this.logger.debug('Client unsubscribed from channel', { clientId, channel });
+    }
+  }
+
+  /**
+   * Update session subscriptions for a client
+   * Called after channel join/leave to keep session state in sync
+   */
+  async updateSessionSubscriptions(clientId: string): Promise<void> {
+    if (!this.sessionService) {
+      return; // Session tracking not enabled
+    }
+
+    const client = this.localClients.get(clientId);
+    if (!client) {
+      return;
+    }
+
+    // Get session token from client metadata
+    const sessionToken = client.metadata?.sessionToken;
+    if (!sessionToken) {
+      this.logger.debug('No session token for client, skipping subscription update', { clientId });
+      return;
+    }
+
+    // Update session with current channels
+    const channels = Array.from(client.channels);
+    await this.sessionService.updateSubscriptions(sessionToken, channels);
+    this.logger.debug('Updated session subscriptions for client', { clientId, channelCount: channels.length });
+  }
+
+  /**
+   * Get next monotonic sequence number for a channel.
+   *
+   * Also stamps the last-touch timestamp so the periodic sweeper
+   * (`_sweepIdleChannelSequences`) can evict entries on send-only
+   * channels — i.e. channels this node publishes to but never subscribes
+   * to locally, which previously had no cleanup path.
+   */
+  getNextSequence(channel: string): number {
+    const current = this.channelSequences.get(channel) || 0;
+    const next = current + 1;
+    this.channelSequences.set(channel, next);
+    this.channelSequenceLastTouch.set(channel, Date.now());
+    return next;
+  }
+
+  /**
+   * Validate and rate-limit a message before processing
+   * @param clientId - Client identifier
+   * @param rawMessage - Raw message string from client
+   * @returns Parsed and validated message, or null if rejected
+   */
+  async validateAndRateLimit(clientId: string, rawMessage: string): Promise<object | null> {
+    try {
+      // Parse JSON
+      const message = JSON.parse(rawMessage);
+
+      // Validate structure (service + action required, service whitelist)
+      this.validator.validateStructure(message);
+
+      // Validate payload size (64KB limit)
+      this.validator.validatePayloadSize(message);
+
+      // Validate channel name if present
+      if (message.channelId) {
+        this.validator.validateChannelName(message.channelId);
+      }
+
+      // Detect message type for rate limiting
+      const messageType = this.rateLimiter.detectMessageType(message);
+
+      // Check rate limit
+      const rateLimitResult = await this.rateLimiter.checkLimit(clientId, messageType);
+      if (!rateLimitResult.allowed) {
+        this.sendError(clientId, 'RATE_LIMIT_EXCEEDED',
+          `Rate limit exceeded: ${rateLimitResult.current}/${rateLimitResult.limit} msgs/sec`);
+        return null;
+      }
+
+      return message;
+    } catch (error: any) {
+      if (error instanceof ValidationError) {
+        // Log sanitized payload summary for debugging malformed clients
+        let message: any = null;
+        try { message = JSON.parse(rawMessage); } catch (e) { /* ignore parse errors */ }
+        this.logger.warn('Message validation failed', {
+          clientId,
+          code: error.code,
+          message: error.message,
+          context: error.context,
+          payloadPreview: {
+            service: message?.service,
+            action: message?.action,
+            size: typeof rawMessage === 'string' ? rawMessage.length : Buffer.byteLength(rawMessage),
+          },
+        });
+        this.sendError(clientId, error.code, error.message);
+      } else if (error instanceof SyntaxError) {
+        this.logger.warn('Message validation failed', {
+          clientId,
+          code: 'INVALID_JSON',
+          message: error.message,
+          payloadPreview: {
+            size: typeof rawMessage === 'string' ? rawMessage.length : Buffer.byteLength(rawMessage),
+          },
+        });
+        this.sendError(clientId, 'INVALID_JSON', 'Message must be valid JSON');
+      } else {
+        this.logger.error('Message validation error', { clientId, errorMessage: error.message, stack: error.stack, rawPreview: typeof rawMessage === 'string' ? rawMessage.slice(0, 200) : 'binary' });
+        this.sendError(clientId, 'INTERNAL_ERROR', 'Failed to process message');
+      }
+      return null;
+    }
+  }
+
+  /**
+   * Send an error message to a client
+   * @param clientId - Client identifier
+   * @param code - Error code
+   * @param message - Error message
+   */
+  sendError(clientId: string, code: string, message: string): void {
+    this.sendToClient(clientId, {
+      type: 'error',
+      code,
+      message,
+      timestamp: new Date().toISOString(),
+    });
+  }
+
+  /**
+   * Send a message to a specific channel with intelligent routing
+   */
+  async sendToChannel(channel: string, message: any, excludeClientId: string | null = null): Promise<void> {
+    // ---- wave4-gw-6: catalog validation (zero cost when off) -------------
+    if (this._eventCatalog && this._catalogValidationMode !== 'off') {
+      this._validateFrameAgainstCatalog(channel, message);
+    }
+    // ---------------------------------------------------------------------
+
+    // ---- Wave 4c step 2: owner-aware routing (flag-gated) ----------------
+    const ownershipFlagRaw = process.env.WSG_ENABLE_OWNERSHIP_ROUTING;
+    if (ownershipFlagRaw && String(ownershipFlagRaw).trim().toLowerCase() === 'true') {
+      try {
+        // R5 #3: prefer DI'd service from attachRoomOwnership(); fall
+        // through to the lazy-require cache if no one wired it.
+        const svc = this._roomOwnershipService || this._roomOwnershipServiceCached;
+        if (svc && svc.isEnabled && svc.isEnabled()) {
+          const ownership = svc.getOwner(channel);
+          if (ownership && ownership.isLocal === false) {
+            const peerMessaging = svc.getPeerMessaging && svc.getPeerMessaging();
+            if (peerMessaging && typeof peerMessaging.sendToPeer === 'function') {
+              const peerPayload = buildChannelMessageEnvelope({
+                channel,
+                message,
+                fromNode: this.nodeManager.nodeId,
+                seq: this.getNextSequence(channel),
+                excludeClientId,
+              });
+              try {
+                await peerMessaging.sendToPeer(
+                  ownership.ownerId,
+                  `wsg.channel.${channel}`,
+                  peerPayload,
+                  { deliverySemantics: 'at-least-once' },
+                );
+                // Best-effort metrics.
+                try {
+                  // eslint-disable-next-line global-require
+                  const m = require('../observability/metrics');
+                  if (m && typeof m.recordPeerRoutedOk === 'function') {
+                    m.recordPeerRoutedOk();
+                  }
+                } catch (_metricsErr) { /* metrics optional */ }
+                this.logger.debug && this.logger.debug(
+                  `owner-aware route: delivered to ${ownership.ownerId}`,
+                  { channelId: channel },
+                );
+                // Locally also deliver to any subscribers on
+                // THIS node — the owner is responsible for
+                // its own local fan-out, but the sender's
+                // locally-subscribed clients (if any) still
+                // need the message.
+                this.broadcastToLocalChannel(channel, message, excludeClientId);
+                return;
+              } catch (peerErr: any) {
+                this.logger.warn(
+                  `peer-send to ${ownership.ownerId} failed; falling back to Redis fan-out`,
+                  { channelId: channel, error: peerErr && peerErr.message },
+                );
+                try {
+                  // eslint-disable-next-line global-require
+                  const m = require('../observability/metrics');
+                  if (m && typeof m.recordPeerRoutedFallback === 'function') {
+                    m.recordPeerRoutedFallback();
+                  }
+                } catch (_metricsErr) { /* metrics optional */ }
+                // Fall through to Redis fan-out below.
+              }
+            } else {
+              this.logger.info(
+                `owner-aware route: would forward to ${ownership.ownerId} (peer-send unavailable)`,
+                { channelId: channel },
+              );
+            }
+          }
+        } else if (svc === undefined && !this._roomOwnershipService) {
+          this._roomOwnershipServiceCached = null; // pending sentinel
+          // eslint-disable-next-line global-require
+          const { getRoomOwnershipService } = require('../services/room-ownership-service');
+          Promise.resolve()
+            .then(() => getRoomOwnershipService({ logger: this.logger }))
+            .then((resolved: any) => { this._roomOwnershipServiceCached = resolved; })
+            .catch(() => { this._roomOwnershipServiceCached = null; });
+        }
+      } catch (_e) {
+        // Never let scaffolding break the broadcast path.
+      }
+    }
+    // ---------------------------------------------------------------------
+
+    if (!this.redisPublisher || !this.redisAvailable) {
+      // Fallback to local broadcast when Redis is unavailable
+      this.logger.debug(`Redis unavailable, broadcasting to local channel ${channel} only`);
+      return this.broadcastToLocalChannel(channel, message, excludeClientId) as any;
+    }
+
+    try {
+      // Get nodes that have clients subscribed to this channel
+      const targetNodes = await this.nodeManager.getNodesForChannel(channel);
+
+      if (targetNodes.length === 0) {
+        this.logger.debug('No nodes found for channel', { channel });
+        return;
+      }
+
+      const routedMessage = buildChannelMessageEnvelope({
+        channel,
+        message,
+        fromNode: this.nodeManager.nodeId,
+        seq: this.getNextSequence(channel),
+        excludeClientId,
+        targetNodes,
+      });
+
+      // Publish to Redis with node targeting
+      await this.redisPublisher.publish(
+        channelMessageRedisChannel(channel),
+        JSON.stringify(routedMessage),
+      );
+
+      this.logger.debug('Message routed to nodes', { channel, targetNodeCount: targetNodes.length });
+    } catch (error: any) {
+      this.logger.error('Failed to route message to channel', { channel, errorMessage: error && error.message });
+      // Fallback to local broadcast
+      this.broadcastToLocalChannel(channel, message, excludeClientId);
+    }
+  }
+
+  /**
+   * Send a direct message to a specific client
+   */
+  async sendToClient(clientId: string, message: any): Promise<boolean> {
+    // Check if client is connected locally
+    if (this.localClients.has(clientId)) {
+      return this.sendToLocalClient(clientId, message);
+    }
+
+    if (!this.redisPublisher) {
+      this.logger.warn('Client not found locally and Redis not available', { clientId });
+      return false;
+    }
+
+    try {
+      // Find which node the client is connected to
+      const targetNode = await this.nodeManager.getClientNode(clientId);
+
+      if (!targetNode) {
+        this.logger.warn('Client not found in any node', { clientId });
+        return false;
+      }
+
+      const routedMessage = {
+        type: this.messageTypes.DIRECT_MESSAGE,
+        clientId,
+        message,
+        fromNode: this.nodeManager.nodeId,
+        targetNode,
+        timestamp: new Date().toISOString(),
+      };
+
+      // Publish to the specific node's direct message channel
+      const redisChannel = `websocket:direct:${targetNode}`;
+      await this.redisPublisher.publish(redisChannel, JSON.stringify(routedMessage));
+
+      this.logger.debug('Direct message sent to client', { clientId, targetNode });
+      return true;
+    } catch (error: any) {
+      this.logger.error('Failed to send message to client', { clientId, errorMessage: error && error.message });
+      return false;
+    }
+  }
+
+  /**
+   * Broadcast a message to all connected clients
+   */
+  async broadcastToAll(message: any, excludeClientId: string | null = null): Promise<void> {
+    // Always deliver to local clients first
+    this.broadcastToLocalClients(message, excludeClientId);
+
+    if (!this.redisPublisher) {
+      return;
+    }
+
+    try {
+      const routedMessage = {
+        type: this.messageTypes.BROADCAST,
+        message,
+        excludeClientId,
+        fromNode: this.nodeManager.nodeId,
+        timestamp: new Date().toISOString(),
+      };
+
+      // Broadcast to all nodes (remote nodes only — local already handled above)
+      await this.redisPublisher.publish('websocket:broadcast:all', JSON.stringify(routedMessage));
+
+      this.logger.debug('Message broadcasted to all nodes');
+    } catch (error: any) {
+      this.logger.error('Failed to broadcast message to remote nodes:', error);
+      // Local clients already received the message above
+    }
+  }
+
+  /**
+   * Setup Redis connection health monitoring
+   * Monitors error and ready events to track Redis availability
+   */
+  setupRedisHealthMonitoring(): void {
+    if (!this.redisPublisher || !this.redisSubscriber) {
+      this.redisAvailable = false;
+      return;
+    }
+
+    // Monitor redisPublisher errors
+    this.redisPublisher.on('error', (err: any) => {
+      const connectionErrors = ['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'EAI_AGAIN'];
+      if (connectionErrors.includes(err.code)) {
+        this.redisAvailable = false;
+        this.logger.warn('Redis unavailable, using local cache');
+      }
+    });
+
+    // Monitor redisPublisher ready state
+    this.redisPublisher.on('ready', () => {
+      this.redisAvailable = true;
+      this.logger.info('Redis connection restored');
+    });
+
+    // Monitor redisSubscriber errors
+    this.redisSubscriber.on('error', (err: any) => {
+      const connectionErrors = ['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'EAI_AGAIN'];
+      if (connectionErrors.includes(err.code)) {
+        this.redisAvailable = false;
+        this.logger.warn('Redis unavailable, using local cache');
+      }
+    });
+
+    // Monitor redisSubscriber ready state
+    this.redisSubscriber.on('ready', () => {
+      this.redisAvailable = true;
+      this.logger.info('Redis connection restored');
+    });
+
+    this.logger.debug('Redis health monitoring initialized');
+  }
+
+  /**
+   * Setup Redis message handlers for node-to-node communication
+   */
+  async setupNodeMessageHandlers(): Promise<void> {
+    if (!this.redisSubscriber) return;
+
+    try {
+      // Subscribe to direct messages for this node
+      const directChannel = `websocket:direct:${this.nodeManager.nodeId}`;
+      await this.redisSubscriber.subscribe(directChannel, this.handleDirectMessage.bind(this));
+
+      // Subscribe to broadcast messages
+      await this.redisSubscriber.subscribe('websocket:broadcast:all', this.handleBroadcastMessage.bind(this));
+
+      this.logger.info('Node message handlers setup', { nodeId: this.nodeManager.nodeId });
+    } catch (error: any) {
+      this.logger.error('Failed to setup node message handlers:', error);
+    }
+  }
+
+  /**
+   * Subscribe to a Redis channel for routing messages
+   */
+  async subscribeToRedisChannel(channel: string): Promise<void> {
+    // DC-PIPELINE-7: register the peer-receive handler regardless of
+    // Redis state — peer delivery operates over the cluster transport
+    // and is independent of Redis availability.
+    this._registerPeerChannelHandler(channel);
+
+    if (!this.redisSubscriber || this.subscribedChannels.has(channel)) return;
+
+    // Track subscription attempt even if Redis is unavailable
+    if (!this.redisAvailable) {
+      this.logger.debug(`Redis unavailable, deferring subscription to channel: ${channel}`);
+      // Still add to subscribedChannels to prevent repeated attempts
+      this.subscribedChannels.add(channel);
+      return;
+    }
+
+    try {
+      const redisChannel = `websocket:route:${channel}`;
+      await this.redisSubscriber.subscribe(redisChannel, this.handleChannelMessage.bind(this));
+      this.subscribedChannels.add(channel);
+
+      this.logger.debug('Subscribed to Redis channel', { redisChannel });
+    } catch (error: any) {
+      this.logger.error('Failed to subscribe to Redis channel', { channel, errorMessage: error && error.message });
+      // Still add to subscribedChannels to mark the attempt
+      this.subscribedChannels.add(channel);
+    }
+  }
+
+  /**
+   * Unsubscribe from a Redis channel
+   */
+  async unsubscribeFromRedisChannel(channel: string): Promise<void> {
+    // DC-PIPELINE-7: drop the peer-receive handler regardless of Redis
+    // state so we don't accumulate stale registrations.
+    this._unregisterPeerChannelHandler(channel);
+
+    if (!this.redisSubscriber || !this.subscribedChannels.has(channel)) return;
+
+    try {
+      const redisChannel = `websocket:route:${channel}`;
+      await this.redisSubscriber.unsubscribe(redisChannel);
+      this.subscribedChannels.delete(channel);
+      this.channelSequences.delete(channel);
+      this.channelSequenceLastTouch.delete(channel);
+
+      this.logger.debug('Unsubscribed from Redis channel', { redisChannel });
+    } catch (error: any) {
+      this.logger.error('Failed to unsubscribe from Redis channel', { channel, errorMessage: error && error.message });
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // DC-PIPELINE-7: peer-addressed receive-side fan-out.
+  // -------------------------------------------------------------------------
+
+  /**
+   * Wire the RoomOwnershipService instance into this router (R5 #3).
+   */
+  attachRoomOwnership(svc: any): void {
+    if (!svc) {
+      this.logger.debug && this.logger.debug(
+        'attachRoomOwnership: instance missing; skipping',
+      );
+      return;
+    }
+    if (this._roomOwnershipService === svc) return; // idempotent
+    this._roomOwnershipService = svc;
+    this.logger.info && this.logger.info(
+      'RoomOwnershipService attached for owner-aware routing',
+    );
+  }
+
+  /**
+   * Wire an EventCatalog instance into this router (wave4-gw-6).
+   */
+  attachEventCatalog(catalog: any): void {
+    if (!catalog) {
+      this.logger.debug && this.logger.debug(
+        'attachEventCatalog: instance missing; skipping',
+      );
+      return;
+    }
+    if (this._eventCatalog === catalog) return; // idempotent
+    if (typeof catalog.getRegistry !== 'function') {
+      this.logger.warn && this.logger.warn(
+        'attachEventCatalog: instance does not expose getRegistry(); skipping',
+      );
+      return;
+    }
+    this._eventCatalog = catalog;
+    this._catalogValidationMode = this._resolveCatalogValidationMode();
+
+    // Snapshot the declared event names.
+    try {
+      const registry = catalog.getRegistry();
+      const names = new Set<string>();
+      if (typeof registry.list === 'function') {
+        for (const decl of registry.list()) {
+          if (decl && typeof decl.name === 'string') names.add(decl.name);
+        }
+      } else if (typeof registry.all === 'function') {
+        for (const decl of registry.all()) {
+          if (decl && typeof decl.name === 'string') names.add(decl.name);
+        }
+      } else if (typeof registry.entries === 'function') {
+        for (const [name] of registry.entries()) names.add(name);
+      }
+      this._catalogDeclaredEvents = names;
+    } catch (err: any) {
+      this._catalogDeclaredEvents = null; // fall through to per-call lookup
+      this.logger.debug && this.logger.debug(
+        'attachEventCatalog: declared-events snapshot failed',
+        { error: err && err.message },
+      );
+    }
+
+    this.logger.info && this.logger.info(
+      'EventCatalog attached for outgoing frame validation',
+      {
+        mode: this._catalogValidationMode,
+        declaredEventCount: this._catalogDeclaredEvents
+          ? this._catalogDeclaredEvents.size : 'unknown',
+      },
+    );
+  }
+
+  /**
+   * Resolve catalog validation mode from env var.
+   */
+  private _resolveCatalogValidationMode(): 'off' | 'warn' | 'strict' {
+    const raw = process.env.WSG_CATALOG_VALIDATION;
+    if (!raw) return 'warn';
+    const v = String(raw).trim().toLowerCase();
+    if (v === 'off' || v === 'false' || v === '0') return 'off';
+    if (v === 'strict') return 'strict';
+    return 'warn';
+  }
+
+  /**
+   * Hot-path validation against the attached EventCatalog.
+   */
+  private _validateFrameAgainstCatalog(channel: string, message: any): void {
+    const catalog = this._eventCatalog;
+    const mode = this._catalogValidationMode;
+    if (!catalog || mode === 'off') return;
+
+    const eventName = message && typeof message === 'object' ? message.type : undefined;
+    if (typeof eventName !== 'string' || eventName.length === 0) return;
+
+    this._catalogValidationMetrics.checks++;
+
+    // Fast-reject path: snapshotted declared-events Set lookup.
+    if (this._catalogDeclaredEvents) {
+      if (!this._catalogDeclaredEvents.has(eventName)) {
+        let registry: any;
+        try { registry = catalog.getRegistry(); } catch (_e) { /* noop */ }
+        if (!registry || typeof registry.get !== 'function' || !registry.get(eventName)) {
+          this._catalogValidationMetrics.misses++;
+          return;
+        }
+        // Backfill the snapshot so the next hit is fast.
+        this._catalogDeclaredEvents.add(eventName);
+      }
+    }
+
+    // Validate.
+    let result: any;
+    try {
+      const registry = catalog.getRegistry();
+      result = registry.validate(eventName, message);
+    } catch (err: any) {
+      this.logger.warn && this.logger.warn(
+        'catalog validation infrastructure error',
+        { channel, eventName, error: err && err.message },
+      );
+      return;
+    }
+
+    if (!result || result.valid) {
+      this._catalogValidationMetrics.ok++;
+      return;
+    }
+
+    const errorMsgs = (result.errors || []).map((e: any) => e.message).join('; ') || 'unknown error';
+    if (mode === 'strict') {
+      this._catalogValidationMetrics.thrown++;
+      throw new Error(
+        `[message-router] catalog validation failed for "${eventName}" on ${channel}: ${errorMsgs}`,
+      );
+    }
+    this._catalogValidationMetrics.warned++;
+    this.logger.warn && this.logger.warn(
+      'catalog validation failed (warn mode)',
+      { channel, eventName, errors: errorMsgs },
+    );
+  }
+
+  /**
+   * Wire a distributed-core PeerMessaging instance into this router.
+   */
+  attachPeerMessaging(peerMessaging: any): void {
+    if (!peerMessaging || typeof peerMessaging.onPeerMessage !== 'function') {
+      this.logger.debug && this.logger.debug(
+        'attachPeerMessaging: instance missing or onPeerMessage unavailable; skipping',
+      );
+      return;
+    }
+    if (this.peerMessaging === peerMessaging) {
+      // Already attached to this same instance — nothing to do.
+      return;
+    }
+    if (this.peerMessaging) {
+      // Replace: detach old handlers cleanly first.
+      this.detachPeerMessaging();
+    }
+    this.peerMessaging = peerMessaging;
+
+    // Backfill: for any channels already locally subscribed, register
+    // their peer handler now.
+    for (const channel of this.subscribedChannels) {
+      this._registerPeerChannelHandler(channel);
+    }
+
+    this.logger.info && this.logger.info(
+      'PeerMessaging attached for channel receive-side fan-out',
+      { backfilled: this.subscribedChannels.size },
+    );
+  }
+
+  /**
+   * Drop all per-channel peer handlers and forget the PeerMessaging instance.
+   */
+  detachPeerMessaging(): void {
+    for (const [, unsub] of this._peerMessageUnsubs) {
+      try { if (typeof unsub === 'function') unsub(); } catch (_e) { /* noop */ }
+    }
+    this._peerMessageUnsubs.clear();
+    this.peerMessaging = null;
+  }
+
+  /**
+   * Register a `wsg.channel.<channel>` handler with the attached PeerMessaging.
+   */
+  _registerPeerChannelHandler(channel: string): void {
+    if (!this.peerMessaging || typeof this.peerMessaging.onPeerMessage !== 'function') return;
+    if (this._peerMessageUnsubs.has(channel)) return; // already registered
+
+    const topic = `wsg.channel.${channel}`;
+    try {
+      const unsub = this.peerMessaging.onPeerMessage(topic, (ctx: any) => {
+        this._handlePeerChannelMessage(channel, ctx);
+      });
+      this._peerMessageUnsubs.set(channel, unsub);
+      this.logger.debug && this.logger.debug(
+        `peer-receive: registered handler for topic ${topic}`,
+      );
+    } catch (err: any) {
+      this.logger.warn && this.logger.warn(
+        `peer-receive: onPeerMessage(${topic}) failed`,
+        { error: err && err.message },
+      );
+    }
+  }
+
+  /**
+   * Drop the handler for a channel.
+   */
+  _unregisterPeerChannelHandler(channel: string): void {
+    const unsub = this._peerMessageUnsubs.get(channel);
+    if (!unsub) return;
+    try {
+      if (typeof unsub === 'function') unsub();
+    } catch (_e) { /* noop */ }
+    this._peerMessageUnsubs.delete(channel);
+  }
+
+  /**
+   * Inbound `wsg.channel.<channel>` envelope dispatcher.
+   */
+  _handlePeerChannelMessage(channel: string, ctx: any): void {
+    try {
+      const payload = (ctx && ctx.payload) || {};
+      const fromNode = payload.fromNode || (ctx && ctx.from) || null;
+
+      // Skip self-loops
+      if (fromNode && fromNode === this.nodeManager.nodeId) {
+        return;
+      }
+
+      const inner = (payload.message !== undefined) ? payload.message : payload;
+      const messageWithMeta = (typeof inner === 'object' && inner !== null)
+        ? { ...inner, _meta: { seq: payload.seq, nodeId: fromNode, timestamp: payload.timestamp } }
+        : { data: inner, _meta: { seq: payload.seq, nodeId: fromNode, timestamp: payload.timestamp } };
+
+      this.broadcastToLocalChannel(channel, messageWithMeta, payload.excludeClientId || null);
+
+      // Notify interceptors
+      for (const [, callback] of this.channelMessageInterceptors) {
+        try {
+          callback(channel, payload.message, fromNode);
+        } catch (interceptorErr: any) {
+          this.logger.error('Channel message interceptor error (peer path):', interceptorErr);
+        }
+      }
+
+      this.logger.debug && this.logger.debug(
+        `peer-receive: fanned out channel ${channel} from ${fromNode}`,
+        { seq: payload.seq },
+      );
+
+      try {
+        // eslint-disable-next-line global-require
+        const m = require('../observability/metrics');
+        if (m && typeof m.recordPeerReceivedOk === 'function') {
+          m.recordPeerReceivedOk();
+        }
+      } catch (_metricsErr) { /* metrics optional */ }
+    } catch (err: any) {
+      this.logger.error && this.logger.error(
+        `peer-receive: handler error on channel ${channel}`,
+        { error: err && err.message, stack: err && err.stack },
+      );
+      try {
+        // eslint-disable-next-line global-require
+        const m = require('../observability/metrics');
+        if (m && typeof m.recordPeerReceivedHandlerError === 'function') {
+          m.recordPeerReceivedHandlerError();
+        }
+      } catch (_metricsErr) { /* metrics optional */ }
+    }
+  }
+
+  /**
+   * Handle direct messages from other nodes
+   */
+  handleDirectMessage(message: string, channel: string): void {
+    try {
+      const data = JSON.parse(message);
+
+      if (data.type === this.messageTypes.DIRECT_MESSAGE) {
+        this.sendToLocalClient(data.clientId, data.message);
+      }
+    } catch (error: any) {
+      this.logger.error('Failed to handle direct message:', error);
+    }
+  }
+
+  /**
+   * Handle broadcast messages from other nodes
+   */
+  handleBroadcastMessage(message: string, channel: string): void {
+    try {
+      const data = JSON.parse(message);
+
+      if (data.type === this.messageTypes.BROADCAST && data.fromNode !== this.nodeManager.nodeId) {
+        this.broadcastToLocalClients(data.message, data.excludeClientId);
+      }
+    } catch (error: any) {
+      this.logger.error('Failed to handle broadcast message:', error);
+    }
+  }
+
+  /**
+   * Handle channel messages from other nodes
+   */
+  handleChannelMessage(message: string, redisChannel: string): void {
+    try {
+      const data = JSON.parse(message);
+
+      if (data.type === this.messageTypes.CHANNEL_MESSAGE) {
+        // Only process if this node is in the target nodes list
+        if (data.targetNodes.includes(this.nodeManager.nodeId)) {
+          // Attach _meta with ordering info for client-side gap detection
+          const messageWithMeta = typeof data.message === 'object' && data.message !== null
+            ? { ...data.message, _meta: { seq: data.seq, nodeId: data.fromNode, timestamp: data.timestamp } }
+            : { data: data.message, _meta: { seq: data.seq, nodeId: data.fromNode, timestamp: data.timestamp } };
+          this.broadcastToLocalChannel(data.channel, messageWithMeta, data.excludeClientId);
+
+          // Notify interceptors
+          if (data.fromNode !== this.nodeManager.nodeId) {
+            for (const [, callback] of this.channelMessageInterceptors) {
+              try {
+                callback(data.channel, data.message, data.fromNode);
+              } catch (interceptorErr: any) {
+                this.logger.error('Channel message interceptor error:', interceptorErr);
+              }
+            }
+          }
+        }
+      }
+    } catch (error: any) {
+      this.logger.error('Failed to handle channel message:', error);
+    }
+  }
+
+  /**
+   * Send message to a local client
+   */
+  sendToLocalClient(clientId: string, message: any): boolean {
+    const client = this.localClients.get(clientId);
+    if (client && client.ws.readyState === 1) { // WebSocket.OPEN
+      try {
+        const messageStr = typeof message === 'string' ? message : JSON.stringify(message);
+        client.ws.send(messageStr);
+        return true;
+      } catch (error: any) {
+        this.logger.error('Failed to send to local client', { clientId, errorMessage: error && error.message });
+        this._scheduleDeferredUnregister(clientId);
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Schedule a deferred unregister of a client that was just observed dead.
+   */
+  private _scheduleDeferredUnregister(clientId: string): Promise<void> {
+    const existing = this._pendingUnregisters.get(clientId);
+    if (existing) return existing;
+
+    const p = new Promise<void>((resolve) => {
+      setImmediate(() => {
+        Promise.resolve()
+          .then(() => this.unregisterLocalClient(clientId))
+          .catch((err: any) => {
+            this.logger.error &&
+              this.logger.error(
+                `Deferred unregister failed for ${clientId}`,
+                { error: err && err.message },
+              );
+          })
+          .finally(() => {
+            this._pendingUnregisters.delete(clientId);
+            resolve();
+          });
+      });
+    });
+    this._pendingUnregisters.set(clientId, p);
+    return p;
+  }
+
+  /**
+   * Await all in-flight deferred unregisters.
+   */
+  async drainPendingUnregisters(): Promise<void> {
+    if (!this._pendingUnregisters || this._pendingUnregisters.size === 0) {
+      return;
+    }
+    await Promise.all(Array.from(this._pendingUnregisters.values()));
+  }
+
+  /**
+   * Broadcast to local clients on a specific channel.
+   * Uses batched sends with setImmediate for large recipient lists (>50).
+   */
+  broadcastToLocalChannel(channel: string, message: any, excludeClientId: string | null = null): number {
+    const channelClients = this.nodeManager.getClientsForChannel(channel);
+    const recipients: string[] = [];
+
+    for (const clientId of channelClients) {
+      if (clientId === excludeClientId) continue;
+      recipients.push(clientId);
+    }
+
+    if (recipients.length === 0) return 0;
+
+    // For small recipient lists, send synchronously (no overhead)
+    if (recipients.length <= BROADCAST_BATCH_SIZE) {
+      let sentCount = 0;
+      for (const clientId of recipients) {
+        if (this.sendToLocalClient(clientId, message)) {
+          sentCount++;
+        }
+      }
+      this.logger.debug('Broadcasted to local clients on channel', { sentCount, channel });
+      return sentCount;
+    }
+
+    // For large recipient lists, batch with setImmediate to yield event loop
+    let sentCount = 0;
+    let index = 0;
+
+    const sendBatch = () => {
+      const end = Math.min(index + BROADCAST_BATCH_SIZE, recipients.length);
+      for (; index < end; index++) {
+        if (this.sendToLocalClient(recipients[index], message)) {
+          sentCount++;
+        }
+      }
+
+      if (index < recipients.length) {
+        setImmediate(sendBatch);
+      } else {
+        this.logger.debug('Broadcasted to local clients on channel (batched)', { sentCount, recipientCount: recipients.length, channel });
+      }
+    };
+
+    sendBatch();
+    return recipients.length; // Return expected count (actual may differ due to closed connections)
+  }
+
+  /**
+   * Broadcast to all local clients.
+   * Uses batched sends with setImmediate for large recipient lists (>50).
+   */
+  broadcastToLocalClients(message: any, excludeClientId: string | null = null): number {
+    const recipients: string[] = [];
+
+    for (const [clientId] of this.localClients) {
+      if (clientId === excludeClientId) continue;
+      recipients.push(clientId);
+    }
+
+    if (recipients.length === 0) return 0;
+
+    // For small recipient lists, send synchronously (no overhead)
+    if (recipients.length <= BROADCAST_BATCH_SIZE) {
+      let sentCount = 0;
+      for (const clientId of recipients) {
+        if (this.sendToLocalClient(clientId, message)) {
+          sentCount++;
+        }
+      }
+      this.logger.debug('Broadcasted to local clients', { sentCount });
+      return sentCount;
+    }
+
+    // For large recipient lists, batch with setImmediate to yield event loop
+    let sentCount = 0;
+    let index = 0;
+
+    const sendBatch = () => {
+      const end = Math.min(index + BROADCAST_BATCH_SIZE, recipients.length);
+      for (; index < end; index++) {
+        if (this.sendToLocalClient(recipients[index], message)) {
+          sentCount++;
+        }
+      }
+
+      if (index < recipients.length) {
+        setImmediate(sendBatch);
+      } else {
+        this.logger.debug('Broadcasted to local clients (batched)', { sentCount, recipientCount: recipients.length });
+      }
+    };
+
+    sendBatch();
+    return recipients.length; // Return expected count (actual may differ due to closed connections)
+  }
+
+  /**
+   * Resolve clientIds for a set of authenticated userIds.
+   */
+  getClientsByUserId(userIds: string[], excludeClientId: string | null = null): Array<{ clientId: string; userId: string }> {
+    const out: Array<{ clientId: string; userId: string }> = [];
+    if (!Array.isArray(userIds) || userIds.length === 0) return out;
+    const wanted = new Set<string>();
+    for (const id of userIds) {
+      if (typeof id === 'string' && id.length) wanted.add(id);
+    }
+    if (wanted.size === 0) return out;
+
+    this.localClients.forEach((client: any, clientId: string) => {
+      if (clientId === excludeClientId) return;
+      const ctx = client && client.metadata && client.metadata.userContext;
+      if (ctx && wanted.has(ctx.userId)) {
+        out.push({ clientId, userId: ctx.userId });
+      }
+    });
+    return out;
+  }
+
+  /**
+   * Get statistics about this node's routing
+   */
+  getStats(): object {
+    return {
+      nodeId: this.nodeManager.nodeId,
+      localClients: this.localClients.size,
+      subscribedChannels: this.subscribedChannels.size,
+      channelDistribution: this.getChannelDistribution(),
+    };
+  }
+
+  /**
+   * Get the set of local client IDs subscribed to a given channel
+   */
+  getChannelClients(channel: string): string[] {
+    return Array.from(this.nodeManager.getClientsForChannel(channel));
+  }
+
+  /**
+   * Get distribution of clients across channels
+   */
+  getChannelDistribution(): Record<string, number> {
+    const distribution: Record<string, number> = {};
+
+    for (const client of this.localClients.values()) {
+      for (const channel of client.channels) {
+        distribution[channel] = (distribution[channel] || 0) + 1;
+      }
+    }
+
+    return distribution;
+  }
+
+  /**
+   * Cleanup when shutting down
+   */
+  async cleanup(): Promise<void> {
+    this.logger.info('Cleaning up message router...');
+
+    // Unregister all local clients
+    const clientIds = Array.from(this.localClients.keys());
+    for (const clientId of clientIds) {
+      try {
+        await this.unregisterLocalClient(clientId);
+      } catch (error: any) {
+        if (error.name !== 'ClientClosedError') {
+          this.logger.warn('Error unregistering client during cleanup', { clientId, errorMessage: error && error.message });
+        }
+      }
+    }
+
+    // Unsubscribe from all Redis channels
+    for (const channel of this.subscribedChannels) {
+      try {
+        await this.unsubscribeFromRedisChannel(channel);
+      } catch (error: any) {
+        if (error.name !== 'ClientClosedError') {
+          this.logger.warn('Error unsubscribing from channel during cleanup', { channel, errorMessage: error && error.message });
+        }
+      }
+    }
+
+    // DC-PIPELINE-7: drop peer-receive handlers so we don't leak
+    // listeners or fire callbacks against a torn-down router.
+    this.detachPeerMessaging();
+
+    // Stop the channelSequences sweeper so cleanup() never leaves a
+    // stray timer keeping the event loop (or test runner) alive.
+    if (this._channelSequencesSweepTimer) {
+      clearInterval(this._channelSequencesSweepTimer);
+      this._channelSequencesSweepTimer = null;
+    }
+
+    this.localClients.clear();
+    this.subscribedChannels.clear();
+    this.channelSequences.clear();
+    this.channelSequenceLastTouch.clear();
+
+    this.logger.info('Message router cleanup completed');
+  }
+}
+
+export = MessageRouter;
