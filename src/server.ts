@@ -25,6 +25,7 @@ import { handlePostmortem, _internal as postmortemInternal } from './observabili
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const eventCatalogSetup = require('./observability/event-catalog-setup') as any;
 import { makeHealthHandler } from '@connorhoehn/service-runtime';
+import { AdmissionGate } from 'distributed-core';
 import { DescribeTableCommand } from '@aws-sdk/client-dynamodb';
 import { tableName } from './lib/ddb-table-name';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -120,6 +121,10 @@ class DistributedWebSocketServer {
     _eventCatalog: any;
     _eventCatalogShutdown: any;
     _healthHandler: any;
+    // wave20-d2: AdmissionGate backpressure — limits concurrent in-flight
+    // WS upgrade + auth operations so a thundering-herd storm of new
+    // connections cannot saturate the server before it can respond.
+    _connectionGate: AdmissionGate;
 
     constructor() {
         this.logger = new Logger('WebSocketServer');
@@ -172,6 +177,14 @@ class DistributedWebSocketServer {
         this.allowedOrigins = process.env.ALLOWED_ORIGINS
             ? process.env.ALLOWED_ORIGINS.split(',').map((o: string) => o.trim())
             : ['*'];
+
+        // wave20-d2: admission gate — cap the number of concurrent in-flight
+        // upgrade requests being authenticated. After authentication succeeds
+        // the slot is released and the connection is tracked by totalConnections.
+        // Default 200 concurrent handshakes; override with WS_MAX_CONCURRENT_HANDSHAKES.
+        this._connectionGate = new AdmissionGate({
+            maxConcurrent: parseInt(process.env.WS_MAX_CONCURRENT_HANDSHAKES ?? '200', 10),
+        });
 
         this.setupHttpServer();
     }
@@ -610,8 +623,25 @@ class DistributedWebSocketServer {
                 return;
             }
 
+            // wave20-d2: admission gate — reject if too many concurrent auth
+            // handshakes are already in flight (thundering-herd protection).
+            if (!this._connectionGate.acquire()) {
+                const stats = this._connectionGate.getStats();
+                this.logger.warn('Connection gate saturated — rejecting upgrade', {
+                    inFlight: stats.inFlight,
+                    maxConcurrent: stats.maxConcurrent,
+                    totalRejected: stats.totalRejected,
+                });
+                socket.write('HTTP/1.1 503 Service Unavailable\r\n\r\n');
+                socket.destroy();
+                return;
+            }
+
             try {
                 const userContext = await this.authMiddleware.validateToken(request);
+                // wave20-d2: release the handshake slot — auth completed.
+                this._connectionGate.release();
+
                 this.logger.info('Client authenticated', { userId: userContext.userId });
 
                 this.totalConnections++;
@@ -621,6 +651,9 @@ class DistributedWebSocketServer {
                     this.wss.emit('connection', ws, request, userContext);
                 });
             } catch (error: any) {
+                // wave20-d2: release the handshake slot on auth failure too.
+                this._connectionGate.release();
+
                 this.metricsCollector.recordMetric('ConnectionFailures', 1);
                 promMetrics.recordConnectionFailure();
 
