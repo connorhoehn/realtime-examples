@@ -1,4 +1,6 @@
 // pipeline-bridge/pipeline-bridge.ts
+import { DEPRECATED_DUAL_EMIT_ALIASES as EC_DEPRECATED_DUAL_EMIT_ALIASES } from '@connorhoehn/event-catalog';
+
 /**
  * PipelineBridge — subscribes to a pipeline event source and forwards each
  * event over the gateway's WebSocket via PipelineService.emitEvent.
@@ -69,45 +71,20 @@ const TERMINAL_RUN_EVENTS = new Set([
 //   - `usePipelineRuns` accumulates `tokensOut` twice on `llm.token`
 //   - any non-idempotent listener double-fires
 //
-// Mirror the alias map in `distributed-core/src/applications/pipeline/
-// PipelineExecutor.ts` (CANONICAL_TO_DEPRECATED). Only the *deprecated form*
-// strings live here — the bridge skips events whose RAW BusEvent.type matches
-// one of these. The canonical colon-form passes through normally and is what
-// the wire frame is built from.
-//
-// Payload-safety note: in the executor's `emit()` helper, the canonical and
-// deprecated publishes pass the SAME payload object reference. Suppressing the
-// deprecated frame loses no information. If DC ever diverges the payloads,
-// this set must be revisited.
-//
-// Keep in sync with CANONICAL_TO_DEPRECATED in PipelineExecutor.ts:
-const DEPRECATED_DUAL_EMIT_ALIASES = new Set([
-  'pipeline.run.started',
-  'pipeline.run.completed',
-  'pipeline.run.failed',
-  'pipeline.run.cancelled',
-  'pipeline.run.orphaned',
-  'pipeline.run.reassigned',
+// Source of truth: `@connorhoehn/event-catalog` exports
+// `DEPRECATED_DUAL_EMIT_ALIASES` (a ReadonlySet<string>) derived from the
+// `aliases` arrays on each canonical colon-form pipeline declaration. The
+// gateway extends that set with three additional dot-form aliases that were
+// present in the local gateway set but not yet backfilled into the catalog
+// declarations: `pipeline.run.checkpoint`, `pipeline.approval.requested`,
+// and `pipeline.approval.recorded`. These remain here as gateway-local
+// extras until the catalog declarations are updated.
+const DEPRECATED_DUAL_EMIT_ALIASES: ReadonlySet<string> = new Set([
+  ...EC_DEPRECATED_DUAL_EMIT_ALIASES,
+  // Gateway-local extras not yet in event-catalog declarations:
   'pipeline.run.checkpoint',
-  'pipeline.step.started',
-  'pipeline.step.completed',
-  'pipeline.step.failed',
-  'pipeline.step.skipped',
-  'pipeline.step.cancelled',
-  'pipeline.llm.prompt',
-  'pipeline.llm.token',
-  'pipeline.llm.response',
-  'pipeline.llm.stream.opened',
   'pipeline.approval.requested',
   'pipeline.approval.recorded',
-  'pipeline.run.paused',
-  'pipeline.run.resumed',
-  'pipeline.run.resumed-from-step', // DC canonical form: matches PipelineExecutor 'pipeline:run:resumed-from-step'
-  'pipeline.run.retry',
-  'pipeline.join.waiting',
-  'pipeline.join.fired',
-  // pipeline:step:heartbeat and pipeline:run:stuck have no deprecated alias —
-  // they are new in v0.14.3 and were never published under the old naming.
 ]);
 
 /**

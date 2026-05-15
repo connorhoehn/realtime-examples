@@ -11,6 +11,9 @@ import {
   directMessageRedisChannel,
   buildBroadcastEnvelope,
   broadcastRedisChannel,
+  decodeDirectMessageEnvelope,
+  decodeBroadcastEnvelope,
+  decodeChannelMessageEnvelope,
 } from '@connorhoehn/event-catalog';
 // wave20-d1: operation timeout wrapper for critical async paths (Redis publish).
 // Uses require() so CommonJS module resolution path in tsconfig.server.json
@@ -1324,29 +1327,27 @@ class MessageRouter {
    * Handle direct messages from other nodes
    */
   handleDirectMessage(message: string, channel: string): void {
-    try {
-      const data = JSON.parse(message);
-
-      if (data.type === this.messageTypes.DIRECT_MESSAGE) {
-        this.sendToLocalClient(data.clientId, data.message);
-      }
-    } catch (error: any) {
-      this.logger.error('Failed to handle direct message:', error);
+    const result = decodeDirectMessageEnvelope(message);
+    if (!result.ok) {
+      this.logger.warn('malformed direct message envelope', { error: result.error });
+      return;
     }
+    const data = result.value;
+    this.sendToLocalClient(data.clientId, data.message);
   }
 
   /**
    * Handle broadcast messages from other nodes
    */
   handleBroadcastMessage(message: string, channel: string): void {
-    try {
-      const data = JSON.parse(message);
-
-      if (data.type === this.messageTypes.BROADCAST && data.fromNode !== this.nodeManager.nodeId) {
-        this.broadcastToLocalClients(data.message, data.excludeClientId);
-      }
-    } catch (error: any) {
-      this.logger.error('Failed to handle broadcast message:', error);
+    const result = decodeBroadcastEnvelope(message);
+    if (!result.ok) {
+      this.logger.warn('malformed broadcast envelope', { error: result.error });
+      return;
+    }
+    const data = result.value;
+    if (data.fromNode !== this.nodeManager.nodeId) {
+      this.broadcastToLocalClients(data.message, data.excludeClientId);
     }
   }
 
@@ -1354,32 +1355,33 @@ class MessageRouter {
    * Handle channel messages from other nodes
    */
   handleChannelMessage(message: string, redisChannel: string): void {
-    try {
-      const data = JSON.parse(message);
+    const result = decodeChannelMessageEnvelope(message);
+    if (!result.ok) {
+      this.logger.warn('malformed channel message envelope', { error: result.error });
+      return;
+    }
+    const data = result.value;
 
-      if (data.type === this.messageTypes.CHANNEL_MESSAGE) {
-        // Only process if this node is in the target nodes list
-        if (data.targetNodes.includes(this.nodeManager.nodeId)) {
-          // Attach _meta with ordering info for client-side gap detection
-          const messageWithMeta = typeof data.message === 'object' && data.message !== null
-            ? { ...data.message, _meta: { seq: data.seq, nodeId: data.fromNode, timestamp: data.timestamp } }
-            : { data: data.message, _meta: { seq: data.seq, nodeId: data.fromNode, timestamp: data.timestamp } };
-          this.broadcastToLocalChannel(data.channel, messageWithMeta, data.excludeClientId);
+    // Only process if this node is in the target nodes list
+    if (!data.targetNodes || !data.targetNodes.includes(this.nodeManager.nodeId)) {
+      return;
+    }
 
-          // Notify interceptors
-          if (data.fromNode !== this.nodeManager.nodeId) {
-            for (const [, callback] of this.channelMessageInterceptors) {
-              try {
-                callback(data.channel, data.message, data.fromNode);
-              } catch (interceptorErr: any) {
-                this.logger.error('Channel message interceptor error:', interceptorErr);
-              }
-            }
-          }
+    // Attach _meta with ordering info for client-side gap detection
+    const messageWithMeta = typeof data.message === 'object' && data.message !== null
+      ? { ...data.message as object, _meta: { seq: data.seq, nodeId: data.fromNode, timestamp: data.timestamp } }
+      : { data: data.message, _meta: { seq: data.seq, nodeId: data.fromNode, timestamp: data.timestamp } };
+    this.broadcastToLocalChannel(data.channel, messageWithMeta, data.excludeClientId);
+
+    // Notify interceptors
+    if (data.fromNode !== this.nodeManager.nodeId) {
+      for (const [, callback] of this.channelMessageInterceptors) {
+        try {
+          callback(data.channel, data.message, data.fromNode);
+        } catch (interceptorErr: any) {
+          this.logger.error('Channel message interceptor error:', interceptorErr);
         }
       }
-    } catch (error: any) {
-      this.logger.error('Failed to handle channel message:', error);
     }
   }
 
