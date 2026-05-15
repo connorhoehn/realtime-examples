@@ -292,7 +292,7 @@ class PipelineService {
       }
       this.sendToClient(clientId, {
         type: 'pipeline:ack',
-        action: 'resumeFromStep',
+        action: 'pipeline:run:resumed-from-step',
         runId,
         correlationId,
         timestamp: new Date().toISOString(),
