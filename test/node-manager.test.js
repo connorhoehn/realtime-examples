@@ -219,3 +219,94 @@ describe('NodeManager — getNodesForChannel', () => {
         expect(result).toEqual([nm.nodeId]);
     });
 });
+
+// ─── getNodeClients ───────────────────────────────────────────────────────────
+
+describe('NodeManager — getNodeClients', () => {
+    test('returns [] when redis is null', async () => {
+        const { nm } = makeManager({ redis: null });
+        expect(await nm.getNodeClients()).toEqual([]);
+    });
+
+    test('returns sMembers result when redis is available', async () => {
+        const redis = makeRedis();
+        redis.sMembers = jest.fn().mockResolvedValue(['c1', 'c2', 'c3']);
+        const { nm } = makeManager({ redis });
+        expect(await nm.getNodeClients()).toEqual(['c1', 'c2', 'c3']);
+    });
+
+    test('returns [] when redis.sMembers throws', async () => {
+        const redis = makeRedis();
+        redis.sMembers = jest.fn().mockRejectedValue(new Error('connection lost'));
+        const { nm } = makeManager({ redis });
+        expect(await nm.getNodeClients()).toEqual([]);
+    });
+});
+
+// ─── getClientNode ────────────────────────────────────────────────────────────
+
+describe('NodeManager — getClientNode', () => {
+    test('returns own nodeId when redis is null', async () => {
+        const { nm } = makeManager({ redis: null });
+        const result = await nm.getClientNode('c1');
+        expect(result).toBe(nm.nodeId);
+    });
+
+    test('returns redis.get result when redis is available', async () => {
+        const redis = { ...makeRedis(), get: jest.fn().mockResolvedValue('node-remote') };
+        const { nm } = makeManager({ redis });
+        expect(await nm.getClientNode('c1')).toBe('node-remote');
+    });
+
+    test('returns null when redis.get returns null', async () => {
+        const redis = { ...makeRedis(), get: jest.fn().mockResolvedValue(null) };
+        const { nm } = makeManager({ redis });
+        expect(await nm.getClientNode('c1')).toBeNull();
+    });
+
+    test('returns null when redis.get throws', async () => {
+        const redis = { ...makeRedis(), get: jest.fn().mockRejectedValue(new Error('ECONNREFUSED')) };
+        const { nm } = makeManager({ redis });
+        expect(await nm.getClientNode('c1')).toBeNull();
+    });
+});
+
+// ─── getConnectionCount ───────────────────────────────────────────────────────
+
+describe('NodeManager — getConnectionCount', () => {
+    test('returns 0 when redis is null', async () => {
+        const { nm } = makeManager({ redis: null });
+        expect(await nm.getConnectionCount()).toBe(0);
+    });
+
+    test('returns sCard result when redis is available', async () => {
+        const redis = { ...makeRedis(), sCard: jest.fn().mockResolvedValue(7) };
+        const { nm } = makeManager({ redis });
+        expect(await nm.getConnectionCount()).toBe(7);
+    });
+
+    test('returns 0 when redis.sCard throws', async () => {
+        const redis = { ...makeRedis(), sCard: jest.fn().mockRejectedValue(new Error('timeout')) };
+        const { nm } = makeManager({ redis });
+        expect(await nm.getConnectionCount()).toBe(0);
+    });
+});
+
+// ─── getClusterInfo — null-redis path ─────────────────────────────────────────
+
+describe('NodeManager — getClusterInfo (null redis)', () => {
+    test('returns single-node stub with totalNodes=1 and connectionCount=0', async () => {
+        const { nm } = makeManager({ redis: null });
+        const info = await nm.getClusterInfo();
+        expect(info.totalNodes).toBe(1);
+        expect(info.totalConnections).toBe(0);
+        expect(info.nodes).toHaveLength(1);
+        expect(info.nodes[0].connectionCount).toBe(0);
+    });
+
+    test('stub node contains nodeId field from this node', async () => {
+        const { nm } = makeManager({ redis: null });
+        const info = await nm.getClusterInfo();
+        expect(info.nodes[0].nodeId).toBe(nm.nodeId);
+    });
+});
