@@ -366,3 +366,44 @@ describe('PresenceService — handleAction', () => {
         expect(errs).toHaveLength(1);
     });
 });
+
+// ─── getStats ─────────────────────────────────────────────────────────────────
+
+describe('PresenceService — getStats', () => {
+    test('returns zero stats when no activity', () => {
+        const { svc } = makeService();
+        track(svc);
+        const stats = svc.getStats();
+
+        expect(stats.connectedClients).toBe(0);
+        expect(stats.activeChannels).toBe(0);
+        expect(typeof stats.statusBreakdown).toBe('object');
+    });
+
+    test('connectedClients reflects clientPresence size', async () => {
+        const { svc } = makeService();
+        track(svc);
+        await svc.handleSetPresence('c-1', { status: 'online' });
+        await svc.handleSetPresence('c-2', { status: 'away' });
+
+        expect(svc.getStats().connectedClients).toBe(2);
+    });
+
+    test('statusBreakdown counts by status', async () => {
+        const { svc } = makeService();
+        track(svc);
+        await svc.handleSetPresence('c-1', { status: 'online' });
+        await svc.handleSetPresence('c-2', { status: 'online' });
+        await svc.handleSetPresence('c-3', { status: 'away' });
+
+        const breakdown = svc.getStats().statusBreakdown;
+        expect(breakdown.online).toBe(2);
+        expect(breakdown.away).toBe(1);
+    });
+
+    test('isDistributed is true when messageRouter is provided', () => {
+        const { svc } = makeService();
+        track(svc);
+        expect(svc.getStats().isDistributed).toBe(true);
+    });
+});
