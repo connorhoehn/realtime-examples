@@ -466,6 +466,159 @@ describe('metrics — recordClusterMemberCount', () => {
     });
 });
 
+// ─── Reconnection counters ────────────────────────────────────────────────────
+
+describe('metrics — recordReconnectionAttempt / Success / Failure', () => {
+    test('recordReconnectionAttempt increments wsg_reconnect_attempts_total by 1', () => {
+        const before = getCounterValue(metrics.getRegistry(), 'wsg_reconnect_attempts_total');
+        metrics.recordReconnectionAttempt();
+        expect(getCounterValue(metrics.getRegistry(), 'wsg_reconnect_attempts_total')).toBe(before + 1);
+    });
+
+    test('recordReconnectionSuccess increments wsg_reconnect_successes_total by 1', () => {
+        const before = getCounterValue(metrics.getRegistry(), 'wsg_reconnect_successes_total');
+        metrics.recordReconnectionSuccess();
+        expect(getCounterValue(metrics.getRegistry(), 'wsg_reconnect_successes_total')).toBe(before + 1);
+    });
+
+    test('recordReconnectionFailure increments wsg_reconnect_failures_total by 1', () => {
+        const before = getCounterValue(metrics.getRegistry(), 'wsg_reconnect_failures_total');
+        metrics.recordReconnectionFailure();
+        expect(getCounterValue(metrics.getRegistry(), 'wsg_reconnect_failures_total')).toBe(before + 1);
+    });
+});
+
+// ─── Connection failure counter ───────────────────────────────────────────────
+
+describe('metrics — recordConnectionFailure', () => {
+    test('increments wsg_connection_failures_total by 1', () => {
+        const before = getCounterValue(metrics.getRegistry(), 'wsg_connection_failures_total');
+        metrics.recordConnectionFailure();
+        expect(getCounterValue(metrics.getRegistry(), 'wsg_connection_failures_total')).toBe(before + 1);
+    });
+
+    test('each call increments by exactly 1', () => {
+        const before = getCounterValue(metrics.getRegistry(), 'wsg_connection_failures_total');
+        metrics.recordConnectionFailure();
+        metrics.recordConnectionFailure();
+        expect(getCounterValue(metrics.getRegistry(), 'wsg_connection_failures_total')).toBe(before + 2);
+    });
+});
+
+// ─── Pipeline lifecycle counters ──────────────────────────────────────────────
+
+describe('metrics — pipeline lifecycle counters', () => {
+    test('recordPipelineTrigger increments pipeline_triggers_total by 1', () => {
+        const before = getCounterValue(metrics.getRegistry(), 'pipeline_triggers_total');
+        metrics.recordPipelineTrigger();
+        expect(getCounterValue(metrics.getRegistry(), 'pipeline_triggers_total')).toBe(before + 1);
+    });
+
+    test('recordPipelineApproval increments pipeline_approvals_total by 1', () => {
+        const before = getCounterValue(metrics.getRegistry(), 'pipeline_approvals_total');
+        metrics.recordPipelineApproval();
+        expect(getCounterValue(metrics.getRegistry(), 'pipeline_approvals_total')).toBe(before + 1);
+    });
+
+    test('recordPipelineCancel increments pipeline_cancels_total by 1', () => {
+        const before = getCounterValue(metrics.getRegistry(), 'pipeline_cancels_total');
+        metrics.recordPipelineCancel();
+        expect(getCounterValue(metrics.getRegistry(), 'pipeline_cancels_total')).toBe(before + 1);
+    });
+
+    test('recordPipelineError increments pipeline_errors_total by 1', () => {
+        const before = getCounterValue(metrics.getRegistry(), 'pipeline_errors_total');
+        metrics.recordPipelineError();
+        expect(getCounterValue(metrics.getRegistry(), 'pipeline_errors_total')).toBe(before + 1);
+    });
+});
+
+// ─── Peer routing counters ────────────────────────────────────────────────────
+
+describe('metrics — peer routing counters (send-side)', () => {
+    test('recordPeerRoutedOk increments gateway_message_peer_routed_count{outcome=ok} by 1', () => {
+        const before = getCounterValueByLabels(
+            metrics.getRegistry(), 'gateway_message_peer_routed_count', { outcome: 'ok' },
+        );
+        metrics.recordPeerRoutedOk();
+        const after = getCounterValueByLabels(
+            metrics.getRegistry(), 'gateway_message_peer_routed_count', { outcome: 'ok' },
+        );
+        expect(after).toBe(before + 1);
+    });
+
+    test('recordPeerRoutedFallback increments gateway_message_peer_routed_count{outcome=peer_failed_fallback} by 1', () => {
+        const before = getCounterValueByLabels(
+            metrics.getRegistry(), 'gateway_message_peer_routed_count', { outcome: 'peer_failed_fallback' },
+        );
+        metrics.recordPeerRoutedFallback();
+        const after = getCounterValueByLabels(
+            metrics.getRegistry(), 'gateway_message_peer_routed_count', { outcome: 'peer_failed_fallback' },
+        );
+        expect(after).toBe(before + 1);
+    });
+
+    test('ok and fallback counters are independent', () => {
+        const okBefore = getCounterValueByLabels(
+            metrics.getRegistry(), 'gateway_message_peer_routed_count', { outcome: 'ok' },
+        );
+        const fbBefore = getCounterValueByLabels(
+            metrics.getRegistry(), 'gateway_message_peer_routed_count', { outcome: 'peer_failed_fallback' },
+        );
+        metrics.recordPeerRoutedOk();
+        metrics.recordPeerRoutedOk();
+        metrics.recordPeerRoutedFallback();
+        expect(getCounterValueByLabels(
+            metrics.getRegistry(), 'gateway_message_peer_routed_count', { outcome: 'ok' },
+        )).toBe(okBefore + 2);
+        expect(getCounterValueByLabels(
+            metrics.getRegistry(), 'gateway_message_peer_routed_count', { outcome: 'peer_failed_fallback' },
+        )).toBe(fbBefore + 1);
+    });
+});
+
+describe('metrics — peer routing counters (receive-side)', () => {
+    test('recordPeerReceivedOk increments gateway_message_peer_received_count{outcome=ok} by 1', () => {
+        const before = getCounterValueByLabels(
+            metrics.getRegistry(), 'gateway_message_peer_received_count', { outcome: 'ok' },
+        );
+        metrics.recordPeerReceivedOk();
+        const after = getCounterValueByLabels(
+            metrics.getRegistry(), 'gateway_message_peer_received_count', { outcome: 'ok' },
+        );
+        expect(after).toBe(before + 1);
+    });
+
+    test('recordPeerReceivedHandlerError increments gateway_message_peer_received_count{outcome=handler_error} by 1', () => {
+        const before = getCounterValueByLabels(
+            metrics.getRegistry(), 'gateway_message_peer_received_count', { outcome: 'handler_error' },
+        );
+        metrics.recordPeerReceivedHandlerError();
+        const after = getCounterValueByLabels(
+            metrics.getRegistry(), 'gateway_message_peer_received_count', { outcome: 'handler_error' },
+        );
+        expect(after).toBe(before + 1);
+    });
+});
+
+// ─── Activity publish failure counter ────────────────────────────────────────
+
+describe('metrics — recordActivityPublishFailure', () => {
+    test('increments activity_publish_failures_total by 1', () => {
+        const before = getCounterValue(metrics.getRegistry(), 'activity_publish_failures_total');
+        metrics.recordActivityPublishFailure();
+        expect(getCounterValue(metrics.getRegistry(), 'activity_publish_failures_total')).toBe(before + 1);
+    });
+
+    test('multiple calls accumulate correctly', () => {
+        const before = getCounterValue(metrics.getRegistry(), 'activity_publish_failures_total');
+        metrics.recordActivityPublishFailure();
+        metrics.recordActivityPublishFailure();
+        metrics.recordActivityPublishFailure();
+        expect(getCounterValue(metrics.getRegistry(), 'activity_publish_failures_total')).toBe(before + 3);
+    });
+});
+
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 /**
