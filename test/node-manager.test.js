@@ -585,3 +585,125 @@ describe('NodeManager — shutdown', () => {
         expect(logger.error).toHaveBeenCalled();
     });
 });
+
+// ─── getNetworkInterfaces ─────────────────────────────────────────────────────
+
+describe('NodeManager — getNetworkInterfaces', () => {
+    test('returns an array', () => {
+        const { nm } = makeManager();
+        const result = nm.getNetworkInterfaces();
+        expect(Array.isArray(result)).toBe(true);
+    });
+
+    test('every returned entry has interface, address, and netmask fields', () => {
+        const { nm } = makeManager();
+        const result = nm.getNetworkInterfaces();
+        for (const entry of result) {
+            expect(typeof entry.interface).toBe('string');
+            expect(typeof entry.address).toBe('string');
+            expect(typeof entry.netmask).toBe('string');
+        }
+    });
+});
+
+// ─── getNodeInfo ──────────────────────────────────────────────────────────────
+
+describe('NodeManager — getNodeInfo', () => {
+    test('returns an object with nodeId, hostname, pid, startTime, version, port, networks', () => {
+        const { nm } = makeManager();
+        const info = nm.getNodeInfo();
+        expect(info.nodeId).toBe(nm.nodeId);
+        expect(typeof info.hostname).toBe('string');
+        expect(typeof info.pid).toBe('number');
+        expect(typeof info.startTime).toBe('string');
+        expect(info.networks).toBeDefined();
+    });
+});
+
+// ─── startHeartbeat ───────────────────────────────────────────────────────────
+
+describe('NodeManager — startHeartbeat', () => {
+    test('sets heartbeatInterval to a non-null value', () => {
+        const { nm } = makeManager({ redis: null });
+        nm.startHeartbeat();
+        expect(nm.heartbeatInterval).not.toBeNull();
+        clearInterval(nm.heartbeatInterval);
+        nm.heartbeatInterval = null;
+    });
+
+    test('is idempotent — calling again replaces the old interval', () => {
+        const { nm } = makeManager({ redis: null });
+        nm.startHeartbeat();
+        const first = nm.heartbeatInterval;
+        nm.startHeartbeat();
+        const second = nm.heartbeatInterval;
+        // The interval handle has been replaced
+        expect(second).not.toBe(first);
+        clearInterval(nm.heartbeatInterval);
+        nm.heartbeatInterval = null;
+    });
+});
+
+// ─── getClusterInfo (Redis path) ──────────────────────────────────────────────
+
+describe('NodeManager — getClusterInfo (Redis path)', () => {
+    function makeFullRedis2(nodeIds = [], nodeInfo = {}, heartbeat = {}) {
+        return {
+            sAdd: jest.fn().mockResolvedValue(1),
+            sRem: jest.fn().mockResolvedValue(1),
+            sMembers: jest.fn().mockResolvedValue(nodeIds),
+            hGetAll: jest.fn()
+                .mockResolvedValueOnce(nodeInfo)   // nodeInfo call
+                .mockResolvedValueOnce(heartbeat),  // heartbeat call
+            del: jest.fn().mockResolvedValue(1),
+            set: jest.fn().mockResolvedValue('OK'),
+            hSet: jest.fn().mockResolvedValue(1),
+            expire: jest.fn().mockResolvedValue(1),
+            sCard: jest.fn().mockResolvedValue(0),
+            multi: jest.fn().mockReturnValue({ sRem: jest.fn().mockReturnThis(), exec: jest.fn().mockResolvedValue([]) }),
+        };
+    }
+
+    test('returns nodes list when Redis has cluster members', async () => {
+        const redis = makeFullRedis2(
+            ['node-A'],
+            { nodeId: 'node-A', hostname: 'host-1', networks: '[]' },
+            { connectionCount: '5', timestamp: '2026-01-01T00:00:00Z', uptime: '100', memoryUsage: '{}' },
+        );
+        const nm = new NodeManager(redis, new NoopLogger());
+
+        const info = await nm.getClusterInfo();
+
+        expect(info.totalNodes).toBe(1);
+        expect(info.totalConnections).toBe(5);
+        expect(info.nodes[0].connectionCount).toBe(5);
+    });
+
+    test('returns empty result and logs error when Redis throws', async () => {
+        const logger = { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() };
+        const redis = makeFullRedis2();
+        redis.sMembers = jest.fn().mockRejectedValue(new Error('redis down'));
+        const nm = new NodeManager(redis, logger);
+
+        const info = await nm.getClusterInfo();
+
+        expect(info.nodes).toEqual([]);
+        expect(info.totalNodes).toBe(0);
+        expect(logger.error).toHaveBeenCalled();
+    });
+
+    test('handles malformed networks JSON gracefully', async () => {
+        const logger = { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() };
+        const redis = makeFullRedis2(
+            ['node-B'],
+            { nodeId: 'node-B', networks: '{{{invalid}}}' },
+            { connectionCount: '0', uptime: '0' },
+        );
+        const nm = new NodeManager(redis, logger);
+
+        const info = await nm.getClusterInfo();
+
+        expect(info.nodes[0].networks).toEqual([]);
+        expect(logger.warn).toHaveBeenCalled();
+    });
+});
