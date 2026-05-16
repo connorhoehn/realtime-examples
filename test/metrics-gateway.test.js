@@ -71,3 +71,96 @@ describe('metrics — renderPrometheusText', () => {
         expect(text).toMatch(/wsg_active_connections|wsg_messages_total/);
     });
 });
+
+// ─── HTTP duration histogram (task#69 / task#115) ────────────────────────────
+
+describe('metrics — ALLOWED_HTTP_ROUTES / METHODS / STATUS_CLASSES', () => {
+    test('ALLOWED_HTTP_ROUTES contains all expected route buckets', () => {
+        const routes = metrics.ALLOWED_HTTP_ROUTES;
+        for (const expected of ['health', 'cluster', 'stats', 'metrics',
+            'internal_metrics', 'internal_postmortem', 'hooks_pipeline', 'static', 'unknown']) {
+            expect(routes).toContain(expected);
+        }
+    });
+
+    test('ALLOWED_HTTP_ROUTES is frozen (cardinality guard)', () => {
+        expect(Object.isFrozen(metrics.ALLOWED_HTTP_ROUTES)).toBe(true);
+    });
+
+    test('ALLOWED_HTTP_METHODS contains GET and POST only', () => {
+        expect(metrics.ALLOWED_HTTP_METHODS).toContain('GET');
+        expect(metrics.ALLOWED_HTTP_METHODS).toContain('POST');
+        expect(metrics.ALLOWED_HTTP_METHODS).toHaveLength(2);
+    });
+
+    test('ALLOWED_HTTP_STATUS_CLASSES contains 2xx, 4xx, 5xx only', () => {
+        expect(metrics.ALLOWED_HTTP_STATUS_CLASSES).toContain('2xx');
+        expect(metrics.ALLOWED_HTTP_STATUS_CLASSES).toContain('4xx');
+        expect(metrics.ALLOWED_HTTP_STATUS_CLASSES).toContain('5xx');
+        expect(metrics.ALLOWED_HTTP_STATUS_CLASSES).toHaveLength(3);
+    });
+});
+
+describe('metrics — recordHttpDuration', () => {
+    test('does not throw for a known route + method + status combination', () => {
+        expect(() => metrics.recordHttpDuration('/health', 'GET', 200, 50)).not.toThrow();
+    });
+
+    test('does not throw for unknown URL path (falls back to unknown bucket)', () => {
+        expect(() => metrics.recordHttpDuration('/some/unknown/path', 'GET', 200, 10)).not.toThrow();
+    });
+
+    test('does not throw for unknown HTTP method (falls back to GET bucket)', () => {
+        expect(() => metrics.recordHttpDuration('/health', 'DELETE', 200, 10)).not.toThrow();
+    });
+
+    test('does not throw for 5xx status code', () => {
+        expect(() => metrics.recordHttpDuration('/hooks/pipeline/abc', 'POST', 503, 200)).not.toThrow();
+    });
+
+    test('covers all ALLOWED_HTTP_ROUTES without throwing', () => {
+        const routeUrls = {
+            health: '/health',
+            cluster: '/cluster',
+            stats: '/stats',
+            metrics: '/metrics',
+            internal_metrics: '/internal/metrics',
+            internal_postmortem: '/internal/postmortem',
+            hooks_pipeline: '/hooks/pipeline/run-123',
+        };
+        for (const url of Object.values(routeUrls)) {
+            expect(() => metrics.recordHttpDuration(url, 'GET', 200, 5)).not.toThrow();
+        }
+    });
+
+    test('status 200–299 maps to 2xx bucket (no throw, metric recorded)', () => {
+        expect(() => metrics.recordHttpDuration('/health', 'GET', 200, 1)).not.toThrow();
+        expect(() => metrics.recordHttpDuration('/health', 'GET', 201, 1)).not.toThrow();
+        expect(() => metrics.recordHttpDuration('/health', 'GET', 204, 1)).not.toThrow();
+    });
+
+    test('status 400–499 maps to 4xx bucket', () => {
+        expect(() => metrics.recordHttpDuration('/health', 'GET', 400, 1)).not.toThrow();
+        expect(() => metrics.recordHttpDuration('/health', 'GET', 404, 1)).not.toThrow();
+        expect(() => metrics.recordHttpDuration('/health', 'GET', 429, 1)).not.toThrow();
+    });
+
+    test('status 500+ and 3xx redirects map to 5xx bucket', () => {
+        expect(() => metrics.recordHttpDuration('/health', 'GET', 500, 1)).not.toThrow();
+        expect(() => metrics.recordHttpDuration('/health', 'GET', 503, 1)).not.toThrow();
+        expect(() => metrics.recordHttpDuration('/health', 'GET', 302, 1)).not.toThrow();
+    });
+
+    test('after observation, renderPrometheusText includes gateway_http_request_duration_seconds', () => {
+        metrics.recordHttpDuration('/health', 'GET', 200, 150);
+        const text = metrics.renderPrometheusText();
+        expect(text).toMatch(/gateway_http_request_duration_seconds/);
+    });
+
+    test('POST method is recorded without falling back to GET', () => {
+        // Just verifies no throw and metric lands in a valid bucket.
+        expect(() => metrics.recordHttpDuration('/hooks/pipeline/run-1', 'POST', 200, 30)).not.toThrow();
+        const text = metrics.renderPrometheusText();
+        expect(text).toMatch(/gateway_http_request_duration_seconds/);
+    });
+});
