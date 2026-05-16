@@ -515,6 +515,12 @@ class DistributedWebSocketServer {
 
         this.httpServer = http.createServer((req: any, res: any) => {
             const urlPathOnly = (req.url || '').split('?')[0];
+            const _httpStartMs = Date.now();
+            const _origResEnd = res.end.bind(res);
+            res.end = (...args: any[]) => {
+                try { promMetrics.recordHttpDuration(urlPathOnly, req.method || 'GET', res.statusCode || 200, Date.now() - _httpStartMs); } catch (_) { /* fail open */ }
+                return _origResEnd(...args);
+            };
 
             if (req.url === '/health' && req.method === 'GET') {
                 this.handleHealthCheck(req, res);

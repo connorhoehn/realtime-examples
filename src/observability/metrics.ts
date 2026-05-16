@@ -350,6 +350,63 @@ function getQueueMetrics(queueName: string): any {
     return metrics;
 }
 
+// HTTP request duration histogram. Pre-registered for bounded cardinality:
+//   route        ∈ ALLOWED_HTTP_ROUTES (normalized from raw URL path)
+//   method       ∈ { 'GET', 'POST' }
+//   status_class ∈ { '2xx', '4xx', '5xx' }
+// Observe in seconds (Prometheus convention). Operators query p99 via:
+//   histogram_quantile(0.99, rate(gateway_http_request_duration_seconds_bucket[5m]))
+// (PrometheusExporter reconstructs _bucket series from the p-tile snapshot.)
+const ALLOWED_HTTP_ROUTES: readonly string[] = Object.freeze([
+    'health', 'cluster', 'stats', 'metrics', 'internal_metrics',
+    'internal_postmortem', 'hooks_pipeline', 'static', 'unknown',
+]);
+const ALLOWED_HTTP_METHODS: readonly string[] = Object.freeze(['GET', 'POST']);
+const ALLOWED_HTTP_STATUS_CLASSES: readonly string[] = Object.freeze(['2xx', '4xx', '5xx']);
+
+const httpDurationHistograms = new Map<string, any>();
+for (const route of ALLOWED_HTTP_ROUTES) {
+    for (const method of ALLOWED_HTTP_METHODS) {
+        for (const statusClass of ALLOWED_HTTP_STATUS_CLASSES) {
+            httpDurationHistograms.set(
+                `${route}|${method}|${statusClass}`,
+                registry.histogram(
+                    'gateway_http_request_duration_seconds',
+                    { ...BASE_LABELS, route, method, status_class: statusClass },
+                    500,
+                    'HTTP request duration in seconds (p50/p95/p99 via /internal/metrics).',
+                ),
+            );
+        }
+    }
+}
+
+function normalizeHttpRoute(urlPath: string, method: string): string {
+    if (urlPath === '/health') return 'health';
+    if (urlPath === '/cluster') return 'cluster';
+    if (urlPath === '/stats') return 'stats';
+    if (urlPath === '/metrics') return 'metrics';
+    if (urlPath === '/internal/metrics') return 'internal_metrics';
+    if (urlPath === '/internal/postmortem') return 'internal_postmortem';
+    if (urlPath.startsWith('/hooks/pipeline/')) return 'hooks_pipeline';
+    if (method === 'GET') return 'static';
+    return 'unknown';
+}
+
+function normalizeHttpStatusClass(statusCode: number): string {
+    if (statusCode >= 200 && statusCode < 300) return '2xx';
+    if (statusCode >= 400 && statusCode < 500) return '4xx';
+    return '5xx';
+}
+
+function recordHttpDuration(urlPath: string, method: string, statusCode: number, durationMs: number): void {
+    const route = normalizeHttpRoute(urlPath, method);
+    const normalizedMethod = ALLOWED_HTTP_METHODS.includes(method) ? method : 'GET';
+    const statusClass = normalizeHttpStatusClass(statusCode);
+    const h = httpDurationHistograms.get(`${route}|${normalizedMethod}|${statusClass}`);
+    if (h) h.observe(durationMs / 1000);
+}
+
 export {
     recordConnection,
     recordMessage,
@@ -385,4 +442,8 @@ export {
     ALLOWED_SNAPSHOT_SOURCES,
     ALLOWED_PRESENCE_SHADOW_OPS,
     ALLOWED_PRESENCE_SHADOW_OUTCOMES,
+    recordHttpDuration,
+    ALLOWED_HTTP_ROUTES,
+    ALLOWED_HTTP_METHODS,
+    ALLOWED_HTTP_STATUS_CLASSES,
 };
