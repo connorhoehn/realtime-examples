@@ -633,3 +633,198 @@ describe('M4.4 v2 subscriber → PipelineBridge end-to-end (approval events)', (
     expect(apprFrames[0].envelope.seq).toBe(20);
   });
 });
+
+// =============================================================================
+// Edge-branch coverage — error paths not exercised by the happy-path suite
+// =============================================================================
+//
+// Covers lines 84, 99, 108, 138, 145, 186, 205 in event-bus-subscriber.ts.
+
+describe('startEventBusSubscriber — edge branches', () => {
+  // ── line 84: no _fetch AND no global fetch ─────────────────────────────────
+
+  test('throws immediately when _fetch is null and global.fetch is unavailable', () => {
+    const savedFetch = global.fetch;
+    global.fetch = undefined;
+    try {
+      expect(() =>
+        startEventBusSubscriber({
+          eventSource: new EventEmitter(),
+          queueServiceUrl: 'http://q',
+          _fetch: null,
+          _setTimeout: makeSyncSetTimeout(),
+        }),
+      ).toThrow(/fetch unavailable/);
+    } finally {
+      global.fetch = savedFetch;
+    }
+  });
+
+  // ── lines 99 + 138: queue probe returns 5xx → queueExists throws → warn ───
+
+  test('5xx queue probe triggers warn log and retry until stopped', async () => {
+    const logger = makeLogger();
+
+    // Yield via setImmediate so drainOnce can advance between probes.
+    // Without the yield the loop tight-spins on microtasks faster than
+    // setImmediate fires and drainOnce never gets to call stop().
+    async function fivexxFetch(url) {
+      await new Promise((r) => setImmediate(r));
+      if (url.includes('/attributes')) {
+        return { ok: false, status: 503, async json() { return {}; } };
+      }
+      return { ok: true, status: 200, async json() { return { messages: [] }; } };
+    }
+
+    const sub = startEventBusSubscriber({
+      eventSource: new EventEmitter(),
+      queueServiceUrl: 'http://q',
+      logger,
+      _fetch: fivexxFetch,
+      _setTimeout: makeSyncSetTimeout(),
+    });
+
+    await drainOnce(sub);
+
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('queue probe failed'),
+    );
+  });
+
+  // ── line 108: receiveMessages returns non-ok HTTP ──────────────────────────
+
+  test('receiveMessages non-ok HTTP response is warned and loop retries', async () => {
+    const logger = makeLogger();
+    const busEvent = { type: 'pipeline.run.completed', payload: {}, timestamp: 1, version: 1 };
+    const received = [];
+    const es = new EventEmitter();
+    es.on('event', (e) => received.push(e));
+
+    let receiveCount = 0;
+    async function customFetch(url, opts = {}) {
+      const method = (opts.method || 'GET').toUpperCase();
+      if (url.includes('/attributes')) return { ok: true, status: 200, async json() { return {}; } };
+      if (url.includes('/messages/') && method === 'DELETE') return { ok: true, status: 200, async json() { return {}; } };
+      if (url.includes('/messages') && method === 'GET') {
+        receiveCount++;
+        if (receiveCount === 1) return { ok: false, status: 429, async json() { return {}; } };
+        if (receiveCount === 2) return {
+          ok: true, status: 200,
+          async json() {
+            return { messages: [{ message_id: 'm1', body: JSON.stringify(busEvent), receipt_handle: 'rh-1' }] };
+          },
+        };
+        await new Promise((r) => setImmediate(r));
+        return { ok: true, status: 200, async json() { return { messages: [] }; } };
+      }
+      throw new Error(`unhandled ${method} ${url}`);
+    }
+
+    const sub = startEventBusSubscriber({
+      eventSource: es,
+      queueServiceUrl: 'http://q',
+      logger,
+      _fetch: customFetch,
+      _setTimeout: makeSyncSetTimeout(),
+    });
+
+    await drainOnce(sub);
+
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('receiveMessage failed'));
+    expect(received).toHaveLength(1);
+  });
+
+  // ── line 145: waitForQueue returns false when stopped while probing ────────
+
+  test('stopping while queue probe retries causes waitForQueue to return false', async () => {
+    const logger = makeLogger();
+
+    // Custom fetch that yields to the macrotask queue on every /attributes
+    // call so drainOnce's setImmediate rounds can advance and call stop().
+    // makeFakeFetch({ queueExists: false }) returns 404 synchronously, which
+    // would tight-spin on microtasks and OOM before setImmediate fires.
+    async function neverReadyFetch(url) {
+      await new Promise((r) => setImmediate(r));
+      if (url.includes('/attributes')) {
+        return { ok: false, status: 404, async json() { return { error: 'queue not found' }; } };
+      }
+      return { ok: true, status: 200, async json() { return { messages: [] }; } };
+    }
+
+    const sub = startEventBusSubscriber({
+      eventSource: new EventEmitter(),
+      queueServiceUrl: 'http://q',
+      logger,
+      _fetch: neverReadyFetch,
+      _setTimeout: makeSyncSetTimeout(),
+    });
+
+    await drainOnce(sub);
+
+    // run() exited cleanly via the finally block
+    expect(logger.info).toHaveBeenCalledWith(
+      expect.stringContaining('subscriber loop exited'),
+    );
+  });
+
+  // ── line 186: deleteMessage fails for a malformed-body (no .type) message ──
+
+  test('deleteMessage failure for no-.type message is warned but loop continues', async () => {
+    const logger = makeLogger();
+
+    const { fakeFetch } = makeFakeFetch({
+      receiveScript: [
+        { messages: [{ message_id: 'bad', body: JSON.stringify({ payload: {} }), receipt_handle: 'rh-bad' }] },
+      ],
+      deleteFailUntilCall: 999,
+    });
+
+    const sub = startEventBusSubscriber({
+      eventSource: new EventEmitter(),
+      queueServiceUrl: 'http://q',
+      logger,
+      _fetch: fakeFetch,
+      _setTimeout: makeSyncSetTimeout(),
+    });
+
+    await drainOnce(sub);
+
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('deleteMessage failed for malformed body'),
+    );
+  });
+
+  // ── line 205: deleteMessage fails for a valid emitted message ─────────────
+
+  test('deleteMessage failure for valid message is warned but event was still emitted', async () => {
+    const logger = makeLogger();
+    const received = [];
+    const es = new EventEmitter();
+    es.on('event', (e) => received.push(e));
+
+    const busEvent = { type: 'pipeline.run.completed', payload: {}, timestamp: 1, version: 1 };
+
+    const { fakeFetch } = makeFakeFetch({
+      receiveScript: [
+        { messages: [{ message_id: 'm1', body: JSON.stringify(busEvent), receipt_handle: 'rh-1' }] },
+      ],
+      deleteFailUntilCall: 999,
+    });
+
+    const sub = startEventBusSubscriber({
+      eventSource: es,
+      queueServiceUrl: 'http://q',
+      logger,
+      _fetch: fakeFetch,
+      _setTimeout: makeSyncSetTimeout(),
+    });
+
+    await drainOnce(sub);
+
+    expect(received).toHaveLength(1);
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('deleteMessage failed; message will redeliver'),
+      expect.objectContaining({ messageId: 'm1' }),
+    );
+  });
+});
