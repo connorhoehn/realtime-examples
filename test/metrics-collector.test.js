@@ -296,4 +296,76 @@ describe('MetricsCollector', () => {
             expect(metricsCollector.customMetrics).toHaveLength(0);
         });
     });
+
+    describe('Test 9: reconnection metric helpers queue correct custom metrics', () => {
+        test('recordReconnectionAttempt queues a ReconnectionAttempts metric', () => {
+            metricsCollector.recordReconnectionAttempt();
+            const metric = metricsCollector.customMetrics.find(
+                (m) => m.MetricName === 'ReconnectionAttempts',
+            );
+            expect(metric).toBeTruthy();
+            expect(metric.Value).toBe(1);
+        });
+
+        test('recordReconnectionSuccess queues ReconnectionSuccesses and SessionAgeOnReconnect', () => {
+            metricsCollector.recordReconnectionSuccess(5000);
+            const names = metricsCollector.customMetrics.map((m) => m.MetricName);
+            expect(names).toContain('ReconnectionSuccesses');
+            expect(names).toContain('SessionAgeOnReconnect');
+            const ageMetic = metricsCollector.customMetrics.find(
+                (m) => m.MetricName === 'SessionAgeOnReconnect',
+            );
+            expect(ageMetic.Value).toBe(5000);
+            expect(ageMetic.Unit).toBe('Milliseconds');
+        });
+
+        test('recordReconnectionFailure queues a ReconnectionFailures metric', () => {
+            metricsCollector.recordReconnectionFailure('expired');
+            const metric = metricsCollector.customMetrics.find(
+                (m) => m.MetricName === 'ReconnectionFailures',
+            );
+            expect(metric).toBeTruthy();
+            expect(metric.Value).toBe(1);
+        });
+    });
+
+    describe('Test 10: isHealthy reflects consecutiveFlushFailures threshold', () => {
+        test('returns true when no flush failures have occurred', () => {
+            expect(metricsCollector.isHealthy()).toBe(true);
+        });
+
+        test('returns false when consecutiveFlushFailures reaches 3', () => {
+            metricsCollector.consecutiveFlushFailures = 3;
+            expect(metricsCollector.isHealthy()).toBe(false);
+        });
+
+        test('returns false when consecutiveFlushFailures exceeds 3', () => {
+            metricsCollector.consecutiveFlushFailures = 5;
+            expect(metricsCollector.isHealthy()).toBe(false);
+        });
+    });
+
+    describe('Test 11: getMetricsSummary returns expected shape', () => {
+        test('returns object with all required keys', () => {
+            const summary = metricsCollector.getMetricsSummary();
+            expect(summary).toHaveProperty('activeConnections');
+            expect(summary).toHaveProperty('messageCount');
+            expect(summary).toHaveProperty('p95Latency');
+            expect(summary).toHaveProperty('nodeId');
+            expect(summary).toHaveProperty('metricsHealthy');
+            expect(summary).toHaveProperty('consecutiveFlushFailures');
+        });
+
+        test('metricsHealthy reflects isHealthy() output', () => {
+            metricsCollector.consecutiveFlushFailures = 3;
+            const summary = metricsCollector.getMetricsSummary();
+            expect(summary.metricsHealthy).toBe(false);
+        });
+
+        test('reflects current connection count after recordConnection', () => {
+            metricsCollector.recordConnection(7);
+            const summary = metricsCollector.getMetricsSummary();
+            expect(summary.activeConnections).toBe(7);
+        });
+    });
 });
