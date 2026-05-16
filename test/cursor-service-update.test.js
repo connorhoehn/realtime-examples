@@ -237,3 +237,52 @@ describe('CursorService — getStats', () => {
         expect(svc.getStats().isDistributed).toBe(true);
     });
 });
+
+// ─── onClientDisconnect ───────────────────────────────────────────────────────
+
+describe('CursorService — onClientDisconnect', () => {
+    test('removes client from clientCursors on disconnect', async () => {
+        const { svc } = makeService();
+        await svc.handleUpdateCursor('c-1', { channel: 'board-1', position: { x: 1, y: 2 } });
+
+        await svc.onClientDisconnect('c-1');
+
+        expect(svc.clientCursors.has('c-1')).toBe(false);
+    });
+
+    test('removes client from channelCursors on disconnect', async () => {
+        const { svc } = makeService();
+        await svc.handleUpdateCursor('c-1', { channel: 'board-1', position: { x: 1, y: 2 } });
+
+        await svc.onClientDisconnect('c-1');
+
+        expect(svc.channelCursors.has('board-1')).toBe(false);
+    });
+
+    test('removes channel map when last client in channel disconnects', async () => {
+        const { svc } = makeService();
+        await svc.handleUpdateCursor('c-1', { channel: 'board-1', position: { x: 1, y: 2 } });
+        await svc.handleUpdateCursor('c-2', { channel: 'board-1', position: { x: 3, y: 4 } });
+
+        await svc.onClientDisconnect('c-1');
+        expect(svc.channelCursors.get('board-1').has('c-1')).toBe(false);
+        expect(svc.channelCursors.get('board-1').has('c-2')).toBe(true);
+
+        await svc.onClientDisconnect('c-2');
+        expect(svc.channelCursors.has('board-1')).toBe(false);
+    });
+
+    test('cleans up throttle entry on disconnect', async () => {
+        const { svc } = makeService();
+        await svc.handleUpdateCursor('c-1', { channel: 'board-1', position: { x: 1, y: 2 } });
+        expect(svc.cursorUpdateThrottle.has('c-1')).toBe(true);
+
+        await svc.onClientDisconnect('c-1');
+        expect(svc.cursorUpdateThrottle.has('c-1')).toBe(false);
+    });
+
+    test('is a no-op for a client that never updated', async () => {
+        const { svc } = makeService();
+        await expect(svc.onClientDisconnect('c-unknown')).resolves.toBeUndefined();
+    });
+});
