@@ -89,6 +89,39 @@ describe('WebSocketGatewayObservability', () => {
     });
   });
 
+  test('no dashboard and no alarms when service/cluster/alb are all omitted', () => {
+    const app = new cdk.App();
+    const stack = new cdk.Stack(app, 'MinStack', {
+      env: { account: '123456789012', region: 'us-east-1' },
+    });
+    const topic = new sns.Topic(stack, 'AlarmTopic');
+    // omit service, cluster, alb → both if-branches in constructor are false
+    new WebSocketGatewayObservability(stack, 'Obs', { snsTopic: topic });
+    const template = Template.fromStack(stack);
+    template.resourceCountIs('AWS::CloudWatch::Alarm', 0);
+    template.resourceCountIs('AWS::CloudWatch::Dashboard', 0);
+  });
+
+  test('creates alarms but no dashboard when service is present but cluster/alb are absent', () => {
+    const app = new cdk.App();
+    const stack = new cdk.Stack(app, 'ServiceOnlyStack', {
+      env: { account: '123456789012', region: 'us-east-1' },
+    });
+    const vpc = new ec2.Vpc(stack, 'Vpc', { maxAzs: 2 });
+    const cluster = new ecs.Cluster(stack, 'Cluster', { vpc });
+    const taskDef = new ecs.FargateTaskDefinition(stack, 'Td', { memoryLimitMiB: 512, cpu: 256 });
+    taskDef.addContainer('C', { image: ecs.ContainerImage.fromRegistry('nginx'), portMappings: [{ containerPort: 80 }] });
+    const service = new ecs.FargateService(stack, 'Svc', { cluster, taskDefinition: taskDef });
+    const topic = new sns.Topic(stack, 'Topic');
+    // service present but no cluster/alb → L49 branch 1 (no dashboard), L58 branch 0 (alarms created)
+    new WebSocketGatewayObservability(stack, 'Obs', { service, snsTopic: topic });
+    const template = Template.fromStack(stack);
+    template.resourceCountIs('AWS::CloudWatch::Dashboard', 0);
+    const alarmCount = Object.values(template.toJSON().Resources)
+      .filter((r: any) => r.Type === 'AWS::CloudWatch::Alarm').length;
+    expect(alarmCount).toBeGreaterThan(0);
+  });
+
   test('preserves expected CloudFormation logical IDs (parent-scope instantiation)', () => {
     // The refactor's claim is that instantiating alarms/dashboard on the *parent*
     // scope (not on `this` inside the construct) keeps their logical IDs identical
