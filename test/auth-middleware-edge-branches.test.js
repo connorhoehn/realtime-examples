@@ -162,6 +162,20 @@ describe('auth-middleware — successful validation (lines 175-177, 181, 183, 18
   });
 });
 
+// ── protocol header without bearer-token-v1 (line 114 false) ─────────────────
+
+describe('auth-middleware — protocol header missing bearer-token-v1 marker (line 114 false)', () => {
+  test('header present but no bearer-token-v1 → falls to URL, no URL token → AUTH_FAILED', async () => {
+    const mw = new AuthMiddleware(makeLogger());
+    // Protocol header exists but doesn't contain 'bearer-token-v1' → markerIdx === -1 → false branch
+    const req = makeReq({
+      url: 'ws://localhost/',
+      headers: { 'sec-websocket-protocol': 'some-other-protocol' },
+    });
+    await expect(mw.validateToken(req)).rejects.toMatchObject({ statusCode: 401 });
+  });
+});
+
 // ── outer non-AuthError catch (lines 198, 204) ────────────────────────────
 
 describe('auth-middleware — outer non-AuthError catch (lines 198, 204)', () => {
