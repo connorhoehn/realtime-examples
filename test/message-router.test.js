@@ -658,3 +658,131 @@ describe('MessageRouter — onRemoteChannelMessage', () => {
         expect(router.channelMessageInterceptors.size).toBe(1);
     });
 });
+
+// ─── sendError ────────────────────────────────────────────────────────────────
+
+describe('MessageRouter — sendError', () => {
+    test('calls sendToClient with type=error, code, message, and timestamp', () => {
+        const { router } = makeRouter({ pub: null, sub: null });
+        router.registerLocalClient('c1', { send: jest.fn() }, {});
+        const sendSpy = jest.spyOn(router, 'sendToClient').mockResolvedValue(true);
+
+        router.sendError('c1', 'RATE_LIMITED', 'Too many messages');
+
+        expect(sendSpy).toHaveBeenCalledWith('c1', expect.objectContaining({
+            type: 'error',
+            code: 'RATE_LIMITED',
+            message: 'Too many messages',
+        }));
+        sendSpy.mockRestore();
+    });
+});
+
+// ─── getChannelClients ────────────────────────────────────────────────────────
+
+describe('MessageRouter — getChannelClients', () => {
+    test('delegates to nodeManager.getClientsForChannel and returns an array', () => {
+        const nodeManager = makeNodeManager();
+        nodeManager.getClientsForChannel.mockReturnValue(new Set(['c1', 'c2']));
+        const { router } = makeRouter({ nodeManager, pub: null, sub: null });
+
+        const result = router.getChannelClients('room:1');
+
+        expect(Array.isArray(result)).toBe(true);
+        expect(result).toContain('c1');
+        expect(result).toContain('c2');
+        expect(nodeManager.getClientsForChannel).toHaveBeenCalledWith('room:1');
+    });
+
+    test('returns empty array for a channel with no clients', () => {
+        const { router } = makeRouter({ pub: null, sub: null });
+
+        const result = router.getChannelClients('room:empty');
+
+        expect(result).toEqual([]);
+    });
+});
+
+// ─── setupRedisHealthMonitoring ───────────────────────────────────────────────
+
+describe('MessageRouter — setupRedisHealthMonitoring', () => {
+    test('sets redisAvailable=false and returns early when redis is null', () => {
+        const { router } = makeRouter({ pub: null, sub: null });
+        // already null — should not throw
+        expect(() => router.setupRedisHealthMonitoring()).not.toThrow();
+        expect(router.redisAvailable).toBe(false);
+    });
+
+    test('sets redisAvailable=false when publisher emits a connection error', () => {
+        const pub = makeRedis();
+        const sub = makeRedis();
+        const { router } = makeRouter({ pub, sub });
+        router.setupRedisHealthMonitoring();
+
+        const err = new Error('refused');
+        err.code = 'ECONNREFUSED';
+        pub.emit('error', err);
+
+        expect(router.redisAvailable).toBe(false);
+    });
+
+    test('sets redisAvailable=true when publisher emits ready', () => {
+        const pub = makeRedis();
+        const sub = makeRedis();
+        const { router } = makeRouter({ pub, sub });
+        router.redisAvailable = false;
+        router.setupRedisHealthMonitoring();
+
+        pub.emit('ready');
+
+        expect(router.redisAvailable).toBe(true);
+    });
+
+    test('sets redisAvailable=false when subscriber emits a connection error', () => {
+        const pub = makeRedis();
+        const sub = makeRedis();
+        const { router } = makeRouter({ pub, sub });
+        router.setupRedisHealthMonitoring();
+
+        const err = new Error('reset');
+        err.code = 'ECONNRESET';
+        sub.emit('error', err);
+
+        expect(router.redisAvailable).toBe(false);
+    });
+
+    test('does NOT flip redisAvailable for non-connection errors', () => {
+        const pub = makeRedis();
+        const sub = makeRedis();
+        const { router } = makeRouter({ pub, sub });
+        router.redisAvailable = true;
+        router.setupRedisHealthMonitoring();
+
+        const err = new Error('something else');
+        err.code = 'ERR_UNKNOWN';
+        pub.emit('error', err);
+
+        expect(router.redisAvailable).toBe(true);
+    });
+});
+
+// ─── _startChannelSequencesSweeper ───────────────────────────────────────────
+
+describe('MessageRouter — _startChannelSequencesSweeper', () => {
+    test('creates a non-null sweep timer', () => {
+        const { router } = makeRouter({ pub: null, sub: null });
+        // constructor already calls it; timer should exist
+        expect(router._channelSequencesSweepTimer).not.toBeNull();
+        router.cleanup().catch(() => {});
+    });
+
+    test('is idempotent — second call does not replace the existing timer', async () => {
+        const { router } = makeRouter({ pub: null, sub: null });
+        const firstTimer = router._channelSequencesSweepTimer;
+
+        router._startChannelSequencesSweeper();
+
+        expect(router._channelSequencesSweepTimer).toBe(firstTimer);
+        await router.cleanup();
+    });
+});
