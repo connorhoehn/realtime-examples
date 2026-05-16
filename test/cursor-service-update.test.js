@@ -204,3 +204,36 @@ describe('CursorService — handleAction dispatch', () => {
         expect(errs).toHaveLength(1);
     });
 });
+
+// ─── getStats ─────────────────────────────────────────────────────────────────
+
+describe('CursorService — getStats', () => {
+    test('returns zero stats when no activity', () => {
+        const { svc } = makeService();
+        const stats = svc.getStats();
+
+        expect(stats.connectedClients).toBe(0);
+        expect(stats.activeChannels).toBe(0);
+    });
+
+    test('connectedClients reflects clientCursors size after update', async () => {
+        const { svc } = makeService();
+        await svc.handleUpdateCursor('c-1', { channel: 'board-1', position: { x: 1, y: 2 } });
+        await svc.handleUpdateCursor('c-2', { channel: 'board-1', position: { x: 3, y: 4 } });
+
+        expect(svc.getStats().connectedClients).toBe(2);
+    });
+
+    test('activeChannels reflects channelCursors map size', async () => {
+        const { svc } = makeService();
+        await svc.handleUpdateCursor('c-1', { channel: 'board-1', position: { x: 1, y: 2 } });
+        await svc.handleUpdateCursor('c-2', { channel: 'board-2', position: { x: 3, y: 4 } });
+
+        expect(svc.getStats().activeChannels).toBe(2);
+    });
+
+    test('isDistributed is true when messageRouter is provided', () => {
+        const { svc } = makeService();
+        expect(svc.getStats().isDistributed).toBe(true);
+    });
+});
