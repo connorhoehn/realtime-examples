@@ -473,3 +473,115 @@ describe('NodeManager — unregisterClient', () => {
         expect(logger.error).toHaveBeenCalled();
     });
 });
+
+// ─── shutdown ─────────────────────────────────────────────────────────────────
+
+describe('NodeManager — shutdown', () => {
+    function makeFullRedis() {
+        const r = {
+            sMembers: jest.fn().mockResolvedValue([]),
+            sRem: jest.fn().mockResolvedValue(1),
+            del: jest.fn().mockResolvedValue(1),
+            set: jest.fn().mockResolvedValue('OK'),
+            hSet: jest.fn().mockResolvedValue(1),
+            expire: jest.fn().mockResolvedValue(1),
+            sAdd: jest.fn().mockResolvedValue(1),
+            sCard: jest.fn().mockResolvedValue(0),
+            multi: jest.fn().mockReturnValue({ sRem: jest.fn().mockReturnThis(), exec: jest.fn().mockResolvedValue([]) }),
+        };
+        return r;
+    }
+
+    test('clears heartbeat interval and sets it to null', async () => {
+        const redis = makeFullRedis();
+        const nm = new NodeManager(redis, new NoopLogger());
+        nm.heartbeatInterval = setInterval(() => {}, 60000);
+
+        await nm.shutdown();
+
+        expect(nm.heartbeatInterval).toBeNull();
+    });
+
+    test('completes without error when redis is null', async () => {
+        const { nm } = makeManager({ redis: null });
+        await expect(nm.shutdown()).resolves.not.toThrow();
+    });
+
+    test('calls unregisterClient for each client in nodeClients set', async () => {
+        const redis = makeFullRedis();
+        redis.sMembers
+            .mockResolvedValueOnce(['c1', 'c2'])  // nodeClients
+            .mockResolvedValueOnce([]);             // nodeChannels
+        const nm = new NodeManager(redis, new NoopLogger());
+        const unregSpy = jest.spyOn(nm, 'unregisterClient').mockResolvedValue(undefined);
+
+        await nm.shutdown();
+
+        expect(unregSpy).toHaveBeenCalledWith('c1');
+        expect(unregSpy).toHaveBeenCalledWith('c2');
+    });
+
+    test('removes node from all channel mappings during shutdown', async () => {
+        const redis = makeFullRedis();
+        redis.sMembers
+            .mockResolvedValueOnce([])                      // nodeClients → empty
+            .mockResolvedValueOnce(['room:1', 'room:2']);   // nodeChannels
+        const nm = new NodeManager(redis, new NoopLogger());
+        jest.spyOn(nm, 'unregisterClient').mockResolvedValue(undefined);
+
+        await nm.shutdown();
+
+        expect(redis.sRem).toHaveBeenCalled();
+        expect(redis.del).toHaveBeenCalled();
+    });
+
+    test('clears channelNodesCache and channelToClients on shutdown', async () => {
+        const redis = makeFullRedis();
+        const nm = new NodeManager(redis, new NoopLogger());
+        nm.channelNodesCache.set('room:1', { nodes: [], expiry: Date.now() + 10000 });
+        nm.channelToClients.set('room:1', new Set(['c1']));
+
+        await nm.shutdown();
+
+        expect(nm.channelNodesCache.size).toBe(0);
+        expect(nm.channelToClients.size).toBe(0);
+    });
+
+    test('logs warn on ClientClosedError, does not rethrow', async () => {
+        const logger = { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() };
+        const redis = makeFullRedis();
+        const err = new Error('closed');
+        err.name = 'ClientClosedError';
+        redis.sMembers = jest.fn().mockRejectedValue(err);
+        const nm = new NodeManager(redis, logger);
+
+        await expect(nm.shutdown()).resolves.not.toThrow();
+        expect(logger.warn).toHaveBeenCalled();
+    });
+
+    test('executes addShutdownHandler callbacks during shutdown', async () => {
+        const redis = makeFullRedis();
+        const nm = new NodeManager(redis, new NoopLogger());
+        const handler = jest.fn().mockResolvedValue(undefined);
+        nm.addShutdownHandler(handler);
+
+        await nm.shutdown();
+
+        expect(handler).toHaveBeenCalled();
+    });
+
+    test('continues shutdown when a handler throws', async () => {
+        const logger = { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() };
+        const redis = makeFullRedis();
+        const nm = new NodeManager(redis, logger);
+        const bad  = jest.fn().mockRejectedValue(new Error('handler failed'));
+        const good = jest.fn().mockResolvedValue(undefined);
+        nm.addShutdownHandler(bad);
+        nm.addShutdownHandler(good);
+
+        await nm.shutdown();
+
+        expect(good).toHaveBeenCalled();
+        expect(logger.error).toHaveBeenCalled();
+    });
+});
