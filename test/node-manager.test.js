@@ -310,3 +310,166 @@ describe('NodeManager — getClusterInfo (null redis)', () => {
         expect(info.nodes[0].nodeId).toBe(nm.nodeId);
     });
 });
+
+// ─── registerNode ─────────────────────────────────────────────────────────────
+
+describe('NodeManager — registerNode', () => {
+    test('returns false and warns when redis is null', async () => {
+        const logger = { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() };
+        const nm = new NodeManager(null, logger);
+        const result = await nm.registerNode();
+        expect(result).toBe(false);
+        expect(logger.warn).toHaveBeenCalled();
+    });
+
+    test('returns true and registers via sAdd + hSet + updateHeartbeat when redis available', async () => {
+        const redis = makeRedis();
+        redis.set = jest.fn().mockResolvedValue('OK');
+        redis.hSet = jest.fn().mockResolvedValue(1);
+        redis.expire = jest.fn().mockResolvedValue(1);
+        redis.sCard = jest.fn().mockResolvedValue(0);
+        const nm = new NodeManager(redis, new NoopLogger());
+        // Stub startHeartbeat so no actual interval leaks into the test.
+        nm.startHeartbeat = jest.fn();
+
+        const result = await nm.registerNode();
+
+        expect(result).toBe(true);
+        expect(redis.sAdd).toHaveBeenCalled();
+        expect(redis.hSet).toHaveBeenCalled();
+    });
+
+    test('returns false and logs error when redis throws', async () => {
+        const logger = { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() };
+        const redis = makeRedis();
+        redis.sAdd = jest.fn().mockRejectedValue(new Error('connection lost'));
+        const nm = new NodeManager(redis, logger);
+        nm.startHeartbeat = jest.fn();
+
+        const result = await nm.registerNode();
+
+        expect(result).toBe(false);
+        expect(logger.error).toHaveBeenCalled();
+    });
+});
+
+// ─── updateHeartbeat ──────────────────────────────────────────────────────────
+
+describe('NodeManager — updateHeartbeat', () => {
+    test('is a no-op when redis is null', async () => {
+        const { nm } = makeManager({ redis: null });
+        await expect(nm.updateHeartbeat()).resolves.not.toThrow();
+    });
+
+    test('calls hSet and expire when redis is available', async () => {
+        const redis = makeRedis();
+        redis.hSet = jest.fn().mockResolvedValue(1);
+        redis.expire = jest.fn().mockResolvedValue(1);
+        redis.sCard = jest.fn().mockResolvedValue(2);
+        const nm = new NodeManager(redis, new NoopLogger());
+
+        await nm.updateHeartbeat();
+
+        expect(redis.hSet).toHaveBeenCalled();
+        expect(redis.expire).toHaveBeenCalled();
+    });
+});
+
+// ─── _updateClusterMemberGauge ────────────────────────────────────────────────
+
+describe('NodeManager — _updateClusterMemberGauge', () => {
+    test('calls sMembers and does not throw when redis is available', async () => {
+        const redis = makeRedis();
+        redis.sMembers = jest.fn().mockResolvedValue(['n1', 'n2']);
+        const nm = new NodeManager(redis, new NoopLogger());
+
+        await expect(nm._updateClusterMemberGauge()).resolves.not.toThrow();
+        expect(redis.sMembers).toHaveBeenCalled();
+    });
+
+    test('does not throw when redis is null', async () => {
+        const { nm } = makeManager({ redis: null });
+        await expect(nm._updateClusterMemberGauge()).resolves.not.toThrow();
+    });
+
+    test('swallows redis errors silently', async () => {
+        const redis = makeRedis();
+        redis.sMembers = jest.fn().mockRejectedValue(new Error('timeout'));
+        const nm = new NodeManager(redis, new NoopLogger());
+        await expect(nm._updateClusterMemberGauge()).resolves.not.toThrow();
+    });
+});
+
+// ─── registerClient ───────────────────────────────────────────────────────────
+
+describe('NodeManager — registerClient', () => {
+    test('is a no-op when redis is null', async () => {
+        const { nm } = makeManager({ redis: null });
+        await expect(nm.registerClient('c1')).resolves.not.toThrow();
+    });
+
+    test('calls set + sAdd (no hSet) when no metadata', async () => {
+        const redis = makeRedis();
+        redis.set = jest.fn().mockResolvedValue('OK');
+        redis.hSet = jest.fn().mockResolvedValue(1);
+        const nm = new NodeManager(redis, new NoopLogger());
+
+        await nm.registerClient('c1');
+
+        expect(redis.set).toHaveBeenCalledWith(expect.any(String), nm.nodeId);
+        expect(redis.sAdd).toHaveBeenCalled();
+        expect(redis.hSet).not.toHaveBeenCalled();
+    });
+
+    test('calls set + sAdd + hSet when metadata is provided', async () => {
+        const redis = makeRedis();
+        redis.set = jest.fn().mockResolvedValue('OK');
+        redis.hSet = jest.fn().mockResolvedValue(1);
+        const nm = new NodeManager(redis, new NoopLogger());
+
+        await nm.registerClient('c1', { userId: 'u-1', role: 'admin' });
+
+        expect(redis.hSet).toHaveBeenCalled();
+    });
+
+    test('logs error but does not throw when redis throws', async () => {
+        const logger = { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() };
+        const redis = makeRedis();
+        redis.set = jest.fn().mockRejectedValue(new Error('boom'));
+        const nm = new NodeManager(redis, logger);
+
+        await expect(nm.registerClient('c1')).resolves.not.toThrow();
+        expect(logger.error).toHaveBeenCalled();
+    });
+});
+
+// ─── unregisterClient ─────────────────────────────────────────────────────────
+
+describe('NodeManager — unregisterClient', () => {
+    test('is a no-op when redis is null', async () => {
+        const { nm } = makeManager({ redis: null });
+        await expect(nm.unregisterClient('c1')).resolves.not.toThrow();
+    });
+
+    test('calls del + sRem + del when redis is available', async () => {
+        const redis = makeRedis();
+        redis.del = jest.fn().mockResolvedValue(1);
+        redis.sRem = jest.fn().mockResolvedValue(1);
+        const nm = new NodeManager(redis, new NoopLogger());
+
+        await nm.unregisterClient('c1');
+
+        expect(redis.del).toHaveBeenCalledTimes(2);
+        expect(redis.sRem).toHaveBeenCalled();
+    });
+
+    test('logs error but does not throw when redis throws', async () => {
+        const logger = { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() };
+        const redis = makeRedis();
+        redis.del = jest.fn().mockRejectedValue(new Error('gone'));
+        const nm = new NodeManager(redis, logger);
+
+        await expect(nm.unregisterClient('c1')).resolves.not.toThrow();
+        expect(logger.error).toHaveBeenCalled();
+    });
+});
