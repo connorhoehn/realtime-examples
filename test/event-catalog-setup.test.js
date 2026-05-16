@@ -119,6 +119,172 @@ describe('event-catalog-setup.start', () => {
     });
 });
 
+// ── missing-logger guard ──────────────────────────────────────────────────────
+describe('event-catalog-setup.start — missing logger guard', () => {
+    test('throws when logger is null', async () => {
+        await expect(start({ redisUrl: 'redis://x', logger: null }))
+            .rejects.toThrow('logger with .info is required');
+    });
+
+    test('throws when logger is omitted entirely', async () => {
+        await expect(start({ redisUrl: 'redis://x', logger: undefined }))
+            .rejects.toThrow('logger with .info is required');
+    });
+});
+
+// ── fingerprintMap ────────────────────────────────────────────────────────────
+describe('event-catalog-setup.start — fingerprintMap', () => {
+    test('returns a Map with entries for declarations that carry schemas', async () => {
+        const { FakeCatalog } = makeFakeCatalogCtor();
+        const { fingerprintMap, shutdown } = await start({
+            redisUrl: 'redis://x',
+            logger: makeLogger(),
+            _catalogFactory: FakeCatalog,
+        });
+        expect(fingerprintMap).toBeInstanceOf(Map);
+        // WS_FRAME_DECLARATIONS all have schemas → at least those must appear
+        expect(fingerprintMap.size).toBeGreaterThan(0);
+        // Keys are event names (strings), values are hex fingerprints
+        for (const [name, fp] of fingerprintMap) {
+            expect(typeof name).toBe('string');
+            expect(typeof fp).toBe('string');
+            expect(fp.length).toBeGreaterThan(0);
+        }
+        await shutdown();
+    });
+
+    test('fingerprintMap is returned even when connect fails', async () => {
+        // connect failure returns early → map is empty (built before declare, after connect-fail)
+        function FailingCatalog() {}
+        FailingCatalog.prototype.connect = async () => { throw new Error('oops'); };
+        FailingCatalog.prototype.disconnect = async () => {};
+        FailingCatalog.prototype.declare = async () => {};
+        const { fingerprintMap } = await start({
+            redisUrl: 'redis://x',
+            logger: makeLogger(),
+            _catalogFactory: FailingCatalog,
+        });
+        // connect-fail path returns before building the map → empty Map
+        expect(fingerprintMap).toBeInstanceOf(Map);
+        expect(fingerprintMap.size).toBe(0);
+    });
+});
+
+// ── drift detection timer ─────────────────────────────────────────────────────
+describe('event-catalog-setup.start — drift detection timer', () => {
+    let savedSetInterval;
+    let savedClearInterval;
+
+    beforeEach(() => {
+        savedSetInterval = global.setInterval;
+        savedClearInterval = global.clearInterval;
+    });
+
+    afterEach(() => {
+        global.setInterval = savedSetInterval;
+        global.clearInterval = savedClearInterval;
+    });
+
+    function makeConnectedCatalog(getSchemaFingerprint) {
+        function Catalog() {}
+        Catalog.prototype.connect = async () => {};
+        Catalog.prototype.disconnect = async () => {};
+        Catalog.prototype.declare = async () => {};
+        if (getSchemaFingerprint) {
+            Catalog.prototype.getSchemaFingerprint = getSchemaFingerprint;
+        }
+        return Catalog;
+    }
+
+    test('drift timer is NOT installed when registryUrl is absent', async () => {
+        let setIntervalCalled = false;
+        global.setInterval = () => { setIntervalCalled = true; return 1; };
+
+        const { shutdown } = await start({
+            redisUrl: 'redis://x',
+            logger: makeLogger(),
+            _catalogFactory: makeConnectedCatalog(async () => null),
+        });
+        expect(setIntervalCalled).toBe(false);
+        await shutdown();
+    });
+
+    test('drift timer is NOT installed when catalog lacks getSchemaFingerprint', async () => {
+        let setIntervalCalled = false;
+        global.setInterval = () => { setIntervalCalled = true; return 1; };
+
+        const CatalogNoFp = makeConnectedCatalog(null); // no getSchemaFingerprint
+        const { shutdown } = await start({
+            redisUrl: 'redis://x',
+            registryUrl: 'http://catalog:3010',
+            logger: makeLogger(),
+            _catalogFactory: CatalogNoFp,
+        });
+        expect(setIntervalCalled).toBe(false);
+        await shutdown();
+    });
+
+    test('does not log warn when getSchemaFingerprint returns null (remote unknown)', async () => {
+        let capturedCb = null;
+        global.setInterval = (cb) => { capturedCb = cb; return 42; };
+
+        const logger = makeLogger();
+        const { shutdown } = await start({
+            redisUrl: 'redis://x',
+            registryUrl: 'http://catalog:3010',
+            logger,
+            _catalogFactory: makeConnectedCatalog(async () => null),
+        });
+
+        expect(capturedCb).not.toBeNull();
+        await capturedCb(); // manually fire the drift check
+        expect(logger.warn).not.toHaveBeenCalledWith(
+            expect.stringContaining('schema drift'),
+            expect.anything(),
+        );
+        await shutdown();
+    });
+
+    test('logs warn when getSchemaFingerprint returns a different fingerprint', async () => {
+        let capturedCb = null;
+        global.setInterval = (cb) => { capturedCb = cb; return 42; };
+
+        const logger = makeLogger();
+        const { shutdown } = await start({
+            redisUrl: 'redis://x',
+            registryUrl: 'http://catalog:3010',
+            logger,
+            _catalogFactory: makeConnectedCatalog(async () => 'remote-different-fp'),
+        });
+
+        expect(capturedCb).not.toBeNull();
+        await capturedCb();
+        expect(logger.warn).toHaveBeenCalledWith(
+            expect.stringContaining('schema drift detected'),
+            expect.objectContaining({ remote: 'remote-different-fp' }),
+        );
+        await shutdown();
+    });
+
+    test('shutdown() clears the drift timer', async () => {
+        let capturedTimerId = null;
+        global.setInterval = (cb) => { capturedTimerId = 77; return 77; };
+        let clearedId = null;
+        global.clearInterval = (id) => { clearedId = id; };
+
+        const { shutdown } = await start({
+            redisUrl: 'redis://x',
+            registryUrl: 'http://catalog:3010',
+            logger: makeLogger(),
+            _catalogFactory: makeConnectedCatalog(async () => null),
+        });
+
+        expect(capturedTimerId).toBe(77);
+        await shutdown();
+        expect(clearedId).toBe(77);
+    });
+});
+
 describe('resolveRedisUrl', () => {
     test('honors REDIS_URL when set', () => {
         expect(resolveRedisUrl({ REDIS_URL: 'redis://override:1' })).toBe('redis://override:1');
