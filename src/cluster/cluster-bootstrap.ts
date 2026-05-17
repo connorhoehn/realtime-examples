@@ -490,6 +490,7 @@ const _internal = {
     isFastTestModeEnabled,
     fastTimerNodeDefaults,
     fastFailureDetection,
+    resolveMetricsRegistry,
 };
 
 export { bootstrapGatewayCluster, _internal };
