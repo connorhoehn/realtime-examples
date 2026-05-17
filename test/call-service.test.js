@@ -652,6 +652,86 @@ describe('CallService — no matching recipients (R4 #11)', () => {
   });
 });
 
+describe('CallService — handleAction outer catch', () => {
+  test('inner-throw (broadcastToAll fails) → logger.error + Internal server error frame', async () => {
+    const router = makeRouter({
+      userIndex: { c1: 'u1' },
+      broadcastBehavior: () => { throw new Error('redis down'); },
+    });
+    const logger = new MockLogger();
+    const svc = new CallService(router, logger);
+
+    // No targetUserIds → broadcast path, which throws.
+    await svc.handleAction('c1', 'invite', { callId: 'c1', lobbyName: 'lob' });
+
+    // Outer catch ran: error logged, generic error frame sent to caller.
+    expect(logger.logs.error.length).toBeGreaterThan(0);
+    const errored = logger.logs.error.find((e) => /Error handling call action/.test(e.msg));
+    expect(errored).toBeDefined();
+    const errFrames = router.sent.filter(
+      (s) => s.clientId === 'c1' && s.message.type === 'error'
+    );
+    expect(errFrames.length).toBe(1);
+    expect(errFrames[0].message.message).toBe('Internal server error');
+    expect(errFrames[0].message.service).toBe('call');
+  });
+});
+
+describe('CallService — getStats', () => {
+  test('returns the stateless marker', () => {
+    const svc = new CallService(makeRouter(), new MockLogger());
+    expect(svc.getStats()).toEqual({ stateful: false });
+  });
+});
+
+describe('CallService — defensive fallbacks', () => {
+  test('handleCallEvent tolerates null data payload (payload || {} fallback)', async () => {
+    const router = makeRouter();
+    const svc = new CallService(router, new MockLogger());
+    // null data → payload defaults to {}, no targetUserIds → broadcast path.
+    await svc.handleCallEvent('c1', 'end', null);
+    expect(router.broadcasts.length).toBe(1);
+  });
+
+  test('broadcast info log substitutes "-" for missing callId/lobbyName (?? fallback)', async () => {
+    const router = makeRouter();
+    const logger = new MockLogger();
+    const svc = new CallService(router, logger);
+    // 'end' is allowed without callId/lobbyName guard (only 'invite' enforces it).
+    await svc.handleCallEvent('c1', 'end', {});
+    const info = logger.logs.info.find((e) => /broadcast call event 'end'/.test(e.msg));
+    expect(info).toBeDefined();
+    expect(info.msg).toContain('callId=-');
+    expect(info.msg).toContain('lobby=-');
+  });
+
+  test('sendError is a no-op when messageRouter is null (defensive branch)', () => {
+    const svc = new CallService(null, new MockLogger());
+    expect(() => svc.sendError('client-x', 'whatever')).not.toThrow();
+  });
+
+  test('targeted-delivery warn log: missing callId/lobbyName fall back to "-" and non-Error reject is stringified', async () => {
+    const router = makeRouter({
+      userIndex: { c1: 'u1' },
+      // Throw a non-Error value so result.reason has no .message and falls to String(result.reason).
+      sendBehavior: () => { throw 'plain string failure'; },
+    });
+    const logger = new MockLogger();
+    const svc = new CallService(router, logger);
+
+    // No callId / no lobbyName → both ?? '-' fallbacks fire in the warn log.
+    await svc.handleCallEvent('c0', 'end', { targetUserIds: ['u1'] });
+
+    const warnEntry = logger.logs.warn.find((e) => /delivered/.test(e.msg));
+    expect(warnEntry).toBeDefined();
+    expect(warnEntry.msg).toContain('callId=-');
+    expect(warnEntry.msg).toContain('lobby=-');
+    const failureMeta = warnEntry.args.find((a) => a && Array.isArray(a.failures));
+    expect(failureMeta).toBeDefined();
+    expect(failureMeta.failures[0].reason).toBe('plain string failure');
+  });
+});
+
 describe('CallService — envelope shape integrity', () => {
   test('every routed envelope carries type/action/data/timestamp', async () => {
     const router = makeRouter({ userIndex: { c1: 'u1' } });
