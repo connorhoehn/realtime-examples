@@ -424,3 +424,117 @@ describe('TypedDocumentForm — Phase D showWhen conditional', () => {
     expect(screen.getByTestId('form-error')).toHaveTextContent(/why is required/i);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Phase 51 polish — validation edge cases (hub#899)
+// ---------------------------------------------------------------------------
+
+describe('TypedDocumentForm — validation edge cases', () => {
+  it('blocks submit when text exceeds max length', async () => {
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    const type: ApiDocumentType = {
+      typeId: 'type-max', name: 'WithMax', description: '', icon: '🔒',
+      fields: [
+        { fieldId: 'f-name', name: 'name', fieldType: 'text', widget: 'text_field', cardinality: 1, required: true, helpText: '',
+          validation: { max: 5 } },
+      ],
+      createdBy: 'admin', createdAt: '2026-04-30T00:00:00Z', updatedAt: '2026-04-30T00:00:00Z',
+    };
+    render(<TypedDocumentForm type={type} onSubmit={onSubmit} />);
+    fireEvent.change(screen.getByTestId('input-f-name'), { target: { value: 'too-long-name' } });
+    fireEvent.click(screen.getByTestId('submit-typed-document'));
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(screen.getByTestId('form-error')).toHaveTextContent(/at most 5 characters/i);
+  });
+
+  it('blocks submit when number is below min', async () => {
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    const type: ApiDocumentType = {
+      typeId: 'type-min', name: 'WithMin', description: '', icon: '🔢',
+      fields: [
+        { fieldId: 'f-age', name: 'age', fieldType: 'number', widget: 'number_input', cardinality: 1, required: true, helpText: '',
+          validation: { min: 18 } },
+      ],
+      createdBy: 'admin', createdAt: '2026-04-30T00:00:00Z', updatedAt: '2026-04-30T00:00:00Z',
+    };
+    render(<TypedDocumentForm type={type} onSubmit={onSubmit} />);
+    fireEvent.change(screen.getByTestId('input-f-age'), { target: { value: '12' } });
+    fireEvent.click(screen.getByTestId('submit-typed-document'));
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(screen.getByTestId('form-error')).toHaveTextContent(/at least 18/i);
+  });
+
+  it('blocks submit when an unlimited number field contains a non-numeric entry', async () => {
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    // Render as text widget so jsdom doesn't strip non-numeric values the way
+    // <input type="number"> does. fieldType=number still drives coerceUnlimited,
+    // so this still exercises the same handleSubmit error branch.
+    const type: ApiDocumentType = {
+      typeId: 'type-arr', name: 'NumArr', description: '', icon: '🔢',
+      fields: [
+        { fieldId: 'f-scores', name: 'scores', fieldType: 'number', widget: 'text_field', cardinality: 'unlimited', required: false, helpText: '' },
+      ],
+      createdBy: 'admin', createdAt: '2026-04-30T00:00:00Z', updatedAt: '2026-04-30T00:00:00Z',
+    };
+    render(<TypedDocumentForm type={type} onSubmit={onSubmit} />);
+    fireEvent.click(screen.getByTestId('add-f-scores'));
+    fireEvent.change(screen.getByTestId('input-f-scores-0'), { target: { value: '10' } });
+    fireEvent.change(screen.getByTestId('input-f-scores-1'), { target: { value: 'banana' } });
+    fireEvent.click(screen.getByTestId('submit-typed-document'));
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(screen.getByTestId('form-error')).toHaveTextContent(/scores: invalid value for number/i);
+  });
+
+  it('keeps a conditional field visible when its showWhen reference points to a deleted field', async () => {
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    const type: ApiDocumentType = {
+      typeId: 'type-sw-bad', name: 'BadSW', description: '', icon: '🔀',
+      fields: [
+        { fieldId: 'f-orphan', name: 'orphan', fieldType: 'text', widget: 'text_field', cardinality: 1, required: true, helpText: '',
+          showWhen: { fieldId: 'no-such-source', equals: true } },
+      ],
+      createdBy: 'admin', createdAt: '2026-04-30T00:00:00Z', updatedAt: '2026-04-30T00:00:00Z',
+    };
+    render(<TypedDocumentForm type={type} onSubmit={onSubmit} />);
+    expect(screen.getByTestId('input-f-orphan')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('submit-typed-document'));
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(screen.getByTestId('form-error')).toHaveTextContent(/orphan is required/i);
+  });
+
+  it('falls through (no client error) when validation.regex is malformed — defers to server', async () => {
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    const type: ApiDocumentType = {
+      typeId: 'type-bad-rx', name: 'BadRegex', description: '', icon: '⚠️',
+      fields: [
+        { fieldId: 'f-code', name: 'code', fieldType: 'text', widget: 'text_field', cardinality: 1, required: true, helpText: '',
+          validation: { regex: '[' } },
+      ],
+      createdBy: 'admin', createdAt: '2026-04-30T00:00:00Z', updatedAt: '2026-04-30T00:00:00Z',
+    };
+    render(<TypedDocumentForm type={type} onSubmit={onSubmit} />);
+    fireEvent.change(screen.getByTestId('input-f-code'), { target: { value: 'whatever' } });
+    fireEvent.click(screen.getByTestId('submit-typed-document'));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalled());
+    expect(onSubmit).toHaveBeenCalledWith({ 'f-code': 'whatever' });
+  });
+
+  it('blocks submit on the first failing entry of an unlimited text array with min-length validation', async () => {
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    const type: ApiDocumentType = {
+      typeId: 'type-arr-min', name: 'ArrMin', description: '', icon: '📏',
+      fields: [
+        { fieldId: 'f-tags', name: 'tags', fieldType: 'text', widget: 'text_field', cardinality: 'unlimited', required: false, helpText: '',
+          validation: { min: 3 } },
+      ],
+      createdBy: 'admin', createdAt: '2026-04-30T00:00:00Z', updatedAt: '2026-04-30T00:00:00Z',
+    };
+    render(<TypedDocumentForm type={type} onSubmit={onSubmit} />);
+    fireEvent.click(screen.getByTestId('add-f-tags'));
+    fireEvent.change(screen.getByTestId('input-f-tags-0'), { target: { value: 'okay' } });
+    fireEvent.change(screen.getByTestId('input-f-tags-1'), { target: { value: 'no' } });
+    fireEvent.click(screen.getByTestId('submit-typed-document'));
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(screen.getByTestId('form-error')).toHaveTextContent(/at least 3 characters/i);
+  });
+});
