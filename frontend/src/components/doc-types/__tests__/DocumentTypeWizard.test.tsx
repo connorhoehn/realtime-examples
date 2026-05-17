@@ -489,3 +489,36 @@ describe('navigation', () => {
     expect(screen.getByText(/SECTION TYPES/)).toBeInTheDocument();
   });
 });
+
+// ---------------------------------------------------------------------------
+// Export Schema — inline error (replaces alert() per hub#891)
+// ---------------------------------------------------------------------------
+
+describe('export schema error', () => {
+  const initialType: DocumentType = {
+    id: 'type-export-1',
+    name: 'Exportable',
+    description: '',
+    icon: '📄',
+    fields: [],
+    createdAt: '2024-01-01T00:00:00Z',
+    updatedAt: '2024-01-01T00:00:00Z',
+  };
+
+  it('failed export renders the inline banner and does NOT call window.alert', async () => {
+    const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response('Not Found', { status: 404, statusText: 'Not Found' }));
+
+    const { user } = setup({ initialType });
+    await user.click(screen.getByRole('button', { name: /export schema/i }));
+
+    const banner = await screen.findByTestId('export-schema-error');
+    expect(banner).toHaveTextContent('Export failed: Not Found');
+    expect(alertSpy).not.toHaveBeenCalled();
+
+    fetchSpy.mockRestore();
+    alertSpy.mockRestore();
+  });
+});

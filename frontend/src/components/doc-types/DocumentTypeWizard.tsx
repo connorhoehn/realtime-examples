@@ -930,6 +930,7 @@ export function DocumentTypeWizard({ initialType, onSave, onCancel }: DocumentTy
   ));
 
   const [nameError, setNameError] = useState('');
+  const [exportError, setExportError] = useState('');
 
   const canAdvance = (): boolean => {
     if (step === 1) return name.trim().length > 0;
@@ -953,6 +954,7 @@ export function DocumentTypeWizard({ initialType, onSave, onCancel }: DocumentTy
   // Phase 51 Phase G — JSON Schema export
   const handleExportSchema = async () => {
     if (!initialType?.id) return;
+    setExportError('');
     try {
       const res = await fetch(`/api/document-types/${initialType.id}/schema`);
       if (!res.ok) throw new Error(`Export failed: ${res.statusText}`);
@@ -965,7 +967,7 @@ export function DocumentTypeWizard({ initialType, onSave, onCancel }: DocumentTy
       a.click();
       URL.revokeObjectURL(url);
     } catch (e) {
-      alert(`Export failed: ${(e as Error).message}`);
+      setExportError(`Export failed: ${(e as Error).message}`);
     }
   };
 
@@ -1012,6 +1014,15 @@ export function DocumentTypeWizard({ initialType, onSave, onCancel }: DocumentTy
             <button type="button" onClick={handleExportSchema} style={btn('secondary')} title="Download JSON Schema">
               Export Schema
             </button>
+          )}
+          {exportError && (
+            <div
+              data-testid="export-schema-error"
+              role="alert"
+              style={{ color: '#dc2626', fontSize: 13, alignSelf: 'center' }}
+            >
+              {exportError}
+            </div>
           )}
         </div>
         <div style={{ display: 'flex', gap: 8 }}>
