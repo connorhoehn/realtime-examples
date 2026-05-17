@@ -495,11 +495,8 @@ class CursorService {
             timestamp: new Date().toISOString()
         };
 
-        if (this.isDistributed) {
-            await this.messageRouter.sendToChannel(`cursor:${channel}`, message);
-        } else {
-            await this.broadcastToLocalClients(channel, message);
-        }
+        // messageRouter is always present; local-only mode is not supported.
+        await this.messageRouter.sendToChannel(`cursor:${channel}`, message);
     }
 
     // Service lifecycle methods
