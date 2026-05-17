@@ -256,6 +256,8 @@ describe('activity-standalone — message edge cases', () => {
 
   test('parsed non-object (null JSON) is silently dropped (line 245)', async () => {
     const { ws, msgs } = await connectWS(port);
+    // Wait for the subscribed-ack so msgs.length is stable before snapshotting.
+    await waitFor(() => msgs.find((m) => m.type === 'activity' && m.action === 'subscribed'));
     const before = msgs.length;
     ws.send(JSON.stringify(null)); // parses as null → non-object → silent return
     await new Promise((r) => setTimeout(r, 100));
