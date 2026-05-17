@@ -40,6 +40,7 @@ export function TypedDocumentsPage({ idToken }: Props): JSX.Element {
     errors: Array<{ row: number; reason: string; rawRow?: Record<string, string> }>;
   } | null>(null);
   const [importFilename, setImportFilename] = useState<string | null>(null);
+  const [importError, setImportError] = useState<string | null>(null);
 
   // Fetch the list of document types from the backend.
   useEffect(() => {
@@ -83,6 +84,7 @@ export function TypedDocumentsPage({ idToken }: Props): JSX.Element {
     if (!idToken || !selectedTypeId) return;
     setImporting(true);
     setImportResult(null);
+    setImportError(null);
     setImportFilename(file.name);
     try {
       const formData = new FormData();
@@ -107,7 +109,7 @@ export function TypedDocumentsPage({ idToken }: Props): JSX.Element {
         refresh();
       }
     } catch (e) {
-      alert(`Import failed: ${(e as Error).message}`);
+      setImportError((e as Error).message);
     } finally {
       setImporting(false);
     }
@@ -288,6 +290,34 @@ export function TypedDocumentsPage({ idToken }: Props): JSX.Element {
                   </label>
                 </div>
               </div>
+              {importError && (
+                <div
+                  data-testid="import-error"
+                  role="alert"
+                  style={{
+                    marginBottom: 12, padding: 12, borderRadius: 8,
+                    background: '#fef2f2', border: '1px solid #fca5a5',
+                  }}
+                >
+                  <div style={{ fontSize: 13, fontWeight: 600, color: '#dc2626', marginBottom: 6 }}>
+                    Import failed
+                  </div>
+                  <div style={{ fontSize: 12, color: '#0f172a' }}>
+                    {importError}
+                  </div>
+                  <div style={{ marginTop: 8 }}>
+                    <button
+                      onClick={() => setImportError(null)}
+                      style={{
+                        fontSize: 11, padding: '3px 8px', borderRadius: 4,
+                        background: 'none', border: '1px solid #cbd5e1', cursor: 'pointer', fontFamily: 'inherit',
+                      }}
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                </div>
+              )}
               {importResult && (
                 <div
                   data-testid="import-result"

@@ -328,6 +328,82 @@ describe('TypedDocumentsPage bulk CSV import', () => {
     expect(screen.queryByTestId('download-failed-rows')).not.toBeInTheDocument();
   });
 
+  it('upload failure renders inline error banner and does not call window.alert', async () => {
+    mockTypesResponse([TYPE_BULK]);
+    fetchMock.mockResolvedValueOnce({
+      ok: false,
+      status: 413,
+      statusText: 'Payload Too Large',
+      json: async () => ({ error: 'CSV exceeds 5MB limit' }),
+    } as Response);
+
+    const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => undefined);
+
+    const user = userEvent.setup();
+    render(<TypedDocumentsPage idToken="test-token" />);
+
+    await waitFor(() => expect(screen.getByTestId('type-type-bulk')).toBeInTheDocument());
+    screen.getByTestId('type-type-bulk').click();
+    await waitFor(() => expect(screen.getByText('Bulk Import')).toBeInTheDocument());
+
+    const bulkImportLabel = screen.getByText('Bulk Import').closest('label');
+    const fileInput = bulkImportLabel?.querySelector('input[type="file"]') as HTMLInputElement;
+    const file = new File(['Name,Age\nAlice,30\n'], 'too-big.csv', { type: 'text/csv' });
+    await user.upload(fileInput, file);
+
+    const errorBanner = await screen.findByTestId('import-error');
+    expect(within(errorBanner).getByText(/Import failed/i)).toBeInTheDocument();
+    expect(within(errorBanner).getByText(/CSV exceeds 5MB limit/i)).toBeInTheDocument();
+    expect(alertSpy).not.toHaveBeenCalled();
+
+    // No success result banner should appear alongside the error.
+    expect(screen.queryByTestId('import-result')).not.toBeInTheDocument();
+
+    // Dismiss removes the banner.
+    await user.click(within(errorBanner).getByRole('button', { name: /Dismiss/i }));
+    expect(screen.queryByTestId('import-error')).not.toBeInTheDocument();
+
+    alertSpy.mockRestore();
+  });
+
+  it('starting a new import after an error clears the error banner', async () => {
+    mockTypesResponse([TYPE_BULK]);
+    // First upload: server returns 500.
+    fetchMock.mockResolvedValueOnce({
+      ok: false,
+      status: 500,
+      statusText: 'Internal Server Error',
+      json: async () => ({ error: 'parser crashed' }),
+    } as Response);
+    // Second upload: server returns success.
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => ({ imported: 2, failed: 0, errors: [] }),
+    } as Response);
+
+    vi.spyOn(window, 'alert').mockImplementation(() => undefined);
+    const user = userEvent.setup();
+    render(<TypedDocumentsPage idToken="test-token" />);
+
+    await waitFor(() => expect(screen.getByTestId('type-type-bulk')).toBeInTheDocument());
+    screen.getByTestId('type-type-bulk').click();
+    await waitFor(() => expect(screen.getByText('Bulk Import')).toBeInTheDocument());
+
+    const bulkImportLabel = screen.getByText('Bulk Import').closest('label');
+    const fileInput = bulkImportLabel?.querySelector('input[type="file"]') as HTMLInputElement;
+
+    const badFile = new File(['Name,Age\nAlice,30\n'], 'bad.csv', { type: 'text/csv' });
+    await user.upload(fileInput, badFile);
+    await screen.findByTestId('import-error');
+
+    const goodFile = new File(['Name,Age\nBob,25\n'], 'good.csv', { type: 'text/csv' });
+    await user.upload(fileInput, goodFile);
+    // Once the new upload starts, prior error is cleared.
+    await waitFor(() => expect(screen.queryByTestId('import-error')).not.toBeInTheDocument());
+    await screen.findByTestId('import-result');
+  });
+
   it('button is disabled during import (shows "Importing…")', async () => {
     mockTypesResponse([TYPE_BULK]);
     // Delay the response to test the "Importing…" state
