@@ -278,4 +278,36 @@ describe('SessionService', () => {
       expect(localSession.clientId).toBe(clientId);
     });
   });
+
+  describe('defensive branch coverage', () => {
+    it('constructor applies messageRouter default of null when third arg omitted', () => {
+      const svc = new SessionService(mockRedisClient, mockLogger);
+      expect(svc.messageRouter).toBeNull();
+      // Default isRedisAvailable() returns true when messageRouter is missing.
+      expect(svc.isRedisAvailable()).toBe(true);
+    });
+
+    it('createSession logs warn and still returns a token when Redis setEx throws', async () => {
+      mockRedisClient.setEx.mockRejectedValueOnce(new Error('redis blip'));
+      const token = await sessionService.createSession('client-redis-blip', { userId: 'u' });
+      expect(token).toBeDefined();
+      expect(mockLogger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('Redis unavailable, session cached locally only')
+      );
+      // Local cache should still have it.
+      expect(sessionService.localSessionStore.get(`session:${token}`)).toBeDefined();
+    });
+
+    it('updateSubscriptions logs warn and still returns true when Redis setEx throws', async () => {
+      const token = await sessionService.createSession('client-1', { userId: 'u' });
+      mockRedisClient.setEx.mockRejectedValueOnce(new Error('redis blip'));
+      const ok = await sessionService.updateSubscriptions(token, ['ch-1', 'ch-2']);
+      expect(ok).toBe(true);
+      expect(mockLogger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('Redis unavailable, subscriptions updated locally only')
+      );
+      const cached = sessionService.localSessionStore.get(`session:${token}`);
+      expect(cached.subscriptions).toEqual(['ch-1', 'ch-2']);
+    });
+  });
 });
