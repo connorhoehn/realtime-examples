@@ -186,3 +186,79 @@ describe('DocumentPresenceService — broadcastPresence userId dedup', () => {
         expect(typeof msg.timestamp).toBe('string');
     });
 });
+
+// ─── accessors ────────────────────────────────────────────────────────────────
+
+describe('DocumentPresenceService — accessors', () => {
+    test('channelCount reflects number of tracked doc channels', () => {
+        const { svc } = makeService();
+        expect(svc.channelCount).toBe(0);
+        svc.addClient('c1', 'doc:A');
+        expect(svc.channelCount).toBe(1);
+        svc.addClient('c2', 'doc:B');
+        expect(svc.channelCount).toBe(2);
+        svc.removeClient('c1', 'doc:A');
+        expect(svc.channelCount).toBe(1);
+    });
+
+    test('getPresence returns the live documentPresenceMap reference', () => {
+        const { svc } = makeService();
+        svc.addClient('c1', 'doc:1');
+        const presence = svc.getPresence();
+        expect(presence).toBe(svc.documentPresenceMap);
+        expect(presence.get('doc:1').has('c1')).toBe(true);
+    });
+});
+
+// ─── defensive branches ──────────────────────────────────────────────────────
+
+describe('DocumentPresenceService — defensive branches', () => {
+    test('removeClient is a no-op when channel was never added (channelMap + reverse-index miss)', () => {
+        const { svc } = makeService();
+        // No addClient first — both documentPresenceMap.get and clientDocChannels.get return undefined
+        expect(() => svc.removeClient('c-unknown', 'doc:never-added')).not.toThrow();
+        expect(svc.documentPresenceMap.has('doc:never-added')).toBe(false);
+        expect(svc.clientDocChannels.has('c-unknown')).toBe(false);
+    });
+
+    test('removeClient on one of multiple tracked channels keeps the other in the reverse index', () => {
+        const { svc } = makeService();
+        svc.addClient('c1', 'doc:A');
+        svc.addClient('c1', 'doc:B');
+        svc.removeClient('c1', 'doc:A');
+        // size === 0 false branch: c1 still has doc:B
+        expect(svc.clientDocChannels.get('c1')?.has('doc:B')).toBe(true);
+        expect(svc.clientDocChannels.get('c1')?.has('doc:A')).toBe(false);
+    });
+
+    test('removeAllForClient leaves channels populated when other clients remain', () => {
+        const { svc } = makeService();
+        svc.addClient('c1', 'doc:A');
+        svc.addClient('c2', 'doc:A');
+        svc.removeAllForClient('c1');
+        // channelMap.size === 0 false branch: c2 still in doc:A, so doc:A stays
+        expect(svc.documentPresenceMap.has('doc:A')).toBe(true);
+        expect(svc.hasClient('c2', 'doc:A')).toBe(true);
+        expect(svc.hasClient('c1', 'doc:A')).toBe(false);
+    });
+
+    test('broadcastPresence is a no-op when messageRouter is null', () => {
+        const DocumentPresenceService = require('../src/realtime-fanout/crdt/DocumentPresenceService');
+        const svc = new DocumentPresenceService(null, new NoopLogger());
+        // No router → guarded; must not throw on the false branch
+        expect(() => svc.broadcastPresence()).not.toThrow();
+    });
+
+    test('removeAllForClient tolerates inconsistent state where a channel is missing from documentPresenceMap', () => {
+        const { svc } = makeService();
+        svc.addClient('c1', 'doc:A');
+        svc.addClient('c1', 'doc:B');
+        // Simulate divergence (defensive branch): drop doc:A from the forward map
+        // while leaving it in the reverse index. removeAllForClient must still
+        // clean up doc:B and the reverse index without throwing.
+        svc.documentPresenceMap.delete('doc:A');
+        expect(() => svc.removeAllForClient('c1')).not.toThrow();
+        expect(svc.documentPresenceMap.has('doc:B')).toBe(false);
+        expect(svc.clientDocChannels.has('c1')).toBe(false);
+    });
+});

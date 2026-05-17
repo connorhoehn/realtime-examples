@@ -128,4 +128,30 @@ describe('AwarenessCoalescer', () => {
         expect(coalescer.removeClient('unknown')).toBe(0);
         expect(coalescer.pendingCount).toBe(1);
     });
+
+    test('broadcast logs error and does not throw when sendToChannel rejects', async () => {
+        const channelSends = [];
+        const errors = [];
+        const router = {
+            sendToChannel: jest.fn(async () => {
+                throw new Error('redis pub/sub down');
+            }),
+        };
+        const logger = {
+            debug() {}, info() {}, warn() {},
+            error(...args) { errors.push(args); },
+        };
+        const coalescer = new AwarenessCoalescer(router, logger);
+
+        coalescer.bufferUpdate('c1', 'crdt:doc:X', 'upd');
+        await jest.runAllTimersAsync();
+
+        expect(router.sendToChannel).toHaveBeenCalledTimes(1);
+        expect(errors.length).toBe(1);
+        expect(errors[0][0]).toMatch(/Error flushing awareness batch/);
+        // Batch was cleared even though broadcast failed (delete happens before send)
+        expect(coalescer.pendingCount).toBe(0);
+        // Sanity: never touched channelSends (we threw before push)
+        expect(channelSends.length).toBe(0);
+    });
 });

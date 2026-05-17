@@ -87,4 +87,18 @@ describe('IdleEvictionManager', () => {
         await jest.advanceTimersByTimeAsync(FAST_MS);
         expect(mgr.pendingCount).toBe(0);
     });
+
+    test('constructor uses IDLE_EVICTION_MS default when no config is supplied', () => {
+        const { IDLE_EVICTION_MS } = require('../src/realtime-fanout/crdt/config');
+        // Both branches: default param (config={}) AND ||fallback when idleEvictionMs unset
+        const mgr = new IdleEvictionManager(new NoopLogger());
+        expect(mgr.IDLE_EVICTION_MS).toBe(IDLE_EVICTION_MS);
+    });
+
+    test('constructor uses IDLE_EVICTION_MS default when config omits idleEvictionMs', () => {
+        const { IDLE_EVICTION_MS } = require('../src/realtime-fanout/crdt/config');
+        // ||fallback branch with explicit (but empty-of-key) config
+        const mgr = new IdleEvictionManager(new NoopLogger(), { otherKey: 'ignored' });
+        expect(mgr.IDLE_EVICTION_MS).toBe(IDLE_EVICTION_MS);
+    });
 });
