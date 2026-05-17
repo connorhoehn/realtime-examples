@@ -148,6 +148,15 @@ describe('IngestService.handleUnsubscribe', () => {
         const err = router.sent.find((s) => s.message.type === 'error');
         expect(err).toBeDefined();
     });
+
+    test('tolerates unsubscribe for clientId not tracked (no channels entry)', async () => {
+        const { service, router } = makeService();
+        await service.handleUnsubscribe('ghost-client', { channel: 'ingest:progress' });
+        expect(router.subs).toContainEqual({ clientId: 'ghost-client', channel: 'ingest:progress', op: 'unsub' });
+        const ack = router.sent.find((s) => s.message.action === 'unsubscribed');
+        expect(ack).toBeDefined();
+        expect(service.clientChannels.has('ghost-client')).toBe(false);
+    });
 });
 
 // ─── handleAction dispatch ────────────────────────────────────────────────
@@ -172,6 +181,18 @@ describe('IngestService.handleAction', () => {
         const err = router.sent.find((s) => s.message.type === 'error');
         expect(err).toBeDefined();
         expect(err.message.message).toContain('launch_missiles');
+    });
+
+    test('catches handler throws and replies with generic error frame', async () => {
+        const { service, router } = makeService();
+        const errs = [];
+        service.logger.error = (...args) => errs.push(args);
+        // Force handleSubscribe to throw by making subscribeToChannel reject
+        router.subscribeToChannel = async () => { throw new Error('router blew up'); };
+        await service.handleAction('client-1', 'subscribe', { channel: 'ingest:progress' });
+        const err = router.sent.find((s) => s.message.type === 'error' && s.message.message === 'Internal server error');
+        expect(err).toBeDefined();
+        expect(errs.length).toBeGreaterThan(0);
     });
 });
 
@@ -210,6 +231,28 @@ describe('IngestService.emitEvent', () => {
         await service.emitEvent('ingest:progress', null);
         expect(router.channelSends).toHaveLength(0);
     });
+
+    test('local broadcast skips subscribers whose channels set does not contain the channel', async () => {
+        const service = new IngestService(null, new NoopLogger());
+        service.clientChannels.set('c-match', new Set(['ingest:progress']));
+        service.clientChannels.set('c-other', new Set(['ingest:source:s-9']));
+        const sent = [];
+        service.sendToClient = (id, msg) => sent.push({ id, msg });
+        await service.emitEvent('ingest:progress', { type: 'sync.started' });
+        expect(sent).toHaveLength(1);
+        expect(sent[0].id).toBe('c-match');
+    });
+
+    test('catches messageRouter.sendToChannel failures and logs them', async () => {
+        const { service, router } = makeService();
+        const errs = [];
+        service.logger.error = (...args) => errs.push(args);
+        router.sendToChannel = async () => { throw new Error('redis down'); };
+        await expect(
+            service.emitEvent('ingest:progress', { type: 'sync.started' })
+        ).resolves.toBeUndefined();
+        expect(errs.length).toBeGreaterThan(0);
+    });
 });
 
 // ─── handleDisconnect ─────────────────────────────────────────────────────
@@ -235,6 +278,17 @@ describe('IngestService.handleDisconnect', () => {
         const { service } = makeService();
         await expect(service.handleDisconnect('client-never-seen')).resolves.toBeUndefined();
     });
+
+    test('catches per-channel unsubscribe failures during disconnect', async () => {
+        const { service, router } = makeService();
+        const errs = [];
+        service.logger.error = (...args) => errs.push(args);
+        await service.handleSubscribe('client-1', { channel: 'ingest:progress' });
+        router.unsubscribeFromChannel = async () => { throw new Error('router gone'); };
+        await expect(service.handleDisconnect('client-1')).resolves.toBeUndefined();
+        expect(errs.length).toBeGreaterThan(0);
+        expect(service.clientChannels.has('client-1')).toBe(false);
+    });
 });
 
 // ─── getStats ─────────────────────────────────────────────────────────────
@@ -253,5 +307,15 @@ describe('IngestService.getStats', () => {
         const stats = service.getStats();
         expect(stats.subscribedClients).toBe(2);
         expect(stats.totalSubscriptions).toBe(3);
+    });
+});
+
+// ─── sendToClient null-router fallback ────────────────────────────────────
+
+describe('IngestService.sendToClient (no router)', () => {
+    test('is a no-op when messageRouter is null', () => {
+        const service = new IngestService(null, new NoopLogger());
+        expect(() => service.sendToClient('c-1', { type: 'ingest:event' })).not.toThrow();
+        expect(() => service.sendError('c-1', 'boom')).not.toThrow();
     });
 });
