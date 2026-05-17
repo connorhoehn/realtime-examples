@@ -311,4 +311,60 @@ describe('DocumentEventsService', () => {
       expect(stats.totalSubscriptions).toBe(4); // 2 clients × 2 channels each
     });
   });
+
+  describe('defensive branch coverage', () => {
+    test('handleUnsubscribe tolerates ghost client with no tracked entry', async () => {
+      // Hits the `if (tracked)` falsy branch in handleUnsubscribe.
+      await expect(
+        service.handleUnsubscribe('ghost-client', { documentId: 'doc-x' })
+      ).resolves.toBeUndefined();
+      const ack = mockRouter.sentMessages.find(
+        (m) => m.clientId === 'ghost-client' && m.message.action === 'unsubscribed'
+      );
+      expect(ack).toBeDefined();
+    });
+
+    test('handleUnsubscribe keeps client tracked when other docs remain', async () => {
+      // Hits the `if (tracked.size === 0)` falsy branch — tracked still has channels for doc-keep.
+      await service.handleSubscribe('client-1', { documentId: 'doc-drop' });
+      await service.handleSubscribe('client-1', { documentId: 'doc-keep' });
+      await service.handleUnsubscribe('client-1', { documentId: 'doc-drop' });
+      const tracked = service.clientChannels.get('client-1');
+      expect(tracked).toBeDefined();
+      expect(tracked.has('doc-comments:doc-keep')).toBe(true);
+      expect(tracked.has('doc:doc-keep')).toBe(true);
+      expect(tracked.size).toBe(2);
+    });
+
+    test('sendToClient and sendError are no-ops when messageRouter is null', () => {
+      const noRouter = new DocumentEventsService(null, mockLogger);
+      expect(() => noRouter.sendToClient('c-1', { type: 'document-events' })).not.toThrow();
+      expect(() => noRouter.sendError('c-1', 'boom')).not.toThrow();
+    });
+
+    test('handleAction catches handler throws and replies with "Internal server error"', async () => {
+      mockRouter.subscribeToChannel = async () => {
+        throw new Error('redis down');
+      };
+      await service.handleAction('client-1', 'subscribe', { documentId: 'doc-x' });
+      const internal = mockRouter.sentMessages.find(
+        (m) =>
+          m.clientId === 'client-1' &&
+          m.message.type === 'error' &&
+          m.message.message === 'Internal server error'
+      );
+      expect(internal).toBeDefined();
+      expect(mockLogger.logs.error.length).toBeGreaterThan(0);
+    });
+
+    test('handleDisconnect logs per-channel unsubscribe failures but still clears tracking', async () => {
+      await service.handleSubscribe('client-1', { documentId: 'doc-x' });
+      mockRouter.unsubscribeFromChannel = async () => {
+        throw new Error('router gone');
+      };
+      await expect(service.handleDisconnect('client-1')).resolves.toBeUndefined();
+      expect(mockLogger.logs.error.length).toBeGreaterThan(0);
+      expect(service.clientChannels.has('client-1')).toBe(false);
+    });
+  });
 });
