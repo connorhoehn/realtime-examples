@@ -732,6 +732,45 @@ describe('CallService — defensive fallbacks', () => {
   });
 });
 
+describe('CallService — getMetricsModule require-fail fallback (line 45 catch)', () => {
+  // The lazy require in call-service.ts wraps `require('../observability/metrics')`
+  // in a try/catch so the service stays importable in unit-test contexts that
+  // never wire the prom registry. Production safety: if the metrics module
+  // itself fails to load, call routing must still work. These tests pin
+  // both the catch (first call) and the cached-null shortcut (second call).
+  beforeEach(() => {
+    jest.resetModules();
+    jest.doMock('../src/observability/metrics', () => {
+      throw new Error('simulated metrics module load failure');
+    });
+  });
+
+  afterEach(() => {
+    jest.dontMock('../src/observability/metrics');
+  });
+
+  test('handleCallEvent still routes when getMetricsModule require throws', async () => {
+    const FreshCallService = require('../src/services/call-service');
+    const router = makeRouter({ userIndex: { c1: 'u1' } });
+    const logger = new MockLogger();
+    const svc = new FreshCallService(router, logger);
+
+    await expect(svc.handleCallEvent('c0', 'invite', {
+      callId: 'c1',
+      lobbyName: 'lob',
+      targetUserIds: ['u1'],
+    })).resolves.toBeUndefined();
+
+    await expect(svc.handleCallEvent('c0', 'ended', {
+      callId: 'c1',
+      lobbyName: 'lob',
+    })).resolves.toBeUndefined();
+
+    expect(router.sendToClient).toHaveBeenCalled();
+    expect(logger.logs.error).toHaveLength(0);
+  });
+});
+
 describe('CallService — envelope shape integrity', () => {
   test('every routed envelope carries type/action/data/timestamp', async () => {
     const router = makeRouter({ userIndex: { c1: 'u1' } });
