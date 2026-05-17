@@ -7,6 +7,8 @@
 //   4. _dispatch(): eventRepo.createPending throws → error caught by _handleEvent
 //   5. _dispatch(): isWriteBackChange returns false after assembly → ignoredMalformed
 //   6. _dispatch(): driver.push returns non-object → marks row failed
+//   7. stop() with eventSource.off throwing → logger.warn catch branch
+//   8. _recordWritebackOutcome require() failure → _metricsModule set to null sentinel
 
 const EventEmitter = require('events');
 const { WriteBackDispatcher } = require('../src/sync/writeback-dispatcher');
@@ -179,6 +181,33 @@ describe('WriteBackDispatcher — _dispatch createPending throw', () => {
     });
 });
 
+// ─── _dispatch(): isWriteBackChange returns false after assembly ─────────────
+
+describe('WriteBackDispatcher — _dispatch isWriteBackChange rejects assembled change', () => {
+    test('cursor with empty sourceId yields ignoredMalformed without persisting', async () => {
+        // sourceId === '' fails isWriteBackChange's `o.sourceId.length > 0`
+        // check, exercising lines 270-273 (post-assembly malformed branch).
+        const lookup = new StubSyncCursorLookup({
+            sourceId: '',
+            filePath: '/path.md',
+            sourceType: 'notion',
+        });
+        const eventRepo = new StubEventRepo();
+        const logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() };
+        const { svc } = makeDispatcher({ lookup, eventRepo, logger });
+        svc.start();
+        svc._handleEvent(makeBusEvent());
+        await flushAsync();
+
+        expect(svc._stats.ignoredMalformed).toBe(1);
+        expect(eventRepo.statusUpdates).toHaveLength(0);
+        expect(logger.warn).toHaveBeenCalledWith(
+            expect.stringContaining('dropping malformed change after assembly'),
+            expect.objectContaining({ change: expect.any(Object) }),
+        );
+    });
+});
+
 // ─── _dispatch(): driver.push returns non-object ──────────────────────────────
 
 describe('WriteBackDispatcher — _dispatch driver returns non-object', () => {
@@ -209,5 +238,56 @@ describe('WriteBackDispatcher — _dispatch driver returns non-object', () => {
             (u) => u.update.status === 'failed' && u.update.lastError === 'driver returned non-object result',
         );
         expect(failUpdate).toBeDefined();
+    });
+});
+
+// ─── stop() with eventSource.off() throwing ──────────────────────────────────
+
+describe('WriteBackDispatcher — stop() off-throw catch branch', () => {
+    test('logs warn and still transitions to stopped when off() throws', async () => {
+        // Build an eventSource whose .on() works but .off() throws — exercises
+        // the try/catch in stop() (line 189).
+        const stubSrc = {
+            on: jest.fn(),
+            off: jest.fn(() => { throw new Error('detach boom'); }),
+        };
+        const logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() };
+        const { svc } = makeDispatcher({ eventSource: stubSrc, logger });
+        svc.start();
+        await svc.stop();
+
+        expect(stubSrc.off).toHaveBeenCalledWith('event', expect.any(Function));
+        expect(logger.warn).toHaveBeenCalledWith(
+            expect.stringContaining('error during unsubscribe'),
+            expect.stringContaining('detach boom'),
+        );
+        expect(svc._started).toBe(false);
+    });
+});
+
+// ─── _recordWritebackOutcome require() failure ───────────────────────────────
+
+describe('WriteBackDispatcher — _recordWritebackOutcome require failure', () => {
+    test('swallows require error and continues dispatching', () => {
+        // Force require('../observability/metrics') to throw on first call so
+        // _metricsModule is pinned to null (line 52 of writeback-dispatcher.ts).
+        // jest.isolateModules gives us a fresh module-scoped _metricsModule.
+        jest.isolateModules(() => {
+            jest.doMock('../src/observability/metrics', () => {
+                throw new Error('metrics module load failed');
+            });
+            const { WriteBackDispatcher: Fresh } = require('../src/sync/writeback-dispatcher');
+            const svc = new Fresh({
+                eventSource: new EventEmitter(),
+                syncCursorLookup: { resolveByDocumentId: async () => null },
+                driverRegistry: { get: () => null, list: () => [] },
+                eventRepo: { createPending: async () => ({}), updateStatus: async () => {} },
+                conflictRepo: { recordConflict: async () => {} },
+                logger: { info() {}, warn() {}, error() {}, debug() {} },
+            });
+            // Triggers _recordWritebackOutcome('ignored') → metrics require throws → caught.
+            expect(() => svc._handleEvent({ type: 'crdt.step.completed', payload: null })).not.toThrow();
+            expect(svc._stats.ignoredMalformed).toBe(1);
+        });
     });
 });
