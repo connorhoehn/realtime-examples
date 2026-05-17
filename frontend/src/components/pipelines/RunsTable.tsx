@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import Chip from '../shared/Chip';
 import { colors, tableCellStyle } from '../../constants/styles';
 import type { ErrorCategory, PipelineRun } from '../../types/pipeline';
@@ -51,6 +51,7 @@ export default function RunsTable({
 }: RunsTableProps) {
   const pendingShiftRef = useRef(false);
   const lastClickedIdx = useRef<number | null>(null);
+  const [forceFailError, setForceFailError] = useState<{ runId: string; message: string } | null>(null);
 
   const allSelected = filtered.length > 0 && filtered.every((r) => selected.has(r.id));
   const someSelected = !allSelected && filtered.some((r) => selected.has(r.id));
@@ -87,17 +88,60 @@ export default function RunsTable({
   };
 
   return (
-    <table
-      style={{
-        width: '100%',
-        borderCollapse: 'collapse',
-        fontSize: 13,
-        background: colors.surface,
-        border: `1px solid ${colors.border}`,
-        borderRadius: 8,
-        overflow: 'hidden',
-      }}
-    >
+    <>
+      {forceFailError && (
+        <div
+          data-testid="force-fail-error"
+          role="alert"
+          style={{
+            display: 'flex',
+            alignItems: 'flex-start',
+            justifyContent: 'space-between',
+            gap: 12,
+            padding: '10px 14px',
+            marginBottom: 8,
+            background: '#fffbeb',
+            border: '1px solid #fde68a',
+            borderRadius: 6,
+            color: '#92400e',
+            fontSize: 13,
+          }}
+        >
+          <span>
+            <strong>Force-fail failed</strong> for run{' '}
+            <code style={{ fontFamily: 'monospace' }}>{forceFailError.runId.slice(0, 8)}</code>:{' '}
+            {forceFailError.message}
+          </span>
+          <button
+            type="button"
+            data-testid="force-fail-error-dismiss"
+            aria-label="Dismiss force-fail error"
+            onClick={() => setForceFailError(null)}
+            style={{
+              background: 'transparent',
+              border: 'none',
+              color: '#92400e',
+              cursor: 'pointer',
+              fontSize: 14,
+              padding: 0,
+              lineHeight: 1,
+            }}
+          >
+            ×
+          </button>
+        </div>
+      )}
+      <table
+        style={{
+          width: '100%',
+          borderCollapse: 'collapse',
+          fontSize: 13,
+          background: colors.surface,
+          border: `1px solid ${colors.border}`,
+          borderRadius: 8,
+          overflow: 'hidden',
+        }}
+      >
       <thead>
         <tr style={{ background: colors.surfaceInset, textAlign: 'left' }}>
           <th
@@ -249,10 +293,14 @@ export default function RunsTable({
                     onClick={async (e) => {
                       e.stopPropagation();
                       if (!confirm(`Force-fail stuck run ${r.id.slice(0, 8)}? The run will be interrupted and you can retry from the stuck step.`)) return;
+                      setForceFailError(null);
                       try {
                         await forceFail(r.pipelineId, r.id);
                       } catch (err) {
-                        alert(`Force-fail failed: ${err instanceof Error ? err.message : String(err)}`);
+                        setForceFailError({
+                          runId: r.id,
+                          message: err instanceof Error ? err.message : String(err),
+                        });
                       }
                     }}
                     title="Force-fail this stuck run so you can retry from the stuck step"
@@ -299,6 +347,7 @@ export default function RunsTable({
           );
         })}
       </tbody>
-    </table>
+      </table>
+    </>
   );
 }
