@@ -324,6 +324,72 @@ describe('SocialService', () => {
     });
   });
 
+  describe('error handling', () => {
+    test('handleAction outer catch: messageRouter throw triggers logger.error + generic error frame', async () => {
+      const clientId = 'client-1';
+      const channelId = 'room-abc123';
+      mockRouter.subscribeToChannel = async () => {
+        throw new Error('redis down');
+      };
+
+      await service.handleAction(clientId, 'subscribe', { channelId });
+
+      expect(mockLogger.hasLog('error', clientId)).toBe(true);
+      expect(mockLogger.hasLog('error', 'subscribe')).toBe(true);
+      const errorMessages = mockRouter.sentMessages.filter(m =>
+        m.clientId === clientId && m.message.type === 'error'
+      );
+      expect(errorMessages.length).toBe(1);
+      expect(errorMessages[0].message.message).toBe('Internal server error');
+      expect(errorMessages[0].message.service).toBe('social');
+    });
+
+    test('handleUnsubscribe: tolerates client with no prior subscription tracking', async () => {
+      const clientId = 'client-unknown';
+      const channelId = 'room-abc123';
+
+      await service.handleAction(clientId, 'unsubscribe', { channelId });
+
+      // No local tracking, but unsubscribed confirmation still sent
+      const messages = mockRouter.sentMessages.filter(m => m.clientId === clientId);
+      expect(messages.length).toBe(1);
+      expect(messages[0].message.action).toBe('unsubscribed');
+      expect(service.getStats().subscribedClients).toBe(0);
+    });
+
+    test('sendToClient is a no-op when messageRouter is null', () => {
+      const nullRouterService = new SocialService(null, mockLogger);
+      expect(() =>
+        nullRouterService.sendError('client-x', 'whatever')
+      ).not.toThrow();
+    });
+
+    test('handleDisconnect: per-channel unsubscribe throw is logged, loop continues, tracking cleared', async () => {
+      const clientId = 'client-1';
+      const channel1 = 'room-abc';
+      const channel2 = 'room-xyz';
+
+      await service.handleAction(clientId, 'subscribe', { channelId: channel1 });
+      await service.handleAction(clientId, 'subscribe', { channelId: channel2 });
+      mockLogger.reset();
+
+      const unsubscribed = [];
+      mockRouter.unsubscribeFromChannel = async (cid, ch) => {
+        if (ch === channel1) throw new Error('redis down');
+        unsubscribed.push(ch);
+      };
+
+      await service.handleDisconnect(clientId);
+
+      expect(mockLogger.hasLog('error', channel1)).toBe(true);
+      expect(mockLogger.hasLog('error', 'unsubscribing')).toBe(true);
+      expect(unsubscribed).toContain(channel2);
+      const stats = service.getStats();
+      expect(stats.subscribedClients).toBe(0);
+      expect(stats.totalSubscriptions).toBe(0);
+    });
+  });
+
   describe('getStats', () => {
     test('returns zero stats when no subscriptions', () => {
       const stats = service.getStats();
