@@ -229,7 +229,17 @@ describe('useTriggerRun', () => {
     expect(result.current.lastError).toBe('network down');
   });
 
-  test('short-circuits with "Not authenticated" when idToken is missing', async () => {
+  // Auth is intentionally optional in dev (platform-api SKIP_AUTH=true). The
+  // hook attaches the Bearer token when idToken is present and falls through
+  // cleanly when it isn't — see useTriggerRun.ts:71-75 for the rationale.
+  test('omits Authorization header and still calls fetch when idToken is missing', async () => {
+    fetchSpy.mockResolvedValueOnce(
+      mockResponse(
+        { runId: 'r-anon', pipelineId: 'p', triggeredBy: { userId: 'dev-user', triggerType: 'manual' }, at: 'now' },
+        { status: 202 },
+      ),
+    );
+
     const { result } = renderHook(() => useTriggerRun(), {
       wrapper: wrapperWith(makeIdentity({ idToken: null })),
     });
@@ -239,9 +249,12 @@ describe('useTriggerRun', () => {
       returned = await result.current.triggerRun('p');
     });
 
-    expect(returned).toBeNull();
-    expect(result.current.lastError).toBe('Not authenticated');
-    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(returned).toBe('r-anon');
+    expect(result.current.lastError).toBeNull();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const [, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+    const headers = init.headers as Record<string, string>;
+    expect(headers.Authorization).toBeUndefined();
   });
 
   test('ships the saved pipeline definition inline in the request body', async () => {

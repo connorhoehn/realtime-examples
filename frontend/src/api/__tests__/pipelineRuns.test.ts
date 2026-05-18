@@ -89,22 +89,25 @@ describe('listPipelineRuns()', () => {
 // ---------------------------------------------------------------------------
 
 describe('getPipelineRun()', () => {
-  it('returns the matching run by id', async () => {
-    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+  it('fetches the v2 single-run endpoint and maps runId → id at the boundary', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
       jsonResponse({
-        runs: [
-          { runId: 'r1', status: 'succeeded', startedAt: '2026-01-01T00:01:00Z' },
-          { runId: 'r2', status: 'failed', startedAt: '2026-01-01T00:00:00Z' },
-        ],
+        runId: 'r2',
+        pipelineId: 'p1',
+        status: 'failed',
+        startedAt: '2026-01-01T00:00:00Z',
+        triggeredBy: { userId: 'u1', triggerType: 'manual' },
       }),
     );
     const run = await getPipelineRun('p1', 'r2');
+    const [url] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('/api/v2/pipelines/p1/runs/r2');
     expect(run?.id).toBe('r2');
   });
 
-  it('returns null when the run is not in the list', async () => {
+  it('returns null on 404 response', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
-      jsonResponse({ runs: [{ runId: 'r1', status: 'succeeded', startedAt: '2026-01-01T00:01:00Z' }] }),
+      new Response('not found', { status: 404 }),
     );
     const run = await getPipelineRun('p1', 'not-here');
     expect(run).toBeNull();
