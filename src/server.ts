@@ -1250,6 +1250,54 @@ class DistributedWebSocketServer {
                         },
                     },
                     {
+                        // Phase 50 — pipeline probe. Returns probeStatus = ok / degraded / broken
+                        // so operators can distinguish "no pipeline traffic yet" (ok), "bridge wired
+                        // but stale" (degraded), and "bridge not wired at all" (broken). Always
+                        // returns ok at the check-level so a stale pipeline doesn't trip the gateway
+                        // overall health — the signal is in `details.probeStatus`.
+                        name: 'pipeline',
+                        check: async () => {
+                            const bridge = this.pipelineBridge;
+                            if (!bridge) {
+                                return {
+                                    ok: true,
+                                    details: { probeStatus: 'broken', reason: 'bridge-not-wired' },
+                                };
+                            }
+                            const lastEventAt = typeof bridge.getLastEventAt === 'function'
+                                ? bridge.getLastEventAt()
+                                : null;
+                            const started = bridge._started === true;
+                            if (!started) {
+                                return {
+                                    ok: true,
+                                    details: { probeStatus: 'broken', reason: 'bridge-not-started' },
+                                };
+                            }
+                            // No traffic ever observed → ok (cold start is not degraded).
+                            // After first event, if >5 minutes stale → degraded.
+                            const PIPELINE_STALE_MS = Number(process.env.PIPELINE_STALE_MS) || 5 * 60 * 1000;
+                            let probeStatus: 'ok' | 'degraded' = 'ok';
+                            if (lastEventAt != null) {
+                                const ageMs = Date.now() - lastEventAt;
+                                if (ageMs > PIPELINE_STALE_MS) probeStatus = 'degraded';
+                            }
+                            const bp = typeof bridge.getBackpressureStats === 'function'
+                                ? bridge.getBackpressureStats()
+                                : null;
+                            return {
+                                ok: true,
+                                details: {
+                                    probeStatus,
+                                    started,
+                                    lastEventAt,
+                                    lastEventAgeMs: lastEventAt != null ? Date.now() - lastEventAt : null,
+                                    ...(bp ? { backpressureDropped: bp.totalDropped } : {}),
+                                },
+                            };
+                        },
+                    },
+                    {
                         name: 'dynamodb',
                         check: async () => {
                             if (!this.dynamoClient) {

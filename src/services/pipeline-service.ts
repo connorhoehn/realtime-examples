@@ -4,6 +4,34 @@ import { withSpan, injectTraceparent } from '../observability/tracing-helpers';
 import type { AuditLog, AuditAction } from './audit-log';
 import type { ApprovalAuthzPredicate } from './approval-authz';
 
+// Phase 50 — real Prometheus counters per pipeline operation (replaces the
+// previous "synthetic / pre-registered but never incremented" state). Loaded
+// via require so test-side stubs that bypass observability still work.
+const _promMetrics: any = (() => {
+  try {
+    // eslint-disable-next-line global-require, @typescript-eslint/no-var-requires
+    return require('../observability/metrics');
+  } catch (_) {
+    return null;
+  }
+})();
+function _recordPipeline(kind: 'trigger' | 'approval' | 'cancel' | 'error'): void {
+  if (!_promMetrics) return;
+  try {
+    if (kind === 'trigger' && typeof _promMetrics.recordPipelineTrigger === 'function') {
+      _promMetrics.recordPipelineTrigger();
+    } else if (kind === 'approval' && typeof _promMetrics.recordPipelineApproval === 'function') {
+      _promMetrics.recordPipelineApproval();
+    } else if (kind === 'cancel' && typeof _promMetrics.recordPipelineCancel === 'function') {
+      _promMetrics.recordPipelineCancel();
+    } else if (kind === 'error' && typeof _promMetrics.recordPipelineError === 'function') {
+      _promMetrics.recordPipelineError();
+    }
+  } catch (_) {
+    /* metrics emission must never break the operation */
+  }
+}
+
 /**
  * PipelineService — routes pipeline events between clients and the (future) distributed-core
  * PipelineModule.
@@ -311,6 +339,7 @@ class PipelineService {
             triggeredBy,
           });
           if (runId) span.setAttribute('pipeline.run_id', runId);
+          _recordPipeline('trigger');
           // Phase 52 — audit successful trigger. Non-blocking; failures
           // logged inside `_audit`.
           void this._audit('pipeline.trigger', pipelineId, actorUserId, {
@@ -328,6 +357,7 @@ class PipelineService {
             timestamp: new Date().toISOString(),
           });
         } catch (err: any) {
+          _recordPipeline('error');
           this.logger.error('[pipeline] trigger failed', { pipelineId, error: err?.message || err });
           this.sendError(clientId, `trigger failed: ${err?.message || err}`, correlationId);
         }
@@ -363,13 +393,20 @@ class PipelineService {
       },
       async (span) => {
         const resolvedTrigger = triggeredBy || { userId: 'webhook', triggerType: 'webhook' };
-        const result = await this._invokeTrigger({
-          pipelineId,
-          definition: undefined,
-          triggerPayload: body,
-          triggeredBy: resolvedTrigger,
-        });
+        let result: { runId: string | undefined };
+        try {
+          result = await this._invokeTrigger({
+            pipelineId,
+            definition: undefined,
+            triggerPayload: body,
+            triggeredBy: resolvedTrigger,
+          });
+        } catch (err) {
+          _recordPipeline('error');
+          throw err;
+        }
         if (result.runId) span.setAttribute('pipeline.run_id', result.runId);
+        _recordPipeline('trigger');
         // Phase 52 — audit webhook-initiated trigger. Actor is the
         // triggeredBy.userId when present, otherwise 'webhook' (matches
         // the unauthenticated webhook persona).
@@ -476,6 +513,7 @@ class PipelineService {
         timestamp: new Date().toISOString(),
       });
     } catch (err: any) {
+      _recordPipeline('error');
       this.logger.error('[pipeline] resumeFromStep failed', { runId, error: err?.message || err });
       this.sendError(clientId, `resumeFromStep failed: ${err?.message || err}`, correlationId);
     }
@@ -505,6 +543,7 @@ class PipelineService {
         timestamp: new Date().toISOString(),
       });
     } catch (err: any) {
+      _recordPipeline('error');
       this.logger.error('[pipeline] getRun failed', { runId, error: err?.message || err });
       this.sendError(clientId, `getRun failed: ${err?.message || err}`, correlationId);
     }
@@ -536,6 +575,7 @@ class PipelineService {
         timestamp: new Date().toISOString(),
       });
     } catch (err: any) {
+      _recordPipeline('error');
       this.logger.error('[pipeline] getHistory failed', { runId, error: err?.message || err });
       this.sendError(clientId, `getHistory failed: ${err?.message || err}`, correlationId);
     }
@@ -575,6 +615,7 @@ class PipelineService {
         return this.sendError(clientId, 'resolveBreakpoint not available (no pipelineModule)', correlationId);
       }
     } catch (err: any) {
+      _recordPipeline('error');
       this.logger.error('[pipeline] resolveBreakpoint failed', { runId, stepId, error: err?.message || err });
       this.sendError(clientId, `resolveBreakpoint failed: ${err?.message || err}`, correlationId);
     }
@@ -706,6 +747,7 @@ class PipelineService {
         return this.sendError(clientId, 'cancel not wired — no handler or event source', correlationId);
       }
 
+      _recordPipeline('cancel');
       // Phase 52 — audit successful cancel. Non-blocking.
       void this._audit('pipeline.cancel', runId, actorUserId, { runId });
 
@@ -717,6 +759,7 @@ class PipelineService {
         timestamp: new Date().toISOString(),
       });
     } catch (err: any) {
+      _recordPipeline('error');
       this.logger.error('[pipeline] cancel failed', { runId, error: err?.message || err });
       this.sendError(clientId, `cancel failed: ${err?.message || err}`, correlationId);
     }
@@ -775,6 +818,7 @@ class PipelineService {
         allowed = false;
       }
       if (!allowed) {
+        _recordPipeline('error');
         // Phase 52 — record the denial too (security signal). Non-blocking.
         void this._audit('pipeline.approval.resolve', runId, actorUserId, {
           runId,
@@ -819,6 +863,7 @@ class PipelineService {
       } else {
         return this.sendError(clientId, 'resolveApproval not wired', correlationId);
       }
+      _recordPipeline('approval');
       // Phase 52 — audit successful approval. Non-blocking.
       void this._audit('pipeline.approval.resolve', runId, actorUserId, {
         runId,
@@ -835,6 +880,7 @@ class PipelineService {
         timestamp: Date.now(),
       });
     } catch (err: any) {
+      _recordPipeline('error');
       this.logger.error('[pipeline] resolveApproval failed', { runId, stepId, error: err?.message || err });
       this.sendError(clientId, `resolveApproval failed: ${err?.message ?? err}`, correlationId);
     }
