@@ -5,7 +5,7 @@
 
 import { useRef } from 'react';
 import type { SectionRendererProps } from '../types';
-import TiptapEditor from '../../components/doc-editor/TiptapEditor';
+import { TiptapEditor } from '@connorhoehn/realtime-modules/adapters/tiptap';
 import TaskList from '../../components/doc-editor/TaskList';
 
 export default function DefaultRenderer({

@@ -4,7 +4,7 @@
 // Shows read-only Tiptap content with a jump-to-editor link.
 
 import type { SectionRendererProps } from '../types';
-import TiptapEditor from '../../components/doc-editor/TiptapEditor';
+import { TiptapEditor } from '@connorhoehn/realtime-modules/adapters/tiptap';
 
 export default function RichTextReaderRenderer({
   section,

@@ -6,7 +6,7 @@ import { useAuth } from '../hooks/useAuth';
 import { useWebSocket } from '../hooks/useWebSocket';
 import { usePresence } from '../hooks/usePresence';
 import { useCursors } from '../hooks/useCursors';
-import { useCRDT } from '../hooks/useCRDT';
+import { useCRDT } from '@connorhoehn/realtime-modules/client';
 import { useChat } from '../hooks/useChat';
 import { useReactions } from '../hooks/useReactions';
 import { useActivityBus } from '../hooks/useActivityBus';

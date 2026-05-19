@@ -1,6 +1,6 @@
 import type { SectionRendererProps } from '../types';
 import type { TaskItem } from '../../types/document';
-import TiptapEditor from '../../components/doc-editor/TiptapEditor';
+import { TiptapEditor } from '@connorhoehn/realtime-modules/adapters/tiptap';
 
 export default function ChecklistReaderRenderer({
   section,

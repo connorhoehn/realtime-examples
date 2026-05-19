@@ -3,7 +3,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import * as Y from 'yjs';
-import { GatewayProvider } from '../../providers/GatewayProvider';
+import { GatewayProvider } from '@connorhoehn/realtime-modules/client';
 import { useAwareness } from '../useAwareness';
 
 // queueMicrotask + setParticipants need an extra React tick to commit.

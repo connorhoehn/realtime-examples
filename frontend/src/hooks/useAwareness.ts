@@ -10,9 +10,8 @@
 // `user` state can't clobber each other's fields.
 
 import { useState, useEffect } from 'react';
-import type { GatewayProvider } from '../providers/GatewayProvider';
-import { useAwarenessState } from './useAwarenessState';
-import type { AwarenessUpdaters } from './useAwarenessState';
+import type { GatewayProvider, AwarenessUpdaters } from '@connorhoehn/realtime-modules/client';
+import { useAwarenessState } from '@connorhoehn/realtime-modules/client';
 import type { Participant, ViewMode } from '../types/document';
 
 export interface UseAwarenessOptions {

@@ -13,7 +13,7 @@ import { CursorCanvas } from './CursorCanvas';
 import { TableCursorGrid } from './TableCursorGrid';
 import { TextCursorEditor } from './TextCursorEditor';
 import { CanvasCursorBoard } from './CanvasCursorBoard';
-import { SharedTextEditor } from './SharedTextEditor';
+import { SharedTextEditor } from '@connorhoehn/realtime-modules/client';
 import { ReactionButtons } from './ReactionButtons';
 import { ActivityPanel } from './ActivityPanel';
 import { ErrorBoundary } from './ErrorBoundary';

@@ -1,7 +1,7 @@
 import { useRef, useEffect } from 'react';
 import type { SectionRendererProps } from '../types';
 import type { TaskItem } from '../../types/document';
-import TiptapEditor from '../../components/doc-editor/TiptapEditor';
+import { TiptapEditor } from '@connorhoehn/realtime-modules/adapters/tiptap';
 import { postApproval, mapStatusToDecision } from './approvalSync';
 
 const DECISION_META: Record<string, { label: string; icon: string; color: string; bg: string }> = {

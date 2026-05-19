@@ -13,13 +13,12 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import * as Y from 'yjs';
-import { GatewayProvider } from '../providers/GatewayProvider';
-import { useYjsDoc } from './useYjsDoc';
+import { GatewayProvider, useYjsDoc } from '@connorhoehn/realtime-modules/client';
 import { useDocumentMetadata } from './useDocumentMetadata';
 import { useSectionList } from './useSectionList';
 import { useAwareness } from './useAwareness';
 import { useDocumentExport } from './useDocumentExport';
-import type { AwarenessUpdaters } from './useAwarenessState';
+import type { AwarenessUpdaters } from '@connorhoehn/realtime-modules/client';
 import type { UseWebSocketReturn } from './useWebSocket';
 import type {
   DocumentMeta,

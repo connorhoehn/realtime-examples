@@ -11,12 +11,36 @@ export default defineConfig({
   // on-disk source changes. ui-components also needed this to avoid a
   // second React copy crashing hooks.
   optimizeDeps: {
-    exclude: ['@connorhoehn/ui-components', '@local-ivs/web-broadcast'],
+    exclude: [
+      '@connorhoehn/ui-components',
+      '@connorhoehn/realtime-modules',
+      '@local-ivs/web-broadcast',
+    ],
   },
   resolve: {
     preserveSymlinks: true,
     dedupe: ['react', 'react-dom'],
     alias: {
+      // Force a single copy of React even when consumed via symlinked file:
+      // deps (realtime-modules, ui-components). Without this, the symlinked
+      // dep's own node_modules/react gets loaded and React hooks crash with
+      // "Cannot read properties of null (reading 'useRef')" because each
+      // copy keeps its own internal dispatcher state.
+      react: path.resolve(__dirname, 'node_modules/react'),
+      'react-dom': path.resolve(__dirname, 'node_modules/react-dom'),
+      // realtime-modules ships CommonJS dist files (`require("react")`).
+      // Resolving the package via dist confuses Vite's React dedup because
+      // CJS requires bypass Vite's alias rewrite. Point both subpath exports
+      // at the TypeScript source so Vite transforms them through the normal
+      // ESM pipeline and react aliases above are honored.
+      '@connorhoehn/realtime-modules/client': path.resolve(
+        __dirname,
+        '../realtime-modules/src/client/index.ts',
+      ),
+      '@connorhoehn/realtime-modules/adapters/tiptap': path.resolve(
+        __dirname,
+        '../realtime-modules/src/adapters/tiptap/index.ts',
+      ),
       // Ensure collaboration-cursor's y-prosemirror imports resolve to the
       // same package that @tiptap/extension-collaboration uses internally.
       'y-prosemirror': '@tiptap/y-tiptap',
@@ -67,5 +91,15 @@ export default defineConfig({
     setupFiles: ['./src/test-setup.ts'],
     // e2e/ and e2e-integration/ are Playwright, not Vitest — skip so `vitest run` doesn't choke.
     exclude: ['e2e/**', 'e2e-integration/**', 'node_modules/**', 'dist/**'],
+    server: {
+      deps: {
+        // Force Vite to transform realtime-modules so its `require("react")`
+        // calls get rewritten through our react alias above. Without inlining,
+        // Vitest hands the symlinked CJS file straight to Node, which resolves
+        // react via the nested node_modules and crashes hooks with two React
+        // copies. ui-components is ESM and routes through Vite naturally.
+        inline: ['@connorhoehn/realtime-modules'],
+      },
+    },
   },
 })

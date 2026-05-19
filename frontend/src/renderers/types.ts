@@ -6,7 +6,7 @@
 import type { XmlFragment } from 'yjs';
 import type * as Y from 'yjs';
 import type { Section, TaskItem, Participant, CommentThread, ViewMode } from '../types/document';
-import type { CollaborationProvider } from '../components/doc-editor/TiptapEditor';
+import type { CollaborationProvider } from '@connorhoehn/realtime-modules/adapters/tiptap';
 
 export interface SectionRendererProps {
   section: Section;
