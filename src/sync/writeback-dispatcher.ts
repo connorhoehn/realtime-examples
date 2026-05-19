@@ -41,7 +41,8 @@ import type {
 } from './writeback-types';
 
 // Lazy-required so this module remains importable in unit-test contexts
-// that never wire the prom registry. Mirrors src/services/call-service.js.
+// that never wire the prom registry. (Same pattern the in-tree
+// call-service.ts used before the realtime-modules swap.)
 let _metricsModule: any;
 function _recordWritebackOutcome(outcome: string): void {
   if (_metricsModule === undefined) {

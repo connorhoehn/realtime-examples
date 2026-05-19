@@ -1,17 +1,16 @@
 // test/social-call-error-branches.test.js
 //
-// Pins uncovered error-catch branches in SocialService and CallService:
-//   SocialService:
-//     - handleAction catch (lines 36-37) — handler throws
-//     - handleDisconnect unsubscribeFromChannel throws (line 99)
-//   CallService:
-//     - handleAction catch (lines 69-70) — handleCallEvent throws
-//     - getStats() return value (line 231) — never called in other tests
+// Pins uncovered error-catch branches in SocialService:
+//   - handleAction catch (lines 36-37) — handler throws
+//   - handleDisconnect unsubscribeFromChannel throws (line 99)
+//
+// CallService error-branch coverage was removed from this file when the
+// gateway swapped to `@connorhoehn/realtime-modules/call` (Wave 2). The
+// library now owns those tests in realtime-modules/test/CallService.test.ts.
 
 'use strict';
 
 const SocialService = require('../src/services/social-service');
-const CallService   = require('../src/services/call-service');
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 
@@ -24,13 +23,6 @@ function makeSocialRouter({ unsubImpl } = {}) {
     sendToClient: jest.fn(),
     subscribeToChannel: jest.fn().mockResolvedValue(undefined),
     unsubscribeFromChannel: unsubImpl ?? jest.fn().mockResolvedValue(undefined),
-  };
-}
-
-function makeCallRouter() {
-  return {
-    sendToClient: jest.fn(),
-    getClientsByUserId: jest.fn().mockReturnValue([]),
   };
 }
 
@@ -76,36 +68,5 @@ describe('SocialService — handleDisconnect unsubscribe error', () => {
       expect.stringContaining('Error unsubscribing client c1 from social channel'),
       expect.any(Error),
     );
-  });
-});
-
-// ── CallService — handleAction catch (lines 69-70) ──────────────────────────
-
-describe('CallService — handleAction handler throws', () => {
-  test('logs error and sends error frame when handleCallEvent rejects', async () => {
-    const logger = makeLogger();
-    const router = makeCallRouter();
-    const svc = new CallService(router, logger);
-    jest.spyOn(svc, 'handleCallEvent').mockRejectedValue(new Error('call dispatch failed'));
-
-    await svc.handleAction('c1', 'invite', { callId: 'call-1', lobbyName: 'lobby-1' });
-
-    expect(logger.error).toHaveBeenCalledWith(
-      expect.stringContaining('Error handling call action invite for client c1'),
-      expect.any(Error),
-    );
-    expect(router.sendToClient).toHaveBeenCalledWith(
-      'c1',
-      expect.objectContaining({ type: 'error' }),
-    );
-  });
-});
-
-// ── CallService — getStats (line 231) ────────────────────────────────────────
-
-describe('CallService — getStats', () => {
-  test('returns { stateful: false }', () => {
-    const svc = new CallService(makeCallRouter(), makeLogger());
-    expect(svc.getStats()).toEqual({ stateful: false });
   });
 });

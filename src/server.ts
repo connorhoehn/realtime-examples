@@ -80,8 +80,12 @@ const DocumentEventsService = require('./realtime-fanout/document-events-service
 const SessionService = require('./services/session-service') as any;
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const SocialService = require('./services/social-service') as any;
+// CallService now lives in `@connorhoehn/realtime-modules/call`
+// (Wave 2 gateway-side swap). Library version is byte-faithful for
+// routing; constructor switched to an options bag and the prom shadow
+// counter wiring moved to a `recordCallAction` callback supplied below.
 // eslint-disable-next-line @typescript-eslint/no-var-requires
-const CallService = require('./services/call-service') as any;
+const { CallService } = require('@connorhoehn/realtime-modules/call') as { CallService: any };
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const PipelineService = require('./services/pipeline-service') as any;
 import { PipelineBridge } from './pipeline-bridge/pipeline-bridge';
@@ -471,8 +475,34 @@ class DistributedWebSocketServer {
         this.services.set('social', socialService);
         this.logger.info('✅ Social service initialized');
 
-        // Call service
-        const callService = new CallService(this.messageRouter, this.logger, this.metricsCollector);
+        // Call service — consumes @connorhoehn/realtime-modules/call.
+        // The library version takes an options bag and a `recordCallAction`
+        // callback in place of the gateway-original positional `metricsCollector`
+        // + lazy-required prom shadow counter. We wire BOTH sinks here to
+        // preserve byte-for-byte the legacy metrics surface (prom counter
+        // wsg_call_actions_total + CloudWatch `Call.<kind>.<action>`).
+        const callMetricsCollector = this.metricsCollector;
+        const callService = new CallService({
+            messageRouter: this.messageRouter,
+            logger: this.logger,
+            config: {
+                recordCallAction: (action: string, targetKind: 'targeted' | 'broadcast') => {
+                    // Prom shadow counter (bounded label cardinality enforced
+                    // at registration time in src/observability/metrics.ts).
+                    try {
+                        if (promMetrics && typeof promMetrics.recordCallAction === 'function') {
+                            promMetrics.recordCallAction(action, targetKind);
+                        }
+                    } catch (_e) { /* metrics are optional */ }
+                    // Legacy CloudWatch path — best-effort.
+                    if (callMetricsCollector && typeof callMetricsCollector.recordMetric === 'function') {
+                        try {
+                            callMetricsCollector.recordMetric(`Call.${targetKind}.${action}`, 1);
+                        } catch (_e) { /* fail open */ }
+                    }
+                },
+            },
+        });
         this.services.set('call', callService);
         this.logger.info('✅ Call service initialized');
 
