@@ -1,0 +1,88 @@
+proxy-client subpath — Phase 2 wire-in
+=======================================
+
+Goal: expose `@connorhoehn/realtime-modules/proxy-client` to consumers.
+Files for this phase are intentionally NOT wired into package.json or
+src/index.ts — Phase 2 (the integrator) owns those edits so the v0.2.0
+cut can be batched with the other subpath additions.
+
+
+1) package.json `exports` — ADD this entry (alphabetical block, between
+   `./presence` and `./reactions`, mirroring the existing pattern):
+
+       "./proxy-client": {
+           "types": "./dist/proxy-client/index.d.ts",
+           "default": "./dist/proxy-client/index.js"
+       },
+
+   No other package.json changes required. The client uses:
+     - globalThis.fetch (Node 18+ / evergreen browsers) — no new dep
+     - URL constructor — no new dep
+     - AbortController — no new dep
+     - The existing `Response` global for tests — no new dep
+   So `dependencies` / `peerDependencies` are unchanged.
+
+
+2) src/index.ts — recommended NO re-export at the root.
+
+   Rationale: every other subpath in realtime-modules is a feature triple
+   (UI + backend + manifest). The proxy-client subpath is an ops-style
+   consumer surface for Lambda apps; it has no UI / manifest / WS
+   transport and should be tree-shaken away for consumers that don't
+   need it. Lambda consumers import it explicitly:
+
+       import { GatewayProxyClient } from '@connorhoehn/realtime-modules/proxy-client';
+
+   If a root-level re-export is wanted later (for parity with how
+   `./presence`, `./chat`, etc. are re-exported), the line would be:
+
+       export * from './proxy-client';
+
+   appended to src/index.ts. NOT recommended in v0.2.0.
+
+
+3) Build step — already passes with `npm run build` (tsc-only). No
+   postbuild-esm step is required today; realtime-modules is CJS-only
+   per tsconfig.json (`module: "commonjs"`). When/if the package adopts
+   dual CJS/ESM publishing, the proxy-client subpath inherits whatever
+   pattern the rest of the package uses — no proxy-client-specific
+   build wiring needed.
+
+
+4) Version bump — set package.json version to "0.2.0".
+
+
+5) CHANGELOG entry (suggested):
+
+   ## 0.2.0
+   ### Added
+   - `/proxy-client` subpath: HTTP-shim client for Lambda-native
+     consumers. Wraps gateway's existing REST endpoints
+     (`/health`, `/cluster`, `/stats`, `/metrics`,
+     `POST /hooks/pipeline/:path`) and pins URL shapes for the future
+     channel-publish / presence / chat-history / activity-history
+     endpoints. See realtime-modules/src/proxy-client/GatewayProxyClient.ts
+     for the live-vs-stub matrix.
+
+
+Endpoint matrix (live vs. stub) — for the gateway-side follow-up
+================================================================
+
+Wrapped today and HITS REAL GATEWAY ENDPOINTS:
+    GatewayProxyClient.getHealth()              → GET  /health
+    GatewayProxyClient.getClusterInfo()         → GET  /cluster
+    GatewayProxyClient.getStats()               → GET  /stats
+    GatewayProxyClient.getMetrics()             → GET  /metrics  (JSON)
+    GatewayProxyClient.triggerPipelineWebhook() → POST /hooks/pipeline/:path
+
+Wrapped today but GATEWAY ENDPOINT DOES NOT EXIST (stub URL pinned;
+will 404 against real gateway until follow-up routes ship):
+    GatewayProxyClient.publishToChannel()    → POST /api/channels/:id/messages
+    GatewayProxyClient.getPresence()         → GET  /api/presence/:channel
+    GatewayProxyClient.getChatHistory()      → GET  /api/chat/:channel/history
+    GatewayProxyClient.getActivityHistory()  → GET  /api/activity/:channel/history
+
+NOT wrapped (intentional):
+    GET /internal/metrics   — Prometheus text, separate consumer (scraper)
+    GET /internal/postmortem — service-auth gated, ops-only
+    GET /*                   — static file serving
