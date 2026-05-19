@@ -1132,6 +1132,24 @@ class DistributedWebSocketServer {
 
     /**
      * POST /hooks/pipeline/:path — external webhook endpoint.
+     *
+     * Phase 48: this used to "validate sig + log + 202" without actually
+     * triggering anything — external systems thought they were starting
+     * pipelines while nothing ran. Now:
+     *   1. (Optional) HMAC-SHA256 verify against PIPELINE_WEBHOOK_SECRET
+     *      via the `x-webhook-signature` header (sha256=<hex>) over the raw
+     *      request body. When the env var is unset, signature is treated as
+     *      "skipped" (dev mode) and an info log records that.
+     *   2. Forward the parsed body to PipelineService.triggerFromWebhook —
+     *      same trigger path as a WS-initiated run, so it routes through
+     *      PipelineModule.trigger when one is registered.
+     *   3. Emit the existing `pipeline.webhook.triggered` event onto the
+     *      pipeline event source for observability (preserves prior contract).
+     *   4. Audit-log every hit (signed/verified, downstream runId, at).
+     *   5. Map outcomes:
+     *        success                           → 202 { accepted, path, runId }
+     *        PipelineModule trigger throws     → 502 { error, code }
+     *        signature header present but bad  → 401 { error, code }
      */
     async handlePipelineWebhook(req: any, res: any, urlPathOnly: string): Promise<void> {
         const PREFIX = '/hooks/pipeline/';
@@ -1160,7 +1178,7 @@ class DistributedWebSocketServer {
             chunks.push(chunk);
         });
 
-        req.on('end', () => {
+        req.on('end', async () => {
             if (tooLarge) {
                 res.writeHead(413, { 'Content-Type': 'application/json' });
                 res.end(JSON.stringify({ error: 'payload too large' }));
@@ -1168,6 +1186,39 @@ class DistributedWebSocketServer {
             }
 
             const raw = Buffer.concat(chunks).toString('utf8');
+
+            // ─── Signature verification ─────────────────────────────────────
+            const secret = process.env.PIPELINE_WEBHOOK_SECRET;
+            const sigHeader = (req.headers['x-webhook-signature'] || '') as string;
+            let signatureVerified = false;
+            if (secret && secret.length > 0) {
+                if (!sigHeader) {
+                    this.logger.warn('[pipeline-webhook] missing signature', { webhookPath });
+                    res.writeHead(401, { 'Content-Type': 'application/json' });
+                    res.end(JSON.stringify({
+                        error: { code: 'AUTH_TOKEN_MISSING', message: 'x-webhook-signature header required' },
+                    }));
+                    return;
+                }
+                const expected = 'sha256=' + crypto
+                    .createHmac('sha256', secret)
+                    .update(raw, 'utf8')
+                    .digest('hex');
+                const a = Buffer.from(sigHeader);
+                const b = Buffer.from(expected);
+                const ok = a.length === b.length && crypto.timingSafeEqual(a, b);
+                if (!ok) {
+                    this.logger.warn('[pipeline-webhook] signature mismatch', { webhookPath });
+                    res.writeHead(401, { 'Content-Type': 'application/json' });
+                    res.end(JSON.stringify({
+                        error: { code: 'AUTH_TOKEN_INVALID', message: 'invalid webhook signature' },
+                    }));
+                    return;
+                }
+                signatureVerified = true;
+            }
+            // ────────────────────────────────────────────────────────────────
+
             const contentType = (req.headers['content-type'] || '').toLowerCase();
             let body: any;
             if (raw.length === 0) {
@@ -1193,11 +1244,68 @@ class DistributedWebSocketServer {
                 safeHeaders[lower] = Array.isArray(value) ? value.join(', ') : (value as string);
             }
 
+            const at = new Date().toISOString();
+
+            // ─── Forward to PipelineService.triggerFromWebhook ──────────────
+            // The webhookPath maps 1:1 to pipelineId. The PipelineModule is
+            // responsible for resolving the pipelineId to a definition.
+            const pipelineService = this.services && this.services.get
+                ? this.services.get('pipeline')
+                : null;
+
+            let runId: string | undefined;
+            if (pipelineService && typeof pipelineService.triggerFromWebhook === 'function') {
+                try {
+                    const result = await pipelineService.triggerFromWebhook(
+                        webhookPath,
+                        body,
+                        { userId: 'webhook', triggerType: 'webhook', webhookPath },
+                    );
+                    runId = result && result.runId;
+                } catch (err: any) {
+                    // Audit-log the failure before responding.
+                    this.logger.error('[pipeline-webhook] trigger failed', {
+                        webhookPath,
+                        pipelineId: webhookPath,
+                        signatureVerified,
+                        error: err && err.message ? err.message : String(err),
+                        at,
+                        source: 'webhook',
+                    });
+                    res.writeHead(502, { 'Content-Type': 'application/json' });
+                    res.end(JSON.stringify({
+                        error: {
+                            code: 'SERVICE_UNAVAILABLE',
+                            message: `pipeline trigger failed: ${err && err.message ? err.message : String(err)}`,
+                            pipelineId: webhookPath,
+                        },
+                    }));
+                    return;
+                }
+            } else {
+                this.logger.warn('[pipeline-webhook] pipelineService.triggerFromWebhook unavailable', {
+                    webhookPath,
+                });
+            }
+            // ────────────────────────────────────────────────────────────────
+
+            // Audit log: every webhook hit, signed/verified state, runId.
+            this.logger.info('[pipeline-webhook] audit', {
+                timestamp: at,
+                pipelineId: webhookPath,
+                signatureVerified,
+                runId,
+                source: 'webhook',
+            });
+
+            // Preserve existing event-source emit contract for observers.
             const payload = {
                 webhookPath,
                 body,
                 headers: safeHeaders,
-                at: new Date().toISOString(),
+                runId,
+                signatureVerified,
+                at,
             };
 
             if (this.pipelineEventSource && typeof this.pipelineEventSource.emit === 'function') {
@@ -1214,7 +1322,7 @@ class DistributedWebSocketServer {
             }
 
             res.writeHead(202, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ accepted: true, path: webhookPath }));
+            res.end(JSON.stringify({ accepted: true, path: webhookPath, runId }));
         });
 
         req.on('error', (err: any) => {

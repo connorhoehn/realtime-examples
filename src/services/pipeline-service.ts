@@ -221,29 +221,12 @@ class PipelineService {
       return this.sendError(clientId, 'trigger requires pipelineId', correlationId);
     }
     try {
-      let runId: string | undefined;
-      if (this.pipelineModule && typeof this.pipelineModule.trigger === 'function') {
-        const result = await this.pipelineModule.trigger(
-          pipelineId,
-          definition,
-          triggerPayload,
-          triggeredBy,
-        );
-        runId = result?.runId || result?.id;
-      } else if (this.pipelineModule && typeof this.pipelineModule.createResource === 'function') {
-        const resource = await this.pipelineModule.createResource({
-          applicationData: {
-            definition,
-            triggerPayload,
-            triggeredBy: triggeredBy || { userId: 'unknown', triggerType: 'manual' },
-            pipelineId,
-          },
-        });
-        const resourceData = (resource && resource.applicationData) || {};
-        runId = resourceData.runId || resourceData.id || (resource && resource.id);
-      } else {
-        runId = this._mockTrigger({ pipelineId, definition, triggerPayload, triggeredBy });
-      }
+      const { runId } = await this._invokeTrigger({
+        pipelineId,
+        definition,
+        triggerPayload,
+        triggeredBy,
+      });
       this.sendToClient(clientId, {
         type: 'pipeline:ack',
         action: 'trigger',
@@ -255,6 +238,75 @@ class PipelineService {
       this.logger.error('[pipeline] trigger failed', { pipelineId, error: err?.message || err });
       this.sendError(clientId, `trigger failed: ${err?.message || err}`, correlationId);
     }
+  }
+
+  /**
+   * Phase 48: trigger a pipeline run from an HTTP webhook (POST /hooks/pipeline/:path).
+   *
+   * Shares the same code path as WS-initiated triggers — webhooks become a
+   * second producer of pipeline runs, identical in semantics. Returns the
+   * downstream runId so the webhook responder can surface it back to the
+   * caller for correlation.
+   *
+   * Throws on failure (missing pipelineId, PipelineModule rejection, etc.) so
+   * the HTTP handler can map to a 4xx/5xx instead of silently swallowing.
+   */
+  async triggerFromWebhook(
+    pipelineId: string,
+    body: any,
+    triggeredBy?: any,
+  ): Promise<{ runId: string | undefined }> {
+    if (!pipelineId) {
+      throw new Error('triggerFromWebhook requires pipelineId');
+    }
+    return this._invokeTrigger({
+      pipelineId,
+      definition: undefined,
+      triggerPayload: body,
+      triggeredBy: triggeredBy || { userId: 'webhook', triggerType: 'webhook' },
+    });
+  }
+
+  /**
+   * Shared trigger plumbing used by both WS handleTrigger and HTTP
+   * triggerFromWebhook. Delegates to PipelineModule.trigger when registered,
+   * falls back to createResource, then to the in-memory mock as a last resort.
+   */
+  async _invokeTrigger({
+    pipelineId,
+    definition,
+    triggerPayload,
+    triggeredBy,
+  }: {
+    pipelineId: string;
+    definition?: any;
+    triggerPayload?: any;
+    triggeredBy?: any;
+  }): Promise<{ runId: string | undefined }> {
+    let runId: string | undefined;
+    if (this.pipelineModule && typeof this.pipelineModule.trigger === 'function') {
+      const result = await this.pipelineModule.trigger(
+        pipelineId,
+        definition,
+        triggerPayload,
+        triggeredBy,
+      );
+      runId = result?.runId || result?.id;
+    } else if (this.pipelineModule && typeof this.pipelineModule.createResource === 'function') {
+      const resource = await this.pipelineModule.createResource({
+        applicationData: {
+          definition,
+          triggerPayload,
+          triggeredBy: triggeredBy || { userId: 'unknown', triggerType: 'manual' },
+          pipelineId,
+        },
+      });
+      const resourceData = (resource && resource.applicationData) || {};
+      runId = resourceData.runId || resourceData.id || (resource && resource.id);
+    } else {
+      runId = this._mockTrigger({ pipelineId, definition, triggerPayload, triggeredBy });
+    }
+    return { runId };
   }
 
   /**
