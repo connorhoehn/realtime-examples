@@ -14,6 +14,15 @@ re-run `npm run typecheck` on every bump.
 
 ## [Unreleased]
 
+---
+
+## 0.1.0 — 2026-05-19
+
+First public version. 16 subpaths shipped (server/client primitives + 10
+fan-out services + agent-streaming + FeatureManifest contract). Gateway
+is the reference consumer; OrgIQ adoption underway. 0.x is unstable —
+pin exact tags; storage contracts are load-bearing.
+
 ### Added
 
 - **`./client` — `useWebSocket` hook (Wave 3 fill).** Lifts the
@@ -41,28 +50,6 @@ re-run `npm run typecheck` on every bump.
 - **`./server` — WebSocket handler factory (Wave 3 fill).** Server-side
   counterpart so consumers no longer have to hand-roll WS wiring around
   `CRDTService` + `MessageRouterContract`.
-
-### Planned (post-extraction)
-
-- **`realtime-modules` CLI** — `npx realtime-modules add <feature>`
-  scaffolder that reads `FeatureManifest.install.{backendRoutes,frontendImport}`
-  and wires the consumer's app. Aspirational; deferred until the package
-  is extracted to its own repo.
-
----
-
-## [0.1.0] - planned (pending repo extraction + tag cut)
-
-First usable release. Marks the point at which the package is consumable
-out-of-the-box by a non-gateway host application: CRDT collaborative
-documents, AG-UI agent streaming, presence, chat, and reactions all ship
-as service classes with pluggable storage adapters.
-
-> **Release date deferred.** Cutting `v0.1.0` is gated on the operator
-> decision to extract `realtime-modules/` from the `websocket-gateway`
-> monorepo into its own GitHub repository.
-
-### Added
 
 #### Scaffold + core (commit `61496b7`)
 
@@ -113,9 +100,8 @@ Lifted from gateway's collaborative-documents stack:
 - **`SharedTextEditor`** — `contentEditable`-based fallback editor so
   consumers can render collaborative text without pulling in Tiptap,
   Monaco, or CodeMirror.
-- **`UseWebSocketReturn` type contract** — `client/types.ts`. Consumers
-  supply their own hook satisfying this shape; the package itself does
-  not yet ship a `useWebSocket` implementation (see Unreleased).
+- **`UseWebSocketReturn` type contract** — `client/types.ts`. Now paired
+  with a shipped `useWebSocket` implementation (see Wave 3 fill above).
 
 #### `./adapters/tiptap` — Tiptap integration (commit `ac3940b`)
 
@@ -168,13 +154,15 @@ Lifted from gateway's collaborative-documents stack:
   what's-not-included, and operational notes (peer-dep handling,
   cross-consumer pinning, logging/metrics, config overrides).
 
+### Planned (post-extraction)
+
+- **`realtime-modules` CLI** — `npx realtime-modules add <feature>`
+  scaffolder that reads `FeatureManifest.install.{backendRoutes,frontendImport}`
+  and wires the consumer's app. Aspirational; deferred until the package
+  is extracted to its own repo.
+
 ### Known gaps at 0.1.0
 
-- **No `useWebSocket` hook on the client.** Only the
-  `UseWebSocketReturn` contract type is exported. Tracked under
-  Unreleased > Wave 3 fill.
-- **No server-side WS handler factory.** Tracked under Unreleased >
-  Wave 3 fill.
 - **No Express route mounters.** Features (other than
   `agentStreamMiddleware`) ship as service classes; backend route
   mounting is the consumer's responsibility.

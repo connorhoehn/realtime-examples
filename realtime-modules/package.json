@@ -1,7 +1,7 @@
 {
   "name": "@connorhoehn/realtime-modules",
-  "version": "0.0.0",
-  "description": "Realtime feature toolkit — UI + backend + manifest triples (chat, presence, document-sharing, etc.) shared across edge-gateway, realtime-fanout, and consumer apps. Skeleton stage; features will land as subpath exports.",
+  "version": "0.1.0",
+  "description": "Realtime feature toolkit — UI + backend + manifest triples for chat, presence, CRDT, cursors, agent-streaming, and more.",
   "license": "MIT",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
