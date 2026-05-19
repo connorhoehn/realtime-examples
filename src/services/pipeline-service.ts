@@ -1,5 +1,35 @@
 // services/pipeline-service.ts
-import { SubscriptionTracker } from '../utils/subscription-tracker';
+//
+// Wave 2 gateway-side swap: the pure WS-channel subscription surface
+// (subscribe / unsubscribe / disconnect / channel validation / local-fan-out
+// + the basic BusEvent → `pipeline:event` frame shape) is delegated to
+// `PipelineWsRouter` from `@connorhoehn/realtime-modules/pipeline`. The
+// gateway-side composite PipelineService below keeps everything that wraps
+// that surface with gateway-only concerns:
+//
+//   - handleAction dispatcher (covers subscribe/unsubscribe via the router,
+//     plus trigger / cancel / resolveApproval / resumeFromStep / getRun /
+//     getHistory / resolveBreakpoint / test-emit / sim-emit gateway-side)
+//   - handleTrigger / triggerFromWebhook / _invokeTrigger (Phase 48 webhook
+//     forwarding lives here)
+//   - handleCancel / handleResolveApproval / _doResolveApproval
+//   - handleResumeFromStep / _doResumeFromStep / handleGetRun /
+//     handleGetHistory / handleResolveBreakpoint
+//   - handleTestEmit / handleSimEmit (dev shims, gated by
+//     DCORE_ENABLE_TEST_EMIT=1)
+//   - Phase 51 W3C traceparent injection on the emitted frame
+//     (via injectTraceparent / withSpan)
+//   - Phase 52 audit log wiring (AuditLog) + approval authz predicate
+//     (ApprovalAuthzPredicate)
+//   - PipelineModule reference + cancel/resolveApproval handler hooks
+//   - In-memory mock store + lifecycle synthesis (dev shim when no
+//     PipelineModule is wired)
+//
+// All test surfaces that depended on the previous in-tree implementation
+// (clientChannels Map, _broadcastToLocalSubscribers, _isValidChannel,
+// handleSubscribe/Unsubscribe/Disconnect, sendToClient/sendError, getStats)
+// continue to be exposed via thin delegate methods + a getter that returns
+// the router's internal SubscriptionTracker (Map-compatible).
 import { withSpan, injectTraceparent } from '../observability/tracing-helpers';
 import type { AuditLog, AuditAction } from './audit-log';
 import type { ApprovalAuthzPredicate } from './approval-authz';
@@ -32,28 +62,16 @@ function _recordPipeline(kind: 'trigger' | 'approval' | 'cancel' | 'error'): voi
   }
 }
 
+// Wave 2 gateway-side swap: WS subscription surface lifted to realtime-modules.
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { PipelineWsRouter } = require('@connorhoehn/realtime-modules/pipeline') as {
+  PipelineWsRouter: any;
+};
+
 /**
- * PipelineService — routes pipeline events between clients and the (future) distributed-core
- * PipelineModule.
- *
- * Phase 4 design: connects to the embedded PipelineModule via EventBus.subscribeAll and
- * projects BusEvents into `pipeline:event` frames delivered to channel subscribers.
- *   - `cancelHandler` will be wired to `PipelineModule.deleteResource(runId)`
- *   - `resolveApprovalHandler` will be wired to `PipelineModule.resolveApproval(...)`
- *
- * Phase 4 wiring contract:
- *   PipelineService.setResolveApprovalHandler((runId, stepId, userId, decision, comment?) => Promise)
- * Frontend wire format:
- *   { service: 'pipeline', action: 'resolveApproval', runId, stepId, decision, comment?, decidedBy, correlationId }
- *   where decidedBy is the user id of the approver (mapped to userId at the gateway boundary).
- *
- * Phase 4 status: every action (subscribe, unsubscribe, trigger, cancel,
- * resolveApproval, resumeFromStep, getRun, getHistory) is implemented. When a
- * PipelineModule is registered (via `setPipelineModule`), it owns execution.
- * Without one, the service uses an in-memory mock store + a synthesized event
- * lifecycle so the frontend exercises the full WS round-trip (see
- * `_mockTrigger`). Cancel and resolveApproval also fall back to local
- * event-source emits when no handler is wired.
+ * PipelineService — composes `PipelineWsRouter` (WS subscription surface)
+ * with gateway-side trigger / cancel / approval / audit / authz / tracing /
+ * PipelineModule wiring.
  *
  * See PIPELINES_PLAN.md §14 for the full WebSocket protocol.
  *
@@ -68,23 +86,21 @@ function _recordPipeline(kind: 'trigger' | 'approval' | 'cancel' | 'error'): voi
  *   pipeline:approvals    — approval.requested / approval.recorded only
  */
 class PipelineService {
+  // Preserved for back-compat with any consumer reading these statics.
   static CHANNEL_PREFIXES: string[] = ['pipeline:run:', 'pipeline:all', 'pipeline:approvals'];
   static MAX_CHANNEL_LENGTH: number = 100;
 
   messageRouter: any;
   logger: any;
   metricsCollector: any;
-  clientChannels: SubscriptionTracker;
+  router: any; // PipelineWsRouter instance — composes the WS subscription surface
   eventSource: any;
   cancelHandler: any;
   resolveApprovalHandler: any;
   pipelineModule: any;
   // Phase 52 — append-only audit log for trigger / approval / cancel.
-  // When unset, audit writes are no-ops (audit is observational, not gating).
   auditLog: AuditLog | null;
   // Phase 52 — pluggable predicate that authorizes approval resolutions.
-  // When unset, all approvals are allowed (matches pre-Phase 52 behavior so
-  // unrelated tests keep passing). Production wires the env-driven default.
   approvalAuthz: ApprovalAuthzPredicate | null;
   _mockRuns?: Map<string, any>;
   _mockHistory?: Map<string, any[]>;
@@ -93,27 +109,30 @@ class PipelineService {
     this.messageRouter = messageRouter;
     this.logger = logger;
     this.metricsCollector = metricsCollector;
-    this.clientChannels = new SubscriptionTracker();
-    // Phase 1: optional reference to the gateway pipelineEventSource
-    // (an EventEmitter). Used by the dev-only `test-emit` action to fan
-    // synthetic events through the same bridge path as production events,
-    // and by the pluggable cancel/resolveApproval fallbacks below.
+    // Compose the lifted WS-channel router. It owns clientChannels,
+    // subscribe/unsubscribe/disconnect, _isValidChannel,
+    // _broadcastToLocalSubscribers, sendToClient/sendError, and getStats.
+    this.router = new PipelineWsRouter({
+      messageRouter,
+      logger,
+      metricsCollector,
+      config: { maxChannelLength: PipelineService.MAX_CHANNEL_LENGTH },
+    });
     this.eventSource = options.eventSource || null;
-    // Phase 4 handlers: will be wired to distributed-core PipelineModule methods.
-    // Until set, cancel/resolveApproval use the local event-source fallback.
     this.cancelHandler = options.cancelHandler || null;
     this.resolveApprovalHandler = options.resolveApprovalHandler || null;
-    // Phase 4 PipelineModule shim: object exposing
-    //   trigger(pipelineId, definition, triggerPayload, triggeredBy) -> Promise<{runId}>
-    //   getRun(runId) -> PipelineRun | null
-    //   getHistory(runId, fromVersion) -> BusEvent[]
-    //   resumeFromStep(runId, fromNodeId) -> Promise<void>
-    // When unset, the gateway uses an in-memory map + synthetic events as a dev shim.
     this.pipelineModule = options.pipelineModule || null;
-    // Phase 52 wire-ins. Both optional — server.ts injects the real
-    // implementations during bootstrap; tests typically leave them null.
     this.auditLog = options.auditLog || null;
     this.approvalAuthz = options.approvalAuthz || null;
+  }
+
+  /**
+   * The in-memory subscription tracker (clientId → Set<channel>). Backed by
+   * the composed PipelineWsRouter; exposed as a getter so test code that
+   * pokes `svc.clientChannels.set(...)` continues to work after the swap.
+   */
+  get clientChannels(): Map<string, Set<string>> {
+    return this.router.clientChannels;
   }
 
   /** Phase 52 — install the audit log post-construction (used by server bootstrap). */
@@ -223,14 +242,18 @@ class PipelineService {
 
   /**
    * Dispatch an incoming action to its handler. Unknown actions reply with an error frame.
+   *
+   * Subscribe/unsubscribe are delegated to the composed PipelineWsRouter;
+   * everything else stays gateway-side so trigger / cancel / approval /
+   * audit / authz / tracing layer above the router cleanly.
    */
   async handleAction(clientId: string, action: string, data: any): Promise<void> {
     try {
       switch (action) {
         case 'subscribe':
-          return await this.handleSubscribe(clientId, data);
+          return await this.router.handleSubscribe(clientId, data);
         case 'unsubscribe':
-          return await this.handleUnsubscribe(clientId, data);
+          return await this.router.handleUnsubscribe(clientId, data);
         case 'cancel':
           return await this.handleCancel(clientId, data);
         case 'resolveApproval':
@@ -259,52 +282,20 @@ class PipelineService {
   }
 
   /**
-   * Subscribe a client to a pipeline channel. Valid formats:
-   *   - pipeline:run:{runId}
-   *   - pipeline:all
-   *   - pipeline:approvals
+   * Subscribe a client to a pipeline channel. Thin pass-through to the
+   * composed router so callers (and tests) that invoke handleSubscribe
+   * directly continue to work.
    */
-  async handleSubscribe(clientId: string, { channel }: { channel: string }): Promise<void> {
-    if (!this._isValidChannel(channel)) {
-      this.sendError(clientId, 'channel is required (pipeline:run:{runId} | pipeline:all | pipeline:approvals)');
-      return;
-    }
-
-    await this.messageRouter.subscribeToChannel(clientId, channel);
-
-    this.clientChannels.addSubscription(clientId, channel);
-
-    this.sendToClient(clientId, {
-      type: 'pipeline',
-      action: 'subscribed',
-      channel,
-      timestamp: new Date().toISOString(),
-    });
-
-    this.logger.info(`Client ${clientId} subscribed to pipeline channel ${channel}`);
+  async handleSubscribe(clientId: string, data: { channel: string }): Promise<void> {
+    return this.router.handleSubscribe(clientId, data);
   }
 
   /**
    * Unsubscribe a client from a previously-subscribed pipeline channel.
+   * Thin pass-through to the composed router.
    */
-  async handleUnsubscribe(clientId: string, { channel }: { channel: string }): Promise<void> {
-    if (!channel) {
-      this.sendError(clientId, 'channel is required');
-      return;
-    }
-
-    await this.messageRouter.unsubscribeFromChannel(clientId, channel);
-
-    this.clientChannels.removeSubscription(clientId, channel);
-
-    this.sendToClient(clientId, {
-      type: 'pipeline',
-      action: 'unsubscribed',
-      channel,
-      timestamp: new Date().toISOString(),
-    });
-
-    this.logger.info(`Client ${clientId} unsubscribed from pipeline channel ${channel}`);
+  async handleUnsubscribe(clientId: string, data: { channel: string }): Promise<void> {
+    return this.router.handleUnsubscribe(clientId, data);
   }
 
   /**
@@ -890,6 +881,13 @@ class PipelineService {
    * Phase 4 integration point: called by the pipeline-bridge when the embedded
    * PipelineModule's EventBus emits a BusEvent. Broadcasts a `pipeline:event` frame
    * (shape: see PIPELINES_PLAN.md §14.3) to all subscribers of the given channel.
+   *
+   * The library's PipelineWsRouter.emitEvent does the same channel/eventType
+   * guard + frame projection + broadcast, but does NOT inject the W3C
+   * traceparent. Tracing (Phase 51) stays gateway-side, so this method
+   * augments the lifted frame shape with traceparent/tracestate and then
+   * delegates the broadcast to either the messageRouter (cross-node) or the
+   * router's local fan-out helper (single-node / test).
    */
   async emitEvent(channel: string, eventType: string, payload: any, envelope: any): Promise<void> {
     if (!channel || !eventType) {
@@ -929,53 +927,39 @@ class PipelineService {
 
   /**
    * Local-only fallback broadcast (used when no messageRouter is available, e.g. tests).
+   *
+   * Iterates the composed router's subscription tracker but dispatches each
+   * message through `this.sendToClient` so tests that override
+   * `svc.sendToClient` to capture broadcasts continue to work after the swap.
    */
   _broadcastToLocalSubscribers(channel: string, message: any): void {
-    for (const subscriberClientId of this.clientChannels.clientsSubscribedTo(channel)) {
+    for (const subscriberClientId of this.router.clientChannels.clientsSubscribedTo(channel)) {
       this.sendToClient(subscriberClientId, message);
     }
   }
 
   /**
    * Validates that a channel string matches one of the allowed pipeline channel formats.
+   * Thin pass-through to the composed PipelineWsRouter.
    */
   _isValidChannel(channel: any): boolean {
-    if (!channel || typeof channel !== 'string') return false;
-    if (channel.length === 0 || channel.length > PipelineService.MAX_CHANNEL_LENGTH) return false;
-    if (channel === 'pipeline:all' || channel === 'pipeline:approvals') return true;
-    if (channel.startsWith('pipeline:run:') && channel.length > 'pipeline:run:'.length) return true;
-    return false;
+    return this.router._isValidChannel(channel);
   }
 
   /**
    * Cleanup on client disconnect — unsubscribes from all tracked channels.
+   * Thin pass-through to the composed PipelineWsRouter.
    */
   async handleDisconnect(clientId: string): Promise<void> {
-    const channels = this.clientChannels.removeClient(clientId);
-    for (const channel of channels) {
-      try {
-        await this.messageRouter.unsubscribeFromChannel(clientId, channel);
-      } catch (error) {
-        this.logger.error(`Error unsubscribing client ${clientId} from pipeline channel ${channel}:`, error);
-      }
-    }
-    this.logger.debug(`Client ${clientId} disconnected from pipeline service`);
+    return this.router.handleDisconnect(clientId);
   }
 
   sendToClient(clientId: string, message: any): void {
-    if (this.messageRouter) {
-      this.messageRouter.sendToClient(clientId, message);
-    }
+    this.router.sendToClient(clientId, message);
   }
 
   sendError(clientId: string, message: string, correlationId?: any): void {
-    this.sendToClient(clientId, {
-      type: 'error',
-      service: 'pipeline',
-      message,
-      ...(correlationId ? { correlationId } : {}),
-      timestamp: new Date().toISOString(),
-    });
+    this.router.sendError(clientId, message, correlationId);
   }
 
   /**
@@ -1049,7 +1033,7 @@ class PipelineService {
   }
 
   getStats(): object {
-    return this.clientChannels.getStats();
+    return this.router.getStats();
   }
 }
 
