@@ -38,6 +38,14 @@
       "types": "./dist/reactions/index.d.ts",
       "default": "./dist/reactions/index.js"
     },
+    "./social": {
+      "types": "./dist/social/index.d.ts",
+      "default": "./dist/social/index.js"
+    },
+    "./call": {
+      "types": "./dist/call/index.d.ts",
+      "default": "./dist/call/index.js"
+    },
     "./ingest": {
       "types": "./dist/ingest/index.d.ts",
       "default": "./dist/ingest/index.js"
@@ -53,6 +61,14 @@
     "./typed-documents": {
       "types": "./dist/typed-documents/index.d.ts",
       "default": "./dist/typed-documents/index.js"
+    },
+    "./cursor": {
+      "types": "./dist/cursor/index.d.ts",
+      "default": "./dist/cursor/index.js"
+    },
+    "./pipeline": {
+      "types": "./dist/pipeline/index.d.ts",
+      "default": "./dist/pipeline/index.js"
     }
   },
   "files": [

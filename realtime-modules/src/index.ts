@@ -40,6 +40,17 @@ export * from './chat';
 // `./reactions` subpath). Lifted from gateway in Wave 2.
 export * from './reactions';
 
+// Re-export the in-process social WS-subscription module (also importable
+// via the `./social` subpath). Lifted from gateway in Wave 2. Scope: WS
+// subscribe / unsubscribe fan-out only. The social-api CRUD routes and
+// Redis-side BroadcastService stay in platform-api.
+export * from './social';
+
+// Re-export the in-process call/hangout invite-signaling module (also
+// importable via the `./call` subpath). Lifted from gateway in Wave 2
+// catch-up. Signaling only — no WebRTC/SFU media plane.
+export * from './call';
+
 // Re-export the in-process ingest WS subscription module (also importable
 // via the `./ingest` subpath). Lifted from gateway in Wave 2. Note: the
 // gateway-side ingest-bridge / ingest-relay (event-bus → emitEvent) stays
@@ -62,3 +73,18 @@ export * from './typed-documents';
 // durable-publish path + Redis-backed history adapter stay in gateway
 // (see ActivityHistoryStore for the persistence boundary).
 export * from './activity';
+
+// Re-export the pipeline WS subscription module (also importable via the
+// `./pipeline` subpath). Lifted from gateway in Wave 2 — only the WS
+// channel subscription tracking + BusEvent → frame projection lives here;
+// trigger / cancel / approval / audit / authz / tracing / PipelineModule
+// wiring all stay in gateway's pipeline-service.
+export * from './pipeline';
+
+// Re-export the in-process cursor fan-out module (also importable via the
+// `./cursor` subpath). Lifted from gateway in Wave 2 catch-up. The
+// gateway-side ownership-cleanup-coordinator wiring stays at the gateway
+// (cleanupRoom is exposed publicly so the adapter layer drives it). The
+// periodic TTL sweep is a plain setInterval today; will swap to DC
+// PeriodicSweep when that primitive ships (handoff #299).
+export * from './cursor';
