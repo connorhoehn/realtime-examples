@@ -38,13 +38,13 @@ describe('tracing bootstrap', () => {
 
 describe('tracing-helpers', () => {
     test('withSpan runs the body and returns its value', async () => {
-        const { withSpan } = require('../src/observability/tracing-helpers');
+        const { withSpan } = require('distributed-core');
         const value = await withSpan('test.span', { 'attr.a': 'b' }, async () => 42);
         expect(value).toBe(42);
     });
 
     test('withSpan propagates exceptions from the body', async () => {
-        const { withSpan } = require('../src/observability/tracing-helpers');
+        const { withSpan } = require('distributed-core');
         await expect(
             withSpan('test.span', {}, async () => {
                 throw new Error('boom');
@@ -53,7 +53,7 @@ describe('tracing-helpers', () => {
     });
 
     test('injectTraceparent returns null when no active span', () => {
-        const { injectTraceparent } = require('../src/observability/tracing-helpers');
+        const { injectTraceparent } = require('distributed-core');
         // Outside of withSpan, the global no-op tracer produces no
         // serialisable context, so injection yields no traceparent header.
         const result = injectTraceparent();

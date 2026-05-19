@@ -30,7 +30,7 @@
 // handleSubscribe/Unsubscribe/Disconnect, sendToClient/sendError, getStats)
 // continue to be exposed via thin delegate methods + a getter that returns
 // the router's internal SubscriptionTracker (Map-compatible).
-import { withSpan, injectTraceparent } from '../observability/tracing-helpers';
+import { withSpan, injectTraceparent } from 'distributed-core';
 import type { AuditLog, AuditAction } from './audit-log';
 import type { ApprovalAuthzPredicate } from './approval-authz';
 

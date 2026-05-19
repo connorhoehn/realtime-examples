@@ -132,7 +132,7 @@ import { IngestBridge } from './ingest-bridge/ingest-bridge';
 
 // Utilities
 import { createDynamoClient } from './utils/dynamo-client';
-import { assertRedisAvailableInProd } from './utils/redis-startup-check';
+import { assertRequiredInProd } from 'distributed-core';
 
 // Middleware
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -262,10 +262,22 @@ class DistributedWebSocketServer {
         // the publisher and exits the process if the ping fails or times
         // out within 5s — masking outages with "standalone mode" hid real
         // problems for too long. Dev/test continues to allow standalone.
-        await assertRedisAvailableInProd({
-            redisClient: this.redisPublisher,
-            logger: this.logger,
-        });
+        //
+        // DC v0.21.0 generalised the gateway's local helper into
+        // `assertRequiredInProd(probe, opts)`. We adapt the redis client to
+        // the `StartupProbe<string>` shape inline (`ping()` returns 'PONG').
+        // The `REDIS_REQUIRED` env-var semantics are preserved verbatim.
+        await assertRequiredInProd(
+            this.redisPublisher
+                ? { name: 'redis', ping: () => this.redisPublisher.ping() }
+                : null,
+            {
+                requiredEnvVar: 'REDIS_REQUIRED',
+                logger: this.logger,
+                env: process.env,
+                timeoutMs: 5000,
+            },
+        );
 
         this.nodeManager = new NodeManager(this.redisPublisher, this.logger);
         await this.nodeManager.registerNode();
