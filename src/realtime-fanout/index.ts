@@ -12,6 +12,10 @@
 // (src/realtime-fanout/chat/adapters/) and wires the authz hook +
 // ownership-cleanup-coordinator at the server.ts initialization site.
 const { ChatService } = require('@connorhoehn/realtime-modules/chat');
+// Wave 2 gateway-side swap: PresenceService core consumed from
+// @connorhoehn/realtime-modules/presence; the in-tree file at
+// ./presence-service is now a thin subclass that adds the EntityRegistry
+// shadow-write + ownership-cleanup glue + gateway ErrorCodes envelope.
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const PresenceService = require('./presence-service');
 // CRDT Cut 2: CRDTService now lives in `@connorhoehn/realtime-modules/server`.

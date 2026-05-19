@@ -1,9 +1,55 @@
-// services/presence-service.ts
-/**
- * Unified Presence Service - Handles user presence tracking
- * Supports both local and distributed modes based on configuration
- */
+// realtime-fanout/presence-service.ts
+//
+// Gateway-side adapter for the lifted `@connorhoehn/realtime-modules/presence`
+// PresenceService.  Wave 2 swap.
+//
+// Composition strategy
+// --------------------
+// The library owns the core in-process presence surface (in-memory maps,
+// handleAction dispatch, broadcast, stale-client sweep, disconnect-delay
+// timers, getStats, shutdown, onClientConnect / onClientDisconnect).
+// This subclass adds the gateway-specific glue that was deliberately LEFT
+// OUT of the lift:
+//
+//   1. EntityRegistry shadow-write secondary path (dual-write +
+//      authoritative-reads). Gated behind WSG_PRESENCE_REGISTRY_ENABLED /
+//      WSG_PRESENCE_REGISTRY_AUTHORITATIVE.  All writes/heartbeats/
+//      offline-flips trigger a TTL-bounded write; disconnects schedule a
+//      release.  Read paths consult the registry first when authoritative
+//      reads are on and fall back to the in-memory maps on miss or error.
+//   2. Ownership-cleanup-coordinator integration (_flushRoomPresence +
+//      registerOwnershipHandlers).  Lets the room-ownership service flush
+//      this node's local presence when room ownership is lost.
+//   3. Rich error envelope (`sendError`) that delegates to gateway's
+//      ErrorCodes + metricsCollector — replaces the library's plain
+//      `{ type: 'error', message }` frame.
+//   4. nodeId sourced from gateway's NodeManager (not from messageRouter).
+//   5. Public `isDistributed` field on getStats() output preserved.
+//   6. Mutable STALE_THRESHOLD / CLEANUP_INTERVAL / presenceTimeout
+//      properties preserved so existing tests can tune timing.
+//
+// The library does NOT depend on the registry, the coordinator, the
+// authz-interceptor, the metricsCollector, or the gateway's
+// ErrorCodes/constants.  All of those concerns live in this wrapper.
+//
+// What stayed in-tree (this file)
+// -------------------------------
+//  - _shadowWritePresence / _shadowReleasePresence / _readClient* /
+//    _readChannel* helpers (registry adapter, never-throws envelope)
+//  - setPresenceRegistry / setAuthoritativeReads runtime toggles
+//  - _flushRoomPresence + registerOwnershipHandlers
+//  - sendError using gateway's ErrorCodes + metricsCollector
+//  - validateMetadata (re-applied here so the gateway's
+//    MAX_METADATA_KEYS/SIZE constants govern; library has its own
+//    env-driven defaults)
 
+// Library import via require so TypeScript's CommonJS module resolution in
+// tests (which uses `moduleResolution: node` and doesn't read package
+// `exports`) still finds the dist file at runtime.  Type assertion to `any`
+// is fine here: the library's surface is preserved by this wrapper.
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { PresenceService: LibraryPresenceService } =
+    require('@connorhoehn/realtime-modules/presence') as { PresenceService: any };
 import { enforceChannelPermission } from './authz-interceptor';
 import { ErrorCodes, createErrorResponse } from '../utils/error-codes';
 import { recordPresenceShadow } from '../observability/metrics';
@@ -20,7 +66,6 @@ import {
 function validateMetadata(metadata: any, logger: any): any {
     if (!metadata || typeof metadata !== 'object') return {};
 
-    // Limit number of keys
     const keys = Object.keys(metadata);
     if (keys.length > MAX_METADATA_KEYS) {
         logger.warn(`Metadata exceeds key limit: ${keys.length}/${MAX_METADATA_KEYS}`);
@@ -31,7 +76,6 @@ function validateMetadata(metadata: any, logger: any): any {
         metadata = truncated;
     }
 
-    // Limit total serialized size
     const serialized = JSON.stringify(metadata);
     if (serialized.length > MAX_METADATA_SIZE) {
         logger.warn(`Metadata exceeds size limit: ${serialized.length}/${MAX_METADATA_SIZE}`);
@@ -41,152 +85,149 @@ function validateMetadata(metadata: any, logger: any): any {
     return metadata;
 }
 
-class PresenceService {
+/**
+ * Wrap the gateway's messageRouter so the library sees a `nodeId`
+ * property sourced from the NodeManager.  The library reads
+ * `messageRouter.nodeId` once per `handleSetPresence` invocation to
+ * stamp PresenceEntry.nodeId — gateway's original presence-service
+ * read this from a separate `nodeManager` constructor argument.
+ *
+ * We pass the original router through verbatim and only intercept
+ * the `nodeId` property; everything else flows directly to the
+ * underlying router so the rest of the library is unchanged.
+ */
+function wrapRouterForLibrary(messageRouter: any, nodeManager: any): any {
+    if (!messageRouter) return messageRouter;
+    // Proxy-style wrapper: forward every property/method to the underlying
+    // router but synthesise nodeId from nodeManager.  We use a real Proxy
+    // so future router methods don't need to be enumerated here.
+    return new Proxy(messageRouter, {
+        get(target, prop, receiver) {
+            if (prop === 'nodeId') {
+                if (nodeManager && nodeManager.nodeId !== undefined) {
+                    return nodeManager.nodeId;
+                }
+                return Reflect.get(target, prop, receiver);
+            }
+            const value = Reflect.get(target, prop, receiver);
+            // Bind methods so `this` inside them still refers to the
+            // original router (not the proxy).
+            if (typeof value === 'function') {
+                return value.bind(target);
+            }
+            return value;
+        },
+    });
+}
+
+class PresenceService extends LibraryPresenceService {
+    // Gateway-specific surface preserved from the in-tree implementation.
     messageRouter: any;
     nodeManager: any;
     logger: any;
     metricsCollector: any;
     presenceRegistry: any;
     authoritativeReads: boolean;
-    clientPresence: Map<string, any>;
-    channelPresence: Map<string, Map<string, any>>;
-    clientChannels: Map<string, Set<string>>;
-    presenceHeartbeatInterval: ReturnType<typeof setInterval> | null;
-    isCleaningUp: boolean;
-    disconnectTimers: Map<string, ReturnType<typeof setTimeout>>;
-    heartbeatInterval: number;
-    presenceTimeout: number;
-    STALE_THRESHOLD: number;
-    CLEANUP_INTERVAL: number;
     isDistributed: boolean;
     _ownershipHandlersRegistered: boolean;
-    cleanupInterval: ReturnType<typeof setInterval> | null;
+
+    // Mutable timing tunables (tests set these directly).  Kept in sync
+    // with the library-internal staleThresholdMs/cleanupIntervalMs/
+    // presenceTimeoutMs values at construction time; tests may overwrite.
+    STALE_THRESHOLD: number;
+    CLEANUP_INTERVAL: number;
+    presenceTimeout: number;
+    heartbeatInterval: number;
 
     /**
-     * @param {object} messageRouter
-     * @param {object} nodeManager
-     * @param {object} logger
-     * @param {object|null} [metricsCollector]
-     * @param {object} [opts]
-     * @param {object} [opts.presenceRegistry] — optional DC EntityRegistry used as a
-     *   *dual-write* secondary path. When provided, every set/update/heartbeat
-     *   ALSO writes/refreshes a TTL-bounded entry under `presence:<clientId>`,
-     *   and disconnects ALSO release it. Writes always dual-write to both the
-     *   in-memory maps and the registry, so the in-memory path remains a
-     *   complete fallback. Reads default to the in-memory maps (parity with
-     *   pre-Phase-58 behaviour); set `opts.authoritativeReads = true` (or
-     *   export `WSG_PRESENCE_REGISTRY_AUTHORITATIVE=true`) to flip reads
-     *   over to the registry with the in-memory maps as a tactical fallback.
-     *   Default: undefined (no dual writes — behaviour is byte-identical to
-     *   pre-Phase-53).
-     * @param {boolean} [opts.authoritativeReads] — when true and a
-     *   presenceRegistry is wired, read paths consult the registry first and
-     *   fall back to the in-memory maps only when the registry returns no
-     *   result. Default: read the env var WSG_PRESENCE_REGISTRY_AUTHORITATIVE.
-     *   On a single-node gateway the registry IS the authoritative store for
-     *   that node, so flag-ON behaviour is byte-identical to flag-OFF; on the
-     *   M3 split this same path works across edge/fanout replicas.
+     * @param messageRouter — gateway's MessageRouter.  Required.
+     * @param nodeManager — supplies nodeId for the PresenceEntry stamp.
+     * @param logger — pino-compatible logger.
+     * @param metricsCollector — optional metrics sink used by sendError.
+     * @param opts.presenceRegistry — optional EntityRegistry shadow-write.
+     * @param opts.authoritativeReads — registry-first reads when true.
      */
-    constructor(messageRouter: any, nodeManager: any, logger: any, metricsCollector: any = null, opts: any = {}) {
+    constructor(
+        messageRouter: any,
+        nodeManager: any,
+        logger: any,
+        metricsCollector: any = null,
+        opts: any = {},
+    ) {
+        super(
+            wrapRouterForLibrary(messageRouter, nodeManager),
+            logger,
+            {
+                heartbeatIntervalMs: PRESENCE_HEARTBEAT_INTERVAL_MS,
+                presenceTimeoutMs: PRESENCE_TIMEOUT_MS,
+                staleThresholdMs: PRESENCE_STALE_THRESHOLD_MS,
+                cleanupIntervalMs: PRESENCE_CLEANUP_INTERVAL_MS,
+                disconnectDelayMs: PRESENCE_DISCONNECT_DELAY_MS,
+                maxMetadataKeys: MAX_METADATA_KEYS,
+                maxMetadataSize: MAX_METADATA_SIZE,
+                // The library calls `authorizeChannel(clientId, channel)`
+                // before honouring a subscribe.  Delegate to gateway's
+                // shared interceptor so the existing audit point covers
+                // presence subscribe.  Pass `this` (the wrapper) so
+                // enforceChannelPermission reads messageRouter / logger /
+                // metricsCollector / sendError off the gateway-side
+                // surface and emits the rich AUTHZ_CHANNEL_DENIED frame.
+                authorizeChannel: (clientId: string, channel: string) =>
+                    enforceChannelPermission(this, clientId, channel),
+            },
+        );
+
+        // Preserve gateway-facing properties (some tests / authz-interceptor
+        // read these directly).
         this.messageRouter = messageRouter;
         this.nodeManager = nodeManager;
         this.logger = logger;
         this.metricsCollector = metricsCollector;
 
-        // Dual-write secondary path. Optional; undefined means "off" (the
-        // default). Wrapped in try/catch at every call site so registry
-        // failures never affect the live in-memory presence path.
+        // Registry shadow-write — optional secondary path.
         this.presenceRegistry = opts.presenceRegistry || null;
-
-        // Authoritative-reads flag (Phase 58, M3 prep). Defaults from env so
-        // server.js does not need to thread the option explicitly. The flag
-        // only takes effect when a presenceRegistry is also wired; without
-        // one the in-memory maps remain the only source.
         this.authoritativeReads = opts.authoritativeReads !== undefined
             ? !!opts.authoritativeReads
             : String(process.env.WSG_PRESENCE_REGISTRY_AUTHORITATIVE || '')
                 .trim().toLowerCase() === 'true';
 
-        // Local state management
-        this.clientPresence = new Map(); // clientId -> presence data
-        this.channelPresence = new Map(); // channel -> Map of clientId -> presence
-        this.clientChannels = new Map(); // clientId -> Set of channels (reverse index)
-        this.presenceHeartbeatInterval = null;
-        this.isCleaningUp = false; // Mutex flag for cleanup/heartbeat race
-        this.disconnectTimers = new Map(); // clientId -> timer ID for disconnect delays
-        this.heartbeatInterval = PRESENCE_HEARTBEAT_INTERVAL_MS;
-        this.presenceTimeout = PRESENCE_TIMEOUT_MS;
+        // isDistributed flag — preserved in getStats() output.  Always
+        // true today because gateway always wires a messageRouter; the
+        // local-only mode was retired.
+        this.isDistributed = !!messageRouter;
 
-        // Memory leak fix: TTL cleanup for stale clients
-        this.STALE_THRESHOLD = PRESENCE_STALE_THRESHOLD_MS;
-        this.CLEANUP_INTERVAL = PRESENCE_CLEANUP_INTERVAL_MS;
-
-        // Configuration
-        this.isDistributed = !!messageRouter; // If messageRouter exists, we're in distributed mode
-
-        // Wave 4c: track whether we've registered our ownership cleanup
-        // handler with the coordinator so registerOwnershipHandlers() is
-        // idempotent. Registration is opt-in via registerOwnershipHandlers()
-        // (called from server.js startup); when the ownership feature flag
-        // is off the coordinator's start() is a no-op so onLost never fires
-        // and behaviour is byte-identical to today.
+        // Ownership-cleanup-coordinator state.
         this._ownershipHandlersRegistered = false;
 
-        this.startPresenceHeartbeat();
-
-        // Start cleanup interval for stale clients
-        this.cleanupInterval = setInterval(() => {
-            this.cleanupStaleClients();
-        }, this.CLEANUP_INTERVAL);
-        if ((this.cleanupInterval as any).unref) (this.cleanupInterval as any).unref();
+        // Mutable timing tunables.  Tests overwrite these to force
+        // immediate eviction or extend windows.  Library's private
+        // copies remain — we read these gateway-side values in our own
+        // cleanupStaleClients override below.
+        this.STALE_THRESHOLD = PRESENCE_STALE_THRESHOLD_MS;
+        this.CLEANUP_INTERVAL = PRESENCE_CLEANUP_INTERVAL_MS;
+        this.presenceTimeout = PRESENCE_TIMEOUT_MS;
+        this.heartbeatInterval = PRESENCE_HEARTBEAT_INTERVAL_MS;
     }
 
-    /**
-     * Attach (or replace) the optional shadow-write EntityRegistry after
-     * construction. Used by server.js when the lazy cluster bootstrap
-     * finishes after this service was created. Pass `null` to disable.
-     *
-     * @param {object|null} presenceRegistry
-     */
+    // ─── Registry attachment / runtime toggles ──────────────────────────────
+
     setPresenceRegistry(presenceRegistry: any): void {
         this.presenceRegistry = presenceRegistry || null;
         this.logger.debug && this.logger.debug(
-            `presence-service: shadow-write registry ${presenceRegistry ? 'attached' : 'detached'}`
+            `presence-service: shadow-write registry ${presenceRegistry ? 'attached' : 'detached'}`,
         );
     }
 
-    /**
-     * Toggle authoritative-reads at runtime. Primarily for tests; production
-     * sets the env var at process start. Has no effect unless a presence
-     * registry is also wired.
-     *
-     * @param {boolean} enabled
-     */
     setAuthoritativeReads(enabled: boolean): void {
         this.authoritativeReads = !!enabled;
     }
 
-    // -----------------------------------------------------------------
-     // Shadow-write helpers (TTL-aware EntityRegistry secondary path).
-     //
-     // These wrap the optional `presenceRegistry` in a never-throws envelope:
-     // any error from the registry is logged at warn-level and swallowed so
-     // the live in-memory presence path is unaffected. Disabled (no-op) when
-     // `presenceRegistry` is null/undefined, which is the default.
-     //
-     // proposeEntity is upsert-shaped from our perspective: we try CREATE
-     // first, and on EntityAlreadyExistsError we fall back to updateEntity
-     // (which also resets the TTL via { ttlMs }).
-     // -----------------------------------------------------------------
+    // ─── Shadow-write helpers (never-throws envelope) ───────────────────────
+
     async _shadowWritePresence(clientId: string, presenceData: any): Promise<void> {
         if (!this.presenceRegistry) return;
 
         const entityId = `presence:${clientId}`;
-        // Store the FULL presenceData inside metadata so the registry can
-        // serve as a parity-complete read source under
-        // WSG_PRESENCE_REGISTRY_AUTHORITATIVE. The top-level convenience
-        // fields (roomId, userId, metadata, lastHeartbeat) are preserved for
-        // backward-compatibility with anything that consumed the prior shape.
         const data = {
             roomId: Array.isArray(presenceData.channels) && presenceData.channels.length > 0
                 ? presenceData.channels[0]
@@ -224,17 +265,6 @@ class PresenceService {
         }
     }
 
-    /**
-     * Read a single client's presence from the registry. Returns the
-     * stored presence object (the same shape produced by handleSetPresence)
-     * or null when the registry has no entry, is unwired, or throws.
-     * Never propagates registry errors — the caller falls back to the
-     * in-memory map.
-     *
-     * @param {string} targetClientId
-     * @returns {object|null}
-     * @private
-     */
     _readClientPresenceFromRegistry(targetClientId: string): any {
         if (!this.presenceRegistry || typeof this.presenceRegistry.getEntity !== 'function') {
             return null;
@@ -243,8 +273,6 @@ class PresenceService {
             const record = this.presenceRegistry.getEntity(`presence:${targetClientId}`);
             if (!record) return null;
             const meta = record.metadata || {};
-            // Preferred shape: full presence stored under metadata.presence.
-            // Legacy fallback: synthesise from the convenience fields.
             if (meta.presence && typeof meta.presence === 'object') {
                 return meta.presence;
             }
@@ -257,23 +285,12 @@ class PresenceService {
         } catch (err: any) {
             this.logger.warn(
                 `presence-service: registry-read failed for presence:${targetClientId}`,
-                { error: err && err.message }
+                { error: err && err.message },
             );
             return null;
         }
     }
 
-    /**
-     * Read all clients present in a channel from the registry. Walks the
-     * `presence:` prefix and filters by channel membership recorded in each
-     * stored presence object. Returns an array (possibly empty). Returns
-     * null when the registry is unwired or throws — the caller falls back
-     * to the in-memory map.
-     *
-     * @param {string} channel
-     * @returns {Array<object>|null}
-     * @private
-     */
     _readChannelPresenceFromRegistry(channel: string): any[] | null {
         if (!this.presenceRegistry || typeof this.presenceRegistry.getEntitiesByPrefix !== 'function') {
             return null;
@@ -291,7 +308,6 @@ class PresenceService {
                         out.push(presence);
                     }
                 } else if (meta.roomId === channel) {
-                    // Legacy synthesised shape.
                     out.push({
                         clientId: (record.entityId || '').replace(/^presence:/, ''),
                         metadata: meta.metadata || {},
@@ -304,7 +320,7 @@ class PresenceService {
         } catch (err: any) {
             this.logger.warn(
                 `presence-service: registry-read-channel failed for ${channel}`,
-                { error: err && err.message }
+                { error: err && err.message },
             );
             return null;
         }
@@ -317,9 +333,6 @@ class PresenceService {
             await this.presenceRegistry.releaseEntity(entityId);
             recordPresenceShadow('release', 'ok');
         } catch (err: any) {
-            // EntityNotFound is benign — the entry may have already TTL-expired
-            // or been released by an earlier disconnect path. Counted as `ok`
-            // because the post-condition (entity absent) is satisfied.
             const isNotFound = err && (err.name === 'EntityNotFoundError'
                 || (err.code && err.code === 'ENTITY_NOT_FOUND')
                 || (err.message && /not found/i.test(err.message)));
@@ -334,98 +347,71 @@ class PresenceService {
         }
     }
 
-    async handleAction(clientId: string, action: string, data: any): Promise<any> {
-        const startTime = Date.now();
-        try {
-            switch (action) {
-                case 'set':
-                    return await this.handleSetPresence(clientId, data);
-                case 'get':
-                    return await this.handleGetPresence(clientId, data);
-                case 'subscribe':
-                    return await this.handleSubscribePresence(clientId, data);
-                case 'unsubscribe':
-                    return await this.handleUnsubscribePresence(clientId, data);
-                case 'heartbeat':
-                    return await this.handleHeartbeat(clientId, data);
-                default:
-                    this.sendError(clientId, `Unknown presence action: ${action}`);
-            }
-        } catch (error) {
-            this.logger.error(`Error handling presence action ${action} for client ${clientId}:`, error);
-            this.sendError(clientId, 'Internal server error');
-        } finally {
-            const duration = Date.now() - startTime;
-            this.logger.info(`[presence] ${action}`, { clientId, channel: data.channel, duration });
-            if (duration > 500) {
-                this.logger.warn(`Slow message handler: presence/${action} took ${duration}ms`, { clientId });
-            }
-        }
-    }
+    // ─── Action handlers — override to add gateway concerns ─────────────────
 
-    async handleSetPresence(clientId: string, { status, metadata = {}, channels = [] }: { status: string; metadata?: any; channels?: string[] }): Promise<void> {
+    async handleSetPresence(
+        clientId: string,
+        payload: { status: string; metadata?: any; channels?: string[] },
+    ): Promise<void> {
+        // Re-do payload validation against the gateway's metadata constants so
+        // the constants/test-mock-friendly path stays identical to the
+        // pre-lift implementation.  validateMetadata in the library uses
+        // its own (env-driven) defaults; gateway uses src/config/constants.
+        const status = payload && payload.status;
         if (!status) {
             this.sendError(clientId, 'Status is required');
             return;
         }
-
-        // Validate status
         const validStatuses = ['online', 'away', 'busy', 'offline'];
         if (!validStatuses.includes(status)) {
             this.sendError(clientId, `Invalid status. Must be one of: ${validStatuses.join(', ')}`);
             return;
         }
+        const metadata = validateMetadata(
+            (payload && payload.metadata) || {},
+            this.logger,
+        );
+        const channels = (payload && payload.channels) || [];
 
-        // Validate metadata for size and key count
-        metadata = validateMetadata(metadata, this.logger);
-
-        const presenceData = {
-            clientId,
-            status,
+        // Delegate the core state mutation + broadcast to the library by
+        // calling super, then shadow-write the resulting in-memory entry.
+        // PresenceEntry will be stamped with the wrapped router's nodeId
+        // (which we proxied through nodeManager).
+        await super.handleSetPresence(clientId, {
+            status: status as any,
             metadata,
             channels,
-            nodeId: this.nodeManager ? this.nodeManager.nodeId : 'local',
-            timestamp: new Date().toISOString(),
-            lastSeen: new Date().toISOString(),
-            lastHeartbeat: Date.now() // Track lastHeartbeat for cleanup
-        };
-
-        // Store presence locally
-        this.clientPresence.set(clientId, presenceData);
-
-        // Shadow-write secondary path (no-op when registry is null).
-        await this._shadowWritePresence(clientId, presenceData);
-
-        // Update channel presence
-        await this.updateChannelPresence(clientId, presenceData, channels);
-
-        // Broadcast presence update
-        await this.broadcastPresenceUpdate(presenceData);
-
-        // Send confirmation to client
-        this.sendToClient(clientId, {
-            type: 'presence',
-            action: 'set',
-            presence: presenceData,
-            timestamp: new Date().toISOString()
         });
 
-        this.logger.info(`Presence set for client ${clientId}: ${status}`);
+        // After super.handleSetPresence completes, the in-memory entry exists.
+        const presenceData = this.clientPresence.get(clientId);
+        if (presenceData) {
+            await this._shadowWritePresence(clientId, presenceData);
+        }
     }
 
-    async handleGetPresence(clientId: string, { targetClientId, channel }: { targetClientId?: string; channel?: string }): Promise<void> {
+    async handleHeartbeat(clientId: string, data: any): Promise<void> {
+        await super.handleHeartbeat(clientId, data);
+        const presenceData = this.clientPresence.get(clientId);
+        if (presenceData) {
+            await this._shadowWritePresence(clientId, presenceData);
+        }
+    }
+
+    async handleGetPresence(
+        clientId: string,
+        { targetClientId, channel }: { targetClientId?: string; channel?: string },
+    ): Promise<void> {
+        // Authoritative-reads only diverges from the library path when a
+        // registry is wired AND the flag is on.  Otherwise super.* serves
+        // the request from the in-memory maps verbatim.
+        if (!this.authoritativeReads || !this.presenceRegistry) {
+            return super.handleGetPresence(clientId, { targetClientId, channel });
+        }
         try {
             let presenceData: any;
-
             if (targetClientId) {
-                // Get specific client's presence. When authoritative-reads
-                // is on AND a registry is wired, consult the registry first
-                // and fall back to the in-memory map only when the registry
-                // returns nothing (resilience: registry miss MUST NOT take
-                // down the live read path).
-                if (this.authoritativeReads && this.presenceRegistry) {
-                    presenceData = this._readClientPresenceFromRegistry(targetClientId);
-                }
+                presenceData = this._readClientPresenceFromRegistry(targetClientId);
                 if (!presenceData) {
                     presenceData = this.clientPresence.get(targetClientId);
                 }
@@ -434,30 +420,22 @@ class PresenceService {
                     return;
                 }
             } else if (channel) {
-                // Get all presence data for a channel. Same registry-first
-                // pattern: an empty registry array OR a registry error
-                // falls through to the in-memory map.
-                if (this.authoritativeReads && this.presenceRegistry) {
-                    const fromRegistry = this._readChannelPresenceFromRegistry(channel);
-                    if (Array.isArray(fromRegistry) && fromRegistry.length > 0) {
-                        presenceData = fromRegistry;
-                    }
-                }
-                if (!presenceData) {
+                const fromRegistry = this._readChannelPresenceFromRegistry(channel);
+                if (Array.isArray(fromRegistry) && fromRegistry.length > 0) {
+                    presenceData = fromRegistry;
+                } else {
                     presenceData = this.getChannelPresence(channel);
                 }
             } else {
                 this.sendError(clientId, 'Either targetClientId or channel is required');
                 return;
             }
-
-            this.sendToClient(clientId, {
+            this.messageRouter.sendToClient(clientId, {
                 type: 'presence',
                 action: 'presence',
                 data: presenceData,
-                timestamp: new Date().toISOString()
+                timestamp: new Date().toISOString(),
             });
-
             this.logger.debug(`Sent presence data to client ${clientId}`);
         } catch (error) {
             this.logger.error(`Error getting presence for client ${clientId}:`, error);
@@ -465,157 +443,112 @@ class PresenceService {
         }
     }
 
-    async handleSubscribePresence(clientId: string, { channel }: { channel: string }): Promise<void> {
-        if (!channel) {
-            this.sendError(clientId, 'Channel is required');
-            return;
-        }
+    async setClientOffline(clientId: string): Promise<void> {
+        // Snapshot the pre-call status — the library mutates the same
+        // PresenceEntry object in place, so a `before/after` reference
+        // comparison would always show the post-mutation state.
+        const before = this.clientPresence.get(clientId);
+        const wasNonOffline = !!(before && before.status !== 'offline');
 
-        try {
-            // Check channel authorization via shared interceptor
-            if (!enforceChannelPermission(this, clientId, channel)) {
-                return;
-            }
+        await super.setClientOffline(clientId);
 
-            if (this.isDistributed) {
-                // Subscribe to presence updates for this channel
-                await this.messageRouter.subscribeToChannel(clientId, `presence:${channel}`);
-            }
-
-            // Send current presence data for the channel
-            const channelPresence = this.getChannelPresence(channel);
-            this.sendToClient(clientId, {
-                type: 'presence',
-                action: 'subscribed',
-                channel,
-                presence: channelPresence,
-                timestamp: new Date().toISOString()
-            });
-
-            this.logger.info(`Client ${clientId} subscribed to presence for channel: ${channel}`);
-        } catch (error) {
-            this.logger.error(`Error subscribing to presence for client ${clientId}:`, error);
-            this.sendError(clientId, 'Failed to subscribe to presence');
+        const after = this.clientPresence.get(clientId);
+        // Only shadow-write when the offline flip actually fired (i.e. the
+        // client was present and not already offline pre-call).  Otherwise
+        // the library is a no-op and so are we.
+        if (wasNonOffline && after && after.status === 'offline') {
+            await this._shadowWritePresence(clientId, after);
         }
     }
 
-    async handleUnsubscribePresence(clientId: string, { channel }: { channel: string }): Promise<void> {
-        if (!channel) {
-            this.sendError(clientId, 'Channel is required');
-            return;
-        }
-
-        if (this.isDistributed) {
-            // Unsubscribe from presence updates for this channel
-            await this.messageRouter.unsubscribeFromChannel(clientId, `presence:${channel}`);
-        }
-
-        this.sendToClient(clientId, {
-            type: 'presence',
-            action: 'unsubscribed',
-            channel,
-            timestamp: new Date().toISOString()
-        });
-
-        this.logger.info(`Client ${clientId} unsubscribed from presence for channel: ${channel}`);
-    }
-
-    async handleHeartbeat(clientId: string, _data: any): Promise<void> {
+    async onClientDisconnect(clientId: string): Promise<void> {
+        // The library schedules its own disconnect-delay timer that clears
+        // local state.  We want the SAME timing semantics, plus a
+        // shadow-release at cleanup time.  Override here: replicate the
+        // library's disconnect logic but inline the shadow-release in the
+        // setTimeout callback.
         const presenceData = this.clientPresence.get(clientId);
-        if (presenceData) {
-            presenceData.lastSeen = new Date().toISOString();
-            presenceData.lastHeartbeat = Date.now(); // Update lastHeartbeat timestamp
-            this.clientPresence.set(clientId, presenceData);
-
-            // Shadow-write secondary path: refreshes the registry entry's TTL.
-            await this._shadowWritePresence(clientId, presenceData);
-        }
-    }
-
-    async updateChannelPresence(clientId: string, presenceData: any, newChannels: string[]): Promise<void> {
-        const oldChannels = this.clientChannels.get(clientId) || new Set<string>();
-        const newChannelSet = new Set(newChannels);
-
-        // Remove from channels no longer in list (O(old_channels))
-        for (const channel of oldChannels) {
-            if (!newChannelSet.has(channel)) {
-                const channelMap = this.channelPresence.get(channel);
-                if (channelMap) {
-                    channelMap.delete(clientId);
-                    if (channelMap.size === 0) this.channelPresence.delete(channel);
-                }
-            }
+        if (!presenceData) {
+            this.logger.debug(`Client ${clientId} disconnected from presence service`);
+            return;
         }
 
-        // Add to new channels
-        for (const channel of newChannels) {
-            if (!this.channelPresence.has(channel)) {
-                this.channelPresence.set(channel, new Map());
-            }
-            this.channelPresence.get(channel)!.set(clientId, presenceData);
-        }
+        // Trigger the offline broadcast + per-channel offline frame via
+        // the library by invoking setClientOffline and the per-channel
+        // fan-out manually.  (We replicate the library's loop because we
+        // also need to schedule shadow-release on cleanup.)
+        await this.setClientOffline(clientId);
 
-        // Update reverse index
-        this.clientChannels.set(clientId, newChannelSet);
-    }
-
-    removeClientFromAllChannels(clientId: string): void {
         const channels = this.clientChannels.get(clientId);
         if (channels) {
+            const offlineMsg = {
+                type: 'presence',
+                action: 'offline',
+                clientId,
+                timestamp: new Date().toISOString(),
+            };
             for (const channel of channels) {
-                const channelMap = this.channelPresence.get(channel);
-                if (channelMap) {
-                    channelMap.delete(clientId);
-                    if (channelMap.size === 0) this.channelPresence.delete(channel);
+                await this.messageRouter.sendToChannel(
+                    `presence:${channel}`,
+                    offlineMsg,
+                    clientId,
+                );
+            }
+        }
+
+        // Clear any prior in-flight timer (R2 bug #2).
+        const prevTimer = this.disconnectTimers.get(clientId);
+        if (prevTimer) {
+            clearTimeout(prevTimer);
+        }
+
+        const timerId = setTimeout(() => {
+            this.clientPresence.delete(clientId);
+            this.removeClientFromAllChannels(clientId);
+            this.disconnectTimers.delete(clientId);
+            // Fire-and-forget shadow-release.  Helper never throws.
+            Promise.resolve(this._shadowReleasePresence(clientId)).catch(() => {});
+        }, PRESENCE_DISCONNECT_DELAY_MS);
+        if ((timerId as any).unref) (timerId as any).unref();
+        this.disconnectTimers.set(clientId, timerId);
+
+        this.logger.debug(`Client ${clientId} disconnected from presence service`);
+    }
+
+    // ─── Mutable timing — override stale-client sweep ───────────────────────
+    //
+    // The library uses its private `staleThresholdMs` field.  Gateway tests
+    // mutate `svc.STALE_THRESHOLD` to force eviction; preserve that contract
+    // by overriding cleanupStaleClients to use the gateway-side property.
+
+    cleanupStaleClients(): void {
+        // Library's `isCleaningUp` is private (and TypeScript-erased so it
+        // is actually visible at runtime).  Read it via cast to keep the
+        // race-safety semantics identical.
+        const self = this as any;
+        if (self.isCleaningUp) return;
+        self.isCleaningUp = true;
+
+        try {
+            const now = Date.now();
+            const entries: Array<[string, any]> = Array.from(this.clientPresence.entries() as Iterable<[string, any]>);
+            let cleaned = 0;
+
+            for (const [clientId] of entries) {
+                const currentEntry = this.clientPresence.get(clientId);
+                if (!currentEntry || now - currentEntry.lastHeartbeat > this.STALE_THRESHOLD) {
+                    this.clientPresence.delete(clientId);
+                    cleaned++;
+                    this.removeClientFromAllChannels(clientId);
                 }
             }
-            this.clientChannels.delete(clientId);
+
+            if (cleaned > 0) {
+                this.logger.info(`Presence cleanup: removed ${cleaned} stale clients`);
+            }
+        } finally {
+            self.isCleaningUp = false;
         }
-    }
-
-    getChannelPresence(channel: string): any[] {
-        const channelPresenceMap = this.channelPresence.get(channel);
-        if (!channelPresenceMap) {
-            return [];
-        }
-
-        return Array.from(channelPresenceMap.values());
-    }
-
-    async broadcastPresenceUpdate(presenceData: any): Promise<void> {
-        const { channels, clientId } = presenceData;
-
-        const message = {
-            type: 'presence',
-            action: 'update',
-            presence: presenceData,
-            timestamp: new Date().toISOString()
-        };
-
-        // Check if Redis is available
-        const redisAvailable = this.messageRouter && this.messageRouter.redisAvailable !== false;
-
-        // messageRouter is always present; local-only mode is not supported.
-        for (const channel of channels) {
-            await this.messageRouter.sendToChannel(
-                `presence:${channel}`,
-                message,
-                clientId
-            );
-        }
-
-        if (!redisAvailable && channels.length > 0) {
-            this.logger.debug(`Redis unavailable, presence update local only`);
-        }
-    }
-
-    startPresenceHeartbeat(): void {
-        this.presenceHeartbeatInterval = setInterval(() => {
-            this.cleanupStalePresence();
-        }, this.heartbeatInterval);
-        if ((this.presenceHeartbeatInterval as any).unref) (this.presenceHeartbeatInterval as any).unref();
-
-        this.logger.debug('Presence heartbeat started');
     }
 
     cleanupStalePresence(): void {
@@ -629,7 +562,6 @@ class PresenceService {
             }
         }
 
-        // Mark stale clients as offline
         for (const clientId of staleClients) {
             this.setClientOffline(clientId);
         }
@@ -639,58 +571,12 @@ class PresenceService {
         }
     }
 
-    cleanupStaleClients(): void {
-        if (this.isCleaningUp) return; // Prevent concurrent cleanup
-        this.isCleaningUp = true;
-
-        try {
-            const now = Date.now();
-            // Snapshot keys to avoid iteration-during-mutation
-            const entries = Array.from(this.clientPresence.entries());
-            let cleaned = 0;
-
-            for (const [clientId] of entries) {
-                // Re-check freshness (heartbeat may have updated during iteration)
-                const currentEntry = this.clientPresence.get(clientId);
-                if (!currentEntry || now - currentEntry.lastHeartbeat > this.STALE_THRESHOLD) {
-                    this.clientPresence.delete(clientId);
-                    cleaned++;
-                    this.removeClientFromAllChannels(clientId);
-                }
-            }
-
-            if (cleaned > 0) {
-                this.logger.info(`Presence cleanup: removed ${cleaned} stale clients`);
-            }
-        } finally {
-            this.isCleaningUp = false;
-        }
-    }
-
-    async setClientOffline(clientId: string): Promise<void> {
-        const presenceData = this.clientPresence.get(clientId);
-        if (presenceData && presenceData.status !== 'offline') {
-            presenceData.status = 'offline';
-            presenceData.timestamp = new Date().toISOString();
-
-            // Shadow-write secondary path: refresh the registry entry with the
-            // new (offline) status. This is the "update" call site.
-            await this._shadowWritePresence(clientId, presenceData);
-
-            // Update channel presence
-            await this.updateChannelPresence(clientId, presenceData, presenceData.channels);
-
-            // Broadcast offline status
-            await this.broadcastPresenceUpdate(presenceData);
-
-            this.logger.debug(`Client ${clientId} marked as offline due to inactivity`);
-        }
-    }
-
-    sendToClient(clientId: string, message: any): void {
-        if (!this.messageRouter) throw new Error('PresenceService: messageRouter is required');
-        this.messageRouter.sendToClient(clientId, message);
-    }
+    // ─── sendError — gateway envelope ───────────────────────────────────────
+    //
+    // The library has its own minimal `{ type: 'error', message }` frame.
+    // Override here to keep the gateway's richer ErrorCodes payload + the
+    // metricsCollector.recordError() side-effect that downstream operator
+    // dashboards consume.
 
     sendError(clientId: string, message: string, errorCode: any = ErrorCodes.SERVICE_INTERNAL_ERROR): void {
         const errorResponse = createErrorResponse(errorCode, message, {
@@ -698,143 +584,36 @@ class PresenceService {
             clientId,
         });
 
-        this.sendToClient(clientId, {
-            type: 'error',
-            service: 'presence',
-            ...errorResponse,
-        });
+        if (this.messageRouter && typeof this.messageRouter.sendToClient === 'function') {
+            this.messageRouter.sendToClient(clientId, {
+                type: 'error',
+                service: 'presence',
+                ...errorResponse,
+            });
+        }
 
-        // Record error metric
         if (this.metricsCollector) {
             this.metricsCollector.recordError(errorCode);
         }
     }
 
-    // Client lifecycle methods
-    async onClientConnect(clientId: string): Promise<void> {
-        // R2 bug #2: if this same clientId is mid-disconnect (session-token
-        // reconnect within PRESENCE_DISCONNECT_DELAY_MS), cancel the pending
-        // cleanup timer so it doesn't fire and wipe the live client's
-        // presence + channel memberships.
-        const pendingTimer = this.disconnectTimers.get(clientId);
-        if (pendingTimer) {
-            clearTimeout(pendingTimer);
-            this.disconnectTimers.delete(clientId);
-            this.logger.debug(`Cancelled pending disconnect timer for reconnected client ${clientId}`);
-        }
-
-        // Set initial presence as online
-        await this.handleSetPresence(clientId, {
-            status: 'online',
-            metadata: { connected: true },
-            channels: []
-        });
-
-        this.logger.debug(`Client ${clientId} connected to presence service`);
-    }
-
-    // Alias for server.js handleClientDisconnect which calls service.handleDisconnect()
-    async handleDisconnect(clientId: string): Promise<void> {
-        return this.onClientDisconnect(clientId);
-    }
-
-    async onClientDisconnect(clientId: string): Promise<void> {
-        // Set client as offline and broadcast to remaining users
-        const presenceData = this.clientPresence.get(clientId);
-        if (presenceData) {
-            await this.setClientOffline(clientId);
-
-            // Broadcast offline status to all channel subscribers
-            const channels = this.clientChannels.get(clientId);
-            if (channels) {
-                const offlineMsg = {
-                    type: 'presence',
-                    action: 'offline',
-                    clientId,
-                    timestamp: new Date().toISOString()
-                };
-                for (const channel of channels) {
-                    await this.messageRouter.sendToChannel(
-                        `presence:${channel}`,
-                        offlineMsg,
-                        clientId
-                    );
-                }
-            }
-
-            // R2 bug #2: clear any prior in-flight timer for this clientId
-            // before scheduling a new one (prevents timer leak under rapid
-            // disconnect cycles).
-            const prevTimer = this.disconnectTimers.get(clientId);
-            if (prevTimer) {
-                clearTimeout(prevTimer);
-            }
-
-            // Clean up after a delay to allow for reconnections
-            const timerId = setTimeout(() => {
-                this.clientPresence.delete(clientId);
-                this.removeClientFromAllChannels(clientId);
-                this.disconnectTimers.delete(clientId);
-
-                // Shadow-release secondary path (fire-and-forget; the helper
-                // never throws). No-op when the registry is null.
-                Promise.resolve(this._shadowReleasePresence(clientId)).catch(() => {});
-            }, PRESENCE_DISCONNECT_DELAY_MS);
-            // R2 bug #5: unref so a pending disconnect-cleanup timer does
-            // not hold the event loop open past graceful shutdown.
-            if ((timerId as any).unref) (timerId as any).unref();
-            this.disconnectTimers.set(clientId, timerId);
-        }
-
-        this.logger.debug(`Client ${clientId} disconnected from presence service`);
-    }
-
-    // -----------------------------------------------------------------
-    // Wave 4c: ownership-cleanup integration
-    // -----------------------------------------------------------------
-    //
-    // When this node loses ownership of a room, the
-    // ownership-cleanup-coordinator dispatches `onLost(roomId)`. The
-    // presence service's local per-room state lives in the in-memory
-    // maps below (channelPresence, clientChannels, clientPresence's
-    // per-client `channels` array). The presence service does NOT
-    // directly populate Redis keys keyed by channel/room — Redis fan-out
-    // is handled via messageRouter pub/sub channels, which are
-    // subscription-based and not owned by this service. So the flush is
-    // purely an in-memory eviction.
-    //
-    // FOLLOW-UP: the original Wave 4c spec called out a (nodeId, roomId)
-    // keying scheme for presence Redis state. This dispatch deliberately
-    // does NOT change the existing keying — that refactor is too
-    // invasive for this slice and is deferred to a future agent. Today,
-    // because this service holds no node-scoped Redis keys of its own,
-    // the in-memory flush is sufficient and safe. If presence later
-    // adopts a Redis ZADD/HSET scheme, _flushRoomPresence must also
-    // issue DELETEs for keys this node populated.
+    // ─── Ownership-cleanup-coordinator integration ──────────────────────────
 
     /**
-     * Flush all local presence state for a room.
-     *
-     * Removes per-room entries from channelPresence (the room->client
-     * map), strips the room from each affected client's clientChannels
-     * reverse index, and updates the client's stored `channels` array.
-     * Does NOT delete clientPresence entries themselves — a client can
-     * be present in other rooms on this node and those subscriptions
-     * remain valid.
-     *
-     * @param {string} roomId
-     * @returns {Promise<void>}
-     * @private
+     * Flush all local presence state for a room.  Removes per-room entries
+     * from channelPresence, strips the room from each affected client's
+     * clientChannels reverse index, and updates the client's stored
+     * `channels` array.  Does NOT delete clientPresence entries themselves
+     * — a client can be present in other rooms on this node and those
+     * subscriptions remain valid.
      */
     async _flushRoomPresence(roomId: string): Promise<void> {
         if (!roomId) return;
 
         let cleared = 0;
-
         const channelMap = this.channelPresence.get(roomId);
         if (channelMap) {
             cleared = channelMap.size;
-            // Strip this room from each affected client's reverse index.
             for (const clientId of channelMap.keys()) {
                 const set = this.clientChannels.get(clientId);
                 if (set) {
@@ -843,8 +622,6 @@ class PresenceService {
                         this.clientChannels.delete(clientId);
                     }
                 }
-                // Update the client's presenceData.channels list so a
-                // subsequent broadcast doesn't re-target the lost room.
                 const presenceData = this.clientPresence.get(clientId);
                 if (presenceData && Array.isArray(presenceData.channels)) {
                     presenceData.channels = presenceData.channels.filter((c: string) => c !== roomId);
@@ -854,21 +631,14 @@ class PresenceService {
         }
 
         this.logger.info(
-            `presence-service flushed roomId ${roomId} (${cleared} entries cleared)`
+            `presence-service flushed roomId ${roomId} (${cleared} entries cleared)`,
         );
     }
 
     /**
      * Register this service's ownership cleanup handler with the
-     * coordinator. Idempotent — safe to call more than once. Should be
-     * invoked once from server.js startup. When the ownership feature
-     * flag is off the coordinator's start() is a no-op so the handler
-     * we register here is never invoked, preserving byte-identical
-     * flag-off behaviour.
-     *
-     * The coordinator's registerCleanupHandler() uses Map.set() under
-     * the hood, so re-registration cleanly overrides the W2 stub
-     * handler installed at coordinator construction.
+     * coordinator.  Idempotent.  When the ownership flag is off the
+     * coordinator's start() is a no-op so the handler is never invoked.
      */
     registerOwnershipHandlers(): void {
         if (this._ownershipHandlersRegistered) return;
@@ -880,9 +650,7 @@ class PresenceService {
             coordinator.registerCleanupHandler('presence', {
                 onLost: async (roomId: string) => this._flushRoomPresence(roomId),
                 onGained: async (_roomId: string) => {
-                    // Presence rehydrates from connected clients
-                    // naturally as their next heartbeat / set arrives.
-                    // Nothing to do here.
+                    // Presence rehydrates naturally from the next heartbeat / set.
                 },
             });
             this._ownershipHandlersRegistered = true;
@@ -894,46 +662,18 @@ class PresenceService {
         }
     }
 
-    // Service lifecycle methods
-    async shutdown(): Promise<void> {
-        // Stop heartbeat
-        if (this.presenceHeartbeatInterval) {
-            clearInterval(this.presenceHeartbeatInterval);
-            this.presenceHeartbeatInterval = null;
-        }
+    // ─── Stats — preserve isDistributed field ───────────────────────────────
 
-        // Stop cleanup interval
-        if (this.cleanupInterval) {
-            clearInterval(this.cleanupInterval);
-            this.cleanupInterval = null;
-        }
-
-        // Clear all disconnect delay timers
-        for (const timerId of this.disconnectTimers.values()) {
-            clearTimeout(timerId);
-        }
-        this.disconnectTimers.clear();
-
-        // Clear all data
-        this.clientPresence.clear();
-        this.channelPresence.clear();
-        this.clientChannels.clear();
-
-        this.logger.info('Presence service shutdown complete');
-    }
-
-    // Utility methods for debugging/monitoring
-    getStats(): object {
-        const statusCounts: Record<string, number> = {};
-        for (const presenceData of this.clientPresence.values()) {
-            statusCounts[presenceData.status] = (statusCounts[presenceData.status] || 0) + 1;
-        }
-
+    getStats(): {
+        connectedClients: number;
+        activeChannels: number;
+        statusBreakdown: Record<string, number>;
+        isDistributed: boolean;
+    } {
+        const base = super.getStats();
         return {
-            connectedClients: this.clientPresence.size,
-            activeChannels: this.channelPresence.size,
-            statusBreakdown: statusCounts,
-            isDistributed: this.isDistributed
+            ...base,
+            isDistributed: this.isDistributed,
         };
     }
 }
