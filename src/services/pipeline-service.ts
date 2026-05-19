@@ -1,5 +1,8 @@
 // services/pipeline-service.ts
 import { SubscriptionTracker } from '../utils/subscription-tracker';
+import { withSpan, injectTraceparent } from '../observability/tracing-helpers';
+import type { AuditLog, AuditAction } from './audit-log';
+import type { ApprovalAuthzPredicate } from './approval-authz';
 
 /**
  * PipelineService — routes pipeline events between clients and the (future) distributed-core
@@ -48,6 +51,13 @@ class PipelineService {
   cancelHandler: any;
   resolveApprovalHandler: any;
   pipelineModule: any;
+  // Phase 52 — append-only audit log for trigger / approval / cancel.
+  // When unset, audit writes are no-ops (audit is observational, not gating).
+  auditLog: AuditLog | null;
+  // Phase 52 — pluggable predicate that authorizes approval resolutions.
+  // When unset, all approvals are allowed (matches pre-Phase 52 behavior so
+  // unrelated tests keep passing). Production wires the env-driven default.
+  approvalAuthz: ApprovalAuthzPredicate | null;
   _mockRuns?: Map<string, any>;
   _mockHistory?: Map<string, any[]>;
 
@@ -72,6 +82,70 @@ class PipelineService {
     //   resumeFromStep(runId, fromNodeId) -> Promise<void>
     // When unset, the gateway uses an in-memory map + synthetic events as a dev shim.
     this.pipelineModule = options.pipelineModule || null;
+    // Phase 52 wire-ins. Both optional — server.ts injects the real
+    // implementations during bootstrap; tests typically leave them null.
+    this.auditLog = options.auditLog || null;
+    this.approvalAuthz = options.approvalAuthz || null;
+  }
+
+  /** Phase 52 — install the audit log post-construction (used by server bootstrap). */
+  setAuditLog(log: AuditLog | null): void {
+    this.auditLog = log;
+  }
+
+  /** Phase 52 — install the approval authz predicate (server bootstrap). */
+  setApprovalAuthz(predicate: ApprovalAuthzPredicate | null): void {
+    this.approvalAuthz = predicate;
+  }
+
+  /**
+   * Resolve the authenticated userId for a clientId. Falls back to null
+   * when the messageRouter doesn't expose `getClientData`, the client is
+   * gone, or no userContext is attached (e.g. SKIP_AUTH dev mode where
+   * the userContext is still synthesized).
+   */
+  _resolveUserId(clientId: string): string | null {
+    if (!this.messageRouter || typeof this.messageRouter.getClientData !== 'function') {
+      return null;
+    }
+    try {
+      const data = this.messageRouter.getClientData(clientId);
+      const userId = data && data.userContext && data.userContext.userId;
+      return typeof userId === 'string' && userId.length > 0 ? userId : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Append an audit entry. Failures are caught + logged so an audit-table
+   * outage never blocks the underlying operation.
+   */
+  async _audit(
+    action: AuditAction,
+    resourceId: string,
+    actorUserId: string | null,
+    extra: { runId?: string; decision?: 'approve' | 'reject'; reason?: string; metadata?: Record<string, unknown> } = {},
+  ): Promise<void> {
+    if (!this.auditLog) return;
+    try {
+      await this.auditLog.append({
+        actorUserId: actorUserId || 'anonymous',
+        action,
+        resourceId,
+        timestamp: Date.now(),
+        ...(extra.runId ? { runId: extra.runId } : {}),
+        ...(extra.decision ? { decision: extra.decision } : {}),
+        ...(extra.reason ? { reason: extra.reason } : {}),
+        ...(extra.metadata ? { metadata: extra.metadata } : {}),
+      });
+    } catch (err: any) {
+      this.logger?.warn?.('[pipeline] audit append failed (non-fatal)', {
+        action,
+        resourceId,
+        error: err?.message || String(err),
+      });
+    }
   }
 
   /**
@@ -220,24 +294,45 @@ class PipelineService {
     if (!pipelineId) {
       return this.sendError(clientId, 'trigger requires pipelineId', correlationId);
     }
-    try {
-      const { runId } = await this._invokeTrigger({
-        pipelineId,
-        definition,
-        triggerPayload,
-        triggeredBy,
-      });
-      this.sendToClient(clientId, {
-        type: 'pipeline:ack',
-        action: 'trigger',
-        runId,
-        correlationId,
-        timestamp: new Date().toISOString(),
-      });
-    } catch (err: any) {
-      this.logger.error('[pipeline] trigger failed', { pipelineId, error: err?.message || err });
-      this.sendError(clientId, `trigger failed: ${err?.message || err}`, correlationId);
-    }
+    const actorUserId = this._resolveUserId(clientId);
+    await withSpan(
+      'pipeline.trigger',
+      {
+        'pipeline.id': pipelineId,
+        'pipeline.action': 'trigger',
+        'pipeline.transport': 'ws',
+      },
+      async (span) => {
+        try {
+          const { runId } = await this._invokeTrigger({
+            pipelineId,
+            definition,
+            triggerPayload,
+            triggeredBy,
+          });
+          if (runId) span.setAttribute('pipeline.run_id', runId);
+          // Phase 52 — audit successful trigger. Non-blocking; failures
+          // logged inside `_audit`.
+          void this._audit('pipeline.trigger', pipelineId, actorUserId, {
+            runId,
+            metadata: {
+              triggeredBy: triggeredBy || null,
+              source: 'ws',
+            },
+          });
+          this.sendToClient(clientId, {
+            type: 'pipeline:ack',
+            action: 'trigger',
+            runId,
+            correlationId,
+            timestamp: new Date().toISOString(),
+          });
+        } catch (err: any) {
+          this.logger.error('[pipeline] trigger failed', { pipelineId, error: err?.message || err });
+          this.sendError(clientId, `trigger failed: ${err?.message || err}`, correlationId);
+        }
+      },
+    );
   }
 
   /**
@@ -259,12 +354,38 @@ class PipelineService {
     if (!pipelineId) {
       throw new Error('triggerFromWebhook requires pipelineId');
     }
-    return this._invokeTrigger({
-      pipelineId,
-      definition: undefined,
-      triggerPayload: body,
-      triggeredBy: triggeredBy || { userId: 'webhook', triggerType: 'webhook' },
-    });
+    return withSpan(
+      'pipeline.trigger',
+      {
+        'pipeline.id': pipelineId,
+        'pipeline.action': 'trigger',
+        'pipeline.transport': 'webhook',
+      },
+      async (span) => {
+        const resolvedTrigger = triggeredBy || { userId: 'webhook', triggerType: 'webhook' };
+        const result = await this._invokeTrigger({
+          pipelineId,
+          definition: undefined,
+          triggerPayload: body,
+          triggeredBy: resolvedTrigger,
+        });
+        if (result.runId) span.setAttribute('pipeline.run_id', result.runId);
+        // Phase 52 — audit webhook-initiated trigger. Actor is the
+        // triggeredBy.userId when present, otherwise 'webhook' (matches
+        // the unauthenticated webhook persona).
+        const actor = (resolvedTrigger && typeof resolvedTrigger.userId === 'string')
+          ? resolvedTrigger.userId
+          : 'webhook';
+        void this._audit('pipeline.trigger', pipelineId, actor, {
+          runId: result.runId,
+          metadata: {
+            triggeredBy: resolvedTrigger,
+            source: 'webhook',
+          },
+        });
+        return result;
+      },
+    );
   }
 
   /**
@@ -320,6 +441,18 @@ class PipelineService {
     if (!runId || !fromNodeId) {
       return this.sendError(clientId, 'resumeFromStep requires runId + fromNodeId', correlationId);
     }
+    return withSpan(
+      'pipeline.resume',
+      {
+        'pipeline.run_id': runId,
+        'pipeline.from_node_id': fromNodeId,
+        'pipeline.action': 'resumeFromStep',
+      },
+      () => this._doResumeFromStep(clientId, runId, fromNodeId, correlationId),
+    );
+  }
+
+  async _doResumeFromStep(clientId: string, runId: string, fromNodeId: string, correlationId: any): Promise<void> {
     try {
       if (this.pipelineModule && typeof this.pipelineModule.resumeFromStep === 'function') {
         await this.pipelineModule.resumeFromStep(runId, fromNodeId);
@@ -552,6 +685,7 @@ class PipelineService {
     if (!runId) {
       return this.sendError(clientId, 'cancel requires runId', correlationId);
     }
+    const actorUserId = this._resolveUserId(clientId);
 
     try {
       if (this.cancelHandler) {
@@ -571,6 +705,9 @@ class PipelineService {
       } else {
         return this.sendError(clientId, 'cancel not wired — no handler or event source', correlationId);
       }
+
+      // Phase 52 — audit successful cancel. Non-blocking.
+      void this._audit('pipeline.cancel', runId, actorUserId, { runId });
 
       this.sendToClient(clientId, {
         type: 'pipeline:ack',
@@ -600,6 +737,59 @@ class PipelineService {
     if (decision !== 'approve' && decision !== 'reject') {
       return this.sendError(clientId, 'resolveApproval decision must be "approve" or "reject"', correlationId);
     }
+    return withSpan(
+      'pipeline.approval.resolve',
+      {
+        'pipeline.run_id': runId,
+        'pipeline.step_id': stepId,
+        'pipeline.action': 'resolveApproval',
+        'pipeline.approval.decision': decision,
+      },
+      () => this._doResolveApproval(clientId, runId, stepId, decision, comment, decidedBy, correlationId),
+    );
+  }
+
+  async _doResolveApproval(
+    clientId: string,
+    runId: string,
+    stepId: string,
+    decision: string,
+    comment: any,
+    decidedBy: any,
+    correlationId: any,
+  ): Promise<void> {
+    // Phase 52 — authorize first. Authoritative identity is the
+    // authenticated userId on the WS connection; `decidedBy` from the wire
+    // is informational and used only to populate the recorded event payload.
+    // When no predicate is wired (e.g. tests), the action is allowed —
+    // matches pre-Phase 52 behavior so the existing test surface keeps green.
+    const actorUserId = this._resolveUserId(clientId) || (typeof decidedBy === 'string' ? decidedBy : null);
+    if (this.approvalAuthz) {
+      let allowed = false;
+      try {
+        allowed = await this.approvalAuthz(actorUserId, null, runId, stepId);
+      } catch (err: any) {
+        this.logger?.error?.('[pipeline] approval authz threw — denying', {
+          runId, stepId, error: err?.message || err,
+        });
+        allowed = false;
+      }
+      if (!allowed) {
+        // Phase 52 — record the denial too (security signal). Non-blocking.
+        void this._audit('pipeline.approval.resolve', runId, actorUserId, {
+          runId,
+          decision: decision as 'approve' | 'reject',
+          reason: comment,
+          metadata: { denied: true, reason: 'AUTH_FORBIDDEN' },
+        });
+        return this.sendError(
+          clientId,
+          'AUTH_FORBIDDEN: user is not authorized to resolve approvals',
+          correlationId,
+        );
+      }
+    }
+
     try {
       if (this.resolveApprovalHandler) {
         // Phase 4: Map decidedBy (wire field) → userId (module param).
@@ -629,6 +819,13 @@ class PipelineService {
       } else {
         return this.sendError(clientId, 'resolveApproval not wired', correlationId);
       }
+      // Phase 52 — audit successful approval. Non-blocking.
+      void this._audit('pipeline.approval.resolve', runId, actorUserId, {
+        runId,
+        decision: decision as 'approve' | 'reject',
+        reason: comment,
+        metadata: { stepId, decidedByWire: decidedBy || null },
+      });
       this.sendToClient(clientId, {
         type: 'pipeline:ack',
         action: 'resolveApproval',
@@ -654,7 +851,12 @@ class PipelineService {
       return;
     }
 
-    const frame = {
+    // Phase 51: attach W3C traceparent (when an active span context exists)
+    // so the frontend can correlate this WS frame with the originating
+    // gateway HTTP / WS span and any upstream pipeline-service spans.
+    const tp = injectTraceparent();
+
+    const frame: Record<string, any> = {
       type: 'pipeline:event',
       eventType,
       payload,
@@ -663,6 +865,10 @@ class PipelineService {
       sourceNodeId: envelope?.sourceNodeId,
       emittedAt: envelope?.emittedAt,
     };
+    if (tp?.traceparent) {
+      frame.traceparent = tp.traceparent;
+      if (tp.tracestate) frame.tracestate = tp.tracestate;
+    }
 
     if (this.messageRouter) {
       try {

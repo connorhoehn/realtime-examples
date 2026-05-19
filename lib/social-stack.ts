@@ -118,6 +118,14 @@ export class SocialStack extends Stack {
     // reject, cancel, webhook, executor lifecycle). Caller-generated ULID
     // `auditId` is the PK. `ttlEpoch` (unix-seconds) drives DDB native TTL
     // — rows expire 30d after write (configurable in audit-repository.ts).
+    //
+    // Phase 52 (gateway) — the websocket-gateway also writes here via
+    // src/services/audit-log.ts. The table name can be overridden per
+    // service via the PIPELINE_AUDIT_LOG_TABLE env var; defaults to the
+    // same `pipeline-audit` table so platform-api + gateway share the
+    // audit trail. The Phase 52 row shape mirrors platform-api's
+    // `actorUserId / pipelineId / runId / timestamp` keys so all GSIs
+    // already wired below serve both producers.
     const pipelineAuditTable = new Table(this, 'PipelineAuditTable', {
       tableName: 'pipeline-audit',
       partitionKey: { name: 'auditId', type: AttributeType.STRING },

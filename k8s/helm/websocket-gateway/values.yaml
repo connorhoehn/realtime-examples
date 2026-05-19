@@ -58,6 +58,20 @@ gateway:
     # rather than editing this file so the choice is per-machine.
     CLAUDE_CODE_USE_BEDROCK: ""
     HOME: /home/websocket
+    # ── Phase 52: pipeline audit + approval moderation ────────────────
+    # `PIPELINE_AUDIT_LOG_TABLE` overrides the DDB table name used for
+    # the append-only pipeline audit log. Unset → defaults to
+    # `pipeline-audit` (defined in lib/social-stack.ts). Local dev
+    # respects DDB_TABLE_PREFIX automatically.
+    PIPELINE_AUDIT_LOG_TABLE: ""
+    # `PIPELINE_APPROVERS` is a comma-separated list of userIds allowed
+    # to resolve approval requests (approve/reject) via the WS
+    # `resolveApproval` action. When unset OR empty: the gateway
+    # default-denies in production (NODE_ENV=production) and
+    # default-allows in dev/test. Set this before flipping NODE_ENV to
+    # production or all approval traffic will be rejected with
+    # AUTH_FORBIDDEN. Example: "alice@example.com,bob@example.com"
+    PIPELINE_APPROVERS: ""
   extraVolumes: []
   extraVolumeMounts:
     - name: aws-creds
@@ -91,6 +105,19 @@ platformApi:
     PIPELINE_LLM_AWS_REGION: us-west-2
     PIPELINE_PUBSUB_MODE: redis
     CLAUDE_CODE_USE_BEDROCK: ""
+    # VIDEO_API_URL — cross-namespace by design.
+    # Points at the SFU service (port 3001) rendered by the sibling
+    # live-video-streaming repo's chart at
+    # ../../../live-video-streaming/k8s/base/sfu.yaml, which owns the
+    # `live-streaming` namespace + `sfu` headless Service. This chart
+    # does NOT render that target — the URL is only reachable when LVS
+    # is also deployed to the same cluster. Consumer is
+    # platform-api/src/lib/video-auth.ts → routes/videoSessions.ts
+    # (channel + participant-token minting). If LVS is not present,
+    # video routes will fail to reach the SFU. The wsg-test overlay
+    # (k8s/test/platform-api.yaml) intentionally sets VIDEO_API_URL=""
+    # because that namespace does not run LVS — video routes are
+    # expected to degrade rather than dial a missing service.
     VIDEO_API_URL: "http://sfu.live-streaming.svc.cluster.local:3001"
     # NOTE: EVENT_CATALOG_URL intentionally unset. Gateway + platform-api
     # use the library-only event-catalog adoption pattern (in-process

@@ -1,5 +1,12 @@
 // server.ts - Distributed WebSocket Gateway with Node Sharding
 // v3 — gateway-side PipelineModule deleted; pipeline-relay installed (task #2200)
+//
+// IMPORTANT: ./tracing must be the very first import so OpenTelemetry's
+// auto-instrumentation can monkey-patch http/ws/etc. before any of the
+// modules below require() them. See platform-api/src/index.ts for the
+// reference pattern.
+// eslint-disable-next-line import/order
+import './tracing';
 import * as WebSocket from 'ws';
 import * as redis from 'redis';
 import * as http from 'http';
@@ -71,6 +78,7 @@ import { IngestBridge } from './ingest-bridge/ingest-bridge';
 
 // Utilities
 import { createDynamoClient } from './utils/dynamo-client';
+import { assertRedisAvailableInProd } from './utils/redis-startup-check';
 
 // Middleware
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -194,6 +202,16 @@ class DistributedWebSocketServer {
 
         // Initialize Redis connections
         await this.initializeRedis();
+
+        // Phase 53 — assert Redis is reachable when running in production.
+        // In prod (NODE_ENV=production OR REDIS_REQUIRED=true) this PINGs
+        // the publisher and exits the process if the ping fails or times
+        // out within 5s — masking outages with "standalone mode" hid real
+        // problems for too long. Dev/test continues to allow standalone.
+        await assertRedisAvailableInProd({
+            redisClient: this.redisPublisher,
+            logger: this.logger,
+        });
 
         this.nodeManager = new NodeManager(this.redisPublisher, this.logger);
         await this.nodeManager.registerNode();
@@ -409,12 +427,31 @@ class DistributedWebSocketServer {
             );
         }
 
+        // Phase 52 — append-only audit log + env-driven approval allowlist.
+        // Both are observational / pluggable so we always construct them; the
+        // audit log silently degrades to an in-memory Map when no DDB client
+        // is wired (tests), and the authz predicate falls back to NODE_ENV
+        // semantics when PIPELINE_APPROVERS is unset.
+        // eslint-disable-next-line global-require, @typescript-eslint/no-var-requires
+        const { AuditLog } = require('./services/audit-log') as typeof import('./services/audit-log');
+        // eslint-disable-next-line global-require, @typescript-eslint/no-var-requires
+        const { createDefaultApprovalAuthz } = require('./services/approval-authz') as typeof import('./services/approval-authz');
+        // eslint-disable-next-line global-require, @typescript-eslint/no-var-requires
+        const { tableName } = require('./lib/ddb-table-name') as typeof import('./lib/ddb-table-name');
+        const auditTable = process.env.PIPELINE_AUDIT_LOG_TABLE || tableName('pipeline-audit');
+        const auditLog = new AuditLog(this.dynamoClient || null, auditTable, { logger: this.logger });
+        const approvalAuthz = createDefaultApprovalAuthz({ logger: this.logger });
+
         // Pipeline service
         const pipelineService = new PipelineService(
             this.messageRouter,
             this.logger,
             this.metricsCollector,
-            { eventSource: this.pipelineEventSource },
+            {
+                eventSource: this.pipelineEventSource,
+                auditLog,
+                approvalAuthz,
+            },
         );
         this.services.set('pipeline', pipelineService);
         this.logger.info('✅ Pipeline service initialized (stub — Phase 4 integration pending)');

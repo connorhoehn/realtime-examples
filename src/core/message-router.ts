@@ -518,11 +518,28 @@ class MessageRouter {
       // Detect message type for rate limiting
       const messageType = this.rateLimiter.detectMessageType(message);
 
-      // Check rate limit
-      const rateLimitResult = await this.rateLimiter.checkLimit(clientId, messageType);
+      // Phase 53 — pull userId from the registered local-client metadata so
+      // the rate limiter can apply per-user (cross-connection) admission in
+      // addition to per-client. Falls back to legacy per-client-only behavior
+      // when the client isn't registered yet or has no userContext.
+      const clientEntry: any = this.localClients.get(clientId);
+      const userId: string | null = clientEntry
+        && clientEntry.metadata
+        && clientEntry.metadata.userContext
+        && clientEntry.metadata.userContext.userId
+          ? clientEntry.metadata.userContext.userId
+          : null;
+
+      // Check rate limit (per-client + per-user when userId present)
+      const rateLimitResult = await this.rateLimiter.checkLimit(
+        clientId,
+        messageType,
+        userId ? { userId } : undefined,
+      );
       if (!rateLimitResult.allowed) {
+        const dim = rateLimitResult.deniedBy === 'user' ? 'per-user' : 'per-client';
         this.sendError(clientId, 'RATE_LIMIT_EXCEEDED',
-          `Rate limit exceeded: ${rateLimitResult.current}/${rateLimitResult.limit} msgs/sec`);
+          `Rate limit exceeded (${dim}): ${rateLimitResult.current}/${rateLimitResult.limit} msgs/sec`);
         return null;
       }
 

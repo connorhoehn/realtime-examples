@@ -1,5 +1,8 @@
 // pipeline-bridge/pipeline-bridge.ts
 import { DEPRECATED_DUAL_EMIT_ALIASES as EC_DEPRECATED_DUAL_EMIT_ALIASES } from '@connorhoehn/event-catalog';
+import { trace, context, SpanStatusCode } from '@opentelemetry/api';
+
+const BRIDGE_TRACER = trace.getTracer('websocket-gateway');
 
 /**
  * PipelineBridge — subscribes to a pipeline event source and forwards each
@@ -531,21 +534,41 @@ class PipelineBridge {
   }
 
   _emit(channel: string, eventType: string, payload: object, envelope?: any): void {
+    // Phase 51: wrap fan-out in a span so the active context (carried into
+    // the WS frame via PipelineService.emitEvent → injectTraceparent) has a
+    // meaningful traceparent value. When OTel is disabled this is a no-op
+    // tracer and the span is essentially free.
+    const runId = (payload && typeof payload === 'object' && (payload as any).runId) || undefined;
+    const span = BRIDGE_TRACER.startSpan('pipeline.bridge.emit', {
+      attributes: {
+        'pipeline.channel': channel,
+        'pipeline.event_type': eventType,
+        ...(runId ? { 'pipeline.run_id': runId } : {}),
+      },
+    });
+    const ctx = trace.setSpan(context.active(), span);
     try {
-      const maybePromise = this.pipelineService.emitEvent(channel, eventType, payload, envelope);
-      if (maybePromise && typeof maybePromise.catch === 'function') {
-        maybePromise.catch((err: any) => {
+      context.with(ctx, () => {
+        try {
+          const maybePromise = this.pipelineService.emitEvent(channel, eventType, payload, envelope);
+          if (maybePromise && typeof maybePromise.catch === 'function') {
+            maybePromise.catch((err: any) => {
+              this.logger.error?.(
+                `[pipeline-bridge] emitEvent rejected for channel=${channel} eventType=${eventType}:`,
+                err?.message || err,
+              );
+            });
+          }
+        } catch (err: any) {
+          span.setStatus({ code: SpanStatusCode.ERROR, message: err?.message ?? String(err) });
           this.logger.error?.(
-            `[pipeline-bridge] emitEvent rejected for channel=${channel} eventType=${eventType}:`,
-            err?.message || err
+            `[pipeline-bridge] emitEvent threw for channel=${channel} eventType=${eventType}:`,
+            err?.message || err,
           );
-        });
-      }
-    } catch (err: any) {
-      this.logger.error?.(
-        `[pipeline-bridge] emitEvent threw for channel=${channel} eventType=${eventType}:`,
-        err?.message || err
-      );
+        }
+      });
+    } finally {
+      span.end();
     }
   }
 }

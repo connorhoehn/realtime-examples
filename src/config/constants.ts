@@ -45,6 +45,24 @@ export const RATE_LIMITS: Record<string, number> = {
     general: 100,
 };
 
+/**
+ * Phase 53 — per-user (cross-connection) rate limits. Applied as a second
+ * dimension in addition to the existing per-client limits above. A single
+ * userId opening N WebSocket connections cannot exceed these limits in
+ * aggregate — preventing fan-out bypass of the per-client cap.
+ *
+ * Defaults sized so legitimate clients are unaffected: ~60 reads/sec/user
+ * across all read-shaped frames is well above normal interactive usage but
+ * still slams the brakes on a runaway script holding many sessions open.
+ * Tune via the env-config layer once operator telemetry is in.
+ */
+export const PER_USER_RATE_LIMITS: Record<string, number> = {
+    cursor: 60,    // 60/sec/user across all their connections
+    crdt: 800,     // CRDT updates can legitimately burst
+    awareness: 80,
+    general: 60,   // ~60 read-shaped actions/sec/user
+};
+
 /** Rate limiter cleanup interval — remove stale buckets (ms). */
 export const RATE_LIMIT_CLEANUP_INTERVAL_MS = 60000;
 
