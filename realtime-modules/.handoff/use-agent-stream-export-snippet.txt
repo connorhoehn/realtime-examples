@@ -1,0 +1,66 @@
+Phase 2 — wire useAgentStream into realtime-modules barrel exports.
+
+This hook is shipped at src/client/useAgentStream.ts but is NOT yet exported
+from the public surface. Phase 2 should add the lines below.
+
+================================================================================
+1. realtime-modules/src/client/index.ts — append:
+================================================================================
+
+export { useAgentStream } from './useAgentStream';
+export type {
+  UseAgentStreamOptions,
+  UseAgentStreamReturn,
+  Message,
+  ToolCall,
+  BuildBody,
+} from './useAgentStream';
+
+================================================================================
+2. realtime-modules/CHANGELOG.md — under the next unreleased version:
+================================================================================
+
+### Added
+- `useAgentStream` React hook in `./client` subpath. Consumes AG-UI v0.1.x
+  SSE produced by `agentStreamMiddleware`. Returns
+  `{ messages, streamingText, activeToolCalls, sessionId, isStreaming,
+  error, sendMessage, reset, loadHistory }`. Replaces hand-rolled FE hooks
+  like OrgIQ's `useAgUiStream.ts` (~188 LOC) with a single library import.
+  Pairs with the server-side emitter shipped earlier.
+
+================================================================================
+3. realtime-modules/package.json — version bump (Phase 2 decides cadence).
+================================================================================
+
+Bump 0.1.0 → 0.2.0 (minor — additive, no breaking changes).
+
+================================================================================
+4. OrgIQ consumer migration (separate task, not this phase).
+================================================================================
+
+In aws-agentcore/portal:
+
+  // BEFORE
+  import { useAgUiStream } from '../hooks/useAgUiStream';
+  const { messages, isStreaming, streamingText, activeToolCalls,
+          error, sessionId, sendMessage, reset, loadHistory } =
+    useAgUiStream('/api/agents/search/invoke');
+
+  // AFTER
+  import { useAgentStream } from '@connorhoehn/realtime-modules/client';
+  const { messages, isStreaming, streamingText, activeToolCalls,
+          error, sessionId, sendMessage, reset, loadHistory } =
+    useAgentStream({ url: '/api/agents/search/invoke' });
+
+Drift to flag during migration:
+- `loadHistory(sid, msgs)` (OrgIQ — 2 args, caller supplies msgs) is now
+  `loadHistory(sid)` (library — fetches via `historyFetch` option, or
+  becomes a session-only switch). Migration must either:
+    (a) pass `historyFetch: async (sid) => fetchHistoryFromBackend(sid)`
+        in the hook options, OR
+    (b) replace the `loadHistory(sid, msgs)` call with a `reset()` followed
+        by `setMessages` if OrgIQ holds the history fetch elsewhere.
+- `sendMessage(text, opts)` (OrgIQ had an optional `selection` 2nd arg) is
+  now `sendMessage(text)`. Selection should be supplied via the
+  `buildBody: (text, ctx) => ({ message: text, selection: ... })` option
+  on the hook instead. This keeps the hook surface generic.
