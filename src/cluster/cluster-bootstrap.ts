@@ -11,6 +11,7 @@
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const Logger = require('../utils/logger');
+import { IS_TEST_ENV } from 'distributed-core';
 
 /**
  * Returns true iff the WSG_ENABLE_OWNERSHIP_ROUTING flag is set to a truthy
@@ -59,8 +60,12 @@ function resolveSize(opts: any = {}): number {
     return 1;
 }
 
+// Delegates to DC's `IS_TEST_ENV` (single source of truth across the
+// toolkit). Retained as a function so the `_internal.isTestEnv()` call
+// surface (used by the cluster-bootstrap-internal test + isFastTestModeEnabled
+// below) doesn't change.
 function isTestEnv(): boolean {
-    return process.env.NODE_ENV === 'test' || process.env.JEST_WORKER_ID !== undefined;
+    return IS_TEST_ENV;
 }
 
 function isFastTestModeEnabled(): boolean {

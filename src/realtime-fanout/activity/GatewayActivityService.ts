@@ -30,6 +30,7 @@
 // package.json `exports` for subpaths. Mirrors the pattern used by
 // other realtime-modules adapters in this tree.
 
+import { retryWithBackoff } from 'distributed-core';
 import {
     ACTIVITY_PUBLISH_MAX_ATTEMPTS,
     ACTIVITY_PUBLISH_BACKOFF_BASE_MS,
@@ -132,31 +133,32 @@ async function publishToCatalogWithRetry(
     enrichedPayload: ActivityEvent,
     logger: ActivityLibLogger,
 ): Promise<void> {
-    let lastError: any;
-    for (let attempt = 1; attempt <= ACTIVITY_PUBLISH_MAX_ATTEMPTS; attempt += 1) {
-        try {
-            await catalog.publish('activity.recorded', enrichedPayload);
-            return;
-        } catch (err: any) {
-            lastError = err;
-            if (attempt < ACTIVITY_PUBLISH_MAX_ATTEMPTS) {
-                logger.warn('[activity] event-catalog publish failed; retrying', {
-                    eventType: enrichedPayload.eventType,
-                    attempt,
-                    maxAttempts: ACTIVITY_PUBLISH_MAX_ATTEMPTS,
-                    error: err && err.message,
-                });
-                const delayMs = ACTIVITY_PUBLISH_BACKOFF_BASE_MS * Math.pow(2, attempt - 1);
-                await new Promise((resolve) => setTimeout(resolve, delayMs));
-            }
-        }
+    try {
+        await retryWithBackoff(
+            () => catalog.publish('activity.recorded', enrichedPayload) as Promise<unknown>,
+            {
+                maxAttempts: ACTIVITY_PUBLISH_MAX_ATTEMPTS,
+                initialDelayMs: ACTIVITY_PUBLISH_BACKOFF_BASE_MS,
+                multiplier: 2,
+                maxDelayMs: Number.MAX_SAFE_INTEGER,
+                onRetry: (err, attempt) => {
+                    logger.warn('[activity] event-catalog publish failed; retrying', {
+                        eventType: enrichedPayload.eventType,
+                        attempt,
+                        maxAttempts: ACTIVITY_PUBLISH_MAX_ATTEMPTS,
+                        error: (err as any) && (err as any).message,
+                    });
+                },
+            },
+        );
+    } catch (err: any) {
+        try { recordActivityPublishFailure(); } catch (_) { /* metrics best-effort */ }
+        logger.error('[activity] event-catalog publish failed after retries; durable copy dropped', {
+            eventType: enrichedPayload.eventType,
+            attempts: ACTIVITY_PUBLISH_MAX_ATTEMPTS,
+            error: err && err.message,
+        });
     }
-    try { recordActivityPublishFailure(); } catch (_) { /* metrics best-effort */ }
-    logger.error('[activity] event-catalog publish failed after retries; durable copy dropped', {
-        eventType: enrichedPayload.eventType,
-        attempts: ACTIVITY_PUBLISH_MAX_ATTEMPTS,
-        error: lastError && lastError.message,
-    });
 }
 
 /**
