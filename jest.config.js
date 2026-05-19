@@ -17,7 +17,17 @@ module.exports = {
   transform: {
     '^.+\\.tsx?$': ['ts-jest', {
       tsconfig: './tsconfig.test.json',
-      diagnostics: { ignoreCodes: ['TS2304', 'TS2582', 'TS2593', 'TS2339', 'TS2345', 'TS2554', 'TS2322'] }
+      // TS2307: realtime-modules subpath exports (e.g.
+      // `@connorhoehn/realtime-modules/chat`) are resolved at runtime by
+      // Node's `exports` field walker but NOT by ts-jest's classic
+      // `moduleResolution: node` setting. Adapters that import library
+      // types — DdbChatStore, DdbMetadataStore, DdbSnapshotStore,
+      // RedisHotCache — would otherwise fail to compile under ts-jest
+      // even though `tsc` against tsconfig.server.json has the same
+      // gap. The strict fix is `moduleResolution: node16`, but that's a
+      // codebase-wide migration; ignoring 2307 here is the surgical
+      // unblock so tests that require adapter .ts sources can run.
+      diagnostics: { ignoreCodes: ['TS2304', 'TS2582', 'TS2593', 'TS2339', 'TS2345', 'TS2554', 'TS2322', 'TS2307'] }
     }]
   },
   moduleFileExtensions: ['ts', 'tsx', 'js', 'jsx', 'json', 'node'],
