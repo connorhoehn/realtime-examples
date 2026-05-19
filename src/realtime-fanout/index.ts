@@ -11,8 +11,9 @@
 const ChatService = require('./chat-service');
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const PresenceService = require('./presence-service');
-// eslint-disable-next-line @typescript-eslint/no-var-requires
-const CRDTService = require('./crdt-service');
+// CRDT Cut 2: CRDTService now lives in `@connorhoehn/realtime-modules/server`.
+// Re-export from there so this barrel stays usable.
+const { CRDTService } = require('@connorhoehn/realtime-modules/server');
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const CursorService = require('./cursor-service');
 // eslint-disable-next-line @typescript-eslint/no-var-requires

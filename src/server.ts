@@ -29,6 +29,7 @@ const MetricsCollector = require('./utils/metrics-collector') as any;
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const promMetrics = require('./observability/metrics') as any;
 import { handlePostmortem, _internal as postmortemInternal } from './observability/postmortem';
+import { requireServiceAuth } from './middleware/require-service-auth';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const eventCatalogSetup = require('./observability/event-catalog-setup') as any;
 import { makeHealthHandler } from '@connorhoehn/service-runtime';
@@ -54,8 +55,15 @@ const PresenceService = require('./realtime-fanout/presence-service') as any;
 const CursorService = require('./realtime-fanout/cursor-service') as any;
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const ReactionService = require('./realtime-fanout/reaction-service') as any;
-// eslint-disable-next-line @typescript-eslint/no-var-requires
-const CRDTService = require('./realtime-fanout/crdt-service') as any;
+// CRDT Cut 2: orchestrator lives in realtime-modules; gateway provides
+// concrete DDB + Redis adapters and the authz hook.
+import { CRDTService } from '@connorhoehn/realtime-modules/server';
+import {
+    DdbSnapshotStore,
+    DdbMetadataStore,
+    RedisHotCache,
+} from './realtime-fanout/crdt/adapters';
+import { enforceChannelPermission } from './realtime-fanout/authz-interceptor';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const ActivityService = require('./realtime-fanout/activity-service') as any;
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -375,7 +383,33 @@ class DistributedWebSocketServer {
         }
 
         if (config.server.enabledServices.includes('crdt')) {
-            const crdtService = new CRDTService(this.messageRouter, this.logger, this.metricsCollector, this.redisPublisher, this.dynamoClient);
+            // CRDT Cut 2: wire the realtime-modules orchestrator with
+            // gateway-owned DDB + Redis adapters and the gateway's authz
+            // interceptor as the per-channel permission hook.
+            // Import is aliased locally to avoid the same-name `const` at
+            // line 469 (audit-log wiring) hoisting and producing
+            // "used before declaration" errors here.
+            // eslint-disable-next-line @typescript-eslint/no-var-requires
+            const { tableName: ddbTableName } = require('./lib/ddb-table-name') as typeof import('./lib/ddb-table-name');
+            const snapshotStore = new DdbSnapshotStore({
+                ddbClient: this.dynamoClient,
+                tableName: ddbTableName(process.env.DYNAMODB_CRDT_TABLE || 'crdt-snapshots'),
+            });
+            const metadataStore = new DdbMetadataStore({
+                ddbClient: this.dynamoClient,
+                tableName: ddbTableName(process.env.DYNAMODB_DOCUMENTS_TABLE || 'crdt-documents'),
+            });
+            const hotCache = new RedisHotCache({ redisClient: this.redisPublisher });
+            const crdtService = new CRDTService({
+                messageRouter: this.messageRouter,
+                snapshotStore,
+                metadataStore,
+                hotCache,
+                logger: this.logger,
+                metricsCollector: this.metricsCollector,
+                authz: (clientId: string, channel: string, svc: any) =>
+                    enforceChannelPermission(svc, clientId, channel),
+            });
             this.services.set('crdt', crdtService);
             this.logger.info('✅ CRDT service initialized');
         }
@@ -571,7 +605,15 @@ class DistributedWebSocketServer {
                 res.writeHead(200, { 'Content-Type': 'text/plain; version=0.0.4; charset=utf-8' });
                 res.end(promMetrics.renderPrometheusText());
             } else if (req.url === '/internal/postmortem' && req.method === 'GET') {
-                handlePostmortem(req, res, { logger: this.logger });
+                // Gate behind service-auth (X-Service-Auth HMAC envelope). In dev
+                // with no SERVICE_AUTH_SECRET set, we log a warning and allow the
+                // request through — matches the previous open posture. In prod
+                // an unset secret 503s before the handler is reached.
+                (async () => {
+                    const ok = await requireServiceAuth(req, res, { logger: this.logger });
+                    if (!ok) return;
+                    handlePostmortem(req, res, { logger: this.logger });
+                })();
             } else if (req.method === 'POST' && urlPathOnly.startsWith('/hooks/pipeline/')) {
                 this.handlePipelineWebhook(req, res, urlPathOnly);
             } else if (req.method === 'GET') {

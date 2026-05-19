@@ -1,0 +1,135 @@
+// realtime-fanout/crdt/adapters/DdbMetadataStore.ts
+/**
+ * DynamoDB-backed implementation of `MetadataStore` from
+ * `@connorhoehn/realtime-modules/server`.
+ *
+ * Wire format (preserved from gateway-origin DocumentMetadataService):
+ *
+ *   - Partition key: `documentId` (S)
+ *   - `title`        (S)
+ *   - `type`         (S, default 'custom')
+ *   - `status`       (S, default 'draft')
+ *   - `createdBy`    (S, default 'unknown')
+ *   - `createdAt`    (S, ISO-8601)           — converted ms-epoch ↔ ISO at boundary
+ *   - `updatedAt`    (S, ISO-8601)           — converted ms-epoch ↔ ISO at boundary
+ *   - `icon`         (S, optional)           — NOT carried on the lifted contract
+ *   - `description`  (S, optional)
+ *
+ * Cut 1 boundary decision: `MetadataStore.DocumentMeta` uses ms-epoch
+ * `createdAt`/`updatedAt`, while the underlying DDB rows historically
+ * carry ISO-8601 strings. This adapter does the conversion both ways so
+ * old rows continue to read correctly and new writes go to the same shape
+ * existing dashboards / other readers expect.
+ *
+ * Gateway-only fields kept in DDB but NOT in the lifted contract:
+ *   - `icon`        (gateway-origin had per-type emoji icons)
+ *   - `createdBy`   (gateway-origin tracked creator user id separately)
+ *
+ * These are written through with defaults so other in-tree code that
+ * still scans the table (e.g. dashboards) keeps reading the same shape.
+ * Going forward, that metadata layer should evolve through the lifted
+ * contract; this adapter sketches the transition.
+ */
+
+import {
+    PutItemCommand,
+    GetItemCommand,
+    DeleteItemCommand,
+    ScanCommand,
+} from '@aws-sdk/client-dynamodb';
+import type {
+    DocumentMeta,
+    MetadataStore,
+} from '@connorhoehn/realtime-modules/server';
+
+export interface DdbMetadataStoreOpts {
+    ddbClient: any;
+    tableName: string;
+}
+
+export class DdbMetadataStore implements MetadataStore {
+    private readonly ddbClient: any;
+    private readonly tableName: string;
+
+    constructor(opts: DdbMetadataStoreOpts) {
+        this.ddbClient = opts.ddbClient;
+        this.tableName = opts.tableName;
+    }
+
+    async putDocument(meta: DocumentMeta): Promise<void> {
+        const item: Record<string, any> = {
+            documentId: { S: meta.documentId },
+            title: { S: meta.title || 'Untitled' },
+            type: { S: meta.docType || 'custom' },
+            status: { S: meta.status || 'draft' },
+            // Gateway-origin column defaults preserved for downstream readers.
+            createdBy: { S: meta.ownerId || 'unknown' },
+            createdAt: { S: new Date(meta.createdAt).toISOString() },
+            updatedAt: { S: new Date(meta.updatedAt).toISOString() },
+        };
+        if (meta.description) {
+            item.description = { S: meta.description };
+        }
+
+        await this.ddbClient.send(new PutItemCommand({
+            TableName: this.tableName,
+            Item: item,
+        }));
+    }
+
+    async getDocument(documentId: string): Promise<DocumentMeta | null> {
+        const result = await this.ddbClient.send(new GetItemCommand({
+            TableName: this.tableName,
+            Key: { documentId: { S: documentId } },
+        }));
+        if (!result.Item) return null;
+        return this._toDocumentMeta(result.Item);
+    }
+
+    async listDocuments(opts?: {
+        ownerId?: string;
+        docType?: string;
+        limit?: number;
+    }): Promise<DocumentMeta[]> {
+        // Gateway origin used Scan; preserved here. A non-trivial filter
+        // model could move to a GSI later — out of scope for the cutover.
+        const result = await this.ddbClient.send(new ScanCommand({
+            TableName: this.tableName,
+        }));
+        let docs: DocumentMeta[] = (result.Items || []).map((item: any) => this._toDocumentMeta(item));
+
+        if (opts?.ownerId !== undefined) {
+            docs = docs.filter((d: DocumentMeta) => d.ownerId === opts.ownerId);
+        }
+        if (opts?.docType !== undefined) {
+            docs = docs.filter((d: DocumentMeta) => d.docType === opts.docType);
+        }
+        docs.sort((a: DocumentMeta, b: DocumentMeta) => b.updatedAt - a.updatedAt);
+        if (opts?.limit !== undefined && opts.limit >= 0) {
+            docs = docs.slice(0, opts.limit);
+        }
+        return docs;
+    }
+
+    async deleteDocument(documentId: string): Promise<void> {
+        await this.ddbClient.send(new DeleteItemCommand({
+            TableName: this.tableName,
+            Key: { documentId: { S: documentId } },
+        }));
+    }
+
+    private _toDocumentMeta(item: any): DocumentMeta {
+        const createdAtIso = item.createdAt ? item.createdAt.S : new Date().toISOString();
+        const updatedAtIso = item.updatedAt ? item.updatedAt.S : new Date().toISOString();
+        return {
+            documentId: item.documentId.S,
+            title: item.title ? item.title.S : 'Untitled',
+            status: item.status ? (item.status.S as 'draft' | 'published') : 'draft',
+            description: item.description ? item.description.S : undefined,
+            docType: item.type ? item.type.S : 'custom',
+            ownerId: item.createdBy ? item.createdBy.S : undefined,
+            createdAt: new Date(createdAtIso).getTime(),
+            updatedAt: new Date(updatedAtIso).getTime(),
+        };
+    }
+}

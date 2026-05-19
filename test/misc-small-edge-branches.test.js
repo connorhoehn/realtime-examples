@@ -9,9 +9,6 @@
 // services/session-service.ts
 //   22   — messageRouter default = null
 //
-// realtime-fanout/crdt/IdleEvictionManager.ts
-//   28   — config default = {}
-//
 // services/social-service.ts
 //   75   — handleUnsubscribe: channels is undefined (client not in map)
 //   108  — sendToClient: this.messageRouter is falsy
@@ -43,17 +40,6 @@ describe('SessionService — messageRouter default param (line 22)', () => {
     const logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() };
     const svc = new SessionService(redis, logger); // no third arg → messageRouter = null
     expect(svc.messageRouter).toBeNull();
-  });
-});
-
-// ── IdleEvictionManager — config default = {} (line 28) ──────────────────────
-
-describe('IdleEvictionManager — config default param (line 28)', () => {
-  test('new IdleEvictionManager(logger) uses default config = {}', () => {
-    const IdleEvictionManager = require('../src/realtime-fanout/crdt/IdleEvictionManager');
-    const logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() };
-    // No second arg → config = {} default fires
-    expect(() => new IdleEvictionManager(logger)).not.toThrow();
   });
 });
 
