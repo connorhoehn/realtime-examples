@@ -22,8 +22,11 @@ const { CursorService } = require('@connorhoehn/realtime-modules/cursor');
 // Wave 2 gateway-side swap: ReactionService now consumed from realtime-modules.
 // In-tree implementation deleted. Re-exported here so the barrel stays usable.
 const { ReactionService } = require('@connorhoehn/realtime-modules/reactions');
-// eslint-disable-next-line @typescript-eslint/no-var-requires
-const ActivityService = require('./activity-service');
+// Wave 2 gateway-side swap: ActivityService is consumed from
+// realtime-modules. Gateway retains the Redis history-store adapter
+// + the event-catalog publish-with-retry path via GatewayActivityService.
+// Re-export the gateway wrapper so this barrel stays usable.
+const { GatewayActivityService: ActivityService } = require('./activity/GatewayActivityService');
 // Wave 2 gateway-side swap: WS subscribe/unsubscribe surface now lives in
 // realtime-modules. Persistence (DDB repo, wizard, validation, bulk import)
 // remains gateway-side.

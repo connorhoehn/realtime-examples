@@ -87,8 +87,13 @@ import {
 } from './realtime-fanout/crdt/adapters';
 import { enforceChannelPermission } from './realtime-fanout/authz-interceptor';
 import { getOwnershipCleanupCoordinator } from './services/ownership-cleanup-coordinator';
-// eslint-disable-next-line @typescript-eslint/no-var-requires
-const ActivityService = require('./realtime-fanout/activity-service') as any;
+// Wave 2 gateway-side swap: ActivityService is consumed from
+// realtime-modules. Gateway retains the Redis-backed history store
+// adapter + the event-catalog `activity.recorded` publish-with-retry
+// path (both bound to gateway infrastructure). See
+// src/realtime-fanout/activity/GatewayActivityService.ts.
+import { GatewayActivityService } from './realtime-fanout/activity/GatewayActivityService';
+import { RedisActivityHistoryStore } from './realtime-fanout/activity/adapters/RedisActivityHistoryStore';
 // Wave 2 gateway-side swap: WS subscribe/unsubscribe surface now consumed
 // from realtime-modules. Persistence (DDB typed-document repository, wizard
 // CRUD, validation rules, bulk import) stays gateway-side under the
@@ -650,8 +655,21 @@ class DistributedWebSocketServer {
         this.services.set('call', callService);
         this.logger.info('✅ Call service initialized');
 
-        // Activity service
-        const activityService = new ActivityService(this.messageRouter, this.logger, this.metricsCollector, this.redisPublisher, this.dynamoClient);
+        // Activity service — consumed from realtime-modules (Wave 2).
+        // Gateway wires the Redis history-store adapter (preserves
+        // `activity:history:<channelId>` key shape + LPUSH/LTRIM/EXPIRE
+        // TTL behaviour) and registers the EC durable-publish path via
+        // `setEventCatalog(...)` once the catalog finishes startup.
+        const activityHistoryStore = new RedisActivityHistoryStore({
+            redisClient: this.redisPublisher,
+            logger: this.logger,
+        });
+        const activityService = new GatewayActivityService({
+            messageRouter: this.messageRouter,
+            logger: this.logger,
+            metricsCollector: this.metricsCollector,
+            historyStore: activityHistoryStore,
+        });
         this.services.set('activity', activityService);
         this.logger.info('✅ Activity service initialized');
 

@@ -1,0 +1,222 @@
+// src/realtime-fanout/activity/GatewayActivityService.ts
+//
+// Gateway-side thin wrapper around `@connorhoehn/realtime-modules/
+// activity::ActivityService`. The library is the WS surface (subscribe /
+// unsubscribe / publish / getHistory / disconnect / auto-subscribe) —
+// this wrapper adds back the two gateway-owned concerns the lift
+// deliberately left behind:
+//
+//   1. Event-catalog durable publish for `activity.recorded` with bounded
+//      retries + exponential backoff + a Prometheus counter for
+//      final-failure visibility. This used to live inline in the in-tree
+//      ActivityService; the catalog client + retry tunables are
+//      gateway-owned, so it stays here.
+//
+//   2. The `setEventCatalog` setter the gateway server.ts calls once the
+//      event-catalog finishes startup. Library doesn't expose this.
+//
+// Implementation note — the durable copy is triggered by intercepting
+// the library's call to `historyStore.append(BROADCAST_CHANNEL,
+// enrichedPayload)`. The library makes exactly one such call per
+// `handlePublish` with the byte-identical enriched payload it broadcasts.
+// Wrapping the store guarantees the durable copy and the live broadcast
+// carry the same timestamp + userId + displayName — no separate
+// re-enrichment, no drift.
+//
+// Type-import note: realtime-modules subpath types
+// (`@connorhoehn/realtime-modules/activity`) are pulled in via runtime
+// `require()` + structural types declared locally because ts-jest's
+// tsconfig uses `moduleResolution: 'node'` which doesn't honour
+// package.json `exports` for subpaths. Mirrors the pattern used by
+// other realtime-modules adapters in this tree.
+
+import {
+    ACTIVITY_PUBLISH_MAX_ATTEMPTS,
+    ACTIVITY_PUBLISH_BACKOFF_BASE_MS,
+} from '../../config/constants';
+import { recordActivityPublishFailure } from '../../observability/metrics';
+import type {
+    ActivityEvent,
+    ActivityHistoryStoreContract,
+} from './adapters/RedisActivityHistoryStore';
+
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { ActivityService: LibActivityService } = require('@connorhoehn/realtime-modules/activity') as {
+    ActivityService: new (opts: GatewayActivityServiceOpts) => any;
+};
+
+export interface EventCatalogLike {
+    publish(name: string, payload: any): Promise<unknown>;
+}
+
+interface ActivityLibLogger {
+    debug(...args: any[]): void;
+    info(...args: any[]): void;
+    warn(...args: any[]): void;
+    error(...args: any[]): void;
+}
+
+interface ActivityLibRouter {
+    sendToClient(clientId: string, message: any): void;
+    sendToChannel?(channel: string, message: any): Promise<void> | void;
+    subscribeToChannel?(clientId: string, channel: string): Promise<void> | void;
+    unsubscribeFromChannel?(clientId: string, channel: string): Promise<void> | void;
+    getClientData?(clientId: string): any;
+}
+
+export interface GatewayActivityServiceOpts {
+    messageRouter: ActivityLibRouter | null;
+    logger: ActivityLibLogger;
+    metricsCollector?: any;
+    historyStore?: ActivityHistoryStoreContract;
+    config?: {
+        maxHistoryItems?: number;
+        maxChannelIdLength?: number;
+    };
+}
+
+/**
+ * History-store wrapper that intercepts every `append` to forward the
+ * payload to the gateway-owned event-catalog durable-publish path, then
+ * delegates the actual persistence to the wrapped store (the gateway's
+ * RedisActivityHistoryStore in production). Returns a tuple of the
+ * wrapped store plus a setter the outer GatewayActivityService uses to
+ * inject the catalog handle after construction (server.ts wires the
+ * catalog asynchronously, after services are initialised).
+ */
+function wrapHistoryStoreWithCatalog(
+    inner: ActivityHistoryStoreContract,
+    getLogger: () => ActivityLibLogger,
+): { store: ActivityHistoryStoreContract; setCatalog: (c: EventCatalogLike | null) => void } {
+    let catalog: EventCatalogLike | null = null;
+    const store: ActivityHistoryStoreContract = {
+        async append(channelId: string, event: ActivityEvent): Promise<void> {
+            // Fire the durable-publish first (fire-and-forget, never
+            // blocks the live broadcast / WS ack). The library's
+            // handlePublish already wraps its `historyStore.append`
+            // call in `.catch` so we don't need to swallow rejections
+            // here on its behalf — but we DO need to make sure our own
+            // retry/backoff promise doesn't bubble. The logger is read
+            // lazily each call so callers can reassign `svc.logger`
+            // after construction (preserves the in-tree behaviour the
+            // pre-lift activity-service tests relied on).
+            if (catalog && typeof catalog.publish === 'function') {
+                publishToCatalogWithRetry(catalog, event, getLogger()).catch(() => { /* swallowed */ });
+            }
+            await inner.append(channelId, event);
+        },
+        async list(channelId: string, limit: number): Promise<ActivityEvent[]> {
+            return inner.list(channelId, limit);
+        },
+    };
+    return {
+        store,
+        setCatalog: (c: EventCatalogLike | null) => { catalog = c; },
+    };
+}
+
+/**
+ * Publish `activity.recorded` to the event-catalog with bounded
+ * retries. Mirrors the predecessor's
+ * `_publishActivityToCatalogWithRetry` semantics verbatim:
+ *
+ *   - up to ACTIVITY_PUBLISH_MAX_ATTEMPTS tries
+ *   - exponential backoff: ACTIVITY_PUBLISH_BACKOFF_BASE_MS *
+ *     2^(attempt-1) ms between attempts
+ *   - transient failures log a warn; the final-failure path logs an
+ *     error + increments `activity_publish_failures_total`
+ *   - never throws
+ */
+async function publishToCatalogWithRetry(
+    catalog: EventCatalogLike,
+    enrichedPayload: ActivityEvent,
+    logger: ActivityLibLogger,
+): Promise<void> {
+    let lastError: any;
+    for (let attempt = 1; attempt <= ACTIVITY_PUBLISH_MAX_ATTEMPTS; attempt += 1) {
+        try {
+            await catalog.publish('activity.recorded', enrichedPayload);
+            return;
+        } catch (err: any) {
+            lastError = err;
+            if (attempt < ACTIVITY_PUBLISH_MAX_ATTEMPTS) {
+                logger.warn('[activity] event-catalog publish failed; retrying', {
+                    eventType: enrichedPayload.eventType,
+                    attempt,
+                    maxAttempts: ACTIVITY_PUBLISH_MAX_ATTEMPTS,
+                    error: err && err.message,
+                });
+                const delayMs = ACTIVITY_PUBLISH_BACKOFF_BASE_MS * Math.pow(2, attempt - 1);
+                await new Promise((resolve) => setTimeout(resolve, delayMs));
+            }
+        }
+    }
+    try { recordActivityPublishFailure(); } catch (_) { /* metrics best-effort */ }
+    logger.error('[activity] event-catalog publish failed after retries; durable copy dropped', {
+        eventType: enrichedPayload.eventType,
+        attempts: ACTIVITY_PUBLISH_MAX_ATTEMPTS,
+        error: lastError && lastError.message,
+    });
+}
+
+/**
+ * Gateway-side ActivityService. Identical wire surface to the lifted
+ * library, but with the event-catalog `activity.recorded` publish-with-
+ * retry path layered back in via a history-store wrapper. Constructed
+ * by server.ts with the Redis-backed history store and wired with the
+ * EventCatalog handle once the catalog finishes startup.
+ */
+export class GatewayActivityService extends LibActivityService {
+    private readonly _setCatalog: (c: EventCatalogLike | null) => void;
+
+    constructor(opts: GatewayActivityServiceOpts) {
+        // Wrap the caller-supplied history store BEFORE handing it to
+        // the library. The library reads `opts.historyStore` once at
+        // construction; wrapping post-hoc would not work.
+        const inner = opts.historyStore;
+        if (!inner) {
+            // Should not happen in production wiring — gateway always
+            // supplies the Redis adapter. If it does happen, fall back
+            // to the library's default and forgo the durable path
+            // entirely (better than throwing at startup).
+            super(opts);
+            this._setCatalog = () => { /* no historyStore wired — no-op */ };
+            return;
+        }
+        // We need `this.logger` (which the lib sets in its ctor) to be
+        // the source of truth so reassignment after construction
+        // (`svc.logger = ...`) propagates to the durable-publish path.
+        // But we can't reference `this` before `super(...)`, so we
+        // declare a tmp ref the closure can read AFTER super() runs.
+        const self: { logger?: ActivityLibLogger } = {};
+        const { store, setCatalog } = wrapHistoryStoreWithCatalog(
+            inner,
+            () => (self.logger ?? opts.logger),
+        );
+        super({ ...opts, historyStore: store });
+        self.logger = (this as any).logger;
+        // Trap future writes to `.logger` so the getter returns the
+        // current assignment. Object.defineProperty preserves enumerable
+        // semantics so library introspection (Object.keys, etc.) stays
+        // unchanged.
+        Object.defineProperty(this, 'logger', {
+            configurable: true,
+            enumerable: true,
+            get(): ActivityLibLogger { return self.logger as ActivityLibLogger; },
+            set(value: ActivityLibLogger) { self.logger = value; },
+        });
+        this._setCatalog = setCatalog;
+    }
+
+    /**
+     * Inject the event-catalog instance once the server has stood it up.
+     * Until set, the durable activity publish is a no-op — events still
+     * broadcast live to subscribers, but no durable copy is recorded.
+     * In production the catalog should always be wired.
+     */
+    setEventCatalog(catalog: EventCatalogLike | null): void {
+        this._setCatalog(catalog);
+    }
+}
+
+export default GatewayActivityService;
