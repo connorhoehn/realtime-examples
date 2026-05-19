@@ -46,6 +46,9 @@ import {
     REDIS_RECONNECT_MAX_MS,
     REACTION_MAX_HISTORY,
     MAX_CHANNEL_NAME_LENGTH,
+    CURSOR_THROTTLE_INTERVAL_MS,
+    CURSOR_TTL_MS,
+    CURSOR_CLEANUP_INTERVAL_MS,
 } from './config/constants';
 
 // Realtime-fanout domain services (M3 Phase 58 — in-process module boundary)
@@ -53,13 +56,14 @@ import {
 const ChatService = require('./realtime-fanout/chat-service') as any;
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const PresenceService = require('./realtime-fanout/presence-service') as any;
-// eslint-disable-next-line @typescript-eslint/no-var-requires
-const CursorService = require('./realtime-fanout/cursor-service') as any;
+// Wave 2 gateway-side swap: CursorService now lives in realtime-modules.
+// Gateway provides the authz hook + ownership-cleanup-coordinator wiring
+// (cleanupRoom is a public method the adapter layer drives on `onLost`).
+import { CursorService } from '@connorhoehn/realtime-modules/cursor';
 // Wave 2 gateway-side swap: ReactionService now consumed from
 // realtime-modules (in-tree copy at src/realtime-fanout/reaction-service.ts
 // removed). Gateway owns the ownership-cleanup wire-up + the authorizeChannel
-// hook at the wiring site below — both gateway-specific concerns that the
-// library deliberately leaves to the consumer.
+// hook at the wiring site below.
 import { ReactionService } from '@connorhoehn/realtime-modules/reactions';
 // CRDT Cut 2: orchestrator lives in realtime-modules; gateway provides
 // concrete DDB + Redis adapters and the authz hook.
@@ -70,6 +74,7 @@ import {
     RedisHotCache,
 } from './realtime-fanout/crdt/adapters';
 import { enforceChannelPermission } from './realtime-fanout/authz-interceptor';
+import { getOwnershipCleanupCoordinator } from './services/ownership-cleanup-coordinator';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const ActivityService = require('./realtime-fanout/activity-service') as any;
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -381,7 +386,44 @@ class DistributedWebSocketServer {
         }
 
         if (config.server.enabledServices.includes('cursor')) {
-            const cursorService = new CursorService(this.messageRouter, this.logger, this.metricsCollector);
+            // Wave 2 lift: CursorService comes from realtime-modules.
+            // Gateway owns:
+            //   - authz hook (delegates to enforceChannelPermission)
+            //   - timing tunables (CURSOR_* constants)
+            //   - ownership-cleanup-coordinator glue (registers cleanupRoom
+            //     as the `onLost` handler so room-eviction flushes cursor
+            //     state). Coordinator's start() is a no-op when the
+            //     ownership feature flag is off, so behavior is unchanged
+            //     when the flag is disabled.
+            const cursorService = new CursorService({
+                messageRouter: this.messageRouter,
+                logger: this.logger,
+                metricsCollector: this.metricsCollector,
+                config: {
+                    throttleInterval: CURSOR_THROTTLE_INTERVAL_MS,
+                    cursorTTL: CURSOR_TTL_MS,
+                    cleanupInterval: CURSOR_CLEANUP_INTERVAL_MS,
+                    authorizeChannel: (clientId: string, channel: string) =>
+                        enforceChannelPermission(cursorService, clientId, channel),
+                },
+            });
+            try {
+                const coordinator = getOwnershipCleanupCoordinator();
+                coordinator.registerCleanupHandler('cursors', {
+                    onLost: async (roomId: string) => cursorService.cleanupRoom(roomId),
+                    onGained: async (roomId: string) => {
+                        // Cursors are ephemeral — no hydrate semantics.
+                        this.logger.debug(
+                            `cursor-service ownership gained for roomId ${roomId} (no-op; cursors don't hydrate)`,
+                        );
+                    },
+                });
+                this.logger.debug('cursor-service: registered ownership cleanup handlers');
+            } catch (err: any) {
+                this.logger.warn('cursor-service: failed to register ownership cleanup handlers', {
+                    error: err && err.message,
+                });
+            }
             this.services.set('cursor', cursorService);
             this.logger.info('✅ Cursor service initialized');
         }

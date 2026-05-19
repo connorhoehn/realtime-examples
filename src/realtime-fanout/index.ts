@@ -14,8 +14,8 @@ const PresenceService = require('./presence-service');
 // CRDT Cut 2: CRDTService now lives in `@connorhoehn/realtime-modules/server`.
 // Re-export from there so this barrel stays usable.
 const { CRDTService } = require('@connorhoehn/realtime-modules/server');
-// eslint-disable-next-line @typescript-eslint/no-var-requires
-const CursorService = require('./cursor-service');
+// Wave 2 gateway-side swap: CursorService lifted to realtime-modules.
+const { CursorService } = require('@connorhoehn/realtime-modules/cursor');
 // Wave 2 gateway-side swap: ReactionService now consumed from realtime-modules.
 // In-tree implementation deleted. Re-exported here so the barrel stays usable.
 const { ReactionService } = require('@connorhoehn/realtime-modules/reactions');
