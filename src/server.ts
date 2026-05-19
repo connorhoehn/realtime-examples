@@ -56,7 +56,8 @@ import {
     CHAT_MAX_MESSAGE_LENGTH,
 } from './config/constants';
 
-// Realtime-fanout domain services (M3 Phase 58 — in-process module boundary)
+// Realtime-fanout domain services — Wave 2 swap site
+// (M3 deployable split killed 2026-05-18; module boundary remains in-process.)
 // Wave 2 gateway-side swap: ChatService now lives in realtime-modules.
 // Gateway provides:
 //   - DdbChatStore adapter (preserves the chat-messages table wire format)

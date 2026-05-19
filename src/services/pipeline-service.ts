@@ -26,7 +26,8 @@
 //     PipelineModule is wired)
 //
 // All test surfaces that depended on the previous in-tree implementation
-// (clientChannels Map, _broadcastToLocalSubscribers, _isValidChannel,
+// (now superseded by @connorhoehn/realtime-modules/pipeline#PipelineWsRouter:
+// clientChannels Map, _broadcastToLocalSubscribers, _isValidChannel,
 // handleSubscribe/Unsubscribe/Disconnect, sendToClient/sendError, getStats)
 // continue to be exposed via thin delegate methods + a getter that returns
 // the router's internal SubscriptionTracker (Map-compatible).
