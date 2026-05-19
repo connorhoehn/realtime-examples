@@ -14,8 +14,18 @@ re-run `npm run typecheck` on every bump.
 
 ## [Unreleased]
 
+## [0.2.1] — 2026-05-19
+
 ### Fixed
 
+- **`useAgentStream` bundling failure for non-CRDT consumers** — added
+  `./agent-streaming/client` subpath that exports `useAgentStream`
+  without transitively importing Yjs/y-protocols. The `/client` barrel
+  re-exports `GatewayProvider` which imports `y-protocols/awareness`
+  at module top; consumers like OrgIQ portal that don't have Yjs
+  installed failed to bundle under Vite. The new subpath bypasses
+  the Yjs-bound exports. Pairs with the server-side
+  `./agent-streaming` middleware.
 - **Release process** — added `prepublishOnly` script and `RELEASE.md`
   recipe to prevent the v0.2.0 issue (tag created without running
   `npm run build`; dist/ missing useAgentStream.{js,d.ts}). file:
