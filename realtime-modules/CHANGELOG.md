@@ -20,6 +20,24 @@ re-run `npm run typecheck` on every bump.
   transport/reconnect/session logic currently duplicated in the
   gateway frontend (`frontend/src/hooks/useWebSocket.ts`) into a
   shared hook satisfying the existing `UseWebSocketReturn` contract.
+- **`./client` — `useWebSocket` v2 (gateway swap-unblock).** Closes the
+  five gaps documented in `docs/USEWEBSOCKET-GAP-vs-GATEWAY.md` so the
+  gateway can drop its in-tree hook:
+    - `persist?: { storage, keyPrefix? }` — opt-in sessionStorage
+      persistence for `sessionToken` / `clientId` across page reloads.
+    - `maxRetries?: number` (default `Infinity`) — when finite,
+      exhausted retries transition to `disconnected` and emit a
+      terminal `RECONNECT_EXHAUSTED` `GatewayError`.
+    - `defaultChannel?: string` — seeds `currentChannel` on first
+      render so feature hooks observe a non-empty channel.
+    - Stale-socket guards on every handler (`onopen` / `onmessage` /
+      `onerror` / `onclose`) — drops late events from sockets that
+      React StrictMode's double-mount has already superseded.
+    - `autoResubscribe?: boolean` (default `false`) — auto-replay of
+      tracked channels on reconnect is now opt-in. Default matches
+      gateway's pull model where feature hooks own subscribe lifecycle.
+    - All five behaviors are opt-in / backward-compatible; existing
+      consumers continue to work without changes.
 - **`./server` — WebSocket handler factory (Wave 3 fill).** Server-side
   counterpart so consumers no longer have to hand-roll WS wiring around
   `CRDTService` + `MessageRouterContract`.

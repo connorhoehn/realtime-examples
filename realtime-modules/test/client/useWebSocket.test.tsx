@@ -186,9 +186,14 @@ describe('useWebSocket', () => {
         ]);
     });
 
-    it('auto-resubscribes tracked channels after a reconnect', () => {
+    it('auto-resubscribes tracked channels after a reconnect (autoResubscribe: true)', () => {
         const { result } = renderHook(() =>
-            useWebSocket({ url: 'ws://x/ws', reconnectMs: 50, maxReconnectMs: 1000 }),
+            useWebSocket({
+                url: 'ws://x/ws',
+                reconnectMs: 50,
+                maxReconnectMs: 1000,
+                autoResubscribe: true,
+            }),
         );
         const sock1 = FakeWebSocket.instances[0];
         act(() => sock1.open());
@@ -305,5 +310,245 @@ describe('useWebSocket', () => {
         // scheduleReconnect — but we also call connect() inline, so at
         // minimum one new socket has been instantiated.
         expect(FakeWebSocket.instances.length).toBeGreaterThanOrEqual(2);
+    });
+
+    // -------------------------------------------------------------------
+    // v2 behaviors — gap-doc closures (G1-G5)
+    // -------------------------------------------------------------------
+
+    describe('v2: defaultChannel (G3)', () => {
+        it('seeds currentChannel with defaultChannel on first render', () => {
+            const { result } = renderHook(() =>
+                useWebSocket({ url: 'ws://x/ws', defaultChannel: 'room-42' }),
+            );
+            expect(result.current.currentChannel).toBe('room-42');
+        });
+
+        it('defaults currentChannel to empty string when defaultChannel is omitted', () => {
+            const { result } = renderHook(() =>
+                useWebSocket({ url: 'ws://x/ws' }),
+            );
+            expect(result.current.currentChannel).toBe('');
+        });
+    });
+
+    describe('v2: autoResubscribe (G5)', () => {
+        it('does NOT auto-resubscribe by default on reconnect', () => {
+            const { result } = renderHook(() =>
+                useWebSocket({ url: 'ws://x/ws', reconnectMs: 50 }),
+            );
+            const sock1 = FakeWebSocket.instances[0];
+            act(() => sock1.open());
+
+            act(() => {
+                result.current.subscribe('chan-a');
+            });
+            // Initial subscribe frame is still sent.
+            expect(sock1.sentJson().filter((f) => f.action === 'subscribe')).toHaveLength(1);
+
+            act(() => {
+                sock1.serverClose();
+            });
+            act(() => {
+                jest.advanceTimersByTime(60);
+            });
+            const sock2 = FakeWebSocket.instances[1];
+            act(() => sock2.open());
+
+            // Default: no replay on reconnect — gateway's pull model owns it.
+            expect(sock2.sentJson()).toHaveLength(0);
+        });
+    });
+
+    describe('v2: persist (G1)', () => {
+        function makeMemStorage(): Storage {
+            const data: Record<string, string> = {};
+            return {
+                getItem: (k: string) => (k in data ? data[k] : null),
+                setItem: (k: string, v: string) => { data[k] = v; },
+                removeItem: (k: string) => { delete data[k]; },
+                clear: () => { for (const k of Object.keys(data)) delete data[k]; },
+                key: (i: number) => Object.keys(data)[i] ?? null,
+                get length() { return Object.keys(data).length; },
+            } as Storage;
+        }
+
+        it('reads persisted sessionToken/clientId on init', () => {
+            const storage = makeMemStorage();
+            storage.setItem('ws_session_token', 'persisted-tok');
+            storage.setItem('ws_client_id', 'persisted-cid');
+            const { result } = renderHook(() =>
+                useWebSocket({ url: 'ws://x/ws', persist: { storage } }),
+            );
+            expect(result.current.sessionToken).toBe('persisted-tok');
+            expect(result.current.clientId).toBe('persisted-cid');
+        });
+
+        it('writes sessionToken/clientId on session-handshake frame', () => {
+            const storage = makeMemStorage();
+            renderHook(() =>
+                useWebSocket({ url: 'ws://x/ws', persist: { storage } }),
+            );
+            act(() => {
+                FakeWebSocket.instances[0].open();
+                FakeWebSocket.instances[0].receive({
+                    type: 'session',
+                    status: 'connected',
+                    clientId: 'fresh-cid',
+                    sessionToken: 'fresh-tok',
+                });
+            });
+            expect(storage.getItem('ws_session_token')).toBe('fresh-tok');
+            expect(storage.getItem('ws_client_id')).toBe('fresh-cid');
+        });
+
+        it('clears persisted session on intentional disconnect()', () => {
+            const storage = makeMemStorage();
+            storage.setItem('ws_session_token', 'before');
+            storage.setItem('ws_client_id', 'before');
+            const { result } = renderHook(() =>
+                useWebSocket({ url: 'ws://x/ws', persist: { storage } }),
+            );
+            act(() => FakeWebSocket.instances[0].open());
+            act(() => {
+                result.current.disconnect();
+            });
+            expect(storage.getItem('ws_session_token')).toBeNull();
+            expect(storage.getItem('ws_client_id')).toBeNull();
+        });
+
+        it('honors keyPrefix override', () => {
+            const storage = makeMemStorage();
+            renderHook(() =>
+                useWebSocket({
+                    url: 'ws://x/ws',
+                    persist: { storage, keyPrefix: 'gw_' },
+                }),
+            );
+            act(() => {
+                FakeWebSocket.instances[0].open();
+                FakeWebSocket.instances[0].receive({
+                    type: 'session',
+                    clientId: 'cid-1',
+                    sessionToken: 'tok-1',
+                });
+            });
+            expect(storage.getItem('gw_session_token')).toBe('tok-1');
+            expect(storage.getItem('gw_client_id')).toBe('cid-1');
+            // Default-prefix keys remain empty.
+            expect(storage.getItem('ws_session_token')).toBeNull();
+        });
+    });
+
+    describe('v2: maxRetries + RECONNECT_EXHAUSTED (G2)', () => {
+        it('emits RECONNECT_EXHAUSTED after maxRetries failed attempts', () => {
+            const { result } = renderHook(() =>
+                useWebSocket({
+                    url: 'ws://x/ws',
+                    reconnectMs: 10,
+                    maxReconnectMs: 50,
+                    maxRetries: 2,
+                }),
+            );
+
+            // First socket — close it to trigger first reconnect attempt.
+            act(() => FakeWebSocket.instances[0].serverClose());
+            // After close, scheduleReconnect runs: attempt 0 < cap 2 ->
+            // schedule + bump attempt to 1.
+            expect(result.current.connectionState).toBe('reconnecting');
+
+            // Fire first retry timer → spawns socket #2.
+            act(() => jest.advanceTimersByTime(100));
+            expect(FakeWebSocket.instances.length).toBe(2);
+
+            // Close socket #2 → attempt 1 < cap 2 -> schedule + bump to 2.
+            act(() => FakeWebSocket.instances[1].serverClose());
+            act(() => jest.advanceTimersByTime(100));
+            expect(FakeWebSocket.instances.length).toBe(3);
+
+            // Close socket #3 → attempt 2 >= cap 2 -> RECONNECT_EXHAUSTED.
+            act(() => FakeWebSocket.instances[2].serverClose());
+
+            expect(result.current.connectionState).toBe('disconnected');
+            expect(result.current.lastError).toEqual(
+                expect.objectContaining({
+                    code: 'RECONNECT_EXHAUSTED',
+                    message: expect.stringContaining('after 2 retries'),
+                }),
+            );
+            // No new socket should be spawned after exhaustion.
+            act(() => jest.advanceTimersByTime(1000));
+            expect(FakeWebSocket.instances.length).toBe(3);
+        });
+
+        it('does NOT emit RECONNECT_EXHAUSTED when maxRetries is the default Infinity', () => {
+            const { result } = renderHook(() =>
+                useWebSocket({ url: 'ws://x/ws', reconnectMs: 10, maxReconnectMs: 20 }),
+            );
+            for (let i = 0; i < 5; i++) {
+                const sock = FakeWebSocket.instances[FakeWebSocket.instances.length - 1];
+                act(() => sock.serverClose());
+                act(() => jest.advanceTimersByTime(30));
+            }
+            // Still no terminal error — unbounded preserves v1 behavior.
+            expect(result.current.lastError?.code).not.toBe('RECONNECT_EXHAUSTED');
+            // After 5 close→reconnect cycles, state is either 'connecting'
+            // (mid-attempt) or 'reconnecting' (timer queued) — never
+            // 'disconnected' with a finite cap exhausted.
+            expect(result.current.connectionState).not.toBe('disconnected');
+        });
+    });
+
+    describe('v2: stale-socket guards (G4)', () => {
+        it('drops onclose from a socket that has been replaced', () => {
+            const { result } = renderHook(() =>
+                useWebSocket({ url: 'ws://x/ws', reconnectMs: 10 }),
+            );
+            const sock1 = FakeWebSocket.instances[0];
+            act(() => sock1.open());
+
+            // Force reconnect → wsRef is reassigned to sock2.
+            act(() => {
+                result.current.reconnect();
+            });
+            const sock2 = FakeWebSocket.instances[FakeWebSocket.instances.length - 1];
+            act(() => sock2.open());
+            expect(result.current.connectionState).toBe('connected');
+
+            // sock1's late onclose must NOT clobber sock2's connected state.
+            act(() => {
+                if (sock1.onclose) sock1.onclose({ code: 1006, reason: 'late' });
+            });
+            expect(result.current.connectionState).toBe('connected');
+        });
+
+        it('drops onmessage from a stale socket', () => {
+            const onMessage = jest.fn();
+            const { result } = renderHook(() =>
+                useWebSocket({ url: 'ws://x/ws', reconnectMs: 10, onMessage }),
+            );
+            const sock1 = FakeWebSocket.instances[0];
+            act(() => sock1.open());
+
+            act(() => {
+                result.current.reconnect();
+            });
+            const sock2 = FakeWebSocket.instances[FakeWebSocket.instances.length - 1];
+            act(() => sock2.open());
+
+            onMessage.mockClear();
+
+            // sock1 is stale — its onmessage must be ignored.
+            act(() => {
+                sock1.receive({ type: 'should', be: 'ignored' });
+            });
+            expect(onMessage).not.toHaveBeenCalled();
+
+            // sock2 still works.
+            act(() => {
+                sock2.receive({ type: 'live', from: 'sock2' });
+            });
+            expect(onMessage).toHaveBeenCalledTimes(1);
+        });
     });
 });

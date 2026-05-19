@@ -1,12 +1,24 @@
 # useWebSocket gap analysis — realtime-modules vs gateway frontend
 
 **Date:** 2026-05-18
-**Verdict:** swap NOT safe. Gateway must keep its in-tree
-`frontend/src/hooks/useWebSocket.ts` until realtime-modules
-useWebSocket v2 closes the gaps below.
+**Status (2026-05-18 v2):** G1-G5 CLOSED in realtime-modules
+`useWebSocket` v2. G6 (input shape) intentionally deferred — adapter
+pattern at the swap site is cheaper than dual-shape support.
+**Verdict:** swap NOW unblocked. Gateway can replace its in-tree
+`frontend/src/hooks/useWebSocket.ts` with a thin adapter around the
+library hook.
 
 This file is the swap-blocker checklist. When each item is closed in
 realtime-modules, tick it off; once all are closed, re-run the swap.
+
+## Closure summary (v2)
+
+- **G1 sessionStorage persistence** — CLOSED via opt-in `persist?: { storage, keyPrefix? }`.
+- **G2 RECONNECT_EXHAUSTED terminal** — CLOSED via opt-in `maxRetries?: number` (default `Infinity`).
+- **G3 defaultChannel seed** — CLOSED via `defaultChannel?: string`.
+- **G4 stale-socket guards** — CLOSED — `wsRef.current !== ws` early returns in onopen/onmessage/onerror/onclose.
+- **G5 autoResubscribe conflict** — CLOSED — auto-replay now opt-in via `autoResubscribe?: boolean` (default `false`).
+- **G6 different input shape** — DEFERRED. Documented as adapter-at-swap-site, not dual-shape support.
 
 ---
 

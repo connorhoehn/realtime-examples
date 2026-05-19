@@ -1,6 +1,6 @@
 // realtime-modules/src/client/useWebSocket.ts
 //
-// Wave 3 — useWebSocket hook.
+// Wave 3 — useWebSocket hook (v2).
 //
 // Lifts transport / reconnect / session handling out of the host app so
 // consumers no longer need to reimplement the gateway WS protocol.
@@ -15,8 +15,13 @@
 //   - Captures `sessionToken` + `clientId` from the gateway's
 //     `{ type: 'session', ... }` handshake frame.
 //   - Reconnects with exponential backoff (capped at `maxReconnectMs`).
-//   - Auto-resubscribes to all channels tracked via `subscribe()` after
-//     a reconnect.
+//   - Optionally caps reconnect attempts at `maxRetries`; on exhaustion
+//     emits `RECONNECT_EXHAUSTED` and transitions to `disconnected`.
+//   - Optionally persists session across page reloads via `persist`.
+//   - Optionally auto-resubscribes tracked channels on reconnect via
+//     `autoResubscribe`.
+//   - Guards every socket handler against stale sockets (React StrictMode
+//     double-mount safety).
 //   - Exposes `send(message)` for arbitrary frames, plus convenience
 //     `subscribe(channel)`, `unsubscribe(channel)`, and
 //     `publish(channel, frame)` helpers.
@@ -40,6 +45,20 @@ import type {
 // Public API
 // -----------------------------------------------------------------------
 
+/**
+ * Opt-in session persistence config.
+ *
+ * Mirrors gateway's `sessionStorage.getItem('ws_session_token'|'ws_client_id')`
+ * dance: read on init, write on session-handshake frame, clear on
+ * intentional disconnect.
+ */
+export interface UseWebSocketPersistConfig {
+  /** Storage to use (typically `window.sessionStorage`). */
+  storage: Storage;
+  /** Key prefix; defaults to `ws_` to mirror gateway. */
+  keyPrefix?: string;
+}
+
 export interface UseWebSocketOptions {
   url: string;
   authToken?: string;
@@ -47,6 +66,31 @@ export interface UseWebSocketOptions {
   reconnectMs?: number;
   /** Cap for exponential backoff in ms. Default 30000. */
   maxReconnectMs?: number;
+  /**
+   * Cap on reconnect attempts. Default `Infinity` (unbounded — preserves
+   * v1 behavior). When exceeded, hook transitions to `disconnected` and
+   * emits a terminal `RECONNECT_EXHAUSTED` error.
+   */
+  maxRetries?: number;
+  /**
+   * Seed value for `currentChannel`. Lets feature hooks (`usePresence`,
+   * `useChat`, etc.) observe a non-empty channel on first render.
+   * Default `''`.
+   */
+  defaultChannel?: string;
+  /**
+   * Opt-in session persistence across page reloads. Reads
+   * `sessionToken`/`clientId` from storage on init, writes them on the
+   * gateway's session-handshake frame, clears them on intentional
+   * `disconnect()`.
+   */
+  persist?: UseWebSocketPersistConfig;
+  /**
+   * Auto-resubscribe tracked channels on reconnect. Default `false` —
+   * gateway's pull model leaves subscribe lifecycle to feature hooks.
+   * Set `true` only when this hook owns the subscribe API.
+   */
+  autoResubscribe?: boolean;
   onMessage?: (message: GatewayMessage) => void;
   onConnect?: () => void;
   onDisconnect?: () => void;
@@ -64,7 +108,8 @@ export interface UseWebSocketHookReturn extends UseWebSocketReturn {
   send: (message: Record<string, unknown>) => void;
   /**
    * Subscribe to a channel. Tracked locally so reconnects re-issue
-   * the subscribe automatically. Idempotent.
+   * the subscribe automatically (when `autoResubscribe: true`).
+   * Idempotent.
    */
   subscribe: (channel: string) => void;
   /** Unsubscribe from a channel and stop tracking it. Idempotent. */
@@ -83,6 +128,7 @@ export interface UseWebSocketHookReturn extends UseWebSocketReturn {
 const DEFAULT_RECONNECT_MS = 1000;
 const DEFAULT_MAX_RECONNECT_MS = 30_000;
 const AUTH_SUBPROTOCOL_PREFIX = 'bearer-token-v1';
+const DEFAULT_PERSIST_PREFIX = 'ws_';
 
 type WSCtor = typeof WebSocket;
 
@@ -95,22 +141,94 @@ function getWebSocketCtor(): WSCtor | null {
   return g.WebSocket ?? null;
 }
 
+function persistKeys(cfg: UseWebSocketPersistConfig): {
+  sessionTokenKey: string;
+  clientIdKey: string;
+} {
+  const prefix = cfg.keyPrefix ?? DEFAULT_PERSIST_PREFIX;
+  return {
+    sessionTokenKey: `${prefix}session_token`,
+    clientIdKey: `${prefix}client_id`,
+  };
+}
+
+/** Safe read — storage access can throw (privacy mode, cross-origin). */
+function safeStorageGet(
+  cfg: UseWebSocketPersistConfig | undefined,
+  key: string,
+): string | null {
+  if (!cfg) return null;
+  try {
+    return cfg.storage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+/** Safe write — storage access can throw (quota, privacy mode). */
+function safeStorageSet(
+  cfg: UseWebSocketPersistConfig | undefined,
+  key: string,
+  value: string,
+): void {
+  if (!cfg) return;
+  try {
+    cfg.storage.setItem(key, value);
+  } catch {
+    // swallow
+  }
+}
+
+function safeStorageRemove(
+  cfg: UseWebSocketPersistConfig | undefined,
+  key: string,
+): void {
+  if (!cfg) return;
+  try {
+    cfg.storage.removeItem(key);
+  } catch {
+    // swallow
+  }
+}
+
 export function useWebSocket(opts: UseWebSocketOptions): UseWebSocketHookReturn {
   const {
     url,
     authToken,
     reconnectMs = DEFAULT_RECONNECT_MS,
     maxReconnectMs = DEFAULT_MAX_RECONNECT_MS,
+    maxRetries = Infinity,
+    defaultChannel = '',
+    persist,
+    autoResubscribe = false,
     onMessage,
     onConnect,
     onDisconnect,
   } = opts;
 
+  // Persisted session keys — recomputed if `persist` changes identity.
+  const persistKeysRef = useRef<ReturnType<typeof persistKeys> | null>(
+    persist ? persistKeys(persist) : null,
+  );
+  // Keep the persist config in a ref so callbacks (disconnect, message
+  // handler) can read the latest without re-binding.
+  const persistRef = useRef<UseWebSocketPersistConfig | undefined>(persist);
+  useEffect(() => {
+    persistRef.current = persist;
+    persistKeysRef.current = persist ? persistKeys(persist) : null;
+  }, [persist]);
+
   const [connectionState, setConnectionState] = useState<ConnectionState>('idle');
   const [lastError, setLastError] = useState<GatewayError | null>(null);
-  const [sessionToken, setSessionToken] = useState<string | null>(null);
-  const [clientId, setClientId] = useState<string | null>(null);
-  const [currentChannel, setCurrentChannel] = useState<string>('');
+  const [sessionToken, setSessionToken] = useState<string | null>(() => {
+    const keys = persistKeysRef.current;
+    return keys ? safeStorageGet(persist, keys.sessionTokenKey) : null;
+  });
+  const [clientId, setClientId] = useState<string | null>(() => {
+    const keys = persistKeysRef.current;
+    return keys ? safeStorageGet(persist, keys.clientIdKey) : null;
+  });
+  const [currentChannel, setCurrentChannel] = useState<string>(defaultChannel);
 
   // Stable refs for handlers + retry state — keeps the connect()
   // closure from going stale across reconnects.
@@ -122,6 +240,8 @@ export function useWebSocket(opts: UseWebSocketOptions): UseWebSocketHookReturn 
   const onMessageRef = useRef(onMessage);
   const onConnectRef = useRef(onConnect);
   const onDisconnectRef = useRef(onDisconnect);
+  const autoResubscribeRef = useRef(autoResubscribe);
+  const maxRetriesRef = useRef(maxRetries);
 
   // Keep callback refs current without re-triggering connect.
   useEffect(() => {
@@ -133,6 +253,12 @@ export function useWebSocket(opts: UseWebSocketOptions): UseWebSocketHookReturn 
   useEffect(() => {
     onDisconnectRef.current = onDisconnect;
   }, [onDisconnect]);
+  useEffect(() => {
+    autoResubscribeRef.current = autoResubscribe;
+  }, [autoResubscribe]);
+  useEffect(() => {
+    maxRetriesRef.current = maxRetries;
+  }, [maxRetries]);
 
   // --- Send helpers (stable across renders) -----------------------------
   const send = useCallback((message: Record<string, unknown>) => {
@@ -186,6 +312,12 @@ export function useWebSocket(opts: UseWebSocketOptions): UseWebSocketHookReturn 
   const connectFnRef = useRef<() => void>(() => {});
   const disconnectFnRef = useRef<() => void>(() => {});
 
+  // Read sessionToken inside the connect closure for query-string reuse.
+  const sessionTokenRef = useRef<string | null>(sessionToken);
+  useEffect(() => {
+    sessionTokenRef.current = sessionToken;
+  }, [sessionToken]);
+
   useEffect(() => {
     const Ctor = getWebSocketCtor();
     if (!Ctor) {
@@ -206,6 +338,17 @@ export function useWebSocket(opts: UseWebSocketOptions): UseWebSocketHookReturn 
 
     const scheduleReconnect = () => {
       const attempt = reconnectAttemptRef.current;
+      const cap = maxRetriesRef.current;
+      // G2: terminal RECONNECT_EXHAUSTED when caller opts into a finite cap.
+      if (Number.isFinite(cap) && attempt >= cap) {
+        setConnectionState('disconnected');
+        setLastError({
+          code: 'RECONNECT_EXHAUSTED',
+          message: `Lost connection to gateway after ${cap} retries`,
+          timestamp: new Date().toISOString(),
+        });
+        return;
+      }
       // Exponential backoff: 1000, 2000, 4000, ... capped at max.
       const delay = Math.min(reconnectMs * Math.pow(2, attempt), maxReconnectMs);
       reconnectAttemptRef.current = attempt + 1;
@@ -239,20 +382,25 @@ export function useWebSocket(opts: UseWebSocketOptions): UseWebSocketHookReturn 
       wsRef.current = ws;
 
       ws.onopen = () => {
+        // G4: ignore events from stale sockets (React StrictMode double-mount)
+        if (wsRef.current !== ws) return;
         reconnectAttemptRef.current = 0;
         setConnectionState('connected');
         setLastError(null);
 
-        // Auto-resubscribe to tracked channels.
-        for (const channel of channelsRef.current) {
-          try {
-            ws.send(JSON.stringify({
-              service: 'subscribe',
-              action: 'subscribe',
-              channel,
-            }));
-          } catch {
-            // swallow — close handler will pick it up
+        // G5: only auto-resubscribe when caller opts in. Gateway's pull
+        // model leaves subscribe lifecycle to feature hooks.
+        if (autoResubscribeRef.current) {
+          for (const channel of channelsRef.current) {
+            try {
+              ws.send(JSON.stringify({
+                service: 'subscribe',
+                action: 'subscribe',
+                channel,
+              }));
+            } catch {
+              // swallow — close handler will pick it up
+            }
           }
         }
 
@@ -264,6 +412,9 @@ export function useWebSocket(opts: UseWebSocketOptions): UseWebSocketHookReturn 
       };
 
       ws.onmessage = (ev: MessageEvent) => {
+        // G4: ignore events from stale sockets
+        if (wsRef.current !== ws) return;
+
         let parsed: GatewayMessage;
         try {
           parsed = JSON.parse(typeof ev.data === 'string' ? ev.data : String(ev.data));
@@ -276,9 +427,19 @@ export function useWebSocket(opts: UseWebSocketOptions): UseWebSocketHookReturn 
           const raw = parsed as Record<string, unknown>;
           if (typeof raw.sessionToken === 'string') {
             setSessionToken(raw.sessionToken);
+            sessionTokenRef.current = raw.sessionToken;
+            // G1: persist for page-refresh recovery (opt-in).
+            const keys = persistKeysRef.current;
+            if (keys) {
+              safeStorageSet(persistRef.current, keys.sessionTokenKey, raw.sessionToken);
+            }
           }
           if (typeof raw.clientId === 'string') {
             setClientId(raw.clientId);
+            const keys = persistKeysRef.current;
+            if (keys) {
+              safeStorageSet(persistRef.current, keys.clientIdKey, raw.clientId);
+            }
           }
         }
 
@@ -303,6 +464,8 @@ export function useWebSocket(opts: UseWebSocketOptions): UseWebSocketHookReturn 
       };
 
       ws.onerror = () => {
+        // G4: ignore errors from stale sockets
+        if (wsRef.current !== ws) return;
         // The 'error' event predates 'close' and carries no useful
         // detail in the browser. Record a generic error and let
         // onclose drive the reconnect.
@@ -314,6 +477,10 @@ export function useWebSocket(opts: UseWebSocketOptions): UseWebSocketHookReturn 
       };
 
       ws.onclose = () => {
+        // G4: ignore close events from stale sockets (React StrictMode
+        // double-mount). Without this, ws1's late onclose clobbers
+        // ws2's 'connected' state.
+        if (wsRef.current !== ws) return;
         wsRef.current = null;
         try {
           onDisconnectRef.current?.();
@@ -341,6 +508,12 @@ export function useWebSocket(opts: UseWebSocketOptions): UseWebSocketHookReturn 
       }
       wsRef.current = null;
       setConnectionState('disconnected');
+      // G1: clear persisted session on intentional disconnect.
+      const keys = persistKeysRef.current;
+      if (keys) {
+        safeStorageRemove(persistRef.current, keys.sessionTokenKey);
+        safeStorageRemove(persistRef.current, keys.clientIdKey);
+      }
     };
 
     connectFnRef.current = connect;
