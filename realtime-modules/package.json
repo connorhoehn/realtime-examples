@@ -1,6 +1,6 @@
 {
   "name": "@connorhoehn/realtime-modules",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Realtime feature toolkit — UI + backend + manifest triples for chat, presence, CRDT, cursors, agent-streaming, and more.",
   "license": "MIT",
   "main": "dist/index.js",
@@ -29,6 +29,10 @@
     "./presence": {
       "types": "./dist/presence/index.d.ts",
       "default": "./dist/presence/index.js"
+    },
+    "./proxy-client": {
+      "types": "./dist/proxy-client/index.d.ts",
+      "default": "./dist/proxy-client/index.js"
     },
     "./chat": {
       "types": "./dist/chat/index.d.ts",

@@ -29,6 +29,21 @@ export type {
   UseWebSocketHookReturn,
 } from './useWebSocket';
 
+// v0.2.0 — useAgentStream hook. Pairs with the server-side
+// agentStreamMiddleware (./agent-streaming) for full FE adoption of
+// AG-UI v0.1.x. Replaces hand-rolled per-app hooks like OrgIQ's
+// useAgUiStream (~188 LOC) with a single library import. Handles
+// CUSTOM `session` and `tool_call_result` workarounds internally for
+// spec-gap interop.
+export { useAgentStream } from './useAgentStream';
+export type {
+  UseAgentStreamOptions,
+  UseAgentStreamReturn,
+  Message,
+  ToolCall,
+  BuildBody,
+} from './useAgentStream';
+
 export type {
   ConnectionState,
   GatewayError,

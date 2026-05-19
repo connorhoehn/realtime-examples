@@ -14,6 +14,57 @@ re-run `npm run typecheck` on every bump.
 
 ## [Unreleased]
 
+## [0.2.0] — 2026-05-19
+
+Wave 5 — Lambda-app enablement.
+
+### Added
+
+- **`./proxy-client` subpath** — `GatewayProxyClient` class for
+  Lambda-native apps (OrgIQ, future App #3) to USE gateway-hosted
+  realtime features over HTTP without speaking WebSocket. Wraps the
+  gateway's existing ops endpoints (`/health`, `/cluster`, `/stats`,
+  `/metrics`, `/hooks/pipeline/:path`) and pins URL shapes for the
+  strategic channel/presence/chat/activity surface (those routes
+  will 404 until gateway ships matching HTTP endpoints — documented
+  as gateway-side follow-up). Includes `ProxyClientError` taxonomy
+  (`Network` / `Http` / `Timeout`). +20 tests.
+- **`useAgentStream` React hook in `./client`** — pairs with the
+  server-side `agentStreamMiddleware` (`./agent-streaming`) for full
+  FE adoption of AG-UI v0.1.x. Returns `{messages, streamingText,
+  activeToolCalls, sessionId, isStreaming, error, sendMessage,
+  reset, loadHistory}`. Replaces hand-rolled per-app hooks (OrgIQ's
+  `useAgUiStream.ts` ~188 LOC) with a single library import. Handles
+  CUSTOM `session` and `tool_call_result` events internally for
+  AG-UI spec-gap interop. +13 tests.
+
+### Fixed
+
+- **README install path** — git-tag pin pattern
+  (`github:owner/repo#tag`) was documented but doesn't work (npm
+  clones gateway repo root, not the `realtime-modules/` subdirectory).
+  README now documents `file:` sibling pin as canonical.
+- **Subpath polish** — dropped `SubscriptionTracker` leak from `./chat`
+  barrel (no external consumers, verified).
+
+### Documentation
+
+- **Transport-tiers section** added to README: Lambda lane
+  (`/agent-streaming` only; HTTP+SSE via AWS Lambda Web Adapter on
+  Function URL with `AWS_LWA_INVOKE_MODE=response_stream`) vs ECS
+  lane (13 subpaths assuming persistent WebSocket via
+  `MessageRouterContract`). Calls out the WS-on-Lambda-via-API-Gateway
+  trap for cross-app shared state.
+
+### Known gaps (documented, not blocking)
+
+- Gateway-side HTTP endpoints for channel publish / presence query /
+  chat history / activity history don't exist yet — `proxy-client`
+  pins URL shapes but those methods return 404 until gateway ships
+  matching routes.
+- AG-UI v0.1.x spec gaps (sessionId on RUN_STARTED, result on
+  TOOL_CALL_END) handled via CUSTOM events in `useAgentStream`.
+
 ---
 
 ## 0.1.0 — 2026-05-19
