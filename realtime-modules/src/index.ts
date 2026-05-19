@@ -27,3 +27,15 @@ export * from './client';
 // Re-export the backend CRDT server module (also importable via the
 // `./server` subpath). Lifted from gateway in CRDT Cut 1.
 export * from './server';
+
+// Re-export the in-process presence module (also importable via the
+// `./presence` subpath). Lifted from gateway in Wave 2.
+export * from './presence';
+
+// Re-export the in-process chat module (also importable via the
+// `./chat` subpath). Lifted from gateway in Wave 2 / Cut 2.
+export * from './chat';
+
+// Re-export the in-process reactions module (also importable via the
+// `./reactions` subpath). Lifted from gateway in Wave 2.
+export * from './reactions';

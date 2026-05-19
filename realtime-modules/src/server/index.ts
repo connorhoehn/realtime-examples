@@ -39,3 +39,6 @@ export {
 // Configuration constants, exposed so consumers can override windows
 // per deployment (e.g. for soak tests).
 export * as config from './config';
+
+// FeatureManifest — apps read this to discover env vars + channels.
+export { crdtManifest } from './manifest';
