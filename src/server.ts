@@ -44,6 +44,8 @@ import {
     REDIS_RETRY_DELAY_MS,
     REDIS_RECONNECT_BASE_MS,
     REDIS_RECONNECT_MAX_MS,
+    REACTION_MAX_HISTORY,
+    MAX_CHANNEL_NAME_LENGTH,
 } from './config/constants';
 
 // Realtime-fanout domain services (M3 Phase 58 — in-process module boundary)
@@ -53,8 +55,12 @@ const ChatService = require('./realtime-fanout/chat-service') as any;
 const PresenceService = require('./realtime-fanout/presence-service') as any;
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const CursorService = require('./realtime-fanout/cursor-service') as any;
-// eslint-disable-next-line @typescript-eslint/no-var-requires
-const ReactionService = require('./realtime-fanout/reaction-service') as any;
+// Wave 2 gateway-side swap: ReactionService now consumed from
+// realtime-modules (in-tree copy at src/realtime-fanout/reaction-service.ts
+// removed). Gateway owns the ownership-cleanup wire-up + the authorizeChannel
+// hook at the wiring site below — both gateway-specific concerns that the
+// library deliberately leaves to the consumer.
+import { ReactionService } from '@connorhoehn/realtime-modules/reactions';
 // CRDT Cut 2: orchestrator lives in realtime-modules; gateway provides
 // concrete DDB + Redis adapters and the authz hook.
 import { CRDTService } from '@connorhoehn/realtime-modules/server';
@@ -377,8 +383,54 @@ class DistributedWebSocketServer {
         }
 
         if (config.server.enabledServices.includes('reaction')) {
-            const reactionService = new ReactionService(this.messageRouter, this.logger, this.metricsCollector);
+            // Wave 2 gateway-side swap: ReactionService now from realtime-modules.
+            // The library deliberately leaves two gateway-specific concerns at the
+            // wiring layer:
+            //   1. authorizeChannel — gateway routes through its shared
+            //      enforceChannelPermission interceptor (handles userContext +
+            //      checkChannelPermission + rich AUTHZ_CHANNEL_DENIED error frames
+            //      via the service's own sendError).
+            //   2. ownership-cleanup-coordinator — register cleanupRoom as the
+            //      onLost handler so reaction history is flushed when this node
+            //      loses room ownership. onGained is a no-op (reactions don't
+            //      hydrate). The previous in-tree service auto-registered in its
+            //      constructor; here we do it explicitly at the wiring site.
+            const reactionService: any = new ReactionService({
+                messageRouter: this.messageRouter,
+                logger: this.logger,
+                metricsCollector: this.metricsCollector,
+                config: {
+                    maxHistorySize: REACTION_MAX_HISTORY,
+                    maxChannelNameLength: MAX_CHANNEL_NAME_LENGTH,
+                    authorizeChannel: (clientId: string, channel: string): boolean => {
+                        // enforceChannelPermission already calls service.sendError
+                        // on denial with the rich AUTHZ_CHANNEL_DENIED envelope.
+                        // Returning false here causes the library to ALSO send a
+                        // generic deny frame — acceptable for the lift; downstream
+                        // clients treat any reaction error frame as authz failure.
+                        return enforceChannelPermission(reactionService, clientId, channel);
+                    },
+                },
+            });
             this.services.set('reaction', reactionService);
+
+            // Wire ownership cleanup at the adapter layer (gateway-specific).
+            try {
+                // eslint-disable-next-line @typescript-eslint/no-var-requires
+                const { getOwnershipCleanupCoordinator } = require('./services/ownership-cleanup-coordinator');
+                const coordinator = getOwnershipCleanupCoordinator();
+                coordinator.registerCleanupHandler('reactions', {
+                    onLost: async (roomId: string) => reactionService.cleanupRoom(roomId),
+                    onGained: async (_roomId: string) => {
+                        // Reactions are ephemeral — no hydrate semantics.
+                    },
+                });
+            } catch (err: any) {
+                this.logger.warn('reaction-service: failed to register ownership cleanup handlers', {
+                    error: err && err.message,
+                });
+            }
+
             this.logger.info('✅ Reaction service initialized');
         }
 

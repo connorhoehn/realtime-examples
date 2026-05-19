@@ -16,8 +16,9 @@ const PresenceService = require('./presence-service');
 const { CRDTService } = require('@connorhoehn/realtime-modules/server');
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const CursorService = require('./cursor-service');
-// eslint-disable-next-line @typescript-eslint/no-var-requires
-const ReactionService = require('./reaction-service');
+// Wave 2 gateway-side swap: ReactionService now consumed from realtime-modules.
+// In-tree implementation deleted. Re-exported here so the barrel stays usable.
+const { ReactionService } = require('@connorhoehn/realtime-modules/reactions');
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const ActivityService = require('./activity-service');
 // eslint-disable-next-line @typescript-eslint/no-var-requires
