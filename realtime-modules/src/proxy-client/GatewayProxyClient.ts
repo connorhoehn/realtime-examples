@@ -3,31 +3,30 @@
 // HTTP-shim client for Lambda-native (and any other non-WS) consumers of
 // the gateway. Wraps the REST endpoints the gateway exposes today.
 //
-// REALITY CHECK — current gateway HTTP surface (src/server.ts:863-891):
+// REALITY CHECK — current gateway HTTP surface (src/server.ts):
 //   GET  /health
 //   GET  /cluster
 //   GET  /stats
-//   GET  /metrics                  (JSON)
-//   GET  /internal/metrics         (Prometheus text — NOT wrapped here)
-//   GET  /internal/postmortem      (service-auth gated — NOT wrapped here)
-//   POST /hooks/pipeline/:path     (webhook trigger)
-//   GET  /*                        (static file serving)
+//   GET  /metrics                       (JSON)
+//   GET  /internal/metrics              (Prometheus text — NOT wrapped here)
+//   GET  /internal/postmortem           (service-auth gated — NOT wrapped here)
+//   POST /hooks/pipeline/:path          (webhook trigger)
+//   POST /api/channels/:id/messages     (Wave 6 — service-auth HMAC gated)
+//   GET  /api/presence/:channel         (Wave 6 — service-auth HMAC gated)
+//   GET  /api/chat/:channel/history     (Wave 6 — service-auth HMAC gated)
+//   GET  /api/activity/:channel/history (Wave 6 — service-auth HMAC gated)
+//   GET  /*                             (static file serving)
 //
-// GAPS — the strategic story is "Lambda apps USE gateway-hosted features over
-// REST", but the gateway does NOT today expose HTTP endpoints for:
-//   - channel publish / broadcast
-//   - presence query (who's online in channel X)
-//   - chat history fetch
-//   - activity feed fetch
-//   - pipeline status query
-// These methods (publishToChannel / getPresence / getChatHistory /
-// getActivityHistory) ARE present on the client surface — they target the
-// natural URL shapes (POST /channels/:id/messages, GET /presence/:channel,
-// etc.) so callers can adopt this client TODAY and have it light up the
-// instant gateway ships the matching routes. Each currently throws a
-// ProxyClientHttpError with status 404 from the gateway's static-file
-// fallback. See .handoff/proxy-client-export-snippet.txt for the route
-// matrix the gateway needs to implement to make these methods real.
+// STATUS — the strategic "Lambda apps USE gateway-hosted features over REST"
+// story is now live. Gateway routes for channel publish, presence query,
+// chat history, and activity history shipped in websocket-gateway commit
+// `a62195c` (Wave 6). The four wrappers below
+// (publishToChannel / getPresence / getChatHistory / getActivityHistory)
+// target those routes and work end-to-end the moment the operator wires
+// `SERVICE_AUTH_SECRET` in the gateway helm chart — without that secret
+// the routes reject with 401. Callers must also pass the HMAC signature
+// (see service-auth docs); the proxy-client does not yet compute it for
+// you. Pipeline status query remains a future addition.
 
 import {
     ProxyClientOptions,
@@ -125,19 +124,21 @@ export class GatewayProxyClient {
         });
     }
 
-    // ---- Endpoints the gateway DOES NOT expose yet (gap-wrappers) -------
+    // ---- Channel / presence / chat / activity surface -------------------
     //
-    // These call the natural HTTP shape and will currently 404. They are
-    // present so consumers can wire the client now and the surface lights
-    // up the moment the matching gateway routes ship. The unit tests
-    // exercise them against a mock fetch — they will NOT pass against a
-    // real gateway today.
+    // Gateway HTTP routes for these methods shipped in websocket-gateway
+    // commit `a62195c` (Wave 6). They are gated by service-auth HMAC, so
+    // they require `SERVICE_AUTH_SECRET` to be wired in the gateway helm
+    // chart and a matching signature on the caller side — without that
+    // the gateway will reject with 401. Unit tests exercise them against
+    // a mock fetch; integration against a real gateway requires the
+    // helm-side secret.
 
     /**
-     * STUB — gateway does not yet expose this endpoint. When implemented,
-     * publishes a payload to all WS subscribers of `channel` via the gateway's
-     * message router. Returns the number of subscribers the gateway fanned
-     * out to. Today this 404s.
+     * `POST /api/channels/:id/messages` — publishes a payload to all WS
+     * subscribers of `channel` via the gateway's message router. Returns
+     * the number of subscribers the gateway fanned out to. Requires
+     * `SERVICE_AUTH_SECRET` wired in gateway helm.
      */
     async publishToChannel(
         channel: string,
@@ -152,8 +153,8 @@ export class GatewayProxyClient {
     }
 
     /**
-     * STUB — gateway does not yet expose this endpoint. When implemented,
-     * returns the current presence roster for `channel`. Today this 404s.
+     * `GET /api/presence/:channel` — returns the current presence roster
+     * for `channel`. Requires `SERVICE_AUTH_SECRET` wired in gateway helm.
      */
     async getPresence(channel: string): Promise<{ users: PresenceEntry[] }> {
         if (!channel) throw new TypeError('getPresence: channel is required');
@@ -164,9 +165,10 @@ export class GatewayProxyClient {
     }
 
     /**
-     * STUB — gateway does not yet expose this endpoint. When implemented,
-     * returns chat history for `channel`, optionally bounded by `limit` and
-     * pagination cursor `before` (a message id). Today this 404s.
+     * `GET /api/chat/:channel/history` — returns chat history for
+     * `channel`, optionally bounded by `limit` and pagination cursor
+     * `before` (a message id). Requires `SERVICE_AUTH_SECRET` wired in
+     * gateway helm.
      */
     async getChatHistory(
         channel: string,
@@ -181,8 +183,8 @@ export class GatewayProxyClient {
     }
 
     /**
-     * STUB — gateway does not yet expose this endpoint. When implemented,
-     * returns activity events for `channel`. Today this 404s.
+     * `GET /api/activity/:channel/history` — returns activity events for
+     * `channel`. Requires `SERVICE_AUTH_SECRET` wired in gateway helm.
      */
     async getActivityHistory(
         channel: string,

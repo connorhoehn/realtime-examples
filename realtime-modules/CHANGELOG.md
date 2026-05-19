@@ -14,6 +14,24 @@ re-run `npm run typecheck` on every bump.
 
 ## [Unreleased]
 
+## [0.3.0] — 2026-05-19
+
+### Fixed
+
+- **`GatewayProxyClient` doc-comments** — removed "will 404" warnings
+  on channel-publish / presence-query / chat-history / activity-history
+  methods. Gateway HTTP API routes shipped in websocket-gateway commit
+  `a62195c` (Wave 6); methods now work, gated by service-auth HMAC.
+  Doc-comments updated to reflect the new requirement
+  (`SERVICE_AUTH_SECRET` wired in helm before methods activate).
+
+### Changed
+
+- Verified `useAgentStream` is discoverable from package root in
+  addition to `./client` and `./agent-streaming/client` subpaths.
+  No change required; already exported via `export * from './client'`
+  in `src/index.ts`.
+
 ## [0.2.1] — 2026-05-19
 
 ### Fixed
