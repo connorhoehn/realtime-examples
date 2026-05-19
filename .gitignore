@@ -139,3 +139,4 @@ data/
 # mounted into social-api pod for the `claude-code` provider.
 .tilt-claude/
 .ui-components/
+coverage-tmp/
