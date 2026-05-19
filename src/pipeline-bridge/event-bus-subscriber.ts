@@ -10,6 +10,7 @@
  */
 
 import { MQ_QUEUE_NAMES } from '@connorhoehn/event-catalog';
+import { signEnvelope, SERVICE_AUTH_HEADER } from '@connorhoehn/service-runtime';
 
 const QUEUE_NAME: string = MQ_QUEUE_NAMES.PIPELINE_EVENTS;
 const DEFAULT_WAIT_TIME_SECONDS = 20;
@@ -17,6 +18,43 @@ const DEFAULT_MAX_MESSAGES = 10;
 const STARTUP_BACKOFF_INITIAL_MS = 1000;
 const STARTUP_BACKOFF_MAX_MS = 30000;
 const POLL_ERROR_BACKOFF_MS = 1000;
+
+// ---------------------------------------------------------------------------
+// Service-auth wiring for outbound calls to message-queue.
+//
+// Reuses the SERVICE_AUTH_SECRET that's already established for inbound
+// /internal/postmortem verification (commit f83b1b5) — single shared secret
+// across both signing and verifying sides of the gateway's service-auth.
+//
+// Loaded once at module scope (NOT per-call): startup-time env reads avoid
+// burning a process.env lookup on every long-poll cycle, and they pin the
+// secret to module boot — `kubectl rollout restart` is the rotation path,
+// not in-process refresh, so this is safe.
+//
+// Behavior matrix:
+//   SERVICE_AUTH_SECRET unset → unsigned requests, one-time warn at start
+//   SERVICE_AUTH_SECRET set   → every outbound carries X-Service-Auth header
+//
+// Forward-compatible: when MQ adopts verifyEnvelope, gateway is already
+// signing — no gateway change required to satisfy MQ's verifier.
+// ---------------------------------------------------------------------------
+const SERVICE_AUTH_SECRET: string | undefined = (process.env.SERVICE_AUTH_SECRET || '').trim() || undefined;
+const SERVICE_AUTH_SERVICE_ID: string = (process.env.SERVICE_AUTH_SERVICE_ID || '').trim() || 'websocket-gateway';
+
+/**
+ * Build the headers object for an outbound MQ call. GET/DELETE have empty
+ * bodies — we sign the empty string. Receiver re-canonicalises the same
+ * empty body so verification matches.
+ */
+function buildAuthHeaders(): Record<string, string> {
+  if (!SERVICE_AUTH_SECRET) return {};
+  return {
+    [SERVICE_AUTH_HEADER]: signEnvelope('', {
+      secret: SERVICE_AUTH_SECRET,
+      serviceId: SERVICE_AUTH_SERVICE_ID,
+    }),
+  };
+}
 
 /**
  * Normalize a base URL — strip trailing slash so paths concatenate cleanly.
@@ -88,12 +126,22 @@ function startEventBusSubscriber({
   const setTimeoutFn = _setTimeout || setTimeout;
   const clearTimeoutFn = _clearTimeout || clearTimeout;
 
+  // One-time warn at subscriber boot if service-auth is unconfigured. Logged
+  // on the subscriber's logger (not bare console) so test loggers see it and
+  // production log pipelines pick it up alongside other subscriber lifecycle
+  // lines. Behavior is preserved (unsigned send) — this is a visibility nudge.
+  if (!SERVICE_AUTH_SECRET) {
+    log.warn?.(
+      '[event-bus-subscriber] SERVICE_AUTH_SECRET unset — outbound MQ calls will be unsigned (forward-incompatible once MQ enables verifyEnvelope)',
+    );
+  }
+
   let stopped = false;
   let loopPromise: Promise<void> | null = null;
 
   async function queueExists(): Promise<boolean> {
     const url = `${baseUrl}/api/v1/queues/${encodeURIComponent(QUEUE_NAME)}/attributes`;
-    const resp = await fetchImpl(url, { method: 'GET' });
+    const resp = await fetchImpl(url, { method: 'GET', headers: buildAuthHeaders() });
     if (resp.ok) return true;
     if (resp.status >= 400 && resp.status < 500) return false;
     throw new Error(`queue-existence probe got HTTP ${resp.status}`);
@@ -103,7 +151,7 @@ function startEventBusSubscriber({
     const url = `${baseUrl}/api/v1/queues/${encodeURIComponent(QUEUE_NAME)}/messages`
       + `?waitTimeSeconds=${DEFAULT_WAIT_TIME_SECONDS}`
       + `&maxMessages=${DEFAULT_MAX_MESSAGES}`;
-    const resp = await fetchImpl(url, { method: 'GET' });
+    const resp = await fetchImpl(url, { method: 'GET', headers: buildAuthHeaders() });
     if (!resp.ok) {
       throw new Error(`receiveMessage got HTTP ${resp.status}`);
     }
@@ -114,7 +162,7 @@ function startEventBusSubscriber({
   async function deleteMessage(receiptHandle: string): Promise<void> {
     const url = `${baseUrl}/api/v1/queues/${encodeURIComponent(QUEUE_NAME)}`
       + `/messages/${encodeURIComponent(receiptHandle)}`;
-    const resp = await fetchImpl(url, { method: 'DELETE' });
+    const resp = await fetchImpl(url, { method: 'DELETE', headers: buildAuthHeaders() });
     if (!resp.ok) {
       throw new Error(`deleteMessage got HTTP ${resp.status}`);
     }
