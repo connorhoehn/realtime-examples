@@ -16,6 +16,8 @@ See [Toolkit + Apps](#toolkit--apps) below and [`.planning/ROADMAP.md`](.plannin
 
 Three deployables consume a shared set of in-process libraries. The gateway terminates WebSocket sessions; the platform-api owns control-plane REST + writes; message-queue is the durable bus. Ephemeral fan-out (presence, cursor, reaction, chat ticks) flows over Redis pub/sub; durable activity / pipeline / ingest / social writes flow through message-queue.
 
+As of CRDT Cut 2 (commits `f83b1b5` backend + `d304aaa` frontend), the CRDT engine is no longer in this repo — it lives in `@connorhoehn/realtime-modules` and the gateway consumes the `/server` and `/client` subpaths. Gateway-owned storage adapters (`DdbSnapshotStore`, `DdbMetadataStore`, `RedisHotCache`) at `src/realtime-fanout/crdt/adapters/` inject DDB + Redis into the library. Other services (chat, presence, reactions, ingest, social, activity, pipeline) were lifted into realtime-modules in Wave 2 but the gateway has **not** swapped to consume them yet — they still run from `src/services/` and `src/realtime-fanout/`.
+
 ```mermaid
 flowchart LR
   classDef deploy fill:#f0f8ff,stroke:#268bd2,stroke-width:2px
@@ -23,8 +25,10 @@ flowchart LR
   classDef bus fill:#fce5cd,stroke:#cc0000
   classDef client fill:#e8f5e9,stroke:#43a047
   classDef external fill:#f5f5f5,stroke:#888,stroke-dasharray: 6 3
+  classDef adapter fill:#ede7f6,stroke:#5e35b1
+  classDef pending fill:#fff3e0,stroke:#fb8c00,stroke-dasharray: 3 3
 
-  FE[Frontend<br/>Browser / WebSocket]
+  FE[Frontend<br/>Browser / WebSocket<br/>imports realtime-modules/client<br/>+ adapters/tiptap]
   class FE client
 
   subgraph Deployables
@@ -34,12 +38,19 @@ flowchart LR
   end
   class GW,PAPI,MQ deploy
 
+  subgraph GWInternal[Gateway in-repo modules]
+    ADAPT[crdt/adapters<br/>DdbSnapshotStore + DdbMetadataStore<br/>+ RedisHotCache]
+    GWSVC[src/services + src/realtime-fanout<br/>chat / presence / reactions / ingest<br/>social / activity / pipeline<br/>lifted to RM Wave 2 — swap pending]
+  end
+  class ADAPT adapter
+  class GWSVC pending
+
   subgraph Libraries[Shared libraries in-process]
     DC[distributed-core<br/>HLC / Raft / registries]
     SR[service-runtime<br/>auth + observability + webhook-sig]
     EC[event-catalog<br/>schema registry library-only]
     PR[pipeline-runtime<br/>bridge + worker router]
-    RM[realtime-modules<br/>CRDT / presence / cursor / reactions]
+    RM[realtime-modules<br/>/server CRDTService + stores<br/>/client useCRDT + provider<br/>/adapters/tiptap]
   end
   class DC,SR,EC,PR,RM lib
 
@@ -52,11 +63,16 @@ flowchart LR
 
   FE -->|wss| GW
   FE -->|REST| PAPI
+  FE -.import.-> RM
 
   GW <-->|HTTP + webhooks| PAPI
   PAPI -->|enqueue durable| MQ
   GW -->|enqueue durable| MQ
   MQ -->|deliver| PAPI
+
+  GW --- ADAPT
+  GW --- GWSVC
+  ADAPT -->|inject SnapshotStore<br/>MetadataStore + HotCache| RM
 
   GW --- DC
   GW --- SR
@@ -68,6 +84,8 @@ flowchart LR
   PAPI --- PR
   PAPI --- RM
 
+  ADAPT --- DDB
+  ADAPT --- Redis
   GW --- Redis
   PAPI --- DDB
   MQ --- DDB
@@ -79,7 +97,36 @@ flowchart LR
 
 ![Cursor Demo](./assets/cursor_multimode.gif)
 
-The gateway hosts logical realtime services (chat, presence, cursor, reaction, CRDT) that the in-flight `realtime-modules` extraction is lifting into a reusable library. See `.planning/ROADMAP.md` (v7.0) for the extraction waves.
+CRDT lives in `realtime-modules`; the rest of the realtime stack (chat, presence, cursor, reaction, ingest, social, activity, pipeline) is still hosted in-repo and scheduled for follow-up Wave 2 swaps. See `.planning/ROADMAP.md` (v7.0) for the remaining extraction waves.
+
+## Usage (realtime-modules consumption)
+
+**Backend** (`src/server.ts` — wires gateway-owned adapters into the library's `CRDTService`):
+
+```ts
+import { CRDTService } from '@connorhoehn/realtime-modules/server';
+import {
+  DdbSnapshotStore,
+  DdbMetadataStore,
+  RedisHotCache,
+} from './realtime-fanout/crdt/adapters';
+
+const crdtService = new CRDTService({
+  messageRouter,
+  snapshotStore: new DdbSnapshotStore({ /* ddb client + table */ }),
+  metadataStore: new DdbMetadataStore({ /* ddb client + table */ }),
+  hotCache: new RedisHotCache({ /* redis client */ }),
+});
+```
+
+**Frontend** (renderers + collaborative components):
+
+```ts
+import { useCRDT, GatewayProvider } from '@connorhoehn/realtime-modules/client';
+import { TiptapEditor } from '@connorhoehn/realtime-modules/adapters/tiptap';
+```
+
+See [`realtime-modules/docs/ADOPTION-GUIDE.md`](./realtime-modules/docs/ADOPTION-GUIDE.md) for the full integration pattern, including config knobs, snapshot/checkpoint cadence, and consumer expectations for non-CRDT modules once their swaps land.
 
 ## Toolkit + Apps
 
@@ -209,12 +256,23 @@ ws.send(JSON.stringify({
 
 ## File Structure
 ```
-├── bin/          # CDK app entry point
-├── lib/          # CDK infrastructure code
-├── src/          # Application code
-│   ├── server.js # WebSocket server
-│   ├── core/     # Core services
-│   └── services/ # Chat, presence, cursor, reaction
-├── test/clients/ # WebSocket test clients
-└── Makefile      # Automation commands
+├── bin/                              # CDK app entry point
+├── lib/                              # CDK infrastructure code
+├── src/                              # Application code
+│   ├── server.ts                     # WebSocket server entry
+│   ├── core/                         # Core services
+│   ├── services/                     # Chat, presence, reactions, ingest,
+│   │                                 #   social, activity, pipeline
+│   │                                 #   (lifted to realtime-modules Wave 2;
+│   │                                 #    swap pending)
+│   └── realtime-fanout/
+│       └── crdt/adapters/            # DdbSnapshotStore, DdbMetadataStore,
+│                                     #   RedisHotCache — gateway-owned
+│                                     #   storage adapters injected into
+│                                     #   realtime-modules/server CRDTService
+├── realtime-modules/                 # In-repo package directory for the
+│                                     #   @connorhoehn/realtime-modules
+│                                     #   library (CRDT swap consumer)
+├── test/clients/                     # WebSocket test clients
+└── Makefile                          # Automation commands
 ```
