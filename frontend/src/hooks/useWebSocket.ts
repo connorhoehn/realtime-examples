@@ -1,19 +1,62 @@
 // frontend/src/hooks/useWebSocket.ts
 //
-// Core WebSocket hook — single source of truth for gateway connectivity.
-// All feature hooks (usePresence, useCursors, useChat, etc.) compose on top of this.
+// Thin wrapper around @connorhoehn/realtime-modules/client's useWebSocket
+// (v2, shipped 2026-05-18 / Phase 50 Wave 3). Translates the gateway's
+// existing `{ config, onMessage }` call surface onto the library's
+// `{ url, authToken, ... }` options, and preserves the existing
+// `UseWebSocketReturn` shape so the 19+ context consumers don't change.
+//
+// Behaviour-preservation notes (gateway-specific drifts vs library defaults):
+//
+//   1. Auth: gateway always sends `bearer-token-v1` + `cognitoToken` as
+//      subprotocols. We pass `authToken: config.cognitoToken` so the
+//      library adds both — matches the existing test that asserts
+//      `protocols === ['bearer-token-v1', token]`.
+//
+//   2. Reconnect cap: gateway hook used a hard MAX_RETRIES = 5 (vs the
+//      library default of Infinity). We pass `maxRetries: 5` so the
+//      RECONNECT_EXHAUSTED transition + "after 5 retries" copy match.
+//
+//   3. URL session-token: gateway hook appended `?sessionToken=...` to the
+//      URL on every reconnect so the server can resume the session. The
+//      library v2 hook takes a static `url`. We rebuild the URL whenever
+//      sessionToken changes (and pass it into the library hook); the
+//      library's effect re-runs on url change and reconnects with the
+//      new query string.
+//
+//   4. Session persistence: gateway always persisted session_token /
+//      client_id in sessionStorage, and only cleared them on an
+//      intentional `disconnect()`. The library v2 treats every effect
+//      cleanup as intentional — including url-change-triggered
+//      reconnects (and our session-token-in-url rebuild is one of
+//      those). So we DO NOT pass `persist` to the library, and instead
+//      manage sessionStorage ourselves in the wrapper: seed from
+//      sessionStorage on init, write on session frame, clear on the
+//      wrapper's `disconnect()`.
+//
+//   5. Error-frame shape: gateway emits `{ type: 'error', error: { code,
+//      message, timestamp } }` (nested), library expects the fields at
+//      the top level. We intercept these frames in our own onMessage
+//      callback and override `lastError` so consumers keep seeing the
+//      server's real code/message instead of the library's fallback
+//      ('UNKNOWN' / 'Gateway error').
+//
+// Anything NOT translated above (subscribe / unsubscribe / publish on
+// the library return) is silently dropped from our return — gateway
+// feature hooks build their own subscribe frames via `sendMessage`.
 
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useWebSocket as useLibraryWebSocket } from '@connorhoehn/realtime-modules/client';
 import type {
   ConnectionState,
   GatewayConfig,
   GatewayError,
   GatewayMessage,
-  SessionMessage,
 } from '../types/gateway';
 
 // ---------------------------------------------------------------------------
-// Public types
+// Public types — preserved verbatim from the previous in-tree hook so the
+// WebSocketContext + 19+ consumer hooks/components do NOT need to change.
 // ---------------------------------------------------------------------------
 
 export interface UseWebSocketOptions {
@@ -34,35 +77,42 @@ export interface UseWebSocketReturn {
 }
 
 // ---------------------------------------------------------------------------
-// Constants
+// Gateway-specific constants (kept here so the wrapper alone owns them).
 // ---------------------------------------------------------------------------
 
+/** Reconnect cap; preserves prior MAX_RETRIES = 5 behaviour. */
 const MAX_RETRIES = 5;
-const BASE_BACKOFF_MS = 1000;
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
 
 /**
  * Build the WebSocket URL.
  *
- * The JWT now travels via Sec-WebSocket-Protocol (see WS_AUTH_SUBPROTOCOL),
- * not the URL — the query string lands in server logs and proxy traces.
- * Only the (non-sensitive) sessionToken stays in the URL for reconnects.
+ * The JWT travels via Sec-WebSocket-Protocol (passed into the library as
+ * `authToken`), not the query string. Only the (non-sensitive)
+ * sessionToken stays in the URL for reconnect resume.
  */
-function buildUrl(config: GatewayConfig, sessionToken: string | null): string {
-  const url = new URL(config.wsUrl);
+function buildUrl(wsUrl: string, sessionToken: string | null): string {
+  const url = new URL(wsUrl);
   if (sessionToken) {
     url.searchParams.set('sessionToken', sessionToken);
   }
   return url.toString();
 }
 
-// Marker subprotocol the server echoes back. The JWT follows it as the
-// second value in Sec-WebSocket-Protocol; the server reads it but does
-// not echo it.
-const WS_AUTH_SUBPROTOCOL = 'bearer-token-v1';
+/**
+ * Resolve a Storage instance for session persistence. Returns undefined
+ * in environments where sessionStorage is unavailable (SSR, sandboxed
+ * iframes) so the library skips persistence rather than throwing.
+ */
+function resolveSessionStorage(): Storage | undefined {
+  try {
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      return window.sessionStorage;
+    }
+  } catch {
+    // Privacy mode / cross-origin throws on access
+  }
+  return undefined;
+}
 
 // ---------------------------------------------------------------------------
 // Hook
@@ -71,232 +121,150 @@ const WS_AUTH_SUBPROTOCOL = 'bearer-token-v1';
 export function useWebSocket(options: UseWebSocketOptions): UseWebSocketReturn {
   const { config, onMessage } = options;
 
-  // ---- State ---------------------------------------------------------------
-  const [connectionState, setConnectionState] = useState<ConnectionState>('idle');
-  const [lastError, setLastError] = useState<GatewayError | null>(null);
-  const [sessionToken, setSessionToken] = useState<string | null>(
-    () => sessionStorage.getItem('ws_session_token'),
+  // ---- Persistence (wrapper-owned, see note 4 above) --------------------
+  // We do NOT pass `persist` to the library — we manage sessionStorage
+  // here so the gateway's "clear-on-intentional-disconnect-only" semantic
+  // is preserved (library would clear on every url-change cleanup).
+  const storage = useMemo(() => resolveSessionStorage(), []);
+  const writeSession = useCallback(
+    (token: string, cid: string) => {
+      if (!storage) return;
+      try {
+        storage.setItem('ws_session_token', token);
+        storage.setItem('ws_client_id', cid);
+      } catch {
+        // swallow (privacy mode, quota)
+      }
+    },
+    [storage],
   );
-  const [clientId, setClientId] = useState<string | null>(
-    () => sessionStorage.getItem('ws_client_id'),
+  const clearSession = useCallback(() => {
+    if (!storage) return;
+    try {
+      storage.removeItem('ws_session_token');
+      storage.removeItem('ws_client_id');
+    } catch {
+      // swallow
+    }
+  }, [storage]);
+
+  // ---- Session-token-bearing URL ----------------------------------------
+  // Library takes a static `url`; gateway needs `?sessionToken=...` to be
+  // injected on reconnect. We track sessionToken in wrapper state and
+  // rebuild the URL whenever it changes — the library effect re-runs on
+  // url-change and reconnects with the new query string. Seeded from
+  // sessionStorage on init for page-refresh resume.
+  const [persistedSessionToken, setPersistedSessionToken] = useState<string | null>(() => {
+    if (!storage) return null;
+    try {
+      return storage.getItem('ws_session_token');
+    } catch {
+      return null;
+    }
+  });
+
+  const url = useMemo(
+    () => buildUrl(config.wsUrl, persistedSessionToken),
+    [config.wsUrl, persistedSessionToken],
   );
-  const [currentChannel, setCurrentChannel] = useState<string>(config.defaultChannel);
 
-  // ---- Refs (survive re-renders without triggering them) -------------------
-  const wsRef = useRef<WebSocket | null>(null);
-  const retryCountRef = useRef<number>(0);
-  const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // Set by the disconnect() callback so the onclose handler knows the close
-  // was intentional and should NOT raise a "reconnect exhausted" error.
-  const intentionalDisconnectRef = useRef<boolean>(false);
+  // ---- Error-frame override ---------------------------------------------
+  // Gateway emits `{ type: 'error', error: { code, message, timestamp } }`
+  // (nested). The library reads the fields at the top level and falls
+  // back to 'UNKNOWN' / 'Gateway error'. We capture the real values from
+  // the nested envelope so consumers see the server's actual error code.
+  const [errorOverride, setErrorOverride] = useState<GatewayError | null>(null);
 
-  // Keep callbacks in a ref so the WebSocket handlers always have fresh values
-  // without being torn down and rebuilt every render.
+  // ---- onMessage interceptor --------------------------------------------
+  // Wrap the caller's onMessage so we can (a) sniff session frames to
+  // update our local sessionToken (and trigger url rebuild), and (b)
+  // capture gateway-shape error frames. Keep the caller in a ref so the
+  // wrapper identity stays stable across renders — avoids re-running the
+  // library effect just because the caller passed a new closure.
   const onMessageRef = useRef(onMessage);
   useEffect(() => {
     onMessageRef.current = onMessage;
   }, [onMessage]);
 
-  // We need to read sessionToken inside the WebSocket close handler, so keep
-  // a ref that is always current.
-  const sessionTokenRef = useRef<string | null>(
-    sessionStorage.getItem('ws_session_token'),
-  );
-  useEffect(() => {
-    sessionTokenRef.current = sessionToken;
-  }, [sessionToken]);
-
-  // ---- connect -------------------------------------------------------------
-  // Use a ref so the onclose handler can call connect() without violating
-  // the "accessed before declaration" rule (connectRef is declared first).
-  const connectRef = useRef<() => void>(() => {});
-
-  const connect = useCallback(() => {
-    // Guard: don't create a second socket if one is already open/connecting.
-    if (
-      wsRef.current &&
-      (wsRef.current.readyState === WebSocket.OPEN ||
-        wsRef.current.readyState === WebSocket.CONNECTING)
-    ) {
-      return;
+  const wrappedOnMessage = useCallback((msg: GatewayMessage) => {
+    // Mirror the library's session-handshake capture into our own state
+    // so we can rebuild the URL with `?sessionToken=` on the next
+    // reconnect, and write through to sessionStorage for page-refresh
+    // resume.
+    if (msg && msg.type === 'session') {
+      const raw = msg as Record<string, unknown>;
+      const tok = typeof raw.sessionToken === 'string' ? raw.sessionToken : null;
+      const cid = typeof raw.clientId === 'string' ? raw.clientId : null;
+      if (tok) {
+        setPersistedSessionToken(tok);
+      }
+      if (tok && cid) {
+        writeSession(tok, cid);
+      }
     }
 
-    setConnectionState('connecting');
+    // Capture gateway-shape error frames. Library only reads top-level
+    // code/message; we read the nested `msg.error` envelope so consumers
+    // see the real error code (e.g. AUTH_TOKEN_EXPIRED) and not 'UNKNOWN'.
+    if (msg && msg.type === 'error' && msg.error) {
+      setErrorOverride(msg.error as GatewayError);
+    }
 
-    const url = buildUrl(config, sessionTokenRef.current);
-    const ws = new WebSocket(url, [WS_AUTH_SUBPROTOCOL, config.cognitoToken]);
-    wsRef.current = ws;
-
-    ws.onopen = () => {
-      // Ignore events from stale sockets (React StrictMode double-mount)
-      if (wsRef.current !== ws) return;
-      retryCountRef.current = 0;
-      setConnectionState('connected');
-    };
-
-    ws.onmessage = (event: MessageEvent) => {
-      // Ignore events from stale sockets
-      if (wsRef.current !== ws) return;
-
-      let msg: GatewayMessage;
-      try {
-        msg = JSON.parse(event.data as string) as GatewayMessage;
-      } catch {
-        return; // Ignore non-JSON frames
-      }
-
-      if (msg.type === 'session') {
-        const sessionMsg = msg as unknown as SessionMessage;
-        setSessionToken(sessionMsg.sessionToken);
-        setClientId(sessionMsg.clientId);
-        // Keep ref in sync immediately (useState is async)
-        sessionTokenRef.current = sessionMsg.sessionToken;
-        // Persist for page refresh recovery
-        sessionStorage.setItem('ws_session_token', sessionMsg.sessionToken);
-        sessionStorage.setItem('ws_client_id', sessionMsg.clientId);
-      }
-
-      if (msg.type === 'error' && msg.error) {
-        setLastError(msg.error as GatewayError);
-      }
-
+    try {
       onMessageRef.current?.(msg);
-    };
-
-    ws.onclose = () => {
-      // Ignore close events from stale sockets (React StrictMode double-mount).
-      // Without this guard, ws1's late onclose clobbers ws2's 'connected' state.
-      if (wsRef.current !== ws) return;
-
-      if (retryCountRef.current < MAX_RETRIES) {
-        // Quiet warn on the first attempt, debug on subsequent — keeps the
-        // browser console readable across an outage cycle.
-        if (retryCountRef.current === 0) {
-          console.warn('[useWebSocket] connection lost, retrying with backoff');
-        } else {
-          console.debug('[useWebSocket] reconnect attempt', retryCountRef.current + 1, 'of', MAX_RETRIES);
-        }
-        setConnectionState('reconnecting');
-        const delay = BASE_BACKOFF_MS * Math.pow(2, retryCountRef.current);
-        retryCountRef.current += 1;
-        retryTimerRef.current = setTimeout(() => {
-          connectRef.current();
-        }, delay);
-      } else {
-        setConnectionState('disconnected');
-        // Auto-fail (not user-initiated) → publish a single, terminal error
-        // that downstream UI (e.g. ToastProvider consumers) can present once.
-        if (!intentionalDisconnectRef.current) {
-          setLastError({
-            code: 'RECONNECT_EXHAUSTED',
-            message: `Lost connection to gateway after ${MAX_RETRIES} retries`,
-            timestamp: new Date().toISOString(),
-          });
-        }
-      }
-    };
-
-    ws.onerror = (event: Event) => {
-      // Ignore errors from stale sockets
-      if (wsRef.current !== ws) return;
-
-      const errEvent = event as ErrorEvent;
-      if (errEvent.message) {
-        setLastError({
-          code: 'CONNECTION_ERROR',
-          message: errEvent.message,
-          timestamp: new Date().toISOString(),
-        });
-      }
-    };
-  }, [config]);
-
-  // Keep connectRef in sync so the onclose retry always calls the latest connect.
-  useEffect(() => { connectRef.current = connect; }, [connect]);  
-
-  // ---- Lifecycle -----------------------------------------------------------
-
-  useEffect(() => {
-    connect(); // eslint-disable-line react-hooks/set-state-in-effect
-
-    return () => {
-      // Cancel any pending reconnect timer
-      if (retryTimerRef.current !== null) {
-        clearTimeout(retryTimerRef.current);
-        retryTimerRef.current = null;
-      }
-      // Close the WebSocket — prevents dangling connections on unmount
-      wsRef.current?.close();
-      wsRef.current = null;
-    };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  // Intentionally empty deps: connect on mount, clean up on unmount.
-  // `connect` is stable (useCallback with [config]) and config is captured
-  // once at mount. If callers need to reconnect with a new config they should
-  // unmount/remount the hook consumer.
-
-  // ---- Public API ----------------------------------------------------------
-
-  const switchChannel = useCallback((channel: string) => {
-    setCurrentChannel(channel);
-    // useWebSocket intentionally does NOT send subscribe messages.
-    // Feature hooks (useChat, usePresence, etc.) observe currentChannel
-    // and send their own subscribe/unsubscribe messages. This keeps the
-    // concern boundary clean.
-  }, []);
-
-  const sendMessage = useCallback((msg: Record<string, unknown>) => {
-    if (wsRef.current?.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify(msg));
+    } catch (err) {
+      // Surface to console but never break the socket lifecycle.
+      // eslint-disable-next-line no-console
+      console.error('[useWebSocket] onMessage handler threw:', err);
     }
-    // No-op when socket is not OPEN (connecting, closing, closed).
-  }, []);
+  }, [writeSession]);
 
+  // ---- Delegate to the library hook -------------------------------------
+  const lib = useLibraryWebSocket({
+    url,
+    authToken: config.cognitoToken,
+    maxRetries: MAX_RETRIES,
+    defaultChannel: config.defaultChannel,
+    // persist intentionally omitted — wrapper owns sessionStorage (see
+    // note 4 in the header comment).
+    onMessage: wrappedOnMessage,
+  });
+
+  // ---- disconnect wrapper -----------------------------------------------
+  // Gateway hook clears sessionStorage on intentional disconnect. Library
+  // doesn't (because we didn't pass `persist`), so we shim it here.
+  //
+  // NOTE: do NOT call `setPersistedSessionToken(null)` here. Setting it
+  // would change `url`, which makes the library's effect re-run — i.e.
+  // it would treat the disconnect as a url-change-driven reconnect and
+  // immediately open a new socket. We only need to wipe sessionStorage
+  // so a future *page reload* doesn't resume a dead session. The
+  // sessionToken state itself gets reset implicitly on next mount.
+  //
+  // Depend on lib.disconnect (stable via library's `useCallback([])`)
+  // not `lib` (object identity changes every render).
+  const libDisconnect = lib.disconnect;
   const disconnect = useCallback(() => {
-    // Cancel pending reconnect so we don't auto-reconnect after an
-    // intentional disconnect.
-    if (retryTimerRef.current !== null) {
-      clearTimeout(retryTimerRef.current);
-      retryTimerRef.current = null;
-    }
-    intentionalDisconnectRef.current = true;
-    retryCountRef.current = MAX_RETRIES; // Prevent onclose from scheduling a retry
-    wsRef.current?.close();
-    wsRef.current = null;
-    setConnectionState('disconnected');
-    // Clear persisted session on intentional disconnect
-    sessionStorage.removeItem('ws_session_token');
-    sessionStorage.removeItem('ws_client_id');
-  }, []);
+    clearSession();
+    libDisconnect();
+  }, [clearSession, libDisconnect]);
 
-  const reconnect = useCallback(() => {
-    // Reset retry counter so we get a fresh 5-attempt window.
-    retryCountRef.current = 0;
-    intentionalDisconnectRef.current = false;
-    // Cancel any pending timer from a previous reconnect sequence.
-    if (retryTimerRef.current !== null) {
-      clearTimeout(retryTimerRef.current);
-      retryTimerRef.current = null;
-    }
-    // Close existing socket (if any) without triggering auto-reconnect.
-    // We temporarily bump retryCount past MAX_RETRIES to silence onclose.
-    const existing = wsRef.current;
-    wsRef.current = null;
-    existing?.close();
-    // Reset so connect() can proceed.
-    retryCountRef.current = 0;
-    connect();
-  }, [connect]);
+  // ---- Project the library superset back onto our preserved surface ----
+  // `lib` is a superset of UseWebSocketReturn — we strip subscribe/
+  // unsubscribe/publish/send (feature hooks build their own subscribe
+  // frames via sendMessage) and overlay the error-frame fix + disconnect
+  // shim.
+  const lastError = errorOverride ?? lib.lastError;
 
   return {
-    connectionState,
+    connectionState: lib.connectionState,
     lastError,
-    sessionToken,
-    clientId,
-    currentChannel,
-    switchChannel,
-    sendMessage,
+    sessionToken: lib.sessionToken,
+    clientId: lib.clientId,
+    currentChannel: lib.currentChannel,
+    switchChannel: lib.switchChannel,
+    sendMessage: lib.sendMessage,
     disconnect,
-    reconnect,
+    reconnect: lib.reconnect,
   };
 }
