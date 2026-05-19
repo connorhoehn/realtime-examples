@@ -509,7 +509,11 @@ class DistributedWebSocketServer {
             //     state). Coordinator's start() is a no-op when the
             //     ownership feature flag is off, so behavior is unchanged
             //     when the flag is disabled.
-            const cursorService = new CursorService({
+            // Self-reference in the authorizeChannel closure forces an
+            // explicit annotation — TS7022/7023 otherwise. The closure
+            // captures the binding by reference (initialized below) so
+            // hoisting is fine at runtime.
+            const cursorService: any = new CursorService({
                 messageRouter: this.messageRouter,
                 logger: this.logger,
                 metricsCollector: this.metricsCollector,
@@ -517,7 +521,7 @@ class DistributedWebSocketServer {
                     throttleInterval: CURSOR_THROTTLE_INTERVAL_MS,
                     cursorTTL: CURSOR_TTL_MS,
                     cleanupInterval: CURSOR_CLEANUP_INTERVAL_MS,
-                    authorizeChannel: (clientId: string, channel: string) =>
+                    authorizeChannel: (clientId: string, channel: string): boolean =>
                         enforceChannelPermission(cursorService, clientId, channel),
                 },
             });
