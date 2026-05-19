@@ -14,53 +14,72 @@ See [Toolkit + Apps](#toolkit--apps) below and [`.planning/ROADMAP.md`](.plannin
 
 ## Architecture
 
+Three deployables consume a shared set of in-process libraries. The gateway terminates WebSocket sessions; the platform-api owns control-plane REST + writes; message-queue is the durable bus. Ephemeral fan-out (presence, cursor, reaction, chat ticks) flows over Redis pub/sub; durable activity / pipeline / ingest / social writes flow through message-queue.
+
 ```mermaid
-flowchart TD
-  classDef awsNLB fill:#fdf6e3,stroke:#b58900
-  classDef awsECS fill:#f0f8ff,stroke:#268bd2
-  classDef awsRedis fill:#fce5cd,stroke:#cc0000
+flowchart LR
+  classDef deploy fill:#f0f8ff,stroke:#268bd2,stroke-width:2px
+  classDef lib fill:#fff8e1,stroke:#b58900,stroke-dasharray: 4 2
+  classDef bus fill:#fce5cd,stroke:#cc0000
   classDef client fill:#e8f5e9,stroke:#43a047
-  classDef logic fill:#ffffff,stroke:#555,stroke-dasharray: 4 2
+  classDef external fill:#f5f5f5,stroke:#888,stroke-dasharray: 6 3
 
-  subgraph Clients
-    ClientA[Client A<br/>Browser / WebSocket]
-    ClientB[Client B<br/>Browser / WebSocket]
+  FE[Frontend<br/>Browser / WebSocket]
+  class FE client
+
+  subgraph Deployables
+    GW[websocket-gateway<br/>signal-plane edge]
+    PAPI[platform-api<br/>control plane / REST]
+    MQ[message-queue<br/>durable bus]
   end
-  class ClientA client
-  class ClientB client
+  class GW,PAPI,MQ deploy
 
-  ClientA -->|wss| NLB
-  ClientB -->|wss| NLB
-
-  subgraph Ingress
-    NLB[AWS Network Load Balancer<br/>WebSocket endpoint]
+  subgraph Libraries[Shared libraries in-process]
+    DC[distributed-core<br/>HLC / Raft / registries]
+    SR[service-runtime<br/>auth + observability + webhook-sig]
+    EC[event-catalog<br/>schema registry library-only]
+    PR[pipeline-runtime<br/>bridge + worker router]
+    RM[realtime-modules<br/>CRDT / presence / cursor / reactions]
   end
-  class NLB awsNLB
+  class DC,SR,EC,PR,RM lib
 
-  NLB --> ECS
-
-  subgraph ECS[WebSocket Gateway<br/>ECS Fargate Task]
-    Chat[Chat Service]
-    Presence[Presence Service]
-    Cursor[Cursor Service]
-    Reaction[Reaction Service]
+  subgraph Infra[Backing services]
+    Redis[Redis pub/sub<br/>ephemeral signals]
+    DDB[DynamoDB<br/>durable state]
   end
-  class ECS awsECS
-  class Chat,Presence,Cursor,Reaction logic
+  class Redis bus
+  class DDB bus
 
-  subgraph Messaging
-    Redis[ElastiCache Redis<br/>Pub/Sub]
-  end
-  class Redis awsRedis
+  FE -->|wss| GW
+  FE -->|REST| PAPI
 
-  Redis --> ECS
+  GW <-->|HTTP + webhooks| PAPI
+  PAPI -->|enqueue durable| MQ
+  GW -->|enqueue durable| MQ
+  MQ -->|deliver| PAPI
 
+  GW --- DC
+  GW --- SR
+  GW --- EC
+  GW --- RM
+  PAPI --- DC
+  PAPI --- SR
+  PAPI --- EC
+  PAPI --- PR
+  PAPI --- RM
+
+  GW --- Redis
+  PAPI --- DDB
+  MQ --- DDB
+
+  LVS[live-video-streaming<br/>separate AWS-resident product]
+  class LVS external
+  PAPI -. video session mint .-> LVS
 ```
 
 ![Cursor Demo](./assets/cursor_multimode.gif)
 
-
-The gateway includes logical services: Chat, Presence, Cursor, and Reaction services that communicate via Redis pub/sub channels.
+The gateway hosts logical realtime services (chat, presence, cursor, reaction, CRDT) that the in-flight `realtime-modules` extraction is lifting into a reusable library. See `.planning/ROADMAP.md` (v7.0) for the extraction waves.
 
 ## Toolkit + Apps
 
