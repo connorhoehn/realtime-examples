@@ -1,71 +1,155 @@
 # @connorhoehn/realtime-modules
 
-Realtime feature toolkit — packages reusable realtime experiences (chat,
-presence, document-sharing, cursors, reactions, …) as **feature triples**:
+Realtime feature toolkit — UI hooks, backend services, and `FeatureManifest`
+declarations packaged as feature triples (chat, presence, CRDT, cursors,
+reactions, agent-streaming, and more). Consumers wire a transport + storage
+adapters; the package provides the fan-out logic and channel contracts.
 
-1. **UI** — React components / hooks the consumer mounts into its app.
-2. **Backend** — Express route mounters + worker wiring the consumer
-   composes into its server.
-3. **Manifest** — a [`FeatureManifest`](./src/feature-manifest/types.ts)
-   declaring env vars, WS channel patterns, event-catalog declarations,
-   feature dependencies, and install hooks.
+**Status.** Used by `websocket-gateway` in production. OrgIQ adoption in
+progress. Pre-1.0 (`0.x`) — subpath shapes and storage contracts are
+unstable; pin exact tags.
 
-The triple model lets a host application install a feature with a single
-import on the frontend and a single mounter call on the backend, while
-the manifest tells the platform (gateway, edge-gateway, realtime-fanout)
-which channels and events to expect.
+## Install
 
-## Status
+In-tree (gateway and other workspaces in this repo):
 
-**Skeleton stage.** No features extracted yet — this package currently
-ships only the `FeatureManifest` contract that all future feature
-subpaths will conform to. Features will be added as subpath exports,
-e.g.:
-
-```ts
-import { ChatManifest } from '@connorhoehn/realtime-modules/chat';
-import { mountChatRoutes } from '@connorhoehn/realtime-modules/chat/server';
-import { ChatPanel } from '@connorhoehn/realtime-modules/chat/client';
+```json
+{ "dependencies": { "@connorhoehn/realtime-modules": "file:./realtime-modules" } }
 ```
 
-## Installing a feature (target shape)
+External consumers (OrgIQ etc.) — pin to a git tag with a subpath workaround,
+since the package lives inside `websocket-gateway`:
 
-```ts
-// Backend
-import express from 'express';
-import { mountChatRoutes } from '@connorhoehn/realtime-modules/chat/server';
-
-const app = express();
-mountChatRoutes(app, { /* config */ });
-```
-
-```tsx
-// Frontend
-import { ChatPanel } from '@connorhoehn/realtime-modules/chat/client';
-
-export function App() {
-  return <ChatPanel channelId="room-42" />;
+```json
+{
+  "dependencies": {
+    "@connorhoehn/realtime-modules":
+      "github:connorhoehn/websocket-gateway#realtime-modules-v0.1.0"
+  }
 }
 ```
 
-The platform reads `ChatManifest` to know which WS channels the feature
-subscribes/publishes on and which events it emits to the event-catalog.
+npm clones the repo root, so a `prepare` hook in the consumer must `cd
+realtime-modules/` before `npm run build`:
 
-## Reference consumer
+```json
+{ "scripts": { "prepare": "cd node_modules/@connorhoehn/realtime-modules && npm install && npm run build" } }
+```
 
-[`websocket-gateway`](https://github.com/connorhoehn/websocket-gateway)
-is the reference consumer and (for now) the host repository of this
-package. Later extraction to a standalone repo is a separate decision.
+Peer-deps (`react`, `express`, `ws`, `yjs`, `y-protocols`, `@tiptap/*`) are
+all **optional** — install only what the subpaths you import require.
 
-## Peer dependencies
+## Subpaths
 
-Peer-deps are **optional** so that subpaths can be cherry-picked without
-pulling unrelated runtimes:
+Server primitives:
 
-- `react` — required only for `…/client` subpaths.
-- `express` — required only for `…/server` subpaths that mount HTTP routes.
-- `yjs` — required only for CRDT-backed features (e.g. document-sharing).
+- `/server` — CRDT orchestrator (`CRDTService`, `SnapshotManager`,
+  `DocumentMetadataService`, `DocumentPresenceService`, store contracts +
+  memory impls).
+- `/server-ws` — `createWsHandler` factory pairing with the `/client`
+  `useWebSocket` hook; lazy-loads `ws`.
 
-## License
+Client primitives:
 
-MIT
+- `/client` — `useWebSocket`, `useCRDT`, `useYjsDoc`, `useAwarenessState`,
+  `useIdleDetector`, `GatewayProvider`, `SharedTextEditor` (editor-agnostic).
+- `/adapters/tiptap` — Tiptap-specific `TiptapEditor` + toolbar; isolated
+  so non-Tiptap consumers don't pull ProseMirror.
+
+Fan-out services (WS subscription + frame routing; pure in-memory unless
+you wire a store):
+
+- `/chat` — `ChatService` + `ChatStore` contract + `InMemoryChatStore`.
+- `/presence` — in-process `PresenceService` with status tracking.
+- `/reactions` — emoji fan-out with per-channel LRU history.
+- `/cursor` — cursor-position broadcast with TTL sweep.
+- `/social` — social-event WS subscription surface.
+- `/call` — hangout/call invite signaling (no WebRTC media plane).
+- `/activity` — activity-feed fan-out + `ActivityHistoryStore` contract.
+- `/ingest` — WS-side ingest subscription fan-out.
+- `/pipeline` — pipeline event subscription + `BusEvent` → frame projection.
+- `/typed-documents` — subscribe/unsubscribe surface for typed-document
+  events (persistence stays in gateway / platform-api).
+
+Agent:
+
+- `/agent-streaming` — server-side AG-UI v0.1.x emitter: `createAgentStream`,
+  `agentStreamMiddleware`, full AG-UI event type tree.
+
+Root entry (`@connorhoehn/realtime-modules`) re-exports the `FeatureManifest`
+type plus `/agent-streaming`, `/client`, `/server`, and all fan-out services
+for convenience; subpath imports are preferred for tree-shaking.
+
+## Quick start
+
+Backend chat with an in-memory store:
+
+```ts
+import { ChatService, InMemoryChatStore } from '@connorhoehn/realtime-modules/chat';
+
+const chat = new ChatService({
+  store: new InMemoryChatStore(),
+  router: myMessageRouter,
+});
+```
+
+Client WebSocket hook:
+
+```ts
+import { useWebSocket } from '@connorhoehn/realtime-modules/client';
+
+const { state, send, lastMessage } = useWebSocket({
+  url: 'wss://gateway.example/ws',
+  token: () => getAuthToken(),
+});
+```
+
+Server-side AG-UI SSE stream:
+
+```ts
+import { createAgentStream } from '@connorhoehn/realtime-modules/agent-streaming';
+
+app.post('/agent/run', (req, res) => {
+  const stream = createAgentStream({ res });
+  stream.runStarted({ runId: 'r1', threadId: 't1' });
+  stream.textMessageChunk({ messageId: 'm1', delta: 'hi' });
+  stream.runFinished({ runId: 'r1' });
+});
+```
+
+## Pluggable storage
+
+Each persistent service takes a store via DI. Contracts live alongside
+the service; in-memory defaults ship for tests/dev:
+
+- `ChatStore` — `InMemoryChatStore` default.
+- `SnapshotStore`, `MetadataStore`, `HotCache` — `MemorySnapshotStore`,
+  `MemoryMetadataStore`, `MemoryHotCache` defaults.
+- `ActivityHistoryStore` — `InMemoryActivityHistoryStore` default.
+
+Production consumers (e.g. gateway) wire Redis / DynamoDB / S3 adapters
+that satisfy these interfaces. The store contracts are load-bearing —
+changes are breaking.
+
+## FeatureManifest
+
+Every feature exports a `*Manifest` declaring the env vars it reads, the
+WS channel patterns it subscribes/publishes on, the event-catalog
+declarations it emits, and any feature dependencies. Host applications
+read manifests at boot to build the platform's channel/event contract
+without per-feature glue. See `src/feature-manifest/types.ts`.
+
+## Versioning + stability
+
+`0.x` is unstable. Pin to exact git tags (`#realtime-modules-v0.1.0`).
+Breaking changes can land in any minor release; storage contracts and WS
+frame shapes count as load-bearing surface. `1.0` will mean stable
+storage contracts and stable WS protocol.
+
+## Links
+
+- [docs/ADOPTION-GUIDE.md](./docs/ADOPTION-GUIDE.md) — full adoption walkthrough.
+- [docs/USAGE-PATTERNS.md](./docs/USAGE-PATTERNS.md) — common wiring patterns.
+- [docs/USEWEBSOCKET-GAP-vs-GATEWAY.md](./docs/USEWEBSOCKET-GAP-vs-GATEWAY.md) — `useWebSocket` vs gateway protocol gaps.
+- [CHANGELOG.md](./CHANGELOG.md).
+- [LICENSE](./LICENSE) — MIT.
