@@ -12,12 +12,12 @@
 import {
     ChatService,
     InMemoryChatStore,
-    SubscriptionTracker,
     type ChatMessageRouter,
     type ChatLogger,
     type ChatStore,
     type ChatMessage,
 } from '../../src/chat';
+import { SubscriptionTracker } from '../../src/chat/SubscriptionTracker';
 
 // ---- Fixtures -----------------------------------------------------------
 
