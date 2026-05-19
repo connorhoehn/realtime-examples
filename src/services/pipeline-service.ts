@@ -1,4 +1,6 @@
 // services/pipeline-service.ts
+import { SubscriptionTracker } from '../utils/subscription-tracker';
+
 /**
  * PipelineService — routes pipeline events between clients and the (future) distributed-core
  * PipelineModule.
@@ -41,7 +43,7 @@ class PipelineService {
   messageRouter: any;
   logger: any;
   metricsCollector: any;
-  clientChannels: Map<string, Set<string>>;
+  clientChannels: SubscriptionTracker;
   eventSource: any;
   cancelHandler: any;
   resolveApprovalHandler: any;
@@ -53,7 +55,7 @@ class PipelineService {
     this.messageRouter = messageRouter;
     this.logger = logger;
     this.metricsCollector = metricsCollector;
-    this.clientChannels = new Map(); // clientId -> Set of channelIds
+    this.clientChannels = new SubscriptionTracker();
     // Phase 1: optional reference to the gateway pipelineEventSource
     // (an EventEmitter). Used by the dev-only `test-emit` action to fan
     // synthetic events through the same bridge path as production events,
@@ -168,10 +170,7 @@ class PipelineService {
 
     await this.messageRouter.subscribeToChannel(clientId, channel);
 
-    if (!this.clientChannels.has(clientId)) {
-      this.clientChannels.set(clientId, new Set());
-    }
-    this.clientChannels.get(clientId)!.add(channel);
+    this.clientChannels.addSubscription(clientId, channel);
 
     this.sendToClient(clientId, {
       type: 'pipeline',
@@ -194,13 +193,7 @@ class PipelineService {
 
     await this.messageRouter.unsubscribeFromChannel(clientId, channel);
 
-    const channels = this.clientChannels.get(clientId);
-    if (channels) {
-      channels.delete(channel);
-      if (channels.size === 0) {
-        this.clientChannels.delete(clientId);
-      }
-    }
+    this.clientChannels.removeSubscription(clientId, channel);
 
     this.sendToClient(clientId, {
       type: 'pipeline',
@@ -634,10 +627,8 @@ class PipelineService {
    * Local-only fallback broadcast (used when no messageRouter is available, e.g. tests).
    */
   _broadcastToLocalSubscribers(channel: string, message: any): void {
-    for (const [subscriberClientId, channels] of this.clientChannels) {
-      if (channels.has(channel)) {
-        this.sendToClient(subscriberClientId, message);
-      }
+    for (const subscriberClientId of this.clientChannels.clientsSubscribedTo(channel)) {
+      this.sendToClient(subscriberClientId, message);
     }
   }
 
@@ -656,16 +647,13 @@ class PipelineService {
    * Cleanup on client disconnect — unsubscribes from all tracked channels.
    */
   async handleDisconnect(clientId: string): Promise<void> {
-    const channels = this.clientChannels.get(clientId);
-    if (channels) {
-      for (const channel of channels) {
-        try {
-          await this.messageRouter.unsubscribeFromChannel(clientId, channel);
-        } catch (error) {
-          this.logger.error(`Error unsubscribing client ${clientId} from pipeline channel ${channel}:`, error);
-        }
+    const channels = this.clientChannels.removeClient(clientId);
+    for (const channel of channels) {
+      try {
+        await this.messageRouter.unsubscribeFromChannel(clientId, channel);
+      } catch (error) {
+        this.logger.error(`Error unsubscribing client ${clientId} from pipeline channel ${channel}:`, error);
       }
-      this.clientChannels.delete(clientId);
     }
     this.logger.debug(`Client ${clientId} disconnected from pipeline service`);
   }
@@ -757,11 +745,7 @@ class PipelineService {
   }
 
   getStats(): object {
-    return {
-      subscribedClients: this.clientChannels.size,
-      totalSubscriptions: Array.from(this.clientChannels.values())
-        .reduce((sum, set) => sum + set.size, 0),
-    };
+    return this.clientChannels.getStats();
   }
 }
 

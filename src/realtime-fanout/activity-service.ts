@@ -1,4 +1,6 @@
 // services/activity-service.ts
+import { SubscriptionTracker } from '../utils/subscription-tracker';
+
 /**
  * ActivityService — handles WebSocket subscriptions and publishing for real-time activity
  * feed events.
@@ -38,7 +40,7 @@ class ActivityService {
   logger: any;
   metricsCollector: any;
   redisClient: any;
-  clientChannels: Map<string, Set<string>>;
+  clientChannels: SubscriptionTracker;
   eventCatalog: any;
 
   constructor(messageRouter: any, logger: any, metricsCollector: any = null, redisClient: any = null, _dynamoClient: any = null) {
@@ -50,7 +52,7 @@ class ActivityService {
     // but is no longer used: as of wave2-gw-5 the inline-DDB fallback for
     // `activity.recorded` was dropped; durability is owned by message-queue
     // via the event-catalog. The platform-api activity-consumer writes DDB.
-    this.clientChannels = new Map(); // clientId -> Set of channelIds
+    this.clientChannels = new SubscriptionTracker();
     // Optional event-catalog handle. Injected after the catalog completes
     // startup in server.js; null until then (and may stay null in
     // dev/test environments without EVENT_CATALOG_URL).
@@ -97,10 +99,7 @@ class ActivityService {
     await this.messageRouter.subscribeToChannel(clientId, channelId);
 
     // Track locally for cleanup on disconnect
-    if (!this.clientChannels.has(clientId)) {
-      this.clientChannels.set(clientId, new Set());
-    }
-    this.clientChannels.get(clientId)!.add(channelId);
+    this.clientChannels.addSubscription(clientId, channelId);
 
     this.sendToClient(clientId, {
       type: 'activity',
@@ -120,13 +119,7 @@ class ActivityService {
 
     await this.messageRouter.unsubscribeFromChannel(clientId, channelId);
 
-    const channels = this.clientChannels.get(clientId);
-    if (channels) {
-      channels.delete(channelId);
-      if (channels.size === 0) {
-        this.clientChannels.delete(clientId);
-      }
-    }
+    this.clientChannels.removeSubscription(clientId, channelId);
 
     this.sendToClient(clientId, {
       type: 'activity',
@@ -235,10 +228,8 @@ class ActivityService {
    * Broadcast a message to all local subscribers of a channel (local-only / no-Redis fallback).
    */
   _broadcastToLocalSubscribers(channelId: string, message: any) {
-    for (const [subscriberClientId, channels] of this.clientChannels) {
-      if (channels.has(channelId)) {
-        this.sendToClient(subscriberClientId, message);
-      }
+    for (const subscriberClientId of this.clientChannels.clientsSubscribedTo(channelId)) {
+      this.sendToClient(subscriberClientId, message);
     }
   }
 
@@ -358,16 +349,13 @@ class ActivityService {
   }
 
   async handleDisconnect(clientId: string) {
-    const channels = this.clientChannels.get(clientId);
-    if (channels) {
-      for (const channelId of channels) {
-        try {
-          await this.messageRouter.unsubscribeFromChannel(clientId, channelId);
-        } catch (error: any) {
-          this.logger.error('Error unsubscribing client from activity channel', { clientId, channelId, errorMessage: error && error.message });
-        }
+    const channels = this.clientChannels.removeClient(clientId);
+    for (const channelId of channels) {
+      try {
+        await this.messageRouter.unsubscribeFromChannel(clientId, channelId);
+      } catch (error: any) {
+        this.logger.error('Error unsubscribing client from activity channel', { clientId, channelId, errorMessage: error && error.message });
       }
-      this.clientChannels.delete(clientId);
     }
     this.logger.debug('Client disconnected from activity service', { clientId });
   }
@@ -388,11 +376,7 @@ class ActivityService {
   }
 
   getStats() {
-    return {
-      subscribedClients: this.clientChannels.size,
-      totalSubscriptions: Array.from(this.clientChannels.values())
-        .reduce((sum, set) => sum + set.size, 0),
-    };
+    return this.clientChannels.getStats();
   }
 }
 

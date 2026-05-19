@@ -1,4 +1,6 @@
 // services/document-events-service.ts
+import { SubscriptionTracker } from '../utils/subscription-tracker';
+
 /**
  * DocumentEventsService — handles WebSocket subscriptions for real-time document events.
  *
@@ -13,13 +15,13 @@ class DocumentEventsService {
   messageRouter: any;
   logger: any;
   metricsCollector: any;
-  clientChannels: Map<string, Set<string>>;
+  clientChannels: SubscriptionTracker;
 
   constructor(messageRouter: any, logger: any, metricsCollector: any = null) {
     this.messageRouter = messageRouter;
     this.logger = logger;
     this.metricsCollector = metricsCollector;
-    this.clientChannels = new Map(); // clientId -> Set of channelIds
+    this.clientChannels = new SubscriptionTracker();
   }
 
   async handleAction(clientId: string, action: string, data: any) {
@@ -55,11 +57,8 @@ class DocumentEventsService {
     }
 
     // Track locally for cleanup on disconnect
-    if (!this.clientChannels.has(clientId)) {
-      this.clientChannels.set(clientId, new Set());
-    }
     for (const channel of channels) {
-      this.clientChannels.get(clientId)!.add(channel);
+      this.clientChannels.addSubscription(clientId, channel);
     }
 
     this.sendToClient(clientId, {
@@ -85,16 +84,7 @@ class DocumentEventsService {
 
     for (const channel of channels) {
       await this.messageRouter.unsubscribeFromChannel(clientId, channel);
-    }
-
-    const tracked = this.clientChannels.get(clientId);
-    if (tracked) {
-      for (const channel of channels) {
-        tracked.delete(channel);
-      }
-      if (tracked.size === 0) {
-        this.clientChannels.delete(clientId);
-      }
+      this.clientChannels.removeSubscription(clientId, channel);
     }
 
     this.sendToClient(clientId, {
@@ -108,16 +98,13 @@ class DocumentEventsService {
   }
 
   async handleDisconnect(clientId: string) {
-    const channels = this.clientChannels.get(clientId);
-    if (channels) {
-      for (const channelId of channels) {
-        try {
-          await this.messageRouter.unsubscribeFromChannel(clientId, channelId);
-        } catch (error: any) {
-          this.logger.error(`Error unsubscribing client ${clientId} from document-events channel ${channelId}:`, error);
-        }
+    const channels = this.clientChannels.removeClient(clientId);
+    for (const channelId of channels) {
+      try {
+        await this.messageRouter.unsubscribeFromChannel(clientId, channelId);
+      } catch (error: any) {
+        this.logger.error(`Error unsubscribing client ${clientId} from document-events channel ${channelId}:`, error);
       }
-      this.clientChannels.delete(clientId);
     }
     this.logger.debug(`Client ${clientId} disconnected from document-events service`);
   }
@@ -138,11 +125,7 @@ class DocumentEventsService {
   }
 
   getStats() {
-    return {
-      subscribedClients: this.clientChannels.size,
-      totalSubscriptions: Array.from(this.clientChannels.values())
-        .reduce((sum, set) => sum + set.size, 0),
-    };
+    return this.clientChannels.getStats();
   }
 }
 

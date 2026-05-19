@@ -1,4 +1,6 @@
 // services/social-service.ts
+import { SubscriptionTracker } from '../utils/subscription-tracker';
+
 /**
  * SocialService — handles WebSocket subscriptions for real-time social events.
  *
@@ -13,13 +15,13 @@ class SocialService {
   messageRouter: any;
   logger: any;
   metricsCollector: any;
-  clientChannels: Map<string, Set<string>>;
+  clientChannels: SubscriptionTracker;
 
   constructor(messageRouter: any, logger: any, metricsCollector: any = null) {
     this.messageRouter = messageRouter;
     this.logger = logger;
     this.metricsCollector = metricsCollector;
-    this.clientChannels = new Map(); // clientId -> Set of channelIds
+    this.clientChannels = new SubscriptionTracker();
   }
 
   async handleAction(clientId: string, action: string, data: any) {
@@ -48,10 +50,7 @@ class SocialService {
     await this.messageRouter.subscribeToChannel(clientId, channelId);
 
     // Track locally for cleanup on disconnect
-    if (!this.clientChannels.has(clientId)) {
-      this.clientChannels.set(clientId, new Set());
-    }
-    this.clientChannels.get(clientId)!.add(channelId);
+    this.clientChannels.addSubscription(clientId, channelId);
 
     this.sendToClient(clientId, {
       type: 'social',
@@ -71,13 +70,7 @@ class SocialService {
 
     await this.messageRouter.unsubscribeFromChannel(clientId, channelId);
 
-    const channels = this.clientChannels.get(clientId);
-    if (channels) {
-      channels.delete(channelId);
-      if (channels.size === 0) {
-        this.clientChannels.delete(clientId);
-      }
-    }
+    this.clientChannels.removeSubscription(clientId, channelId);
 
     this.sendToClient(clientId, {
       type: 'social',
@@ -90,16 +83,13 @@ class SocialService {
   }
 
   async handleDisconnect(clientId: string) {
-    const channels = this.clientChannels.get(clientId);
-    if (channels) {
-      for (const channelId of channels) {
-        try {
-          await this.messageRouter.unsubscribeFromChannel(clientId, channelId);
-        } catch (error: any) {
-          this.logger.error(`Error unsubscribing client ${clientId} from social channel ${channelId}:`, error);
-        }
+    const channels = this.clientChannels.removeClient(clientId);
+    for (const channelId of channels) {
+      try {
+        await this.messageRouter.unsubscribeFromChannel(clientId, channelId);
+      } catch (error: any) {
+        this.logger.error(`Error unsubscribing client ${clientId} from social channel ${channelId}:`, error);
       }
-      this.clientChannels.delete(clientId);
     }
     this.logger.debug(`Client ${clientId} disconnected from social service`);
   }
@@ -120,11 +110,7 @@ class SocialService {
   }
 
   getStats() {
-    return {
-      subscribedClients: this.clientChannels.size,
-      totalSubscriptions: Array.from(this.clientChannels.values())
-        .reduce((sum, set) => sum + set.size, 0),
-    };
+    return this.clientChannels.getStats();
   }
 }
 

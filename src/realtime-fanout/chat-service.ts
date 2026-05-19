@@ -8,6 +8,7 @@ import { PutItemCommand, QueryCommand } from '@aws-sdk/client-dynamodb';
 import { enforceChannelPermission } from './authz-interceptor';
 import { ErrorCodes, createErrorResponse } from '../utils/error-codes';
 import { LRUCache } from 'lru-cache';
+import { SubscriptionTracker } from '../utils/subscription-tracker';
 import {
     MAX_METADATA_KEYS,
     MAX_METADATA_SIZE,
@@ -50,7 +51,7 @@ class ChatService {
     dynamoClient: any;
     chatTableName: string;
     TTL_90_DAYS_SEC: number;
-    clientChannels: Map<string, Set<string>>;
+    clientChannels: SubscriptionTracker;
     channelCaches: Map<string, LRUCache<string, any>>;
     MAX_MESSAGES_PER_CHANNEL: number;
     isDistributed: boolean;
@@ -67,7 +68,7 @@ class ChatService {
         this.TTL_90_DAYS_SEC = 90 * 24 * 60 * 60;
 
         // Local state management
-        this.clientChannels = new Map(); // clientId -> Set of channels
+        this.clientChannels = new SubscriptionTracker();
         this.channelCaches = new Map(); // channelId -> LRU cache
         this.MAX_MESSAGES_PER_CHANNEL = CHAT_MAX_MESSAGES_PER_CHANNEL;
 
@@ -201,10 +202,7 @@ class ChatService {
             }
 
             // Track client's channels locally
-            if (!this.clientChannels.has(clientId)) {
-                this.clientChannels.set(clientId, new Set());
-            }
-            this.clientChannels.get(clientId)!.add(channel);
+            this.clientChannels.addSubscription(clientId, channel);
 
             // Send confirmation to client
             this.sendToClient(clientId, {
@@ -237,13 +235,7 @@ class ChatService {
             }
 
             // Remove from client's channels
-            const clientChannelSet = this.clientChannels.get(clientId);
-            if (clientChannelSet) {
-                clientChannelSet.delete(channel);
-                if (clientChannelSet.size === 0) {
-                    this.clientChannels.delete(clientId);
-                }
-            }
+            this.clientChannels.removeSubscription(clientId, channel);
 
             // Send confirmation to client
             this.sendToClient(clientId, {
@@ -276,8 +268,7 @@ class ChatService {
         metadata = validateMetadata(metadata, this.logger);
 
         // Check if client is in the channel
-        const clientChannelSet = this.clientChannels.get(clientId);
-        if (!clientChannelSet || !clientChannelSet.has(channel)) {
+        if (!this.clientChannels.hasSubscription(clientId, channel)) {
             this.sendError(clientId, 'You must join the channel before sending messages');
             return;
         }
@@ -493,20 +484,15 @@ class ChatService {
 
     async onClientDisconnect(clientId: string): Promise<void> {
         // Clean up client data
-        const clientChannelSet = this.clientChannels.get(clientId);
-        if (clientChannelSet) {
-            // Leave all channels
-            for (const channel of clientChannelSet) {
-                if (this.isDistributed) {
-                    try {
-                        await this.messageRouter.unsubscribeFromChannel(clientId, channel);
-                    } catch (error) {
-                        this.logger.error(`Error unsubscribing client ${clientId} from channel ${channel}:`, error);
-                    }
+        const channels = this.clientChannels.removeClient(clientId);
+        for (const channel of channels) {
+            if (this.isDistributed) {
+                try {
+                    await this.messageRouter.unsubscribeFromChannel(clientId, channel);
+                } catch (error) {
+                    this.logger.error(`Error unsubscribing client ${clientId} from channel ${channel}:`, error);
                 }
             }
-
-            this.clientChannels.delete(clientId);
         }
 
         this.logger.debug(`Client ${clientId} disconnected from chat service`);

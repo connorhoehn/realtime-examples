@@ -7,12 +7,13 @@
 import { enforceChannelPermission } from './authz-interceptor';
 import { ErrorCodes, createErrorResponse } from '../utils/error-codes';
 import { REACTION_MAX_HISTORY, MAX_CHANNEL_NAME_LENGTH } from '../config/constants';
+import { SubscriptionTracker } from '../utils/subscription-tracker';
 
 class ReactionService {
     messageRouter: any;
     logger: any;
     metricsCollector: any;
-    clientChannels: Map<string, Set<string>>;
+    clientChannels: SubscriptionTracker;
     reactionHistory: Map<string, any[]>;
     maxHistorySize: number;
     isDistributed: boolean;
@@ -25,7 +26,7 @@ class ReactionService {
         this.metricsCollector = metricsCollector;
 
         // Local state management
-        this.clientChannels = new Map(); // clientId -> Set of channels
+        this.clientChannels = new SubscriptionTracker();
         this.reactionHistory = new Map(); // channel -> Array of recent reactions
         this.maxHistorySize = REACTION_MAX_HISTORY;
 
@@ -141,10 +142,7 @@ class ReactionService {
             }
 
             // Track client subscription
-            if (!this.clientChannels.has(clientId)) {
-                this.clientChannels.set(clientId, new Set());
-            }
-            this.clientChannels.get(clientId)!.add(channel);
+            this.clientChannels.addSubscription(clientId, channel);
 
             // Subscribe to channel updates via message router
             if (this.isDistributed) {
@@ -170,13 +168,7 @@ class ReactionService {
             return;
         }
 
-        const clientChannelSet = this.clientChannels.get(clientId);
-        if (clientChannelSet) {
-            clientChannelSet.delete(channel);
-            if (clientChannelSet.size === 0) {
-                this.clientChannels.delete(clientId);
-            }
-        }
+        this.clientChannels.removeSubscription(clientId, channel);
 
         // Unsubscribe from channel updates via message router
         if (this.isDistributed) {
@@ -264,10 +256,8 @@ class ReactionService {
 
     broadcastToLocalChannel(channel: string, message: any) {
         // In local mode, find all clients subscribed to this channel and send message
-        for (const [clientId, channels] of this.clientChannels.entries()) {
-            if (channels.has(channel)) {
-                this.sendToClient(clientId, message);
-            }
+        for (const clientId of this.clientChannels.clientsSubscribedTo(channel)) {
+            this.sendToClient(clientId, message);
         }
     }
 
@@ -306,15 +296,11 @@ class ReactionService {
 
     // Clean up when a client disconnects
     async handleDisconnect(clientId: string) {
-        const clientChannelSet = this.clientChannels.get(clientId);
-        if (clientChannelSet) {
-            // Unsubscribe from all channels
-            for (const channel of clientChannelSet) {
-                if (this.isDistributed) {
-                    await this.messageRouter.unsubscribeFromChannel(clientId, `reactions:${channel}`);
-                }
+        const channels = this.clientChannels.removeClient(clientId);
+        for (const channel of channels) {
+            if (this.isDistributed) {
+                await this.messageRouter.unsubscribeFromChannel(clientId, `reactions:${channel}`);
             }
-            this.clientChannels.delete(clientId);
         }
 
         this.logger.debug(`Cleaned up reactions for disconnected client: ${clientId}`);

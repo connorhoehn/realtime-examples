@@ -16,6 +16,8 @@
  *
  * This mirrors the PipelineService channel-subscription pattern.
  */
+import { SubscriptionTracker } from '../utils/subscription-tracker';
+
 class IngestService {
   static VALID_CHANNELS: string[] = ['ingest:progress'];
   static MAX_CHANNEL_LENGTH: number = 100;
@@ -23,13 +25,13 @@ class IngestService {
   messageRouter: any;
   logger: any;
   metricsCollector: any;
-  clientChannels: Map<string, Set<string>>;
+  clientChannels: SubscriptionTracker;
 
   constructor(messageRouter: any, logger: any, metricsCollector: any = null) {
     this.messageRouter = messageRouter;
     this.logger = logger;
     this.metricsCollector = metricsCollector;
-    this.clientChannels = new Map(); // clientId -> Set of channels
+    this.clientChannels = new SubscriptionTracker();
   }
 
   /**
@@ -64,10 +66,7 @@ class IngestService {
 
     await this.messageRouter.subscribeToChannel(clientId, channel);
 
-    if (!this.clientChannels.has(clientId)) {
-      this.clientChannels.set(clientId, new Set());
-    }
-    this.clientChannels.get(clientId)!.add(channel);
+    this.clientChannels.addSubscription(clientId, channel);
 
     this.sendToClient(clientId, {
       type: 'ingest',
@@ -90,13 +89,7 @@ class IngestService {
 
     await this.messageRouter.unsubscribeFromChannel(clientId, channel);
 
-    const channels = this.clientChannels.get(clientId);
-    if (channels) {
-      channels.delete(channel);
-      if (channels.size === 0) {
-        this.clientChannels.delete(clientId);
-      }
-    }
+    this.clientChannels.removeSubscription(clientId, channel);
 
     this.sendToClient(clientId, {
       type: 'ingest',
@@ -141,10 +134,8 @@ class IngestService {
    * Local-only fallback broadcast (used when no messageRouter is available, e.g. tests).
    */
   _broadcastToLocalSubscribers(channel: string, message: any): void {
-    for (const [subscriberClientId, channels] of this.clientChannels) {
-      if (channels.has(channel)) {
-        this.sendToClient(subscriberClientId, message);
-      }
+    for (const subscriberClientId of this.clientChannels.clientsSubscribedTo(channel)) {
+      this.sendToClient(subscriberClientId, message);
     }
   }
 
@@ -163,16 +154,13 @@ class IngestService {
    * Cleanup on client disconnect — unsubscribes from all tracked channels.
    */
   async handleDisconnect(clientId: string): Promise<void> {
-    const channels = this.clientChannels.get(clientId);
-    if (channels) {
-      for (const channel of channels) {
-        try {
-          await this.messageRouter.unsubscribeFromChannel(clientId, channel);
-        } catch (error) {
-          this.logger.error(`Error unsubscribing client ${clientId} from ingest channel ${channel}:`, error);
-        }
+    const channels = this.clientChannels.removeClient(clientId);
+    for (const channel of channels) {
+      try {
+        await this.messageRouter.unsubscribeFromChannel(clientId, channel);
+      } catch (error) {
+        this.logger.error(`Error unsubscribing client ${clientId} from ingest channel ${channel}:`, error);
       }
-      this.clientChannels.delete(clientId);
     }
     this.logger.debug(`Client ${clientId} disconnected from ingest service`);
   }
@@ -193,11 +181,7 @@ class IngestService {
   }
 
   getStats(): object {
-    return {
-      subscribedClients: this.clientChannels.size,
-      totalSubscriptions: Array.from(this.clientChannels.values())
-        .reduce((sum, set) => sum + set.size, 0),
-    };
+    return this.clientChannels.getStats();
   }
 }
 
