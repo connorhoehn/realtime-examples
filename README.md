@@ -2,11 +2,13 @@
 
 ![WebSocket Gateway Demo](./assets/websocket_gateway_demo.gif)
 
-A scalable WebSocket gateway built with Node.js, Redis, and AWS CDK for pub/sub messaging across multiple instances.
+The first application built on a personal real-time toolkit. The gateway terminates WebSocket sessions, fans out signal events via Redis, and exercises shared libraries (`distributed-core`, `service-runtime`, `event-catalog`, `pipeline-runtime`, and the upcoming `realtime-modules`) end-to-end.
+
+See [Toolkit + Apps](#toolkit--apps) below and [`.planning/ROADMAP.md`](.planning/ROADMAP.md) (v7.0) for the locked strategic shape.
 
 ## Features
 - **WebSocket Server**: Real-time bidirectional communication
-- **Redis Pub/Sub**: Message broadcasting across multiple server instances  
+- **Redis Pub/Sub**: Message broadcasting across multiple server instances
 - **AWS CDK**: Infrastructure as Code for AWS deployment
 - **Docker**: Containerized application for easy deployment
 
@@ -59,6 +61,27 @@ flowchart TD
 
 
 The gateway includes logical services: Chat, Presence, Cursor, and Reaction services that communicate via Redis pub/sub channels.
+
+## Toolkit + Apps
+
+The platform is a small set of **deployables** that consume a larger set of **libraries**. The gateway is the first app; `aws-agentcore` / OrgIQ is the likely second.
+
+**Deployables (3):**
+- `websocket-gateway` — this repo; signal-plane edge
+- `platform-api` — control plane / REST
+- `message-queue` — durable bus
+
+**Libraries (5):**
+- `distributed-core` — primitives (HLC, Raft, eviction timers, presence registry, ...)
+- `service-runtime` — auth + observability + webhook signing
+- `event-catalog` — schema registry (library-only; the `:3010` server is retired)
+- `pipeline-runtime` — bridge types + worker router + wire bridge
+- `realtime-modules` *(in scaffold)* — CRDT, presence, cursor, reactions lifted out of the gateway
+
+**Separate product:**
+- `live-video-streaming` — AWS-resident; not part of the toolkit roadmap
+
+The v6.0 "M3 deployable split" of the gateway is **killed, not deferred**. v7.0 is the realtime-modules toolkit extraction in three waves; see `.planning/ROADMAP.md` and `.agent/CONSTITUTION.md`.
 
 ## Development
 
