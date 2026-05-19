@@ -30,6 +30,7 @@ const MetricsCollector = require('./utils/metrics-collector') as any;
 const promMetrics = require('./observability/metrics') as any;
 import { handlePostmortem, _internal as postmortemInternal } from './observability/postmortem';
 import { requireServiceAuth } from './middleware/require-service-auth';
+import { matchApiRoute, dispatchApiRoute } from './realtime-fanout/api-routes';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const eventCatalogSetup = require('./observability/event-catalog-setup') as any;
 import { makeHealthHandler } from '@connorhoehn/service-runtime';
@@ -883,6 +884,41 @@ class DistributedWebSocketServer {
                 })();
             } else if (req.method === 'POST' && urlPathOnly.startsWith('/hooks/pipeline/')) {
                 this.handlePipelineWebhook(req, res, urlPathOnly);
+            } else if (urlPathOnly.startsWith('/api/')) {
+                // realtime-modules proxy-client HTTP surface (v0.2.0):
+                //   POST /api/channels/:id/messages
+                //   GET  /api/presence/:channel
+                //   GET  /api/chat/:channel/history
+                //   GET  /api/activity/:channel/history
+                // matchApiRoute returns null for /api/ paths the dispatcher
+                // doesn't handle — fall through to 404 in that case.
+                const apiMatch = matchApiRoute(req.method || 'GET', urlPathOnly);
+                if (apiMatch) {
+                    dispatchApiRoute(req, res, apiMatch, {
+                        messageRouter: this.messageRouter,
+                        presenceService: this.services && this.services.get
+                            ? this.services.get('presence')
+                            : null,
+                        chatService: this.services && this.services.get
+                            ? this.services.get('chat')
+                            : null,
+                        activityService: this.services && this.services.get
+                            ? this.services.get('activity')
+                            : null,
+                        logger: this.logger,
+                    }).catch((err: any) => {
+                        this.logger.error('[api-routes] dispatch failed', { error: err && err.message });
+                        try {
+                            if (!res.headersSent) {
+                                res.writeHead(500, { 'Content-Type': 'application/json' });
+                                res.end(JSON.stringify({ error: { code: 'INTERNAL_ERROR', message: 'dispatch failed' } }));
+                            }
+                        } catch (_) { /* connection already closed */ }
+                    });
+                } else {
+                    res.writeHead(404, { 'Content-Type': 'text/plain' });
+                    res.end('Not Found');
+                }
             } else if (req.method === 'GET') {
                 this.serveStatic(req, res, publicDir, MIME_TYPES);
             } else {
