@@ -131,7 +131,10 @@ export function createFargateService(
         unhealthyThresholdCount: 3,
       },
       deregistrationDelay: Duration.seconds(30),
-      stickinessCookieDuration: Duration.hours(1),
+      // No stickinessCookieDuration — gateway is destickified.
+      // Channel fanout is cross-node via Redis pub/sub and presence is
+      // shadow-written to the CRDT registry (WSG_PRESENCE_REGISTRY_ENABLED).
+      // Stickiness was belt-and-suspenders and would mask routing bugs.
     });
 
     // HTTP redirects to HTTPS when cert is present
@@ -164,7 +167,7 @@ export function createFargateService(
         unhealthyThresholdCount: 3,
       },
       deregistrationDelay: Duration.seconds(30),
-      stickinessCookieDuration: Duration.hours(1),
+      // No stickinessCookieDuration — see HTTPS branch above for rationale.
     });
   }
 

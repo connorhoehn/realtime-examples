@@ -21,6 +21,10 @@ gateway:
     LOG_LEVEL: debug
     PORT: "8080"
     ENABLED_SERVICES: "chat,presence,cursor,reaction,crdt,pipeline"
+    # Phase 59-lite: shadow-write presence into the CRDT registry. Safe to
+    # enable in local-dev (single replica → no-op cost). Read by
+    # src/cluster/cluster-bootstrap.ts L251/L401.
+    WSG_PRESENCE_REGISTRY_ENABLED: "true"
     SKIP_AUTH: "true"
     COGNITO_REGION: us-east-1
     COGNITO_USER_POOL_ID: us-east-1_localdev000

@@ -7,6 +7,9 @@ gateway:
     NODE_ENV: production
     LOG_LEVEL: info
     ENABLED_SERVICES: chat,presence,cursor,reaction,crdt,social
+    # Phase 59-lite: presence shadow-writes (required now that stickiness
+    # is removed from the ALB target group).
+    WSG_PRESENCE_REGISTRY_ENABLED: "true"
     SKIP_AUTH: "false"
     # These are overridden by CDK when deploying via EksGatewayStack:
     # COGNITO_USER_POOL_ID, COGNITO_REGION, DYNAMODB_CRDT_TABLE, AWS_REGION

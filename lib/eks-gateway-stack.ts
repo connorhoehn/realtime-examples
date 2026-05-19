@@ -92,6 +92,8 @@ export class EksGatewayStack extends Stack {
             NODE_ENV: 'production',
             LOG_LEVEL: 'info',
             ENABLED_SERVICES: 'chat,presence,cursor,reaction,crdt',
+            // Phase 59-lite: presence shadow-writes (stickiness removed).
+            WSG_PRESENCE_REGISTRY_ENABLED: 'true',
             SKIP_AUTH: 'false',
             COGNITO_USER_POOL_ID: cognito.userPool.userPoolId,
             COGNITO_REGION: this.region,

@@ -61,6 +61,10 @@ export function createTaskDefinition(scope: Construct, props: TaskDefinitionProp
   const environment: { [key: string]: string } = {
     REDIS_ENDPOINT: props.redisEndpoint,
     REDIS_PORT: '6379',
+    // Phase 59-lite: enable presence-registry shadow-writes so the CRDT
+    // registry stays warm now that ALB stickiness is removed. Read by
+    // src/cluster/cluster-bootstrap.ts.
+    WSG_PRESENCE_REGISTRY_ENABLED: 'true',
   };
 
   if (props?.dynamodbTableName) {
