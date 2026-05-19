@@ -45,9 +45,18 @@
 // from `this.messageRouter` + `this.services.get(...)`.
 
 import * as http from 'http';
-import { requireServiceAuthRawHttp } from '@connorhoehn/service-runtime';
+import {
+    requireServiceAuthRawHttp,
+    writeJson as srWriteJson,
+} from '@connorhoehn/service-runtime';
 
 const MAX_BODY_BYTES = 1024 * 1024; // 1 MiB — matches /hooks/pipeline cap
+
+// Preserve the existing `Content-Type: application/json` exactly (no charset
+// suffix). The library `writeJson` default is `application/json; charset=utf-8`;
+// pinned by tests in adjacent surfaces (see test/postmortem.test.js) so we
+// keep the legacy header here too rather than churn the wire format.
+const JSON_HEADERS = { 'Content-Type': 'application/json' };
 
 export interface ApiRoutesLogger {
     debug?: (...args: any[]) => void;
@@ -84,13 +93,17 @@ export interface ApiRoutesDeps {
 const DEFAULT_HISTORY_LIMIT = 50;
 const MAX_HISTORY_LIMIT = 500;
 
+// Thin wrappers around service-runtime v0.1.29 `writeJson`. We keep these so
+// (a) the nested `{ error: { code, message } }` shape pinned by
+// test/server/api-routes.test.js stays intact (library `writeError` writes a
+// flat `{ error, code, details }`), and (b) every call site stays one-liner
+// readable.
 function writeJson(res: http.ServerResponse, status: number, body: any): void {
-    res.writeHead(status, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify(body));
+    srWriteJson(res, status, body, { headers: JSON_HEADERS });
 }
 
 function writeError(res: http.ServerResponse, status: number, code: string, message: string): void {
-    writeJson(res, status, { error: { code, message } });
+    srWriteJson(res, status, { error: { code, message } }, { headers: JSON_HEADERS });
 }
 
 function readJsonBody(req: http.IncomingMessage): Promise<{ raw: string; tooLarge: boolean }> {

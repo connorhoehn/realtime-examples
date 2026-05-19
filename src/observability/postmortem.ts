@@ -26,6 +26,13 @@
 // distributed-core/src/cluster/Cluster.ts:728 docstring).
 
 import * as http from 'http';
+import { writeJson as srWriteJson } from '@connorhoehn/service-runtime';
+
+// Tests (test/postmortem.test.js, test/server/internal-postmortem.test.js)
+// pin Content-Type to `application/json` exactly — no charset suffix. The
+// library default is `application/json; charset=utf-8`, so we pass an explicit
+// header override to preserve the legacy wire format.
+const JSON_HEADERS = { 'Content-Type': 'application/json' };
 
 export interface PostmortemOpts {
     logger?: { warn?: (...args: any[]) => void; error?: (...args: any[]) => void } | null;
@@ -94,8 +101,7 @@ async function handlePostmortem(
 ): Promise<void> {
     const logger = opts.logger || null;
     const writeJson = (status: number, body: any): void => {
-        res.writeHead(status, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify(body));
+        srWriteJson(res, status, body, { headers: JSON_HEADERS });
     };
 
     let cluster: any = null;
