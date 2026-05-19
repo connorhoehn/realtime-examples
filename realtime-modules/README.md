@@ -11,14 +11,37 @@ unstable; pin exact tags.
 
 ## Install
 
-In-tree (gateway and other workspaces in this repo):
+The package is **not on npm** and lives inside the `websocket-gateway` repo
+as a subdirectory. Use a `file:` pin pointing at a sibling clone — same
+pattern the gateway uses for its own consumption of this package and for
+its `distributed-core` pin.
+
+**Canonical: `file:` pin (sibling consumers)**
+
+Gateway (in-tree, consumes its own subdirectory):
 
 ```json
 { "dependencies": { "@connorhoehn/realtime-modules": "file:./realtime-modules" } }
 ```
 
-External consumers (OrgIQ etc.) — pin to a git tag with a subpath workaround,
-since the package lives inside `websocket-gateway`:
+OrgIQ / other sibling consumers (parallel clone of `websocket-gateway`):
+
+```json
+{
+  "dependencies": {
+    "@connorhoehn/realtime-modules":
+      "file:../../websocket-gateway/realtime-modules"
+  }
+}
+```
+
+This works because `realtime-modules/package.json` declares the package
+name and entry points; npm resolves directly to the subdirectory and
+respects the `dist/` build output. Run `npm run build` inside
+`realtime-modules/` once after pulling — `file:` consumers see updates on
+next install.
+
+**Does NOT work: git-tag pin**
 
 ```json
 {
@@ -29,12 +52,16 @@ since the package lives inside `websocket-gateway`:
 }
 ```
 
-npm clones the repo root, so a `prepare` hook in the consumer must `cd
-realtime-modules/` before `npm run build`:
+npm clones the gateway repo root, where `package.json` is the gateway's,
+not the library's. npm has no native subpath-in-git-URL support, so the
+install resolves to the wrong package. **Verified broken by OrgIQ
+adoption 2026-05-19.** The `realtime-modules-v0.1.0` tag exists for
+provenance only; do not use it as an install source.
 
-```json
-{ "scripts": { "prepare": "cd node_modules/@connorhoehn/realtime-modules && npm install && npm run build" } }
-```
+**Non-sibling consumers** (no parallel `websocket-gateway` checkout
+available) have two options, both out of scope for v0.1.0/v0.2.0:
+1. Git sparse-checkout workaround (manual, not npm-native).
+2. Eventual npm publish (future work — no timeline).
 
 Peer-deps (`react`, `express`, `ws`, `yjs`, `y-protocols`, `@tiptap/*`) are
 all **optional** — install only what the subpaths you import require.
@@ -79,6 +106,37 @@ Agent:
 Root entry (`@connorhoehn/realtime-modules`) re-exports the `FeatureManifest`
 type plus `/agent-streaming`, `/client`, `/server`, and all fan-out services
 for convenience; subpath imports are preferred for tree-shaking.
+
+## Transport tiers
+
+Subpaths split into two runtime tiers based on the transport assumption
+each makes. Choose your deployment target accordingly.
+
+**Lambda lane** (1 subpath today): `/agent-streaming` — pure HTTP + SSE.
+Works in AWS Lambda via [aws-lambda-web-adapter] with a Function URL and
+`AWS_LWA_INVOKE_MODE=response_stream`. **NOT compatible with API Gateway**
+(REST or HTTP API) — those buffer responses and break SSE. Function URL
+streaming is GA across all regions as of April 2026.
+
+**ECS lane** (13 subpaths): `/chat`, `/presence`, `/cursor`, `/reactions`,
+`/social`, `/call`, `/typed-documents`, `/ingest`, `/activity`,
+`/pipeline`, `/server`, `/server-ws`, `/client`, `/adapters/tiptap` —
+assume a persistent WebSocket runtime via `MessageRouterContract`. These
+services hold in-process state (subscription tables, eviction timers,
+CRDT documents) and need long-lived connections. **websocket-gateway is
+the canonical WS runtime.** Other ECS/Fargate/EC2 hosts work too as long
+as connections persist for the lifetime of the process.
+
+**WS-on-Lambda via API Gateway WebSocket API is a trap.** The per-message
+Lambda invocation model destroys shared-memory primitives — every frame
+gets a cold container, so `SubscriptionTracker`, `EvictionTimer`, and CRDT
+state cannot survive between messages. Don't try.
+
+**Lambda apps that need ECS-lane features** should consume them via
+gateway over HTTP. The `/proxy-client` subpath planned for v0.2.0 will
+wrap the gateway's HTTP surface for SSR/Lambda callers.
+
+[aws-lambda-web-adapter]: https://github.com/awslabs/aws-lambda-web-adapter
 
 ## Quick start
 
