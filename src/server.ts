@@ -29,7 +29,7 @@ const MetricsCollector = require('./utils/metrics-collector') as any;
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const promMetrics = require('./observability/metrics') as any;
 import { handlePostmortem, _internal as postmortemInternal } from './observability/postmortem';
-import { requireServiceAuth } from './middleware/require-service-auth';
+import { requireServiceAuthRawHttp } from '@connorhoehn/service-runtime';
 import { matchApiRoute, dispatchApiRoute } from './realtime-fanout/api-routes';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const eventCatalogSetup = require('./observability/event-catalog-setup') as any;
@@ -876,12 +876,23 @@ class DistributedWebSocketServer {
                 // Gate behind service-auth (X-Service-Auth HMAC envelope). In dev
                 // with no SERVICE_AUTH_SECRET set, we log a warning and allow the
                 // request through — matches the previous open posture. In prod
-                // an unset secret 503s before the handler is reached.
-                (async () => {
-                    const ok = await requireServiceAuth(req, res, { logger: this.logger });
-                    if (!ok) return;
-                    handlePostmortem(req, res, { logger: this.logger });
-                })();
+                // an unset secret 503s before the handler is reached. Wrapper is
+                // re-used per request because secret/allowedServices are read
+                // from process.env at call time (matches old posture: ops can
+                // flip env without restart for the dev/prod toggle).
+                const allowedRaw = process.env.SERVICE_AUTH_ALLOWED_SERVICES?.trim();
+                const allowedServices = allowedRaw
+                    ? allowedRaw.split(',').map((s) => s.trim()).filter(Boolean)
+                    : ['orchestrator', 'oncall-cli'];
+                const guarded = requireServiceAuthRawHttp(
+                    (gReq, gRes) => handlePostmortem(gReq, gRes, { logger: this.logger }),
+                    {
+                        ...(process.env.SERVICE_AUTH_SECRET ? { secret: process.env.SERVICE_AUTH_SECRET } : {}),
+                        allowedServices,
+                        logger: this.logger,
+                    },
+                );
+                guarded(req, res);
             } else if (req.method === 'POST' && urlPathOnly.startsWith('/hooks/pipeline/')) {
                 this.handlePipelineWebhook(req, res, urlPathOnly);
             } else if (urlPathOnly.startsWith('/api/')) {

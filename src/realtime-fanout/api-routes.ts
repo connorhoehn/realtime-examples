@@ -45,7 +45,7 @@
 // from `this.messageRouter` + `this.services.get(...)`.
 
 import * as http from 'http';
-import { requireServiceAuth } from '../middleware/require-service-auth';
+import { requireServiceAuthRawHttp } from '@connorhoehn/service-runtime';
 
 const MAX_BODY_BYTES = 1024 * 1024; // 1 MiB — matches /hooks/pipeline cap
 
@@ -437,42 +437,57 @@ export async function dispatchApiRoute(
     }
 
     // All 4 routes are server-to-server — gate behind service-auth.
-    // requireServiceAuth handles the dev / prod posture matrix and
+    // requireServiceAuthRawHttp handles the dev / prod posture matrix and
     // writes its own 401/503 on reject. For POST we hand it the
     // already-buffered body via readBody; for GET it reads '' from a
-    // (no-op) drain of the stream.
-    const ok = await requireServiceAuth(req, res, {
-        logger: deps.logger,
-        readBody: async () => (cachedBody !== null ? cachedBody : ''),
-    });
-    if (!ok) return; // requireServiceAuth wrote the 401/503
+    // (no-op) drain of the stream. Secret + allow-list are read from
+    // process.env per-request so ops can flip them without restart
+    // (matches the old in-file behavior).
+    const allowedRaw = process.env.SERVICE_AUTH_ALLOWED_SERVICES?.trim();
+    const allowedServices = allowedRaw
+        ? allowedRaw.split(',').map((s) => s.trim()).filter(Boolean)
+        : ['orchestrator', 'oncall-cli'];
 
-    // The body-size cap is checked AFTER auth — a 1MiB+ POST from a
-    // valid signer still hits 413, but unauthenticated 1MiB+ traffic
-    // gets 401'd first (the MAC verify sees an empty body, mismatch).
-    if (bodyTooLarge) {
-        writeJson(res, 413, { error: { code: 'PAYLOAD_TOO_LARGE', message: 'payload exceeds 1 MiB cap' } });
-        return;
-    }
-
-    switch (match.kind) {
-        case 'channel-publish':
-            return handleChannelPublish(req, res, match.channel, deps, cachedBody ?? '');
-        case 'presence-query':
-            return handlePresenceQuery(req, res, match.channel, deps);
-        case 'chat-history':
-            return handleChatHistory(req, res, match.channel, deps);
-        case 'activity-history':
-            return handleActivityHistory(req, res, match.channel, deps);
-        default: {
-            // Exhaustiveness — TS will error if a new kind is added
-            // without a case here.
-            const _exhaustive: never = match;
-            void _exhaustive;
-            writeError(res, 500, 'INTERNAL_ERROR', 'unhandled route kind');
+    // The continuation runs only on auth-accept. The body-size cap is
+    // checked AFTER auth — a 1MiB+ POST from a valid signer still hits
+    // 413, but unauthenticated 1MiB+ traffic gets 401'd first (the MAC
+    // verify sees an empty body, mismatch).
+    const onAuthed = async (authedReq: http.IncomingMessage, authedRes: http.ServerResponse): Promise<void> => {
+        if (bodyTooLarge) {
+            writeJson(authedRes, 413, { error: { code: 'PAYLOAD_TOO_LARGE', message: 'payload exceeds 1 MiB cap' } });
             return;
         }
-    }
+        switch (match.kind) {
+            case 'channel-publish':
+                return handleChannelPublish(authedReq, authedRes, match.channel, deps, cachedBody ?? '');
+            case 'presence-query':
+                return handlePresenceQuery(authedReq, authedRes, match.channel, deps);
+            case 'chat-history':
+                return handleChatHistory(authedReq, authedRes, match.channel, deps);
+            case 'activity-history':
+                return handleActivityHistory(authedReq, authedRes, match.channel, deps);
+            default: {
+                // Exhaustiveness — TS will error if a new kind is added
+                // without a case here.
+                const _exhaustive: never = match;
+                void _exhaustive;
+                writeError(authedRes, 500, 'INTERNAL_ERROR', 'unhandled route kind');
+                return;
+            }
+        }
+    };
+
+    const guarded = requireServiceAuthRawHttp(onAuthed, {
+        ...(process.env.SERVICE_AUTH_SECRET ? { secret: process.env.SERVICE_AUTH_SECRET } : {}),
+        allowedServices,
+        logger: {
+            warn: deps.logger.warn ?? (() => {}),
+            error: deps.logger.error ?? (() => {}),
+            ...(deps.logger.info ? { info: deps.logger.info } : {}),
+        },
+        readBody: async () => (cachedBody !== null ? cachedBody : ''),
+    });
+    guarded(req, res);
 }
 
 // Internal exports for testing.
