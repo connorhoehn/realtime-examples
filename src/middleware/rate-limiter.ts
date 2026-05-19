@@ -1,5 +1,6 @@
 // middleware/rate-limiter.ts
 
+import { TokenBucket } from 'distributed-core';
 import { ErrorCodes } from '../utils/error-codes';
 import {
     RATE_LIMITS,
@@ -8,7 +9,11 @@ import {
 } from '../config/constants';
 
 interface RateBucket {
+    /** Token bucket driving allow/deny — capacity == limit, refill == limit/sec. */
+    tb: TokenBucket;
+    /** Count of checkLimit() calls in the current window (for visible reporting). */
     count: number;
+    /** Start of the current 1-second window (for visible reporting + GC). */
     windowStart: number;
 }
 
@@ -22,9 +27,18 @@ interface RateLimitResult {
 }
 
 /**
- * In-memory sliding-window rate limiter.
- * Per-connection (not cross-node), so no Redis needed.
- * Map<clientId, Map<messageType, { count, windowStart }>>
+ * In-memory per-(client,messageType) rate limiter.
+ *
+ * Admission decisions are delegated to DC's `TokenBucket`
+ * (`cluster/admission/TokenBucket`) configured so that capacity == 1-second
+ * limit, refillRate == limit/sec, maxBurstSeconds == 1 — which matches the
+ * historical fixed-window-of-N semantics: at most `limit` calls per 1-second
+ * window, fully refilled after the window elapses.
+ *
+ * The wrapping {@link RateBucket} tracks a per-window counter so the
+ * public result fields (`current`, `remaining`, `resetIn`) and the existing
+ * `_cleanup` GC contract remain bit-identical to the previous bespoke
+ * implementation.
  */
 class RateLimiter {
     private logger: any;
@@ -38,7 +52,7 @@ class RateLimiter {
         // Rate limits (messages per second)
         this.limits = { ...(RATE_LIMITS as Record<string, number>) };
 
-        // Map<clientId, Map<messageType, { count: number, windowStart: number }>>
+        // Map<clientId, Map<messageType, RateBucket>>
         this.clients = new Map();
 
         // Periodic cleanup of stale entries
@@ -65,8 +79,14 @@ class RateLimiter {
 
         let bucket = buckets.get(messageType);
         if (!bucket || (now - bucket.windowStart) >= 1000) {
-            // New window
-            bucket = { count: 1, windowStart: now };
+            // New window — fresh TokenBucket sized to this message type's limit.
+            const tb = new TokenBucket(
+                { capacity: limit, refillRate: limit, maxBurstSeconds: 1 },
+                now,
+            );
+            // The first call in the window always consumes 1 token.
+            tb.tryConsume(1, now);
+            bucket = { tb, count: 1, windowStart: now };
             buckets.set(messageType, bucket);
             return {
                 allowed: true,
@@ -78,8 +98,9 @@ class RateLimiter {
         }
 
         bucket.count++;
+        const allowed = bucket.tb.tryConsume(1, now);
 
-        if (bucket.count > limit) {
+        if (!allowed) {
             this.logger.warn(`Rate limit exceeded: ${clientId} ${messageType} ${bucket.count}/${limit}`);
             return {
                 allowed: false,
