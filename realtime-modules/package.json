@@ -1,0 +1,40 @@
+{
+  "name": "@connorhoehn/realtime-modules",
+  "version": "0.0.0",
+  "description": "Realtime feature toolkit — UI + backend + manifest triples (chat, presence, document-sharing, etc.) shared across edge-gateway, realtime-fanout, and consumer apps. Skeleton stage; features will land as subpath exports.",
+  "license": "MIT",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist/**/*",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "test": "jest",
+    "typecheck": "tsc --noEmit",
+    "prepare": "npm run build"
+  },
+  "dependencies": {
+    "@connorhoehn/event-catalog": "github:connorhoehnslalom/event-catalog#v0.3.32",
+    "distributed-core": "github:connorhoehn/distributed-core#v0.20.0"
+  },
+  "peerDependencies": {
+    "express": "^4.0.0 || ^5.0.0",
+    "react": "^18.0.0 || ^19.0.0",
+    "yjs": "^13.0.0"
+  },
+  "peerDependenciesMeta": {
+    "express": { "optional": true },
+    "react": { "optional": true },
+    "yjs": { "optional": true }
+  },
+  "devDependencies": {
+    "@types/jest": "^30.0.0",
+    "@types/node": "^22.5.0",
+    "jest": "^30.0.0",
+    "ts-jest": "^29.4.9",
+    "typescript": "~5.6.3"
+  }
+}
