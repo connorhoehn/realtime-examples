@@ -88,7 +88,13 @@ platformApi:
     PIPELINE_PUBSUB_MODE: redis
     CLAUDE_CODE_USE_BEDROCK: ""
     VIDEO_API_URL: "http://sfu.live-streaming.svc.cluster.local:3001"
-    EVENT_CATALOG_URL: "http://event-catalog:3010"
+    # NOTE: EVENT_CATALOG_URL intentionally unset. Gateway + platform-api
+    # use the library-only event-catalog adoption pattern (in-process
+    # registry, no remote service). When the env var is unset the
+    # registry client degrades to a no-op — see
+    # src/observability/event-catalog-setup.ts and
+    # ../platform-api/src/lib/event-catalog.ts. No event-catalog
+    # Deployment/Service is rendered by this chart.
     NODE_PATH: /app/node_modules
     HOME: /root
   podSecurityContext:
@@ -105,10 +111,11 @@ platformApi:
       readOnly: true
 
 # M4.5 — pipeline-worker sibling service (the runtime extracted from
-# platform-api). When `pipelineWorker.enabled` is true and platform-api
-# has `PIPELINE_WORKER_URL` set in its env (see platformApi.env above),
-# platform-api delegates pipeline execution to this pod via the
-# @connorhoehn/pipeline-runtime HTTP bridge wire.
+# platform-api). Deployed when `pipelineWorker.enabled` is true. To
+# delegate pipeline execution from platform-api to this pod via the
+# @connorhoehn/pipeline-runtime HTTP bridge wire, set
+# `PIPELINE_WORKER_URL` in `platformApi.env` (not set by default — the
+# wire is opt-in).
 pipelineWorker:
   enabled: true
   replicaCount: 1
