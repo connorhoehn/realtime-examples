@@ -21,8 +21,10 @@ const { CursorService } = require('@connorhoehn/realtime-modules/cursor');
 const { ReactionService } = require('@connorhoehn/realtime-modules/reactions');
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const ActivityService = require('./activity-service');
-// eslint-disable-next-line @typescript-eslint/no-var-requires
-const DocumentEventsService = require('./document-events-service');
+// Wave 2 gateway-side swap: WS subscribe/unsubscribe surface now lives in
+// realtime-modules. Persistence (DDB repo, wizard, validation, bulk import)
+// remains gateway-side.
+const { DocumentEventsService } = require('@connorhoehn/realtime-modules/typed-documents');
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { enforceChannelPermission, AuthzError } = require('./authz-interceptor');
 

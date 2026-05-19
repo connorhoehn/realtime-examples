@@ -77,8 +77,19 @@ import { enforceChannelPermission } from './realtime-fanout/authz-interceptor';
 import { getOwnershipCleanupCoordinator } from './services/ownership-cleanup-coordinator';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const ActivityService = require('./realtime-fanout/activity-service') as any;
+// Wave 2 gateway-side swap: WS subscribe/unsubscribe surface now consumed
+// from realtime-modules. Persistence (DDB typed-document repository, wizard
+// CRUD, validation rules, bulk import) stays gateway-side under the
+// frontend + platform-api layer.
 // eslint-disable-next-line @typescript-eslint/no-var-requires
-const DocumentEventsService = require('./realtime-fanout/document-events-service') as any;
+const { DocumentEventsService } = require('@connorhoehn/realtime-modules/typed-documents') as {
+    DocumentEventsService: new (opts: {
+        messageRouter: any;
+        logger: any;
+        metricsCollector?: any;
+        config?: { maxDocumentIdLength?: number };
+    }) => any;
+};
 
 // Edge-gateway domain services (remain in src/services/)
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -560,8 +571,14 @@ class DistributedWebSocketServer {
         this.services.set('activity', activityService);
         this.logger.info('✅ Activity service initialized');
 
-        // Document events service
-        const docEventsService = new DocumentEventsService(this.messageRouter, this.logger, this.metricsCollector);
+        // Document events service — WS subscribe/unsubscribe surface
+        // consumed from realtime-modules (Wave 2). Persistence stays
+        // gateway-side (frontend wizard, DDB repo, validation, bulk-import).
+        const docEventsService = new DocumentEventsService({
+            messageRouter: this.messageRouter,
+            logger: this.logger,
+            metricsCollector: this.metricsCollector,
+        });
         this.services.set('document-events', docEventsService);
         this.logger.info('✅ Document events service initialized');
 
