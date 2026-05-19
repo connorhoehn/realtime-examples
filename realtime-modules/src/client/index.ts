@@ -23,6 +23,12 @@ export type { UseIdleDetectorOptions, UseIdleDetectorReturn } from './useIdleDet
 export { SharedTextEditor } from './SharedTextEditor';
 export type { SharedTextEditorProps } from './SharedTextEditor';
 
+export { useWebSocket } from './useWebSocket';
+export type {
+  UseWebSocketOptions,
+  UseWebSocketHookReturn,
+} from './useWebSocket';
+
 export type {
   ConnectionState,
   GatewayError,

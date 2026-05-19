@@ -37,6 +37,22 @@
     "./reactions": {
       "types": "./dist/reactions/index.d.ts",
       "default": "./dist/reactions/index.js"
+    },
+    "./ingest": {
+      "types": "./dist/ingest/index.d.ts",
+      "default": "./dist/ingest/index.js"
+    },
+    "./server-ws": {
+      "types": "./dist/server-ws/index.d.ts",
+      "default": "./dist/server-ws/index.js"
+    },
+    "./activity": {
+      "types": "./dist/activity/index.d.ts",
+      "default": "./dist/activity/index.js"
+    },
+    "./typed-documents": {
+      "types": "./dist/typed-documents/index.d.ts",
+      "default": "./dist/typed-documents/index.js"
     }
   },
   "files": [
@@ -65,6 +81,7 @@
     "@tiptap/y-tiptap": "^3.0.0",
     "express": "^4.0.0 || ^5.0.0",
     "react": "^18.0.0 || ^19.0.0",
+    "ws": "^8.0.0",
     "y-protocols": "^1.0.0",
     "yjs": "^13.0.0"
   },
@@ -96,6 +113,9 @@
     "react": {
       "optional": true
     },
+    "ws": {
+      "optional": true
+    },
     "y-protocols": {
       "optional": true
     },
@@ -118,6 +138,7 @@
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.2.3",
     "@types/supertest": "^7.2.0",
+    "@types/ws": "^8.18.1",
     "jest": "^30.0.0",
     "jest-environment-jsdom": "^30.4.1",
     "react": "^19.0.0",

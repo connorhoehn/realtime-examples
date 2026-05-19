@@ -39,3 +39,26 @@ export * from './chat';
 // Re-export the in-process reactions module (also importable via the
 // `./reactions` subpath). Lifted from gateway in Wave 2.
 export * from './reactions';
+
+// Re-export the in-process ingest WS subscription module (also importable
+// via the `./ingest` subpath). Lifted from gateway in Wave 2. Note: the
+// gateway-side ingest-bridge / ingest-relay (event-bus → emitEvent) stays
+// in gateway, as does the platform-api ingest engine.
+export * from './ingest';
+
+// Re-export the server-side WS handler factory (also importable via the
+// `./server-ws` subpath). Wave 3 — pairs with ./client useWebSocket.
+export * from './server-ws';
+
+// Re-export the typed-documents WS-subscription module (also importable
+// via the `./typed-documents` subpath). Lifted from gateway in Wave 2.
+// Persistence stays gateway-side (DDB typed-document repository, wizard
+// CRUD, validation rules, bulk import); only the subscribe/unsubscribe
+// action surface + frame shape lives here.
+export * from './typed-documents';
+
+// Re-export the in-process activity-feed module (also importable via the
+// `./activity` subpath). Lifted from gateway in Wave 2. The event-catalog
+// durable-publish path + Redis-backed history adapter stay in gateway
+// (see ActivityHistoryStore for the persistence boundary).
+export * from './activity';
