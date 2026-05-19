@@ -14,6 +14,14 @@ re-run `npm run typecheck` on every bump.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Release process** — added `prepublishOnly` script and `RELEASE.md`
+  recipe to prevent the v0.2.0 issue (tag created without running
+  `npm run build`; dist/ missing useAgentStream.{js,d.ts}). file:
+  consumers were saved by `prepare` hook on install, but
+  `git tag` checkouts would have shipped incomplete dist.
+
 ## [0.2.0] — 2026-05-19
 
 Wave 5 — Lambda-app enablement.

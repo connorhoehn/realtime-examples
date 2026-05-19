@@ -84,7 +84,8 @@
     "build": "tsc",
     "test": "jest",
     "typecheck": "tsc --noEmit",
-    "prepare": "npm run build"
+    "prepare": "npm run build",
+    "prepublishOnly": "npm run build && npm test"
   },
   "dependencies": {
     "@connorhoehn/event-catalog": "github:connorhoehnslalom/event-catalog#v0.3.32",
