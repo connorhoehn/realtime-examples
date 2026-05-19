@@ -1,15 +1,17 @@
 // test/metadata-validation.test.js
 //
 // Covers the two untested branches of the private validateMetadata() function
-// that lives in both chat-service.ts and presence-service.ts:
+// that lives in presence-service.ts:
 //
 //   1. Non-object metadata → coerced to {} (no validation error, message still sent)
 //   2. >MAX_METADATA_KEYS keys → truncated to 20 keys, logger.warn called
 //   3. >MAX_METADATA_SIZE bytes → returns {_truncated:true}, logger.warn called
 //
-// Both services share an identical copy of validateMetadata (one in chat,
-// one in presence). Each set of three tests is exercised independently to
-// confirm both copies behave correctly.
+// Note: chat-service used to share an identical copy of validateMetadata,
+// but Wave 2 lifted ChatService to @connorhoehn/realtime-modules/chat and
+// its validateMetadata branches are now covered by the library's own tests.
+// The presence portion below remains because PresenceService is still
+// gateway-side.
 
 'use strict';
 
@@ -22,7 +24,6 @@ jest.mock('../src/observability/metrics', () => ({
     recordPresenceShadow: jest.fn(),
 }));
 
-const ChatService     = require('../src/realtime-fanout/chat-service');
 const PresenceService = require('../src/realtime-fanout/presence-service');
 
 // ─── shared helpers ───────────────────────────────────────────────────────────
@@ -30,74 +31,6 @@ const PresenceService = require('../src/realtime-fanout/presence-service');
 function makeLogger() {
     return { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() };
 }
-
-// ─── ChatService — validateMetadata ──────────────────────────────────────────
-
-describe('ChatService — validateMetadata (via handleSendMessage)', () => {
-    function makeChat(logger) {
-        const sent = [];
-        const channelSent = [];
-        const router = {
-            sent,
-            channelSent,
-            sendToClient: (id, msg) => sent.push(msg),
-            sendToChannel: async (ch, msg) => channelSent.push({ ch, msg }),
-            subscribeToChannel: async () => {},
-            unsubscribeFromChannel: async () => {},
-            getClientData: () => ({ clientId: 'c-1', userContext: { userId: 'u-1', channels: ['room:1'] } }),
-        };
-        const svc = new ChatService(router, logger, null, null);
-        return { svc, router };
-    }
-
-    async function joinAndSend(svc, metadata) {
-        await svc.handleJoinChannel('c-1', { channel: 'room:1' });
-        await svc.handleSendMessage('c-1', { channel: 'room:1', message: 'hello', metadata });
-    }
-
-    test('non-object metadata is coerced to {} without error', async () => {
-        const logger = makeLogger();
-        const { svc, router } = makeChat(logger);
-        await joinAndSend(svc, 'not-an-object');
-        // No error frame; message broadcast went through
-        const errors = router.sent.filter((m) => m.type === 'error');
-        expect(errors).toHaveLength(0);
-        expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining('Metadata exceeds'));
-    });
-
-    test('metadata with >20 keys is truncated to 20 and logs warn', async () => {
-        const logger = makeLogger();
-        const { svc, router } = makeChat(logger);
-        const bigMeta = {};
-        for (let i = 0; i < 25; i++) bigMeta[`key${i}`] = `value${i}`;
-        await joinAndSend(svc, bigMeta);
-        expect(logger.warn).toHaveBeenCalledWith(
-            expect.stringContaining('Metadata exceeds key limit'),
-        );
-        // Message should still have been broadcast (no error frame)
-        const errors = router.sent.filter((m) => m.type === 'error');
-        expect(errors).toHaveLength(0);
-    });
-
-    test('metadata exceeding 4096 bytes is replaced with {_truncated:true} and logs warn', async () => {
-        const logger = makeLogger();
-        const { svc, router } = makeChat(logger);
-        // Build a metadata object whose JSON is >4096 bytes
-        const hugeMeta = { displayName: 'Alice', payload: 'x'.repeat(5000) };
-        await joinAndSend(svc, hugeMeta);
-        expect(logger.warn).toHaveBeenCalledWith(
-            expect.stringContaining('Metadata exceeds size limit'),
-        );
-        const errors = router.sent.filter((m) => m.type === 'error');
-        expect(errors).toHaveLength(0);
-        // The broadcast message should contain the truncation sentinel
-        const broadcast = router.channelSent[0];
-        expect(broadcast).toBeDefined();
-        expect(broadcast.msg.message.metadata).toEqual(
-            expect.objectContaining({ _truncated: true }),
-        );
-    });
-});
 
 // ─── PresenceService — validateMetadata ──────────────────────────────────────
 

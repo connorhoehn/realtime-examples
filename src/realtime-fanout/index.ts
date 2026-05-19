@@ -7,8 +7,11 @@
 // each module directly (e.g. require('./realtime-fanout/chat-service')) or
 // use this barrel for documentation purposes.
 
-// eslint-disable-next-line @typescript-eslint/no-var-requires
-const ChatService = require('./chat-service');
+// Wave 2 gateway-side swap: ChatService now consumed from realtime-modules.
+// In-tree implementation deleted. Gateway provides the DdbChatStore adapter
+// (src/realtime-fanout/chat/adapters/) and wires the authz hook +
+// ownership-cleanup-coordinator at the server.ts initialization site.
+const { ChatService } = require('@connorhoehn/realtime-modules/chat');
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const PresenceService = require('./presence-service');
 // CRDT Cut 2: CRDTService now lives in `@connorhoehn/realtime-modules/server`.

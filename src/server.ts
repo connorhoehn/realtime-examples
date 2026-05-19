@@ -49,11 +49,23 @@ import {
     CURSOR_THROTTLE_INTERVAL_MS,
     CURSOR_TTL_MS,
     CURSOR_CLEANUP_INTERVAL_MS,
+    CHAT_MAX_MESSAGES_PER_CHANNEL,
+    CHAT_CACHE_CLEANUP_INTERVAL_MS,
+    CHAT_DEFAULT_HISTORY_LIMIT,
+    CHAT_JOIN_HISTORY_LIMIT,
+    CHAT_MAX_MESSAGE_LENGTH,
 } from './config/constants';
 
 // Realtime-fanout domain services (M3 Phase 58 — in-process module boundary)
-// eslint-disable-next-line @typescript-eslint/no-var-requires
-const ChatService = require('./realtime-fanout/chat-service') as any;
+// Wave 2 gateway-side swap: ChatService now lives in realtime-modules.
+// Gateway provides:
+//   - DdbChatStore adapter (preserves the chat-messages table wire format)
+//   - authz hook (delegates to enforceChannelPermission)
+//   - ownership-cleanup-coordinator glue (evicts in-memory channel caches
+//     on room-eviction; persisted messages stay in DDB and lazily rehydrate
+//     on the next handleGetHistory).
+import { ChatService } from '@connorhoehn/realtime-modules/chat';
+import { DdbChatStore } from './realtime-fanout/chat/adapters';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const PresenceService = require('./realtime-fanout/presence-service') as any;
 // Wave 2 gateway-side swap: CursorService now lives in realtime-modules.
@@ -388,8 +400,78 @@ class DistributedWebSocketServer {
         this.dynamoClient = createDynamoClient();
 
         if (config.server.enabledServices.includes('chat')) {
-            const chatService = new ChatService(this.messageRouter, this.logger, this.metricsCollector, this.dynamoClient);
+            // Wave 2 gateway-side swap: ChatService now from realtime-modules.
+            // The library deliberately leaves three gateway-specific concerns at
+            // the wiring layer:
+            //   1. ChatStore — gateway injects DdbChatStore so chat messages keep
+            //      persisting to the existing chat-messages table with the same
+            //      wire format (channelId PK + messageId SK + 90d TTL).
+            //   2. authz — gateway routes through its shared enforceChannelPermission
+            //      interceptor (handles userContext + checkChannelPermission +
+            //      rich AUTHZ_CHANNEL_DENIED error frames via the service's own
+            //      sendError).
+            //   3. ownership-cleanup-coordinator — register cache-eviction as the
+            //      onLost handler so per-channel LRU caches are flushed when this
+            //      node loses room ownership. Persisted messages in DDB are
+            //      untouched and lazily rehydrate on the next handleGetHistory.
+            //      onGained is a no-op (chat does not pre-warm).
+            const chatTableName = tableName(process.env.DYNAMODB_CHAT_TABLE || 'chat-messages');
+            const chatStore = new DdbChatStore({
+                ddbClient: this.dynamoClient,
+                tableName: chatTableName,
+            });
+            const chatService: any = new ChatService({
+                messageRouter: this.messageRouter,
+                logger: this.logger,
+                metricsCollector: this.metricsCollector,
+                chatStore,
+                authz: (clientId: string, channel: string): boolean => {
+                    // enforceChannelPermission already calls service.sendError on
+                    // denial with the rich AUTHZ_CHANNEL_DENIED envelope. The
+                    // library treats `false` as "stop here" and does not emit
+                    // another frame.
+                    return enforceChannelPermission(chatService, clientId, channel);
+                },
+                maxMessagesPerChannel: CHAT_MAX_MESSAGES_PER_CHANNEL,
+                maxMessageLength: CHAT_MAX_MESSAGE_LENGTH,
+                maxChannelNameLength: MAX_CHANNEL_NAME_LENGTH,
+                defaultHistoryLimit: CHAT_DEFAULT_HISTORY_LIMIT,
+                joinHistoryLimit: CHAT_JOIN_HISTORY_LIMIT,
+                cacheCleanupIntervalMs: CHAT_CACHE_CLEANUP_INTERVAL_MS,
+            });
             this.services.set('chat', chatService);
+
+            // Wire ownership cleanup at the adapter layer (gateway-specific).
+            // The in-tree service auto-registered in its constructor; here we
+            // do it explicitly at the wiring site, matching the Reaction/Cursor
+            // pattern. Coordinator.start() is a no-op when the ownership
+            // feature flag is off, so behavior is unchanged when disabled.
+            try {
+                const coordinator = getOwnershipCleanupCoordinator();
+                coordinator.registerCleanupHandler('chat', {
+                    onLost: async (roomId: string) => {
+                        if (!roomId) return;
+                        const hadCache = chatService.channelCaches.delete(roomId);
+                        this.logger.info(
+                            `chat-service flushed in-memory buffer for roomId ${roomId}` +
+                                (hadCache ? '' : ' (no buffer present)')
+                        );
+                    },
+                    onGained: async (roomId: string) => {
+                        // Chat does not hydrate on ownership gain — the LRU
+                        // cache lazily backfills from DynamoDB on the next
+                        // handleGetHistory call. Just log for observability.
+                        this.logger.debug(
+                            `chat-service ownership gained for roomId ${roomId} (no-op; cache lazily rehydrates from DynamoDB)`
+                        );
+                    },
+                });
+            } catch (err: any) {
+                this.logger.warn('chat-service: failed to register ownership cleanup handlers', {
+                    error: err && err.message,
+                });
+            }
+
             this.logger.info('✅ Chat service initialized');
         }
 
@@ -621,8 +703,8 @@ class DistributedWebSocketServer {
         // eslint-disable-next-line global-require, @typescript-eslint/no-var-requires
         const { createDefaultApprovalAuthz } = require('./services/approval-authz') as typeof import('./services/approval-authz');
         // eslint-disable-next-line global-require, @typescript-eslint/no-var-requires
-        const { tableName } = require('./lib/ddb-table-name') as typeof import('./lib/ddb-table-name');
-        const auditTable = process.env.PIPELINE_AUDIT_LOG_TABLE || tableName('pipeline-audit');
+        const { tableName: auditTableName } = require('./lib/ddb-table-name') as typeof import('./lib/ddb-table-name');
+        const auditTable = process.env.PIPELINE_AUDIT_LOG_TABLE || auditTableName('pipeline-audit');
         const auditLog = new AuditLog(this.dynamoClient || null, auditTable, { logger: this.logger });
         const approvalAuthz = createDefaultApprovalAuthz({ logger: this.logger });
 
