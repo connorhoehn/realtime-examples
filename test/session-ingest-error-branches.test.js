@@ -12,7 +12,8 @@
 'use strict';
 
 const SessionService = require('../src/services/session-service');
-const IngestService  = require('../src/services/ingest-service');
+// Wave 2 swap: IngestService now consumed from realtime-modules.
+const { IngestService } = require('@connorhoehn/realtime-modules/ingest');
 
 // ── SessionService helpers ───────────────────────────────────────────────────
 
@@ -38,7 +39,7 @@ function makeIngestService({ sendToChannelImpl, unsubscribeFromChannelImpl } = {
     unsubscribeFromChannel: unsubscribeFromChannelImpl ?? jest.fn().mockResolvedValue(undefined),
   };
   const logger = { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() };
-  const svc = new IngestService(router, logger);
+  const svc = new IngestService({ messageRouter: router, logger });
   return { svc, router, logger };
 }
 

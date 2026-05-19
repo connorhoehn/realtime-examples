@@ -107,8 +107,10 @@ const { CallService } = require('@connorhoehn/realtime-modules/call') as { CallS
 const PipelineService = require('./services/pipeline-service') as any;
 import { PipelineBridge } from './pipeline-bridge/pipeline-bridge';
 import { startEventBusSubscriber } from './pipeline-bridge/event-bus-subscriber';
-// eslint-disable-next-line @typescript-eslint/no-var-requires
-const IngestService = require('./services/ingest-service') as any;
+// Wave 2 swap: WS-side ingest subscription surface now lifted to
+// @connorhoehn/realtime-modules/ingest. The ingest-bridge + ingest-relay
+// below stay gateway-side (event-bus → emitEvent plumbing).
+import { IngestService } from '@connorhoehn/realtime-modules/ingest';
 import { IngestBridge } from './ingest-bridge/ingest-bridge';
 
 // Utilities
@@ -679,11 +681,11 @@ class DistributedWebSocketServer {
         // Ingest service
         this.ingestEventSource = new EventEmitter();
 
-        const ingestService = new IngestService(
-            this.messageRouter,
-            this.logger,
-            this.metricsCollector,
-        );
+        const ingestService = new IngestService({
+            messageRouter: this.messageRouter,
+            logger: this.logger,
+            metricsCollector: this.metricsCollector,
+        });
         this.services.set('ingest', ingestService);
 
         this.ingestBridge = new IngestBridge({
