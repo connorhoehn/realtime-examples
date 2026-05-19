@@ -83,8 +83,9 @@ const DocumentEventsService = require('./realtime-fanout/document-events-service
 // Edge-gateway domain services (remain in src/services/)
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const SessionService = require('./services/session-service') as any;
-// eslint-disable-next-line @typescript-eslint/no-var-requires
-const SocialService = require('./services/social-service') as any;
+// Wave 2: WS-side social subscription fan-out lifted to realtime-modules.
+// The CRUD + Redis-side BroadcastService stay in platform-api.
+import { SocialService } from '@connorhoehn/realtime-modules/social';
 // CallService now lives in `@connorhoehn/realtime-modules/call`
 // (Wave 2 gateway-side swap). Library version is byte-faithful for
 // routing; constructor switched to an options bag and the prom shadow
@@ -512,8 +513,14 @@ class DistributedWebSocketServer {
             this.logger.info('✅ CRDT service initialized');
         }
 
-        // Social service is always enabled
-        const socialService = new SocialService(this.messageRouter, this.logger, this.metricsCollector);
+        // Social service is always enabled — WS-side subscription fan-out
+        // lifted to @connorhoehn/realtime-modules/social (Wave 2). Options-bag
+        // constructor replaces the prior positional signature.
+        const socialService = new SocialService({
+            messageRouter: this.messageRouter,
+            logger: this.logger,
+            metricsCollector: this.metricsCollector,
+        });
         this.services.set('social', socialService);
         this.logger.info('✅ Social service initialized');
 

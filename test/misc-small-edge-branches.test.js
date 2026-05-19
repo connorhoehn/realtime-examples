@@ -9,9 +9,9 @@
 // services/session-service.ts
 //   22   — messageRouter default = null
 //
-// services/social-service.ts
-//   75   — handleUnsubscribe: channels is undefined (client not in map)
-//   108  — sendToClient: this.messageRouter is falsy
+// (SocialService branch pins removed under Wave 2 — WS-side fan-out
+//  moved to @connorhoehn/realtime-modules/social; its branches are
+//  covered by the library's own test suite.)
 
 'use strict';
 
@@ -40,36 +40,5 @@ describe('SessionService — messageRouter default param (line 22)', () => {
     const logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() };
     const svc = new SessionService(redis, logger); // no third arg → messageRouter = null
     expect(svc.messageRouter).toBeNull();
-  });
-});
-
-// ── SocialService — sendToClient with no messageRouter (line 108 false) ──────
-
-describe('SocialService — sendToClient without messageRouter (line 108 false)', () => {
-  test('sendToClient is a no-op when messageRouter is null', () => {
-    const SocialService = require('../src/services/social-service');
-    const logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() };
-    const svc = new SocialService(null, logger); // null messageRouter → false branch in sendToClient
-    expect(() => svc.sendToClient('c1', { type: 'ping' })).not.toThrow();
-  });
-});
-
-// ── SocialService — handleUnsubscribe when client not in map (line 75 false) ──
-
-describe('SocialService — handleUnsubscribe channels falsy (line 75 false)', () => {
-  test('unsubscribing an unknown client skips channels.delete()', async () => {
-    const SocialService = require('../src/services/social-service');
-    const logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() };
-    const messageRouter = {
-      subscribeToChannel: jest.fn().mockResolvedValue(undefined),
-      unsubscribeFromChannel: jest.fn().mockResolvedValue(undefined),
-      sendToClient: jest.fn(),
-    };
-    const svc = new SocialService(messageRouter, logger);
-    // 'ghost-client' was never subscribed — clientChannels has no entry for it
-    await expect(
-      svc.handleUnsubscribe('ghost-client', { channelId: 'ch1' }),
-    ).resolves.toBeUndefined();
-    expect(messageRouter.unsubscribeFromChannel).toHaveBeenCalledWith('ghost-client', 'ch1');
   });
 });
