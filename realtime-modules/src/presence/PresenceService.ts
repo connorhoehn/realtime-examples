@@ -30,6 +30,7 @@
 //   The result is byte-identical at the WS layer for consumers that
 //   weren't using the registry shadow-write path.
 
+import { PeriodicSweep } from 'distributed-core';
 import type {
     PresenceConfig,
     PresenceEntry,
@@ -109,9 +110,8 @@ class PresenceService {
     clientChannels: Map<string, Set<string>>;
     disconnectTimers: Map<string, ReturnType<typeof setTimeout>>;
 
-    private presenceHeartbeatInterval: ReturnType<typeof setInterval> | null;
-    private cleanupInterval: ReturnType<typeof setInterval> | null;
-    private isCleaningUp: boolean;
+    private readonly heartbeatSweep: PeriodicSweep;
+    private readonly cleanupSweep: PeriodicSweep;
 
     constructor(
         messageRouter: PresenceMessageRouter,
@@ -146,16 +146,19 @@ class PresenceService {
         this.clientChannels = new Map();
         this.disconnectTimers = new Map();
 
-        this.presenceHeartbeatInterval = null;
-        this.cleanupInterval = null;
-        this.isCleaningUp = false;
+        this.heartbeatSweep = new PeriodicSweep({
+            intervalMs: this.heartbeatIntervalMs,
+            fn: () => this.cleanupStalePresence(),
+            onError: (err) => this.logger.error('Presence heartbeat error', err),
+        });
+        this.cleanupSweep = new PeriodicSweep({
+            intervalMs: this.cleanupIntervalMs,
+            fn: () => this.cleanupStaleClients(),
+            onError: (err) => this.logger.error('Presence cleanup error', err),
+        });
 
-        this.startPresenceHeartbeat();
-
-        this.cleanupInterval = setInterval(() => {
-            this.cleanupStaleClients();
-        }, this.cleanupIntervalMs);
-        if ((this.cleanupInterval as any).unref) (this.cleanupInterval as any).unref();
+        this.heartbeatSweep.start();
+        this.cleanupSweep.start();
     }
 
     // ─── Inbound action dispatch ────────────────────────────────────────────
@@ -404,17 +407,6 @@ class PresenceService {
 
     // ─── Heartbeat + stale-client sweep ─────────────────────────────────────
 
-    private startPresenceHeartbeat(): void {
-        this.presenceHeartbeatInterval = setInterval(() => {
-            this.cleanupStalePresence();
-        }, this.heartbeatIntervalMs);
-        if ((this.presenceHeartbeatInterval as any).unref) {
-            (this.presenceHeartbeatInterval as any).unref();
-        }
-
-        this.logger.debug('Presence heartbeat started');
-    }
-
     cleanupStalePresence(): void {
         const now = Date.now();
         const staleClients: string[] = [];
@@ -436,28 +428,21 @@ class PresenceService {
     }
 
     cleanupStaleClients(): void {
-        if (this.isCleaningUp) return;
-        this.isCleaningUp = true;
+        const now = Date.now();
+        const entries = Array.from(this.clientPresence.entries());
+        let cleaned = 0;
 
-        try {
-            const now = Date.now();
-            const entries = Array.from(this.clientPresence.entries());
-            let cleaned = 0;
-
-            for (const [clientId] of entries) {
-                const currentEntry = this.clientPresence.get(clientId);
-                if (!currentEntry || now - currentEntry.lastHeartbeat > this.staleThresholdMs) {
-                    this.clientPresence.delete(clientId);
-                    cleaned++;
-                    this.removeClientFromAllChannels(clientId);
-                }
+        for (const [clientId] of entries) {
+            const currentEntry = this.clientPresence.get(clientId);
+            if (!currentEntry || now - currentEntry.lastHeartbeat > this.staleThresholdMs) {
+                this.clientPresence.delete(clientId);
+                cleaned++;
+                this.removeClientFromAllChannels(clientId);
             }
+        }
 
-            if (cleaned > 0) {
-                this.logger.info(`Presence cleanup: removed ${cleaned} stale clients`);
-            }
-        } finally {
-            this.isCleaningUp = false;
+        if (cleaned > 0) {
+            this.logger.info(`Presence cleanup: removed ${cleaned} stale clients`);
         }
     }
 
@@ -566,14 +551,8 @@ class PresenceService {
     // ─── Service lifecycle ──────────────────────────────────────────────────
 
     async shutdown(): Promise<void> {
-        if (this.presenceHeartbeatInterval) {
-            clearInterval(this.presenceHeartbeatInterval);
-            this.presenceHeartbeatInterval = null;
-        }
-        if (this.cleanupInterval) {
-            clearInterval(this.cleanupInterval);
-            this.cleanupInterval = null;
-        }
+        await this.heartbeatSweep.stop();
+        await this.cleanupSweep.stop();
         for (const timerId of this.disconnectTimers.values()) {
             clearTimeout(timerId);
         }

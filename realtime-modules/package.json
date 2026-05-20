@@ -93,7 +93,7 @@
   },
   "dependencies": {
     "@connorhoehn/event-catalog": "github:connorhoehnslalom/event-catalog#v0.3.32",
-    "distributed-core": "github:connorhoehn/distributed-core#v0.20.0",
+    "distributed-core": "github:connorhoehn/distributed-core#distributed-core-v0.31.0",
     "lru-cache": "^10.4.3"
   },
   "peerDependencies": {
