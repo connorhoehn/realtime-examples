@@ -81,10 +81,12 @@ async function main(): Promise<void> {
   const users: SimUser[] = [];
 
   for (let i = 0; i < userDefs.length; i++) {
+    // Bounded by loop condition; userDefs[i] is defined.
+    const def = userDefs[i]!;
     await step(`user.create[${i}]`, async () => {
       const user = await createSimUser(config, i);
       // Override displayName with scenario name
-      user.displayName = userDefs[i].name;
+      user.displayName = def.name;
       users.push(user);
       counters.users++;
 
@@ -98,8 +100,8 @@ async function main(): Promise<void> {
 
       // Create profile
       const res = await apiCall('POST', '/api/profiles', user.token, {
-        displayName: userDefs[i].name,
-        bio: userDefs[i].bio,
+        displayName: def.name,
+        bio: def.bio,
         avatarUrl: '',
       });
 
@@ -126,7 +128,10 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
-  const [alice, bob, charlie] = users;
+  // users.length >= 3 verified above; the three named indices are defined.
+  const alice = users[0]!;
+  const bob = users[1]!;
+  const charlie = users[2]!;
 
   // ── Phase B: Build social graph (mutual follows = friends) ──────────────
 

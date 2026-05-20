@@ -174,7 +174,11 @@ class RateLimiter {
         limitsTable: Record<string, number>,
         now: number,
     ): RateLimitResult {
-        const limit = limitsTable[messageType] || limitsTable['general'];
+        // Invariant: limitsTable always has a 'general' entry (constants.ts:RATE_LIMITS
+        // and PER_USER_RATE_LIMITS both define 'general'). Fall back to a hard floor
+        // of 1 only as a belt-and-suspenders defense; without this, callers passing
+        // an unknown messageType would observe NaN math downstream.
+        const limit: number = limitsTable[messageType] ?? limitsTable['general'] ?? 1;
 
         if (!store.has(key)) {
             store.set(key, new Map());

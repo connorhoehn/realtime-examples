@@ -57,7 +57,8 @@ function pickWeightedAction(): string {
     rand -= entry.weight;
     if (rand <= 0) return entry.type;
   }
-  return ACTION_WEIGHTS[0].type;
+  // ACTION_WEIGHTS is a non-empty static array, so [0] is defined.
+  return ACTION_WEIGHTS[0]!.type;
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -65,7 +66,10 @@ function pickWeightedAction(): string {
 const EMOJIS = ['❤️', '😂', '👍', '😮', '😢', '🔥', '🎉', '🚀'];
 
 function pickRandom<T>(arr: T[]): T {
-  return arr[Math.floor(Math.random() * arr.length)];
+  // Caller invariant: arr is non-empty (all sites check length > 0 or use a
+  // static non-empty constant). Math.floor(Math.random() * arr.length) is in
+  // [0, arr.length), so the access is in-bounds.
+  return arr[Math.floor(Math.random() * arr.length)]!;
 }
 
 function pickOtherUser(actor: SimUser): SimUser | null {
@@ -316,6 +320,9 @@ async function main(): Promise<void> {
 
   // Phase 3: Create shared infrastructure (rooms)
   const firstUser = users[0];
+  if (!firstUser) {
+    throw new Error('No users provisioned; cannot create rooms');
+  }
 
   for (let r = 1; r <= 2; r++) {
     try {

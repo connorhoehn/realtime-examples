@@ -166,10 +166,11 @@ function mapBusEventToWireEvent(busEvent: any): any {
  */
 function percentile(sorted: number[], q: number): number {
   if (!sorted.length) return 0;
-  if (q <= 0) return sorted[0];
-  if (q >= 1) return sorted[sorted.length - 1];
+  // sorted.length > 0 verified above; index lookups are in-bounds.
+  if (q <= 0) return sorted[0]!;
+  if (q >= 1) return sorted[sorted.length - 1]!;
   const rank = Math.ceil(q * sorted.length) - 1;
-  return sorted[Math.max(0, Math.min(sorted.length - 1, rank))];
+  return sorted[Math.max(0, Math.min(sorted.length - 1, rank))]!;
 }
 
 interface PipelineBridgeOpts {
@@ -387,10 +388,12 @@ class PipelineBridge {
   getTokenRate(): { perSec1s: number; perSec10s: number; perSec60s: number; windowSize: number } {
     const now = Date.now();
     const counts = this._countTokensInWindows(now, [1000, 10000, 60000]);
+    // _countTokensInWindows returns an array of the same length as the windows
+    // arg — here that's always 3 — so counts[0..2] are defined.
     return {
-      perSec1s: counts[0] / 1,
-      perSec10s: counts[1] / 10,
-      perSec60s: counts[2] / 60,
+      perSec1s: counts[0]! / 1,
+      perSec10s: counts[1]! / 10,
+      perSec60s: counts[2]! / 60,
       windowSize: this._tokenRingSize,
     };
   }
@@ -408,9 +411,12 @@ class PipelineBridge {
     const cutoffs = windowsMs.map((w) => now - w);
     for (let i = 0; i < this._tokenRingSize; i++) {
       const idx = (this._tokenRingHead - this._tokenRingSize + i + this._tokenRingCap) % this._tokenRingCap;
-      const ts = this._tokenRing[idx];
+      // i < _tokenRingSize and ring entries through _tokenRingSize are populated
+      // by _recordTokenEvent, so ts is defined. cutoffs[w] / counts[w] are
+      // bounded by windowsMs.length so they're defined too.
+      const ts = this._tokenRing[idx]!;
       for (let w = 0; w < windowsMs.length; w++) {
-        if (ts >= cutoffs[w]) counts[w] += 1;
+        if (ts >= cutoffs[w]!) counts[w] += 1;
       }
     }
     return counts;
@@ -458,8 +464,10 @@ class PipelineBridge {
     if (gap < 0) return;
 
     for (let i = 0; i < INTER_TOKEN_BUCKETS_MS.length; i++) {
-      if (gap < INTER_TOKEN_BUCKETS_MS[i]) {
-        entry.buckets[i] += 1;
+      // Bounded by loop condition; INTER_TOKEN_BUCKETS_MS[i] is defined.
+      // entry.buckets was allocated with same length at lines 448/453.
+      if (gap < INTER_TOKEN_BUCKETS_MS[i]!) {
+        entry.buckets[i]! += 1;
         break;
       }
     }

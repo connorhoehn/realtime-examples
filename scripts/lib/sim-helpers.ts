@@ -52,7 +52,8 @@ export function loadEnvReal(repoRoot: string): CognitoConfig {
 
   const get = (key: string): string => {
     const match = content.match(new RegExp(`^${key}=(.+)$`, 'm'));
-    return match ? match[1].replace(/["']/g, '').trim() : '';
+    // match[1] is the first capture group; guaranteed present when match is non-null.
+    return match ? (match[1] ?? '').replace(/["']/g, '').trim() : '';
   };
 
   const region = get('COGNITO_REGION');
@@ -122,6 +123,9 @@ export async function createSimUser(
 
   // Parse JWT payload to extract sub (userId)
   const payloadSegment = idToken.split('.')[1];
+  if (!payloadSegment) {
+    throw new Error(`Malformed IdToken for ${email}: missing payload segment`);
+  }
   const payload = JSON.parse(
     Buffer.from(payloadSegment, 'base64url').toString(),
   );
@@ -169,11 +173,12 @@ export function parseArgs(argv: string[]): { users: number; duration: number } {
 
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--users' && i + 1 < argv.length) {
-      users = parseInt(argv[i + 1], 10);
+      // Bounded by i + 1 < argv.length above.
+      users = parseInt(argv[i + 1]!, 10);
       if (isNaN(users) || users < 1) users = 5;
     }
     if (argv[i] === '--duration' && i + 1 < argv.length) {
-      duration = parseInt(argv[i + 1], 10);
+      duration = parseInt(argv[i + 1]!, 10);
       if (isNaN(duration) || duration < 1) duration = 60;
     }
   }
