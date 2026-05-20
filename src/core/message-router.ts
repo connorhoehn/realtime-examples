@@ -171,9 +171,7 @@ class MessageRouter {
     // bootstrap paths, tests that flip WSG_ENABLE_OWNERSHIP_ROUTING
     // without wiring DI), the lazy-require fallback at the bottom of
     // sendToChannel() still kicks in and memoizes the singleton on
-    // `_roomOwnershipServiceCached` exactly as before. Once M3 splits
-    // off realtime-fanout, the lazy-require path can be deleted in a
-    // single follow-up — every caller will use attachRoomOwnership().
+    // `_roomOwnershipServiceCached` exactly as before.
     this._roomOwnershipService = null;
 
     // ---- R2 bug #6: deferred dead-socket cleanups -------------------

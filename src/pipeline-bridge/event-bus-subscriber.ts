@@ -1,6 +1,6 @@
 // src/pipeline-bridge/event-bus-subscriber.ts
 /**
- * Pipeline event bus subscriber (M4.4 v1 consumer).
+ * Pipeline event bus subscriber.
  *
  * Long-polls the message-queue `pipeline-events` queue over HTTP and re-emits
  * every received BusEvent onto the gateway's `pipelineEventSource` EventEmitter
