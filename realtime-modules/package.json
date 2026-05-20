@@ -88,7 +88,7 @@
     "build": "tsc",
     "test": "jest",
     "typecheck": "tsc --noEmit",
-    "prepare": "npm run build",
+    "prepare": "test -f dist/index.js || npm run build",
     "prepublishOnly": "npm run build && npm test"
   },
   "dependencies": {
