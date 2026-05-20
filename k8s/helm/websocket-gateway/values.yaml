@@ -141,39 +141,6 @@ platformApi:
       mountPath: /root/.aws
       readOnly: true
 
-# M4.5 — pipeline-worker sibling service (the runtime extracted from
-# platform-api). Deployed when `pipelineWorker.enabled` is true. To
-# delegate pipeline execution from platform-api to this pod via the
-# @connorhoehn/pipeline-runtime HTTP bridge wire, set
-# `PIPELINE_WORKER_URL` in `platformApi.env` (not set by default — the
-# wire is opt-in).
-pipelineWorker:
-  enabled: true
-  replicaCount: 1
-  image:
-    repository: pipeline-worker
-    tag: latest
-    pullPolicy: Never
-  port: 8088
-  resources:
-    limits:
-      cpu: 500m
-      memory: 1Gi
-    requests:
-      cpu: 100m
-      memory: 256Mi
-  env:
-    NODE_ENV: development
-    LOG_LEVEL: info
-    PORT: "8088"
-    SERVICE_VERSION: "0.0.1"
-  podSecurityContext:
-    runAsUser: 1001
-    runAsGroup: 1001
-    fsGroup: 1001
-  extraVolumes: []
-  extraVolumeMounts: []
-
 redis:
   enabled: true
   image: redis:7-alpine
