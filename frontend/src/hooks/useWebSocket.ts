@@ -234,12 +234,18 @@ export function useWebSocket(options: UseWebSocketOptions): UseWebSocketReturn {
   // Gateway hook clears sessionStorage on intentional disconnect. Library
   // doesn't (because we didn't pass `persist`), so we shim it here.
   //
-  // NOTE: do NOT call `setPersistedSessionToken(null)` here. Setting it
-  // would change `url`, which makes the library's effect re-run — i.e.
-  // it would treat the disconnect as a url-change-driven reconnect and
-  // immediately open a new socket. We only need to wipe sessionStorage
-  // so a future *page reload* doesn't resume a dead session. The
-  // sessionToken state itself gets reset implicitly on next mount.
+  // KNOWN ISSUE (verified 2026-05-20): we do NOT clear the in-memory
+  // `persistedSessionToken` here. If we did, the `url` memo would rebuild,
+  // the library's connect effect would fire on the url change, and a new
+  // socket would open immediately — even though we just intentionally
+  // closed. (Verified by test "does NOT publish RECONNECT_EXHAUSTED when
+  // the user-initiated disconnect closes the socket".) Consequence: a
+  // later programmatic `reconnect()` from the same mounted component
+  // sends the now-stale sessionToken; server silently re-auths as a NEW
+  // session and any prior subscriptions are orphaned. Page reload is
+  // unaffected (sessionStorage already wiped). Proper fix requires
+  // gating url-token inclusion on a connection-intent state machine —
+  // tracked but not addressed here to avoid behavior change.
   //
   // Depend on lib.disconnect (stable via library's `useCallback([])`)
   // not `lib` (object identity changes every render).
@@ -249,11 +255,22 @@ export function useWebSocket(options: UseWebSocketOptions): UseWebSocketReturn {
     libDisconnect();
   }, [clearSession, libDisconnect]);
 
+  // ---- reconnect wrapper (defensive memoization) ------------------------
+  // Wrap `lib.reconnect` in our own useCallback so the wrapper's identity
+  // stays stable even if the library ever drops its `useCallback([])` on
+  // reconnect. Consumers (e.g. App.tsx) put reconnect in useEffect dep
+  // lists; identity churn there would re-fire the effect every render.
+  // Mirrors the same defensive pattern used for disconnect above.
+  const libReconnect = lib.reconnect;
+  const reconnect = useCallback(() => {
+    libReconnect();
+  }, [libReconnect]);
+
   // ---- Project the library superset back onto our preserved surface ----
   // `lib` is a superset of UseWebSocketReturn — we strip subscribe/
   // unsubscribe/publish/send (feature hooks build their own subscribe
   // frames via sendMessage) and overlay the error-frame fix + disconnect
-  // shim.
+  // + reconnect shims.
   const lastError = errorOverride ?? lib.lastError;
 
   return {
@@ -265,6 +282,6 @@ export function useWebSocket(options: UseWebSocketOptions): UseWebSocketReturn {
     switchChannel: lib.switchChannel,
     sendMessage: lib.sendMessage,
     disconnect,
-    reconnect: lib.reconnect,
+    reconnect,
   };
 }
