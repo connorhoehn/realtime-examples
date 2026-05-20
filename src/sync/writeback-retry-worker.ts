@@ -13,6 +13,7 @@
 //   worker.stop();
 
 import type { WriteBackChange, WriteBackChangeKind, WriteBackDriverRegistry } from './writeback-types';
+import { PeriodicSweep } from 'distributed-core';
 
 const DEFAULT_MAX_RETRIES = 5;
 const DEFAULT_BATCH_SIZE  = 25;
@@ -49,7 +50,11 @@ export class WriteBackRetryWorker {
   private readonly logger:         Console;
   private readonly maxRetries:     number;
   private readonly batchSize:      number;
-  private _timer: ReturnType<typeof setInterval> | null = null;
+  // Wave 8 Phase 1: was `ReturnType<typeof setInterval> | null`; swapped to
+  // DC's PeriodicSweep primitive which adds overlap protection (a drain that
+  // starts while the previous drain is still in flight is skipped, not
+  // queued) and unref'd timers on top of the existing try/catch error path.
+  private _timer: PeriodicSweep | null = null;
   private readonly _stats: RetryStats = {
     drains:             0,
     retried:            0,
@@ -156,17 +161,29 @@ export class WriteBackRetryWorker {
   /** Start a periodic drain timer. Idempotent. */
   start(intervalMs: number): void {
     if (this._timer) return;
-    this._timer = setInterval(() => {
-      this.drain().catch((err: any) => {
-        this.logger.error?.('[writeback-retry] drain error', err?.message || err);
-      });
-    }, intervalMs);
+    // Wave 8 Phase 1: PeriodicSweep replaces the bare `setInterval` + `.catch`
+    // pattern. It additionally guarantees that a slow drain cannot overlap
+    // with the next scheduled tick (the next tick is skipped, not queued),
+    // and the underlying timer is unref'd so it never blocks process exit.
+    this._timer = new PeriodicSweep({
+      intervalMs,
+      fn: () => this.drain().then(() => undefined),
+      runOnStart: false,
+      onError: (err: unknown) => {
+        const msg = err && (err as any).message;
+        this.logger.error?.('[writeback-retry] drain error', msg || err);
+      },
+    });
+    this._timer.start();
   }
 
   /** Stop the periodic drain timer. Idempotent. Does not wait for in-flight drain. */
   stop(): void {
     if (!this._timer) return;
-    clearInterval(this._timer);
+    // Fire-and-forget: PeriodicSweep.stop() returns a Promise that resolves
+    // after any in-flight drain settles, but the public contract here is
+    // "does not wait for in-flight drain" — preserve that by not awaiting.
+    void this._timer.stop();
     this._timer = null;
   }
 

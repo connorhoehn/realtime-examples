@@ -19,9 +19,15 @@ import {
 // Uses require() so CommonJS module resolution path in tsconfig.server.json
 // can find it without needing full NodeNext exports-map support.
 // eslint-disable-next-line @typescript-eslint/no-var-requires
-const { withOperationTimeout, OperationTimeoutError } = require('distributed-core') as {
+const { withOperationTimeout, OperationTimeoutError, PeriodicSweep } = require('distributed-core') as {
   withOperationTimeout: <T>(fn: (signal: AbortSignal) => Promise<T>, timeoutMs: number) => Promise<T>;
   OperationTimeoutError: new (timeoutMs: number) => Error;
+  PeriodicSweep: new (opts: {
+    intervalMs: number;
+    fn: () => void | Promise<void>;
+    runOnStart?: boolean;
+    onError?: (err: unknown) => void;
+  }) => { start(): void; stop(): Promise<void> };
 };
 // Timeout constants for Redis publish operations (wave20-d1).
 const REDIS_PUBLISH_TIMEOUT_MS = 5_000;
@@ -70,7 +76,11 @@ class MessageRouter {
   channelSequenceLastTouch: Map<string, number>;
   _channelSequencesTtlMs: number;
   _channelSequencesSweepIntervalMs: number;
-  _channelSequencesSweepTimer: ReturnType<typeof setInterval> | null;
+  // Wave 8 Phase 1: was `ReturnType<typeof setInterval> | null`; swapped to DC's
+  // PeriodicSweep primitive which provides overlap protection + unref + try/catch
+  // internally. The field name + null sentinel are preserved so existing tests
+  // that assert `not.toBeNull()` / `toBeNull()` / ref-identity continue to work.
+  _channelSequencesSweepTimer: { start(): void; stop(): Promise<void> } | null;
   redisAvailable: boolean;
   messageTypes: {
     DIRECT_MESSAGE: string;
@@ -223,25 +233,31 @@ class MessageRouter {
    * Start the periodic sweeper that purges idle channelSequences entries
    * for send-only channels (E2 follow-up). Idempotent — calling twice is
    * a no-op. The timer is unref()'d so it never blocks process exit.
+   *
+   * Wave 8 Phase 1: backed by DC's `PeriodicSweep` primitive which provides
+   * overlap protection (a tick that starts while the previous is in flight
+   * is skipped), unref'd timer, and an onError callback. The wrapping
+   * instance is stored on `_channelSequencesSweepTimer` to preserve the
+   * idempotence + ref-identity contract observed by existing unit tests.
    */
   _startChannelSequencesSweeper(): void {
     if (this._channelSequencesSweepTimer) return;
-    this._channelSequencesSweepTimer = setInterval(
-      () => {
-        try {
-          this._sweepIdleChannelSequences();
-        } catch (err: any) {
-          this.logger.warn && this.logger.warn(
-            'channelSequences sweeper error',
-            { error: err && err.message },
-          );
-        }
+    const sweep = new PeriodicSweep({
+      intervalMs: this._channelSequencesSweepIntervalMs,
+      fn: () => { this._sweepIdleChannelSequences(); },
+      // Match prior `setInterval` semantics — first tick fires after one
+      // interval, not on construction.
+      runOnStart: false,
+      onError: (err: unknown) => {
+        const msg = err && (err as any).message;
+        this.logger.warn && this.logger.warn(
+          'channelSequences sweeper error',
+          { error: msg },
+        );
       },
-      this._channelSequencesSweepIntervalMs,
-    );
-    if (this._channelSequencesSweepTimer && typeof (this._channelSequencesSweepTimer as any).unref === 'function') {
-      (this._channelSequencesSweepTimer as any).unref();
-    }
+    });
+    sweep.start();
+    this._channelSequencesSweepTimer = sweep;
   }
 
   /**
@@ -1646,8 +1662,11 @@ class MessageRouter {
 
     // Stop the channelSequences sweeper so cleanup() never leaves a
     // stray timer keeping the event loop (or test runner) alive.
+    // Wave 8 Phase 1: the field now holds a PeriodicSweep instance whose
+    // stop() returns a Promise that resolves after any in-flight tick
+    // settles; await it so cleanup is truly complete on return.
     if (this._channelSequencesSweepTimer) {
-      clearInterval(this._channelSequencesSweepTimer);
+      await this._channelSequencesSweepTimer.stop();
       this._channelSequencesSweepTimer = null;
     }
 
