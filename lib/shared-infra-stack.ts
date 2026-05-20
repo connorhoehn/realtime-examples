@@ -1,6 +1,6 @@
 import { Stack, StackProps, CfnOutput } from 'aws-cdk-lib';
 import { Construct } from 'constructs';
-import { Vpc, SecurityGroup } from 'aws-cdk-lib/aws-ec2';
+import { Vpc } from 'aws-cdk-lib/aws-ec2';
 import { Cluster } from 'aws-cdk-lib/aws-ecs';
 import { ITable } from 'aws-cdk-lib/aws-dynamodb';
 import { PrivateDnsNamespace } from 'aws-cdk-lib/aws-servicediscovery';

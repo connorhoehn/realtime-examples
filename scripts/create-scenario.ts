@@ -22,16 +22,7 @@ import {
   loadEnvReal,
   sleep,
   SimUser,
-  CognitoConfig,
 } from './lib/sim-helpers';
-
-// ── Scenario Step Interface ─────────────────────────────────────────────────
-
-interface ScenarioStep {
-  actor: number; // index into users array
-  action: string;
-  args: Record<string, any>;
-}
 
 // ── Counters ────────────────────────────────────────────────────────────────
 

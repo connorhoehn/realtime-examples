@@ -137,7 +137,7 @@ import { assertRequiredInProd } from 'distributed-core';
 
 // Middleware
 // eslint-disable-next-line @typescript-eslint/no-var-requires
-const { handleReconnection, resolveReconnection, restoreSubscriptions } = require('./middleware/reconnection-handler') as any;
+const { resolveReconnection, restoreSubscriptions } = require('./middleware/reconnection-handler') as any;
 
 // Configuration
 const config = {
@@ -1901,7 +1901,7 @@ class DistributedWebSocketServer {
             }
         }
 
-        for (const [clientId, { ws }] of this.connections) {
+        for (const [, { ws }] of this.connections) {
             if (ws.readyState === (WebSocket as any).OPEN) {
                 ws.close(1001, 'Server shutting down');
             }

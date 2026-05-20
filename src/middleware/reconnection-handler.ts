@@ -13,10 +13,6 @@ interface ReconnectionResult {
     sessionAgeMs: number | null;
 }
 
-type RestoreResult =
-    | { ok: true; restoredCount: number }
-    | { ok: false; restoredCount: number; error: Error };
-
 /**
  * Resolve a session token (if any) into a clientId WITHOUT touching the
  * messageRouter. Subscription restoration is deferred to

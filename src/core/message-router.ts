@@ -19,9 +19,8 @@ import {
 // Uses require() so CommonJS module resolution path in tsconfig.server.json
 // can find it without needing full NodeNext exports-map support.
 // eslint-disable-next-line @typescript-eslint/no-var-requires
-const { withOperationTimeout, OperationTimeoutError, PeriodicSweep } = require('distributed-core') as {
+const { withOperationTimeout, PeriodicSweep } = require('distributed-core') as {
   withOperationTimeout: <T>(fn: (signal: AbortSignal) => Promise<T>, timeoutMs: number) => Promise<T>;
-  OperationTimeoutError: new (timeoutMs: number) => Error;
   PeriodicSweep: new (opts: {
     intervalMs: number;
     fn: () => void | Promise<void>;

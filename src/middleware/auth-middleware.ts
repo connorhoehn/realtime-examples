@@ -35,8 +35,6 @@ interface UserContext {
  */
 class AuthMiddleware {
     private logger: any;
-    private region: string;
-    private userPoolId: string;
     private issuer: string;
     private jwksClient: any;
 
@@ -51,8 +49,6 @@ class AuthMiddleware {
             throw new Error('Missing required environment variables: COGNITO_REGION and COGNITO_USER_POOL_ID must be set');
         }
 
-        this.region = region;
-        this.userPoolId = userPoolId;
         this.issuer = `https://cognito-idp.${region}.amazonaws.com/${userPoolId}`;
 
         // Initialize JWKS client with caching
