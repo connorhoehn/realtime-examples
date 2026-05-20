@@ -49,6 +49,7 @@ import {
     requireServiceAuthRawHttp,
     writeJson as srWriteJson,
 } from '@connorhoehn/service-runtime';
+import { withSpan } from 'distributed-core';
 
 const MAX_BODY_BYTES = 1024 * 1024; // 1 MiB — matches /hooks/pipeline cap
 
@@ -225,97 +226,119 @@ export async function handleChannelPublish(
     deps: ApiRoutesDeps,
     preReadBody?: string | null,
 ): Promise<void> {
-    if (!channel) {
-        writeError(res, 400, 'BAD_REQUEST', 'channel id is required');
-        return;
-    }
-    if (!deps.messageRouter) {
-        writeError(res, 500, 'SERVICE_UNAVAILABLE', 'message router not available');
-        return;
-    }
+    return withSpan(
+        'channel.publish',
+        {
+            'rpc.method': 'POST /api/channels/:id/messages',
+            'channel.id': channel || '',
+        },
+        async (span) => {
+            if (!channel) {
+                writeError(res, 400, 'BAD_REQUEST', 'channel id is required');
+                return;
+            }
+            if (!deps.messageRouter) {
+                writeError(res, 500, 'SERVICE_UNAVAILABLE', 'message router not available');
+                return;
+            }
 
-    let raw: string;
-    if (typeof preReadBody === 'string') {
-        // Body already consumed upstream (e.g. by service-auth). Trust it.
-        raw = preReadBody;
-    } else {
-        let body: { raw: string; tooLarge: boolean };
-        try {
-            body = await readJsonBody(req);
-        } catch (err: any) {
-            deps.logger.warn?.('[api-routes] channel-publish body read failed', { channel, error: err && err.message });
-            writeError(res, 400, 'BAD_REQUEST', 'failed to read request body');
-            return;
-        }
-        if (body.tooLarge) {
-            writeJson(res, 413, { error: { code: 'PAYLOAD_TOO_LARGE', message: 'payload exceeds 1 MiB cap' } });
-            return;
-        }
-        raw = body.raw;
-    }
+            let raw: string;
+            if (typeof preReadBody === 'string') {
+                // Body already consumed upstream (e.g. by service-auth). Trust it.
+                raw = preReadBody;
+            } else {
+                let body: { raw: string; tooLarge: boolean };
+                try {
+                    body = await readJsonBody(req);
+                } catch (err: any) {
+                    deps.logger.warn?.('[api-routes] channel-publish body read failed', { channel, error: err && err.message });
+                    writeError(res, 400, 'BAD_REQUEST', 'failed to read request body');
+                    return;
+                }
+                if (body.tooLarge) {
+                    writeJson(res, 413, { error: { code: 'PAYLOAD_TOO_LARGE', message: 'payload exceeds 1 MiB cap' } });
+                    return;
+                }
+                raw = body.raw;
+            }
 
-    let parsed: any;
-    try {
-        parsed = raw.length > 0 ? JSON.parse(raw) : null;
-    } catch (_) {
-        writeError(res, 400, 'BAD_REQUEST', 'invalid JSON body');
-        return;
-    }
-    if (!parsed || typeof parsed !== 'object' || !('payload' in parsed)) {
-        writeError(res, 400, 'BAD_REQUEST', 'body must be { payload: ... }');
-        return;
-    }
+            let parsed: any;
+            try {
+                parsed = raw.length > 0 ? JSON.parse(raw) : null;
+            } catch (_) {
+                writeError(res, 400, 'BAD_REQUEST', 'invalid JSON body');
+                return;
+            }
+            if (!parsed || typeof parsed !== 'object' || !('payload' in parsed)) {
+                writeError(res, 400, 'BAD_REQUEST', 'body must be { payload: ... }');
+                return;
+            }
 
-    // Snapshot subscribers BEFORE fan-out. sendToChannel is async and
-    // multi-node; the honest count we can return synchronously is the
-    // local WS subscriber count. In a multi-node deployment the real
-    // delivered count is ≥ this; we choose under-reporting over the
-    // expensive cluster-wide aggregation a future cluster-aware
-    // implementation would do.
-    let delivered = 0;
-    try {
-        const clients = deps.messageRouter.getChannelClients(channel);
-        delivered = Array.isArray(clients) ? clients.length : 0;
-    } catch (err: any) {
-        deps.logger.warn?.('[api-routes] channel-publish enumerate failed', { channel, error: err && err.message });
-    }
+            // Snapshot subscribers BEFORE fan-out. sendToChannel is async and
+            // multi-node; the honest count we can return synchronously is the
+            // local WS subscriber count. In a multi-node deployment the real
+            // delivered count is ≥ this; we choose under-reporting over the
+            // expensive cluster-wide aggregation a future cluster-aware
+            // implementation would do.
+            let delivered = 0;
+            try {
+                const clients = deps.messageRouter.getChannelClients(channel);
+                delivered = Array.isArray(clients) ? clients.length : 0;
+            } catch (err: any) {
+                deps.logger.warn?.('[api-routes] channel-publish enumerate failed', { channel, error: err && err.message });
+            }
 
-    try {
-        await Promise.resolve(deps.messageRouter.sendToChannel(channel, parsed.payload));
-    } catch (err: any) {
-        deps.logger.error?.('[api-routes] channel-publish send failed', { channel, error: err && err.message });
-        writeError(res, 500, 'INTERNAL_ERROR', 'failed to publish to channel');
-        return;
-    }
+            try {
+                await Promise.resolve(deps.messageRouter.sendToChannel(channel, parsed.payload));
+            } catch (err: any) {
+                deps.logger.error?.('[api-routes] channel-publish send failed', { channel, error: err && err.message });
+                writeError(res, 500, 'INTERNAL_ERROR', 'failed to publish to channel');
+                return;
+            }
 
-    writeJson(res, 200, { delivered });
+            span.setAttribute('channel.delivered', delivered);
+            writeJson(res, 200, { delivered });
+        },
+        { tracerName: 'gateway' },
+    );
 }
 
 // ─── Presence query: GET /api/presence/:channel ───────────────────────
 
-export function handlePresenceQuery(
+export async function handlePresenceQuery(
     _req: http.IncomingMessage,
     res: http.ServerResponse,
     channel: string,
     deps: ApiRoutesDeps,
-): void {
-    if (!channel) {
-        writeError(res, 400, 'BAD_REQUEST', 'channel id is required');
-        return;
-    }
-    if (!deps.presenceService) {
-        writeError(res, 500, 'SERVICE_UNAVAILABLE', 'presence service not available');
-        return;
-    }
-    let users: any[];
-    try {
-        users = deps.presenceService.getChannelPresence(channel) ?? [];
-    } catch (err: any) {
-        deps.logger.error?.('[api-routes] presence-query failed', { channel, error: err && err.message });
-        writeError(res, 500, 'INTERNAL_ERROR', 'failed to read presence');
-        return;
-    }
-    writeJson(res, 200, { users });
+): Promise<void> {
+    return withSpan(
+        'presence.listMembers',
+        {
+            'rpc.method': 'GET /api/presence/:channel',
+            'channel.id': channel || '',
+        },
+        (span) => {
+            if (!channel) {
+                writeError(res, 400, 'BAD_REQUEST', 'channel id is required');
+                return;
+            }
+            if (!deps.presenceService) {
+                writeError(res, 500, 'SERVICE_UNAVAILABLE', 'presence service not available');
+                return;
+            }
+            let users: any[];
+            try {
+                users = deps.presenceService.getChannelPresence(channel) ?? [];
+            } catch (err: any) {
+                deps.logger.error?.('[api-routes] presence-query failed', { channel, error: err && err.message });
+                writeError(res, 500, 'INTERNAL_ERROR', 'failed to read presence');
+                return;
+            }
+            span.setAttribute('presence.users.count', users.length);
+            writeJson(res, 200, { users });
+        },
+        { tracerName: 'gateway' },
+    );
 }
 
 // ─── Chat history: GET /api/chat/:channel/history?limit=N&before=ISO ─
@@ -326,58 +349,70 @@ export async function handleChatHistory(
     channel: string,
     deps: ApiRoutesDeps,
 ): Promise<void> {
-    if (!channel) {
-        writeError(res, 400, 'BAD_REQUEST', 'channel id is required');
-        return;
-    }
-    if (!deps.chatService) {
-        writeError(res, 500, 'SERVICE_UNAVAILABLE', 'chat service not available');
-        return;
-    }
+    return withSpan(
+        'chat.getHistory',
+        {
+            'rpc.method': 'GET /api/chat/:channel/history',
+            'channel.id': channel || '',
+        },
+        async (span) => {
+            if (!channel) {
+                writeError(res, 400, 'BAD_REQUEST', 'channel id is required');
+                return;
+            }
+            if (!deps.chatService) {
+                writeError(res, 500, 'SERVICE_UNAVAILABLE', 'chat service not available');
+                return;
+            }
 
-    const url = new URL(req.url || '/', 'http://localhost');
-    const limitRaw = url.searchParams.get('limit') ?? undefined;
-    const beforeRaw = url.searchParams.get('before') ?? undefined;
+            const url = new URL(req.url || '/', 'http://localhost');
+            const limitRaw = url.searchParams.get('limit') ?? undefined;
+            const beforeRaw = url.searchParams.get('before') ?? undefined;
 
-    const limitParsed = parseLimit(limitRaw);
-    if (limitParsed === 'invalid') {
-        writeError(res, 400, 'BAD_REQUEST', `limit must be a positive integer ≤ ${MAX_HISTORY_LIMIT}`);
-        return;
-    }
-    const beforeParsed = parseBefore(beforeRaw);
-    if (beforeParsed === 'invalid') {
-        writeError(res, 400, 'BAD_REQUEST', 'before must be ISO-8601');
-        return;
-    }
-    const limit = limitParsed ?? DEFAULT_HISTORY_LIMIT;
+            const limitParsed = parseLimit(limitRaw);
+            if (limitParsed === 'invalid') {
+                writeError(res, 400, 'BAD_REQUEST', `limit must be a positive integer ≤ ${MAX_HISTORY_LIMIT}`);
+                return;
+            }
+            const beforeParsed = parseBefore(beforeRaw);
+            if (beforeParsed === 'invalid') {
+                writeError(res, 400, 'BAD_REQUEST', 'before must be ISO-8601');
+                return;
+            }
+            const limit = limitParsed ?? DEFAULT_HISTORY_LIMIT;
+            span.setAttribute('chat.limit', limit);
 
-    let history: any[];
-    try {
-        // When `before` is in play we need a wider window to filter from
-        // — request up to MAX_HISTORY_LIMIT then post-filter and trim.
-        // ChatService.getChannelHistory currently has no native cursor
-        // support; client-side filter keeps the wire contract stable.
-        const fetchLimit = beforeParsed ? MAX_HISTORY_LIMIT : limit;
-        history = await deps.chatService.getChannelHistory(channel, fetchLimit);
-    } catch (err: any) {
-        deps.logger.error?.('[api-routes] chat-history failed', { channel, error: err && err.message });
-        writeError(res, 500, 'INTERNAL_ERROR', 'failed to read chat history');
-        return;
-    }
+            let history: any[];
+            try {
+                // When `before` is in play we need a wider window to filter from
+                // — request up to MAX_HISTORY_LIMIT then post-filter and trim.
+                // ChatService.getChannelHistory currently has no native cursor
+                // support; client-side filter keeps the wire contract stable.
+                const fetchLimit = beforeParsed ? MAX_HISTORY_LIMIT : limit;
+                history = await deps.chatService.getChannelHistory(channel, fetchLimit);
+            } catch (err: any) {
+                deps.logger.error?.('[api-routes] chat-history failed', { channel, error: err && err.message });
+                writeError(res, 500, 'INTERNAL_ERROR', 'failed to read chat history');
+                return;
+            }
 
-    let filtered = Array.isArray(history) ? history : [];
-    if (beforeParsed) {
-        const cutoff = Date.parse(beforeParsed);
-        filtered = filtered.filter((m: any) => {
-            const t = m && m.timestamp ? Date.parse(m.timestamp) : NaN;
-            return Number.isFinite(t) && t < cutoff;
-        });
-        // Keep the last `limit` (chronological-oldest-first → take tail).
-        if (filtered.length > limit) {
-            filtered = filtered.slice(-limit);
-        }
-    }
-    writeJson(res, 200, filtered);
+            let filtered = Array.isArray(history) ? history : [];
+            if (beforeParsed) {
+                const cutoff = Date.parse(beforeParsed);
+                filtered = filtered.filter((m: any) => {
+                    const t = m && m.timestamp ? Date.parse(m.timestamp) : NaN;
+                    return Number.isFinite(t) && t < cutoff;
+                });
+                // Keep the last `limit` (chronological-oldest-first → take tail).
+                if (filtered.length > limit) {
+                    filtered = filtered.slice(-limit);
+                }
+            }
+            span.setAttribute('chat.returned.count', filtered.length);
+            writeJson(res, 200, filtered);
+        },
+        { tracerName: 'gateway' },
+    );
 }
 
 // ─── Activity history: GET /api/activity/:channel/history?limit=N ────
@@ -388,33 +423,46 @@ export async function handleActivityHistory(
     channel: string,
     deps: ApiRoutesDeps,
 ): Promise<void> {
-    if (!channel) {
-        writeError(res, 400, 'BAD_REQUEST', 'channel id is required');
-        return;
-    }
-    if (!deps.activityService || !deps.activityService.historyStore) {
-        writeError(res, 500, 'SERVICE_UNAVAILABLE', 'activity service not available');
-        return;
-    }
+    return withSpan(
+        'activity.getHistory',
+        {
+            'rpc.method': 'GET /api/activity/:channel/history',
+            'channel.id': channel || '',
+        },
+        async (span) => {
+            if (!channel) {
+                writeError(res, 400, 'BAD_REQUEST', 'channel id is required');
+                return;
+            }
+            if (!deps.activityService || !deps.activityService.historyStore) {
+                writeError(res, 500, 'SERVICE_UNAVAILABLE', 'activity service not available');
+                return;
+            }
 
-    const url = new URL(req.url || '/', 'http://localhost');
-    const limitRaw = url.searchParams.get('limit') ?? undefined;
-    const limitParsed = parseLimit(limitRaw);
-    if (limitParsed === 'invalid') {
-        writeError(res, 400, 'BAD_REQUEST', `limit must be a positive integer ≤ ${MAX_HISTORY_LIMIT}`);
-        return;
-    }
-    const limit = limitParsed ?? DEFAULT_HISTORY_LIMIT;
+            const url = new URL(req.url || '/', 'http://localhost');
+            const limitRaw = url.searchParams.get('limit') ?? undefined;
+            const limitParsed = parseLimit(limitRaw);
+            if (limitParsed === 'invalid') {
+                writeError(res, 400, 'BAD_REQUEST', `limit must be a positive integer ≤ ${MAX_HISTORY_LIMIT}`);
+                return;
+            }
+            const limit = limitParsed ?? DEFAULT_HISTORY_LIMIT;
+            span.setAttribute('activity.limit', limit);
 
-    let events: any[];
-    try {
-        events = await deps.activityService.historyStore.list(channel, limit);
-    } catch (err: any) {
-        deps.logger.error?.('[api-routes] activity-history failed', { channel, error: err && err.message });
-        writeError(res, 500, 'INTERNAL_ERROR', 'failed to read activity history');
-        return;
-    }
-    writeJson(res, 200, Array.isArray(events) ? events : []);
+            let events: any[];
+            try {
+                events = await deps.activityService.historyStore.list(channel, limit);
+            } catch (err: any) {
+                deps.logger.error?.('[api-routes] activity-history failed', { channel, error: err && err.message });
+                writeError(res, 500, 'INTERNAL_ERROR', 'failed to read activity history');
+                return;
+            }
+            const out = Array.isArray(events) ? events : [];
+            span.setAttribute('activity.returned.count', out.length);
+            writeJson(res, 200, out);
+        },
+        { tracerName: 'gateway' },
+    );
 }
 
 // ─── Dispatcher: invoked by server.ts after matchApiRoute hits ───────
