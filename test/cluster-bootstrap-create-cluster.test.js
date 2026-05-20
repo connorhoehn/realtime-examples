@@ -169,15 +169,7 @@ describe('bootstrapViaCreateCluster — convergence', () => {
 // ── presenceRegistry ─────────────────────────────────────────────────────────
 
 describe('bootstrapViaCreateCluster — presenceRegistry', () => {
-    test('presenceRegistry is null when env var not set', async () => {
-        const r = await bootstrapGatewayCluster(opts());
-        expect(r.presenceRegistry).toBeNull();
-        // EntityRegistryFactory.create called only once (for main registry)
-        expect(dc.EntityRegistryFactory.create).toHaveBeenCalledTimes(1);
-    });
-
-    test('starts presenceRegistry when WSG_PRESENCE_REGISTRY_ENABLED=true', async () => {
-        process.env.WSG_PRESENCE_REGISTRY_ENABLED = 'true';
+    test('starts presenceRegistry always (Phase 59-lite: flag removed)', async () => {
         dc.EntityRegistryFactory.create.mockReturnValueOnce(registry).mockReturnValueOnce(pr);
         const r = await bootstrapGatewayCluster(opts());
         expect(pr.start).toHaveBeenCalled();
@@ -185,7 +177,6 @@ describe('bootstrapViaCreateCluster — presenceRegistry', () => {
     });
 
     test('presenceRegistry=null when start() throws', async () => {
-        process.env.WSG_PRESENCE_REGISTRY_ENABLED = 'true';
         pr.start.mockRejectedValue(new Error('start fail'));
         dc.EntityRegistryFactory.create.mockReturnValueOnce(registry).mockReturnValueOnce(pr);
         const r = await bootstrapGatewayCluster(opts());
@@ -197,7 +188,6 @@ describe('bootstrapViaCreateCluster — presenceRegistry', () => {
 
 describe('bootstrapViaCreateCluster — shutdown', () => {
     test('shutdown() stops all services (with presenceRegistry)', async () => {
-        process.env.WSG_PRESENCE_REGISTRY_ENABLED = 'true';
         dc.EntityRegistryFactory.create.mockReturnValueOnce(registry).mockReturnValueOnce(pr);
         const r = await bootstrapGatewayCluster(opts());
         await r.shutdown();
@@ -246,7 +236,6 @@ describe('bootstrapViaCreateCluster — shutdown', () => {
     });
 
     test('shutdown() continues when presenceRegistry.stop throws', async () => {
-        process.env.WSG_PRESENCE_REGISTRY_ENABLED = 'true';
         pr.stop.mockRejectedValue(new Error('pr stop fail'));
         dc.EntityRegistryFactory.create.mockReturnValueOnce(registry).mockReturnValueOnce(pr);
         const r = await bootstrapGatewayCluster(opts());

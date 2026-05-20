@@ -253,7 +253,7 @@ async function bootstrapViaFacade({
     }
 
     let presenceRegistry: any = null;
-    const presenceRegistryEnabled = String(process.env.WSG_PRESENCE_REGISTRY_ENABLED || '').trim().toLowerCase() === 'true';
+    const presenceRegistryEnabled = true; // Phase 59-lite: shadow-write always on
     if (presenceRegistryEnabled) {
         presenceRegistry = EntityRegistryFactory.create({
             type: 'crdt',
@@ -403,7 +403,7 @@ async function bootstrapViaCreateCluster({
     });
 
     let presenceRegistry: any = null;
-    const presenceRegistryEnabled = String(process.env.WSG_PRESENCE_REGISTRY_ENABLED || '').trim().toLowerCase() === 'true';
+    const presenceRegistryEnabled = true; // Phase 59-lite: shadow-write always on
     if (presenceRegistryEnabled) {
         presenceRegistry = EntityRegistryFactory.create({
             type: 'crdt',

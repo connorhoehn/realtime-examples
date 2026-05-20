@@ -156,21 +156,13 @@ describe('bootstrapGatewayCluster — PeerMessaging', () => {
 // ── presenceRegistry ─────────────────────────────────────────────────────────
 
 describe('bootstrapGatewayCluster — presenceRegistry', () => {
-    test('presenceRegistry is null when env var not set', async () => {
-        const r = await bootstrapGatewayCluster(opts());
-        expect(r.presenceRegistry).toBeNull();
-        expect(pr.start).not.toHaveBeenCalled();
-    });
-
-    test('starts presenceRegistry when WSG_PRESENCE_REGISTRY_ENABLED=true', async () => {
-        process.env.WSG_PRESENCE_REGISTRY_ENABLED = 'true';
+    test('starts presenceRegistry always (Phase 59-lite: flag removed)', async () => {
         const r = await bootstrapGatewayCluster(opts());
         expect(pr.start).toHaveBeenCalled();
         expect(r.presenceRegistry).toBe(pr);
     });
 
     test('presenceRegistry=null when start() throws', async () => {
-        process.env.WSG_PRESENCE_REGISTRY_ENABLED = 'true';
         pr.start.mockRejectedValue(new Error('start fail'));
         const r = await bootstrapGatewayCluster(opts());
         expect(r.presenceRegistry).toBeNull();
@@ -206,7 +198,6 @@ describe('bootstrapGatewayCluster — metrics resolution', () => {
 
 describe('bootstrapGatewayCluster — shutdown', () => {
     test('shutdown() stops all services (with presenceRegistry)', async () => {
-        process.env.WSG_PRESENCE_REGISTRY_ENABLED = 'true';
         const r = await bootstrapGatewayCluster(opts());
         await r.shutdown();
         expect(cluster.clusterManager.stop).toHaveBeenCalled();
@@ -245,7 +236,6 @@ describe('bootstrapGatewayCluster — shutdown', () => {
     });
 
     test('shutdown() continues when presenceRegistry.stop throws', async () => {
-        process.env.WSG_PRESENCE_REGISTRY_ENABLED = 'true';
         pr.stop.mockRejectedValue(new Error('pr stop fail'));
         const r = await bootstrapGatewayCluster(opts());
         await expect(r.shutdown()).resolves.toBeUndefined();
