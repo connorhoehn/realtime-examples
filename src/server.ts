@@ -34,7 +34,7 @@ import { matchApiRoute, dispatchApiRoute } from './realtime-fanout/api-routes';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const eventCatalogSetup = require('./observability/event-catalog-setup') as any;
 import { makeHealthHandler } from '@connorhoehn/service-runtime';
-import { AdmissionGate, verifySignature as dcVerifySignature } from 'distributed-core';
+import { AdmissionGate, verifySignature as dcVerifySignature, withSpan } from 'distributed-core';
 import { DescribeTableCommand } from '@aws-sdk/client-dynamodb';
 import { tableName } from './lib/ddb-table-name';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -1279,7 +1279,11 @@ class DistributedWebSocketServer {
                     data.correlationId = correlationId;
                 }
 
-                await serviceInstance.handleAction(clientId, action, data);
+                await withSpan(
+                    'ws.message.dispatch',
+                    { 'ws.service': service, 'ws.action': action },
+                    async () => serviceInstance.handleAction(clientId, action, data),
+                );
 
                 const latency = Date.now() - startTime;
                 this.metricsCollector.recordMessage(latency);
