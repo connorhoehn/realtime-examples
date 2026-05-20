@@ -34,7 +34,14 @@ import {
 export type AuditAction =
   | 'pipeline.trigger'
   | 'pipeline.approval.resolve'
-  | 'pipeline.cancel';
+  | 'pipeline.cancel'
+  // Wave 8 Phase 3 — server-to-server REST surface (realtime-modules
+  // proxy-client). `resourceId` is the channel id; `actorUserId` is the
+  // verified `req.serviceContext.service` (e.g. 'orchestrator').
+  | 'api.channel.publish'
+  | 'api.presence.read'
+  | 'api.chat.read'
+  | 'api.activity.read';
 
 type AuditDecision = 'approve' | 'reject';
 
