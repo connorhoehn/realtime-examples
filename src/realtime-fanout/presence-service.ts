@@ -568,21 +568,16 @@ class PresenceService extends LibraryPresenceService {
             }
         }
 
-        // Clear any prior in-flight timer (R2 bug #2).
-        const prevTimer = this.disconnectTimers.get(clientId);
-        if (prevTimer) {
-            clearTimeout(prevTimer);
-        }
-
-        const timerId = setTimeout(() => {
+        // Cancel any prior in-flight eviction timer then reschedule with
+        // gateway-specific shadow-release callback (R2 bug #2 + DC EvictionTimer).
+        const self = this as any;
+        self.disconnectEviction.cancel(clientId);
+        self.disconnectEviction.schedule(clientId, () => {
             this.clientPresence.delete(clientId);
             this.removeClientFromAllChannels(clientId);
-            this.disconnectTimers.delete(clientId);
             // Fire-and-forget shadow-release.  Helper never throws.
             Promise.resolve(this._shadowReleasePresence(clientId)).catch(() => {});
-        }, PRESENCE_DISCONNECT_DELAY_MS);
-        if ((timerId as any).unref) (timerId as any).unref();
-        this.disconnectTimers.set(clientId, timerId);
+        });
 
         this.logger.debug(`Client ${clientId} disconnected from presence service`);
     }

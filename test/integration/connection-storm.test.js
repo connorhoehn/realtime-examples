@@ -117,8 +117,8 @@ function assertSystemDrained({ router, presence, nodeManager }, label = '') {
     if (presence.clientChannels.size !== 0) {
         throw new Error(`presence.clientChannels leaked ${presence.clientChannels.size}${ctx}`);
     }
-    if (presence.disconnectTimers.size !== 0) {
-        throw new Error(`presence.disconnectTimers leaked ${presence.disconnectTimers.size}${ctx}`);
+    if (presence.disconnectEviction.pendingCount !== 0) {
+        throw new Error(`presence.disconnectEviction leaked ${presence.disconnectEviction.pendingCount}${ctx}`);
     }
 }
 
@@ -324,10 +324,10 @@ describe('connection-storm — reconnect storm with pending disconnect timers', 
             // Disconnect every client — schedules N cleanup timers.
             for (const id of ids) await disconnectClient(system, id);
 
-            // At this point the disconnectTimers map should hold N entries
+            // At this point the disconnectEviction timer should hold N entries
             // (one per disconnected client) — pending cleanup that hasn't
             // fired yet because we're on fake timers.
-            expect(system.presence.disconnectTimers.size).toBe(N);
+            expect(system.presence.disconnectEviction.pendingCount).toBe(N);
 
             // Reconnect with the SAME clientIds before the timers fire.
             // R2 #2's fix: onClientConnect must clear the pending disconnect
@@ -338,7 +338,7 @@ describe('connection-storm — reconnect storm with pending disconnect timers', 
             // should be cancelled — this is the bug we're catching.
             expect(system.router.localClients.size).toBe(N);
             expect(system.presence.clientPresence.size).toBe(N);
-            expect(system.presence.disconnectTimers.size).toBe(0);
+            expect(system.presence.disconnectEviction.pendingCount).toBe(0);
 
             // If the bug were present, advancing timers would now wipe
             // some/all live presence entries. With the fix, this is a no-op.

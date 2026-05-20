@@ -5,7 +5,7 @@
 //   handleUnsubscribePresence, handleHeartbeat, handleAction (dispatch).
 //
 // The pure helpers (updateChannelPresence, removeClientFromAllChannels,
-// getChannelPresence, cleanupStaleClients, disconnectTimers) are
+// getChannelPresence, cleanupStaleClients, disconnectEviction) are
 // covered by presence-service-pure.test.js.  Redis degradation is covered
 // by presence-service-fallback.test.js.
 
