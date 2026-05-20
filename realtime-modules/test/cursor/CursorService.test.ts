@@ -629,11 +629,9 @@ describe('CursorService — onClientDisconnect', () => {
 // ─── shutdown ─────────────────────────────────────────────────────────────────
 
 describe('CursorService — shutdown', () => {
-    test('clears the cleanup interval and nullifies cleanupTimer', async () => {
+    test('stops the cleanup sweep without error', async () => {
         const { svc } = makeService();
-        expect(svc.cleanupTimer).not.toBeNull();
-        await svc.shutdown();
-        expect(svc.cleanupTimer).toBeNull();
+        await expect(svc.shutdown()).resolves.not.toThrow();
     });
 
     test('clears clientCursors, channelCursors, and cursorUpdateThrottle', async () => {
@@ -648,7 +646,7 @@ describe('CursorService — shutdown', () => {
         expect(svc.cursorUpdateThrottle.size).toBe(0);
     });
 
-    test('is safe to call when cleanupTimer is already null', async () => {
+    test('is safe to call shutdown twice (idempotent)', async () => {
         const { svc } = makeService();
         await svc.shutdown();
         await expect(svc.shutdown()).resolves.not.toThrow();

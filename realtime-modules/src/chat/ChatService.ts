@@ -36,6 +36,7 @@
 // channel-cache sweep, shutdown — is preserved verbatim.
 
 import { LRUCache } from 'lru-cache';
+import { PeriodicSweep } from 'distributed-core';
 
 import { SubscriptionTracker } from './SubscriptionTracker';
 import { InMemoryChatStore, type ChatStore } from './ChatStore';
@@ -167,7 +168,7 @@ export class ChatService {
     readonly cacheCleanupIntervalMs: number;
 
     isDistributed: boolean;
-    private _cleanupInterval: ReturnType<typeof setInterval> | null;
+    private readonly _cleanupSweep: PeriodicSweep;
 
     constructor(opts: ChatServiceOpts) {
         if (!opts || !opts.messageRouter) {
@@ -200,15 +201,18 @@ export class ChatService {
         // subscribe/unsubscribe helpers (gateway always does).
         this.isDistributed = typeof this.messageRouter.subscribeToChannel === 'function';
 
-        // Periodic cleanup for empty channel caches
-        this._cleanupInterval = setInterval(() => {
-            for (const [channelId, cache] of this.channelCaches.entries()) {
-                if (cache.size === 0) {
-                    this.channelCaches.delete(channelId);
+        this._cleanupSweep = new PeriodicSweep({
+            intervalMs: this.cacheCleanupIntervalMs,
+            fn: () => {
+                for (const [channelId, cache] of this.channelCaches.entries()) {
+                    if (cache.size === 0) {
+                        this.channelCaches.delete(channelId);
+                    }
                 }
-            }
-        }, this.cacheCleanupIntervalMs);
-        if ((this._cleanupInterval as any).unref) (this._cleanupInterval as any).unref();
+            },
+            onError: (err) => this.logger.error('Chat cache cleanup error', err),
+        });
+        this._cleanupSweep.start();
     }
 
     async handleAction(clientId: string, action: string, data: any): Promise<void> {
@@ -530,10 +534,7 @@ export class ChatService {
 
     // Service lifecycle methods
     async shutdown(): Promise<void> {
-        if (this._cleanupInterval) {
-            clearInterval(this._cleanupInterval);
-            this._cleanupInterval = null;
-        }
+        await this._cleanupSweep.stop();
         this.clientChannels.clear();
         this.channelCaches.clear();
         this.logger.info('Chat service shut down');

@@ -18,15 +18,15 @@
 //     gateway-specific (room/Raft eviction) and lives on at the gateway
 //     wiring layer. `cleanupRoom` is kept as a public method so the
 //     gateway adapter can drive it.
-//   - Periodic-sweep loop kept as a configurable `setInterval` per the
-//     handoff note. When DC PeriodicSweep ships (handoff #299) the loop
-//     swap is a localised change to startCleanupTimer.
+//   - Periodic-sweep loop uses DC PeriodicSweep (overlap-protected, unref'd).
 //   - `CURSOR_THROTTLE_INTERVAL_MS` / `CURSOR_TTL_MS` /
 //     `CURSOR_CLEANUP_INTERVAL_MS` config-module imports replaced with
 //     inline defaults (see types.ts), overridable via CursorConfig.
 //
 // Everything else (action dispatch, validation, throttle map, broadcast
 // semantics, getStats, mode catalog) is byte-faithful to the original.
+
+import { PeriodicSweep } from 'distributed-core';
 
 import {
     DEFAULT_CLEANUP_INTERVAL_MS,
@@ -55,8 +55,8 @@ export class CursorService {
     throttleInterval: number;
     cursorTTL: number;
     cleanupInterval: number;
-    cleanupTimer: ReturnType<typeof setInterval> | null;
     isDistributed: boolean;
+    private readonly cleanupSweep: PeriodicSweep;
     supportedModes: Record<string, CursorModeConfig>;
 
     private authorizeChannel: (clientId: string, channel: string) => boolean;
@@ -84,10 +84,14 @@ export class CursorService {
         this.clientCursors = new Map();
         this.channelCursors = new Map();
         this.cursorUpdateThrottle = new Map();
-        this.cleanupTimer = null;
         this.isDistributed = true;
 
-        this.startCleanupTimer();
+        this.cleanupSweep = new PeriodicSweep({
+            intervalMs: this.cleanupInterval,
+            fn: () => this.cleanupStaleData(),
+            onError: (err) => this.logger.error('Cursor cleanup sweep error', err),
+        });
+        this.cleanupSweep.start();
     }
 
     /**
@@ -444,30 +448,13 @@ export class CursorService {
     }
 
     async shutdown(): Promise<void> {
-        if (this.cleanupTimer) {
-            clearInterval(this.cleanupTimer);
-            this.cleanupTimer = null;
-        }
+        await this.cleanupSweep.stop();
 
         this.clientCursors.clear();
         this.channelCursors.clear();
         this.cursorUpdateThrottle.clear();
 
         this.logger.info('Cursor service shut down');
-    }
-
-    /**
-     * Start the periodic stale-cursor sweep. Note: this is a plain
-     * `setInterval` today. When DC PeriodicSweep ships (handoff #299)
-     * this can be swapped for the shared primitive — the call sites
-     * (cleanupStaleData / startCleanupTimer) are localised so the swap
-     * is small.
-     */
-    startCleanupTimer(): void {
-        this.cleanupTimer = setInterval(() => {
-            this.cleanupStaleData();
-        }, this.cleanupInterval);
-        if ((this.cleanupTimer as any).unref) (this.cleanupTimer as any).unref();
     }
 
     cleanupStaleData(): void {

@@ -27,7 +27,7 @@
 
 import * as Y from 'yjs';
 const { mergeUpdates } = Y;
-import { UpdateCoalescer } from 'distributed-core';
+import { UpdateCoalescer, PeriodicSweep } from 'distributed-core';
 
 import DocumentMetadataService from './DocumentMetadataService';
 import SnapshotManager from './SnapshotManager';
@@ -100,7 +100,7 @@ class CRDTService {
     presenceService: DocumentPresenceService;
     evictionManager: IdleEvictionManager;
     _evictionCallback: (channel: string) => Promise<void>;
-    periodicSnapshotTimer: NodeJS.Timeout;
+    private readonly _snapshotSweep: PeriodicSweep;
     private _authz: (clientId: string, channel: string, service: CRDTService) => boolean;
 
     constructor(opts: CRDTServiceOpts) {
@@ -179,10 +179,12 @@ class CRDTService {
         // ---------------------------------------------------------------
         // Periodic snapshot sweep
         // ---------------------------------------------------------------
-        this.periodicSnapshotTimer = setInterval(() => {
-            this._writePeriodicSnapshots();
-        }, config.SNAPSHOT_INTERVAL_MS);
-        if ((this.periodicSnapshotTimer as any).unref) (this.periodicSnapshotTimer as any).unref();
+        this._snapshotSweep = new PeriodicSweep({
+            intervalMs: config.SNAPSHOT_INTERVAL_MS,
+            fn: () => this._writePeriodicSnapshots(),
+            onError: (err) => this.logger.error('Periodic snapshot sweep error', err),
+        });
+        this._snapshotSweep.start();
         this.logger.info(`Periodic snapshots every ${config.SNAPSHOT_INTERVAL_MS / 1000}s`);
 
         // ---------------------------------------------------------------
@@ -776,9 +778,7 @@ class CRDTService {
     // ===================================================================
 
     async shutdown(): Promise<void> {
-        if (this.periodicSnapshotTimer) {
-            clearInterval(this.periodicSnapshotTimer);
-        }
+        await this._snapshotSweep.stop();
 
         this.operationCoalescer.cancelAll();
 
