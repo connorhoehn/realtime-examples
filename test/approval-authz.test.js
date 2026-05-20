@@ -124,3 +124,129 @@ describe('createDefaultApprovalAuthz — bad input', () => {
         await expect(can(42, 'p1', 'r1', 's1')).resolves.toBe(false);
     });
 });
+
+// ─── Wave 8 Phase 4 — production deny path + allowlist parsing edge cases ─────
+
+describe('createDefaultApprovalAuthz — production deny path (Wave 8 Phase 4)', () => {
+    const originalEnv = process.env.NODE_ENV;
+    const originalApprovers = process.env.PIPELINE_APPROVERS;
+
+    afterEach(() => {
+        if (originalEnv === undefined) {
+            delete process.env.NODE_ENV;
+        } else {
+            process.env.NODE_ENV = originalEnv;
+        }
+        if (originalApprovers === undefined) {
+            delete process.env.PIPELINE_APPROVERS;
+        } else {
+            process.env.PIPELINE_APPROVERS = originalApprovers;
+        }
+    });
+
+    test('NODE_ENV=production + PIPELINE_APPROVERS unset → ALL resolutions denied + warn fires', async () => {
+        process.env.NODE_ENV = 'production';
+        delete process.env.PIPELINE_APPROVERS;
+        const warns = [];
+        const can = createDefaultApprovalAuthz({
+            logger: { warn: (...a) => warns.push(a) },
+        });
+
+        // Every conceivable userId should be denied.
+        await expect(can('alice', 'p1', 'r1', 's1')).resolves.toBe(false);
+        await expect(can('bob', 'p1', 'r1', 's1')).resolves.toBe(false);
+        await expect(can('admin', 'p1', 'r1', 's1')).resolves.toBe(false);
+        await expect(can('root', 'p1', 'r1', 's1')).resolves.toBe(false);
+
+        // Audit log: warn fires exactly once at construction time and
+        // mentions the prod-missing-allowlist condition.
+        expect(warns.length).toBe(1);
+        expect(warns[0][0]).toMatch(/PIPELINE_APPROVERS/);
+        expect(warns[0][0]).toMatch(/production/);
+        expect(warns[0][0]).toMatch(/denied/);
+    });
+
+    test('NODE_ENV=prod (short form) is treated as production', async () => {
+        process.env.NODE_ENV = 'prod';
+        delete process.env.PIPELINE_APPROVERS;
+        const can = createDefaultApprovalAuthz();
+        await expect(can('alice', 'p1', 'r1', 's1')).resolves.toBe(false);
+    });
+
+    test('NODE_ENV=PRODUCTION (uppercase) is treated as production', async () => {
+        process.env.NODE_ENV = 'PRODUCTION';
+        delete process.env.PIPELINE_APPROVERS;
+        const can = createDefaultApprovalAuthz();
+        await expect(can('alice', 'p1', 'r1', 's1')).resolves.toBe(false);
+    });
+
+    test('allowlist parsing: "user1, , user2" — empty mid-string ignored', async () => {
+        const can = createDefaultApprovalAuthz({ approvers: 'user1, , user2' });
+        await expect(can('user1', 'p1', 'r1', 's1')).resolves.toBe(true);
+        await expect(can('user2', 'p1', 'r1', 's1')).resolves.toBe(true);
+        // Empty string never grants admission (and userId-validation guard
+        // already rejects '' before allowlist check anyway).
+        await expect(can('', 'p1', 'r1', 's1')).resolves.toBe(false);
+        // A user not listed remains denied.
+        await expect(can('user3', 'p1', 'r1', 's1')).resolves.toBe(false);
+    });
+
+    test('allowlist parsing: "  user1  " — whitespace padding trimmed', async () => {
+        const can = createDefaultApprovalAuthz({ approvers: '  user1  ' });
+        await expect(can('user1', 'p1', 'r1', 's1')).resolves.toBe(true);
+        // The leading/trailing whitespace form must NOT match — it was trimmed.
+        await expect(can('  user1  ', 'p1', 'r1', 's1')).resolves.toBe(false);
+    });
+
+    test('allowlist parsing: trailing comma + leading comma both produce empty entries which are dropped', async () => {
+        const can = createDefaultApprovalAuthz({ approvers: ',user1,user2,' });
+        await expect(can('user1', 'p1', 'r1', 's1')).resolves.toBe(true);
+        await expect(can('user2', 'p1', 'r1', 's1')).resolves.toBe(true);
+    });
+
+    test('allowlist parsing: tab + newline whitespace also trimmed', async () => {
+        const can = createDefaultApprovalAuthz({ approvers: '\tuser1\n, user2\t' });
+        await expect(can('user1', 'p1', 'r1', 's1')).resolves.toBe(true);
+        await expect(can('user2', 'p1', 'r1', 's1')).resolves.toBe(true);
+    });
+
+    test('case sensitivity: "User1" allowlist does NOT match "user1" caller (pinned: case-sensitive)', async () => {
+        // PIN current behavior. Most identity systems are case-sensitive on
+        // userId (UUIDs, lowercase Cognito sub claims, etc.); operators
+        // depending on this should normalize at the boundary, not the
+        // allowlist.
+        const can = createDefaultApprovalAuthz({ approvers: 'User1' });
+        await expect(can('User1', 'p1', 'r1', 's1')).resolves.toBe(true);
+        await expect(can('user1', 'p1', 'r1', 's1')).resolves.toBe(false);
+        await expect(can('USER1', 'p1', 'r1', 's1')).resolves.toBe(false);
+    });
+
+    test('NODE_ENV=test + missing allowlist → default-allow (pinned: dev-ergonomic)', async () => {
+        // PIN current behavior: NODE_ENV=test is permissive so unit tests
+        // that exercise approval-resolution code paths don't need an explicit
+        // allowlist boilerplate. Flip to fail-closed only with deliberate
+        // signoff — this is load-bearing for downstream test ergonomics.
+        process.env.NODE_ENV = 'test';
+        delete process.env.PIPELINE_APPROVERS;
+        const can = createDefaultApprovalAuthz();
+        await expect(can('any-user', 'p1', 'r1', 's1')).resolves.toBe(true);
+        await expect(can('another-user', 'p1', 'r1', 's1')).resolves.toBe(true);
+        // Null/undefined/non-string userId still denied — guard runs first.
+        await expect(can(null, 'p1', 'r1', 's1')).resolves.toBe(false);
+        await expect(can(undefined, 'p1', 'r1', 's1')).resolves.toBe(false);
+    });
+
+    test('explicit defaultAllow=false overrides NODE_ENV-driven default-allow', async () => {
+        process.env.NODE_ENV = 'test';
+        delete process.env.PIPELINE_APPROVERS;
+        const can = createDefaultApprovalAuthz({ defaultAllow: false });
+        await expect(can('alice', 'p1', 'r1', 's1')).resolves.toBe(false);
+    });
+
+    test('explicit defaultAllow=true overrides NODE_ENV-driven default-deny in production', async () => {
+        process.env.NODE_ENV = 'production';
+        delete process.env.PIPELINE_APPROVERS;
+        const can = createDefaultApprovalAuthz({ defaultAllow: true });
+        await expect(can('alice', 'p1', 'r1', 's1')).resolves.toBe(true);
+    });
+});
