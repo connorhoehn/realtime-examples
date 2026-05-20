@@ -1,6 +1,7 @@
 // src/services/session-service.ts
 import crypto from 'crypto';
 import { LRUCache } from 'lru-cache';
+import { withSpan } from 'distributed-core';
 import { SESSION_TTL_SEC, SESSION_LRU_MAX } from '../config/constants';
 
 /**
@@ -38,32 +39,44 @@ class SessionService {
    * @returns {Promise<string>} Session token (UUID)
    */
   async createSession(clientId: string, userContext: any): Promise<string> {
-    const sessionToken = crypto.randomUUID();
-    const sessionData = {
-      clientId,
-      userContext,
-      subscriptions: [] as string[],
-      createdAt: Date.now(),
-      expiresAt: Date.now() + (this.sessionTTL * 1000)
-    };
+    return withSpan(
+      'session.createSession',
+      {
+        'rpc.method': 'SessionService.createSession',
+        'session.clientId': clientId,
+      },
+      async (span) => {
+        const sessionToken = crypto.randomUUID();
+        const sessionData = {
+          clientId,
+          userContext,
+          subscriptions: [] as string[],
+          createdAt: Date.now(),
+          expiresAt: Date.now() + (this.sessionTTL * 1000)
+        };
 
-    const key = `session:${sessionToken}`;
-    const value = JSON.stringify(sessionData);
+        const key = `session:${sessionToken}`;
+        const value = JSON.stringify(sessionData);
 
-    // Always write to local cache (cache-aside pattern from 01-03)
-    this.localSessionStore.set(key, sessionData);
+        // Always write to local cache (cache-aside pattern from 01-03)
+        this.localSessionStore.set(key, sessionData);
 
-    // Try Redis if available
-    if (this.isRedisAvailable()) {
-      try {
-        await this.redis.setEx(key, this.sessionTTL, value);
-        this.logger.debug('Session created in Redis', { sessionToken });
-      } catch (err) {
-        this.logger.warn('Redis unavailable, session cached locally only');
-      }
-    }
-
-    return sessionToken;
+        // Try Redis if available
+        let redisOk = false;
+        if (this.isRedisAvailable()) {
+          try {
+            await this.redis.setEx(key, this.sessionTTL, value);
+            this.logger.debug('Session created in Redis', { sessionToken });
+            redisOk = true;
+          } catch (err) {
+            this.logger.warn('Redis unavailable, session cached locally only');
+          }
+        }
+        span.setAttribute('session.redis.persisted', redisOk);
+        return sessionToken;
+      },
+      { tracerName: 'gateway' },
+    );
   }
 
   /**
@@ -72,40 +85,53 @@ class SessionService {
    * @returns {Promise<object|null>} Session data or null if expired/not found
    */
   async restoreSession(sessionToken: string): Promise<any> {
-    const key = `session:${sessionToken}`;
+    return withSpan(
+      'session.restoreSession',
+      {
+        'rpc.method': 'SessionService.restoreSession',
+      },
+      async (span) => {
+        const key = `session:${sessionToken}`;
 
-    // Try Redis first if available
-    if (this.isRedisAvailable()) {
-      try {
-        const value = await this.redis.get(key);
-        if (value) {
-          const session = JSON.parse(value);
-          // Check expiry
-          if (session.expiresAt < Date.now()) {
-            await this.redis.del(key);
-            this.localSessionStore.delete(key);
-            this.logger.debug('Session expired', { sessionToken });
-            return null;
+        // Try Redis first if available
+        if (this.isRedisAvailable()) {
+          try {
+            const value = await this.redis.get(key);
+            if (value) {
+              const session = JSON.parse(value);
+              // Check expiry
+              if (session.expiresAt < Date.now()) {
+                await this.redis.del(key);
+                this.localSessionStore.delete(key);
+                this.logger.debug('Session expired', { sessionToken });
+                span.setAttribute('session.outcome', 'expired');
+                return null;
+              }
+              // Sync to local cache
+              this.localSessionStore.set(key, session);
+              this.logger.debug('Session restored from Redis', { sessionToken });
+              span.setAttribute('session.outcome', 'redis-hit');
+              return session;
+            }
+          } catch (err) {
+            this.logger.warn('Redis error during session restore, checking local cache');
           }
-          // Sync to local cache
-          this.localSessionStore.set(key, session);
-          this.logger.debug('Session restored from Redis', { sessionToken });
-          return session;
         }
-      } catch (err) {
-        this.logger.warn('Redis error during session restore, checking local cache');
-      }
-    }
 
-    // Fallback to local cache (LRU cache handles TTL expiry automatically)
-    const session = this.localSessionStore.get(key);
-    if (!session) {
-      this.logger.debug('Session not found', { sessionToken });
-      return null;
-    }
+        // Fallback to local cache (LRU cache handles TTL expiry automatically)
+        const session = this.localSessionStore.get(key);
+        if (!session) {
+          this.logger.debug('Session not found', { sessionToken });
+          span.setAttribute('session.outcome', 'miss');
+          return null;
+        }
 
-    this.logger.debug('Session restored from local cache', { sessionToken });
-    return session;
+        this.logger.debug('Session restored from local cache', { sessionToken });
+        span.setAttribute('session.outcome', 'local-hit');
+        return session;
+      },
+      { tracerName: 'gateway' },
+    );
   }
 
   /**
@@ -115,28 +141,38 @@ class SessionService {
    * @returns {Promise<boolean>} True if updated, false if session not found
    */
   async updateSubscriptions(sessionToken: string, subscriptions: string[]): Promise<boolean> {
-    const key = `session:${sessionToken}`;
-    const session = await this.restoreSession(sessionToken);
-    if (!session) {
-      this.logger.debug('Cannot update subscriptions for non-existent session', { sessionToken });
-      return false;
-    }
+    return withSpan(
+      'session.updateSubscriptions',
+      {
+        'rpc.method': 'SessionService.updateSubscriptions',
+        'session.subscriptions.count': subscriptions.length,
+      },
+      async (span) => {
+        const key = `session:${sessionToken}`;
+        const session = await this.restoreSession(sessionToken);
+        if (!session) {
+          this.logger.debug('Cannot update subscriptions for non-existent session', { sessionToken });
+          span.setAttribute('session.outcome', 'not-found');
+          return false;
+        }
 
-    session.subscriptions = subscriptions;
-    const value = JSON.stringify(session);
+        session.subscriptions = subscriptions;
+        const value = JSON.stringify(session);
 
-    this.localSessionStore.set(key, session);
+        this.localSessionStore.set(key, session);
 
-    if (this.isRedisAvailable()) {
-      try {
-        await this.redis.setEx(key, this.sessionTTL, value);
-        this.logger.debug('Subscriptions updated in Redis for session', { sessionToken });
-      } catch (err) {
-        this.logger.warn('Redis unavailable, subscriptions updated locally only');
-      }
-    }
-
-    return true;
+        if (this.isRedisAvailable()) {
+          try {
+            await this.redis.setEx(key, this.sessionTTL, value);
+            this.logger.debug('Subscriptions updated in Redis for session', { sessionToken });
+          } catch (err) {
+            this.logger.warn('Redis unavailable, subscriptions updated locally only');
+          }
+        }
+        return true;
+      },
+      { tracerName: 'gateway' },
+    );
   }
 
   /**
