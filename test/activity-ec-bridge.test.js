@@ -218,3 +218,175 @@ describe('GatewayActivityService — invalid input', () => {
         expect(err).toBeDefined();
     });
 });
+
+// ---------------------------------------------------------------------------
+// Phase-4 backfill (Wave 8): EC bridge failure-mode coverage.
+// ---------------------------------------------------------------------------
+
+describe('GatewayActivityService — EC bridge publish rejection (sync throw)', () => {
+    // Mirrors a remote-registry transport failure. The EC publish call
+    // throws synchronously (or rejects without delay). Verify:
+    //   - Activity event still appended to the wrapped history store.
+    //   - Rejection swallowed; no error frames emitted to caller.
+    //   - `activity_publish_failures_total` increments once (final
+    //     failure after bounded retries).
+    //   - Caller-visible outcome is success (published ack delivered).
+    test('history-store append still runs; ack delivered; failures counter increments', async () => {
+        const router = new MockRouter();
+        const logger = new NoopLogger();
+        const historyStore = new InMemoryActivityHistoryStore();
+        const appendSpy = jest.spyOn(historyStore, 'append');
+        const svc = new GatewayActivityService({
+            messageRouter: router,
+            logger,
+            historyStore,
+        });
+        svc.setEventCatalog({
+            publish: async () => { throw new Error('network-reset'); },
+        });
+        router._clientData['c1'] = { userContext: { userId: 'u-1' } };
+        const before = getActivityPublishFailuresCount();
+
+        await svc.handleAction('c1', 'publish', {
+            event: { eventType: 'doc.created', detail: { docId: 'd-1' } },
+        });
+        // Bounded backoffs: 50 + 100 = 150ms; pad to 300ms.
+        await new Promise((r) => setTimeout(r, 300));
+
+        // (1) history-store persistence happened.
+        expect(appendSpy).toHaveBeenCalledTimes(1);
+        const [persistedChannel, persistedEvent] = appendSpy.mock.calls[0];
+        expect(persistedChannel).toBe('activity:broadcast');
+        expect(persistedEvent.eventType).toBe('doc.created');
+        expect(persistedEvent.userId).toBe('u-1');
+
+        // (2) caller-visible outcome: published ack delivered, no error frame.
+        const ack = findSent(router, (m) => m.type === 'activity' && m.action === 'published');
+        expect(ack).toBeDefined();
+        expect(findSent(router, (m) => m.type === 'error')).toBeUndefined();
+
+        // (3) failures counter incremented exactly once.
+        expect(getActivityPublishFailuresCount()).toBe(before + 1);
+    });
+
+    test('warn logged on transient retry with err message field', async () => {
+        const router = new MockRouter();
+        const warns = [];
+        const logger = {
+            debug() {}, info() {},
+            warn(msg, meta) { warns.push({ msg, meta }); },
+            error() {},
+        };
+        const svc = new GatewayActivityService({
+            messageRouter: router,
+            logger,
+            historyStore: new InMemoryActivityHistoryStore(),
+        });
+        let attempts = 0;
+        svc.setEventCatalog({
+            publish: async () => {
+                attempts += 1;
+                if (attempts < 3) throw new Error('econnreset');
+                return undefined;
+            },
+        });
+        router._clientData['c1'] = { userContext: { userId: 'u-1' } };
+
+        await svc.handleAction('c1', 'publish', { event: { eventType: 'doc.x' } });
+        await new Promise((r) => setTimeout(r, 300));
+
+        expect(attempts).toBe(3);
+        // Two retries => two warn entries; each carries the error message.
+        expect(warns.length).toBe(2);
+        expect(warns[0].msg).toMatch(/event-catalog publish failed/);
+        expect(warns[0].meta.error).toBe('econnreset');
+    });
+});
+
+describe('GatewayActivityService — partial-failure semantics', () => {
+    // The wrapper layers EC publish on top of the library's persistence.
+    // Document the two partial-failure shapes:
+    //   - EC succeeds + history-store append fails: library swallows the
+    //     persistence error, broadcast still happens, ack delivered.
+    //     Outcome is success from the caller's view.
+    //   - EC fails + history-store append succeeds: caller sees success,
+    //     EC failure counter ticks. (Covered above.)
+    test('EC publish succeeds but history-store append fails: ack still sent', async () => {
+        const router = new MockRouter();
+        const errors = [];
+        const logger = {
+            debug() {}, info() {}, warn() {},
+            error(msg, meta) { errors.push({ msg, meta }); },
+        };
+        // History store that always rejects on append.
+        const brokenStore = {
+            async append() { throw new Error('redis-down'); },
+            async list() { return []; },
+        };
+        const svc = new GatewayActivityService({
+            messageRouter: router,
+            logger,
+            historyStore: brokenStore,
+        });
+        const catalogCalls = [];
+        svc.setEventCatalog({
+            publish: async (name, payload) => { catalogCalls.push({ name, payload }); },
+        });
+        router._clientData['c1'] = { userContext: { userId: 'u-1' } };
+        const before = getActivityPublishFailuresCount();
+
+        await svc.handleAction('c1', 'publish', { event: { eventType: 'doc.created' } });
+        await new Promise((r) => setTimeout(r, 50));
+
+        // EC durable copy went through.
+        expect(catalogCalls).toHaveLength(1);
+        expect(catalogCalls[0].name).toBe('activity.recorded');
+        // Broadcast went through.
+        expect(router.channelSends).toHaveLength(1);
+        // Published ack delivered.
+        const ack = findSent(router, (m) => m.type === 'activity' && m.action === 'published');
+        expect(ack).toBeDefined();
+        // Library logged the persistence failure via logger.error.
+        expect(errors.some((e) => /persist activity event/i.test(e.msg))).toBe(true);
+        // EC failures counter NOT incremented (only history-store failed).
+        expect(getActivityPublishFailuresCount()).toBe(before);
+    });
+});
+
+describe('GatewayActivityService — EC bridge wrapping correctness', () => {
+    test('every publish exercises BOTH library persistence and EC publish with identical payload', async () => {
+        const router = new MockRouter();
+        const logger = new NoopLogger();
+        const historyStore = new InMemoryActivityHistoryStore();
+        const appendSpy = jest.spyOn(historyStore, 'append');
+        const svc = new GatewayActivityService({
+            messageRouter: router,
+            logger,
+            historyStore,
+        });
+        const catalogCalls = [];
+        svc.setEventCatalog({
+            publish: async (name, payload) => { catalogCalls.push({ name, payload }); },
+        });
+        router._clientData['c1'] = { userContext: { userId: 'u-1', displayName: 'Alice' } };
+
+        await svc.handleAction('c1', 'publish', {
+            event: { eventType: 'doc.created', detail: { docId: 'd-1' } },
+        });
+        await svc.handleAction('c1', 'publish', {
+            event: { eventType: 'doc.updated', detail: { docId: 'd-1' } },
+        });
+        await new Promise((r) => setTimeout(r, 20));
+
+        // Library persistence path: two appends.
+        expect(appendSpy).toHaveBeenCalledTimes(2);
+        // EC durable path: two publishes.
+        expect(catalogCalls).toHaveLength(2);
+        // Per-call payload parity: history-store append payload === EC payload.
+        for (let i = 0; i < 2; i++) {
+            const persistedEvent = appendSpy.mock.calls[i][1];
+            const durableEvent = catalogCalls[i].payload;
+            expect(persistedEvent).toEqual(durableEvent);
+        }
+    });
+});
