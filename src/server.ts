@@ -1333,19 +1333,25 @@ class DistributedWebSocketServer {
             }
         }
 
-        for (const [serviceName, service] of this.services) {
-            const handler = service.handleDisconnect || service.onClientDisconnect;
-            if (handler) {
-                try {
-                    await handler.call(service, clientId);
-                } catch (error: any) {
-                    this.logger.error('Error in service disconnect handler', { serviceName, errorMessage: error && error.message });
+        await withSpan(
+            'ws.client.disconnect',
+            { 'ws.client_id': clientId },
+            async () => {
+                for (const [serviceName, service] of this.services) {
+                    const handler = service.handleDisconnect || service.onClientDisconnect;
+                    if (handler) {
+                        try {
+                            await handler.call(service, clientId);
+                        } catch (error: any) {
+                            this.logger.error('Error in service disconnect handler', { serviceName, errorMessage: error && error.message });
+                        }
+                    }
                 }
-            }
-        }
 
-        await this.messageRouter.unregisterLocalClient(clientId);
-        this.connections.delete(clientId);
+                await this.messageRouter.unregisterLocalClient(clientId);
+                this.connections.delete(clientId);
+            },
+        );
     }
 
     sendToClient(clientId: string, message: any): any {
