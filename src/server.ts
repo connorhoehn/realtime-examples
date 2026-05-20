@@ -58,7 +58,6 @@ import {
 } from './config/constants';
 
 // Realtime-fanout domain services — Wave 2 swap site
-// (M3 deployable split killed 2026-05-18; module boundary remains in-process.)
 // Wave 2 gateway-side swap: ChatService now lives in realtime-modules.
 // Gateway provides:
 //   - DdbChatStore adapter (preserves the chat-messages table wire format)
@@ -705,7 +704,7 @@ class DistributedWebSocketServer {
         // Phase 1: a local EventEmitter acts as the pipeline event source.
         this.pipelineEventSource = new EventEmitter();
 
-        // M4.4 v1 — conditionally subscribe to the message-queue `pipeline-events` queue.
+        // Conditionally subscribe to the message-queue `pipeline-events` queue.
         const pipelineEventBusUrl = process.env.PIPELINE_EVENT_BUS_URL;
         if (pipelineEventBusUrl && pipelineEventBusUrl.trim()) {
             try {
@@ -766,7 +765,7 @@ class DistributedWebSocketServer {
         this.pipelineBridge.start();
 
         // Wire the pipeline-relay (Redis pub/sub → pipelineEventSource).
-        // M4.4 v3 — skip when PIPELINE_EVENT_BUS_URL is set: the MQ event-bus
+        // Skip when PIPELINE_EVENT_BUS_URL is set: the MQ event-bus
         // subscriber above already delivers pipeline events to pipelineEventSource
         // so the Redis hop is redundant and would cause duplicate delivery.
         if (!pipelineEventBusUrl || !pipelineEventBusUrl.trim()) {
