@@ -246,4 +246,153 @@ describe('AuditLog — DDB-backed', () => {
         expect(rows[0].actorUserId).toBe('carol');
         expect(ddb.sent.some((c) => c.constructor.name === 'ScanCommand')).toBe(true);
     });
+
+    // ─── Wave 8 Phase 4 backfill ──────────────────────────────────────────
+
+    test('append with DDB PutItem timeout (non-Error throw) is swallowed + logged', async () => {
+        // Simulate AWS SDK throwing a TimeoutError-like object (not a plain Error).
+        const sent = [];
+        const errors = [];
+        const ddb = {
+            sent,
+            async send(cmd) {
+                sent.push(cmd);
+                if (cmd.constructor.name === 'PutItemCommand') {
+                    const err = { name: 'TimeoutError', message: 'connection timed out after 5000ms' };
+                    throw err;
+                }
+                return {};
+            },
+        };
+        const log = new AuditLog(ddb, 'pipeline-audit', {
+            logger: { error: (...args) => errors.push(args) },
+        });
+
+        // The caller (e.g. a pipeline-trigger handler) must NOT crash on a
+        // timeout — audit is fire-and-forget at the persistence layer.
+        let downstreamRan = false;
+        await log.append({
+            actorUserId: 'alice',
+            action: 'pipeline.trigger',
+            resourceId: 'pipe-timeout',
+            timestamp: 1,
+        }).then(() => { downstreamRan = true; });
+
+        expect(downstreamRan).toBe(true);
+        expect(sent).toHaveLength(1); // attempted exactly once
+        expect(errors.length).toBeGreaterThan(0);
+        // logger received structured payload with the resourceId + error message
+        const payload = errors[0][1];
+        expect(payload.resourceId).toBe('pipe-timeout');
+        expect(payload.error).toMatch(/timed out/);
+    });
+
+    test('list invalid params: negative limit, oversize limit, future timestamp — clamped (no rejection)', async () => {
+        // Documenting actual behavior: list() does NOT throw on invalid
+        // params; limit is clamped to [1, 1000] via Math.max/Math.min, and
+        // future timestamps simply yield empty rows (no entries in window).
+        const log = new AuditLog(null, 'pipeline-audit');
+        for (let i = 0; i < 5; i++) {
+            await log.append({
+                actorUserId: 'a', action: 'pipeline.trigger',
+                resourceId: 'p1', timestamp: 1000 + i,
+            });
+        }
+
+        // negative → clamped to 1
+        const neg = await log.list({ resourceId: 'p1', limit: -10 });
+        expect(neg).toHaveLength(1);
+
+        // > MAX → clamped to 1000 (we have 5, all returned)
+        const huge = await log.list({ resourceId: 'p1', limit: 1_000_000 });
+        expect(huge).toHaveLength(5);
+
+        // future-only window → no rows in band
+        const future = await log.list({
+            resourceId: 'p1',
+            from: Date.now() + 86_400_000,
+            to: Date.now() + 172_800_000,
+        });
+        expect(future).toEqual([]);
+
+        // "malformed cursor": no cursor param exists in ListOptions; passing
+        // an unknown key is silently ignored (TS only; runtime no-op).
+        const garbageOpts = await log.list({ resourceId: 'p1', cursor: 'gibberish' });
+        expect(garbageOpts).toHaveLength(5);
+    });
+
+    test('concurrent appends to same resourceId preserve ULID time-ordering', async () => {
+        const log = new AuditLog(null, 'pipeline-audit');
+        const base = 1_700_000_000_000;
+        // 20 parallel appends with strictly increasing timestamps so the
+        // ULID timestamp prefix gives deterministic sort order.
+        const N = 20;
+        await Promise.all(
+            Array.from({ length: N }, (_, i) =>
+                log.append({
+                    actorUserId: `actor-${i % 3}`,
+                    action: 'pipeline.trigger',
+                    resourceId: 'pipe-race',
+                    timestamp: base + i,
+                }),
+            ),
+        );
+        const rows = await log.list({ resourceId: 'pipe-race', limit: 1000 });
+        expect(rows).toHaveLength(N);
+        // All auditIds unique
+        const ids = new Set(rows.map((r) => r.auditId));
+        expect(ids.size).toBe(N);
+        // Newest-first ordering by timestamp matches descending auditId prefix
+        for (let i = 1; i < rows.length; i++) {
+            expect(rows[i - 1].timestamp).toBeGreaterThanOrEqual(rows[i].timestamp);
+        }
+    });
+
+    test('append accepts empty / null / oversized fields without rejecting', async () => {
+        // Documenting current contract: empty strings + null metadata + a
+        // 64KB reason string are all accepted (no validation gate). If we
+        // ever want a hard cap, this test should fail and prompt that work.
+        const log = new AuditLog(null, 'pipeline-audit');
+
+        // empty actorUserId + empty resourceId — accepted
+        await log.append({
+            actorUserId: '',
+            action: 'pipeline.cancel',
+            resourceId: '',
+            timestamp: 100,
+        });
+
+        // null metadata via undefined (no throw)
+        await log.append({
+            actorUserId: 'a',
+            action: 'pipeline.trigger',
+            resourceId: 'p-null',
+            timestamp: 200,
+            metadata: undefined,
+        });
+
+        // very long reason (~64KB) — stored verbatim, not truncated
+        const huge = 'x'.repeat(64 * 1024);
+        await log.append({
+            actorUserId: 'a',
+            action: 'pipeline.cancel',
+            resourceId: 'p-long',
+            timestamp: 300,
+            reason: huge,
+        });
+
+        // Note: `resourceId: ''` is falsy in `_listMemory`'s `if (opts.resourceId)`
+        // gate, so it falls through to the "all entries" branch rather than
+        // doing a bucket lookup. Document with an unfiltered list instead.
+        const all = await log.list({});
+        const emptyBucket = all.filter((e) => e.resourceId === '');
+        expect(emptyBucket).toHaveLength(1);
+        expect(emptyBucket[0].actorUserId).toBe('');
+
+        const rNull = await log.list({ resourceId: 'p-null' });
+        expect(rNull[0].metadata).toBeUndefined();
+
+        const rLong = await log.list({ resourceId: 'p-long' });
+        expect(rLong[0].reason).toHaveLength(64 * 1024);
+    });
 });

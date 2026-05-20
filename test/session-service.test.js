@@ -310,4 +310,103 @@ describe('SessionService', () => {
       expect(cached.subscriptions).toEqual(['ch-1', 'ch-2']);
     });
   });
+
+  // ─── Wave 8 Phase 4 backfill ───────────────────────────────────────────
+
+  describe('Wave 8 Phase 4 — additional coverage', () => {
+    it('createSession with redis.setEx rejecting (Redis down) falls back to LRU + restoreSession works', async () => {
+      mockRedisClient.setEx.mockRejectedValueOnce(new Error('ECONNREFUSED'));
+      const token = await sessionService.createSession('c-redis-down', { userId: 'u-1' });
+
+      expect(token).toBeDefined();
+      // No exception bubbled — promise resolved with a real token shape.
+      expect(token).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+
+      // Local LRU has the session and it's restorable.
+      mockRedisClient.get.mockResolvedValueOnce(null); // Redis still empty
+      const restored = await sessionService.restoreSession(token);
+      expect(restored).toBeTruthy();
+      expect(restored.clientId).toBe('c-redis-down');
+      expect(restored.subscriptions).toEqual([]);
+    });
+
+    it('restoreSession with corrupted Redis JSON falls through to local cache', async () => {
+      const sessionToken = 'corrupt-json-token';
+      const sessionData = {
+        clientId: 'c-corrupt',
+        userContext: { userId: 'u' },
+        subscriptions: [],
+        createdAt: Date.now(),
+        expiresAt: Date.now() + 10000,
+      };
+
+      // Redis returns garbage that JSON.parse rejects.
+      mockRedisClient.get.mockResolvedValue('{not valid json');
+      sessionService.localSessionStore.set(`session:${sessionToken}`, sessionData);
+
+      const result = await sessionService.restoreSession(sessionToken);
+      expect(result).toEqual(sessionData);
+      // The catch path emits a warn (Redis error during session restore).
+      expect(mockLogger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('Redis error')
+      );
+    });
+
+    it('restoreSession with corrupted Redis JSON AND no local entry returns null', async () => {
+      mockRedisClient.get.mockResolvedValue('{not valid json');
+      const result = await sessionService.restoreSession('nowhere-token');
+      expect(result).toBeNull();
+    });
+
+    it('100 concurrent createSession calls yield unique tokens', async () => {
+      // No Redis, no slowness — just ensure no collisions in crypto.randomUUID
+      // and no shared-state races in LRU writes.
+      mockMessageRouter.redisAvailable = false;
+      const tokens = await Promise.all(
+        Array.from({ length: 100 }, (_, i) =>
+          sessionService.createSession(`client-${i}`, { userId: `u-${i}` }),
+        ),
+      );
+      expect(tokens).toHaveLength(100);
+      const unique = new Set(tokens);
+      expect(unique.size).toBe(100);
+      tokens.forEach((t) =>
+        expect(t).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/),
+      );
+    });
+
+    it('updateSubscriptions returns false when token missing in both Redis and local cache', async () => {
+      // Redis available but token unknown there + not pre-seeded locally.
+      mockRedisClient.get.mockResolvedValue(null);
+      const ok = await sessionService.updateSubscriptions('ghost-token', ['ch-1']);
+      expect(ok).toBe(false);
+      // setEx must NOT be called for a non-existent session.
+      expect(mockRedisClient.setEx).not.toHaveBeenCalled();
+    });
+
+    it('restoreSession with Redis-expired token deletes from both Redis and local cache', async () => {
+      const sessionToken = 'expired-redis-token';
+      const sessionData = {
+        clientId: 'c-expired',
+        userContext: { userId: 'u' },
+        subscriptions: [],
+        createdAt: Date.now() - 86_500_000,
+        expiresAt: Date.now() - 1000, // expired 1s ago
+      };
+      mockRedisClient.get.mockResolvedValue(JSON.stringify(sessionData));
+      // Pre-seed local cache to confirm it also gets wiped.
+      sessionService.localSessionStore.set(`session:${sessionToken}`, sessionData);
+
+      const result = await sessionService.restoreSession(sessionToken);
+      expect(result).toBeNull();
+      expect(mockRedisClient.del).toHaveBeenCalledWith(`session:${sessionToken}`);
+      // Local cache also cleared so subsequent local-only restore would miss.
+      expect(sessionService.localSessionStore.has(`session:${sessionToken}`)).toBe(false);
+      // Debug log emitted for the expired path.
+      expect(mockLogger.debug).toHaveBeenCalledWith(
+        'Session expired',
+        expect.objectContaining({ sessionToken })
+      );
+    });
+  });
 });
