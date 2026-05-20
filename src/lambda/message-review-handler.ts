@@ -1,4 +1,6 @@
 import * as redis from 'redis';
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const log = require('../utils/structured-logger') as any;
 
 /**
  * Lambda Message Review Handler for AWS IVS Chat
@@ -54,14 +56,14 @@ interface ReviewResult {
  * Lambda handler for IVS Chat message review
  */
 export const handler = async (event: IvsReviewEvent): Promise<ReviewResult> => {
-  console.log('Message review event:', JSON.stringify(event));
+  log.info({ event }, 'Message review event');
 
   const { Content, MessageId, Sender, Attributes } = event;
 
   try {
     // Moderation check
     if (checkForProfanity(Content)) {
-      console.log(`Message ${MessageId} denied for profanity`);
+      log.info({ messageId: MessageId }, 'Message denied for profanity');
       return {
         ReviewResult: 'DENY',
         Content,
@@ -90,7 +92,7 @@ export const handler = async (event: IvsReviewEvent): Promise<ReviewResult> => {
     const client = await getRedisClient();
     await client.publish(redisChannel, JSON.stringify(message));
 
-    console.log(`Message ${MessageId} approved and forwarded to ${redisChannel}`);
+    log.info({ messageId: MessageId, redisChannel }, 'Message approved and forwarded');
 
     return {
       ReviewResult: 'ALLOW',
@@ -98,7 +100,7 @@ export const handler = async (event: IvsReviewEvent): Promise<ReviewResult> => {
       Attributes,
     };
   } catch (error: any) {
-    console.error('Error in message review handler:', error);
+    log.error({ err: error }, 'Error in message review handler');
 
     // Fail-open: allow message if error occurs
     return {

@@ -2081,11 +2081,11 @@ let shuttingDown = false;
 async function gracefulShutdown(signal: string, exitCode: number = 0): Promise<void> {
     if (shuttingDown) return;
     shuttingDown = true;
-    console.log(`${signal} received, shutting down gracefully`);
+    structuredLogger.info({ signal }, `${signal} received, shutting down gracefully`);
     try {
         await server.shutdown();
     } catch (err) {
-        console.error('Error during graceful shutdown:', err);
+        structuredLogger.error({ err }, 'Error during graceful shutdown');
         exitCode = exitCode || 1;
     }
     process.exit(exitCode);
@@ -2096,16 +2096,16 @@ process.on('SIGINT', () => gracefulShutdown('SIGINT'));
 process.on('SIGUSR2', () => gracefulShutdown('SIGUSR2')); // Nodemon restart
 
 process.on('uncaughtException', (error) => {
-    console.error('Uncaught Exception:', error);
+    structuredLogger.error({ err: error }, 'Uncaught Exception');
     gracefulShutdown('uncaughtException', 1);
 });
 
 process.on('unhandledRejection', (reason, promise) => {
-    console.error('Unhandled Rejection at:', promise, 'reason:', reason);
+    structuredLogger.error({ reason, promise }, 'Unhandled Rejection');
     gracefulShutdown('unhandledRejection', 1);
 });
 
 server.start().catch((error) => {
-    console.error('Failed to start server:', error);
+    structuredLogger.error({ err: error }, 'Failed to start server');
     process.exit(1);
 });
