@@ -552,11 +552,11 @@ describe('PresenceService — onClientConnect / onClientDisconnect', () => {
         await svc.handleSetPresence('c-x', { status: 'online', channels: ['room:1'] });
 
         await svc.onClientDisconnect('c-x');
-        expect(svc.disconnectTimers.has('c-x')).toBe(true);
+        expect(svc.disconnectEviction.isScheduled('c-x')).toBe(true);
 
         await new Promise((r) => setTimeout(r, 30));
         expect(svc.clientPresence.has('c-x')).toBe(false);
-        expect(svc.disconnectTimers.has('c-x')).toBe(false);
+        expect(svc.disconnectEviction.isScheduled('c-x')).toBe(false);
     });
 
     test('reconnect cancels pending disconnect timer', async () => {
@@ -564,10 +564,10 @@ describe('PresenceService — onClientConnect / onClientDisconnect', () => {
         track(svc);
         await svc.handleSetPresence('c-x', { status: 'online', channels: ['room:1'] });
         await svc.onClientDisconnect('c-x');
-        expect(svc.disconnectTimers.has('c-x')).toBe(true);
+        expect(svc.disconnectEviction.isScheduled('c-x')).toBe(true);
 
         await svc.onClientConnect('c-x');
-        expect(svc.disconnectTimers.has('c-x')).toBe(false);
+        expect(svc.disconnectEviction.isScheduled('c-x')).toBe(false);
         expect(svc.clientPresence.has('c-x')).toBe(true);
     });
 
@@ -576,7 +576,7 @@ describe('PresenceService — onClientConnect / onClientDisconnect', () => {
         track(svc);
         await svc.handleSetPresence('c-y', { status: 'online' });
         await svc.handleDisconnect('c-y');
-        expect(svc.disconnectTimers.has('c-y')).toBe(true);
+        expect(svc.disconnectEviction.isScheduled('c-y')).toBe(true);
     });
 });
 
@@ -627,7 +627,7 @@ describe('PresenceService — shutdown', () => {
         expect(svc.clientPresence.size).toBe(0);
         expect(svc.channelPresence.size).toBe(0);
         expect(svc.clientChannels.size).toBe(0);
-        expect(svc.disconnectTimers.size).toBe(0);
+        expect(svc.disconnectEviction.pendingCount).toBe(0);
     });
 });
 

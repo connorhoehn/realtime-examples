@@ -30,7 +30,7 @@
 //   The result is byte-identical at the WS layer for consumers that
 //   weren't using the registry shadow-write path.
 
-import { PeriodicSweep } from 'distributed-core';
+import { EvictionTimer, PeriodicSweep } from 'distributed-core';
 import type {
     PresenceConfig,
     PresenceEntry,
@@ -108,7 +108,7 @@ class PresenceService {
     clientPresence: Map<string, PresenceEntry>;
     channelPresence: Map<string, Map<string, PresenceEntry>>;
     clientChannels: Map<string, Set<string>>;
-    disconnectTimers: Map<string, ReturnType<typeof setTimeout>>;
+    readonly disconnectEviction: EvictionTimer;
 
     private readonly heartbeatSweep: PeriodicSweep;
     private readonly cleanupSweep: PeriodicSweep;
@@ -144,7 +144,7 @@ class PresenceService {
         this.clientPresence = new Map();
         this.channelPresence = new Map();
         this.clientChannels = new Map();
-        this.disconnectTimers = new Map();
+        this.disconnectEviction = new EvictionTimer(this.disconnectDelayMs);
 
         this.heartbeatSweep = new PeriodicSweep({
             intervalMs: this.heartbeatIntervalMs,
@@ -486,10 +486,8 @@ class PresenceService {
         // If the client is mid-disconnect (session-token reconnect inside
         // the disconnect delay), cancel the pending cleanup so the live
         // client's presence + channel memberships survive.
-        const pendingTimer = this.disconnectTimers.get(clientId);
-        if (pendingTimer) {
-            clearTimeout(pendingTimer);
-            this.disconnectTimers.delete(clientId);
+        if (this.disconnectEviction.isScheduled(clientId)) {
+            this.disconnectEviction.cancel(clientId);
             this.logger.debug(`Cancelled pending disconnect timer for reconnected client ${clientId}`);
         }
 
@@ -529,20 +527,12 @@ class PresenceService {
                 }
             }
 
-            // Clear any in-flight timer for this clientId before scheduling
-            // a new one (prevents timer leak under rapid disconnect cycles).
-            const prevTimer = this.disconnectTimers.get(clientId);
-            if (prevTimer) {
-                clearTimeout(prevTimer);
-            }
-
-            const timerId = setTimeout(() => {
+            // EvictionTimer.schedule cancels any prior timer for the same key,
+            // eliminating the manual cancel-first pattern. Timer is auto-unref'd.
+            this.disconnectEviction.schedule(clientId, () => {
                 this.clientPresence.delete(clientId);
                 this.removeClientFromAllChannels(clientId);
-                this.disconnectTimers.delete(clientId);
-            }, this.disconnectDelayMs);
-            if ((timerId as any).unref) (timerId as any).unref();
-            this.disconnectTimers.set(clientId, timerId);
+            });
         }
 
         this.logger.debug(`Client ${clientId} disconnected from presence service`);
@@ -553,10 +543,7 @@ class PresenceService {
     async shutdown(): Promise<void> {
         await this.heartbeatSweep.stop();
         await this.cleanupSweep.stop();
-        for (const timerId of this.disconnectTimers.values()) {
-            clearTimeout(timerId);
-        }
-        this.disconnectTimers.clear();
+        this.disconnectEviction.cancelAll();
 
         this.clientPresence.clear();
         this.channelPresence.clear();
