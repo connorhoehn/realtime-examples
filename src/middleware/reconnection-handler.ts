@@ -4,7 +4,7 @@ import * as crypto from 'crypto';
 import * as promMetrics from '../observability/metrics';
 import * as http from 'http';
 
-export interface ReconnectionResult {
+interface ReconnectionResult {
     clientId: string;
     sessionToken: string | null;
     userContext: any | null;
@@ -13,7 +13,7 @@ export interface ReconnectionResult {
     sessionAgeMs: number | null;
 }
 
-export type RestoreResult =
+type RestoreResult =
     | { ok: true; restoredCount: number }
     | { ok: false; restoredCount: number; error: Error };
 

@@ -46,7 +46,7 @@ const { ActivityService: LibActivityService } = require('@connorhoehn/realtime-m
     ActivityService: new (opts: GatewayActivityServiceOpts) => any;
 };
 
-export interface EventCatalogLike {
+interface EventCatalogLike {
     publish(name: string, payload: any): Promise<unknown>;
 }
 
@@ -65,7 +65,7 @@ interface ActivityLibRouter {
     getClientData?(clientId: string): any;
 }
 
-export interface GatewayActivityServiceOpts {
+interface GatewayActivityServiceOpts {
     messageRouter: ActivityLibRouter | null;
     logger: ActivityLibLogger;
     metricsCollector?: any;

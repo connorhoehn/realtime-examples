@@ -34,7 +34,7 @@ import { writeJson as srWriteJson } from '@connorhoehn/service-runtime';
 // header override to preserve the legacy wire format.
 const JSON_HEADERS = { 'Content-Type': 'application/json' };
 
-export interface PostmortemOpts {
+interface PostmortemOpts {
     logger?: { warn?: (...args: any[]) => void; error?: (...args: any[]) => void } | null;
     getRoomOwnershipService?: (opts: any) => Promise<any>;
     resolveCluster?: (opts: PostmortemOpts) => Promise<any | null>;

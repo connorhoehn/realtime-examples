@@ -23,7 +23,7 @@ export type ApprovalAuthzPredicate = (
   stepId: string | null | undefined,
 ) => Promise<boolean>;
 
-export interface DefaultApprovalAuthzOptions {
+interface DefaultApprovalAuthzOptions {
   /** Override NODE_ENV-driven default. Used in tests. */
   defaultAllow?: boolean;
   /** Override the env-driven allowlist. Comma-separated string or array. */

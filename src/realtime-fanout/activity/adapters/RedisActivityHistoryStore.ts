@@ -63,18 +63,18 @@ export interface ActivityHistoryStoreContract {
     list(channelId: string, limit: number): Promise<ActivityEvent[]>;
 }
 
-export interface ActivityRedisClient {
+interface ActivityRedisClient {
     lPush(key: string, value: string): Promise<unknown>;
     lTrim(key: string, start: number, stop: number): Promise<unknown>;
     expire(key: string, seconds: number): Promise<unknown>;
     lRange(key: string, start: number, stop: number): Promise<string[]>;
 }
 
-export interface ActivityHistoryLogger {
+interface ActivityHistoryLogger {
     error(message: string, meta?: Record<string, unknown>): void;
 }
 
-export interface RedisActivityHistoryStoreOpts {
+interface RedisActivityHistoryStoreOpts {
     redisClient: ActivityRedisClient | null;
     logger: ActivityHistoryLogger;
     /** Defaults to ACTIVITY_MAX_HISTORY_ITEMS (200). */
@@ -151,5 +151,3 @@ export class RedisActivityHistoryStore implements ActivityHistoryStoreContract {
         }
     }
 }
-
-export { HISTORY_KEY_PREFIX };

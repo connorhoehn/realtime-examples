@@ -35,9 +35,9 @@ import {
 } from './gateway-event-declarations';
 
 /** eventName → sha256 hex fingerprint of the local declaration schema. */
-export type SchemaFingerprintMap = Map<string, string>;
+type SchemaFingerprintMap = Map<string, string>;
 
-export interface EventCatalogStartOptions {
+interface EventCatalogStartOptions {
     redisUrl: string;
     registryUrl?: string;
     messageQueueUrl?: string;
@@ -46,7 +46,7 @@ export interface EventCatalogStartOptions {
     _catalogFactory?: any;
 }
 
-export interface EventCatalogStartResult {
+interface EventCatalogStartResult {
     catalog: any | null;
     shutdown: () => Promise<void>;
     /** Local schema fingerprints built at startup; empty when catalog is null. */

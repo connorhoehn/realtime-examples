@@ -14,7 +14,7 @@
 
 import { startTracing, type TracingBootstrap } from 'distributed-core';
 
-export type TracingShutdown = () => Promise<void>;
+type TracingShutdown = () => Promise<void>;
 
 // Bridge the SERVICE_NAME (no OTEL_ prefix) fallback that DC doesn't honor.
 const serviceName =

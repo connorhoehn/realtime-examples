@@ -43,7 +43,7 @@ export const ErrorCodes = {
   CONNECTION_IP_LIMIT_EXCEEDED: 'CONNECTION_IP_LIMIT_EXCEEDED',
 } as const;
 
-export type ErrorCode = typeof ErrorCodes[keyof typeof ErrorCodes];
+type ErrorCode = typeof ErrorCodes[keyof typeof ErrorCodes];
 
 /**
  * Map error codes to HTTP status codes
