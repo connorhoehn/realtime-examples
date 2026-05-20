@@ -58,31 +58,31 @@ const MAX_BODY_BYTES = 1024 * 1024; // 1 MiB — matches /hooks/pipeline cap
 // keep the legacy header here too rather than churn the wire format.
 const JSON_HEADERS = { 'Content-Type': 'application/json' };
 
-export interface ApiRoutesLogger {
+interface ApiRoutesLogger {
     debug?: (...args: any[]) => void;
     info?: (...args: any[]) => void;
     warn?: (...args: any[]) => void;
     error?: (...args: any[]) => void;
 }
 
-export interface MessageRouterLike {
+interface MessageRouterLike {
     sendToChannel(channel: string, message: any, excludeClientId?: string | null): Promise<void> | void;
     getChannelClients(channel: string): string[];
 }
 
-export interface PresenceServiceLike {
+interface PresenceServiceLike {
     getChannelPresence(channel: string): any[];
 }
 
-export interface ChatServiceLike {
+interface ChatServiceLike {
     getChannelHistory(channel: string, limit?: number): Promise<any[]>;
 }
 
-export interface ActivityServiceLike {
+interface ActivityServiceLike {
     historyStore: { list(channelId: string, limit: number): Promise<any[]> };
 }
 
-export interface ApiRoutesDeps {
+interface ApiRoutesDeps {
     messageRouter: MessageRouterLike | null;
     presenceService: PresenceServiceLike | null;
     chatService: ChatServiceLike | null;

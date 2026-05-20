@@ -36,9 +36,9 @@ export type AuditAction =
   | 'pipeline.approval.resolve'
   | 'pipeline.cancel';
 
-export type AuditDecision = 'approve' | 'reject';
+type AuditDecision = 'approve' | 'reject';
 
-export interface AuditEntry {
+interface AuditEntry {
   actorUserId: string;
   action: AuditAction;
   /** pipelineId for triggers; runId for approvals + cancels. */
@@ -51,14 +51,14 @@ export interface AuditEntry {
   metadata?: Record<string, unknown>;
 }
 
-export interface StoredAuditEntry extends AuditEntry {
+interface StoredAuditEntry extends AuditEntry {
   /** ULID — lexicographically time-sortable. */
   auditId: string;
   /** ISO 8601 (mirrors timestamp). */
   timestampIso: string;
 }
 
-export interface ListOptions {
+interface ListOptions {
   resourceId?: string;
   actorUserId?: string;
   /** ms-since-epoch inclusive lower bound. */
@@ -173,7 +173,7 @@ function unmarshall(item: Record<string, AttributeValue>): StoredAuditEntry {
   };
 }
 
-export interface AuditLogOptions {
+interface AuditLogOptions {
   /** Override the wall clock for tests. ms-since-epoch. */
   now?: () => number;
   logger?: { warn?: (...args: any[]) => void; error?: (...args: any[]) => void };
