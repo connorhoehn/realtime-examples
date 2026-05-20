@@ -53,6 +53,7 @@ const { PresenceService: LibraryPresenceService } =
 import { enforceChannelPermission } from './authz-interceptor';
 import { ErrorCodes, createErrorResponse } from '../utils/error-codes';
 import { recordPresenceShadow } from '../observability/metrics';
+import { SubscriptionTracker } from '../utils/subscription-tracker';
 import {
     MAX_METADATA_KEYS,
     MAX_METADATA_SIZE,
@@ -139,6 +140,13 @@ class PresenceService extends LibraryPresenceService {
     presenceTimeout: number;
     heartbeatInterval: number;
 
+    // Type-narrowed view of the library-owned clientChannels reverse index
+    // after we swap in a SubscriptionTracker (which IS-A Map<string,
+    // Set<string>>).  Library writes via .set/.get/.delete still work
+    // verbatim; gateway code can additionally call removeSubscription /
+    // removeClient / clientsSubscribedTo helpers.
+    clientChannels!: SubscriptionTracker;
+
     /**
      * @param messageRouter — gateway's MessageRouter.  Required.
      * @param nodeManager — supplies nodeId for the PresenceEntry stamp.
@@ -207,6 +215,16 @@ class PresenceService extends LibraryPresenceService {
         this.CLEANUP_INTERVAL = PRESENCE_CLEANUP_INTERVAL_MS;
         this.presenceTimeout = PRESENCE_TIMEOUT_MS;
         this.heartbeatInterval = PRESENCE_HEARTBEAT_INTERVAL_MS;
+
+        // Swap the library's plain `Map<string, Set<string>>` clientChannels
+        // reverse index for a SubscriptionTracker.  Behaviour is identical
+        // (SubscriptionTracker extends Map so all of the library's raw
+        // .set/.get/.delete/.clear calls still work) but the gateway can
+        // now call addSubscription / removeSubscription / removeClient
+        // helpers instead of open-coding the empty-Set cleanup pattern.
+        // The library is freshly constructed at this point so the swap
+        // happens before any writes.
+        this.clientChannels = new SubscriptionTracker();
     }
 
     // ─── Registry attachment / runtime toggles ──────────────────────────────
@@ -615,13 +633,10 @@ class PresenceService extends LibraryPresenceService {
         if (channelMap) {
             cleared = channelMap.size;
             for (const clientId of channelMap.keys()) {
-                const set = this.clientChannels.get(clientId);
-                if (set) {
-                    set.delete(roomId);
-                    if (set.size === 0) {
-                        this.clientChannels.delete(clientId);
-                    }
-                }
+                // SubscriptionTracker.removeSubscription handles the
+                // empty-Set cleanup (deletes the clientId entry when no
+                // channels remain).  Replaces the open-coded pattern.
+                this.clientChannels.removeSubscription(clientId, roomId);
                 const presenceData = this.clientPresence.get(clientId);
                 if (presenceData && Array.isArray(presenceData.channels)) {
                     presenceData.channels = presenceData.channels.filter((c: string) => c !== roomId);
