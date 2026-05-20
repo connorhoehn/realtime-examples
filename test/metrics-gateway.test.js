@@ -164,3 +164,103 @@ describe('metrics — recordHttpDuration', () => {
         expect(text).toMatch(/gateway_http_request_duration_seconds/);
     });
 });
+
+// ─── Wave 8 Phase 6 — channel publish outcome counter ────────────────────────
+
+describe('metrics — recordChannelPublish (Wave 8 Phase 6)', () => {
+    test('ALLOWED_CHANNEL_PUBLISH_OUTCOMES contains the four expected outcomes', () => {
+        const outcomes = metrics.ALLOWED_CHANNEL_PUBLISH_OUTCOMES;
+        for (const expected of ['success', 'rate_limited', 'client_error', 'server_error']) {
+            expect(outcomes).toContain(expected);
+        }
+        expect(outcomes).toHaveLength(4);
+    });
+
+    test('ALLOWED_CHANNEL_PUBLISH_OUTCOMES is frozen (cardinality guard)', () => {
+        expect(Object.isFrozen(metrics.ALLOWED_CHANNEL_PUBLISH_OUTCOMES)).toBe(true);
+    });
+
+    test('does not throw for any allowed outcome', () => {
+        for (const outcome of metrics.ALLOWED_CHANNEL_PUBLISH_OUTCOMES) {
+            expect(() => metrics.recordChannelPublish(outcome)).not.toThrow();
+        }
+    });
+
+    test('silently no-ops for an unknown outcome (cardinality guard)', () => {
+        expect(() => metrics.recordChannelPublish('bogus')).not.toThrow();
+    });
+
+    test('after recording, formatPrometheus output includes gateway_channel_publish_total', () => {
+        metrics.recordChannelPublish('success');
+        const text = metrics.renderPrometheusText();
+        expect(text).toMatch(/gateway_channel_publish_total/);
+    });
+});
+
+// ─── Wave 8 Phase 6 — presence action counter ────────────────────────────────
+
+describe('metrics — recordPresenceAction (Wave 8 Phase 6)', () => {
+    test('ALLOWED_PRESENCE_ACTIONS contains the four entry-point names', () => {
+        const actions = metrics.ALLOWED_PRESENCE_ACTIONS;
+        for (const expected of ['setPresence', 'getPresence', 'heartbeat', 'disconnect']) {
+            expect(actions).toContain(expected);
+        }
+        expect(actions).toHaveLength(4);
+    });
+
+    test('ALLOWED_PRESENCE_ACTIONS is frozen (cardinality guard)', () => {
+        expect(Object.isFrozen(metrics.ALLOWED_PRESENCE_ACTIONS)).toBe(true);
+    });
+
+    test('does not throw for any allowed action', () => {
+        for (const action of metrics.ALLOWED_PRESENCE_ACTIONS) {
+            expect(() => metrics.recordPresenceAction(action)).not.toThrow();
+        }
+    });
+
+    test('silently no-ops for an unknown action', () => {
+        expect(() => metrics.recordPresenceAction('makeCoffee')).not.toThrow();
+    });
+
+    test('after recording, formatPrometheus output includes gateway_presence_action_total', () => {
+        metrics.recordPresenceAction('heartbeat');
+        const text = metrics.renderPrometheusText();
+        expect(text).toMatch(/gateway_presence_action_total/);
+    });
+});
+
+// ─── Wave 8 Phase 6 — session restore outcome counter ────────────────────────
+
+describe('metrics — recordSessionRestoreOutcome (Wave 8 Phase 6)', () => {
+    test('ALLOWED_SESSION_RESTORE_RESULTS contains all five outcomes', () => {
+        const results = metrics.ALLOWED_SESSION_RESTORE_RESULTS;
+        for (const expected of ['success', 'redis_hit', 'local_hit', 'expired', 'miss']) {
+            expect(results).toContain(expected);
+        }
+        expect(results).toHaveLength(5);
+    });
+
+    test('ALLOWED_SESSION_RESTORE_RESULTS is frozen (cardinality guard)', () => {
+        expect(Object.isFrozen(metrics.ALLOWED_SESSION_RESTORE_RESULTS)).toBe(true);
+    });
+
+    test('does not throw for any allowed result', () => {
+        for (const result of metrics.ALLOWED_SESSION_RESTORE_RESULTS) {
+            expect(() => metrics.recordSessionRestoreOutcome(result)).not.toThrow();
+        }
+    });
+
+    test('silently no-ops for an unknown result (e.g. legacy hyphenated names)', () => {
+        // The internal taxonomy is snake_case; the prior span-attribute layer
+        // used 'redis-hit'/'local-hit'. recordSessionRestoreOutcome rejects
+        // unknown labels so a typo can't blow up the time-series cardinality.
+        expect(() => metrics.recordSessionRestoreOutcome('redis-hit')).not.toThrow();
+        expect(() => metrics.recordSessionRestoreOutcome('local-hit')).not.toThrow();
+    });
+
+    test('after recording, formatPrometheus output includes gateway_session_restore_outcome_total', () => {
+        metrics.recordSessionRestoreOutcome('redis_hit');
+        const text = metrics.renderPrometheusText();
+        expect(text).toMatch(/gateway_session_restore_outcome_total/);
+    });
+});

@@ -17,6 +17,7 @@
 
 jest.mock('../src/observability/metrics', () => ({
     recordPresenceShadow: jest.fn(),
+    recordPresenceAction: jest.fn(),
 }));
 jest.mock('../src/realtime-fanout/authz-interceptor', () => ({
     enforceChannelPermission: jest.fn().mockReturnValue(true),

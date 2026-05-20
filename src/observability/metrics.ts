@@ -226,6 +226,138 @@ const peerReceivedHandlerError = registry.counter(
     'Inbound peer-addressed channel deliveries fanned out locally (per-outcome).',
 );
 
+// Wave 8 Phase 6 — channel publish outcome counter. Tracks MessageRouter.sendToChannel
+// outcomes. Bounded cardinality:
+//   outcome ∈ { 'success', 'rate_limited', 'client_error', 'server_error' }
+// Pre-registered so a Prometheus scrape always sees the time-series before
+// any traffic.
+const ALLOWED_CHANNEL_PUBLISH_OUTCOMES: readonly string[] = Object.freeze([
+    'success', 'rate_limited', 'client_error', 'server_error',
+]);
+const channelPublishCounters = new Map<string, any>();
+for (const outcome of ALLOWED_CHANNEL_PUBLISH_OUTCOMES) {
+    channelPublishCounters.set(
+        outcome,
+        registry.counter(
+            'gateway_channel_publish_total',
+            { ...BASE_LABELS, outcome },
+            'MessageRouter.sendToChannel invocation outcomes (per-outcome).',
+        ),
+    );
+}
+
+function recordChannelPublish(outcome: string): void {
+    if (!ALLOWED_CHANNEL_PUBLISH_OUTCOMES.includes(outcome)) return;
+    const counter = channelPublishCounters.get(outcome);
+    if (counter) counter.inc();
+}
+
+// Wave 8 Phase 6 — presence action counter. Tracks per-action invocation
+// volume across the PresenceService entry points. Bounded cardinality:
+//   action ∈ { 'setPresence', 'getPresence', 'heartbeat', 'disconnect' }
+const ALLOWED_PRESENCE_ACTIONS: readonly string[] = Object.freeze([
+    'setPresence', 'getPresence', 'heartbeat', 'disconnect',
+]);
+const presenceActionCounters = new Map<string, any>();
+for (const action of ALLOWED_PRESENCE_ACTIONS) {
+    presenceActionCounters.set(
+        action,
+        registry.counter(
+            'gateway_presence_action_total',
+            { ...BASE_LABELS, action },
+            'Presence handler entry-point invocation counts (per-action).',
+        ),
+    );
+}
+
+function recordPresenceAction(action: string): void {
+    if (!ALLOWED_PRESENCE_ACTIONS.includes(action)) return;
+    const counter = presenceActionCounters.get(action);
+    if (counter) counter.inc();
+}
+
+// Wave 8 Phase 6 — session restore outcome counter. Tracks SessionService.restoreSession()
+// branch outcomes. Bounded cardinality:
+//   result ∈ { 'success', 'redis_hit', 'local_hit', 'expired', 'miss' }
+// Note: 'success' is a roll-up emitted alongside 'redis_hit' or 'local_hit'
+// for operators who want the broad success rate without breaking down by tier.
+const ALLOWED_SESSION_RESTORE_RESULTS: readonly string[] = Object.freeze([
+    'success', 'redis_hit', 'local_hit', 'expired', 'miss',
+]);
+const sessionRestoreCounters = new Map<string, any>();
+for (const result of ALLOWED_SESSION_RESTORE_RESULTS) {
+    sessionRestoreCounters.set(
+        result,
+        registry.counter(
+            'gateway_session_restore_outcome_total',
+            { ...BASE_LABELS, result },
+            'SessionService.restoreSession branch outcomes (per-result).',
+        ),
+    );
+}
+
+function recordSessionRestoreOutcome(result: string): void {
+    if (!ALLOWED_SESSION_RESTORE_RESULTS.includes(result)) return;
+    const counter = sessionRestoreCounters.get(result);
+    if (counter) counter.inc();
+}
+
+// Wave 8 Phase 3 — API request counter + duration histogram. Stub exports
+// added here (Phase 6) to keep tsc green while api-routes.ts adopts them.
+// Bounded cardinality:
+//   route   ∈ { channel_publish, presence_query, chat_history, activity_history }
+//   outcome ∈ { '2xx', '4xx', '5xx', 'error' }
+const ALLOWED_API_ROUTES: readonly string[] = Object.freeze([
+    'channel_publish', 'presence_query', 'chat_history', 'activity_history',
+]);
+const ALLOWED_API_OUTCOMES: readonly string[] = Object.freeze([
+    '2xx', '4xx', '5xx', 'error',
+]);
+const apiRequestCounters = new Map<string, any>();
+const apiRequestHistograms = new Map<string, any>();
+for (const route of ALLOWED_API_ROUTES) {
+    for (const outcome of ALLOWED_API_OUTCOMES) {
+        const key = `${route}|${outcome}`;
+        apiRequestCounters.set(
+            key,
+            registry.counter(
+                'gateway_api_request_total',
+                { ...BASE_LABELS, route, outcome },
+                'API route invocations (per route and outcome).',
+            ),
+        );
+        apiRequestHistograms.set(
+            key,
+            registry.histogram(
+                'gateway_api_request_duration_seconds',
+                { ...BASE_LABELS, route, outcome },
+                500,
+                'API route handler duration in seconds (p50/p95/p99 via /internal/metrics).',
+            ),
+        );
+    }
+}
+
+function classifyApiOutcome(statusCode: number): string {
+    if (typeof statusCode !== 'number' || !Number.isFinite(statusCode)) return 'error';
+    if (statusCode >= 200 && statusCode < 300) return '2xx';
+    if (statusCode >= 400 && statusCode < 500) return '4xx';
+    if (statusCode >= 500) return '5xx';
+    return 'error';
+}
+
+function recordApiRequest(route: string, outcome: string, durationMs: number): void {
+    if (!ALLOWED_API_ROUTES.includes(route)) return;
+    if (!ALLOWED_API_OUTCOMES.includes(outcome)) return;
+    const key = `${route}|${outcome}`;
+    const c = apiRequestCounters.get(key);
+    if (c) c.inc();
+    const h = apiRequestHistograms.get(key);
+    if (h && typeof durationMs === 'number' && Number.isFinite(durationMs)) {
+        h.observe(durationMs / 1000);
+    }
+}
+
 // Activity publish failure counter — wave2-gw-5. Increments once per
 // `activity.recorded` payload that exhausted all message-queue publish
 // retries. Single time-series (no per-eventType label, to keep cardinality
@@ -429,6 +561,16 @@ export {
     recordPresenceShadow,
     recordActivityPublishFailure,
     recordClusterMemberCount,
+    recordChannelPublish,
+    recordPresenceAction,
+    recordSessionRestoreOutcome,
+    ALLOWED_CHANNEL_PUBLISH_OUTCOMES,
+    ALLOWED_PRESENCE_ACTIONS,
+    ALLOWED_SESSION_RESTORE_RESULTS,
+    recordApiRequest,
+    classifyApiOutcome,
+    ALLOWED_API_ROUTES,
+    ALLOWED_API_OUTCOMES,
     classifyCloseCode,
     renderPrometheusText,
     getRegistry,

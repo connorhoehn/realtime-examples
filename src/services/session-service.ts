@@ -3,6 +3,7 @@ import crypto from 'crypto';
 import { LRUCache } from 'lru-cache';
 import { withSpan } from 'distributed-core';
 import { SESSION_TTL_SEC, SESSION_LRU_MAX } from '../config/constants';
+import { recordSessionRestoreOutcome } from '../observability/metrics';
 
 /**
  * SessionService manages client session tokens for reconnection support
@@ -105,12 +106,17 @@ class SessionService {
                 this.localSessionStore.delete(key);
                 this.logger.debug('Session expired', { sessionToken });
                 span.setAttribute('session.outcome', 'expired');
+                recordSessionRestoreOutcome('expired');
                 return null;
               }
               // Sync to local cache
               this.localSessionStore.set(key, session);
               this.logger.debug('Session restored from Redis', { sessionToken });
               span.setAttribute('session.outcome', 'redis-hit');
+              // Emit both the tier-specific outcome and the success roll-up
+              // so operators can query either dimension.
+              recordSessionRestoreOutcome('redis_hit');
+              recordSessionRestoreOutcome('success');
               return session;
             }
           } catch (err) {
@@ -123,11 +129,14 @@ class SessionService {
         if (!session) {
           this.logger.debug('Session not found', { sessionToken });
           span.setAttribute('session.outcome', 'miss');
+          recordSessionRestoreOutcome('miss');
           return null;
         }
 
         this.logger.debug('Session restored from local cache', { sessionToken });
         span.setAttribute('session.outcome', 'local-hit');
+        recordSessionRestoreOutcome('local_hit');
+        recordSessionRestoreOutcome('success');
         return session;
       },
       { tracerName: 'gateway' },

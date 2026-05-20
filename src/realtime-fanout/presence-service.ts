@@ -52,7 +52,7 @@ const { PresenceService: LibraryPresenceService } =
     require('@connorhoehn/realtime-modules/presence') as { PresenceService: any };
 import { enforceChannelPermission } from './authz-interceptor';
 import { ErrorCodes, createErrorResponse } from '../utils/error-codes';
-import { recordPresenceShadow } from '../observability/metrics';
+import { recordPresenceShadow, recordPresenceAction } from '../observability/metrics';
 import { SubscriptionTracker } from '../utils/subscription-tracker';
 import {
     MAX_METADATA_KEYS,
@@ -72,7 +72,10 @@ function validateMetadata(metadata: any, logger: any): any {
         logger.warn(`Metadata exceeds key limit: ${keys.length}/${MAX_METADATA_KEYS}`);
         const truncated: any = {};
         for (let i = 0; i < MAX_METADATA_KEYS; i++) {
-            truncated[keys[i]] = metadata[keys[i]];
+            // Loop bound is min(MAX_METADATA_KEYS, keys.length) via the outer
+            // `keys.length > MAX_METADATA_KEYS` guard, so keys[i] is defined.
+            const k = keys[i]!;
+            truncated[k] = metadata[k];
         }
         metadata = truncated;
     }
@@ -277,9 +280,7 @@ class PresenceService extends LibraryPresenceService {
                 }
             }
             recordPresenceShadow('write', 'fail');
-            this.logger.warn(`presence-service: shadow-write proposeEntity failed for ${entityId}`, {
-                error: err && err.message,
-            });
+            this.logger.warn(`presence-service: shadow-write proposeEntity failed for ${entityId}`, { err });
         }
     }
 
@@ -303,7 +304,7 @@ class PresenceService extends LibraryPresenceService {
         } catch (err: any) {
             this.logger.warn(
                 `presence-service: registry-read failed for presence:${targetClientId}`,
-                { error: err && err.message },
+                { err },
             );
             return null;
         }
@@ -338,7 +339,7 @@ class PresenceService extends LibraryPresenceService {
         } catch (err: any) {
             this.logger.warn(
                 `presence-service: registry-read-channel failed for ${channel}`,
-                { error: err && err.message },
+                { err },
             );
             return null;
         }
@@ -359,9 +360,7 @@ class PresenceService extends LibraryPresenceService {
                 return;
             }
             recordPresenceShadow('release', 'fail');
-            this.logger.warn(`presence-service: shadow-release failed for ${entityId}`, {
-                error: err && err.message,
-            });
+            this.logger.warn(`presence-service: shadow-release failed for ${entityId}`, { err });
         }
     }
 
@@ -371,6 +370,7 @@ class PresenceService extends LibraryPresenceService {
         clientId: string,
         payload: { status: string; metadata?: any; channels?: string[] },
     ): Promise<void> {
+        recordPresenceAction('setPresence');
         // Re-do payload validation against the gateway's metadata constants so
         // the constants/test-mock-friendly path stays identical to the
         // pre-lift implementation.  validateMetadata in the library uses
@@ -409,6 +409,7 @@ class PresenceService extends LibraryPresenceService {
     }
 
     async handleHeartbeat(clientId: string, data: any): Promise<void> {
+        recordPresenceAction('heartbeat');
         await super.handleHeartbeat(clientId, data);
         const presenceData = this.clientPresence.get(clientId);
         if (presenceData) {
@@ -420,6 +421,7 @@ class PresenceService extends LibraryPresenceService {
         clientId: string,
         { targetClientId, channel }: { targetClientId?: string; channel?: string },
     ): Promise<void> {
+        recordPresenceAction('getPresence');
         // Authoritative-reads only diverges from the library path when a
         // registry is wired AND the flag is on.  Otherwise super.* serves
         // the request from the in-memory maps verbatim.
@@ -480,6 +482,7 @@ class PresenceService extends LibraryPresenceService {
     }
 
     async onClientDisconnect(clientId: string): Promise<void> {
+        recordPresenceAction('disconnect');
         // The library schedules its own disconnect-delay timer that clears
         // local state.  We want the SAME timing semantics, plus a
         // shadow-release at cleanup time.  Override here: replicate the
@@ -671,9 +674,7 @@ class PresenceService extends LibraryPresenceService {
             this._ownershipHandlersRegistered = true;
             this.logger.debug('presence-service: registered ownership cleanup handlers');
         } catch (err: any) {
-            this.logger.warn('presence-service: failed to register ownership cleanup handlers', {
-                error: err && err.message,
-            });
+            this.logger.warn('presence-service: failed to register ownership cleanup handlers', { err });
         }
     }
 

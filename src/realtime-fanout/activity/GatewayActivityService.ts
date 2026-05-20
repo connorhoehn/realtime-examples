@@ -156,7 +156,7 @@ async function publishToCatalogWithRetry(
         logger.error('[activity] event-catalog publish failed after retries; durable copy dropped', {
             eventType: enrichedPayload.eventType,
             attempts: ACTIVITY_PUBLISH_MAX_ATTEMPTS,
-            error: err && err.message,
+            err,
         });
     }
 }

@@ -112,9 +112,7 @@ class OwnershipCleanupCoordinator {
                 registeredTypes: this.getRegisteredTypes(),
             });
         } catch (err: any) {
-            this.logger.warn('ownership-cleanup-coordinator: failed to subscribe to ownership events', {
-                error: err && err.message,
-            });
+            this.logger.warn('ownership-cleanup-coordinator: failed to subscribe to ownership events', { err });
             this._onLostListener = null;
             this._onGainedListener = null;
         }
@@ -135,9 +133,7 @@ class OwnershipCleanupCoordinator {
                     this.ownershipService.off('ownership:gained', this._onGainedListener);
                 }
             } catch (err: any) {
-                this.logger.warn('ownership-cleanup-coordinator: failed to unsubscribe', {
-                    error: err && err.message,
-                });
+                this.logger.warn('ownership-cleanup-coordinator: failed to unsubscribe', { err });
             }
         } else if (this.ownershipService && typeof this.ownershipService.removeListener === 'function') {
             try {
@@ -148,9 +144,7 @@ class OwnershipCleanupCoordinator {
                     this.ownershipService.removeListener('ownership:gained', this._onGainedListener);
                 }
             } catch (err: any) {
-                this.logger.warn('ownership-cleanup-coordinator: failed to unsubscribe', {
-                    error: err && err.message,
-                });
+                this.logger.warn('ownership-cleanup-coordinator: failed to unsubscribe', { err });
             }
         }
 
@@ -196,7 +190,7 @@ class OwnershipCleanupCoordinator {
                         // Swallow + log: one handler must not block others.
                         this.logger.error(
                             `ownership-cleanup-coordinator: ${resourceType} ${kind} handler threw`,
-                            { roomId, error: err && err.message, stack: err && err.stack }
+                            { roomId, err }
                         );
                     }
                 })()

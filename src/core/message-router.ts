@@ -554,6 +554,16 @@ class MessageRouter {
         const dim = rateLimitResult.deniedBy === 'user' ? 'per-user' : 'per-client';
         this.sendError(clientId, 'RATE_LIMIT_EXCEEDED',
           `Rate limit exceeded (${dim}): ${rateLimitResult.current}/${rateLimitResult.limit} msgs/sec`);
+        // Wave 8 Phase 6: rate-limit denials count as a publish outcome — the
+        // client's intent was to publish a frame (often into a channel via
+        // sendToChannel) and we suppressed it before sendToChannel ran.
+        try {
+          // eslint-disable-next-line global-require
+          const m = require('../observability/metrics');
+          if (m && typeof m.recordChannelPublish === 'function') {
+            m.recordChannelPublish('rate_limited');
+          }
+        } catch (_metricsErr) { /* metrics optional */ }
         return null;
       }
 
@@ -612,17 +622,29 @@ class MessageRouter {
    * Send a message to a specific channel with intelligent routing
    */
   async sendToChannel(channel: string, message: any, excludeClientId: string | null = null): Promise<void> {
-    // ---- wave4-gw-6: catalog validation (zero cost when off) -------------
-    if (this._eventCatalog && this._catalogValidationMode !== 'off') {
-      this._validateFrameAgainstCatalog(channel, message);
-      // wave20-c1: payload validation against pre-loaded declaration schemas.
-      // Only runs when a catalog is attached and validation is not off.
-      // Handles both ws.* per-action declarations and frame-level declarations.
-      const eventType = message && typeof message === 'object'
-        ? (message as any).type : undefined;
-      if (typeof eventType === 'string' && eventType.length > 0) {
-        this._validatePayloadAgainstDeclaration(eventType, message);
+    // Wave 8 Phase 6: validation throws → client_error outcome.
+    try {
+      // ---- wave4-gw-6: catalog validation (zero cost when off) -------------
+      if (this._eventCatalog && this._catalogValidationMode !== 'off') {
+        this._validateFrameAgainstCatalog(channel, message);
+        // wave20-c1: payload validation against pre-loaded declaration schemas.
+        // Only runs when a catalog is attached and validation is not off.
+        // Handles both ws.* per-action declarations and frame-level declarations.
+        const eventType = message && typeof message === 'object'
+          ? (message as any).type : undefined;
+        if (typeof eventType === 'string' && eventType.length > 0) {
+          this._validatePayloadAgainstDeclaration(eventType, message);
+        }
       }
+    } catch (validationErr) {
+      try {
+        // eslint-disable-next-line global-require
+        const m = require('../observability/metrics');
+        if (m && typeof m.recordChannelPublish === 'function') {
+          m.recordChannelPublish('client_error');
+        }
+      } catch (_metricsErr) { /* metrics optional */ }
+      throw validationErr;
     }
     // ---------------------------------------------------------------------
 
@@ -710,6 +732,13 @@ class MessageRouter {
     if (!this.redisPublisher || !this.redisAvailable) {
       // Fallback to local broadcast when Redis is unavailable
       this.logger.debug(`Redis unavailable, broadcasting to local channel ${channel} only`);
+      try {
+        // eslint-disable-next-line global-require
+        const m = require('../observability/metrics');
+        if (m && typeof m.recordChannelPublish === 'function') {
+          m.recordChannelPublish('success');
+        }
+      } catch (_metricsErr) { /* metrics optional */ }
       return this.broadcastToLocalChannel(channel, message, excludeClientId) as any;
     }
 
@@ -719,6 +748,13 @@ class MessageRouter {
 
       if (targetNodes.length === 0) {
         this.logger.debug('No nodes found for channel', { channel });
+        try {
+          // eslint-disable-next-line global-require
+          const m = require('../observability/metrics');
+          if (m && typeof m.recordChannelPublish === 'function') {
+            m.recordChannelPublish('success');
+          }
+        } catch (_metricsErr) { /* metrics optional */ }
         return;
       }
 
@@ -739,8 +775,22 @@ class MessageRouter {
       );
 
       this.logger.debug('Message routed to nodes', { channel, targetNodeCount: targetNodes.length });
+      try {
+        // eslint-disable-next-line global-require
+        const m = require('../observability/metrics');
+        if (m && typeof m.recordChannelPublish === 'function') {
+          m.recordChannelPublish('success');
+        }
+      } catch (_metricsErr) { /* metrics optional */ }
     } catch (error: any) {
-      this.logger.error('Failed to route message to channel', { channel, errorMessage: error && error.message });
+      this.logger.error('Failed to route message to channel', { channel, err: error });
+      try {
+        // eslint-disable-next-line global-require
+        const m = require('../observability/metrics');
+        if (m && typeof m.recordChannelPublish === 'function') {
+          m.recordChannelPublish('server_error');
+        }
+      } catch (_metricsErr) { /* metrics optional */ }
       // Fallback to local broadcast
       this.broadcastToLocalChannel(channel, message, excludeClientId);
     }
@@ -1506,7 +1556,8 @@ class MessageRouter {
     const sendBatch = () => {
       const end = Math.min(index + BROADCAST_BATCH_SIZE, recipients.length);
       for (; index < end; index++) {
-        if (this.sendToLocalClient(recipients[index], message)) {
+        // `end` is bounded by recipients.length so recipients[index] is defined.
+        if (this.sendToLocalClient(recipients[index]!, message)) {
           sentCount++;
         }
       }
@@ -1555,7 +1606,8 @@ class MessageRouter {
     const sendBatch = () => {
       const end = Math.min(index + BROADCAST_BATCH_SIZE, recipients.length);
       for (; index < end; index++) {
-        if (this.sendToLocalClient(recipients[index], message)) {
+        // `end` is bounded by recipients.length so recipients[index] is defined.
+        if (this.sendToLocalClient(recipients[index]!, message)) {
           sentCount++;
         }
       }

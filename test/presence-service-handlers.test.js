@@ -20,6 +20,7 @@ jest.mock('../src/realtime-fanout/authz-interceptor', () => ({
 // the observability module's prom deps.
 jest.mock('../src/observability/metrics', () => ({
     recordPresenceShadow: jest.fn(),
+    recordPresenceAction: jest.fn(),
 }));
 
 const PresenceService = require('../src/realtime-fanout/presence-service');

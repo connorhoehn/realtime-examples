@@ -224,7 +224,7 @@ class RoomOwnershipService extends EventEmitter {
             } catch (err: any) {
                 this.logger.warn && this.logger.warn(
                     'Failed to subscribe to scope ownership events',
-                    { error: err && err.message },
+                    { err },
                 );
             }
             try {
@@ -235,7 +235,7 @@ class RoomOwnershipService extends EventEmitter {
             } catch (err: any) {
                 this.logger.warn && this.logger.warn(
                     'Failed to subscribe to scope registry events',
-                    { error: err && err.message },
+                    { err },
                 );
             }
             return;
@@ -253,9 +253,7 @@ class RoomOwnershipService extends EventEmitter {
             this.registry.on('entity:updated', this._onEntityUpdated);
             this.registry.on('entity:deleted', this._onEntityDeleted);
         } catch (err: any) {
-            this.logger.warn && this.logger.warn('Failed to subscribe to registry events', {
-                error: err && err.message,
-            });
+            this.logger.warn && this.logger.warn('Failed to subscribe to registry events', { err });
         }
     }
 
@@ -451,9 +449,7 @@ async function getRoomOwnershipService(opts: { logger?: any; bootstrapOptions?: 
                 logger,
             });
         } catch (err: any) {
-            logger.error && logger.error('bootstrapGatewayCluster failed; falling back to null service', {
-                error: err && err.message,
-            });
+            logger.error && logger.error('bootstrapGatewayCluster failed; falling back to null service', { err });
             bootstrap = null;
         }
 
@@ -475,7 +471,7 @@ async function getRoomOwnershipService(opts: { logger?: any; bootstrapOptions?: 
             } catch (err: any) {
                 logger.warn && logger.warn(
                     'cluster.scope("rooms") failed; falling back to raw deps',
-                    { error: err && err.message },
+                    { err },
                 );
                 scope = null;
             }
