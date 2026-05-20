@@ -34,7 +34,7 @@ import { matchApiRoute, dispatchApiRoute } from './realtime-fanout/api-routes';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const eventCatalogSetup = require('./observability/event-catalog-setup') as any;
 import { makeHealthHandler } from '@connorhoehn/service-runtime';
-import { AdmissionGate } from 'distributed-core';
+import { AdmissionGate, verifySignature as dcVerifySignature } from 'distributed-core';
 import { DescribeTableCommand } from '@aws-sdk/client-dynamodb';
 import { tableName } from './lib/ddb-table-name';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -1625,9 +1625,10 @@ class DistributedWebSocketServer {
                 return;
             }
 
-            const raw = Buffer.concat(chunks).toString('utf8');
+            const rawBuffer = Buffer.concat(chunks);
+            const raw = rawBuffer.toString('utf8');
 
-            // ─── Signature verification ─────────────────────────────────────
+            // ─── Signature verification (via distributed-core verifySignature) ──
             const secret = process.env.PIPELINE_WEBHOOK_SECRET;
             const sigHeader = (req.headers['x-webhook-signature'] || '') as string;
             let signatureVerified = false;
@@ -1640,13 +1641,7 @@ class DistributedWebSocketServer {
                     }));
                     return;
                 }
-                const expected = 'sha256=' + crypto
-                    .createHmac('sha256', secret)
-                    .update(raw, 'utf8')
-                    .digest('hex');
-                const a = Buffer.from(sigHeader);
-                const b = Buffer.from(expected);
-                const ok = a.length === b.length && crypto.timingSafeEqual(a, b);
+                const ok = dcVerifySignature(secret, rawBuffer, sigHeader);
                 if (!ok) {
                     this.logger.warn('[pipeline-webhook] signature mismatch', { webhookPath });
                     res.writeHead(401, { 'Content-Type': 'application/json' });
