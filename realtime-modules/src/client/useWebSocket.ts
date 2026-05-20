@@ -235,7 +235,7 @@ export function useWebSocket(opts: UseWebSocketOptions): UseWebSocketHookReturn 
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reconnectAttemptRef = useRef(0);
-  const intentionalCloseRef = useRef(false);
+  const authTokenRef = useRef(authToken);
   const channelsRef = useRef<Set<string>>(new Set());
   const onMessageRef = useRef(onMessage);
   const onConnectRef = useRef(onConnect);
@@ -259,6 +259,9 @@ export function useWebSocket(opts: UseWebSocketOptions): UseWebSocketHookReturn 
   useEffect(() => {
     maxRetriesRef.current = maxRetries;
   }, [maxRetries]);
+  useEffect(() => {
+    authTokenRef.current = authToken;
+  }, [authToken]);
 
   // --- Send helpers (stable across renders) -----------------------------
   const send = useCallback((message: Record<string, unknown>) => {
@@ -361,13 +364,12 @@ export function useWebSocket(opts: UseWebSocketOptions): UseWebSocketHookReturn 
     };
 
     const connect = () => {
-      intentionalCloseRef.current = false;
       setConnectionState('connecting');
 
       let ws: WebSocket;
       try {
-        const protocols = authToken
-          ? [AUTH_SUBPROTOCOL_PREFIX, authToken]
+        const protocols = authTokenRef.current
+          ? [AUTH_SUBPROTOCOL_PREFIX, authTokenRef.current]
           : undefined;
         ws = protocols ? new Ctor(url, protocols) : new Ctor(url);
       } catch (err) {
@@ -479,7 +481,8 @@ export function useWebSocket(opts: UseWebSocketOptions): UseWebSocketHookReturn 
       ws.onclose = () => {
         // G4: ignore close events from stale sockets (React StrictMode
         // double-mount). Without this, ws1's late onclose clobbers
-        // ws2's 'connected' state.
+        // ws2's 'connected' state. This guard also handles intentional
+        // disconnects — disconnect() nulls wsRef before calling close().
         if (wsRef.current !== ws) return;
         wsRef.current = null;
         try {
@@ -487,18 +490,14 @@ export function useWebSocket(opts: UseWebSocketOptions): UseWebSocketHookReturn 
         } catch {
           // user handler errors must not break socket lifecycle
         }
-        if (intentionalCloseRef.current) {
-          setConnectionState('disconnected');
-          return;
-        }
         scheduleReconnect();
       };
     };
 
     const disconnect = () => {
-      intentionalCloseRef.current = true;
       clearReconnectTimer();
       const ws = wsRef.current;
+      wsRef.current = null; // null BEFORE close so onclose stale guard returns early
       if (ws) {
         try {
           ws.close();
@@ -506,7 +505,6 @@ export function useWebSocket(opts: UseWebSocketOptions): UseWebSocketHookReturn 
           // swallow
         }
       }
-      wsRef.current = null;
       setConnectionState('disconnected');
       // G1: clear persisted session on intentional disconnect.
       const keys = persistKeysRef.current;
@@ -522,7 +520,18 @@ export function useWebSocket(opts: UseWebSocketOptions): UseWebSocketHookReturn 
     connect();
 
     return () => {
-      disconnect();
+      // Internal teardown only — no session clear. Keeps persisted session
+      // intact across token refreshes and React StrictMode double-mounts.
+      clearReconnectTimer();
+      const ws = wsRef.current;
+      wsRef.current = null;
+      if (ws) {
+        try {
+          ws.close();
+        } catch {
+          // swallow
+        }
+      }
     };
     // Reconnect when url or auth changes.
   }, [url, authToken, reconnectMs, maxReconnectMs]);
@@ -535,6 +544,7 @@ export function useWebSocket(opts: UseWebSocketOptions): UseWebSocketHookReturn 
     // Force a fresh attempt — close existing socket, reset backoff.
     reconnectAttemptRef.current = 0;
     const ws = wsRef.current;
+    wsRef.current = null; // null before close so onclose stale guard returns early
     if (ws) {
       try {
         ws.close();
@@ -542,8 +552,6 @@ export function useWebSocket(opts: UseWebSocketOptions): UseWebSocketHookReturn 
         // swallow
       }
     }
-    // If we were intentionally disconnected, kick a new connect.
-    intentionalCloseRef.current = false;
     connectFnRef.current();
   }, []);
 

@@ -402,6 +402,35 @@ describe('useWebSocket', () => {
             expect(storage.getItem('ws_client_id')).toBe('fresh-cid');
         });
 
+        it('does not clear persisted session on token refresh (authToken dep change)', () => {
+            const storage = makeMemStorage();
+            storage.setItem('ws_session_token', 'persisted-tok');
+            storage.setItem('ws_client_id', 'persisted-cid');
+
+            const { rerender } = renderHook(
+                ({ authToken }: { authToken: string }) =>
+                    useWebSocket({ url: 'ws://x/ws', authToken, persist: { storage } }),
+                { initialProps: { authToken: 'token-v1' } },
+            );
+
+            act(() => {
+                FakeWebSocket.instances[0].open();
+            });
+
+            // Simulate token refresh — effect re-runs with new token.
+            act(() => {
+                rerender({ authToken: 'token-v2' });
+            });
+
+            // Session storage must survive a token refresh.
+            expect(storage.getItem('ws_session_token')).toBe('persisted-tok');
+            expect(storage.getItem('ws_client_id')).toBe('persisted-cid');
+
+            // New socket must use the refreshed token.
+            const latest = FakeWebSocket.instances[FakeWebSocket.instances.length - 1];
+            expect(latest.protocols).toEqual(['bearer-token-v1', 'token-v2']);
+        });
+
         it('clears persisted session on intentional disconnect()', () => {
             const storage = makeMemStorage();
             storage.setItem('ws_session_token', 'before');
