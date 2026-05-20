@@ -41,6 +41,27 @@
 //      server's real code/message instead of the library's fallback
 //      ('UNKNOWN' / 'Gateway error').
 //
+//   6. Connection-intent state machine (Wave 8 Phase 2, fixes 2026-05-20
+//      stale-token-on-reconnect bug): the library's connect effect re-runs
+//      on every `url` value change. Naively clearing the session token
+//      in `disconnect()` would change `url` and re-open a socket even
+//      though the user just intentionally closed. Conversely, NOT
+//      clearing it meant a later `reconnect()` reused the stale token
+//      and the server silently re-auth'd as a new session, orphaning
+//      prior subscriptions. We resolve both by gating which url is
+//      handed to the library on an explicit intent:
+//        - 'active'        — fresh mount / post-session-frame. url
+//                            includes the current session token (if any).
+//        - 'disconnected'  — user called `disconnect()`. url is FROZEN
+//                            to the last 'active' url so the lib effect
+//                            does NOT re-run (no spurious reopen).
+//        - 'reconnecting'  — user called `reconnect()`. url is rebuilt
+//                            WITHOUT the token so the lib effect re-runs
+//                            with a token-less url, the server issues a
+//                            fresh session, and the prior token is
+//                            never sent again.
+//      The intent flips back to 'active' when a session frame arrives.
+//
 // Anything NOT translated above (subscribe / unsubscribe / publish on
 // the library return) is silently dropped from our return — gateway
 // feature hooks build their own subscribe frames via `sendMessage`.
@@ -148,6 +169,13 @@ export function useWebSocket(options: UseWebSocketOptions): UseWebSocketReturn {
     }
   }, [storage]);
 
+  // ---- Connection-intent state machine ---------------------------------
+  // See header note 6. `intent` gates which url is handed to the library
+  // so user-initiated disconnect / reconnect don't pollute the next
+  // session with the prior session's token.
+  type ConnectionIntent = 'active' | 'disconnected' | 'reconnecting';
+  const [intent, setIntent] = useState<ConnectionIntent>('active');
+
   // ---- Session-token-bearing URL ----------------------------------------
   // Library takes a static `url`; gateway needs `?sessionToken=...` to be
   // injected on reconnect. We track sessionToken in wrapper state and
@@ -163,10 +191,28 @@ export function useWebSocket(options: UseWebSocketOptions): UseWebSocketReturn {
     }
   });
 
-  const url = useMemo(
-    () => buildUrl(config.wsUrl, persistedSessionToken),
-    [config.wsUrl, persistedSessionToken],
-  );
+  // Frozen url snapshot for 'disconnected' state. While intent is
+  // 'disconnected' the memo returns this referentially-stable value so
+  // the library effect does NOT re-run (and does not spuriously reopen
+  // a socket the user just intentionally closed). Updated on every
+  // 'active'-intent render.
+  const lastActiveUrlRef = useRef<string>(buildUrl(config.wsUrl, persistedSessionToken));
+
+  const url = useMemo(() => {
+    if (intent === 'active') {
+      const built = buildUrl(config.wsUrl, persistedSessionToken);
+      lastActiveUrlRef.current = built;
+      return built;
+    }
+    if (intent === 'reconnecting') {
+      // Token-less url so the lib effect re-runs and the server issues
+      // a fresh session (no stale-token leak).
+      return buildUrl(config.wsUrl, null);
+    }
+    // 'disconnected' — return the frozen last-active url so the lib
+    // effect does not see a dep change (intentional-close is preserved).
+    return lastActiveUrlRef.current;
+  }, [config.wsUrl, persistedSessionToken, intent]);
 
   // ---- Error-frame override ---------------------------------------------
   // Gateway emits `{ type: 'error', error: { code, message, timestamp } }`
@@ -190,13 +236,16 @@ export function useWebSocket(options: UseWebSocketOptions): UseWebSocketReturn {
     // Mirror the library's session-handshake capture into our own state
     // so we can rebuild the URL with `?sessionToken=` on the next
     // reconnect, and write through to sessionStorage for page-refresh
-    // resume.
+    // resume. Also flips intent → 'active' so any prior 'reconnecting'
+    // state machine returns to the steady state (the next render's url
+    // memo will then include the new token).
     if (msg && msg.type === 'session') {
       const raw = msg as Record<string, unknown>;
       const tok = typeof raw.sessionToken === 'string' ? raw.sessionToken : null;
       const cid = typeof raw.clientId === 'string' ? raw.clientId : null;
       if (tok) {
         setPersistedSessionToken(tok);
+        setIntent('active');
       }
       if (tok && cid) {
         writeSession(tok, cid);
@@ -234,37 +283,54 @@ export function useWebSocket(options: UseWebSocketOptions): UseWebSocketReturn {
   // Gateway hook clears sessionStorage on intentional disconnect. Library
   // doesn't (because we didn't pass `persist`), so we shim it here.
   //
-  // KNOWN ISSUE (verified 2026-05-20): we do NOT clear the in-memory
-  // `persistedSessionToken` here. If we did, the `url` memo would rebuild,
-  // the library's connect effect would fire on the url change, and a new
-  // socket would open immediately — even though we just intentionally
-  // closed. (Verified by test "does NOT publish RECONNECT_EXHAUSTED when
-  // the user-initiated disconnect closes the socket".) Consequence: a
-  // later programmatic `reconnect()` from the same mounted component
-  // sends the now-stale sessionToken; server silently re-auths as a NEW
-  // session and any prior subscriptions are orphaned. Page reload is
-  // unaffected (sessionStorage already wiped). Proper fix requires
-  // gating url-token inclusion on a connection-intent state machine —
-  // tracked but not addressed here to avoid behavior change.
+  // Connection-intent: flip to 'disconnected' BEFORE clearing the
+  // persisted token so the url memo, on the resulting re-render, returns
+  // the frozen lastActiveUrlRef value instead of a (token-less) rebuild.
+  // That preserves referential equality of `url` and prevents the
+  // library's connect effect from re-running and spuriously reopening
+  // the socket we just intentionally closed.
   //
   // Depend on lib.disconnect (stable via library's `useCallback([])`)
   // not `lib` (object identity changes every render).
   const libDisconnect = lib.disconnect;
   const disconnect = useCallback(() => {
-    clearSession();
+    setIntent('disconnected');
     libDisconnect();
+    clearSession();
+    setPersistedSessionToken(null);
   }, [clearSession, libDisconnect]);
 
-  // ---- reconnect wrapper (defensive memoization) ------------------------
-  // Wrap `lib.reconnect` in our own useCallback so the wrapper's identity
-  // stays stable even if the library ever drops its `useCallback([])` on
-  // reconnect. Consumers (e.g. App.tsx) put reconnect in useEffect dep
-  // lists; identity churn there would re-fire the effect every render.
-  // Mirrors the same defensive pattern used for disconnect above.
+  // ---- reconnect wrapper ------------------------------------------------
+  // Connection-intent: flip to 'reconnecting' so the url memo recomputes
+  // to a token-less url. That re-runs the library's connect effect with
+  // the fresh url, which (a) closes any existing socket via cleanup, and
+  // (b) opens a new socket without the (now-cleared) session token. The
+  // server then issues a fresh session frame, which our message
+  // interceptor catches and uses to flip intent back to 'active'.
+  //
+  // Note: we deliberately do NOT call `lib.reconnect()` here. lib's
+  // `reconnect` would reuse its closure-captured `url`, which (at the
+  // moment of the call) is still the stale token-bearing url — exactly
+  // the bug this wrapper exists to prevent. Driving the reconnect via
+  // the url-dep effect guarantees the new url is in flight.
+  //
+  // Edge case — caller invokes reconnect() with no prior session frame
+  // (urlSessionToken already null). The url memo returns the same
+  // token-less url under both 'active' and 'reconnecting' intent, so
+  // the lib effect would NOT re-run. In that case we kick the library
+  // explicitly via lib.reconnect() — its closure-captured url is
+  // already correct (token-less) so no stale-token risk.
   const libReconnect = lib.reconnect;
   const reconnect = useCallback(() => {
-    libReconnect();
-  }, [libReconnect]);
+    const hadToken = persistedSessionToken !== null;
+    setIntent('reconnecting');
+    if (!hadToken) {
+      // url won't change on the next render; nudge the lib directly.
+      libReconnect();
+    }
+    // If we had a token, the next render's url memo returns a
+    // token-less url; lib effect re-runs and opens a fresh socket.
+  }, [libReconnect, persistedSessionToken]);
 
   // ---- Project the library superset back onto our preserved surface ----
   // `lib` is a superset of UseWebSocketReturn — we strip subscribe/

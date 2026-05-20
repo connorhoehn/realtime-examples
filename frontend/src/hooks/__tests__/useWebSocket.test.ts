@@ -396,6 +396,135 @@ describe('useWebSocket', () => {
       });
       expect(MockWebSocket.instances).toHaveLength(2);
     });
+
+    // Wave 8 Phase 2 — stale-token-on-reconnect bug fix (verified
+    // 2026-05-20). After disconnect+reconnect from the same mounted
+    // component, the reconnect socket must NOT carry the prior
+    // session's sessionToken in its URL (server would silently re-auth
+    // as a new session and orphan prior subscriptions).
+    it('disconnect → reconnect uses fresh session (no stale token in URL)', () => {
+      const { result } = renderHook(() =>
+        useWebSocket({ config: makeConfig() })
+      );
+
+      // Establish a session with a real token (this drives the
+      // wrapper's persistedSessionToken state).
+      act(() => {
+        MockWebSocket.instances[0].open();
+        MockWebSocket.instances[0].receiveMessage({
+          type: 'session',
+          clientId: 'client-1',
+          sessionToken: 'stale-token-must-not-leak',
+          restored: false,
+        });
+      });
+
+      // The session-frame promotion triggers a 2nd socket with token
+      // in URL — open it so the wrapper believes it is connected.
+      const promotedWs =
+        MockWebSocket.instances[MockWebSocket.instances.length - 1];
+      expect(promotedWs.url).toContain('sessionToken=stale-token-must-not-leak');
+      act(() => {
+        promotedWs.open();
+      });
+
+      const countBeforeDisconnect = MockWebSocket.instances.length;
+
+      // User-initiated disconnect — must NOT spuriously reopen.
+      act(() => {
+        result.current.disconnect();
+        MockWebSocket.instances[countBeforeDisconnect - 1].triggerClose();
+      });
+      expect(result.current.connectionState).toBe('disconnected');
+      // Crucial: no new ws was opened just because we cleared the
+      // persisted token (the intent='disconnected' gate freezes the
+      // library's `url` dep).
+      expect(MockWebSocket.instances).toHaveLength(countBeforeDisconnect);
+
+      // User-initiated reconnect — must open a fresh socket WITHOUT
+      // the stale token in the URL.
+      act(() => {
+        result.current.reconnect();
+      });
+
+      const reconnectWs =
+        MockWebSocket.instances[MockWebSocket.instances.length - 1];
+      expect(reconnectWs).toBeDefined();
+      expect(MockWebSocket.instances.length).toBeGreaterThan(
+        countBeforeDisconnect,
+      );
+      expect(reconnectWs.url).not.toContain('sessionToken=');
+      expect(reconnectWs.url).not.toContain('stale-token-must-not-leak');
+    });
+
+    it('session-frame after reconnect restores intent to active and persists new token', () => {
+      const { result } = renderHook(() =>
+        useWebSocket({ config: makeConfig() })
+      );
+
+      // Initial connect + session frame (intent='active', token-1).
+      act(() => {
+        MockWebSocket.instances[0].open();
+        MockWebSocket.instances[0].receiveMessage({
+          type: 'session',
+          clientId: 'c1',
+          sessionToken: 'token-1',
+          restored: false,
+        });
+      });
+
+      // Open the session-promoted socket.
+      const promoted =
+        MockWebSocket.instances[MockWebSocket.instances.length - 1];
+      act(() => { promoted.open(); });
+
+      // Disconnect + reconnect cycle.
+      act(() => {
+        result.current.disconnect();
+        MockWebSocket.instances[MockWebSocket.instances.length - 1].triggerClose();
+      });
+      act(() => {
+        result.current.reconnect();
+      });
+
+      const freshWs =
+        MockWebSocket.instances[MockWebSocket.instances.length - 1];
+      // Fresh socket — no token in URL (intent='reconnecting').
+      expect(freshWs.url).not.toContain('sessionToken=');
+
+      // Server issues a brand-new session frame on the fresh socket.
+      // The intent state machine must transition back to 'active' AND
+      // the wrapper must persist the new token (and write through to
+      // sessionStorage so a future reload resumes correctly).
+      act(() => {
+        freshWs.open();
+        freshWs.receiveMessage({
+          type: 'session',
+          clientId: 'c2',
+          sessionToken: 'token-2-fresh',
+          restored: false,
+        });
+      });
+
+      // lib.sessionToken should reflect the new session.
+      expect(result.current.sessionToken).toBe('token-2-fresh');
+      expect(result.current.clientId).toBe('c2');
+
+      // sessionStorage write-through (wrapper-owned persistence).
+      expect(window.sessionStorage.getItem('ws_session_token')).toBe(
+        'token-2-fresh',
+      );
+      expect(window.sessionStorage.getItem('ws_client_id')).toBe('c2');
+
+      // Intent='active' is observable via the post-session-frame
+      // promotion: the next socket the wrapper triggers (via url-memo
+      // recompute) carries the NEW token, not nothing. Verify by
+      // checking the latest socket post-promotion includes the new
+      // token in its URL.
+      const postPromote =
+        MockWebSocket.instances[MockWebSocket.instances.length - 1];
+      expect(postPromote.url).toContain('sessionToken=token-2-fresh');
+    });
   });
 
   describe('cleanup', () => {
