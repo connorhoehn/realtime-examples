@@ -882,7 +882,7 @@ class DistributedWebSocketServer {
                 const allowedRaw = process.env.SERVICE_AUTH_ALLOWED_SERVICES?.trim();
                 const allowedServices = allowedRaw
                     ? allowedRaw.split(',').map((s) => s.trim()).filter(Boolean)
-                    : ['orchestrator', 'oncall-cli'];
+                    : ['orchestrator', 'oncall-cli', 'orgiq-middleware'];
                 const guarded = requireServiceAuthRawHttp(
                     (gReq, gRes) => handlePostmortem(gReq, gRes, { logger: this.logger }),
                     {

@@ -840,7 +840,7 @@ export async function dispatchApiRoute(
     const allowedRaw = process.env.SERVICE_AUTH_ALLOWED_SERVICES?.trim();
     const allowedServices = allowedRaw
         ? allowedRaw.split(',').map((s) => s.trim()).filter(Boolean)
-        : ['orchestrator', 'oncall-cli'];
+        : ['orchestrator', 'oncall-cli', 'orgiq-middleware'];
 
     // The continuation runs only on auth-accept. The body-size cap is
     // checked AFTER auth — a 1MiB+ POST from a valid signer still hits
