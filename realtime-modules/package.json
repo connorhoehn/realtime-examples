@@ -22,6 +22,10 @@
       "types": "./dist/client/index.d.ts",
       "default": "./dist/client/index.js"
     },
+    "./client/ws": {
+      "types": "./dist/client/ws.d.ts",
+      "default": "./dist/client/ws.js"
+    },
     "./adapters/tiptap": {
       "types": "./dist/adapters/tiptap/index.d.ts",
       "default": "./dist/adapters/tiptap/index.js"
