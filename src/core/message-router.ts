@@ -19,7 +19,7 @@ import {
 // Uses require() so CommonJS module resolution path in tsconfig.server.json
 // can find it without needing full NodeNext exports-map support.
 // eslint-disable-next-line @typescript-eslint/no-var-requires
-const { withOperationTimeout, PeriodicSweep } = require('distributed-core') as {
+const { withOperationTimeout, PeriodicSweep, withSpan } = require('distributed-core') as {
   withOperationTimeout: <T>(fn: (signal: AbortSignal) => Promise<T>, timeoutMs: number) => Promise<T>;
   PeriodicSweep: new (opts: {
     intervalMs: number;
@@ -27,6 +27,12 @@ const { withOperationTimeout, PeriodicSweep } = require('distributed-core') as {
     runOnStart?: boolean;
     onError?: (err: unknown) => void;
   }) => { start(): void; stop(): Promise<void> };
+  withSpan: <T>(
+    name: string,
+    attrs: Record<string, string | number | boolean>,
+    fn: (span: { setAttribute: (k: string, v: string | number | boolean) => void }) => T | Promise<T>,
+    opts?: { tracerName?: string },
+  ) => Promise<T>;
 };
 // Timeout constants for Redis publish operations (wave20-d1).
 const REDIS_PUBLISH_TIMEOUT_MS = 5_000;
@@ -619,180 +625,223 @@ class MessageRouter {
 
   /**
    * Send a message to a specific channel with intelligent routing
+   *
+   * Wave 8 Phase 6: wrapped in withSpan('channel.sendToChannel') — RPC-boundary
+   * tracing. Hot enough to be useful but coarse enough not to explode span
+   * volume (called once per publish, not per local-frame fanout).
    */
   async sendToChannel(channel: string, message: any, excludeClientId: string | null = null): Promise<void> {
-    // Wave 8 Phase 6: validation throws → client_error outcome.
+    // Snapshot local subscriber count + payload size BEFORE span body runs so
+    // the attributes reflect the inputs that drove this call, not whatever the
+    // method mutated mid-flight.
+    let _localSubscriberCount = 0;
     try {
-      // ---- wave4-gw-6: catalog validation (zero cost when off) -------------
-      if (this._eventCatalog && this._catalogValidationMode !== 'off') {
-        this._validateFrameAgainstCatalog(channel, message);
-        // wave20-c1: payload validation against pre-loaded declaration schemas.
-        // Only runs when a catalog is attached and validation is not off.
-        // Handles both ws.* per-action declarations and frame-level declarations.
-        const eventType = message && typeof message === 'object'
-          ? (message as any).type : undefined;
-        if (typeof eventType === 'string' && eventType.length > 0) {
-          this._validatePayloadAgainstDeclaration(eventType, message);
-        }
+      const localSubs: any = this.nodeManager.getClientsForChannel(channel);
+      if (localSubs && typeof localSubs.size === 'number') {
+        _localSubscriberCount = localSubs.size;
+      } else if (Array.isArray(localSubs)) {
+        _localSubscriberCount = localSubs.length;
+      } else if (localSubs && typeof localSubs[Symbol.iterator] === 'function') {
+        _localSubscriberCount = Array.from(localSubs).length;
       }
-    } catch (validationErr) {
-      try {
-        // eslint-disable-next-line global-require
-        const m = require('../observability/metrics');
-        if (m && typeof m.recordChannelPublish === 'function') {
-          m.recordChannelPublish('client_error');
-        }
-      } catch (_metricsErr) { /* metrics optional */ }
-      throw validationErr;
-    }
-    // ---------------------------------------------------------------------
+    } catch (_e) { /* never break sendToChannel on metric collection */ }
+    let _messageSizeBytes = 0;
+    try {
+      _messageSizeBytes = Buffer.byteLength(JSON.stringify(message ?? null));
+    } catch (_e) { /* unserializable payload — leave as 0 */ }
 
-    // ---- Wave 4c step 2: owner-aware routing (flag-gated) ----------------
-    const ownershipFlagRaw = process.env.WSG_ENABLE_OWNERSHIP_ROUTING;
-    if (ownershipFlagRaw && String(ownershipFlagRaw).trim().toLowerCase() === 'true') {
-      try {
-        // R5 #3: prefer DI'd service from attachRoomOwnership(); fall
-        // through to the lazy-require cache if no one wired it.
-        const svc = this._roomOwnershipService || this._roomOwnershipServiceCached;
-        if (svc && svc.isEnabled && svc.isEnabled()) {
-          const ownership = svc.getOwner(channel);
-          if (ownership && ownership.isLocal === false) {
-            const peerMessaging = svc.getPeerMessaging && svc.getPeerMessaging();
-            if (peerMessaging && typeof peerMessaging.sendToPeer === 'function') {
-              const peerPayload = buildChannelMessageEnvelope({
-                channel,
-                message,
-                fromNode: this.nodeManager.nodeId,
-                seq: this.getNextSequence(channel),
-                excludeClientId,
-              });
-              try {
-                await peerMessaging.sendToPeer(
-                  ownership.ownerId,
-                  `wsg.channel.${channel}`,
-                  peerPayload,
-                  { deliverySemantics: 'at-least-once' },
-                );
-                // Best-effort metrics.
-                try {
-                  // eslint-disable-next-line global-require
-                  const m = require('../observability/metrics');
-                  if (m && typeof m.recordPeerRoutedOk === 'function') {
-                    m.recordPeerRoutedOk();
-                  }
-                } catch (_metricsErr) { /* metrics optional */ }
-                this.logger.debug && this.logger.debug(
-                  `owner-aware route: delivered to ${ownership.ownerId}`,
-                  { channelId: channel },
-                );
-                // Locally also deliver to any subscribers on
-                // THIS node — the owner is responsible for
-                // its own local fan-out, but the sender's
-                // locally-subscribed clients (if any) still
-                // need the message.
-                this.broadcastToLocalChannel(channel, message, excludeClientId);
-                return;
-              } catch (peerErr: any) {
-                this.logger.warn(
-                  `peer-send to ${ownership.ownerId} failed; falling back to Redis fan-out`,
-                  { channelId: channel, error: peerErr && peerErr.message },
-                );
-                try {
-                  // eslint-disable-next-line global-require
-                  const m = require('../observability/metrics');
-                  if (m && typeof m.recordPeerRoutedFallback === 'function') {
-                    m.recordPeerRoutedFallback();
-                  }
-                } catch (_metricsErr) { /* metrics optional */ }
-                // Fall through to Redis fan-out below.
-              }
-            } else {
-              this.logger.info(
-                `owner-aware route: would forward to ${ownership.ownerId} (peer-send unavailable)`,
-                { channelId: channel },
-              );
+    return withSpan(
+      'channel.sendToChannel',
+      {
+        'rpc.method': 'sendToChannel',
+        'channel.id': channel || '',
+        'channel.subscriber.local_count': _localSubscriberCount,
+        'message.size_bytes': _messageSizeBytes,
+      },
+      async (span) => {
+        let _peerRouted = false;
+
+        // Wave 8 Phase 6: validation throws → client_error outcome.
+        try {
+          // ---- wave4-gw-6: catalog validation (zero cost when off) -----------
+          if (this._eventCatalog && this._catalogValidationMode !== 'off') {
+            this._validateFrameAgainstCatalog(channel, message);
+            // wave20-c1: payload validation against pre-loaded declaration schemas.
+            // Only runs when a catalog is attached and validation is not off.
+            // Handles both ws.* per-action declarations and frame-level declarations.
+            const eventType = message && typeof message === 'object'
+              ? (message as any).type : undefined;
+            if (typeof eventType === 'string' && eventType.length > 0) {
+              this._validatePayloadAgainstDeclaration(eventType, message);
             }
           }
-        } else if (svc === undefined && !this._roomOwnershipService) {
-          this._roomOwnershipServiceCached = null; // pending sentinel
-          // eslint-disable-next-line global-require
-          const { getRoomOwnershipService } = require('../services/room-ownership-service');
-          Promise.resolve()
-            .then(() => getRoomOwnershipService({ logger: this.logger }))
-            .then((resolved: any) => { this._roomOwnershipServiceCached = resolved; })
-            .catch(() => { this._roomOwnershipServiceCached = null; });
+        } catch (validationErr) {
+          try {
+            // eslint-disable-next-line global-require
+            const m = require('../observability/metrics');
+            if (m && typeof m.recordChannelPublish === 'function') {
+              m.recordChannelPublish('client_error');
+            }
+          } catch (_metricsErr) { /* metrics optional */ }
+          throw validationErr;
         }
-      } catch (_e) {
-        // Never let scaffolding break the broadcast path.
-      }
-    }
-    // ---------------------------------------------------------------------
+        // ---------------------------------------------------------------------
 
-    if (!this.redisPublisher || !this.redisAvailable) {
-      // Fallback to local broadcast when Redis is unavailable
-      this.logger.debug(`Redis unavailable, broadcasting to local channel ${channel} only`);
-      try {
-        // eslint-disable-next-line global-require
-        const m = require('../observability/metrics');
-        if (m && typeof m.recordChannelPublish === 'function') {
-          m.recordChannelPublish('success');
-        }
-      } catch (_metricsErr) { /* metrics optional */ }
-      return this.broadcastToLocalChannel(channel, message, excludeClientId) as any;
-    }
-
-    try {
-      // Get nodes that have clients subscribed to this channel
-      const targetNodes = await this.nodeManager.getNodesForChannel(channel);
-
-      if (targetNodes.length === 0) {
-        this.logger.debug('No nodes found for channel', { channel });
-        try {
-          // eslint-disable-next-line global-require
-          const m = require('../observability/metrics');
-          if (m && typeof m.recordChannelPublish === 'function') {
-            m.recordChannelPublish('success');
+        // ---- Wave 4c step 2: owner-aware routing (flag-gated) ----------------
+        const ownershipFlagRaw = process.env.WSG_ENABLE_OWNERSHIP_ROUTING;
+        if (ownershipFlagRaw && String(ownershipFlagRaw).trim().toLowerCase() === 'true') {
+          try {
+            // R5 #3: prefer DI'd service from attachRoomOwnership(); fall
+            // through to the lazy-require cache if no one wired it.
+            const svc = this._roomOwnershipService || this._roomOwnershipServiceCached;
+            if (svc && svc.isEnabled && svc.isEnabled()) {
+              const ownership = svc.getOwner(channel);
+              if (ownership && ownership.isLocal === false) {
+                const peerMessaging = svc.getPeerMessaging && svc.getPeerMessaging();
+                if (peerMessaging && typeof peerMessaging.sendToPeer === 'function') {
+                  const peerPayload = buildChannelMessageEnvelope({
+                    channel,
+                    message,
+                    fromNode: this.nodeManager.nodeId,
+                    seq: this.getNextSequence(channel),
+                    excludeClientId,
+                  });
+                  try {
+                    await peerMessaging.sendToPeer(
+                      ownership.ownerId,
+                      `wsg.channel.${channel}`,
+                      peerPayload,
+                      { deliverySemantics: 'at-least-once' },
+                    );
+                    // Best-effort metrics.
+                    try {
+                      // eslint-disable-next-line global-require
+                      const m = require('../observability/metrics');
+                      if (m && typeof m.recordPeerRoutedOk === 'function') {
+                        m.recordPeerRoutedOk();
+                      }
+                    } catch (_metricsErr) { /* metrics optional */ }
+                    this.logger.debug && this.logger.debug(
+                      `owner-aware route: delivered to ${ownership.ownerId}`,
+                      { channelId: channel },
+                    );
+                    // Locally also deliver to any subscribers on
+                    // THIS node — the owner is responsible for
+                    // its own local fan-out, but the sender's
+                    // locally-subscribed clients (if any) still
+                    // need the message.
+                    this.broadcastToLocalChannel(channel, message, excludeClientId);
+                    _peerRouted = true;
+                    span.setAttribute('channel.peer.routed', true);
+                    return;
+                  } catch (peerErr: any) {
+                    this.logger.warn(
+                      `peer-send to ${ownership.ownerId} failed; falling back to Redis fan-out`,
+                      { channelId: channel, error: peerErr && peerErr.message },
+                    );
+                    try {
+                      // eslint-disable-next-line global-require
+                      const m = require('../observability/metrics');
+                      if (m && typeof m.recordPeerRoutedFallback === 'function') {
+                        m.recordPeerRoutedFallback();
+                      }
+                    } catch (_metricsErr) { /* metrics optional */ }
+                    // Fall through to Redis fan-out below.
+                  }
+                } else {
+                  this.logger.info(
+                    `owner-aware route: would forward to ${ownership.ownerId} (peer-send unavailable)`,
+                    { channelId: channel },
+                  );
+                }
+              }
+            } else if (svc === undefined && !this._roomOwnershipService) {
+              this._roomOwnershipServiceCached = null; // pending sentinel
+              // eslint-disable-next-line global-require
+              const { getRoomOwnershipService } = require('../services/room-ownership-service');
+              Promise.resolve()
+                .then(() => getRoomOwnershipService({ logger: this.logger }))
+                .then((resolved: any) => { this._roomOwnershipServiceCached = resolved; })
+                .catch(() => { this._roomOwnershipServiceCached = null; });
+            }
+          } catch (_e) {
+            // Never let scaffolding break the broadcast path.
           }
-        } catch (_metricsErr) { /* metrics optional */ }
-        return;
-      }
-
-      const routedMessage = buildChannelMessageEnvelope({
-        channel,
-        message,
-        fromNode: this.nodeManager.nodeId,
-        seq: this.getNextSequence(channel),
-        excludeClientId,
-        targetNodes,
-      });
-
-      // Publish to Redis with node targeting (wave20-d1: timeout guard)
-      const _channelPayload = JSON.stringify(routedMessage);
-      await withOperationTimeout(
-        () => this.redisPublisher.publish(channelMessageRedisChannel(channel), _channelPayload),
-        REDIS_PUBLISH_TIMEOUT_MS,
-      );
-
-      this.logger.debug('Message routed to nodes', { channel, targetNodeCount: targetNodes.length });
-      try {
-        // eslint-disable-next-line global-require
-        const m = require('../observability/metrics');
-        if (m && typeof m.recordChannelPublish === 'function') {
-          m.recordChannelPublish('success');
         }
-      } catch (_metricsErr) { /* metrics optional */ }
-    } catch (error: any) {
-      this.logger.error('Failed to route message to channel', { channel, err: error });
-      try {
-        // eslint-disable-next-line global-require
-        const m = require('../observability/metrics');
-        if (m && typeof m.recordChannelPublish === 'function') {
-          m.recordChannelPublish('server_error');
+        // ---------------------------------------------------------------------
+
+        if (!this.redisPublisher || !this.redisAvailable) {
+          // Fallback to local broadcast when Redis is unavailable
+          this.logger.debug(`Redis unavailable, broadcasting to local channel ${channel} only`);
+          try {
+            // eslint-disable-next-line global-require
+            const m = require('../observability/metrics');
+            if (m && typeof m.recordChannelPublish === 'function') {
+              m.recordChannelPublish('success');
+            }
+          } catch (_metricsErr) { /* metrics optional */ }
+          span.setAttribute('channel.peer.routed', _peerRouted);
+          this.broadcastToLocalChannel(channel, message, excludeClientId);
+          return;
         }
-      } catch (_metricsErr) { /* metrics optional */ }
-      // Fallback to local broadcast
-      this.broadcastToLocalChannel(channel, message, excludeClientId);
-    }
+
+        try {
+          // Get nodes that have clients subscribed to this channel
+          const targetNodes = await this.nodeManager.getNodesForChannel(channel);
+
+          if (targetNodes.length === 0) {
+            this.logger.debug('No nodes found for channel', { channel });
+            try {
+              // eslint-disable-next-line global-require
+              const m = require('../observability/metrics');
+              if (m && typeof m.recordChannelPublish === 'function') {
+                m.recordChannelPublish('success');
+              }
+            } catch (_metricsErr) { /* metrics optional */ }
+            span.setAttribute('channel.peer.routed', _peerRouted);
+            return;
+          }
+
+          const routedMessage = buildChannelMessageEnvelope({
+            channel,
+            message,
+            fromNode: this.nodeManager.nodeId,
+            seq: this.getNextSequence(channel),
+            excludeClientId,
+            targetNodes,
+          });
+
+          // Publish to Redis with node targeting (wave20-d1: timeout guard)
+          const _channelPayload = JSON.stringify(routedMessage);
+          await withOperationTimeout(
+            () => this.redisPublisher.publish(channelMessageRedisChannel(channel), _channelPayload),
+            REDIS_PUBLISH_TIMEOUT_MS,
+          );
+
+          this.logger.debug('Message routed to nodes', { channel, targetNodeCount: targetNodes.length });
+          try {
+            // eslint-disable-next-line global-require
+            const m = require('../observability/metrics');
+            if (m && typeof m.recordChannelPublish === 'function') {
+              m.recordChannelPublish('success');
+            }
+          } catch (_metricsErr) { /* metrics optional */ }
+        } catch (error: any) {
+          this.logger.error('Failed to route message to channel', { channel, errorMessage: error && error.message });
+          try {
+            // eslint-disable-next-line global-require
+            const m = require('../observability/metrics');
+            if (m && typeof m.recordChannelPublish === 'function') {
+              m.recordChannelPublish('server_error');
+            }
+          } catch (_metricsErr) { /* metrics optional */ }
+          // Fallback to local broadcast
+          this.broadcastToLocalChannel(channel, message, excludeClientId);
+        }
+        span.setAttribute('channel.peer.routed', _peerRouted);
+      },
+      { tracerName: 'gateway' },
+    );
   }
 
   /**

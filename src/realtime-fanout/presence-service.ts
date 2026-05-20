@@ -54,6 +54,8 @@ import { enforceChannelPermission } from './authz-interceptor';
 import { ErrorCodes, createErrorResponse } from '../utils/error-codes';
 import { recordPresenceShadow, recordPresenceAction } from '../observability/metrics';
 import { SubscriptionTracker } from '../utils/subscription-tracker';
+// Wave 8 Phase 6: tracing for the presence RPC boundary.
+import { withSpan } from 'distributed-core';
 import {
     MAX_METADATA_KEYS,
     MAX_METADATA_SIZE,
@@ -370,42 +372,91 @@ class PresenceService extends LibraryPresenceService {
         clientId: string,
         payload: { status: string; metadata?: any; channels?: string[] },
     ): Promise<void> {
-        recordPresenceAction('setPresence');
-        // Re-do payload validation against the gateway's metadata constants so
-        // the constants/test-mock-friendly path stays identical to the
-        // pre-lift implementation.  validateMetadata in the library uses
-        // its own (env-driven) defaults; gateway uses src/config/constants.
-        const status = payload && payload.status;
-        if (!status) {
-            this.sendError(clientId, 'Status is required');
-            return;
-        }
-        const validStatuses = ['online', 'away', 'busy', 'offline'];
-        if (!validStatuses.includes(status)) {
-            this.sendError(clientId, `Invalid status. Must be one of: ${validStatuses.join(', ')}`);
-            return;
-        }
-        const metadata = validateMetadata(
-            (payload && payload.metadata) || {},
-            this.logger,
+        // Wave 8 Phase 6: RPC-boundary tracing.  The roomId attribute uses
+        // the first channel in the payload (presence entries are pinned to
+        // a single roomId in the registry shadow-write) and falls back to
+        // empty string when no channel was provided.
+        const channelsForSpan = (payload && payload.channels) || [];
+        const roomIdForSpan = channelsForSpan.length > 0 ? channelsForSpan[0] : '';
+        const preExisting: any = this.clientPresence.get(clientId);
+        return withSpan(
+            'presence.setPresence',
+            {
+                'rpc.method': 'setPresence',
+                'channel.id': roomIdForSpan || '',
+                'client.id': clientId || '',
+            },
+            async (span) => {
+                recordPresenceAction('setPresence');
+                // Re-do payload validation against the gateway's metadata constants so
+                // the constants/test-mock-friendly path stays identical to the
+                // pre-lift implementation.  validateMetadata in the library uses
+                // its own (env-driven) defaults; gateway uses src/config/constants.
+                const status = payload && payload.status;
+                if (!status) {
+                    this.sendError(clientId, 'Status is required');
+                    span.setAttribute('presence.outcome', 'noop');
+                    return;
+                }
+                const validStatuses = ['online', 'away', 'busy', 'offline'];
+                if (!validStatuses.includes(status)) {
+                    this.sendError(clientId, `Invalid status. Must be one of: ${validStatuses.join(', ')}`);
+                    span.setAttribute('presence.outcome', 'noop');
+                    return;
+                }
+                const metadata = validateMetadata(
+                    (payload && payload.metadata) || {},
+                    this.logger,
+                );
+                const channels = (payload && payload.channels) || [];
+
+                // Delegate the core state mutation + broadcast to the library by
+                // calling super, then shadow-write the resulting in-memory entry.
+                // PresenceEntry will be stamped with the wrapped router's nodeId
+                // (which we proxied through nodeManager).
+                await super.handleSetPresence(clientId, {
+                    status: status as any,
+                    metadata,
+                    channels,
+                });
+
+                // After super.handleSetPresence completes, the in-memory entry exists.
+                const presenceData = this.clientPresence.get(clientId);
+                if (presenceData) {
+                    await this._shadowWritePresence(clientId, presenceData);
+                }
+
+                // Derive outcome: inserted when there was no prior entry; updated
+                // when there was; noop only if super.* refused to materialise an
+                // entry at all (shouldn't happen post-validation but defended for).
+                let outcome: 'inserted' | 'updated' | 'noop';
+                if (!presenceData) {
+                    outcome = 'noop';
+                } else if (!preExisting) {
+                    outcome = 'inserted';
+                } else {
+                    outcome = 'updated';
+                }
+                span.setAttribute('presence.outcome', outcome);
+
+                // Lightweight divergence probe: when a registry is wired AND the
+                // shadow-write just ran, read the entry back and compare status.
+                // A mismatch signals the registry diverged from in-memory state
+                // — useful operationally to spot dual-write skew.  Never throws;
+                // missing registry / read-failure leaves the attribute as false.
+                if (presenceData && this.presenceRegistry) {
+                    try {
+                        const fromRegistry: any = this._readClientPresenceFromRegistry(clientId);
+                        if (fromRegistry
+                            && typeof fromRegistry.status === 'string'
+                            && fromRegistry.status !== presenceData.status) {
+                            span.setAttribute('presence.entity.divergence', true);
+                        }
+                    } catch (_e) { /* divergence probe is best-effort */ }
+                }
+            },
+            { tracerName: 'gateway' },
         );
-        const channels = (payload && payload.channels) || [];
-
-        // Delegate the core state mutation + broadcast to the library by
-        // calling super, then shadow-write the resulting in-memory entry.
-        // PresenceEntry will be stamped with the wrapped router's nodeId
-        // (which we proxied through nodeManager).
-        await super.handleSetPresence(clientId, {
-            status: status as any,
-            metadata,
-            channels,
-        });
-
-        // After super.handleSetPresence completes, the in-memory entry exists.
-        const presenceData = this.clientPresence.get(clientId);
-        if (presenceData) {
-            await this._shadowWritePresence(clientId, presenceData);
-        }
     }
 
     async handleHeartbeat(clientId: string, data: any): Promise<void> {
