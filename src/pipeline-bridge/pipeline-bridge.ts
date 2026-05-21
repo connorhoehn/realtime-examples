@@ -2,6 +2,18 @@
 import { DEPRECATED_DUAL_EMIT_ALIASES as EC_DEPRECATED_DUAL_EMIT_ALIASES } from '@connorhoehn/event-catalog';
 import { trace, context, SpanStatusCode } from '@opentelemetry/api';
 
+// Uses require() so CommonJS module resolution path in tsconfig.server.json
+// can find it without needing full NodeNext exports-map support.
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { PeriodicSweep } = require('distributed-core') as {
+  PeriodicSweep: new (opts: {
+    intervalMs: number;
+    fn: () => void | Promise<void>;
+    runOnStart?: boolean;
+    onError?: (err: unknown) => void;
+  }) => { start(): void; stop(): Promise<void> };
+};
+
 const BRIDGE_TRACER = trace.getTracer('websocket-gateway');
 
 /**
@@ -276,10 +288,12 @@ class PipelineBridge {
       );
     }
 
-    this._tokenRateTimer = setInterval(() => this._reportTokenRate(), 1000);
-    if (typeof this._tokenRateTimer.unref === 'function') {
-      this._tokenRateTimer.unref();
-    }
+    this._tokenRateTimer = new PeriodicSweep({
+      intervalMs: 1000,
+      fn: () => this._reportTokenRate(),
+      onError: (err) => this.logger.error('[pipeline-bridge] Token rate timer error', err),
+    });
+    this._tokenRateTimer.start();
 
     this._started = true;
     this.logger.info?.('[pipeline-bridge] started');
@@ -301,7 +315,7 @@ class PipelineBridge {
     }
 
     if (this._tokenRateTimer) {
-      clearInterval(this._tokenRateTimer);
+      void this._tokenRateTimer.stop();
       this._tokenRateTimer = null;
     }
 

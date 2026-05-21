@@ -492,14 +492,14 @@ describe('NodeManager — shutdown', () => {
         return r;
     }
 
-    test('clears heartbeat interval and sets it to null', async () => {
+    test('clears heartbeat sweep and sets it to null', async () => {
         const redis = makeFullRedis();
         const nm = new NodeManager(redis, new NoopLogger());
-        nm.heartbeatInterval = setInterval(() => {}, 60000);
+        nm.startHeartbeat();
 
         await nm.shutdown();
 
-        expect(nm.heartbeatInterval).toBeNull();
+        expect(nm.heartbeatSweep).toBeNull();
     });
 
     test('completes without error when redis is null', async () => {
@@ -623,24 +623,24 @@ describe('NodeManager — getNodeInfo', () => {
 // ─── startHeartbeat ───────────────────────────────────────────────────────────
 
 describe('NodeManager — startHeartbeat', () => {
-    test('sets heartbeatInterval to a non-null value', () => {
+    test('sets heartbeatSweep to a non-null value', () => {
         const { nm } = makeManager({ redis: null });
         nm.startHeartbeat();
-        expect(nm.heartbeatInterval).not.toBeNull();
-        clearInterval(nm.heartbeatInterval);
-        nm.heartbeatInterval = null;
+        expect(nm.heartbeatSweep).not.toBeNull();
+        void nm.heartbeatSweep.stop();
+        nm.heartbeatSweep = null;
     });
 
-    test('is idempotent — calling again replaces the old interval', () => {
+    test('is idempotent — calling again replaces the old sweep', () => {
         const { nm } = makeManager({ redis: null });
         nm.startHeartbeat();
-        const first = nm.heartbeatInterval;
+        const first = nm.heartbeatSweep;
         nm.startHeartbeat();
-        const second = nm.heartbeatInterval;
-        // The interval handle has been replaced
+        const second = nm.heartbeatSweep;
+        // The sweep handle has been replaced
         expect(second).not.toBe(first);
-        clearInterval(nm.heartbeatInterval);
-        nm.heartbeatInterval = null;
+        void nm.heartbeatSweep.stop();
+        nm.heartbeatSweep = null;
     });
 });
 

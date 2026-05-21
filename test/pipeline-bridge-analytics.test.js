@@ -81,24 +81,15 @@ describe('PipelineBridge — subscribeAll path (line 266)', () => {
   });
 });
 
-// ── timer.unref not a function (line 276) ────────────────────────────────
+// ── PeriodicSweep token rate timer (was: timer.unref false branch) ────────────
+// PeriodicSweep handles unref() internally; start() should not throw.
 
-describe('PipelineBridge — timer.unref false branch (line 276)', () => {
-  test('start() does not throw when setInterval returns object without unref()', () => {
-    const fakeTimer = { _fakeTimer: true }; // no .unref property
-    const savedSetInterval = global.setInterval;
-    const savedClearInterval = global.clearInterval;
-    global.setInterval = jest.fn().mockReturnValue(fakeTimer);
-    global.clearInterval = jest.fn();
-    try {
-      const es = makeEventSource();
-      const bridge = new PipelineBridge({ eventSource: es, pipelineService: makePipelineService() });
-      expect(() => bridge.start()).not.toThrow();
-      bridge.stop();
-    } finally {
-      global.setInterval = savedSetInterval;
-      global.clearInterval = savedClearInterval;
-    }
+describe('PipelineBridge — PeriodicSweep token rate timer', () => {
+  test('start() does not throw when creating the PeriodicSweep token rate timer', () => {
+    const es = makeEventSource();
+    const bridge = new PipelineBridge({ eventSource: es, pipelineService: makePipelineService() });
+    expect(() => bridge.start()).not.toThrow();
+    bridge.stop();
   });
 });
 

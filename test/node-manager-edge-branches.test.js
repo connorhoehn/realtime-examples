@@ -61,9 +61,9 @@ describe('NodeManager — startHeartbeat interval catch', () => {
     nm.startHeartbeat();
     await jest.advanceTimersByTimeAsync(30000);
 
-    expect(logger.error).toHaveBeenCalledWith('Heartbeat failed:', expect.any(Error));
-    clearInterval(nm.heartbeatInterval);
-    nm.heartbeatInterval = null;
+    expect(logger.error).toHaveBeenCalledWith('Heartbeat error', expect.any(Error));
+    await nm.heartbeatSweep?.stop();
+    nm.heartbeatSweep = null;
   });
 });
 

@@ -8,6 +8,18 @@ import {
 } from '../config/constants';
 import { recordClusterMemberCount } from '../observability/metrics';
 
+// Uses require() so CommonJS module resolution path in tsconfig.server.json
+// can find it without needing full NodeNext exports-map support.
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { PeriodicSweep } = require('distributed-core') as {
+  PeriodicSweep: new (opts: {
+    intervalMs: number;
+    fn: () => void | Promise<void>;
+    runOnStart?: boolean;
+    onError?: (err: unknown) => void;
+  }) => { start(): void; stop(): Promise<void> };
+};
+
 /**
  * Manages node registration, client mapping, and message routing in a distributed WebSocket system
  */
@@ -16,7 +28,7 @@ class NodeManager {
   logger: any;
   nodeId: string;
   nodeInfo: Record<string, any>;
-  heartbeatInterval: ReturnType<typeof setInterval> | null;
+  heartbeatSweep: InstanceType<typeof PeriodicSweep> | null;
   shutdownHandlers: Array<() => Promise<void>>;
   keys: {
     nodes: string;
@@ -36,7 +48,7 @@ class NodeManager {
     this.logger = logger;
     this.nodeId = this.generateNodeId();
     this.nodeInfo = this.getNodeInfo();
-    this.heartbeatInterval = null;
+    this.heartbeatSweep = null;
     this.shutdownHandlers = [];
 
     // Redis key patterns
@@ -140,20 +152,20 @@ class NodeManager {
    * Start sending periodic heartbeat signals
    */
   startHeartbeat(): void {
-    if (this.heartbeatInterval) {
-      clearInterval(this.heartbeatInterval);
+    if (this.heartbeatSweep) {
+      void this.heartbeatSweep.stop();
+      this.heartbeatSweep = null;
     }
 
-    this.heartbeatInterval = setInterval(async () => {
-      try {
+    this.heartbeatSweep = new PeriodicSweep({
+      intervalMs: HEARTBEAT_INTERVAL_MS,
+      fn: async () => {
         await this.updateHeartbeat();
         this._updateClusterMemberGauge();
-      } catch (error: any) {
-        this.logger.error('Heartbeat failed:', error);
-      }
-    }, HEARTBEAT_INTERVAL_MS);
-    // Don't keep the event loop alive just for heartbeats
-    if ((this.heartbeatInterval as any).unref) (this.heartbeatInterval as any).unref();
+      },
+      onError: (err) => this.logger?.error('Heartbeat error', err),
+    });
+    this.heartbeatSweep.start();
   }
 
   /**
@@ -475,10 +487,8 @@ class NodeManager {
     this.logger.info('Shutting down node', { nodeId: this.nodeId });
 
     // Stop heartbeat
-    if (this.heartbeatInterval) {
-      clearInterval(this.heartbeatInterval);
-      this.heartbeatInterval = null;
-    }
+    await this.heartbeatSweep?.stop();
+    this.heartbeatSweep = null;
 
     if (this.redis) {
       try {
