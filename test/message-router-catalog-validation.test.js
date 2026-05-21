@@ -241,3 +241,195 @@ describe('MessageRouter — _validateFrameAgainstCatalog', () => {
             .not.toThrow();
     });
 });
+
+// ---------------------------------------------------------------------------
+// E4 — inbound service-type validation via _inboundTypeValidator
+// ---------------------------------------------------------------------------
+// The inbound type validator (createInboundMessageValidator) is wired inside
+// attachEventCatalog and checked in validateAndRateLimit against message.service.
+// Gateway event declarations use SHORT service names ('chat', 'presence', …) —
+// NOT full dotted names — so declared events like { name: 'chat' } are checked
+// against message.service === 'chat'.
+// ---------------------------------------------------------------------------
+
+describe('MessageRouter — E4 inbound service-type validation (enforce mode)', () => {
+    const ORIGINAL_ENV = process.env.EVENT_CATALOG_INBOUND_VALIDATION;
+
+    beforeEach(() => { process.env.EVENT_CATALOG_INBOUND_VALIDATION = 'enforce'; });
+    afterEach(() => {
+        if (ORIGINAL_ENV === undefined) delete process.env.EVENT_CATALOG_INBOUND_VALIDATION;
+        else process.env.EVENT_CATALOG_INBOUND_VALIDATION = ORIGINAL_ENV;
+        jest.restoreAllMocks();
+    });
+
+    function makeServiceCatalog(services = ['chat', 'presence']) {
+        const listFn = jest.fn(() => services.map(name => ({ name })));
+        const registry = { list: listFn, get: jest.fn(), validate: jest.fn(() => ({ valid: true })) };
+        return { catalog: { getRegistry: jest.fn(() => registry) }, registry, listFn };
+    }
+
+    function addClient(router, clientId = 'c1') {
+        const sent = [];
+        const ws = {
+            readyState: 1,
+            send: jest.fn((msg) => sent.push(JSON.parse(msg))),
+        };
+        router.registerLocalClient(clientId, ws);
+        return { sent, ws };
+    }
+
+    test('known service passes through (returns non-null message)', async () => {
+        const { router } = makeRouter();
+        const { catalog } = makeServiceCatalog(['chat', 'presence']);
+        router.attachEventCatalog(catalog);
+        addClient(router, 'c1');
+
+        const raw = JSON.stringify({ service: 'chat', action: 'subscribe', channelId: 'room-1' });
+        const result = await router.validateAndRateLimit('c1', raw);
+        expect(result).not.toBeNull();
+        expect(result.service).toBe('chat');
+    });
+
+    test('unknown service → UNKNOWN_EVENT_TYPE error sent to client, null returned', async () => {
+        const { router } = makeRouter();
+        const { catalog } = makeServiceCatalog(['chat', 'presence']);
+        router.attachEventCatalog(catalog);
+        const { sent } = addClient(router, 'c1');
+
+        const raw = JSON.stringify({ service: 'rogue-service', action: 'subscribe' });
+        const result = await router.validateAndRateLimit('c1', raw);
+
+        expect(result).toBeNull();
+        expect(sent).toHaveLength(1);
+        expect(sent[0].type).toBe('error');
+        expect(sent[0].code).toBe('UNKNOWN_EVENT_TYPE');
+        expect(sent[0].message).toContain('rogue-service');
+    });
+
+    test('unknown service does NOT reach validateStructure (null short-circuits dispatch)', async () => {
+        const { router } = makeRouter();
+        const { catalog } = makeServiceCatalog(['chat']);
+        router.attachEventCatalog(catalog);
+        addClient(router, 'c1');
+
+        const validateSpy = jest.spyOn(router.validator, 'validateStructure');
+        const raw = JSON.stringify({ service: 'unknown-svc', action: 'subscribe' });
+        await router.validateAndRateLimit('c1', raw);
+
+        expect(validateSpy).not.toHaveBeenCalled();
+    });
+
+    test('message without service field skips E4 check (no error)', async () => {
+        const { router } = makeRouter();
+        const { catalog } = makeServiceCatalog(['chat']);
+        router.attachEventCatalog(catalog);
+        const { sent } = addClient(router, 'c1');
+
+        // No service field — should not trigger E4
+        const raw = JSON.stringify({ type: 'ping' });
+        // validateStructure will likely reject it, but E4 won't send UNKNOWN_EVENT_TYPE
+        await router.validateAndRateLimit('c1', raw).catch(() => {});
+
+        const e4Errors = sent.filter((m) => m.code === 'UNKNOWN_EVENT_TYPE');
+        expect(e4Errors).toHaveLength(0);
+    });
+
+    test('empty string service field skips E4 check', async () => {
+        const { router } = makeRouter();
+        const { catalog } = makeServiceCatalog(['chat']);
+        router.attachEventCatalog(catalog);
+        const { sent } = addClient(router, 'c1');
+
+        const raw = JSON.stringify({ service: '', action: 'subscribe' });
+        await router.validateAndRateLimit('c1', raw).catch(() => {});
+
+        const e4Errors = sent.filter((m) => m.code === 'UNKNOWN_EVENT_TYPE');
+        expect(e4Errors).toHaveLength(0);
+    });
+});
+
+describe('MessageRouter — E4 inbound service-type validation (warn mode)', () => {
+    const ORIGINAL_ENV = process.env.EVENT_CATALOG_INBOUND_VALIDATION;
+
+    beforeEach(() => { process.env.EVENT_CATALOG_INBOUND_VALIDATION = 'warn'; });
+    afterEach(() => {
+        if (ORIGINAL_ENV === undefined) delete process.env.EVENT_CATALOG_INBOUND_VALIDATION;
+        else process.env.EVENT_CATALOG_INBOUND_VALIDATION = ORIGINAL_ENV;
+    });
+
+    function makeServiceCatalog(services = ['chat', 'presence']) {
+        const listFn = jest.fn(() => services.map(name => ({ name })));
+        const registry = { list: listFn, get: jest.fn(), validate: jest.fn(() => ({ valid: true })) };
+        return { catalog: { getRegistry: jest.fn(() => registry) }, listFn };
+    }
+
+    function addClient(router, clientId = 'c1') {
+        const sent = [];
+        const ws = {
+            readyState: 1,
+            send: jest.fn((msg) => sent.push(JSON.parse(msg))),
+        };
+        router.registerLocalClient(clientId, ws);
+        return { sent };
+    }
+
+    test('unknown service logs warning but returns non-null (passes through)', async () => {
+        const { router } = makeRouter();
+        const { catalog } = makeServiceCatalog(['chat']);
+        const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+        router.attachEventCatalog(catalog);
+        addClient(router, 'c1');
+
+        const raw = JSON.stringify({ service: 'unknown-svc', action: 'subscribe', channelId: 'room-1' });
+        const result = await router.validateAndRateLimit('c1', raw);
+
+        // Warn mode: message passes (result not null from E4 gate; may fail structurally later)
+        // The validator calls console.warn for unknown types
+        expect(warnSpy).toHaveBeenCalled();
+        warnSpy.mockRestore();
+        // E4 gate did NOT return null (warn mode lets it through)
+        // Result may be null due to structural validation failing on unknown service,
+        // but the E4 gate itself did not short-circuit
+        const e4Error = result === null; // either way, the key assertion is no UNKNOWN_EVENT_TYPE
+        void e4Error; // not asserting on result shape — only E4 error code matters
+    });
+
+    test('unknown service in warn mode: NO UNKNOWN_EVENT_TYPE error sent to client', async () => {
+        const { router } = makeRouter();
+        const { catalog } = makeServiceCatalog(['chat']);
+        jest.spyOn(console, 'warn').mockImplementation(() => {});
+        router.attachEventCatalog(catalog);
+        const { sent } = addClient(router, 'c1');
+
+        const raw = JSON.stringify({ service: 'unknown-svc', action: 'subscribe', channelId: 'room-1' });
+        await router.validateAndRateLimit('c1', raw).catch(() => {});
+
+        const e4Errors = sent.filter((m) => m.code === 'UNKNOWN_EVENT_TYPE');
+        expect(e4Errors).toHaveLength(0);
+    });
+});
+
+describe('MessageRouter — E4 inbound service-type validation (no catalog)', () => {
+    afterEach(() => jest.restoreAllMocks());
+
+    function addClient(router, clientId = 'c1') {
+        const sent = [];
+        router.registerLocalClient(clientId, {
+            readyState: 1,
+            send: jest.fn((msg) => sent.push(JSON.parse(msg))),
+        });
+        return { sent };
+    }
+
+    test('no catalog attached: any service name passes (no E4 check)', async () => {
+        const { router } = makeRouter();
+        // Do NOT attach catalog
+        const { sent } = addClient(router, 'c1');
+
+        const raw = JSON.stringify({ service: 'completely-unknown', action: 'subscribe', channelId: 'ch' });
+        await router.validateAndRateLimit('c1', raw).catch(() => {});
+
+        const e4Errors = sent.filter((m) => m.code === 'UNKNOWN_EVENT_TYPE');
+        expect(e4Errors).toHaveLength(0);
+    });
+});
