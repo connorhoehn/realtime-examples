@@ -53,7 +53,7 @@ const { PresenceService: LibraryPresenceService } =
 import { enforceChannelPermission } from './authz-interceptor';
 import { ErrorCodes, createErrorResponse } from '../utils/error-codes';
 import { recordPresenceShadow, recordPresenceAction } from '../observability/metrics';
-import { SubscriptionTracker } from '../utils/subscription-tracker';
+import { SubscriptionTracker } from '@connorhoehn/realtime-modules/dist/chat/SubscriptionTracker';
 // Wave 8 Phase 6: tracing for the presence RPC boundary.
 import { withSpan } from 'distributed-core';
 import {
