@@ -134,6 +134,7 @@ import { IngestBridge } from './ingest-bridge/ingest-bridge';
 // Utilities
 import { createDynamoClient } from './utils/dynamo-client';
 import { assertRequiredInProd } from 'distributed-core';
+import { createIdempotencyCache } from './services/idempotency-cache';
 
 // Middleware
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -184,6 +185,7 @@ class DistributedWebSocketServer {
     _eventCatalog: any;
     _eventCatalogShutdown: any;
     _healthHandler: any;
+    _idempotencyCache: ReturnType<typeof createIdempotencyCache> | null;
     // wave20-d2: AdmissionGate backpressure — limits concurrent in-flight
     // WS upgrade + auth operations so a thundering-herd storm of new
     // connections cannot saturate the server before it can respond.
@@ -213,6 +215,7 @@ class DistributedWebSocketServer {
         this.redisPublisher = null;
         this.redisSubscriber = null;
         this.redisConnected = false;
+        this._idempotencyCache = null; // built in connectToRedis once publisher is ready
 
         // HTTP server and WebSocket server
         this.httpServer = null;
@@ -396,6 +399,9 @@ class DistributedWebSocketServer {
 
             this.logger.info('Connected to Redis', { redisUrl: config.redis.url });
             this.redisConnected = true;
+            // Build the idempotency cache backed by the live Redis publisher.
+            // Falls back to InMemoryIdempotencyCache when publisher is null.
+            this._idempotencyCache = createIdempotencyCache(this.redisPublisher);
             return true;
         } catch (error: any) {
             this.logger.error('❌ Redis connection error:', error.message);
@@ -919,6 +925,9 @@ class DistributedWebSocketServer {
                             ? this.services.get('activity')
                             : null,
                         logger: this.logger,
+                        // Redis-backed idempotency cache (built in initializeRedis);
+                        // falls back to in-memory when Redis is unavailable.
+                        idempotency: this._idempotencyCache ?? createIdempotencyCache(null),
                     }).catch((err: any) => {
                         this.logger.error('[api-routes] dispatch failed', { error: err && err.message });
                         try {

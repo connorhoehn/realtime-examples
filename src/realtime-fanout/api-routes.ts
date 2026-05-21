@@ -137,8 +137,8 @@ interface RateLimiterLike {
 }
 
 interface IdempotencyCacheLike {
-    get(key: string): { status: number; body: string } | null;
-    set(key: string, status: number, body: string): void;
+    get(key: string): { status: number; body: string } | null | Promise<{ status: number; body: string } | null>;
+    set(key: string, status: number, body: string): void | Promise<void>;
 }
 
 interface ApiRoutesDeps {
@@ -490,7 +490,7 @@ export async function handleChannelPublish(
                 const idemKey = getIdempotencyKey(req);
                 const idemFullKey = idemKey ? `${serviceId}::${idemKey}` : null;
                 if (idemFullKey && deps.idempotency) {
-                    const cached = deps.idempotency.get(idemFullKey);
+                    const cached = await deps.idempotency.get(idemFullKey);
                     if (cached) {
                         res.writeHead(cached.status, JSON_HEADERS);
                         res.end(cached.body);
@@ -559,7 +559,7 @@ export async function handleChannelPublish(
                 // Done AFTER writeJson so the body we cache is the exact
                 // bytes the proxy-client saw — replays are byte-identical.
                 if (idemFullKey && deps.idempotency) {
-                    deps.idempotency.set(idemFullKey, 200, probe.getBody());
+                    await deps.idempotency.set(idemFullKey, 200, probe.getBody());
                 }
 
                 safeAudit(deps, {

@@ -10,18 +10,20 @@
 //   the same key after the TTL elapses, treats the request as fresh.
 //
 // Scope:
-//   - This cache is process-local. A multi-replica deployment can have
-//     the SAME idempotency-key land on a different pod and re-execute;
-//     a Redis-backed cache is the obvious next step but the per-process
-//     LRU already solves the dominant retry-storm pattern (proxy retries
-//     under transient network failure usually hit the same pod via L4
-//     session affinity).
-//   - Entries are bounded by both a hard `maxEntries` cap AND a TTL
-//     (default 24h). The LRU eviction order is recency-of-set;
-//     `get()` does NOT promote (we want stable ordering for tests +
-//     predictable memory ceilings).
+//   - The in-memory (InMemoryIdempotencyCache) implementation is
+//     process-local: a multi-replica deployment can have the SAME
+//     idempotency-key land on a different pod and re-execute. Use
+//     createIdempotencyCache(redisClient) to get the Redis-backed
+//     implementation (RedisIdempotencyCache) which is shared across
+//     all pods.
+//   - The in-memory implementation is bounded by both a hard `maxEntries`
+//     cap AND a TTL (default 24h). The LRU eviction order is
+//     recency-of-set; `get()` does NOT promote (stable ordering for
+//     tests + predictable memory ceilings).
 //   - Body is stored verbatim as a string. Callers serialize the
 //     response once and pass it in — no JSON re-serialization on hit.
+//   - Key format: `${serviceId}::${idempotencyKey}` — composed by the
+//     caller so cross-service collisions are impossible.
 
 interface CachedResponse {
     /** HTTP status code to replay. */
@@ -44,6 +46,10 @@ export interface IdempotencyCacheOptions {
 const DEFAULT_MAX_ENTRIES = 1024;
 const DEFAULT_TTL_MS = 24 * 60 * 60 * 1000; // 24h
 
+// ---------------------------------------------------------------------------
+// In-memory implementation (process-local, single replica)
+// ---------------------------------------------------------------------------
+
 /**
  * Single-process LRU cache for idempotency-key dedup. Keys are composed
  * by the caller as `${serviceId}::${idempotencyKey}` so a key from
@@ -54,7 +60,7 @@ const DEFAULT_TTL_MS = 24 * 60 * 60 * 1000; // 24h
  * `maxEntries` is exceeded. `get()` returns null for expired entries
  * (and proactively deletes them) so callers don't need to age-check.
  */
-export class IdempotencyCache {
+export class InMemoryIdempotencyCache {
     private readonly entries: Map<string, CachedResponse>;
     private readonly maxEntries: number;
     private readonly ttlMs: number;
@@ -116,4 +122,103 @@ export class IdempotencyCache {
     }
 }
 
-export default IdempotencyCache;
+// ---------------------------------------------------------------------------
+// Redis-backed implementation (shared across replicas)
+// ---------------------------------------------------------------------------
+
+/** Minimal Redis client interface the Redis cache requires. */
+export interface RedisClientLike {
+    get(key: string): Promise<string | null>;
+    set(key: string, value: string, options: { PX: number }): Promise<unknown>;
+}
+
+/**
+ * Redis-backed idempotency cache for multi-replica deployments.
+ *
+ * `get` and `set` are async; the `IdempotencyCacheLike` interface in
+ * api-routes.ts declares both as sync/returning-null, so callers that
+ * use Redis must `await` the results. The existing gateway wire-up in
+ * api-routes.ts already awaits both operations via `await deps.idempotency.get(...)`.
+ *
+ * TTL is enforced by Redis's PX (milliseconds) option — no separate
+ * insertion-time tracking is needed.
+ *
+ * Key format: `idem::${key}` where `key` is already composed by the
+ * caller as `${serviceId}::${idempotencyKey}`.
+ */
+export class RedisIdempotencyCache {
+    private readonly redis: RedisClientLike;
+    private readonly ttlMs: number;
+    private readonly keyPrefix: string;
+
+    constructor(redis: RedisClientLike, options: { ttlMs?: number; keyPrefix?: string } = {}) {
+        this.redis = redis;
+        this.ttlMs = options.ttlMs ?? DEFAULT_TTL_MS;
+        this.keyPrefix = options.keyPrefix ?? 'idem::';
+    }
+
+    private redisKey(key: string): string {
+        return `${this.keyPrefix}${key}`;
+    }
+
+    /**
+     * Look up a cached response by key.
+     * Returns null on miss or any Redis error (fail-open).
+     */
+    async get(key: string): Promise<CachedResponse | null> {
+        try {
+            const raw = await this.redis.get(this.redisKey(key));
+            if (!raw) return null;
+            return JSON.parse(raw) as CachedResponse;
+        } catch {
+            // Fail open — Redis errors should never block the request.
+            return null;
+        }
+    }
+
+    /**
+     * Store a response under `key` with the configured TTL.
+     * Errors are silently swallowed (fail-open).
+     */
+    async set(key: string, status: number, body: string): Promise<void> {
+        try {
+            const value: CachedResponse = { status, body, insertedAt: Date.now() };
+            await this.redis.set(this.redisKey(key), JSON.stringify(value), { PX: this.ttlMs });
+        } catch {
+            // Fail open — Redis errors should never block the request.
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Factory: returns Redis-backed when available, in-memory otherwise
+// ---------------------------------------------------------------------------
+
+/**
+ * Create an idempotency cache, preferring the Redis-backed implementation
+ * when a Redis client is provided.
+ *
+ * @param redisClient - connected Redis client (from `redis.createClient()`).
+ *   Pass null/undefined to fall back to the in-memory LRU.
+ * @param options     - only applied to the in-memory fallback.
+ */
+export function createIdempotencyCache(
+    redisClient?: RedisClientLike | null,
+    options: IdempotencyCacheOptions = {},
+): InMemoryIdempotencyCache | RedisIdempotencyCache {
+    if (redisClient) {
+        return new RedisIdempotencyCache(redisClient, { ttlMs: options.ttlMs });
+    }
+    return new InMemoryIdempotencyCache(options);
+}
+
+// ---------------------------------------------------------------------------
+// Backward-compat aliases
+// ---------------------------------------------------------------------------
+
+/**
+ * @deprecated Use InMemoryIdempotencyCache directly or createIdempotencyCache().
+ */
+export const IdempotencyCache = InMemoryIdempotencyCache;
+
+export default InMemoryIdempotencyCache;
