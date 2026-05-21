@@ -32,7 +32,6 @@
     "cdk.out",
     "frontend",
     "test",
-    "realtime-modules",
     "lambdas/**"
   ]
 }
