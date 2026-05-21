@@ -54,7 +54,7 @@
     "@aws-sdk/client-eventbridge": "^3.1029.0",
     "@aws-sdk/client-ivschat": "^3.1000.0",
     "@connorhoehn/event-catalog": "github:connorhoehnslalom/event-catalog#v0.3.32",
-    "@connorhoehn/realtime-modules": "file:./realtime-modules",
+    "@connorhoehn/realtime-modules": "github:connorhoehn/realtime-modules#v0.3.0",
     "@connorhoehn/service-runtime": "github:connorhoehn/service-runtime#v0.1.29",
     "@opentelemetry/api": "^1.9.1",
     "@opentelemetry/auto-instrumentations-node": "^0.73.0",
