@@ -131,6 +131,7 @@ class PresenceService extends LibraryPresenceService {
     metricsCollector: any;
     presenceRegistry: any;
     isDistributed: boolean;
+    authoritativeReads: boolean;
     _ownershipHandlersRegistered: boolean;
 
     // Mutable timing tunables (tests set these directly).  Kept in sync
@@ -194,6 +195,13 @@ class PresenceService extends LibraryPresenceService {
 
         // Registry shadow-write — always active when a registry is provided.
         this.presenceRegistry = opts.presenceRegistry || null;
+
+        // Authoritative-read flag: when true, reads consult the registry first
+        // and fall back to in-memory maps on miss/error.  When false, reads use
+        // the in-memory maps only (writes always dual-write regardless).
+        this.authoritativeReads = opts.authoritativeReads !== undefined
+            ? !!opts.authoritativeReads
+            : process.env.WSG_PRESENCE_REGISTRY_AUTHORITATIVE === 'true';
 
         // isDistributed flag — preserved in getStats() output.  Always
         // true today because gateway always wires a messageRouter; the
@@ -451,10 +459,10 @@ class PresenceService extends LibraryPresenceService {
         { targetClientId, channel }: { targetClientId?: string; channel?: string },
     ): Promise<void> {
         recordPresenceAction('getPresence');
-        // Registry is always the primary read source; fall back to
-        // in-memory maps on miss.  If no registry is wired, delegate
+        // Registry is the primary read source only when authoritativeReads is
+        // enabled AND a registry is wired.  Flag-OFF (or no registry) delegates
         // entirely to the library's in-memory path.
-        if (!this.presenceRegistry) {
+        if (!this.presenceRegistry || !this.authoritativeReads) {
             return super.handleGetPresence(clientId, { targetClientId, channel });
         }
         try {
@@ -715,6 +723,14 @@ class PresenceService extends LibraryPresenceService {
             ...base,
             isDistributed: this.isDistributed,
         };
+    }
+
+    setPresenceRegistry(registry: any): void {
+        this.presenceRegistry = registry;
+    }
+
+    setAuthoritativeReads(value: any): void {
+        this.authoritativeReads = !!value;
     }
 }
 

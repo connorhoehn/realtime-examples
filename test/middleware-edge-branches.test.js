@@ -52,24 +52,16 @@ describe('authz-middleware — metricsCollector + logger on denial (lines 55, 68
   });
 });
 
-// ── rate-limiter — timer without .unref (line 46 false) ──────────────────────
+// ── rate-limiter — PeriodicSweep construction ─────────────────────────────────
+// (The old setInterval.unref false-branch test was removed when rate-limiter
+// switched to DC's PeriodicSweep, which handles unref internally.)
 
-describe('rate-limiter — timer.unref false branch (line 46)', () => {
-  test('RateLimiter constructor does not throw when setInterval returns object without .unref', () => {
+describe('rate-limiter — PeriodicSweep construction', () => {
+  test('RateLimiter constructor starts PeriodicSweep without throwing', () => {
     const RateLimiter = require('../src/middleware/rate-limiter');
-    const fakeTimer = { _fake: true }; // no .unref
-    const savedSetInterval = global.setInterval;
-    const savedClearInterval = global.clearInterval;
-    global.setInterval = jest.fn().mockReturnValue(fakeTimer);
-    global.clearInterval = jest.fn();
-    try {
-      const rl = new RateLimiter();
-      expect(rl).toBeDefined();
-      rl.destroy?.();
-    } finally {
-      global.setInterval = savedSetInterval;
-      global.clearInterval = savedClearInterval;
-    }
+    const rl = new RateLimiter();
+    expect(rl).toBeDefined();
+    rl.destroy?.();
   });
 });
 
