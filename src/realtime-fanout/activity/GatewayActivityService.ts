@@ -31,6 +31,7 @@
 // other realtime-modules adapters in this tree.
 
 import { retryWithBackoff } from 'distributed-core';
+import { createValidatingPublisher } from '@connorhoehn/event-catalog';
 import {
     ACTIVITY_PUBLISH_MAX_ATTEMPTS,
     ACTIVITY_PUBLISH_BACKOFF_BASE_MS,
@@ -48,6 +49,8 @@ const { ActivityService: LibActivityService } = require('@connorhoehn/realtime-m
 
 interface EventCatalogLike {
     publish(name: string, payload: any): Promise<unknown>;
+    /** Optional — present on the full EventCatalog instance (EC v0.3.32+). */
+    getRegistry?(): import('@connorhoehn/event-catalog').Registry;
 }
 
 interface ActivityLibLogger {
@@ -133,9 +136,24 @@ async function publishToCatalogWithRetry(
     enrichedPayload: ActivityEvent,
     logger: ActivityLibLogger,
 ): Promise<void> {
+    // Wrap the raw publish with schema validation in warn mode so payload
+    // shape violations are surfaced as warnings without blocking delivery.
+    // Falls back to the unwrapped publish when getRegistry() is unavailable
+    // (e.g. in tests that supply a stub catalog without a registry).
+    const rawPublishFn = (payload: ActivityEvent) =>
+        catalog.publish('activity.recorded', payload) as Promise<void>;
+    const validatedPublish = (typeof catalog.getRegistry === 'function')
+        ? createValidatingPublisher(
+            catalog.getRegistry(),
+            'activity.recorded',
+            rawPublishFn,
+            { mode: 'warn' },
+          )
+        : rawPublishFn;
+
     try {
         await retryWithBackoff(
-            () => catalog.publish('activity.recorded', enrichedPayload) as Promise<unknown>,
+            () => validatedPublish(enrichedPayload),
             {
                 maxAttempts: ACTIVITY_PUBLISH_MAX_ATTEMPTS,
                 initialDelayMs: ACTIVITY_PUBLISH_BACKOFF_BASE_MS,
