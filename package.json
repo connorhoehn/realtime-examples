@@ -21,7 +21,8 @@
     "check:contract-test-sync": "node scripts/check-contract-test-sync.mjs",
     "check:produced-snapshot": "bash scripts/contract-test.sh",
     "lint": "eslint 'src/**/*.ts' 'test/**/*.ts' 'test/**/*.js'",
-    "lint:fix": "eslint 'src/**/*.ts' 'test/**/*.ts' 'test/**/*.js' --fix"
+    "lint:fix": "eslint 'src/**/*.ts' 'test/**/*.ts' 'test/**/*.js' --fix",
+    "test:integration": "NODE_OPTIONS=--max-old-space-size=4096 npx jest --config jest.integration.config.cjs --maxWorkers=2"
   },
   "devDependencies": {
     "@eslint/js": "^9.0.0",
