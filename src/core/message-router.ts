@@ -4,6 +4,10 @@ import { ValidationError, MessageValidator } from '../validators/message-validat
 import RateLimiter from '../middleware/rate-limiter';
 import { BROADCAST_BATCH_SIZE } from '../config/constants';
 import {
+  createInboundMessageValidator,
+  resolveInboundValidationMode,
+} from '../observability/inbound-message-validator';
+import {
   buildChannelMessageEnvelope,
   channelMessageRedisChannel,
   channelMessageEnvelopeSchema,
@@ -111,6 +115,11 @@ class MessageRouter {
     thrown: number;
   };
   _inboundValidator: any;
+  // ---- E4: inbound WS message type validation against event-catalog -------
+  // Predicate built once in attachEventCatalog() from the catalog registry
+  // snapshot. Checks message.service (the inbound "type") against declared
+  // events. Mode controlled by EVENT_CATALOG_INBOUND_VALIDATION env var.
+  _inboundTypeValidator: ((messageType: string) => boolean) | null;
   // ---- wave20-c1: outbound signal payload validation ----------------------
   // Pre-loaded schemas from all registered EventDeclarations that carry a
   // non-empty `schema` field. Populated at attachEventCatalog() time.
@@ -215,6 +224,10 @@ class MessageRouter {
     // (the Redis pub/sub envelope shape) against the canonical JSON schema.
     // Warn-only — never rejects; purpose is drift detection.
     this._inboundValidator = new JsonSchemaValidator();
+
+    // ---- E4: inbound WS message type validation against event-catalog ------
+    // Wired in attachEventCatalog(); null until the catalog is ready.
+    this._inboundTypeValidator = null;
 
     // ---- wave20-c1: outbound signal payload validation --------------
     // Pre-loaded at attachEventCatalog() time from declaration.schema fields.
@@ -522,6 +535,24 @@ class MessageRouter {
         }
       }
       // ---------------------------------------------------------------
+
+      // ---- E4: inbound WS message type validation (event-catalog) ----------
+      // Check the message.service field (the inbound "type") against the
+      // declared event catalog. Only runs when the catalog is attached and
+      // EVENT_CATALOG_INBOUND_VALIDATION != 'off'. In warn mode: logs unknown
+      // types, proceeds. In enforce mode: rejects with UNKNOWN_EVENT_TYPE error.
+      if (this._inboundTypeValidator && message && typeof message === 'object') {
+        const inboundService = message.service;
+        if (typeof inboundService === 'string' && inboundService.length > 0) {
+          const allowed = this._inboundTypeValidator(inboundService);
+          if (!allowed) {
+            this.sendError(clientId, 'UNKNOWN_EVENT_TYPE',
+              `Unknown event type: '${inboundService}' is not registered in the event catalog`);
+            return null;
+          }
+        }
+      }
+      // -----------------------------------------------------------------------
 
       // Validate structure (service + action required, service whitelist)
       this.validator.validateStructure(message);
@@ -1175,10 +1206,17 @@ class MessageRouter {
       );
     }
 
+    // ---- E4: build inbound type validator from catalog snapshot ------------
+    // Reuse the already-built _catalogDeclaredEvents snapshot so we don't call
+    // getRegistry() a second time (preserves the idempotence contract in tests).
+    const inboundMode = resolveInboundValidationMode();
+    this._inboundTypeValidator = createInboundMessageValidator(this._catalogDeclaredEvents, inboundMode);
+
     this.logger.info && this.logger.info(
       'EventCatalog attached for outgoing frame validation',
       {
         mode: this._catalogValidationMode,
+        inboundValidationMode: inboundMode,
         declaredEventCount: this._catalogDeclaredEvents
           ? this._catalogDeclaredEvents.size : 'unknown',
         payloadSchemaCount: this._declarationSchemas.size,
