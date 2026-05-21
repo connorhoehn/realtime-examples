@@ -1,6 +1,6 @@
 'use strict';
 
-const { SubscriptionTracker } = require('../src/utils/subscription-tracker');
+const { SubscriptionTracker } = require('@connorhoehn/realtime-modules/chat');
 
 describe('SubscriptionTracker', () => {
     describe('Map compatibility', () => {
