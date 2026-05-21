@@ -24,6 +24,7 @@
 // sustained) without an enforcement benefit until strict-mode lands
 // (Wave 3). Re-evaluate when EC strict mode is on.
 
+import { PeriodicSweep } from 'distributed-core';
 import {
     ALL_DECLARATIONS,
     GATEWAY_EVENT_DECLARATIONS,
@@ -134,7 +135,7 @@ async function start({
         }
     }
 
-    let driftTimer: ReturnType<typeof setInterval> | null = null;
+    let driftTimer: PeriodicSweep | null = null;
 
     try {
         await declareGatewayEvents(catalog);
@@ -169,28 +170,28 @@ async function start({
             && fingerprintMap.size > 0
         ) {
             const wsFrameNames = WS_FRAME_DECLARATIONS.map((d) => d.name as string);
-            driftTimer = setInterval(async () => {
-                for (const eventName of wsFrameNames) {
-                    const localFp = fingerprintMap.get(eventName);
-                    if (!localFp) continue;
-                    try {
-                        const remoteFp: string | null = await catalog.getSchemaFingerprint(eventName);
-                        if (remoteFp !== null && remoteFp !== localFp) {
-                            logger.warn(
-                                `[event-catalog] schema drift detected for ${eventName}: `
-                                + `local=${localFp} remote=${remoteFp}`,
-                                { eventName, local: localFp, remote: remoteFp },
-                            );
+            driftTimer = new PeriodicSweep({
+                intervalMs: 60_000,
+                fn: async () => {
+                    for (const eventName of wsFrameNames) {
+                        const localFp = fingerprintMap.get(eventName);
+                        if (!localFp) continue;
+                        try {
+                            const remoteFp: string | null = await catalog.getSchemaFingerprint(eventName);
+                            if (remoteFp !== null && remoteFp !== localFp) {
+                                logger.warn(
+                                    `[event-catalog] schema drift detected for ${eventName}: `
+                                    + `local=${localFp} remote=${remoteFp}`,
+                                    { eventName, local: localFp, remote: remoteFp },
+                                );
+                            }
+                        } catch {
+                            // Non-fatal — remote may be temporarily unreachable.
                         }
-                    } catch {
-                        // Non-fatal — remote may be temporarily unreachable.
                     }
-                }
-            }, 60_000);
-            // Allow the timer to be GC'd if the process wants to exit.
-            if (typeof driftTimer.unref === 'function') {
-                driftTimer.unref();
-            }
+                },
+            });
+            driftTimer.start();
         }
     } catch (err: any) {
         logger.warn('[event-catalog] declareGatewayEvents failed', {
@@ -200,7 +201,7 @@ async function start({
 
     async function shutdown(): Promise<void> {
         if (driftTimer !== null) {
-            clearInterval(driftTimer);
+            await driftTimer.stop();
             driftTimer = null;
         }
         try {

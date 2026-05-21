@@ -1,6 +1,6 @@
 // middleware/rate-limiter.ts
 
-import { TokenBucket } from 'distributed-core';
+import { TokenBucket, PeriodicSweep } from 'distributed-core';
 import { ErrorCodes } from '../utils/error-codes';
 import {
     RATE_LIMITS,
@@ -81,7 +81,7 @@ class RateLimiter {
     private clients: Map<string, Map<string, RateBucket>>;
     /** Phase 53 — per-user bucket store, keyed by `${userId}::${messageType}`. */
     private users: Map<string, Map<string, RateBucket>>;
-    private _cleanupInterval: any;
+    private _cleanupInterval: PeriodicSweep;
 
     constructor(logger: any) {
         this.logger = logger;
@@ -96,10 +96,11 @@ class RateLimiter {
         this.users = new Map();
 
         // Periodic cleanup of stale entries
-        this._cleanupInterval = setInterval(() => this._cleanup(), RATE_LIMIT_CLEANUP_INTERVAL_MS);
-        if (this._cleanupInterval.unref) {
-            this._cleanupInterval.unref(); // Don't prevent process exit
-        }
+        this._cleanupInterval = new PeriodicSweep({
+            intervalMs: RATE_LIMIT_CLEANUP_INTERVAL_MS,
+            fn: () => this._cleanup(),
+        });
+        this._cleanupInterval.start();
     }
 
     /**
@@ -297,7 +298,7 @@ class RateLimiter {
      * Stop the cleanup interval (for graceful shutdown / tests).
      */
     destroy(): void {
-        clearInterval(this._cleanupInterval);
+        void this._cleanupInterval.stop();
     }
 }
 

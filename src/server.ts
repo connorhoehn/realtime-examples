@@ -34,7 +34,7 @@ import { matchApiRoute, dispatchApiRoute } from './realtime-fanout/api-routes';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const eventCatalogSetup = require('./observability/event-catalog-setup') as any;
 import { makeHealthHandler } from '@connorhoehn/service-runtime';
-import { AdmissionGate, verifySignature as dcVerifySignature, withSpan } from 'distributed-core';
+import { AdmissionGate, verifySignature as dcVerifySignature, withSpan, PeriodicSweep } from 'distributed-core';
 import { DescribeTableCommand } from '@aws-sdk/client-dynamodb';
 import { tableName } from './lib/ddb-table-name';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -160,7 +160,7 @@ class DistributedWebSocketServer {
     services: Map<string, any>;
     authMiddleware: any;
     metricsCollector: any;
-    metricsInterval: any;
+    metricsInterval: PeriodicSweep | null;
     redisPublisher: any;
     redisSubscriber: any;
     redisConnected: boolean;
@@ -338,11 +338,14 @@ class DistributedWebSocketServer {
         this.setupWebSocketServer();
 
         // Start metrics emission
-        this.metricsInterval = setInterval(() => {
-            this.metricsCollector.flush();
-            this.logger.info('Metrics emitted to CloudWatch', this.metricsCollector.getMetricsSummary());
-        }, METRICS_FLUSH_INTERVAL_MS);
-        if (this.metricsInterval.unref) this.metricsInterval.unref();
+        this.metricsInterval = new PeriodicSweep({
+            intervalMs: METRICS_FLUSH_INTERVAL_MS,
+            fn: () => {
+                this.metricsCollector.flush();
+                this.logger.info('Metrics emitted to CloudWatch', this.metricsCollector.getMetricsSummary());
+            },
+        });
+        this.metricsInterval.start();
 
         // Add cleanup handler to node manager
         this.nodeManager.addShutdownHandler(() => this.cleanup());
@@ -1859,7 +1862,7 @@ class DistributedWebSocketServer {
         }
 
         if (this.metricsInterval) {
-            clearInterval(this.metricsInterval);
+            await this.metricsInterval.stop();
             this.metricsInterval = null;
         }
 
