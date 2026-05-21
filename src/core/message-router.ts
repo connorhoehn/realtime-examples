@@ -38,6 +38,10 @@ const { withOperationTimeout, PeriodicSweep, withSpan } = require('distributed-c
     opts?: { tracerName?: string },
   ) => Promise<T>;
 };
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { wsSend } = require('distributed-core/transport') as {
+  wsSend: (ws: import('ws'), data: string) => void;
+};
 // Timeout constants for Redis publish operations (wave20-d1).
 const REDIS_PUBLISH_TIMEOUT_MS = 5_000;
 const REDIS_SUBSCRIBE_TIMEOUT_MS = 5_000;
@@ -1560,7 +1564,7 @@ class MessageRouter {
     if (client && client.ws.readyState === 1) { // WebSocket.OPEN
       try {
         const messageStr = typeof message === 'string' ? message : JSON.stringify(message);
-        client.ws.send(messageStr);
+        wsSend(client.ws, messageStr);
         return true;
       } catch (error: any) {
         this.logger.error('Failed to send to local client', { clientId, errorMessage: error && error.message });

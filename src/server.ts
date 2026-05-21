@@ -35,6 +35,7 @@ import { matchApiRoute, dispatchApiRoute } from './realtime-fanout/api-routes';
 const eventCatalogSetup = require('./observability/event-catalog-setup') as any;
 import { makeHealthHandler } from '@connorhoehn/service-runtime';
 import { AdmissionGate, verifySignature as dcVerifySignature, withSpan, PeriodicSweep } from 'distributed-core';
+import { attachWsHeartbeat } from 'distributed-core/transport';
 import { DescribeTableCommand } from '@aws-sdk/client-dynamodb';
 import { tableName } from './lib/ddb-table-name';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -1173,16 +1174,7 @@ class DistributedWebSocketServer {
                     }
                 }
 
-                const pingInterval = setInterval(() => {
-                    if (ws.readyState === (WebSocket as any).OPEN) {
-                        ws.ping();
-                        this.logger.debug('[keepalive] Ping sent to client', { clientId });
-                    }
-                }, KEEPALIVE_INTERVAL_MS);
-
-                ws.on('pong', () => {
-                    this.logger.debug('[keepalive] Pong received from client', { clientId });
-                });
+                const cleanupHeartbeat = attachWsHeartbeat(ws, KEEPALIVE_INTERVAL_MS);
 
                 ws.on('message', async (message: any) => {
                     try {
@@ -1204,7 +1196,7 @@ class DistributedWebSocketServer {
                 });
 
                 ws.on('close', (code: number, reason: any) => {
-                    clearInterval(pingInterval);
+                    cleanupHeartbeat();
                     this.metricsCollector.recordConnection(-1);
                     promMetrics.recordConnection(-1);
                     promMetrics.recordDisconnect(code);
@@ -1224,7 +1216,7 @@ class DistributedWebSocketServer {
                 });
 
                 ws.on('error', (error: any) => {
-                    clearInterval(pingInterval);
+                    cleanupHeartbeat();
                     this.metricsCollector.recordConnection(-1);
                     promMetrics.recordConnection(-1);
                     metadata.log.error({ error: error.message }, 'WebSocket error');
