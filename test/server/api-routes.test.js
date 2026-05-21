@@ -24,6 +24,7 @@ const {
     handlePresenceQuery,
     handleChatHistory,
     handleActivityHistory,
+    handleActivityDlq,
     _internal,
 } = require('../../src/realtime-fanout/api-routes');
 
@@ -106,6 +107,7 @@ describe('matchApiRoute — URL → kind dispatch', () => {
         ['GET',  '/api/presence/room-1',                { kind: 'presence-query',    channel: 'room-1' }],
         ['GET',  '/api/chat/room-1/history',            { kind: 'chat-history',      channel: 'room-1' }],
         ['GET',  '/api/activity/room-1/history',        { kind: 'activity-history',  channel: 'room-1' }],
+        ['GET',  '/api/activity/dlq',                   { kind: 'activity-dlq' }],
     ])('matches %s %s → %p', (method, url, expected) => {
         expect(matchApiRoute(method, url)).toEqual(expected);
     });
@@ -646,5 +648,104 @@ describe('dispatchApiRoute — service-auth gating', () => {
         );
         expect(res.calls.writeHead.status).toBe(400);
         expect(JSON.parse(res.calls.body).error.code).toBe('BAD_REQUEST');
+    });
+});
+
+// ─── handleActivityDlq ───────────────────────────────────────────────
+
+describe('GET /api/activity/dlq — handleActivityDlq', () => {
+    // Build a minimal DLQ-manager stub without importing the real DLQManager.
+    function makeDlqManagerStub(records = []) {
+        return {
+            list: jest.fn(async () => records),
+            append: jest.fn(async () => {}),
+        };
+    }
+
+    // Build an activityService stub that exposes getDlqManager().
+    function makeActivityServiceWithDlq(records = []) {
+        return {
+            historyStore: { list: jest.fn(async () => []) },
+            getDlqManager: jest.fn(() => makeDlqManagerStub(records)),
+        };
+    }
+
+    test('returns 200 + { records: [] } when DLQ is empty', async () => {
+        const deps = makeDeps({ activityService: makeActivityServiceWithDlq([]) });
+        const res = createStubResponse();
+        await handleActivityDlq(makeReq(), res, deps);
+        expect(res.calls.writeHead.status).toBe(200);
+        const body = JSON.parse(res.calls.body);
+        expect(body).toHaveProperty('records');
+        expect(body.records).toEqual([]);
+    });
+
+    test('returns 200 + records array with correct shape', async () => {
+        const records = [
+            {
+                id: 'abc-123',
+                eventName: 'activity.recorded',
+                payload: { eventType: 'doc.created', userId: 'u-1' },
+                reason: 'VALIDATION_FAILED',
+                errorMessage: 'field missing',
+                enqueuedAt: '2026-05-21T00:00:00Z',
+                retryCount: 0,
+            },
+        ];
+        const deps = makeDeps({ activityService: makeActivityServiceWithDlq(records) });
+        const res = createStubResponse();
+        await handleActivityDlq(makeReq(), res, deps);
+        expect(res.calls.writeHead.status).toBe(200);
+        const body = JSON.parse(res.calls.body);
+        expect(body.records).toHaveLength(1);
+        expect(body.records[0].eventName).toBe('activity.recorded');
+        expect(body.records[0].reason).toBe('VALIDATION_FAILED');
+        expect(body.records[0]).toHaveProperty('payload');
+    });
+
+    test('returns 503 when activityService is null', async () => {
+        const deps = makeDeps({ activityService: null });
+        const res = createStubResponse();
+        await handleActivityDlq(makeReq(), res, deps);
+        expect(res.calls.writeHead.status).toBe(503);
+        expect(JSON.parse(res.calls.body).error.code).toBe('SERVICE_UNAVAILABLE');
+    });
+
+    test('returns 503 when activityService lacks getDlqManager', async () => {
+        // Plain historyStore-only service (no DLQ wired).
+        const deps = makeDeps({
+            activityService: { historyStore: { list: jest.fn(async () => []) } },
+        });
+        const res = createStubResponse();
+        await handleActivityDlq(makeReq(), res, deps);
+        expect(res.calls.writeHead.status).toBe(503);
+        expect(JSON.parse(res.calls.body).error.code).toBe('SERVICE_UNAVAILABLE');
+    });
+
+    test('returns 500 when dlqManager.list() throws', async () => {
+        const activityService = {
+            historyStore: { list: jest.fn(async () => []) },
+            getDlqManager: jest.fn(() => ({
+                list: jest.fn(async () => { throw new Error('store exploded'); }),
+                append: jest.fn(async () => {}),
+            })),
+        };
+        const deps = makeDeps({ activityService });
+        const res = createStubResponse();
+        await handleActivityDlq(makeReq(), res, deps);
+        expect(res.calls.writeHead.status).toBe(500);
+        expect(JSON.parse(res.calls.body).error.code).toBe('INTERNAL_ERROR');
+    });
+
+    test('matchApiRoute routes GET /api/activity/dlq to activity-dlq kind', () => {
+        expect(matchApiRoute('GET', '/api/activity/dlq')).toEqual({ kind: 'activity-dlq' });
+    });
+
+    test('GET /api/activity/dlq does NOT match activity-history', () => {
+        // Regression guard: dlq must not accidentally match the /history suffix check.
+        const match = matchApiRoute('GET', '/api/activity/dlq');
+        expect(match).not.toBeNull();
+        expect(match.kind).toBe('activity-dlq');
+        expect(match.kind).not.toBe('activity-history');
     });
 });

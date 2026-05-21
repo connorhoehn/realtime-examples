@@ -353,6 +353,109 @@ describe('GatewayActivityService — partial-failure semantics', () => {
     });
 });
 
+// ---------------------------------------------------------------------------
+// DLQ integration tests (EC v0.3.36)
+// ---------------------------------------------------------------------------
+
+describe('GatewayActivityService — DLQ via onValidationError', () => {
+    test('getDlqManager() is available on every instance', () => {
+        const { svc } = makeService();
+        expect(typeof svc.getDlqManager).toBe('function');
+        const mgr = svc.getDlqManager();
+        expect(mgr).toBeDefined();
+        expect(typeof mgr.list).toBe('function');
+        expect(typeof mgr.append).toBe('function');
+    });
+
+    test('valid publish: no DLQ record appended', async () => {
+        const { svc, router } = makeService();
+        // Registry whose validate() always returns valid — onValidationError never fires.
+        const catalogCalls = [];
+        const fakeRegistry = {
+            validate: (_name, _payload) => ({ valid: true }),
+        };
+        svc.setEventCatalog({
+            publish: async (name, payload) => { catalogCalls.push({ name, payload }); },
+            getRegistry: () => fakeRegistry,
+        });
+        router._clientData['c1'] = { userContext: { userId: 'u-1' } };
+
+        await svc.handleAction('c1', 'publish', { event: { eventType: 'doc.created' } });
+        await new Promise((r) => setTimeout(r, 20));
+
+        const records = await svc.getDlqManager().list();
+        expect(records).toHaveLength(0);
+        expect(catalogCalls).toHaveLength(1);
+    });
+
+    test('DLQ list returns records with correct shape when validator fires onValidationError', async () => {
+        const { svc, router } = makeService();
+        // Registry whose validate() always returns invalid — exercises
+        // the onValidationError → dlqManager.append path without a real EC schema.
+        const fakeRegistry = {
+            validate: (_name, _payload) => ({
+                valid: false,
+                errors: [{ message: 'field "eventType" must be a string' }],
+            }),
+        };
+        svc.setEventCatalog({
+            // publish still called in 'warn' mode even after validation failure
+            publish: async () => { /* allow through */ },
+            getRegistry: () => fakeRegistry,
+        });
+        router._clientData['c1'] = { userContext: { userId: 'u-1' } };
+
+        await svc.handleAction('c1', 'publish', { event: { eventType: 'doc.created' } });
+        await new Promise((r) => setTimeout(r, 20));
+
+        const records = await svc.getDlqManager().list();
+        // DLQ must have captured the validation failure.
+        expect(records).toHaveLength(1);
+        const rec = records[0];
+        expect(rec).toHaveProperty('eventName', 'activity.recorded');
+        expect(rec).toHaveProperty('payload');
+        expect(rec).toHaveProperty('reason', 'VALIDATION_FAILED');
+        // Either way the service itself did not throw and the broadcast went out.
+        expect(router.channelSends).toHaveLength(1);
+    });
+
+    test('DLQ holds multiple entries and list() returns them all', async () => {
+        // Directly call getDlqManager().append() to verify multi-entry storage.
+        const { svc } = makeService();
+        const mgr = svc.getDlqManager();
+        await mgr.append('evt.a', { x: 1 }, 'VALIDATION_FAILED', 'err-a');
+        await mgr.append('evt.b', { x: 2 }, 'VALIDATION_FAILED', 'err-b');
+
+        const records = await mgr.list();
+        expect(records).toHaveLength(2);
+        expect(records.map((r) => r.eventName)).toEqual(
+            expect.arrayContaining(['evt.a', 'evt.b']),
+        );
+        expect(records.map((r) => r.reason)).toEqual(
+            expect.arrayContaining(['VALIDATION_FAILED', 'VALIDATION_FAILED']),
+        );
+        expect(records[0]).toHaveProperty('payload');
+        expect(records[0]).toHaveProperty('enqueuedAt');
+    });
+
+    test('catalog without getRegistry(): DLQ stays empty (raw publish fallback)', async () => {
+        const { svc, router } = makeService();
+        const catalogCalls = [];
+        // No getRegistry — falls back to rawPublishFn, onValidationError never fires.
+        svc.setEventCatalog({
+            publish: async (name, payload) => { catalogCalls.push({ name, payload }); },
+        });
+        router._clientData['c1'] = { userContext: { userId: 'u-1' } };
+
+        await svc.handleAction('c1', 'publish', { event: { eventType: 'doc.created' } });
+        await new Promise((r) => setTimeout(r, 20));
+
+        expect(catalogCalls).toHaveLength(1);
+        const records = await svc.getDlqManager().list();
+        expect(records).toHaveLength(0);
+    });
+});
+
 describe('GatewayActivityService — EC bridge wrapping correctness', () => {
     test('every publish exercises BOTH library persistence and EC publish with identical payload', async () => {
         const router = new MockRouter();

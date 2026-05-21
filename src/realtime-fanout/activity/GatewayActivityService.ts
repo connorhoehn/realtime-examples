@@ -32,6 +32,17 @@
 
 import { retryWithBackoff } from 'distributed-core';
 import { createValidatingPublisher } from '@connorhoehn/event-catalog';
+// Subpath import uses require-cast with a structural type because tsconfig uses
+// moduleResolution: 'node' which does not honour package.json `exports` maps.
+// Mirrors the pattern used by realtime-modules adapters in this tree.
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { DLQManager, InMemoryDLQStore } = require('@connorhoehn/event-catalog/dlq') as {
+    DLQManager: new (store: { append(record: any): Promise<void>; list(opts?: any): Promise<any[]>; delete(id: string): Promise<void>; clear(eventName?: string): Promise<void>; }) => {
+        append(eventName: string, payload: unknown, reason: string, errorMessage?: string): Promise<void>;
+        list(opts?: any): Promise<Array<{ id: string; eventName: string; payload: unknown; reason: string; errorMessage?: string; enqueuedAt: string; retryCount: number }>>;
+    };
+    InMemoryDLQStore: new (maxEntries?: number) => { append(record: any): Promise<void>; list(opts?: any): Promise<any[]>; delete(id: string): Promise<void>; clear(eventName?: string): Promise<void>; };
+};
 import {
     ACTIVITY_PUBLISH_MAX_ATTEMPTS,
     ACTIVITY_PUBLISH_BACKOFF_BASE_MS,
@@ -91,6 +102,7 @@ interface GatewayActivityServiceOpts {
 function wrapHistoryStoreWithCatalog(
     inner: ActivityHistoryStoreContract,
     getLogger: () => ActivityLibLogger,
+    dlqManager: InstanceType<typeof DLQManager>,
 ): { store: ActivityHistoryStoreContract; setCatalog: (c: EventCatalogLike | null) => void } {
     let catalog: EventCatalogLike | null = null;
     const store: ActivityHistoryStoreContract = {
@@ -105,7 +117,7 @@ function wrapHistoryStoreWithCatalog(
             // after construction (preserves the in-tree behaviour the
             // pre-lift activity-service tests relied on).
             if (catalog && typeof catalog.publish === 'function') {
-                publishToCatalogWithRetry(catalog, event, getLogger()).catch(() => { /* swallowed */ });
+                publishToCatalogWithRetry(catalog, event, getLogger(), dlqManager).catch(() => { /* swallowed */ });
             }
             await inner.append(channelId, event);
         },
@@ -135,6 +147,7 @@ async function publishToCatalogWithRetry(
     catalog: EventCatalogLike,
     enrichedPayload: ActivityEvent,
     logger: ActivityLibLogger,
+    dlqManager?: InstanceType<typeof DLQManager>,
 ): Promise<void> {
     // Wrap the raw publish with schema validation in warn mode so payload
     // shape violations are surfaced as warnings without blocking delivery.
@@ -147,7 +160,14 @@ async function publishToCatalogWithRetry(
             catalog.getRegistry(),
             'activity.recorded',
             rawPublishFn,
-            { mode: 'warn' },
+            {
+                mode: 'warn',
+                onValidationError: (eventName: string, errors: string[], payload: unknown) => {
+                    if (dlqManager) {
+                        void dlqManager.append(eventName, payload, 'VALIDATION_FAILED', errors.join('; '));
+                    }
+                },
+            },
           )
         : rawPublishFn;
 
@@ -188,6 +208,7 @@ async function publishToCatalogWithRetry(
  */
 export class GatewayActivityService extends LibActivityService {
     private readonly _setCatalog: (c: EventCatalogLike | null) => void;
+    private readonly dlqManager: InstanceType<typeof DLQManager>;
 
     constructor(opts: GatewayActivityServiceOpts) {
         // Wrap the caller-supplied history store BEFORE handing it to
@@ -201,6 +222,7 @@ export class GatewayActivityService extends LibActivityService {
             // entirely (better than throwing at startup).
             super(opts);
             this._setCatalog = () => { /* no historyStore wired — no-op */ };
+            this.dlqManager = new DLQManager(new InMemoryDLQStore(200));
             return;
         }
         // We need `this.logger` (which the lib sets in its ctor) to be
@@ -209,9 +231,11 @@ export class GatewayActivityService extends LibActivityService {
         // But we can't reference `this` before `super(...)`, so we
         // declare a tmp ref the closure can read AFTER super() runs.
         const self: { logger?: ActivityLibLogger } = {};
+        const dlqManager = new DLQManager(new InMemoryDLQStore(200)); // 200-entry ring
         const { store, setCatalog } = wrapHistoryStoreWithCatalog(
             inner,
             () => (self.logger ?? opts.logger),
+            dlqManager,
         );
         super({ ...opts, historyStore: store });
         self.logger = (this as any).logger;
@@ -226,6 +250,7 @@ export class GatewayActivityService extends LibActivityService {
             set(value: ActivityLibLogger) { self.logger = value; },
         });
         this._setCatalog = setCatalog;
+        this.dlqManager = dlqManager;
     }
 
     /**
@@ -236,6 +261,18 @@ export class GatewayActivityService extends LibActivityService {
      */
     setEventCatalog(catalog: EventCatalogLike | null): void {
         this._setCatalog(catalog);
+    }
+
+    /**
+     * Expose the in-memory DLQ ring for operator inspection. The DLQ
+     * captures schema-validation failures from the `createValidatingPublisher`
+     * call (mode: 'warn') so payload shape violations are visible without
+     * blocking delivery. The store holds at most 200 entries (oldest evicted
+     * when full) and is reset on process restart. Use GET /api/activity/dlq
+     * to read entries over HTTP.
+     */
+    getDlqManager(): InstanceType<typeof DLQManager> {
+        return this.dlqManager;
     }
 }
 

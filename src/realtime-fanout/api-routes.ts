@@ -70,6 +70,7 @@ import {
 } from '@connorhoehn/service-runtime';
 import { withSpan } from 'distributed-core';
 import { recordApiRequest, classifyApiOutcome } from '../observability/metrics';
+import type { GatewayActivityService } from './activity/GatewayActivityService';
 
 const MAX_BODY_BYTES = 1024 * 1024; // 1 MiB — matches /hooks/pipeline cap
 
@@ -371,6 +372,7 @@ export function matchApiRoute(method: string, urlPathOnly: string):
     | { kind: 'presence-query'; channel: string }
     | { kind: 'chat-history'; channel: string }
     | { kind: 'activity-history'; channel: string }
+    | { kind: 'activity-dlq' }
     | { kind: 'malformed' }
     | null {
     if (!urlPathOnly.startsWith('/api/')) return null;
@@ -391,6 +393,12 @@ export function matchApiRoute(method: string, urlPathOnly: string):
         const channel = extractPathParam(urlPathOnly, '/api/chat/', '/history');
         if (!channel) return { kind: 'malformed' };
         return { kind: 'chat-history', channel };
+    }
+
+    // activity-dlq must be matched BEFORE activity-history to avoid the
+    // `/api/activity/` prefix check consuming `/api/activity/dlq`.
+    if (method === 'GET' && urlPathOnly === '/api/activity/dlq') {
+        return { kind: 'activity-dlq' };
     }
 
     if (method === 'GET' && urlPathOnly.startsWith('/api/activity/') && urlPathOnly.endsWith('/history')) {
@@ -798,6 +806,40 @@ export async function handleActivityHistory(
     );
 }
 
+// ─── Activity DLQ: GET /api/activity/dlq ─────────────────────────────
+
+export async function handleActivityDlq(
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    deps: ApiRoutesDeps,
+): Promise<void> {
+    const serviceId = getServiceId(req);
+    const activityService = deps.activityService as (GatewayActivityService | ActivityServiceLike | null);
+    if (
+        !activityService ||
+        typeof (activityService as GatewayActivityService).getDlqManager !== 'function'
+    ) {
+        writeError(res, 503, 'SERVICE_UNAVAILABLE', 'activity service unavailable');
+        return;
+    }
+    const dlqManager = (activityService as GatewayActivityService).getDlqManager();
+    let records: unknown[];
+    try {
+        records = await dlqManager.list();
+    } catch (err: any) {
+        deps.logger.error?.('[api-routes] activity-dlq list failed', { error: err && err.message });
+        writeError(res, 500, 'INTERNAL_ERROR', 'failed to read DLQ');
+        return;
+    }
+    writeJson(res, 200, { records });
+    safeAudit(deps, {
+        action: 'api.activity.dlq.read',
+        resourceId: 'dlq',
+        actorUserId: serviceId,
+        metadata: { count: Array.isArray(records) ? records.length : 0 },
+    });
+}
+
 // ─── Dispatcher: invoked by server.ts after matchApiRoute hits ───────
 
 export async function dispatchApiRoute(
@@ -830,7 +872,7 @@ export async function dispatchApiRoute(
         }
     }
 
-    // All 4 routes are server-to-server — gate behind service-auth.
+    // All routes are server-to-server — gate behind service-auth.
     // requireServiceAuthRawHttp handles the dev / prod posture matrix and
     // writes its own 401/503 on reject. For POST we hand it the
     // already-buffered body via readBody; for GET it reads '' from a
@@ -860,6 +902,8 @@ export async function dispatchApiRoute(
                 return handleChatHistory(authedReq, authedRes, match.channel, deps);
             case 'activity-history':
                 return handleActivityHistory(authedReq, authedRes, match.channel, deps);
+            case 'activity-dlq':
+                return handleActivityDlq(authedReq, authedRes, deps);
             default: {
                 // Exhaustiveness — TS will error if a new kind is added
                 // without a case here.
