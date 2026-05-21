@@ -8,6 +8,10 @@ module.exports = {
   workerIdleMemoryLimit: '512MB',
   roots: ['<rootDir>/test'],
   testMatch: ['**/*.test.ts', '**/*.test.js'],
+  // LocalStack integration tests require a live DDB endpoint and the
+  // integration jest config (jest.integration.config.cjs). Exclude them
+  // from the main suite so a bare `npm test` stays clean without LocalStack.
+  testPathIgnorePatterns: ['\\.localstack\\.test\\.ts$'],
   // Loaded once per jest worker before any test files run. Sets the
   // env vars that distributed-core v0.6.3's IS_TEST_ENV check + our
   // own WSG_TEST_FAST_MODE / PIPELINE_TEST_FAST_MODE flags read at
