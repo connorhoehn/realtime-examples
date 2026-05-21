@@ -108,9 +108,8 @@ class RoomOwnershipService extends EventEmitter {
         this.nodeId = nodeId || (router && router.nodeId) || null;
         this.peerMessaging = peerMessaging || null;
         // Optional secondary EntityRegistry used by PresenceService as a
-        // shadow-write target. Constructed by cluster-bootstrap when
-        // WSG_PRESENCE_REGISTRY_ENABLED=true; null otherwise. Surfaced here
-        // so server.js can hand it to PresenceService at startup without
+        // shadow-write target. Constructed by cluster-bootstrap and surfaced
+        // here so server.js can hand it to PresenceService at startup without
         // re-bootstrapping anything.
         this.presenceRegistry = presenceRegistry || null;
         this.logger = logger || new (Logger as any)('room-ownership-service');

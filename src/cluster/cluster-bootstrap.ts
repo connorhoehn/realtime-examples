@@ -253,22 +253,19 @@ async function bootstrapViaFacade({
     }
 
     let presenceRegistry: any = null;
-    const presenceRegistryEnabled = true; // Phase 59-lite: shadow-write always on
-    if (presenceRegistryEnabled) {
-        presenceRegistry = EntityRegistryFactory.create({
-            type: 'crdt',
-            nodeId,
-            crdtOptions: { tombstoneTTLMs: 60_000 },
+    presenceRegistry = EntityRegistryFactory.create({
+        type: 'crdt',
+        nodeId,
+        crdtOptions: { tombstoneTTLMs: 60_000 },
+    });
+    try {
+        await presenceRegistry.start();
+        logger.info && logger.info('Presence shadow-write registry started', { nodeId });
+    } catch (err: any) {
+        logger.warn && logger.warn('presenceRegistry.start() failed; disabling shadow-writes', {
+            error: err && err.message,
         });
-        try {
-            await presenceRegistry.start();
-            logger.info && logger.info('Presence shadow-write registry started', { nodeId });
-        } catch (err: any) {
-            logger.warn && logger.warn('presenceRegistry.start() failed; disabling shadow-writes', {
-                error: err && err.message,
-            });
-            presenceRegistry = null;
-        }
+        presenceRegistry = null;
     }
 
     await rebalanceManager.start({ seedOwnership: true });
@@ -403,14 +400,11 @@ async function bootstrapViaCreateCluster({
     });
 
     let presenceRegistry: any = null;
-    const presenceRegistryEnabled = true; // Phase 59-lite: shadow-write always on
-    if (presenceRegistryEnabled) {
-        presenceRegistry = EntityRegistryFactory.create({
-            type: 'crdt',
-            nodeId,
-            crdtOptions: { tombstoneTTLMs: 60_000 },
-        });
-    }
+    presenceRegistry = EntityRegistryFactory.create({
+        type: 'crdt',
+        nodeId,
+        crdtOptions: { tombstoneTTLMs: 60_000 },
+    });
 
     await registry.start();
     await router.start();

@@ -11,12 +11,10 @@
 // This subclass adds the gateway-specific glue that was deliberately LEFT
 // OUT of the lift:
 //
-//   1. EntityRegistry shadow-write secondary path (dual-write +
-//      authoritative-reads). Gated behind WSG_PRESENCE_REGISTRY_ENABLED /
-//      WSG_PRESENCE_REGISTRY_AUTHORITATIVE.  All writes/heartbeats/
-//      offline-flips trigger a TTL-bounded write; disconnects schedule a
-//      release.  Read paths consult the registry first when authoritative
-//      reads are on and fall back to the in-memory maps on miss or error.
+//   1. EntityRegistry shadow-write path (always active).  All writes/
+//      heartbeats/offline-flips trigger a TTL-bounded write; disconnects
+//      schedule a release.  Read paths consult the registry first and
+//      fall back to the in-memory maps on miss or error.
 //   2. Ownership-cleanup-coordinator integration (_flushRoomPresence +
 //      registerOwnershipHandlers).  Lets the room-ownership service flush
 //      this node's local presence when room ownership is lost.
@@ -36,7 +34,6 @@
 // -------------------------------
 //  - _shadowWritePresence / _shadowReleasePresence / _readClient* /
 //    _readChannel* helpers (registry adapter, never-throws envelope)
-//  - setPresenceRegistry / setAuthoritativeReads runtime toggles
 //  - _flushRoomPresence + registerOwnershipHandlers
 //  - sendError using gateway's ErrorCodes + metricsCollector
 //  - validateMetadata (re-applied here so the gateway's
@@ -133,7 +130,6 @@ class PresenceService extends LibraryPresenceService {
     logger: any;
     metricsCollector: any;
     presenceRegistry: any;
-    authoritativeReads: boolean;
     isDistributed: boolean;
     _ownershipHandlersRegistered: boolean;
 
@@ -158,7 +154,6 @@ class PresenceService extends LibraryPresenceService {
      * @param logger — pino-compatible logger.
      * @param metricsCollector — optional metrics sink used by sendError.
      * @param opts.presenceRegistry — optional EntityRegistry shadow-write.
-     * @param opts.authoritativeReads — registry-first reads when true.
      */
     constructor(
         messageRouter: any,
@@ -197,12 +192,8 @@ class PresenceService extends LibraryPresenceService {
         this.logger = logger;
         this.metricsCollector = metricsCollector;
 
-        // Registry shadow-write — optional secondary path.
+        // Registry shadow-write — always active when a registry is provided.
         this.presenceRegistry = opts.presenceRegistry || null;
-        this.authoritativeReads = opts.authoritativeReads !== undefined
-            ? !!opts.authoritativeReads
-            : String(process.env.WSG_PRESENCE_REGISTRY_AUTHORITATIVE || '')
-                .trim().toLowerCase() === 'true';
 
         // isDistributed flag — preserved in getStats() output.  Always
         // true today because gateway always wires a messageRouter; the
@@ -230,19 +221,6 @@ class PresenceService extends LibraryPresenceService {
         // The library is freshly constructed at this point so the swap
         // happens before any writes.
         this.clientChannels = new SubscriptionTracker();
-    }
-
-    // ─── Registry attachment / runtime toggles ──────────────────────────────
-
-    setPresenceRegistry(presenceRegistry: any): void {
-        this.presenceRegistry = presenceRegistry || null;
-        this.logger.debug && this.logger.debug(
-            `presence-service: shadow-write registry ${presenceRegistry ? 'attached' : 'detached'}`,
-        );
-    }
-
-    setAuthoritativeReads(enabled: boolean): void {
-        this.authoritativeReads = !!enabled;
     }
 
     // ─── Shadow-write helpers (never-throws envelope) ───────────────────────
@@ -473,10 +451,10 @@ class PresenceService extends LibraryPresenceService {
         { targetClientId, channel }: { targetClientId?: string; channel?: string },
     ): Promise<void> {
         recordPresenceAction('getPresence');
-        // Authoritative-reads only diverges from the library path when a
-        // registry is wired AND the flag is on.  Otherwise super.* serves
-        // the request from the in-memory maps verbatim.
-        if (!this.authoritativeReads || !this.presenceRegistry) {
+        // Registry is always the primary read source; fall back to
+        // in-memory maps on miss.  If no registry is wired, delegate
+        // entirely to the library's in-memory path.
+        if (!this.presenceRegistry) {
             return super.handleGetPresence(clientId, { targetClientId, channel });
         }
         try {
