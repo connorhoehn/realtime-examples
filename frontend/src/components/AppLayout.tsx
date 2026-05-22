@@ -743,6 +743,21 @@ function AppLayoutInner({
                 >
                   💬 Chat Demo
                 </button>
+                <button
+                  onClick={() => { navigate('/capability-demo'); setShowAppMenu(false); }}
+                  style={{
+                    display: 'block', width: '100%', textAlign: 'left',
+                    padding: '8px 14px', fontSize: 14, border: 'none',
+                    background: location.pathname === '/capability-demo' ? '#f1f5f9' : 'transparent',
+                    color: location.pathname === '/capability-demo' ? '#0f172a' : '#374151',
+                    fontWeight: location.pathname === '/capability-demo' ? 600 : 400,
+                    cursor: 'pointer', fontFamily: 'inherit',
+                  }}
+                  onMouseEnter={e => { (e.currentTarget as HTMLElement).style.background = '#f8fafc'; }}
+                  onMouseLeave={e => { (e.currentTarget as HTMLElement).style.background = location.pathname === '/capability-demo' ? '#f1f5f9' : 'transparent'; }}
+                >
+                  🧩 Capability Demo
+                </button>
               </div>
             )}
           </div>
