@@ -34,7 +34,7 @@ import { matchApiRoute, dispatchApiRoute } from './realtime-fanout/api-routes';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const eventCatalogSetup = require('./observability/event-catalog-setup') as any;
 import { makeHealthHandler } from '@connorhoehn/service-runtime';
-import { AdmissionGate, verifySignature as dcVerifySignature, withSpan, PeriodicSweep } from 'distributed-core';
+import { AdmissionGate, verifySignature as dcVerifySignature, withSpan, PeriodicSweep, RedisPubSubManager } from 'distributed-core';
 import { attachWsHeartbeat } from 'distributed-core/transport';
 import { DescribeTableCommand } from '@aws-sdk/client-dynamodb';
 import { tableName } from './lib/ddb-table-name';
@@ -187,6 +187,7 @@ class DistributedWebSocketServer {
     _eventCatalogShutdown: any;
     _healthHandler: any;
     _idempotencyCache: ReturnType<typeof createIdempotencyCache> | null;
+    pubSub: RedisPubSubManager | null;
     // wave20-d2: AdmissionGate backpressure — limits concurrent in-flight
     // WS upgrade + auth operations so a thundering-herd storm of new
     // connections cannot saturate the server before it can respond.
@@ -217,6 +218,7 @@ class DistributedWebSocketServer {
         this.redisSubscriber = null;
         this.redisConnected = false;
         this._idempotencyCache = null; // built in connectToRedis once publisher is ready
+        this.pubSub = null;
 
         // HTTP server and WebSocket server
         this.httpServer = null;
@@ -287,6 +289,21 @@ class DistributedWebSocketServer {
         this.nodeManager = new NodeManager(this.redisPublisher, this.logger);
         await this.nodeManager.registerNode();
 
+        // Create RedisPubSubManager for message-router pub/sub abstraction.
+        // Uses channelPrefix:'' to preserve existing Redis channel naming
+        // (websocket:direct:*, websocket:broadcast:all, websocket:route:*)
+        // so the lambda message-review-handler publishing raw Redis channels
+        // continues to interoperate.
+        if (this.redisPublisher) {
+            this.pubSub = new RedisPubSubManager({
+                localNodeId: this.nodeManager.nodeId,
+                url: config.redis.url,
+                channelPrefix: '',
+            });
+            await this.pubSub.start();
+            this.logger.info('RedisPubSubManager started');
+        }
+
         // Initialize session service first (MessageRouter needs it)
         this.sessionService = new SessionService(
             this.redisPublisher,
@@ -300,7 +317,8 @@ class DistributedWebSocketServer {
             this.redisPublisher,
             this.redisSubscriber,
             this.logger,
-            this.sessionService
+            this.sessionService,
+            this.pubSub
         );
 
         // Set messageRouter reference in session service for Redis health check
@@ -1920,6 +1938,15 @@ class DistributedWebSocketServer {
             await this.messageRouter.cleanup();
         }
 
+        if (this.pubSub) {
+            try {
+                await this.pubSub.stop();
+                this.pubSub = null;
+            } catch (err: any) {
+                this.logger.warn('Error stopping RedisPubSubManager:', err.message);
+            }
+        }
+
         if (this.redisPublisher) {
             try {
                 await this.redisPublisher.quit();
@@ -2026,6 +2053,15 @@ class DistributedWebSocketServer {
                     } catch (err: any) {
                         this.logger.warn('Error shutting down service', { serviceName: name, errorMessage: err && err.message });
                     }
+                }
+            }
+
+            if (this.pubSub) {
+                try {
+                    await this.pubSub.stop();
+                    this.pubSub = null;
+                } catch (err: any) {
+                    this.logger.warn('Error stopping RedisPubSubManager during shutdown:', err.message);
                 }
             }
 

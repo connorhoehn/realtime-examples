@@ -142,13 +142,22 @@ class MessageRouter {
     warned: number;
     thrown: number;
   };
+  // DC v0.34.0: RedisPubSubManager abstraction for node-to-node pub/sub.
+  // When present, publish() and subscribe() are routed through the manager
+  // instead of raw redis clients. Falls back to raw redis if null (standalone
+  // mode or tests that don't wire it).
+  pubSub: any;
+  // subscription IDs returned by pubSub.subscribe(); used for unsubscribe.
+  _pubSubSubscriptionIds: Map<string, string>;
 
-  constructor(nodeManager: any, redisPublisher: any, redisSubscriber: any, logger: any, sessionService: any = null) {
+  constructor(nodeManager: any, redisPublisher: any, redisSubscriber: any, logger: any, sessionService: any = null, pubSub: any = null) {
     this.nodeManager = nodeManager;
     this.redisPublisher = redisPublisher;
     this.redisSubscriber = redisSubscriber;
     this.logger = logger;
     this.sessionService = sessionService; // Optional session service for subscription tracking
+    this.pubSub = pubSub; // DC v0.34.0 RedisPubSubManager (optional)
+    this._pubSubSubscriptionIds = new Map(); // topic -> subscriptionId for pubSub.unsubscribe()
     this.validator = new MessageValidator();
     this.rateLimiter = new RateLimiter(logger);
     this.localClients = new Map(); // clientId -> WebSocket connection
@@ -847,9 +856,13 @@ class MessageRouter {
           });
 
           // Publish to Redis with node targeting (wave20-d1: timeout guard)
+          // DC v0.34.0: use RedisPubSubManager when wired; fall back to raw client.
           const _channelPayload = JSON.stringify(routedMessage);
+          const _channelTopic = channelMessageRedisChannel(channel);
           await withOperationTimeout(
-            () => this.redisPublisher.publish(channelMessageRedisChannel(channel), _channelPayload),
+            this.pubSub
+              ? () => this.pubSub.publish(_channelTopic, _channelPayload)
+              : () => this.redisPublisher.publish(_channelTopic, _channelPayload),
             REDIS_PUBLISH_TIMEOUT_MS,
           );
 
@@ -913,9 +926,13 @@ class MessageRouter {
         targetNode,
       });
       // wave20-d1: timeout guard for direct-message publish
+      // DC v0.34.0: use RedisPubSubManager when wired; fall back to raw client.
       const _directPayload = JSON.stringify(routedMessage);
+      const _directTopic = directMessageRedisChannel(targetNode);
       await withOperationTimeout(
-        () => this.redisPublisher.publish(directMessageRedisChannel(targetNode), _directPayload),
+        this.pubSub
+          ? () => this.pubSub.publish(_directTopic, _directPayload)
+          : () => this.redisPublisher.publish(_directTopic, _directPayload),
         REDIS_PUBLISH_TIMEOUT_MS,
       );
 
@@ -948,9 +965,12 @@ class MessageRouter {
       });
       // Broadcast to all nodes (remote nodes only — local already handled above)
       // wave20-d1: timeout guard for broadcast publish
+      // DC v0.34.0: use RedisPubSubManager when wired; fall back to raw client.
       const _broadcastPayload = JSON.stringify(routedMessage);
       await withOperationTimeout(
-        () => this.redisPublisher.publish(broadcastRedisChannel, _broadcastPayload),
+        this.pubSub
+          ? () => this.pubSub.publish(broadcastRedisChannel, _broadcastPayload)
+          : () => this.redisPublisher.publish(broadcastRedisChannel, _broadcastPayload),
         REDIS_PUBLISH_TIMEOUT_MS,
       );
 
@@ -1012,17 +1032,34 @@ class MessageRouter {
 
     try {
       // Subscribe to direct messages for this node (wave20-d1: timeout guard)
+      // DC v0.34.0: use RedisPubSubManager when wired; fall back to raw client.
       const directChannel = `websocket:direct:${this.nodeManager.nodeId}`;
-      await withOperationTimeout(
-        () => this.redisSubscriber.subscribe(directChannel, this.handleDirectMessage.bind(this)),
-        REDIS_SUBSCRIBE_TIMEOUT_MS,
-      );
+      if (this.pubSub) {
+        const subId = this.pubSub.subscribe(directChannel, (topic: string, payload: unknown) => {
+          this.handleDirectMessage(payload as string, topic);
+        });
+        this._pubSubSubscriptionIds.set(directChannel, subId);
+      } else {
+        await withOperationTimeout(
+          () => this.redisSubscriber.subscribe(directChannel, this.handleDirectMessage.bind(this)),
+          REDIS_SUBSCRIBE_TIMEOUT_MS,
+        );
+      }
 
       // Subscribe to broadcast messages (wave20-d1: timeout guard)
-      await withOperationTimeout(
-        () => this.redisSubscriber.subscribe('websocket:broadcast:all', this.handleBroadcastMessage.bind(this)),
-        REDIS_SUBSCRIBE_TIMEOUT_MS,
-      );
+      // DC v0.34.0: use RedisPubSubManager when wired; fall back to raw client.
+      const broadcastChannel = 'websocket:broadcast:all';
+      if (this.pubSub) {
+        const subId = this.pubSub.subscribe(broadcastChannel, (topic: string, payload: unknown) => {
+          this.handleBroadcastMessage(payload as string, topic);
+        });
+        this._pubSubSubscriptionIds.set(broadcastChannel, subId);
+      } else {
+        await withOperationTimeout(
+          () => this.redisSubscriber.subscribe(broadcastChannel, this.handleBroadcastMessage.bind(this)),
+          REDIS_SUBSCRIBE_TIMEOUT_MS,
+        );
+      }
 
       this.logger.info('Node message handlers setup', { nodeId: this.nodeManager.nodeId });
     } catch (error: any) {
@@ -1052,10 +1089,18 @@ class MessageRouter {
     try {
       const redisChannel = `websocket:route:${channel}`;
       // wave20-d1: timeout guard for per-channel subscribe
-      await withOperationTimeout(
-        () => this.redisSubscriber.subscribe(redisChannel, this.handleChannelMessage.bind(this)),
-        REDIS_SUBSCRIBE_TIMEOUT_MS,
-      );
+      // DC v0.34.0: use RedisPubSubManager when wired; fall back to raw client.
+      if (this.pubSub) {
+        const subId = this.pubSub.subscribe(redisChannel, (topic: string, payload: unknown) => {
+          this.handleChannelMessage(payload as string, topic);
+        });
+        this._pubSubSubscriptionIds.set(redisChannel, subId);
+      } else {
+        await withOperationTimeout(
+          () => this.redisSubscriber.subscribe(redisChannel, this.handleChannelMessage.bind(this)),
+          REDIS_SUBSCRIBE_TIMEOUT_MS,
+        );
+      }
       this.subscribedChannels.add(channel);
 
       this.logger.debug('Subscribed to Redis channel', { redisChannel });
@@ -1078,7 +1123,16 @@ class MessageRouter {
 
     try {
       const redisChannel = `websocket:route:${channel}`;
-      await this.redisSubscriber.unsubscribe(redisChannel);
+      // DC v0.34.0: use RedisPubSubManager when wired; fall back to raw client.
+      if (this.pubSub) {
+        const subId = this._pubSubSubscriptionIds.get(redisChannel);
+        if (subId) {
+          this.pubSub.unsubscribe(subId);
+          this._pubSubSubscriptionIds.delete(redisChannel);
+        }
+      } else {
+        await this.redisSubscriber.unsubscribe(redisChannel);
+      }
       this.subscribedChannels.delete(channel);
       this.channelSequences.delete(channel);
       this.channelSequenceLastTouch.delete(channel);
