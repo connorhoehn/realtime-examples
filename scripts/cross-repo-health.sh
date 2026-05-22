@@ -71,10 +71,37 @@ lib_entry_for_key() {
   done
 }
 
-# Given a "github:owner/repo#<fragment>" spec, return the fragment.
-pin_sha() {
+# Given a "github:owner/repo#<fragment>" spec, return the fragment (tag or SHA).
+pin_fragment() {
   local spec="$1"
   echo "${spec##*#}"
+}
+
+# Resolve a pin fragment (tag name or 40-char SHA) to a full SHA for a given
+# lib_key. If the fragment is already a 40-char hex SHA, return it directly.
+# Otherwise treat it as a tag name and resolve via git.
+pin_sha() {
+  local spec="$1"
+  local lib_key="$2"
+  local fragment
+  fragment=$(pin_fragment "$spec")
+  # Already a full SHA?
+  if echo "$fragment" | grep -qE '^[0-9a-f]{40}$'; then
+    echo "$fragment"
+    return
+  fi
+  # Resolve tag name → SHA using the local repo for that lib
+  local entry
+  entry=$(lib_entry_for_key "$lib_key")
+  if [ -n "$entry" ]; then
+    local repo_dir="${entry##*:}"
+    local dir="$BASE/$repo_dir"
+    if [ -d "$dir/.git" ]; then
+      git -C "$dir" rev-list -n1 "$fragment" 2>/dev/null || echo "$fragment"
+      return
+    fi
+  fi
+  echo "$fragment"
 }
 
 # Map a package.json dep name to a lib_key (or empty string).
@@ -181,7 +208,7 @@ fi
 # ── Section 2: pin drift ──────────────────────────────────────────────────────
 if $SHOW_ALL || $PIN_ONLY; then
   echo
-  echo "=== Pin drift report  (pinned SHA vs latest tag SHA) ==="
+  echo "=== Pin drift report  (pinned ref vs latest tag SHA) ==="
 
   found_any=false
   for repo in "${REPOS[@]}"; do
@@ -204,15 +231,18 @@ if $SHOW_ALL || $PIN_ONLY; then
       spec=$(echo "$line" | grep -oE '"github:[^"]*"' | tr -d '"')
       [ -z "$spec" ] || [ -z "$pkg_name" ] && continue
 
-      pinned_sha=$(pin_sha "$spec")
-      # Only abbreviate if it looks like a full SHA (40 hex chars); otherwise show as-is
-      if echo "$pinned_sha" | grep -qE '^[0-9a-f]{40}$'; then
-        pinned_short="${pinned_sha:0:12}"
+      lib_key=$(pkg_to_lib_key "$pkg_name")
+
+      # Display the fragment as-is (tag name or short SHA)
+      pinned_fragment=$(pin_fragment "$spec")
+      if echo "$pinned_fragment" | grep -qE '^[0-9a-f]{40}$'; then
+        pinned_short="${pinned_fragment:0:12}"
       else
-        pinned_short="$pinned_sha"
+        pinned_short="$pinned_fragment"
       fi
 
-      lib_key=$(pkg_to_lib_key "$pkg_name")
+      # Resolve to SHA for drift comparison
+      pinned_sha=$(pin_sha "$spec" "$lib_key")
 
       if [ -n "$lib_key" ]; then
         latest_sha=$(lib_latest_sha "$lib_key")
