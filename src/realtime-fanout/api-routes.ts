@@ -92,6 +92,7 @@ interface ApiRoutesLogger {
 interface MessageRouterLike {
     sendToChannel(channel: string, message: any, excludeClientId?: string | null): Promise<void> | void;
     getChannelClients(channel: string): string[];
+    getChannelConfig?(channel: string): { enabled: boolean; permissions?: { publishers?: string[]; subscribers?: string[] }; eventBundle?: string } | null;
 }
 
 interface PresenceServiceLike {
@@ -375,6 +376,7 @@ export function matchApiRoute(method: string, urlPathOnly: string):
     | { kind: 'chat-history'; channel: string }
     | { kind: 'activity-history'; channel: string }
     | { kind: 'activity-dlq' }
+    | { kind: 'capability-query' }
     | { kind: 'malformed' }
     | null {
     if (!urlPathOnly.startsWith('/api/')) return null;
@@ -407,6 +409,12 @@ export function matchApiRoute(method: string, urlPathOnly: string):
         const channel = extractPathParam(urlPathOnly, '/api/activity/', '/history');
         if (!channel) return { kind: 'malformed' };
         return { kind: 'activity-history', channel };
+    }
+
+    // GET /api/capabilities?name=X&channel=Y — checked after all path-specific
+    // routes to avoid prefix collisions (the path is exact).
+    if (method === 'GET' && urlPathOnly === '/api/capabilities') {
+        return { kind: 'capability-query' };
     }
 
     return null;
@@ -842,6 +850,59 @@ export async function handleActivityDlq(
     });
 }
 
+// ─── Capability query: GET /api/capabilities?name=X&channel=Y ────────
+//
+// Used by realtime-modules' `useCapability` hook to verify that a named
+// feature bundle is active on a specific channel. The response is always
+// 200 — the `enabled` field carries the verdict. A missing or disabled
+// channel config returns `enabled: false` with a `reason` field so
+// callers can distinguish "not configured" from "misconfigured".
+//
+// Auth: gated behind requireServiceAuthRawHttp (same as all /api/* routes).
+
+export async function handleCapabilityQuery(
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    deps: ApiRoutesDeps,
+): Promise<void> {
+    const url = new URL(req.url || '/', 'http://localhost');
+    const name = url.searchParams.get('name');
+    const channel = url.searchParams.get('channel') ?? undefined;
+
+    if (!name) {
+        writeError(res, 400, 'BAD_REQUEST', 'name parameter required');
+        return;
+    }
+
+    const config = channel && deps.messageRouter && typeof (deps.messageRouter as any).getChannelConfig === 'function'
+        ? (deps.messageRouter as any).getChannelConfig(channel)
+        : null;
+
+    if (!config) {
+        writeJson(res, 200, {
+            enabled: false,
+            name,
+            channel: channel ?? null,
+            reason: 'no-config-registered',
+        });
+        return;
+    }
+
+    // Match: the bundle name is the prefix before '@' in the eventBundle field.
+    const bundleName = typeof config.eventBundle === 'string'
+        ? config.eventBundle.split('@')[0]
+        : null;
+    const enabled = bundleName === name && config.enabled !== false;
+
+    writeJson(res, 200, {
+        enabled,
+        name,
+        channel: channel ?? null,
+        bundle: config.eventBundle ?? null,
+        metadata: { permissions: config.permissions ?? {} },
+    });
+}
+
 // ─── Dispatcher: invoked by server.ts after matchApiRoute hits ───────
 
 /**
@@ -937,6 +998,8 @@ async function _dispatchApiRouteInner(
                 return handleActivityHistory(authedReq, authedRes, match.channel, deps);
             case 'activity-dlq':
                 return handleActivityDlq(authedReq, authedRes, deps);
+            case 'capability-query':
+                return handleCapabilityQuery(authedReq, authedRes, deps);
             default: {
                 // Exhaustiveness — TS will error if a new kind is added
                 // without a case here.

@@ -431,6 +431,32 @@ class MessageRouter {
   }
 
   /**
+   * Return the role array for a connected client.
+   * Pulls from `client.metadata.userContext.roles` when available;
+   * falls back to `['anonymous']` so downstream guards always have
+   * a non-empty list to test against.
+   */
+  _getClientRoles(clientId: string): string[] {
+    const client = this.localClients.get(clientId);
+    if (!client) return ['anonymous'];
+    const roles = client.metadata?.userContext?.roles;
+    if (Array.isArray(roles) && roles.length > 0) return roles;
+    return ['anonymous'];
+  }
+
+  /**
+   * Return true when `clientRoles` satisfies `allowed`.
+   * - `null` / empty array → allow all (legacy open behaviour).
+   * - `['*']` → allow all.
+   * - Otherwise intersection with clientRoles must be non-empty.
+   */
+  _rolesPermitted(clientRoles: string[], allowed: string[] | undefined | null): boolean {
+    if (!allowed || allowed.length === 0) return true;
+    if (allowed.includes('*')) return true;
+    return clientRoles.some((r) => allowed.includes(r));
+  }
+
+  /**
    * Subscribe a client to a channel
    */
   async subscribeToChannel(clientId: string, channel: string): Promise<boolean> {
@@ -439,6 +465,23 @@ class MessageRouter {
       this.logger.warn('Attempted to subscribe unknown client', { clientId, channel });
       return false;
     }
+
+    // ---- DC v0.36.0: enforce operator-pushed channel config ----------------
+    const channelCfg = this.getChannelConfig(channel);
+    if (channelCfg !== null) {
+      if (channelCfg.enabled === false) {
+        this.logger.warn('[message-router] subscribeToChannel rejected — channel disabled', { clientId, channel });
+        this.sendError(clientId, 'AUTHZ_CHANNEL_DENIED', `Channel '${channel}' is currently disabled`);
+        return false;
+      }
+      const roles = this._getClientRoles(clientId);
+      if (!this._rolesPermitted(roles, channelCfg.permissions?.subscribers)) {
+        this.logger.warn('[message-router] subscribeToChannel rejected — role not permitted', { clientId, channel, roles });
+        this.sendError(clientId, 'AUTHZ_CHANNEL_DENIED', `Not permitted to subscribe to channel '${channel}'`);
+        return false;
+      }
+    }
+    // -----------------------------------------------------------------------
 
     client.channels.add(channel);
     await this.nodeManager.subscribeClientToChannel(clientId, channel);
@@ -710,6 +753,32 @@ class MessageRouter {
       },
       async (span) => {
         let _peerRouted = false;
+
+        // ---- DC v0.36.0: enforce operator-pushed channel config (publish path)
+        // excludeClientId is the publishing client when called from a WS handler.
+        // When called from a server-to-server REST path excludeClientId is null
+        // and we skip the per-client role check (REST path has its own auth gate).
+        {
+          const channelCfg = this.getChannelConfig(channel);
+          if (channelCfg !== null) {
+            if (channelCfg.enabled === false) {
+              this.logger.warn('[message-router] sendToChannel rejected — channel disabled', { channel });
+              if (excludeClientId) {
+                this.sendError(excludeClientId, 'AUTHZ_CHANNEL_DENIED', `Channel '${channel}' is currently disabled`);
+              }
+              return;
+            }
+            if (excludeClientId) {
+              const roles = this._getClientRoles(excludeClientId);
+              if (!this._rolesPermitted(roles, channelCfg.permissions?.publishers)) {
+                this.logger.warn('[message-router] sendToChannel rejected — role not permitted to publish', { channel, clientId: excludeClientId, roles });
+                this.sendError(excludeClientId, 'AUTHZ_CHANNEL_DENIED', `Not permitted to publish to channel '${channel}'`);
+                return;
+              }
+            }
+          }
+        }
+        // -----------------------------------------------------------------------
 
         // Wave 8 Phase 6: validation throws → client_error outcome.
         try {
