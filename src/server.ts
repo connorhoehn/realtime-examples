@@ -29,7 +29,7 @@ const MetricsCollector = require('./utils/metrics-collector') as any;
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const promMetrics = require('./observability/metrics') as any;
 import { handlePostmortem, _internal as postmortemInternal } from './observability/postmortem';
-import { requireServiceAuthRawHttp } from '@connorhoehn/service-runtime';
+import { requireServiceAuthRawHttp, createShutdownManager, drainHttpServer } from '@connorhoehn/service-runtime';
 import { matchApiRoute, dispatchApiRoute } from './realtime-fanout/api-routes';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const eventCatalogSetup = require('./observability/event-catalog-setup') as any;
@@ -2153,34 +2153,154 @@ class DistributedWebSocketServer {
 const server = new DistributedWebSocketServer();
 
 // ---------------------------------------------------------------------------
-// Single, centralized shutdown coordination (R2 bug #3)
+// Graceful shutdown — service-runtime createShutdownManager (R2 bug #3)
+//
+// Hooks are registered in reverse drain order (LIFO: last registered = first
+// to run).  Registration order below reflects "run last → run first":
+//   pipeline-event-bus-subscriber (stop ingest first)
+//   pipeline-relay → pipeline-bridge
+//   ingest-relay → ingest-bridge
+//   websocket-clients (close 1001)
+//   http-server (drain — stop accepting new requests)
+//   services (registered service shutdown hooks)
+//   control-plane
+//   pubsub
+//   redis-publisher → redis-subscriber
+//   node-manager
+//   event-catalog (run last → registered first)
 // ---------------------------------------------------------------------------
-let shuttingDown = false;
-async function gracefulShutdown(signal: string, exitCode: number = 0): Promise<void> {
-    if (shuttingDown) return;
-    shuttingDown = true;
-    structuredLogger.info({ signal }, `${signal} received, shutting down gracefully`);
-    try {
-        await server.shutdown();
-    } catch (err) {
-        structuredLogger.error({ err }, 'Error during graceful shutdown');
-        exitCode = exitCode || 1;
-    }
-    process.exit(exitCode);
-}
+const shutdownManager = createShutdownManager({
+    logger: structuredLogger,
+    budgetMs: 30_000,
+    hookTimeoutMs: 10_000,
+    // We bind signals manually below so SIGUSR2 is also covered.
+    bindSignals: false,
+});
 
-process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
-process.on('SIGINT', () => gracefulShutdown('SIGINT'));
-process.on('SIGUSR2', () => gracefulShutdown('SIGUSR2')); // Nodemon restart
+// Register in REVERSE drain order — event-catalog runs last (registered first).
+shutdownManager.register('event-catalog', async () => {
+    if (typeof server._eventCatalogShutdown === 'function') {
+        await server._eventCatalogShutdown();
+    }
+});
+
+shutdownManager.register('node-manager', async () => {
+    if (server.nodeManager) {
+        await server.nodeManager.shutdown();
+    }
+});
+
+shutdownManager.register('redis-subscriber', async () => {
+    if (server.redisSubscriber) {
+        try {
+            await server.redisSubscriber.quit();
+        } catch (err: any) {
+            if (err?.name !== 'ClientClosedError') throw err;
+        }
+    }
+});
+
+shutdownManager.register('redis-publisher', async () => {
+    if (server.redisPublisher) {
+        try {
+            await server.redisPublisher.quit();
+        } catch (err: any) {
+            if (err?.name !== 'ClientClosedError') throw err;
+        }
+    }
+});
+
+shutdownManager.register('pubsub', async () => {
+    if (server.pubSub) {
+        await server.pubSub.stop();
+        server.pubSub = null;
+    }
+});
+
+shutdownManager.register('control-plane', async () => {
+    if (server._controlPlane) {
+        await server._controlPlane.stop();
+        server._controlPlane = null;
+    }
+});
+
+shutdownManager.register('services', async () => {
+    for (const [name, service] of server.services.entries()) {
+        if (typeof service.shutdown === 'function') {
+            try {
+                await service.shutdown();
+            } catch (err: any) {
+                structuredLogger.warn({ serviceName: name, err }, 'Error shutting down service');
+            }
+        }
+    }
+});
+
+shutdownManager.register('http-server', async () => {
+    if (server.httpServer) {
+        await drainHttpServer(server.httpServer, 10_000);
+    }
+});
+
+shutdownManager.register('websocket-clients', async () => {
+    if (server.wss) {
+        server.wss.clients.forEach((ws: any) => {
+            if (ws.readyState === (WebSocket as any).OPEN) {
+                ws.close(1001, 'Server shutting down');
+            }
+        });
+        // Brief pause to let close frames flush before HTTP drain
+        await new Promise<void>((r) => setTimeout(r, 500));
+    }
+});
+
+shutdownManager.register('ingest-bridge', () => {
+    if (server.ingestBridge) {
+        server.ingestBridge.stop();
+    }
+});
+
+shutdownManager.register('ingest-relay', async () => {
+    if (typeof server._ingestRelayStop === 'function') {
+        await server._ingestRelayStop();
+        server._ingestRelayStop = null;
+    }
+});
+
+shutdownManager.register('pipeline-bridge', () => {
+    if (server.pipelineBridge) {
+        server.pipelineBridge.stop();
+    }
+});
+
+shutdownManager.register('pipeline-relay', async () => {
+    if (typeof server._pipelineRelayStop === 'function') {
+        await server._pipelineRelayStop();
+        server._pipelineRelayStop = null;
+    }
+});
+
+// Registered last = runs first: stop ingesting pipeline events immediately.
+shutdownManager.register('pipeline-event-bus-subscriber', async () => {
+    if (server._pipelineEventBusSubscriber) {
+        await server._pipelineEventBusSubscriber.stop();
+        server._pipelineEventBusSubscriber = null;
+    }
+});
+
+// Wire OS signals — process.once to avoid re-entrancy.
+process.once('SIGTERM', () => shutdownManager.trigger('SIGTERM'));
+process.once('SIGINT',  () => shutdownManager.trigger('SIGINT'));
+process.once('SIGUSR2', () => shutdownManager.trigger('SIGUSR2')); // Nodemon restart
 
 process.on('uncaughtException', (error) => {
     structuredLogger.error({ err: error }, 'Uncaught Exception');
-    gracefulShutdown('uncaughtException', 1);
+    shutdownManager.trigger('uncaughtException');
 });
 
 process.on('unhandledRejection', (reason, promise) => {
     structuredLogger.error({ reason, promise }, 'Unhandled Rejection');
-    gracefulShutdown('unhandledRejection', 1);
+    shutdownManager.trigger('unhandledRejection');
 });
 
 server.start().catch((error) => {
