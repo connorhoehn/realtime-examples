@@ -1,0 +1,8 @@
+{
+  "documentId": "demo-doc",
+  "sessionId": "hangout-demo-0001",
+  "lobbyName": "Demo Hangout Room",
+  "status": "ready",
+  "createdBy": "seed-bot",
+  "note": "Stored in document-video-sessions table. The gateway CallService is signaling-only (invite/accepted/declined/cancelled/ended over WS). This row makes the hangout appear in the UI doc header without a live WS participant triggering it first."
+}

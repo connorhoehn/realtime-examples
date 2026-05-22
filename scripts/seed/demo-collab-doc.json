@@ -1,0 +1,10 @@
+{
+  "documentId": "demo-doc",
+  "channel": "docs:demo-doc",
+  "title": "Demo Collaborative Document",
+  "docType": "meeting",
+  "status": "published",
+  "description": "Seeded demo document — open in two browser tabs to see real-time CRDT sync.",
+  "ownerId": "demo-user",
+  "note": "The initial Y.js binary state is empty (zero-length update). The gateway CRDT service initialises an in-memory Y.Doc on first connection; this row registers the document so the UI lists it without a live subscriber."
+}

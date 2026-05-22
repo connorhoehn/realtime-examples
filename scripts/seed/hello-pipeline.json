@@ -1,0 +1,47 @@
+{
+  "id": "hello-pipeline",
+  "name": "Hello Pipeline",
+  "description": "Trivial 2-step demo pipeline: log input → log output. Safe to trigger at any time — no external calls.",
+  "icon": "👋",
+  "tags": ["demo", "hello"],
+  "version": 1,
+  "status": "published",
+  "publishedVersion": 1,
+  "triggerBinding": { "event": "manual" },
+  "nodes": [
+    {
+      "id": "node-trigger",
+      "type": "trigger",
+      "position": { "x": 40, "y": 200 },
+      "data": { "type": "trigger", "triggerType": "manual" }
+    },
+    {
+      "id": "node-log-input",
+      "type": "action",
+      "position": { "x": 320, "y": 200 },
+      "data": {
+        "type": "action",
+        "actionType": "log",
+        "config": { "level": "info", "message": "Hello from step 1! context={{ context | json }}" },
+        "idempotent": true,
+        "onError": "fail-run"
+      }
+    },
+    {
+      "id": "node-log-output",
+      "type": "action",
+      "position": { "x": 600, "y": 200 },
+      "data": {
+        "type": "action",
+        "actionType": "log",
+        "config": { "level": "info", "message": "Hello from step 2! Pipeline complete." },
+        "idempotent": true,
+        "onError": "fail-run"
+      }
+    }
+  ],
+  "edges": [
+    { "id": "e1", "source": "node-trigger",   "sourceHandle": "out", "target": "node-log-input",  "targetHandle": "in" },
+    { "id": "e2", "source": "node-log-input",  "sourceHandle": "out", "target": "node-log-output", "targetHandle": "in" }
+  ]
+}

@@ -758,6 +758,36 @@ function AppLayoutInner({
                 >
                   🧩 Capability Demo
                 </button>
+                <button
+                  onClick={() => { navigate('/collab-demo'); setShowAppMenu(false); }}
+                  style={{
+                    display: 'block', width: '100%', textAlign: 'left',
+                    padding: '8px 14px', fontSize: 14, border: 'none',
+                    background: location.pathname === '/collab-demo' ? '#f1f5f9' : 'transparent',
+                    color: location.pathname === '/collab-demo' ? '#0f172a' : '#374151',
+                    fontWeight: location.pathname === '/collab-demo' ? 600 : 400,
+                    cursor: 'pointer', fontFamily: 'inherit',
+                  }}
+                  onMouseEnter={e => { (e.currentTarget as HTMLElement).style.background = '#f8fafc'; }}
+                  onMouseLeave={e => { (e.currentTarget as HTMLElement).style.background = location.pathname === '/collab-demo' ? '#f1f5f9' : 'transparent'; }}
+                >
+                  📝 Collab Doc Demo
+                </button>
+                <button
+                  onClick={() => { navigate('/pipeline-demo'); setShowAppMenu(false); }}
+                  style={{
+                    display: 'block', width: '100%', textAlign: 'left',
+                    padding: '8px 14px', fontSize: 14, border: 'none',
+                    background: location.pathname === '/pipeline-demo' ? '#f1f5f9' : 'transparent',
+                    color: location.pathname === '/pipeline-demo' ? '#0f172a' : '#374151',
+                    fontWeight: location.pathname === '/pipeline-demo' ? 600 : 400,
+                    cursor: 'pointer', fontFamily: 'inherit',
+                  }}
+                  onMouseEnter={e => { (e.currentTarget as HTMLElement).style.background = '#f8fafc'; }}
+                  onMouseLeave={e => { (e.currentTarget as HTMLElement).style.background = location.pathname === '/pipeline-demo' ? '#f1f5f9' : 'transparent'; }}
+                >
+                  🔁 Pipeline Demo
+                </button>
               </div>
             )}
           </div>

@@ -1,0 +1,34 @@
+{
+  "channel": "chat:demo-room",
+  "displayName": "Demo Chat Room",
+  "description": "Seeded demo channel — feel free to send messages from the UI.",
+  "permissions": {
+    "publishers": [],
+    "subscribers": []
+  },
+  "persistence": {
+    "backend": "ddb",
+    "retentionDays": 90
+  },
+  "maxHistory": 100,
+  "seedMessages": [
+    {
+      "id": "seed-msg-0001",
+      "clientId": "seed-bot",
+      "message": "Welcome to the demo room! This channel is pre-seeded for local development.",
+      "metadata": { "bot": true }
+    },
+    {
+      "id": "seed-msg-0002",
+      "clientId": "seed-bot",
+      "message": "You can send messages from the chat panel on the left, or via the REST API at /api/channels/chat:demo-room/messages.",
+      "metadata": { "bot": true }
+    },
+    {
+      "id": "seed-msg-0003",
+      "clientId": "seed-bot",
+      "message": "The collab doc at docs:demo-doc is also ready — open it in a second tab to see real-time sync.",
+      "metadata": { "bot": true }
+    }
+  ]
+}

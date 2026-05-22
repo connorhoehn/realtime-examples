@@ -90,6 +90,9 @@ const DocTypeProposalsPage = lazy(() => import('../components/ingest/DocTypeProp
 const IngestAuditPage = lazy(() => import('../components/ingest/IngestAuditPage'));
 const ChatDemoPage = lazy(() => import('../pages/ChatDemoPage').then(m => ({ default: m.ChatDemoPage })));
 const CapabilityDemoPage = lazy(() => import('../pages/CapabilityDemoPage').then(m => ({ default: m.CapabilityDemoPage })));
+const CollabDocDemoPage = lazy(() => import('../pages/CollabDocDemoPage').then(m => ({ default: m.CollabDocDemoPage })));
+const PipelineDemoPage = lazy(() => import('../pages/PipelineDemoPage').then(m => ({ default: m.PipelineDemoPage })));
+const HangoutDemoPage = lazy(() => import('../pages/HangoutDemoPage').then(m => ({ default: m.HangoutDemoPage })));
 
 // ---------------------------------------------------------------------------
 // Identity helper
@@ -591,6 +594,16 @@ function GatewayDemo({
               <Route path="/capability-demo" element={
                 <ErrorBoundary name="CapabilityDemo">
                   <CapabilityDemoPage />
+                </ErrorBoundary>
+              } />
+              <Route path="/collab-demo" element={
+                <ErrorBoundary name="CollabDocDemo">
+                  <CollabDocDemoPage />
+                </ErrorBoundary>
+              } />
+              <Route path="/pipeline-demo" element={
+                <ErrorBoundary name="PipelineDemo">
+                  <PipelineDemoPage />
                 </ErrorBoundary>
               } />
               <Route index element={<Navigate to="/previews" replace />} />
