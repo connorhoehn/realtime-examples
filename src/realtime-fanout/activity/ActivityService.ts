@@ -30,6 +30,7 @@
 // `_broadcastToLocalSubscribers` local fallback, history query path with
 // store-empty fallback, error-frame shape — is preserved verbatim.
 
+import { SubscriptionTracker } from 'distributed-core';
 import {
     type ActivityHistoryStore,
     InMemoryActivityHistoryStore,
@@ -80,53 +81,8 @@ export interface ActivityServiceOpts {
 // ---- ActivityService ------------------------------------------------------
 
 /**
- * Per-client local subscription tracker. Inlined here rather than
- * imported from a sibling because the activity service only needs the
- * Map-style surface + clientsSubscribedTo iterator. Mirrors the inlining
- * convention already used by ReactionService.
+ * Per-client local subscription tracker.
  */
-class SubscriptionTracker extends Map<string, Set<string>> {
-    addSubscription(clientId: string, channel: string): void {
-        let set = this.get(clientId);
-        if (!set) {
-            set = new Set();
-            this.set(clientId, set);
-        }
-        set.add(channel);
-    }
-
-    removeSubscription(clientId: string, channel: string): boolean {
-        const set = this.get(clientId);
-        if (!set) return false;
-        const had = set.delete(channel);
-        if (set.size === 0) {
-            this.delete(clientId);
-        }
-        return had;
-    }
-
-    removeClient(clientId: string): string[] {
-        const set = this.get(clientId);
-        if (!set) return [];
-        const channels = Array.from(set);
-        this.delete(clientId);
-        return channels;
-    }
-
-    *clientsSubscribedTo(channel: string): IterableIterator<string> {
-        for (const [clientId, channels] of this.entries()) {
-            if (channels.has(channel)) {
-                yield clientId;
-            }
-        }
-    }
-
-    getStats(): { subscribedClients: number; totalSubscriptions: number } {
-        let total = 0;
-        for (const set of this.values()) total += set.size;
-        return { subscribedClients: this.size, totalSubscriptions: total };
-    }
-}
 
 export class ActivityService {
     static BROADCAST_CHANNEL = 'activity:broadcast';

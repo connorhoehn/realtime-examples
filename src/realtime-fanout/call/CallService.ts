@@ -139,7 +139,7 @@ export class CallService {
             let delivered = 0;
             const failures: Array<{ targetClientId: string; reason: string }> = [];
             results.forEach((result, idx) => {
-                const targetClientId = recipients[idx];
+                const targetClientId = recipients[idx]!;
                 if (result.status === 'fulfilled' && result.value !== false) {
                     delivered += 1;
                 } else {

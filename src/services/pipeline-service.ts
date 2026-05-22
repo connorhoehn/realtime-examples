@@ -65,7 +65,7 @@ function _recordPipeline(kind: 'trigger' | 'approval' | 'cancel' | 'error'): voi
 
 // Wave 2 gateway-side swap: WS subscription surface lifted to realtime-modules.
 // eslint-disable-next-line @typescript-eslint/no-var-requires
-const { PipelineWsRouter } = require('@connorhoehn/realtime-modules/pipeline') as {
+const { PipelineWsRouter } = require('../realtime-fanout/pipeline/PipelineWsRouter') as {
   PipelineWsRouter: any;
 };
 

@@ -72,7 +72,7 @@ function validateMetadata(
         logger.warn(`Metadata exceeds key limit: ${keys.length}/${maxKeys}`);
         const truncated: Record<string, unknown> = {};
         for (let i = 0; i < maxKeys; i++) {
-            truncated[keys[i]] = working[keys[i]];
+            truncated[keys[i]!] = working[keys[i]!];
         }
         working = truncated;
     }

@@ -266,7 +266,7 @@ export class CursorService {
         for (let i = 0; i < clientId.length; i++) {
             hash = clientId.charCodeAt(i) + ((hash << 5) - hash);
         }
-        return colors[Math.abs(hash) % colors.length];
+        return colors[Math.abs(hash) % colors.length]!;
     }
 
     async handleGetModes(clientId: string, _data: unknown): Promise<void> {

@@ -46,7 +46,7 @@
 // is fine here: the library's surface is preserved by this wrapper.
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { PresenceService: LibraryPresenceService } =
-    require('@connorhoehn/realtime-modules/presence') as { PresenceService: any };
+    require('./presence/PresenceService') as { PresenceService: any };
 import { enforceChannelPermission } from './authz-interceptor';
 import { ErrorCodes, createErrorResponse } from '../utils/error-codes';
 import { recordPresenceShadow, recordPresenceAction } from '../observability/metrics';

@@ -66,22 +66,22 @@ import {
 //   - ownership-cleanup-coordinator glue (evicts in-memory channel caches
 //     on room-eviction; persisted messages stay in DDB and lazily rehydrate
 //     on the next handleGetHistory).
-import { ChatService } from '@connorhoehn/realtime-modules/chat';
+import { ChatService } from './realtime-fanout/chat/ChatService';
 import { DdbChatStore } from './realtime-fanout/chat/adapters';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const PresenceService = require('./realtime-fanout/presence-service') as any;
 // Wave 2 gateway-side swap: CursorService now lives in realtime-modules.
 // Gateway provides the authz hook + ownership-cleanup-coordinator wiring
 // (cleanupRoom is a public method the adapter layer drives on `onLost`).
-import { CursorService } from '@connorhoehn/realtime-modules/cursor';
+import { CursorService } from './realtime-fanout/cursor/CursorService';
 // Wave 2 gateway-side swap: ReactionService now consumed from
 // realtime-modules (in-tree copy at src/realtime-fanout/reaction-service.ts
 // removed). Gateway owns the ownership-cleanup wire-up + the authorizeChannel
 // hook at the wiring site below.
-import { ReactionService } from '@connorhoehn/realtime-modules/reactions';
+import { ReactionService } from './realtime-fanout/reactions/ReactionService';
 // CRDT Cut 2: orchestrator lives in realtime-modules; gateway provides
 // concrete DDB + Redis adapters and the authz hook.
-import { CRDTService } from '@connorhoehn/realtime-modules/server';
+import { CRDTService } from './realtime-fanout/crdt/CRDTService';
 import {
     DdbSnapshotStore,
     DdbMetadataStore,
@@ -101,7 +101,7 @@ import { RedisActivityHistoryStore } from './realtime-fanout/activity/adapters/R
 // CRUD, validation rules, bulk import) stays gateway-side under the
 // frontend + platform-api layer.
 // eslint-disable-next-line @typescript-eslint/no-var-requires
-const { DocumentEventsService } = require('@connorhoehn/realtime-modules/typed-documents') as {
+const { DocumentEventsService } = require('./realtime-fanout/typed-documents/DocumentEventsService') as {
     DocumentEventsService: new (opts: {
         messageRouter: any;
         logger: any;
@@ -115,13 +115,13 @@ const { DocumentEventsService } = require('@connorhoehn/realtime-modules/typed-d
 const SessionService = require('./services/session-service') as any;
 // Wave 2: WS-side social subscription fan-out lifted to realtime-modules.
 // The CRUD + Redis-side BroadcastService stay in platform-api.
-import { SocialService } from '@connorhoehn/realtime-modules/social';
+import { SocialService } from './realtime-fanout/social/SocialService';
 // CallService now lives in `@connorhoehn/realtime-modules/call`
 // (Wave 2 gateway-side swap). Library version is byte-faithful for
 // routing; constructor switched to an options bag and the prom shadow
 // counter wiring moved to a `recordCallAction` callback supplied below.
 // eslint-disable-next-line @typescript-eslint/no-var-requires
-const { CallService } = require('@connorhoehn/realtime-modules/call') as { CallService: any };
+const { CallService } = require('./realtime-fanout/call/CallService') as { CallService: any };
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const PipelineService = require('./services/pipeline-service') as any;
 import { PipelineBridge } from './pipeline-bridge/pipeline-bridge';
@@ -129,7 +129,7 @@ import { startEventBusSubscriber } from './pipeline-bridge/event-bus-subscriber'
 // Wave 2 swap: WS-side ingest subscription surface now lifted to
 // @connorhoehn/realtime-modules/ingest. The ingest-bridge + ingest-relay
 // below stay gateway-side (event-bus → emitEvent plumbing).
-import { IngestService } from '@connorhoehn/realtime-modules/ingest';
+import { IngestService } from './realtime-fanout/ingest/IngestService';
 import { IngestBridge } from './ingest-bridge/ingest-bridge';
 
 // Utilities

@@ -35,65 +35,11 @@ import type {
     IngestServiceOptions,
 } from './types';
 
+import { SubscriptionTracker } from 'distributed-core';
+
 const DEFAULT_MAX_CHANNEL_LENGTH = 100;
 const PROGRESS_CHANNEL = 'ingest:progress';
 const SOURCE_CHANNEL_PREFIX = 'ingest:source:';
-
-/**
- * In-memory subscription tracker — `clientId → Set<channelId>`.
- *
- * Lifted from gateway's src/utils/subscription-tracker.ts (Wave 2). Only
- * the surface IngestService actually uses is implemented:
- *   addSubscription, removeSubscription, removeClient, clientsSubscribedTo,
- *   getStats, plus Map-compatible has/get/set/delete/size.
- */
-class SubscriptionTracker extends Map<string, Set<string>> {
-    addSubscription(clientId: string, channel: string): void {
-        let set = this.get(clientId);
-        if (!set) {
-            set = new Set();
-            this.set(clientId, set);
-        }
-        set.add(channel);
-    }
-
-    removeSubscription(clientId: string, channel: string): boolean {
-        const set = this.get(clientId);
-        if (!set) return false;
-        const had = set.delete(channel);
-        if (set.size === 0) {
-            this.delete(clientId);
-        }
-        return had;
-    }
-
-    removeClient(clientId: string): string[] {
-        const set = this.get(clientId);
-        if (!set) return [];
-        const channels = Array.from(set);
-        this.delete(clientId);
-        return channels;
-    }
-
-    *clientsSubscribedTo(channel: string): IterableIterator<string> {
-        for (const [clientId, channels] of this.entries()) {
-            if (channels.has(channel)) {
-                yield clientId;
-            }
-        }
-    }
-
-    getStats(): { subscribedClients: number; totalSubscriptions: number } {
-        let total = 0;
-        for (const set of this.values()) {
-            total += set.size;
-        }
-        return {
-            subscribedClients: this.size,
-            totalSubscriptions: total,
-        };
-    }
-}
 
 export class IngestService {
     /**
