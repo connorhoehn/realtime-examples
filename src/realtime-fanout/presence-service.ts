@@ -1,7 +1,7 @@
 // realtime-fanout/presence-service.ts
 //
-// Gateway-side adapter for the lifted `@connorhoehn/realtime-modules/presence`
-// PresenceService.  Wave 2 swap.
+// Gateway-side adapter for the in-tree PresenceService
+// (src/realtime-fanout/presence/PresenceService.ts).
 //
 // Composition strategy
 // --------------------

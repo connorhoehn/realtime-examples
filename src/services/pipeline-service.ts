@@ -1,11 +1,11 @@
 // services/pipeline-service.ts
 //
-// Wave 2 gateway-side swap: the pure WS-channel subscription surface
-// (subscribe / unsubscribe / disconnect / channel validation / local-fan-out
-// + the basic BusEvent → `pipeline:event` frame shape) is delegated to
-// `PipelineWsRouter` from `@connorhoehn/realtime-modules/pipeline`. The
-// gateway-side composite PipelineService below keeps everything that wraps
-// that surface with gateway-only concerns:
+// The pure WS-channel subscription surface (subscribe / unsubscribe /
+// disconnect / channel validation / local-fan-out + the basic BusEvent →
+// `pipeline:event` frame shape) is delegated to `PipelineWsRouter` from
+// `src/realtime-fanout/pipeline/PipelineWsRouter`. The gateway-side
+// composite PipelineService below keeps everything that wraps that surface
+// with gateway-only concerns:
 //
 //   - handleAction dispatcher (covers subscribe/unsubscribe via the router,
 //     plus trigger / cancel / resolveApproval / resumeFromStep / getRun /
@@ -25,12 +25,10 @@
 //   - In-memory mock store + lifecycle synthesis (dev shim when no
 //     PipelineModule is wired)
 //
-// All test surfaces that depended on the previous in-tree implementation
-// (now superseded by @connorhoehn/realtime-modules/pipeline#PipelineWsRouter:
-// clientChannels Map, _broadcastToLocalSubscribers, _isValidChannel,
-// handleSubscribe/Unsubscribe/Disconnect, sendToClient/sendError, getStats)
-// continue to be exposed via thin delegate methods + a getter that returns
-// the router's internal SubscriptionTracker (Map-compatible).
+// Test surfaces (clientChannels Map, _broadcastToLocalSubscribers,
+// _isValidChannel, handleSubscribe/Unsubscribe/Disconnect, sendToClient/
+// sendError, getStats) are exposed via thin delegate methods + a getter
+// that returns the router's internal SubscriptionTracker (Map-compatible).
 import { withSpan, injectTraceparent } from 'distributed-core';
 import type { AuditLog, AuditAction } from './audit-log';
 import type { ApprovalAuthzPredicate } from './approval-authz';
@@ -63,7 +61,6 @@ function _recordPipeline(kind: 'trigger' | 'approval' | 'cancel' | 'error'): voi
   }
 }
 
-// Wave 2 gateway-side swap: WS subscription surface lifted to realtime-modules.
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { PipelineWsRouter } = require('../realtime-fanout/pipeline/PipelineWsRouter') as {
   PipelineWsRouter: any;

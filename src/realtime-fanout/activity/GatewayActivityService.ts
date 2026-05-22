@@ -1,16 +1,14 @@
 // src/realtime-fanout/activity/GatewayActivityService.ts
 //
-// Gateway-side thin wrapper around `@connorhoehn/realtime-modules/
-// activity::ActivityService`. The library is the WS surface (subscribe /
-// unsubscribe / publish / getHistory / disconnect / auto-subscribe) —
-// this wrapper adds back the two gateway-owned concerns the lift
-// deliberately left behind:
+// Gateway-side thin wrapper around the in-tree ActivityService
+// (src/realtime-fanout/activity/ActivityService.ts). The base service
+// owns the WS surface (subscribe / unsubscribe / publish / getHistory /
+// disconnect / auto-subscribe) — this wrapper adds two gateway-owned concerns:
 //
 //   1. Event-catalog durable publish for `activity.recorded` with bounded
 //      retries + exponential backoff + a Prometheus counter for
-//      final-failure visibility. This used to live inline in the in-tree
-//      ActivityService; the catalog client + retry tunables are
-//      gateway-owned, so it stays here.
+//      final-failure visibility. The catalog client + retry tunables are
+//      gateway-owned, so they live here rather than in the base service.
 //
 //   2. The `setEventCatalog` setter the gateway server.ts calls once the
 //      event-catalog finishes startup. Library doesn't expose this.
@@ -23,18 +21,15 @@
 // carry the same timestamp + userId + displayName — no separate
 // re-enrichment, no drift.
 //
-// Type-import note: realtime-modules subpath types
-// (`@connorhoehn/realtime-modules/activity`) are pulled in via runtime
+// Type-import note: subpath imports (e.g. event-catalog/dlq) use runtime
 // `require()` + structural types declared locally because ts-jest's
 // tsconfig uses `moduleResolution: 'node'` which doesn't honour
-// package.json `exports` for subpaths. Mirrors the pattern used by
-// other realtime-modules adapters in this tree.
+// package.json `exports` for subpaths.
 
 import { retryWithBackoff } from 'distributed-core';
 import { createValidatingPublisher } from '@connorhoehn/event-catalog';
 // Subpath import uses require-cast with a structural type because tsconfig uses
 // moduleResolution: 'node' which does not honour package.json `exports` maps.
-// Mirrors the pattern used by realtime-modules adapters in this tree.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { DLQManager, InMemoryDLQStore } = require('@connorhoehn/event-catalog/dlq') as {
     DLQManager: new (store: { append(record: any): Promise<void>; list(opts?: any): Promise<any[]>; delete(id: string): Promise<void>; clear(eventName?: string): Promise<void>; }) => {

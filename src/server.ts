@@ -58,25 +58,15 @@ import {
     CHAT_MAX_MESSAGE_LENGTH,
 } from './config/constants';
 
-// Realtime-fanout domain services — Wave 2 swap site
-// Wave 2 gateway-side swap: ChatService now lives in realtime-modules.
-// Gateway provides:
-//   - DdbChatStore adapter (preserves the chat-messages table wire format)
-//   - authz hook (delegates to enforceChannelPermission)
-//   - ownership-cleanup-coordinator glue (evicts in-memory channel caches
-//     on room-eviction; persisted messages stay in DDB and lazily rehydrate
-//     on the next handleGetHistory).
+// Realtime-fanout domain services
 import { ChatService } from './realtime-fanout/chat/ChatService';
 import { DdbChatStore } from './realtime-fanout/chat/adapters';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const PresenceService = require('./realtime-fanout/presence-service') as any;
-// Wave 2 gateway-side swap: CursorService now lives in realtime-modules.
 // Gateway provides the authz hook + ownership-cleanup-coordinator wiring
 // (cleanupRoom is a public method the adapter layer drives on `onLost`).
 import { CursorService } from './realtime-fanout/cursor/CursorService';
-// Wave 2 gateway-side swap: ReactionService now consumed from
-// realtime-modules (in-tree copy at src/realtime-fanout/reaction-service.ts
-// removed). Gateway owns the ownership-cleanup wire-up + the authorizeChannel
+// Gateway owns the ownership-cleanup wire-up + the authorizeChannel
 // hook at the wiring site below.
 import { ReactionService } from './realtime-fanout/reactions/ReactionService';
 // CRDT Cut 2: orchestrator lives in realtime-modules; gateway provides
@@ -89,17 +79,15 @@ import {
 } from './realtime-fanout/crdt/adapters';
 import { enforceChannelPermission } from './realtime-fanout/authz-interceptor';
 import { getOwnershipCleanupCoordinator } from './services/ownership-cleanup-coordinator';
-// Wave 2 gateway-side swap: ActivityService is consumed from
-// realtime-modules. Gateway retains the Redis-backed history store
-// adapter + the event-catalog `activity.recorded` publish-with-retry
-// path (both bound to gateway infrastructure). See
+// Gateway retains the Redis-backed history store adapter + the
+// event-catalog `activity.recorded` publish-with-retry path (both
+// bound to gateway infrastructure). See
 // src/realtime-fanout/activity/GatewayActivityService.ts.
 import { GatewayActivityService } from './realtime-fanout/activity/GatewayActivityService';
 import { RedisActivityHistoryStore } from './realtime-fanout/activity/adapters/RedisActivityHistoryStore';
-// Wave 2 gateway-side swap: WS subscribe/unsubscribe surface now consumed
-// from realtime-modules. Persistence (DDB typed-document repository, wizard
-// CRUD, validation rules, bulk import) stays gateway-side under the
-// frontend + platform-api layer.
+// DocumentEventsService: WS subscribe/unsubscribe surface. Persistence
+// (DDB typed-document repository, wizard CRUD, validation rules, bulk
+// import) stays gateway-side under the frontend + platform-api layer.
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { DocumentEventsService } = require('./realtime-fanout/typed-documents/DocumentEventsService') as {
     DocumentEventsService: new (opts: {
@@ -113,22 +101,19 @@ const { DocumentEventsService } = require('./realtime-fanout/typed-documents/Doc
 // Edge-gateway domain services (remain in src/services/)
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const SessionService = require('./services/session-service') as any;
-// Wave 2: WS-side social subscription fan-out lifted to realtime-modules.
-// The CRUD + Redis-side BroadcastService stay in platform-api.
+// SocialService: WS-side subscription fan-out. The CRUD + Redis-side
+// BroadcastService stay in platform-api.
 import { SocialService } from './realtime-fanout/social/SocialService';
-// CallService now lives in `@connorhoehn/realtime-modules/call`
-// (Wave 2 gateway-side swap). Library version is byte-faithful for
-// routing; constructor switched to an options bag and the prom shadow
-// counter wiring moved to a `recordCallAction` callback supplied below.
+// CallService: options-bag constructor; prom shadow counter wiring is
+// done via the `recordCallAction` callback supplied at the wiring site below.
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { CallService } = require('./realtime-fanout/call/CallService') as { CallService: any };
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const PipelineService = require('./services/pipeline-service') as any;
 import { PipelineBridge } from './pipeline-bridge/pipeline-bridge';
 import { startEventBusSubscriber } from './pipeline-bridge/event-bus-subscriber';
-// Wave 2 swap: WS-side ingest subscription surface now lifted to
-// @connorhoehn/realtime-modules/ingest. The ingest-bridge + ingest-relay
-// below stay gateway-side (event-bus → emitEvent plumbing).
+// IngestService: WS-side ingest subscription surface. The ingest-bridge
+// + ingest-relay below stay gateway-side (event-bus → emitEvent plumbing).
 import { IngestService } from './realtime-fanout/ingest/IngestService';
 import { IngestBridge } from './ingest-bridge/ingest-bridge';
 
@@ -446,19 +431,15 @@ class DistributedWebSocketServer {
         this.dynamoClient = createDynamoClient();
 
         if (config.server.enabledServices.includes('chat')) {
-            // Wave 2 gateway-side swap: ChatService now from realtime-modules.
-            // The library deliberately leaves three gateway-specific concerns at
-            // the wiring layer:
-            //   1. ChatStore — gateway injects DdbChatStore so chat messages keep
-            //      persisting to the existing chat-messages table with the same
+            // Gateway wires three concerns at the adapter layer:
+            //   1. ChatStore — DdbChatStore preserves the chat-messages table
             //      wire format (channelId PK + messageId SK + 90d TTL).
-            //   2. authz — gateway routes through its shared enforceChannelPermission
-            //      interceptor (handles userContext + checkChannelPermission +
-            //      rich AUTHZ_CHANNEL_DENIED error frames via the service's own
-            //      sendError).
-            //   3. ownership-cleanup-coordinator — register cache-eviction as the
-            //      onLost handler so per-channel LRU caches are flushed when this
-            //      node loses room ownership. Persisted messages in DDB are
+            //   2. authz — enforceChannelPermission interceptor (handles
+            //      userContext + checkChannelPermission + rich AUTHZ_CHANNEL_DENIED
+            //      error frames via the service's own sendError).
+            //   3. ownership-cleanup-coordinator — cache-eviction registered as
+            //      the onLost handler so per-channel LRU caches are flushed when
+            //      this node loses room ownership. Persisted messages in DDB are
             //      untouched and lazily rehydrate on the next handleGetHistory.
             //      onGained is a no-op (chat does not pre-warm).
             const chatTableName = tableName(process.env.DYNAMODB_CHAT_TABLE || 'chat-messages');
@@ -528,15 +509,11 @@ class DistributedWebSocketServer {
         }
 
         if (config.server.enabledServices.includes('cursor')) {
-            // Wave 2 lift: CursorService comes from realtime-modules.
-            // Gateway owns:
-            //   - authz hook (delegates to enforceChannelPermission)
-            //   - timing tunables (CURSOR_* constants)
-            //   - ownership-cleanup-coordinator glue (registers cleanupRoom
-            //     as the `onLost` handler so room-eviction flushes cursor
-            //     state). Coordinator's start() is a no-op when the
-            //     ownership feature flag is off, so behavior is unchanged
-            //     when the flag is disabled.
+            // Gateway owns the authz hook (enforceChannelPermission), timing
+            // tunables (CURSOR_* constants), and ownership-cleanup-coordinator
+            // glue (registers cleanupRoom as the `onLost` handler so
+            // room-eviction flushes cursor state). Coordinator's start() is a
+            // no-op when the ownership feature flag is off.
             // Self-reference in the authorizeChannel closure forces an
             // explicit annotation — TS7022/7023 otherwise. The closure
             // captures the binding by reference (initialized below) so
@@ -575,18 +552,13 @@ class DistributedWebSocketServer {
         }
 
         if (config.server.enabledServices.includes('reaction')) {
-            // Wave 2 gateway-side swap: ReactionService now from realtime-modules.
-            // The library deliberately leaves two gateway-specific concerns at the
-            // wiring layer:
-            //   1. authorizeChannel — gateway routes through its shared
-            //      enforceChannelPermission interceptor (handles userContext +
-            //      checkChannelPermission + rich AUTHZ_CHANNEL_DENIED error frames
-            //      via the service's own sendError).
-            //   2. ownership-cleanup-coordinator — register cleanupRoom as the
+            // Gateway wires two concerns at the adapter layer:
+            //   1. authorizeChannel — enforceChannelPermission interceptor
+            //      (handles userContext + checkChannelPermission + rich
+            //      AUTHZ_CHANNEL_DENIED error frames via the service's own sendError).
+            //   2. ownership-cleanup-coordinator — cleanupRoom registered as the
             //      onLost handler so reaction history is flushed when this node
-            //      loses room ownership. onGained is a no-op (reactions don't
-            //      hydrate). The previous in-tree service auto-registered in its
-            //      constructor; here we do it explicitly at the wiring site.
+            //      loses room ownership. onGained is a no-op (reactions don't hydrate).
             const reactionService: any = new ReactionService({
                 messageRouter: this.messageRouter,
                 logger: this.logger,
@@ -658,9 +630,7 @@ class DistributedWebSocketServer {
             this.logger.info('✅ CRDT service initialized');
         }
 
-        // Social service is always enabled — WS-side subscription fan-out
-        // lifted to @connorhoehn/realtime-modules/social (Wave 2). Options-bag
-        // constructor replaces the prior positional signature.
+        // Social service is always enabled — WS-side subscription fan-out.
         const socialService = new SocialService({
             messageRouter: this.messageRouter,
             logger: this.logger,
@@ -669,12 +639,8 @@ class DistributedWebSocketServer {
         this.services.set('social', socialService);
         this.logger.info('✅ Social service initialized');
 
-        // Call service — consumes @connorhoehn/realtime-modules/call.
-        // The library version takes an options bag and a `recordCallAction`
-        // callback in place of the gateway-original positional `metricsCollector`
-        // + lazy-required prom shadow counter. We wire BOTH sinks here to
-        // preserve byte-for-byte the legacy metrics surface (prom counter
-        // wsg_call_actions_total + CloudWatch `Call.<kind>.<action>`).
+        // Call service — wires both prom counter (wsg_call_actions_total) and
+        // CloudWatch (`Call.<kind>.<action>`) sinks via the `recordCallAction` callback.
         const callMetricsCollector = this.metricsCollector;
         const callService = new CallService({
             messageRouter: this.messageRouter,
@@ -700,9 +666,8 @@ class DistributedWebSocketServer {
         this.services.set('call', callService);
         this.logger.info('✅ Call service initialized');
 
-        // Activity service — consumed from realtime-modules (Wave 2).
-        // Gateway wires the Redis history-store adapter (preserves
-        // `activity:history:<channelId>` key shape + LPUSH/LTRIM/EXPIRE
+        // Activity service — gateway wires the Redis history-store adapter
+        // (preserves `activity:history:<channelId>` key shape + LPUSH/LTRIM/EXPIRE
         // TTL behaviour) and registers the EC durable-publish path via
         // `setEventCatalog(...)` once the catalog finishes startup.
         const activityHistoryStore = new RedisActivityHistoryStore({
@@ -718,9 +683,9 @@ class DistributedWebSocketServer {
         this.services.set('activity', activityService);
         this.logger.info('✅ Activity service initialized');
 
-        // Document events service — WS subscribe/unsubscribe surface
-        // consumed from realtime-modules (Wave 2). Persistence stays
-        // gateway-side (frontend wizard, DDB repo, validation, bulk-import).
+        // Document events service — WS subscribe/unsubscribe surface.
+        // Persistence stays gateway-side (frontend wizard, DDB repo,
+        // validation, bulk-import).
         const docEventsService = new DocumentEventsService({
             messageRouter: this.messageRouter,
             logger: this.logger,
