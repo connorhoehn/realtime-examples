@@ -276,3 +276,22 @@ ws.send(JSON.stringify({
 ├── test/clients/                     # WebSocket test clients
 └── Makefile                          # Automation commands
 ```
+
+## Integration tests (optional)
+
+### M3 end-to-end (requires kind)
+```bash
+./scripts/test-integration-m3.sh
+```
+
+Validates: operator publishes RealtimeChannel config → gateway subscribes via ControlPlaneChannel → WS clients connect + exchange messages on the dynamically-registered channel.
+
+The test file (`test/integration/m3-end-to-end-kind.test.js`) contains two layers:
+
+- **Layer A (in-process, always runs)** — FakeRedis + mock WS clients; no cluster needed.  Runs as part of `npm test`.
+- **Layer B (kind-based, opt-in)** — real kubectl + kind cluster + real WS clients over TCP.  Gated by `KUBECONFIG` or `CI_HAS_KIND`.
+
+Skip check (no cluster required):
+```bash
+NODE_OPTIONS=--max-old-space-size=2048 npx jest test/integration/m3-end-to-end-kind --maxWorkers=1
+```
