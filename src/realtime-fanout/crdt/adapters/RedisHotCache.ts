@@ -22,7 +22,7 @@
  * cache writes when the client is missing is safe.
  */
 
-import type { HotCache } from '@connorhoehn/realtime-modules/server';
+import type { HotCache } from '../stores/SnapshotStore';
 
 export interface RedisHotCacheOpts {
     /**
