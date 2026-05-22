@@ -122,6 +122,7 @@ import { IngestBridge } from './ingest-bridge/ingest-bridge';
 import { createDynamoClient } from './utils/dynamo-client';
 import { assertRequiredInProd } from 'distributed-core';
 import { createIdempotencyCache } from './services/idempotency-cache';
+import { GatewayControlPlane } from './control-plane/control-plane-subscriber';
 
 // Middleware
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -174,6 +175,8 @@ class DistributedWebSocketServer {
     _healthHandler: any;
     _idempotencyCache: ReturnType<typeof createIdempotencyCache> | null;
     pubSub: RedisPubSubManager | null;
+    // DC v0.36.0: operator-to-fleet config push subscriber.
+    _controlPlane: GatewayControlPlane | null;
     // wave20-d2: AdmissionGate backpressure — limits concurrent in-flight
     // WS upgrade + auth operations so a thundering-herd storm of new
     // connections cannot saturate the server before it can respond.
@@ -205,6 +208,7 @@ class DistributedWebSocketServer {
         this.redisConnected = false;
         this._idempotencyCache = null; // built in connectToRedis once publisher is ready
         this.pubSub = null;
+        this._controlPlane = null; // DC v0.36.0: started in initialize() after pubSub is ready
 
         // HTTP server and WebSocket server
         this.httpServer = null;
@@ -311,6 +315,25 @@ class DistributedWebSocketServer {
         this.sessionService.messageRouter = this.messageRouter;
 
         this.logger.info('✅ Session service initialized');
+
+        // DC v0.36.0: start ControlPlaneChannel subscriber after pubSub + messageRouter are ready.
+        // Non-fatal if pubSub is unavailable (Redis-free dev mode).
+        if (this.pubSub) {
+            try {
+                this._controlPlane = new GatewayControlPlane({
+                    pubSub: this.pubSub,
+                    redisClient: this.redisPublisher,
+                    nodeId: this.nodeManager.nodeId,
+                    messageRouter: this.messageRouter,
+                    logger: this.logger,
+                });
+                await this._controlPlane.start();
+                this.logger.info('✅ GatewayControlPlane started');
+            } catch (err: any) {
+                this.logger.warn('[control-plane] startup error (non-fatal)', { error: err && err.message });
+                this._controlPlane = null;
+            }
+        }
 
         this._attachPeerMessagingWhenReady();
         this._attachPresenceRegistryWhenReady();
@@ -2055,6 +2078,15 @@ class DistributedWebSocketServer {
                     } catch (err: any) {
                         this.logger.warn('Error shutting down service', { serviceName: name, errorMessage: err && err.message });
                     }
+                }
+            }
+
+            if (this._controlPlane) {
+                try {
+                    await this._controlPlane.stop();
+                    this._controlPlane = null;
+                } catch (err: any) {
+                    this.logger.warn('Error stopping GatewayControlPlane during shutdown:', err.message);
                 }
             }
 

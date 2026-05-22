@@ -149,6 +149,11 @@ class MessageRouter {
   pubSub: any;
   // subscription IDs returned by pubSub.subscribe(); used for unsubscribe.
   _pubSubSubscriptionIds: Map<string, string>;
+  // DC v0.36.0 ControlPlaneChannel: dynamic per-channel config pushed by the
+  // operator via RealtimeChannel CRDs. Keyed by channel name.
+  // Supplements (never replaces) static channel handling — unknown channels
+  // always get null and fall through to existing defaults.
+  _channelConfigs: Map<string, import('../control-plane/types').RealtimeChannelConfig>;
 
   constructor(nodeManager: any, redisPublisher: any, redisSubscriber: any, logger: any, sessionService: any = null, pubSub: any = null) {
     this.nodeManager = nodeManager;
@@ -158,6 +163,7 @@ class MessageRouter {
     this.sessionService = sessionService; // Optional session service for subscription tracking
     this.pubSub = pubSub; // DC v0.34.0 RedisPubSubManager (optional)
     this._pubSubSubscriptionIds = new Map(); // topic -> subscriptionId for pubSub.unsubscribe()
+    this._channelConfigs = new Map(); // DC v0.36.0: channel name -> operator-pushed RealtimeChannelConfig
     this.validator = new MessageValidator();
     this.rateLimiter = new RateLimiter(logger);
     this.localClients = new Map(); // clientId -> WebSocket connection
@@ -1872,6 +1878,41 @@ class MessageRouter {
     this.channelSequenceLastTouch.clear();
 
     this.logger.info('Message router cleanup completed');
+  }
+
+  // ---------------------------------------------------------------------------
+  // DC v0.36.0: dynamic channel config (operator → RealtimeChannel CRD)
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Store a RealtimeChannelConfig pushed by the operator.
+   * Called by GatewayControlPlane when the ControlPlaneChannel delivers a
+   * new config payload. Idempotent — repeated calls overwrite the previous
+   * config for the same channel name.
+   *
+   * The config supplements existing static channel handling: channels that
+   * have no stored config continue to work exactly as before (no-op lookup).
+   */
+  registerChannelConfig(config: import('../control-plane/types').RealtimeChannelConfig): void {
+    if (!config || typeof config.name !== 'string') {
+      this.logger.warn('[message-router] registerChannelConfig: invalid config (missing name)', { config });
+      return;
+    }
+    this._channelConfigs.set(config.name, config);
+    this.logger.info('[message-router] registered dynamic channel config', {
+      channel: config.name,
+      enabled: config.enabled,
+      persistence: config.persistence,
+    });
+  }
+
+  /**
+   * Return the operator-pushed config for `channel`, or `null` if none has
+   * been registered. Callers should treat `null` as "no dynamic config —
+   * use static defaults".
+   */
+  getChannelConfig(channel: string): import('../control-plane/types').RealtimeChannelConfig | null {
+    return this._channelConfigs.get(channel) ?? null;
   }
 }
 
