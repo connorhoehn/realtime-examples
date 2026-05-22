@@ -13,6 +13,7 @@ jest.mock('distributed-core', () => {
       this._started = false;
       this._stopped = false;
       this._subscriptions = [];
+      this._patternSubscriptions = [];
       instances.push(this);
     }
     async start() { this._started = true; }
@@ -20,6 +21,13 @@ jest.mock('distributed-core', () => {
     async subscribe(topic, handler) {
       const sub = { topic, handler, unsubscribed: false };
       this._subscriptions.push(sub);
+      return {
+        unsubscribe: async () => { sub.unsubscribed = true; },
+      };
+    }
+    async subscribePattern(pattern, handler) {
+      const sub = { pattern, handler, unsubscribed: false };
+      this._patternSubscriptions.push(sub);
       return {
         unsubscribe: async () => { sub.unsubscribed = true; },
       };
@@ -84,44 +92,70 @@ describe('GatewayControlPlane', () => {
   });
 
   describe('start()', () => {
-    it('calls channel.start() and subscribes to feature.realtime-channel.*', async () => {
+    it('calls channel.start() and registers 3 pattern subscriptions', async () => {
       const opts = makeOpts();
       const cp = new GatewayControlPlane(opts);
       await cp.start();
 
       const cpc = lastCpcInstance();
       expect(cpc._started).toBe(true);
-      expect(cpc._subscriptions).toHaveLength(1);
-      expect(cpc._subscriptions[0].topic).toBe('feature.realtime-channel.*');
+      expect(cpc._patternSubscriptions).toHaveLength(3);
+      const patterns = cpc._patternSubscriptions.map(s => s.pattern);
+      expect(patterns).toContain('feature.realtime-channel.*');
+      expect(patterns).toContain('feature.chat-room.*');
+      expect(patterns).toContain('feature.presence-group.*');
     });
 
-    it('on config payload arrival, calls messageRouter.registerChannelConfig', async () => {
+    it('does not use exact subscribe() — only subscribePattern()', async () => {
       const opts = makeOpts();
       const cp = new GatewayControlPlane(opts);
       await cp.start();
 
       const cpc = lastCpcInstance();
-      const { handler } = cpc._subscriptions[0];
+      expect(cpc._subscriptions).toHaveLength(0);
+    });
+
+    // ── RealtimeChannel handler ──
+
+    it('RealtimeChannel handler calls messageRouter.registerChannelConfig with adapted config', async () => {
+      const opts = makeOpts();
+      const cp = new GatewayControlPlane(opts);
+      await cp.start();
+
+      const cpc = lastCpcInstance();
+      const rcSub = cpc._patternSubscriptions.find(s => s.pattern === 'feature.realtime-channel.*');
+      expect(rcSub).toBeDefined();
 
       const payload = {
         version: 1,
-        channel: 'feature.realtime-channel.chat',
-        config: { name: 'chat', enabled: true, persistence: 'none', permissions: {} },
+        channel: 'feature.realtime-channel.default.chat',
+        config: {
+          channelName: 'chat',
+          permissions: { publishers: ['role:member'], subscribers: ['role:member'] },
+          persistence: { backend: 'none' },
+        },
         publishedAt: new Date().toISOString(),
         publisherNodeId: 'op-node-1',
       };
 
-      const ack = await handler(payload);
+      const ack = await rcSub.handler(payload);
 
       expect(opts.messageRouter.registerChannelConfig).toHaveBeenCalledTimes(1);
-      expect(opts.messageRouter.registerChannelConfig).toHaveBeenCalledWith(payload.config);
+      expect(opts.messageRouter.registerChannelConfig).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: 'chat',
+          enabled: true,
+          permissions: { publishers: ['role:member'], subscribers: ['role:member'] },
+          persistence: 'none',
+        }),
+      );
       expect(ack.status).toBe('applied');
       expect(ack.channel).toBe(payload.channel);
       expect(ack.appliedVersion).toBe(1);
       expect(ack.subscriberNodeId).toBe('gw-node-1');
     });
 
-    it('on handler throw, returns ack with status=rejected (does not crash)', async () => {
+    it('RealtimeChannel handler: on throw, returns ack with status=rejected', async () => {
       const opts = makeOpts();
       opts.messageRouter.registerChannelConfig.mockImplementation(() => {
         throw new Error('boom');
@@ -130,27 +164,95 @@ describe('GatewayControlPlane', () => {
       await cp.start();
 
       const cpc = lastCpcInstance();
-      const { handler } = cpc._subscriptions[0];
+      const rcSub = cpc._patternSubscriptions.find(s => s.pattern === 'feature.realtime-channel.*');
 
       const payload = {
         version: 2,
-        channel: 'feature.realtime-channel.presence',
-        config: { name: 'presence', enabled: true, persistence: 'redis', permissions: {} },
+        channel: 'feature.realtime-channel.default.presence',
+        config: { channelName: 'presence', permissions: {}, persistence: { backend: 'redis' } },
         publishedAt: new Date().toISOString(),
       };
 
-      const ack = await handler(payload);
+      const ack = await rcSub.handler(payload);
 
       expect(ack.status).toBe('rejected');
       expect(ack.error).toBe('boom');
       expect(ack.appliedVersion).toBe(2);
-      // logger.error should have been called
       expect(opts.logger.error).toHaveBeenCalled();
+    });
+
+    // ── ChatRoom handler ──
+
+    it('ChatRoom handler calls messageRouter.registerChannelConfig with adapted config', async () => {
+      const opts = makeOpts();
+      const cp = new GatewayControlPlane(opts);
+      await cp.start();
+
+      const cpc = lastCpcInstance();
+      const crSub = cpc._patternSubscriptions.find(s => s.pattern === 'feature.chat-room.*');
+      expect(crSub).toBeDefined();
+
+      const payload = {
+        version: 1,
+        channel: 'feature.chat-room.orgiq.general',
+        config: {
+          channel: 'general',
+          permissions: { publishers: ['role:member'], subscribers: ['role:member'] },
+          persistence: { backend: 'ddb' },
+          childRealtimeChannel: 'general-channel',
+        },
+        publishedAt: new Date().toISOString(),
+        publisherNodeId: 'op-node-1',
+      };
+
+      const ack = await crSub.handler(payload);
+
+      expect(opts.messageRouter.registerChannelConfig).toHaveBeenCalledWith(
+        expect.objectContaining({ name: 'general', enabled: true, persistence: 'ddb' }),
+      );
+      expect(ack.status).toBe('applied');
+    });
+
+    // ── PresenceGroup handler ──
+
+    it('PresenceGroup handler calls messageRouter.registerChannelConfig with adapted config', async () => {
+      const opts = makeOpts();
+      const cp = new GatewayControlPlane(opts);
+      await cp.start();
+
+      const cpc = lastCpcInstance();
+      const pgSub = cpc._patternSubscriptions.find(s => s.pattern === 'feature.presence-group.*');
+      expect(pgSub).toBeDefined();
+
+      const payload = {
+        version: 1,
+        channel: 'feature.presence-group.orgiq.workspace',
+        config: {
+          channel: 'workspace',
+          childRealtimeChannel: 'workspace-channel',
+          heartbeatInterval: 15000,
+          staleTimeout: 45000,
+        },
+        publishedAt: new Date().toISOString(),
+        publisherNodeId: 'op-node-1',
+      };
+
+      const ack = await pgSub.handler(payload);
+
+      expect(opts.messageRouter.registerChannelConfig).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: 'workspace',
+          enabled: true,
+          persistence: 'none',
+          permissions: { publishers: ['role:service'], subscribers: ['role:member'] },
+        }),
+      );
+      expect(ack.status).toBe('applied');
     });
   });
 
   describe('stop()', () => {
-    it('unsubscribes all subscriptions and stops the channel', async () => {
+    it('unsubscribes all pattern subscriptions and stops the channel', async () => {
       const opts = makeOpts();
       const cp = new GatewayControlPlane(opts);
       await cp.start();
@@ -158,7 +260,9 @@ describe('GatewayControlPlane', () => {
       const cpc = lastCpcInstance();
       await cp.stop();
 
-      expect(cpc._subscriptions[0].unsubscribed).toBe(true);
+      for (const sub of cpc._patternSubscriptions) {
+        expect(sub.unsubscribed).toBe(true);
+      }
       expect(cpc._stopped).toBe(true);
     });
 

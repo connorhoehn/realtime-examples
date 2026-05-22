@@ -1,13 +1,19 @@
 // src/control-plane/control-plane-subscriber.ts
-// Subscribes to operator-pushed RealtimeChannel CRD configs via DC v0.36
-// ControlPlaneChannel and forwards them to MessageRouter for dynamic
-// route registration.
+// Subscribes to operator-pushed CRD configs via DC v0.37 ControlPlaneChannel
+// and forwards them to MessageRouter for dynamic route registration.
 //
-// One subscription per configured channel is maintained; stop() cleanly
+// Three subscribePattern handlers cover all three CRD kinds:
+//   - feature.realtime-channel.*  → RealtimeChannel configs
+//   - feature.chat-room.*         → ChatRoom configs
+//   - feature.presence-group.*    → PresenceGroup configs
+//
+// Topic format (operator side): feature.<kind-lowercase-kebab>.<namespace>.<name>
+// e.g. feature.realtime-channel.default.my-room
+//
+// One pattern subscription per CRD kind is maintained; stop() cleanly
 // unsubscribes all.
 
 import { ControlPlaneChannel } from 'distributed-core';
-import type { ReconcileAck } from 'distributed-core';
 import type { RealtimeChannelConfig, ChannelPersistenceConfig } from './types';
 
 export interface GatewayControlPlaneOptions {
@@ -32,6 +38,16 @@ export interface GatewayControlPlaneOptions {
     registerChannelTable(channel: string, tableName: string): void;
     unregisterChannel(channel: string): void;
   };
+}
+
+/** Parse `feature.<kind>.<namespace>.<name>` → { kind, namespace, name } */
+function parseTopic(topic: string): { kind: string; namespace: string; name: string } | null {
+  // topic has channelPrefix already stripped by ControlPlaneChannel
+  // shape: feature.<kind-kebab>.<namespace>.<name> — always 4 dot-segments
+  const parts = topic.split('.');
+  if (parts.length !== 4 || parts[0] !== 'feature') return null;
+  // TypeScript narrowing: after length check all indices are safe
+  return { kind: parts[1]!, namespace: parts[2]!, name: parts[3]! };
 }
 
 /**
@@ -59,41 +75,38 @@ export class GatewayControlPlane {
   }
 
   /**
-   * Start the control-plane channel and subscribe to RealtimeChannel configs.
-   * Safe to call multiple times — ControlPlaneChannel.start() is idempotent
-   * when the underlying pubSub is already started.
+   * Start the control-plane channel and subscribe to all three CRD kinds via
+   * Redis PSUBSCRIBE pattern subscriptions.
+   *
+   * Each kind publishes to topics of the form:
+   *   feature.<kind-kebab>.<namespace>.<name>
+   *
+   * Safe to call multiple times — ControlPlaneChannel.start() is idempotent.
    */
   async start(): Promise<void> {
     await this.channel.start();
 
-    // Subscribe to the operator's RealtimeChannel push topic.
-    // The channel name `feature.realtime-channel.*` is a logical wildcard
-    // in the naming convention; ControlPlaneChannel uses the literal string
-    // as the Redis pub/sub key so we register the pattern-level subscription
-    // here. Individual named channels can be subscribed by re-calling start()
-    // with a specific channel string if needed.
-    const topicKey = 'feature.realtime-channel.*';
-    const sub = await this.channel.subscribe<RealtimeChannelConfig>(
-      topicKey,
-      async (payload): Promise<ReconcileAck> => {
+    // RealtimeChannel: feature.realtime-channel.<ns>.<name>
+    const rcSub = await this.channel.subscribePattern<RealtimeChannelConfig>(
+      'feature.realtime-channel.*',
+      async (payload) => {
         try {
-          await this.handleRealtimeChannelConfig(payload.config);
+          await this.handleRealtimeChannelConfig(payload.config, payload.channel);
           this.opts.logger.info('[control-plane] applied RealtimeChannel config', {
-            channel: payload.channel,
+            topic: payload.channel,
             version: payload.version,
-            name: payload.config?.name,
           });
           return {
             channel: payload.channel,
             appliedVersion: payload.version,
             appliedAt: new Date().toISOString(),
             subscriberNodeId: this.opts.nodeId,
-            status: 'applied',
+            status: 'applied' as const,
           };
         } catch (e: unknown) {
           const message = e instanceof Error ? e.message : String(e);
           this.opts.logger.error('[control-plane] failed to apply RealtimeChannel config', {
-            channel: payload.channel,
+            topic: payload.channel,
             version: payload.version,
             error: message,
           });
@@ -102,15 +115,90 @@ export class GatewayControlPlane {
             appliedVersion: payload.version,
             appliedAt: new Date().toISOString(),
             subscriberNodeId: this.opts.nodeId,
-            status: 'rejected',
+            status: 'rejected' as const,
             error: message,
           };
         }
       },
     );
+    this.subscriptions.set('realtime-channel', rcSub);
+    this.opts.logger.info('[control-plane] subscribePattern: feature.realtime-channel.*');
 
-    this.subscriptions.set('realtime-channel', sub);
-    this.opts.logger.info('[control-plane] subscribed to feature.realtime-channel.*');
+    // ChatRoom: feature.chat-room.<ns>.<name>
+    const crSub = await this.channel.subscribePattern(
+      'feature.chat-room.*',
+      async (payload: any) => {
+        try {
+          await this.handleChatRoomConfig(payload.config, payload.channel);
+          this.opts.logger.info('[control-plane] applied ChatRoom config', {
+            topic: payload.channel,
+            version: payload.version,
+          });
+          return {
+            channel: payload.channel,
+            appliedVersion: payload.version,
+            appliedAt: new Date().toISOString(),
+            subscriberNodeId: this.opts.nodeId,
+            status: 'applied' as const,
+          };
+        } catch (e: unknown) {
+          const message = e instanceof Error ? e.message : String(e);
+          this.opts.logger.error('[control-plane] failed to apply ChatRoom config', {
+            topic: payload.channel,
+            version: payload.version,
+            error: message,
+          });
+          return {
+            channel: payload.channel,
+            appliedVersion: payload.version,
+            appliedAt: new Date().toISOString(),
+            subscriberNodeId: this.opts.nodeId,
+            status: 'rejected' as const,
+            error: message,
+          };
+        }
+      },
+    );
+    this.subscriptions.set('chat-room', crSub);
+    this.opts.logger.info('[control-plane] subscribePattern: feature.chat-room.*');
+
+    // PresenceGroup: feature.presence-group.<ns>.<name>
+    const pgSub = await this.channel.subscribePattern(
+      'feature.presence-group.*',
+      async (payload: any) => {
+        try {
+          await this.handlePresenceGroupConfig(payload.config, payload.channel);
+          this.opts.logger.info('[control-plane] applied PresenceGroup config', {
+            topic: payload.channel,
+            version: payload.version,
+          });
+          return {
+            channel: payload.channel,
+            appliedVersion: payload.version,
+            appliedAt: new Date().toISOString(),
+            subscriberNodeId: this.opts.nodeId,
+            status: 'applied' as const,
+          };
+        } catch (e: unknown) {
+          const message = e instanceof Error ? e.message : String(e);
+          this.opts.logger.error('[control-plane] failed to apply PresenceGroup config', {
+            topic: payload.channel,
+            version: payload.version,
+            error: message,
+          });
+          return {
+            channel: payload.channel,
+            appliedVersion: payload.version,
+            appliedAt: new Date().toISOString(),
+            subscriberNodeId: this.opts.nodeId,
+            status: 'rejected' as const,
+            error: message,
+          };
+        }
+      },
+    );
+    this.subscriptions.set('presence-group', pgSub);
+    this.opts.logger.info('[control-plane] subscribePattern: feature.presence-group.*');
   }
 
   /**
@@ -140,20 +228,82 @@ export class GatewayControlPlane {
   }
 
   /**
-   * Apply a received RealtimeChannelConfig to the MessageRouter and, when
-   * present, to the per-channel ChatStore router.
+   * Apply a received RealtimeChannel config to the MessageRouter.
+   *
+   * `config` is a FeatureManifest: { kind, namespace, name, spec, schemaFingerprint }.
+   * The operator's spec shape: { channelName, permissions, persistence, rateLimit }.
+   * Adapts to the gateway's RealtimeChannelConfig shape.
    */
-  private async handleRealtimeChannelConfig(config: RealtimeChannelConfig): Promise<void> {
-    this.opts.messageRouter.registerChannelConfig(config);
+  private async handleRealtimeChannelConfig(config: any, topic: string): Promise<void> {
+    // Operator publishes FeatureManifest; actual channel config is in config.spec
+    const spec = config?.spec ?? config;
+    const parsed = parseTopic(topic);
+    const channelConfig: RealtimeChannelConfig = {
+      name: spec?.channelName ?? parsed?.name ?? topic,
+      enabled: true,
+      permissions: spec?.permissions ?? {},
+      persistence: spec?.persistence?.backend ?? 'none',
+      ...(spec?.persistence?.maxHistory !== undefined
+        ? { maxHistory: spec.persistence.maxHistory }
+        : {}),
+    };
+    this.opts.messageRouter.registerChannelConfig(channelConfig);
 
-    // Per-channel ChatStore routing: if the config carries a DDB table name
-    // in spec.persistence.tableName, register it so chat messages for this
-    // channel are written to the correct table rather than the global default.
-    if (this.opts.chatStore && config.name && typeof config.persistence === 'object') {
-      const persistenceCfg = config.persistence as ChannelPersistenceConfig;
+    // Per-channel ChatStore routing: if the spec carries a DDB table name, register it
+    // so chat messages for this channel are written to the correct table.
+    if (this.opts.chatStore && channelConfig.name && typeof channelConfig.persistence === 'object') {
+      const persistenceCfg = channelConfig.persistence as ChannelPersistenceConfig;
       if (persistenceCfg.tableName) {
-        this.opts.chatStore.registerChannelTable(config.name, persistenceCfg.tableName);
+        this.opts.chatStore.registerChannelTable(channelConfig.name, persistenceCfg.tableName);
       }
     }
+  }
+
+  /**
+   * Apply a received ChatRoom config to the MessageRouter.
+   *
+   * `config` is a FeatureManifest. Operator's spec shape:
+   * { channel, permissions, persistence, moderation, childRealtimeChannel }.
+   */
+  private async handleChatRoomConfig(config: any, topic: string): Promise<void> {
+    const spec = config?.spec ?? config;
+    const parsed = parseTopic(topic);
+    const channelConfig: RealtimeChannelConfig = {
+      name: spec?.channel ?? parsed?.name ?? topic,
+      enabled: true,
+      permissions: spec?.permissions ?? {},
+      persistence: spec?.persistence?.backend ?? 'none',
+      ...(spec?.persistence?.maxHistory !== undefined
+        ? { maxHistory: spec.persistence.maxHistory }
+        : {}),
+    };
+    this.opts.messageRouter.registerChannelConfig(channelConfig);
+
+    // Wire per-channel ChatStore DDB routing if tableName is provided.
+    if (this.opts.chatStore && channelConfig.name && spec?.persistence?.tableName) {
+      this.opts.chatStore.registerChannelTable(channelConfig.name, spec.persistence.tableName);
+    }
+  }
+
+  /**
+   * Apply a received PresenceGroup config to the MessageRouter.
+   *
+   * `config` is a FeatureManifest. Operator's spec shape:
+   * { channel, childRealtimeChannel, heartbeatInterval, staleTimeout, maxMembers }.
+   */
+  private async handlePresenceGroupConfig(config: any, topic: string): Promise<void> {
+    const spec = config?.spec ?? config;
+    const parsed = parseTopic(topic);
+    const channelConfig: RealtimeChannelConfig = {
+      name: spec?.channel ?? parsed?.name ?? topic,
+      enabled: true,
+      // Presence channels default to service-publish / member-subscribe
+      permissions: spec?.permissions ?? {
+        publishers: ['role:service'],
+        subscribers: ['role:member'],
+      },
+      persistence: 'none',
+    };
+    this.opts.messageRouter.registerChannelConfig(channelConfig);
   }
 }
