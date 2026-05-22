@@ -1,10 +1,25 @@
-version: '3.8'
-
-# Self-contained local development environment.
-# Includes Redis + DynamoDB Local — no external services or env vars required.
-# Usage: make dev-local
+# One-command boot for the full local stack.
+# Covers: chat · collab doc editing · pipelines · LVS hangouts
+#
+# Usage:
+#   docker compose -f docker-compose.local.yml up --build
+#
+# Host port map:
+#   6379  → redis
+#   8000  → dynamodb-local
+#   3010  → event-catalog
+#   3002  → message-queue
+#   3001  → platform-api
+#   3003  → live-video-streaming (internal :3001)
+#   8080  → websocket-gateway
+#
+# Frontend (gateway UI) runs host-side for hot-reload:
+#   cd frontend && npm run dev   # → http://localhost:15174
 
 services:
+
+  # ── Backing stores ──────────────────────────────────────────────────────────
+
   redis:
     image: redis:7-alpine
     container_name: local-redis
@@ -12,6 +27,12 @@ services:
       - "6379:6379"
     networks:
       - local-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
 
   dynamodb:
     image: ghcr.io/connorhoehn/managed-nosql-store:latest
@@ -20,6 +41,151 @@ services:
       - "8000:8000"
     networks:
       - local-network
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8000/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+
+  # ── Platform services ────────────────────────────────────────────────────────
+
+  event-catalog:
+    build:
+      # Dockerfile copies ui-components/ from sibling dir → context must be parent
+      context: ..
+      dockerfile: event-catalog/Dockerfile
+    container_name: event-catalog-local
+    ports:
+      - "3010:3010"
+    environment:
+      - PORT=3010
+      - REDIS_URL=redis://redis:6379
+      - DYNAMODB_ENDPOINT=http://dynamodb:8000
+      - AWS_ACCESS_KEY_ID=DUMMYIDEXAMPLE
+      - AWS_SECRET_ACCESS_KEY=DUMMYEXAMPLEKEY0000000000000000000000000
+      - AWS_REGION=us-east-1
+      - NODE_ENV=development
+    networks:
+      - local-network
+    depends_on:
+      redis:
+        condition: service_healthy
+      dynamodb:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3010/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 15s
+
+  message-queue:
+    build:
+      context: ../message-queue
+      dockerfile: Dockerfile
+    container_name: message-queue-local
+    ports:
+      - "3002:3002"
+    environment:
+      - PORT=3002
+      - REDIS_URL=redis://redis:6379
+      - DYNAMODB_ENDPOINT=http://dynamodb:8000
+      - AWS_ACCESS_KEY_ID=DUMMYIDEXAMPLE
+      - AWS_SECRET_ACCESS_KEY=DUMMYEXAMPLEKEY0000000000000000000000000
+      - AWS_REGION=us-east-1
+      - NODE_ENV=development
+    networks:
+      - local-network
+    depends_on:
+      redis:
+        condition: service_healthy
+      dynamodb:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3002/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 20s
+
+  lvs:
+    build:
+      context: ../live-video-streaming
+      dockerfile: Dockerfile
+    container_name: lvs-local
+    ports:
+      - "3003:3001"   # host:3003 → container:3001 (avoids collision with platform-api)
+      - "2020:2020"   # WebRTC admin
+    environment:
+      - PORT=3001
+      - REDIS_URL=redis://redis:6379
+      - NODE_ENV=development
+      - LOG_LEVEL=debug
+      # Single-node dev mode — no cluster gossip needed
+      - CLUSTER_ENABLED=false
+      - POD_IP=127.0.0.1
+      - ADMIN_TOKEN=localdev-admin-token
+      - AWS_ACCESS_KEY_ID=DUMMYIDEXAMPLE
+      - AWS_SECRET_ACCESS_KEY=DUMMYEXAMPLEKEY0000000000000000000000000
+      - AWS_REGION=us-east-1
+    networks:
+      - local-network
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3001/api/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 20s
+
+  platform-api:
+    build:
+      # Dockerfile references platform-api/ paths → context must be parent dir
+      context: ..
+      dockerfile: platform-api/Dockerfile
+    container_name: platform-api-local
+    ports:
+      - "3001:3001"
+    environment:
+      - PORT=3001
+      - REDIS_URL=redis://redis:6379
+      - DYNAMODB_ENDPOINT=http://dynamodb:8000
+      - EVENT_CATALOG_URL=http://event-catalog:3010
+      - MESSAGE_QUEUE_URL=http://message-queue:3002
+      - VIDEO_API_URL=http://lvs:3001
+      - NODE_ENV=development
+      - LOG_LEVEL=debug
+      - AWS_ACCESS_KEY_ID=DUMMYIDEXAMPLE
+      - AWS_SECRET_ACCESS_KEY=DUMMYEXAMPLEKEY0000000000000000000000000
+      - AWS_REGION=us-east-1
+      # Skip Cognito auth for local dev
+      - SKIP_AUTH=true
+      - COGNITO_REGION=us-east-1
+      - COGNITO_USER_POOL_ID=us-east-1_localdev000
+    networks:
+      - local-network
+    depends_on:
+      redis:
+        condition: service_healthy
+      dynamodb:
+        condition: service_healthy
+      event-catalog:
+        condition: service_healthy
+      message-queue:
+        condition: service_healthy
+      lvs:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3001/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 30s
+
+  # ── Gateway ──────────────────────────────────────────────────────────────────
 
   websocket-gateway:
     build:
@@ -36,11 +202,11 @@ services:
       - LOG_LEVEL=debug
       - ENABLED_SERVICES=chat,presence,cursor,reaction,crdt
       - PORT=8080
-      # Fake Cognito values for local dev
+      # Auth
       - COGNITO_REGION=us-east-1
       - COGNITO_USER_POOL_ID=us-east-1_localdev000
       - SKIP_AUTH=true
-      # DynamoDB Local for CRDT snapshot persistence
+      # DynamoDB (CRDT snapshots)
       - LOCALSTACK_ENDPOINT=http://dynamodb:8000
       - DYNAMODB_CRDT_TABLE=crdt-snapshots
       - DIRECT_DYNAMO_WRITE=true
@@ -48,31 +214,35 @@ services:
       - AWS_ACCESS_KEY_ID=DUMMYIDEXAMPLE
       - AWS_SECRET_ACCESS_KEY=DUMMYEXAMPLEKEY0000000000000000000000000
       - AWS_REGION=us-east-1
-      # ── Pipeline durability (GAP-1 / GAP-3) ────────────────────────────────
-      # PLATFORM_API_URL: set to enable real trigger/cancel/approval/getRun/
-      #   getHistory via platform-api HTTP (GAP-1). Unset → dev mocks only.
-      # - PLATFORM_API_URL=http://platform-api:3000
-      #
-      # MESSAGE_QUEUE_URL: set to enable durable MQ event transport (GAP-3).
-      #   14-day retention, at-least-once delivery. Preferred over Redis relay.
-      # - MESSAGE_QUEUE_URL=http://message-queue:4000
-      #
-      # PIPELINE_EVENT_BUS_URL: alternative to MESSAGE_QUEUE_URL (takes priority
-      #   if both are set). Points directly at the MQ service URL.
-      # - PIPELINE_EVENT_BUS_URL=http://message-queue:4000
-      #
-      # PIPELINE_USE_REDIS_RELAY: opt-in to Redis pub/sub relay (zero durability,
-      #   dev/legacy only). Automatically active when no MQ URL is configured.
-      #   Set to true alongside MQ URLs only if you need both transports.
-      # - PIPELINE_USE_REDIS_RELAY=false
+      # Platform service URLs
+      - PLATFORM_API_URL=http://platform-api:3001
+      - MESSAGE_QUEUE_URL=http://message-queue:3002
+      - EVENT_CATALOG_URL=http://event-catalog:3010
+      - VIDEO_API_URL=http://lvs:3001
     networks:
       - local-network
     depends_on:
-      - redis
-      - dynamodb
+      redis:
+        condition: service_healthy
+      dynamodb:
+        condition: service_healthy
+      event-catalog:
+        condition: service_healthy
+      message-queue:
+        condition: service_healthy
+      platform-api:
+        condition: service_healthy
+      lvs:
+        condition: service_healthy
     volumes:
       - ./src:/app/src:ro
     command: node src/server.js
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 20s
 
 networks:
   local-network:
