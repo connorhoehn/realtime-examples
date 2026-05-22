@@ -1,5 +1,11 @@
 # WebSocket Gateway
 
+## Get started in 10 minutes
+
+See [QUICKSTART.md](./docs/QUICKSTART.md).
+
+---
+
 ![WebSocket Gateway Demo](./assets/websocket_gateway_demo.gif)
 
 The first application built on a personal real-time toolkit. The gateway terminates WebSocket sessions, fans out signal events via Redis, and exercises shared libraries (`distributed-core`, `service-runtime`, `event-catalog`, `pipeline-runtime`, and the upcoming `realtime-modules`) end-to-end.
