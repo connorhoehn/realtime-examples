@@ -606,6 +606,11 @@ function GatewayDemo({
                   <PipelineDemoPage />
                 </ErrorBoundary>
               } />
+              <Route path="/hangout-demo" element={
+                <ErrorBoundary name="HangoutDemo">
+                  <HangoutDemoPage />
+                </ErrorBoundary>
+              } />
               <Route index element={<Navigate to="/previews" replace />} />
               <Route path="*" element={<Navigate to="/previews" replace />} />
             </Route>
