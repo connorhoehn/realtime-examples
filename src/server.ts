@@ -112,6 +112,7 @@ const { CallService } = require('./realtime-fanout/call/CallService') as { CallS
 const PipelineService = require('./services/pipeline-service') as any;
 import { PipelineBridge } from './pipeline-bridge/pipeline-bridge';
 import { startEventBusSubscriber } from './pipeline-bridge/event-bus-subscriber';
+import { wirePlatformApiPipelineClient } from './pipeline-bridge/platform-api-pipeline-client';
 // IngestService: WS-side ingest subscription surface. The ingest-bridge
 // + ingest-relay below stay gateway-side (event-bus → emitEvent plumbing).
 import { IngestService } from './realtime-fanout/ingest/IngestService';
@@ -697,17 +698,33 @@ class DistributedWebSocketServer {
         // Phase 1: a local EventEmitter acts as the pipeline event source.
         this.pipelineEventSource = new EventEmitter();
 
-        // Conditionally subscribe to the message-queue `pipeline-events` queue.
-        const pipelineEventBusUrl = process.env.PIPELINE_EVENT_BUS_URL;
-        if (pipelineEventBusUrl && pipelineEventBusUrl.trim()) {
+        // GAP-3 fix: MQ EventBusSubscriber is the default durable transport.
+        //
+        // Priority:
+        //   1. PIPELINE_EVENT_BUS_URL set → use MQ (durable, 14-day retention, at-least-once)
+        //   2. MESSAGE_QUEUE_URL set      → derive MQ URL and use it (same path)
+        //   3. PIPELINE_USE_REDIS_RELAY=true explicitly → Redis pub/sub (dev/legacy only)
+        //   4. None of the above         → Redis pub/sub with a loud startup warning
+        //
+        // Operators running without MQ should set PIPELINE_USE_REDIS_RELAY=true to
+        // acknowledge the zero-durability trade-off explicitly. Leaving all three
+        // vars unset also falls back to Redis but emits a warn on every boot.
+        const pipelineEventBusUrl =
+            (process.env.PIPELINE_EVENT_BUS_URL || '').trim() ||
+            (process.env.MESSAGE_QUEUE_URL || '').trim() ||
+            '';
+
+        const mqActive = Boolean(pipelineEventBusUrl);
+
+        if (mqActive) {
             try {
                 this._pipelineEventBusSubscriber = startEventBusSubscriber({
                     eventSource: this.pipelineEventSource,
-                    queueServiceUrl: pipelineEventBusUrl.trim(),
+                    queueServiceUrl: pipelineEventBusUrl,
                     logger: this.logger,
                 });
                 this.logger.info(
-                    `[pipeline] event-bus subscriber started against ${pipelineEventBusUrl.trim()}`,
+                    `[pipeline] MQ event-bus subscriber started (durable) against ${pipelineEventBusUrl}`,
                 );
             } catch (err: any) {
                 this.logger.warn(
@@ -717,7 +734,8 @@ class DistributedWebSocketServer {
             }
         } else {
             this.logger.info(
-                'pipeline event bus subscriber disabled (PIPELINE_EVENT_BUS_URL unset)',
+                '[pipeline] MQ event-bus subscriber disabled ' +
+                '(neither PIPELINE_EVENT_BUS_URL nor MESSAGE_QUEUE_URL is set)',
             );
         }
 
@@ -748,7 +766,13 @@ class DistributedWebSocketServer {
             },
         );
         this.services.set('pipeline', pipelineService);
-        this.logger.info('✅ Pipeline service initialized (stub — Phase 4 integration pending)');
+
+        // GAP-1 fix: wire pipelineModule → platform-api when PLATFORM_API_URL is set.
+        // This connects trigger / cancel / resolveApproval / getRun / getHistory to
+        // real platform-api DC PipelineModule over HTTP instead of the dev mocks.
+        wirePlatformApiPipelineClient(pipelineService, { logger: this.logger });
+
+        this.logger.info('✅ Pipeline service initialized');
 
         this.pipelineBridge = new PipelineBridge({
             eventSource: this.pipelineEventSource,
@@ -757,11 +781,25 @@ class DistributedWebSocketServer {
         });
         this.pipelineBridge.start();
 
-        // Wire the pipeline-relay (Redis pub/sub → pipelineEventSource).
-        // Skip when PIPELINE_EVENT_BUS_URL is set: the MQ event-bus
-        // subscriber above already delivers pipeline events to pipelineEventSource
-        // so the Redis hop is redundant and would cause duplicate delivery.
-        if (!pipelineEventBusUrl || !pipelineEventBusUrl.trim()) {
+        // GAP-3 fix: Redis pub/sub relay is now opt-in (PIPELINE_USE_REDIS_RELAY=true)
+        // or the automatic fallback when no MQ URL is configured.
+        // MQ (durable, 14-day retention) is preferred. Redis relay has zero durability.
+        const useRedisRelay =
+            !mqActive || (process.env.PIPELINE_USE_REDIS_RELAY || '').trim() === 'true';
+
+        if (useRedisRelay) {
+            if (!mqActive) {
+                this.logger.warn(
+                    '[pipeline] WARN: Redis pub/sub relay is the active pipeline transport. ' +
+                    'Events have zero durability — missed events after a crash are lost permanently. ' +
+                    'Set MESSAGE_QUEUE_URL or PIPELINE_EVENT_BUS_URL to enable the durable MQ path, ' +
+                    'or set PIPELINE_USE_REDIS_RELAY=true to silence this warning.',
+                );
+            } else {
+                this.logger.info(
+                    '[pipeline] Redis pipeline-relay started alongside MQ (PIPELINE_USE_REDIS_RELAY=true)',
+                );
+            }
             try {
                 // eslint-disable-next-line global-require
                 const pipelineRelay = require('./pipeline-relay');
@@ -778,8 +816,7 @@ class DistributedWebSocketServer {
             }
         } else {
             this.logger.info(
-                '[pipeline] Redis pipeline-relay skipped — PIPELINE_EVENT_BUS_URL is set; ' +
-                'MQ event-bus subscriber is the active transport',
+                '[pipeline] Redis pipeline-relay skipped — MQ event-bus subscriber is the active (durable) transport',
             );
         }
 

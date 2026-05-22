@@ -48,6 +48,23 @@ services:
       - AWS_ACCESS_KEY_ID=DUMMYIDEXAMPLE
       - AWS_SECRET_ACCESS_KEY=DUMMYEXAMPLEKEY0000000000000000000000000
       - AWS_REGION=us-east-1
+      # ── Pipeline durability (GAP-1 / GAP-3) ────────────────────────────────
+      # PLATFORM_API_URL: set to enable real trigger/cancel/approval/getRun/
+      #   getHistory via platform-api HTTP (GAP-1). Unset → dev mocks only.
+      # - PLATFORM_API_URL=http://platform-api:3000
+      #
+      # MESSAGE_QUEUE_URL: set to enable durable MQ event transport (GAP-3).
+      #   14-day retention, at-least-once delivery. Preferred over Redis relay.
+      # - MESSAGE_QUEUE_URL=http://message-queue:4000
+      #
+      # PIPELINE_EVENT_BUS_URL: alternative to MESSAGE_QUEUE_URL (takes priority
+      #   if both are set). Points directly at the MQ service URL.
+      # - PIPELINE_EVENT_BUS_URL=http://message-queue:4000
+      #
+      # PIPELINE_USE_REDIS_RELAY: opt-in to Redis pub/sub relay (zero durability,
+      #   dev/legacy only). Automatically active when no MQ URL is configured.
+      #   Set to true alongside MQ URLs only if you need both transports.
+      # - PIPELINE_USE_REDIS_RELAY=false
     networks:
       - local-network
     depends_on:
