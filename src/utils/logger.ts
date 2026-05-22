@@ -1,5 +1,18 @@
 // utils/logger.ts
 
+// Dynamically resolve the ALS accessor so that the logger does NOT hard-depend
+// on @connorhoehn/service-runtime at import time (keeps test isolation easy).
+// If the function isn't resolvable (e.g. older pin), correlation enrichment
+// simply won't fire — the logger degrades gracefully.
+let _getCorrelationId: (() => string | undefined) | null = null;
+try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const sr = require('@connorhoehn/service-runtime') as { getCorrelationId?: () => string | undefined };
+    if (typeof sr.getCorrelationId === 'function') {
+        _getCorrelationId = sr.getCorrelationId;
+    }
+} catch (_) { /* no-op */ }
+
 type LogLevel = 'error' | 'warn' | 'info' | 'debug';
 
 /**
@@ -52,9 +65,13 @@ class Logger {
             message: typeof message === 'string' ? message : JSON.stringify(message)
         };
 
-        // Add correlation ID if present
-        if (this.correlationId) {
-            logEntry.correlationId = this.correlationId;
+        // Auto-enrich from AsyncLocalStorage request context (service-runtime
+        // v0.2.4+). Falls back to the explicit correlationId field for callers
+        // that still use the old withCorrelation() pattern.
+        const alsCorrelationId = _getCorrelationId?.();
+        const effectiveCorrelationId = alsCorrelationId ?? this.correlationId;
+        if (effectiveCorrelationId) {
+            logEntry.correlationId = effectiveCorrelationId;
         }
 
         // Add context if provided

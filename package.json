@@ -56,7 +56,7 @@
     "@aws-sdk/client-ivschat": "^3.1000.0",
     "@connorhoehn/event-catalog": "github:connorhoehnslalom/event-catalog#f31d468c42d91cde69b3dbda7d80a2ab716df38f",
     "@connorhoehn/realtime-modules": "github:connorhoehn/realtime-modules#dacecac169eb26b66749cb0c0d4a61012ae4d053",
-    "@connorhoehn/service-runtime": "github:connorhoehn/service-runtime#77ddba2e373ead05b099c729db6c4ad9bec0e990",
+    "@connorhoehn/service-runtime": "github:connorhoehn/service-runtime#740e59a2bd3be36c3680dbabfdbd69af03257127",
     "@opentelemetry/api": "^1.9.1",
     "@opentelemetry/auto-instrumentations-node": "^0.73.0",
     "@opentelemetry/exporter-trace-otlp-http": "^0.215.0",

@@ -67,6 +67,8 @@ import * as http from 'http';
 import {
     requireServiceAuthRawHttp,
     writeJson as srWriteJson,
+    runWithRequestContext,
+    getCorrelationId,
 } from '@connorhoehn/service-runtime';
 import { withSpan } from 'distributed-core';
 import { recordApiRequest, classifyApiOutcome } from '../observability/metrics';
@@ -842,7 +844,38 @@ export async function handleActivityDlq(
 
 // ─── Dispatcher: invoked by server.ts after matchApiRoute hits ───────
 
+/**
+ * Correlation-ID header name (lowercase for case-insensitive header lookup).
+ * The response always echoes this header back to the caller so distributed
+ * traces can be correlated end-to-end without inspecting logs.
+ */
+const CORRELATION_HEADER = 'x-correlation-id';
+
 export async function dispatchApiRoute(
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    match: NonNullable<ReturnType<typeof matchApiRoute>>,
+    deps: ApiRoutesDeps,
+): Promise<void> {
+    // Establish AsyncLocalStorage request context so any logging/spans
+    // executed inside this call tree automatically carry the correlation ID.
+    const incomingId = req.headers[CORRELATION_HEADER];
+    const correlationId: string =
+        (Array.isArray(incomingId) ? incomingId[0] : incomingId) ??
+        (typeof crypto !== 'undefined' ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`);
+
+    // Echo the correlation ID back to the caller immediately so it's always
+    // present on the response even if auth fails or the handler throws.
+    // Guard with optional chaining: test stubs may not implement setHeader.
+    (res as any).setHeader?.('X-Correlation-ID', correlationId);
+
+    return runWithRequestContext(
+        { correlationId, startedAt: Date.now(), metadata: new Map() },
+        () => _dispatchApiRouteInner(req, res, match, deps),
+    ) as Promise<void>;
+}
+
+async function _dispatchApiRouteInner(
     req: http.IncomingMessage,
     res: http.ServerResponse,
     match: NonNullable<ReturnType<typeof matchApiRoute>>,
@@ -942,4 +975,6 @@ export const _internal = {
     enforceRateLimit,
     MAX_HISTORY_LIMIT,
     DEFAULT_HISTORY_LIMIT,
+    CORRELATION_HEADER,
+    getCorrelationId,
 };
