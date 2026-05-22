@@ -60,7 +60,7 @@ import {
 
 // Realtime-fanout domain services
 import { ChatService } from './realtime-fanout/chat/ChatService';
-import { DdbChatStore } from './realtime-fanout/chat/adapters';
+import { ChannelAwareChatStore } from './realtime-fanout/chat/adapters';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const PresenceService = require('./realtime-fanout/presence-service') as any;
 // Gateway provides the authz hook + ownership-cleanup-coordinator wiring
@@ -179,6 +179,9 @@ class DistributedWebSocketServer {
     pubSub: RedisPubSubManager | null;
     // DC v0.36.0: operator-to-fleet config push subscriber.
     _controlPlane: GatewayControlPlane | null;
+    // Per-channel ChatStore router — allows operator-supplied tableName from
+    // ChatRoom CRDs to override the global DYNAMODB_CHAT_TABLE default.
+    _channelAwareChatStore: ChannelAwareChatStore | null;
     // wave20-d2: AdmissionGate backpressure — limits concurrent in-flight
     // WS upgrade + auth operations so a thundering-herd storm of new
     // connections cannot saturate the server before it can respond.
@@ -227,6 +230,7 @@ class DistributedWebSocketServer {
         }
         this.pubSub = null;
         this._controlPlane = null; // DC v0.36.0: started in initialize() after pubSub is ready
+        this._channelAwareChatStore = null; // initialized in _initializeServices when chat is enabled
 
         // HTTP server and WebSocket server
         this.httpServer = null;
@@ -338,12 +342,25 @@ class DistributedWebSocketServer {
         // Non-fatal if pubSub is unavailable (Redis-free dev mode).
         if (this.pubSub) {
             try {
+                // Lazy proxy so the control-plane can be started before
+                // initializeServices() sets this._channelAwareChatStore.
+                // The proxy forwards to the real store once it's available.
+                const self = this;
+                const chatStoreProxy = {
+                    registerChannelTable(channel: string, tableNameArg: string): void {
+                        self._channelAwareChatStore?.registerChannelTable(channel, tableNameArg);
+                    },
+                    unregisterChannel(channel: string): void {
+                        self._channelAwareChatStore?.unregisterChannel(channel);
+                    },
+                };
                 this._controlPlane = new GatewayControlPlane({
                     pubSub: this.pubSub,
                     redisClient: this.redisPublisher,
                     nodeId: this.nodeManager.nodeId,
                     messageRouter: this.messageRouter,
                     logger: this.logger,
+                    chatStore: chatStoreProxy,
                 });
                 await this._controlPlane.start();
                 this.logger.info('✅ GatewayControlPlane started');
@@ -485,10 +502,18 @@ class DistributedWebSocketServer {
             //      untouched and lazily rehydrate on the next handleGetHistory.
             //      onGained is a no-op (chat does not pre-warm).
             const chatTableName = tableName(process.env.DYNAMODB_CHAT_TABLE || 'chat-messages');
-            const chatStore = new DdbChatStore({
+            // ChannelAwareChatStore routes per-channel writes to the DDB table
+            // specified in the ChatRoom CRD (spec.persistence.tableName). Falls
+            // back to the global DYNAMODB_CHAT_TABLE for channels without a CR.
+            // The reference is kept on this._channelAwareChatStore so the
+            // control-plane subscriber can call registerChannelTable() when a
+            // ChatRoom config arrives.
+            const chatStore = new ChannelAwareChatStore({
                 ddbClient: this.dynamoClient,
-                tableName: chatTableName,
+                defaultTableName: chatTableName,
+                logger: this.logger,
             });
+            this._channelAwareChatStore = chatStore;
             const chatService: any = new ChatService({
                 messageRouter: this.messageRouter,
                 logger: this.logger,

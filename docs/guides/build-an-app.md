@@ -257,6 +257,12 @@ spec:
   persistence:
     backend: ddb
     retentionDays: 90
+    # Optional: supply a dedicated DynamoDB table for this channel's messages.
+    # When present, the gateway routes writes for chat:my-room to this table
+    # instead of the global DYNAMODB_CHAT_TABLE env var.
+    # Per-channel table mapping is now LIVE — ChannelAwareChatStore consumes
+    # this value on CR reconcile.
+    tableName: my-app-chat-messages
   eventBundle: chat@1.0.0
 ---
 apiVersion: platform.connorhoehn.dev/v1alpha1
@@ -446,7 +452,7 @@ For now, the recommended production path is:
 | `useAgentStream` | Shipped v0.2.0+ | AG-UI v0.1.x with CUSTOM event workarounds |
 | `service-runtime` v0.2.0 (JWT, CORS, shutdown, config loader) | M1 in progress | v0.1.29 is on npm today; v0.2.0 adds JWT + CORS + config loader |
 | `ui-components` shell composites (AppShell, ChannelHeader, PresenceAvatars, etc.) | M1 in progress | v2.4.0 is stable; shell composite additions are M1 work |
-| Feature CRDs (`ChatRoom`, `PresenceGroup`, `CollaborativeDocument`) | Designed, not implemented | M2/M3; manual `server.ts` wiring in the interim |
+| Feature CRDs (`ChatRoom`, `PresenceGroup`, `CollaborativeDocument`) | Partial — ChatRoom `spec.persistence.tableName` is LIVE | ChatRoom per-channel table routing shipped; PresenceGroup + CollaborativeDocument CRDs are M2/M3 |
 | Operator feature-CRD reconciliation | Designed, not implemented | M2/M3 |
 | FeatureBundles in event-catalog | Designed, not implemented | M2 |
 | LVS video (self-hosted MediaSoup) | M1 path decision made (Path B) | 3–5 week integration; gateway uses VNL/IVS in production today |

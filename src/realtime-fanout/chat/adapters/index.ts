@@ -4,3 +4,6 @@
 
 export { DdbChatStore } from './DdbChatStore';
 export type { DdbChatStoreOpts } from './DdbChatStore';
+
+export { ChannelAwareChatStore } from './ChannelAwareChatStore';
+export type { ChannelAwareChatStoreOpts } from './ChannelAwareChatStore';

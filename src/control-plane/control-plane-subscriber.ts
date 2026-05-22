@@ -8,7 +8,7 @@
 
 import { ControlPlaneChannel } from 'distributed-core';
 import type { ReconcileAck } from 'distributed-core';
-import type { RealtimeChannelConfig } from './types';
+import type { RealtimeChannelConfig, ChannelPersistenceConfig } from './types';
 
 export interface GatewayControlPlaneOptions {
   /** RedisPubSubManager instance (already started or not yet started). */
@@ -21,6 +21,17 @@ export interface GatewayControlPlaneOptions {
   messageRouter: any;
   /** Pino-compatible logger. */
   logger: any;
+  /**
+   * ChannelAwareChatStore instance. When present, the subscriber calls
+   * registerChannelTable(channel, tableName) whenever a ChatRoom config
+   * includes a per-channel DDB table override.
+   *
+   * Optional: chat feature may be disabled or not yet initialized.
+   */
+  chatStore?: {
+    registerChannelTable(channel: string, tableName: string): void;
+    unregisterChannel(channel: string): void;
+  };
 }
 
 /**
@@ -129,9 +140,20 @@ export class GatewayControlPlane {
   }
 
   /**
-   * Apply a received RealtimeChannelConfig to the MessageRouter.
+   * Apply a received RealtimeChannelConfig to the MessageRouter and, when
+   * present, to the per-channel ChatStore router.
    */
   private async handleRealtimeChannelConfig(config: RealtimeChannelConfig): Promise<void> {
     this.opts.messageRouter.registerChannelConfig(config);
+
+    // Per-channel ChatStore routing: if the config carries a DDB table name
+    // in spec.persistence.tableName, register it so chat messages for this
+    // channel are written to the correct table rather than the global default.
+    if (this.opts.chatStore && config.name && typeof config.persistence === 'object') {
+      const persistenceCfg = config.persistence as ChannelPersistenceConfig;
+      if (persistenceCfg.tableName) {
+        this.opts.chatStore.registerChannelTable(config.name, persistenceCfg.tableName);
+      }
+    }
   }
 }
