@@ -121,7 +121,7 @@ export function useVideoCall(options: UseVideoCallOptions): UseVideoCallReturn {
       if (!res.ok) {
         const body = await res.json().catch(() => ({ error: 'Join failed' }));
         const status = res.status;
-        // If session doesn't exist on VNL (404/410), clear stale meta
+        // If session doesn't exist on LVS (404/410), clear stale meta
         if (status === 404 || status === 410) {
           console.warn('[useVideoCall] Session', sid, 'no longer exists, clearing stale meta');
           updateMeta({ activeCallSessionId: '' });

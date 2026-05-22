@@ -1,13 +1,9 @@
 # Local development overrides for Colima + Tilt.
-# Copy this file to values-local.yaml and fill in the VNL values.
-# The real file is gitignored because it contains a Cognito service-user password.
+# Copy this file to values-local.yaml and fill in the LVS values.
+# The real file is gitignored because it contains secrets.
 #
-# To create the VNL service user in your VNL Cognito pool:
-#   cd ~/Sandbox/videonowandlater
-#   ./scripts/create-user.sh <username> <password>
-# Then mirror those into VNL_SERVICE_USERNAME / VNL_SERVICE_PASSWORD below.
-# VNL_API_URL + VNL_COGNITO_USER_POOL_CLIENT_ID come from
-# `aws cloudformation describe-stacks --stack-name VNL-Api VNL-Auth`.
+# VIDEO_API_URL: base URL for the live-video-streaming service
+# VIDEO_ADMIN_TOKEN: admin bearer token for LVS admin routes
 
 gateway:
   image:
@@ -21,7 +17,5 @@ platformApi:
   image:
     pullPolicy: Never
   env:
-    VNL_API_URL: "https://<api-id>.execute-api.us-east-1.amazonaws.com/prod"
-    VNL_COGNITO_USER_POOL_CLIENT_ID: "<vnl-cognito-app-client-id>"
-    VNL_SERVICE_USERNAME: "<service-user>"
-    VNL_SERVICE_PASSWORD: "<service-user-password>"
+    VIDEO_API_URL: "http://live-video-streaming:3000"
+    VIDEO_ADMIN_TOKEN: "<lvs-admin-token>"
