@@ -11,6 +11,14 @@
 import { useState, useEffect } from 'react';
 import { useWebSocketContext } from '../contexts/WebSocketContext';
 import type { GatewayMessage } from '../types/gateway';
+import {
+  Button,
+  Card,
+  EmptyState,
+  PageSection,
+  Banner,
+  Chip,
+} from '@connorhoehn/ui-components/shared';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -27,6 +35,53 @@ interface PipelineEvent {
   stepId?: string;
   status?: string;
   timestamp: string;
+}
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+function eventChipTone(eventType: string): 'success' | 'info' | 'danger' | 'neutral' {
+  if (eventType.includes('completed')) return 'success';
+  if (eventType.includes('started')) return 'info';
+  if (eventType.includes('failed')) return 'danger';
+  return 'neutral';
+}
+
+// ---------------------------------------------------------------------------
+// EventStream — TODO(ui-components): need <EventStream> primitive for
+// streaming pipeline/log output. Using Card + scrollable code list for now.
+// ---------------------------------------------------------------------------
+
+function EventStream({ events, currentRunId }: { events: PipelineEvent[]; currentRunId: string | null }) {
+  return (
+    <Card className="h-96 overflow-y-auto p-3 bg-slate-900 font-mono text-xs">
+      {events.length === 0 ? (
+        <span className="text-slate-500">
+          {currentRunId ? 'Waiting for events…' : '— no run active —'}
+        </span>
+      ) : (
+        <ul className="list-none m-0 p-0 flex flex-col gap-0.5">
+          {events.map((e, i) => (
+            <li key={i} className="flex items-baseline gap-2 py-0.5 border-b border-slate-800">
+              <span className="text-slate-500 shrink-0">
+                [{e.timestamp.substring(11, 19)}]
+              </span>
+              <Chip tone={eventChipTone(e.type)} size="xs" mono>
+                {e.type}
+              </Chip>
+              {e.stepId && (
+                <span className="text-amber-400">step={e.stepId}</span>
+              )}
+              {e.status && (
+                <span className="text-violet-400">status={e.status}</span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </Card>
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -108,118 +163,90 @@ function PipelineDemoInner() {
     }
   }
 
+  const wsStatusChip = (
+    <Chip tone={connectionState === 'connected' ? 'success' : 'danger'} size="sm">
+      WS: {connectionState}
+    </Chip>
+  );
+
   return (
-    <div style={{ padding: '1.5rem', maxWidth: 960, margin: '0 auto' }}>
-      {/* Header */}
-      <div style={{ marginBottom: '1.25rem', borderBottom: '1px solid #e2e8f0', paddingBottom: '0.75rem' }}>
-        <h1 style={{ margin: 0, fontSize: 20, fontWeight: 600, color: '#0f172a' }}>
-          Pipeline Demo
-        </h1>
-        <p style={{ margin: '0.25rem 0 0', fontSize: 13, color: '#64748b' }}>
-          Trigger a pipeline run and watch live execution events via WebSocket.
-          Channel format: <code>pipeline:run:&#123;runId&#125;</code>
-        </p>
-        <p style={{ margin: '0.25rem 0 0', fontSize: 12, color: connectionState === 'connected' ? '#16a34a' : '#dc2626' }}>
-          WS: {connectionState}
-        </p>
-      </div>
+    <div className="p-6 max-w-6xl mx-auto">
+      {/* Page header */}
+      <PageSection
+        title="Pipeline Demo"
+        description={
+          `Trigger a pipeline run and watch live execution events via WebSocket. ` +
+          `Channel format: pipeline:run:{runId}`
+        }
+        actions={wsStatusChip}
+        className="mb-6"
+      >
+        <div className="grid grid-cols-2 gap-6">
+          {/* Left — pipeline list */}
+          <section>
+            <h3 className="text-sm font-semibold text-slate-700 mb-2">
+              Available pipelines
+            </h3>
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.5rem' }}>
-        {/* Left — pipeline list */}
-        <section>
-          <h3 style={{ margin: '0 0 0.5rem', fontSize: 14, fontWeight: 600, color: '#374151' }}>
-            Available pipelines
-          </h3>
-
-          {fetchError && (
-            <div style={{ fontSize: 13, color: '#dc2626', marginBottom: 8 }}>
-              Failed to load: {fetchError}
-            </div>
-          )}
-
-          {!fetchError && pipelines.length === 0 && (
-            <p style={{ fontSize: 13, color: '#94a3b8' }}>
-              No pipelines registered. Run <code>./scripts/seed-dev.sh</code> or check platform-api.
-            </p>
-          )}
-
-          {pipelines.map(p => (
-            <div
-              key={p.name}
-              style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 0', borderBottom: '1px solid #f1f5f9' }}
-            >
-              <span style={{ flex: 1, fontSize: 14, fontFamily: 'monospace', color: '#1e293b' }}>
-                {p.name}
-              </span>
-              <button
-                onClick={() => { void trigger(p.name); }}
-                disabled={!p.enabled || triggering || connectionState !== 'connected'}
-                style={{
-                  padding: '4px 12px', fontSize: 12, fontWeight: 600,
-                  background: p.enabled && !triggering && connectionState === 'connected' ? '#2563eb' : '#94a3b8',
-                  color: '#fff', border: 'none', borderRadius: 5,
-                  cursor: p.enabled && !triggering && connectionState === 'connected' ? 'pointer' : 'not-allowed',
-                }}
-              >
-                {triggering ? 'Triggering…' : 'Trigger'}
-              </button>
-            </div>
-          ))}
-
-          {triggerError && (
-            <div style={{ marginTop: 8, fontSize: 13, color: '#dc2626' }}>
-              Trigger failed: {triggerError}
-            </div>
-          )}
-        </section>
-
-        {/* Right — live event stream */}
-        <section>
-          <h3 style={{ margin: '0 0 0.5rem', fontSize: 14, fontWeight: 600, color: '#374151' }}>
-            {currentRunId
-              ? <span>Run <code style={{ fontSize: 12 }}>{currentRunId}</code></span>
-              : 'Click Trigger to see live events'}
-          </h3>
-
-          <div style={{
-            border: '1px solid #e2e8f0', borderRadius: 8,
-            padding: '0.75rem', height: 384, overflowY: 'auto',
-            background: '#0f172a', fontFamily: 'monospace', fontSize: 12,
-          }}>
-            {events.length === 0 ? (
-              <span style={{ color: '#64748b' }}>
-                {currentRunId ? 'Waiting for events…' : '— no run active —'}
-              </span>
-            ) : (
-              events.map((e, i) => (
-                <div
-                  key={i}
-                  style={{
-                    padding: '2px 0',
-                    borderBottom: '1px solid #1e293b',
-                    color: e.type.includes('completed') ? '#86efac'
-                      : e.type.includes('started') ? '#93c5fd'
-                      : e.type.includes('failed') ? '#fca5a5'
-                      : '#e2e8f0',
-                  }}
-                >
-                  <span style={{ color: '#64748b' }}>[{e.timestamp.substring(11, 19)}]</span>
-                  {' '}
-                  <strong>{e.type}</strong>
-                  {e.stepId && <span style={{ color: '#fbbf24' }}> step={e.stepId}</span>}
-                  {e.status && <span style={{ color: '#a78bfa' }}> status={e.status}</span>}
-                </div>
-              ))
+            {fetchError && (
+              <Banner variant="error" title="Failed to load" className="mb-3">
+                {fetchError}
+              </Banner>
             )}
-          </div>
 
-          {currentRunId && events.length > 0 && (
-            <p style={{ margin: '0.5rem 0 0', fontSize: 11, color: '#94a3b8' }}>
-              {events.length} event{events.length !== 1 ? 's' : ''} received
-            </p>
-          )}
-        </section>
-      </div>
+            {!fetchError && pipelines.length === 0 && (
+              <EmptyState
+                icon="🔧"
+                title="No pipelines registered"
+                body="Run ./scripts/seed-dev.sh or check platform-api."
+              />
+            )}
+
+            {pipelines.length > 0 && (
+              <Card className="divide-y divide-slate-100">
+                {pipelines.map(p => (
+                  <div key={p.name} className="flex items-center gap-2 px-3 py-2">
+                    <code className="flex-1 text-sm text-slate-800">{p.name}</code>
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      disabled={!p.enabled || triggering || connectionState !== 'connected'}
+                      onClick={() => { void trigger(p.name); }}
+                    >
+                      {triggering ? 'Triggering…' : 'Trigger'}
+                    </Button>
+                  </div>
+                ))}
+              </Card>
+            )}
+
+            {triggerError && (
+              <Banner variant="error" title="Trigger failed" className="mt-3">
+                {triggerError}
+              </Banner>
+            )}
+          </section>
+
+          {/* Right — live event stream */}
+          <section>
+            <h3 className="text-sm font-semibold text-slate-700 mb-2">
+              {currentRunId ? (
+                <>Run <code className="text-xs">{currentRunId}</code></>
+              ) : (
+                'Click Trigger to see live events'
+              )}
+            </h3>
+
+            <EventStream events={events} currentRunId={currentRunId} />
+
+            {currentRunId && events.length > 0 && (
+              <p className="mt-2 text-xs text-slate-400">
+                {events.length} event{events.length !== 1 ? 's' : ''} received
+              </p>
+            )}
+          </section>
+        </div>
+      </PageSection>
     </div>
   );
 }
