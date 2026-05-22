@@ -123,6 +123,7 @@ import { createDynamoClient } from './utils/dynamo-client';
 import { assertRequiredInProd } from 'distributed-core';
 import { createIdempotencyCache } from './services/idempotency-cache';
 import { GatewayControlPlane } from './control-plane/control-plane-subscriber';
+import { InMemoryFeatureFlagStore } from './feature-flags/InMemoryFeatureFlagStore';
 
 // Middleware
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -174,6 +175,7 @@ class DistributedWebSocketServer {
     _eventCatalogShutdown: any;
     _healthHandler: any;
     _idempotencyCache: ReturnType<typeof createIdempotencyCache> | null;
+    _featureFlags: InMemoryFeatureFlagStore;
     pubSub: RedisPubSubManager | null;
     // DC v0.36.0: operator-to-fleet config push subscriber.
     _controlPlane: GatewayControlPlane | null;
@@ -207,6 +209,22 @@ class DistributedWebSocketServer {
         this.redisSubscriber = null;
         this.redisConnected = false;
         this._idempotencyCache = null; // built in connectToRedis once publisher is ready
+        this._featureFlags = new InMemoryFeatureFlagStore();
+        // Seed initial flags from FEATURE_FLAGS_JSON env if provided.
+        if (process.env.FEATURE_FLAGS_JSON) {
+            try {
+                const seed = JSON.parse(process.env.FEATURE_FLAGS_JSON);
+                for (const [name, evaluation] of Object.entries(seed)) {
+                    this._featureFlags.set(name, evaluation as any);
+                }
+            } catch (err: any) {
+                // Malformed JSON in FEATURE_FLAGS_JSON — log and continue with
+                // an empty store so the route stays available.
+                this.logger?.warn('[server] FEATURE_FLAGS_JSON parse failed — starting with empty store', {
+                    error: err && err.message,
+                });
+            }
+        }
         this.pubSub = null;
         this._controlPlane = null; // DC v0.36.0: started in initialize() after pubSub is ready
 
@@ -969,6 +987,7 @@ class DistributedWebSocketServer {
                             ? this.services.get('activity')
                             : null,
                         logger: this.logger,
+                        featureFlags: this._featureFlags,
                         // Redis-backed idempotency cache (built in initializeRedis);
                         // falls back to in-memory when Redis is unavailable.
                         idempotency: this._idempotencyCache ?? createIdempotencyCache(null),

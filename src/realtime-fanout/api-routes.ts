@@ -73,6 +73,7 @@ import {
 import { withSpan } from 'distributed-core';
 import { recordApiRequest, classifyApiOutcome } from '../observability/metrics';
 import type { GatewayActivityService } from './activity/GatewayActivityService';
+import type { FeatureFlagStore } from '../feature-flags/types';
 
 const MAX_BODY_BYTES = 1024 * 1024; // 1 MiB — matches /hooks/pipeline cap
 
@@ -155,6 +156,8 @@ interface ApiRoutesDeps {
     auditLog?: AuditLogLike | null;
     rateLimiter?: RateLimiterLike | null;
     idempotency?: IdempotencyCacheLike | null;
+    // Feature flag store — optional; absent = all flags implicitly disabled.
+    featureFlags?: FeatureFlagStore | null;
 }
 
 const DEFAULT_HISTORY_LIMIT = 50;
@@ -377,6 +380,7 @@ export function matchApiRoute(method: string, urlPathOnly: string):
     | { kind: 'activity-history'; channel: string }
     | { kind: 'activity-dlq' }
     | { kind: 'capability-query' }
+    | { kind: 'feature-flag-query'; name: string }
     | { kind: 'malformed' }
     | null {
     if (!urlPathOnly.startsWith('/api/')) return null;
@@ -415,6 +419,14 @@ export function matchApiRoute(method: string, urlPathOnly: string):
     // routes to avoid prefix collisions (the path is exact).
     if (method === 'GET' && urlPathOnly === '/api/capabilities') {
         return { kind: 'capability-query' };
+    }
+
+    // GET /api/feature-flags/:name — powers realtime-modules' useFeatureFlag hook.
+    // Matched last so earlier prefix checks (/api/activity/, etc.) are not affected.
+    if (method === 'GET' && urlPathOnly.startsWith('/api/feature-flags/')) {
+        const name = extractPathParam(urlPathOnly, '/api/feature-flags/');
+        if (!name) return { kind: 'malformed' };
+        return { kind: 'feature-flag-query', name };
     }
 
     return null;
@@ -903,6 +915,68 @@ export async function handleCapabilityQuery(
     });
 }
 
+// ─── Feature-flag query: GET /api/feature-flags/:name ────────────────
+//
+// Powers realtime-modules' `useFeatureFlag` hook. The response is always
+// 200 when the flag name is known — the `enabled` field carries the
+// verdict. 404 is returned only when the name is present but the store
+// has no record for it, so callers can distinguish "not configured" from
+// "explicitly disabled".
+//
+// Auth: gated behind requireServiceAuthRawHttp (same as all /api/* routes).
+
+export async function handleFeatureFlagQuery(
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    name: string,
+    deps: ApiRoutesDeps,
+): Promise<void> {
+    if (!name) {
+        writeError(res, 400, 'BAD_REQUEST', 'flag name is required');
+        return;
+    }
+
+    const store = deps.featureFlags ?? null;
+    if (!store) {
+        // No store configured → flag is implicitly disabled.
+        writeJson(res, 200, {
+            name,
+            enabled: false,
+            reason: 'no-feature-flags-store',
+        });
+        return;
+    }
+
+    // Optional per-user context; ignored by InMemoryFeatureFlagStore but
+    // available to future dynamic stores.
+    const userIdRaw = req.headers['x-user-id'];
+    const userId = Array.isArray(userIdRaw) ? userIdRaw[0] : userIdRaw;
+
+    let flag;
+    try {
+        flag = await store.evaluate(name, userId ? { userId } : undefined);
+    } catch (err: any) {
+        deps.logger.error?.('[api-routes] feature-flag-query evaluate failed', {
+            name,
+            error: err && err.message,
+        });
+        writeError(res, 500, 'INTERNAL_ERROR', 'failed to evaluate feature flag');
+        return;
+    }
+
+    if (flag === null || flag === undefined) {
+        writeJson(res, 404, { error: 'flag_not_found', name });
+        return;
+    }
+
+    writeJson(res, 200, {
+        name,
+        enabled: flag.enabled,
+        ...(flag.variant !== undefined ? { variant: flag.variant } : {}),
+        ...(flag.metadata !== undefined ? { metadata: flag.metadata } : {}),
+    });
+}
+
 // ─── Dispatcher: invoked by server.ts after matchApiRoute hits ───────
 
 /**
@@ -1000,6 +1074,8 @@ async function _dispatchApiRouteInner(
                 return handleActivityDlq(authedReq, authedRes, deps);
             case 'capability-query':
                 return handleCapabilityQuery(authedReq, authedRes, deps);
+            case 'feature-flag-query':
+                return handleFeatureFlagQuery(authedReq, authedRes, match.name, deps);
             default: {
                 // Exhaustiveness — TS will error if a new kind is added
                 // without a case here.
