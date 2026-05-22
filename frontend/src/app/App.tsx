@@ -88,6 +88,7 @@ const MappingReviewPage = lazy(() => import('../components/ingest/MappingReviewP
 const DeadLetterQueuePage = lazy(() => import('../components/ingest/DeadLetterQueuePage'));
 const DocTypeProposalsPage = lazy(() => import('../components/ingest/DocTypeProposalsPage'));
 const IngestAuditPage = lazy(() => import('../components/ingest/IngestAuditPage'));
+const ChatDemoPage = lazy(() => import('../pages/ChatDemoPage').then(m => ({ default: m.ChatDemoPage })));
 
 // ---------------------------------------------------------------------------
 // Identity helper
@@ -579,6 +580,11 @@ function GatewayDemo({
               <Route path="/ingest/audit" element={
                 <ErrorBoundary name="IngestAudit">
                   <IngestAuditPage />
+                </ErrorBoundary>
+              } />
+              <Route path="/chat-demo" element={
+                <ErrorBoundary name="ChatDemo">
+                  <ChatDemoPage />
                 </ErrorBoundary>
               } />
               <Route index element={<Navigate to="/previews" replace />} />
