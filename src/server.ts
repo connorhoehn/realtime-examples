@@ -1321,13 +1321,34 @@ class DistributedWebSocketServer {
                 this.metricsCollector.recordMetric('ConnectionFailures', 1);
                 promMetrics.recordConnectionFailure();
 
+                // Surface the structured AuthError code (set by auth-middleware
+                // to e.g. AUTH_TOKEN_EXPIRED / AUTH_TOKEN_MISSING / AUTH_FAILED)
+                // both in logs and in the 401 response headers. Browsers don't
+                // expose response headers to the JS WebSocket layer, but the
+                // header gives reverse proxies / log aggregators something to
+                // correlate on, and the body is readable when developers hit
+                // the upgrade with curl during debugging.
+                const errCode = typeof error?.code === 'string' ? error.code : 'AUTH_FAILED';
+                const errMessage = typeof error?.message === 'string' ? error.message : 'Authentication failed';
+
                 this.logger.error('Connection authentication failed', {
                     ip: request.socket.remoteAddress,
                     reason: 'invalid_token',
-                    error: error.message,
+                    code: errCode,
+                    error: errMessage,
                 });
 
-                socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+                const body = JSON.stringify({ code: errCode, message: errMessage });
+                const headers = [
+                    'HTTP/1.1 401 Unauthorized',
+                    'Content-Type: application/json',
+                    `Content-Length: ${Buffer.byteLength(body)}`,
+                    `X-Auth-Error-Code: ${errCode}`,
+                    'Connection: close',
+                    '',
+                    body,
+                ].join('\r\n');
+                socket.write(headers);
                 socket.destroy();
             }
         });
