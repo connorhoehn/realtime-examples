@@ -613,6 +613,40 @@ export function useWebSocket(options: UseWebSocketOptions): UseWebSocketReturn {
     }
   }, [lastError]);
 
+  // ---- DEV-only test shim ----------------------------------------------
+  // Tests (Playwright e2e/tests/calls/ws-reconnect-mid-invite) need a way
+  // to force-close the underlying WS to simulate a transient drop. The
+  // library doesn't expose the raw socket, so we wrap `disconnect()` +
+  // `reconnect()` into a single `close(code?)` helper hung off `window`.
+  // Wrapped in DEV gate so production bundles never see the hook.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const isDev =
+      (import.meta as { env?: { DEV?: boolean } }).env?.DEV === true;
+    if (!isDev) return;
+    (window as unknown as { __wsForTest?: unknown }).__wsForTest = {
+      close: (_code?: number) => {
+        // Use disconnect()+reconnect() — the disconnect drops the socket
+        // synchronously (intent='disconnected', lib effect cleanup runs
+        // and closes the socket) and the reconnect schedules a fresh
+        // open with a token-less url so the gateway issues a new session.
+        try {
+          disconnect();
+          setTimeout(() => {
+            try { reconnect(); } catch { /* noop */ }
+          }, 50);
+        } catch { /* noop */ }
+      },
+      connectionState: lib.connectionState,
+      clientId: lib.clientId,
+    };
+    return () => {
+      try {
+        delete (window as unknown as { __wsForTest?: unknown }).__wsForTest;
+      } catch { /* noop */ }
+    };
+  }, [disconnect, reconnect, lib.connectionState, lib.clientId]);
+
   return {
     connectionState: lib.connectionState,
     lastError,

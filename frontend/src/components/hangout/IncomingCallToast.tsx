@@ -162,6 +162,10 @@ export function IncomingCallToast({ onMessage, sendMessage, localUserId, onJoin 
 
   return (
     <div
+      data-testid="incoming-call-toast"
+      data-call-id={current.callId}
+      data-caller-id={current.callerId}
+      data-targeted={current.targeted ? 'true' : 'false'}
       style={{
         position: 'fixed',
         top: 16,
