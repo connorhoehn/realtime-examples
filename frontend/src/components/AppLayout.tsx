@@ -6,7 +6,7 @@
 
 import { useState, useRef, useEffect, useCallback, useMemo, lazy, Suspense } from 'react';
 import { Outlet, useNavigate, useLocation } from 'react-router';
-import type { GatewayError } from '../types/gateway';
+import type { GatewayError, GatewayMessage } from '../types/gateway';
 import type { EphemeralReaction } from '../hooks/useReactions';
 import type { LogEntry } from './EventLog';
 import { useRooms } from '../hooks/useRooms';
@@ -28,6 +28,8 @@ import NewDocumentModal from './doc-editor/NewDocumentModal';
 import ShortcutsHelp from './shared/ShortcutsHelp';
 import { HangoutOverlay } from './hangout/HangoutOverlay';
 import { IncomingCallToast } from './hangout/IncomingCallToast';
+import { ResumeCallDialog } from '@connorhoehn/ui-components';
+import { useActiveCallResume } from '../hooks/useActiveCallResume';
 import { HangoutRoomsSection } from '@connorhoehn/ui-components/integrations/realtime-modules';
 import { joinRoom as apiJoinRoom, useHangoutRooms } from '@connorhoehn/realtime-modules/client/hangout-rooms';
 import { useRoomsSubscription } from '../hooks/useRoomsSubscription';
@@ -685,6 +687,7 @@ function AppLayoutInner({
             disabled={hangout.open}
             title={hangout.open ? 'Hangout in progress' : 'Start hangout'}
             aria-label={hangout.open ? 'Hangout in progress' : 'Start hangout'}
+            data-testid="start-hangout-button"
             style={{
               display: 'inline-flex',
               alignItems: 'center',
@@ -711,6 +714,7 @@ function AppLayoutInner({
             disabled={hangout.open}
             title={hangout.open ? 'Hangout in progress' : 'Start audio call (camera off)'}
             aria-label={hangout.open ? 'Hangout in progress' : 'Start audio call'}
+            data-testid="start-audio-button"
             style={{
               display: 'inline-flex',
               alignItems: 'center',
@@ -993,8 +997,15 @@ function AppLayoutInner({
 
         {/* Sidebar — full when open; 56px icon strip when collapsed.
             Always visible, full-height, persistent. Replaces the previous
-            display:none + overlay hamburger pattern. */}
+            display:none + overlay hamburger pattern.
+            role="navigation" + aria-label expose this column to a11y +
+            the e2e suite (so RoomsSidebar's `nav, [role="navigation"]`
+            query lands on the outer sidebar, not the inner CollapsibleSidebar
+            <nav>). */}
         <div
+          role="navigation"
+          aria-label="App sidebar"
+          data-testid="app-sidebar"
           style={{
             width: SIDEBAR_WIDTH,
             flexShrink: 0,
@@ -1551,6 +1562,107 @@ function AppLayoutInner({
         localUserId={userId}
         onJoin={(lobbyName) => openHangout(lobbyName, [] /* we're joining, not calling */, [], false, true /* isJoiner */)}
       />
+
+      {/* Resume-call-on-refresh dialog. Hook fetches GET /api/calls/active on
+          mount; when the gateway reports an in-flight call session the user
+          was part of (typical case: page refresh / tab crash mid-call) we
+          surface this prompt offering a one-click rejoin via the existing
+          openHangout flow. Self-dismisses if the user accepts via the
+          normal IncomingCallToast path. */}
+      <ResumeCallController
+        idToken={idToken}
+        userId={userId}
+        onMessage={onMessage}
+        openHangout={openHangout}
+        hangoutOpen={hangout.open}
+      />
     </div>
   );
+}
+
+/**
+ * Self-contained controller for the resume dialog — keeps the hook +
+ * dialog binding in one place so the AppLayout body stays readable.
+ * The controller doesn't render anything when there's no resumable call,
+ * so it's safe to mount unconditionally.
+ */
+function ResumeCallController({
+  idToken,
+  userId,
+  onMessage,
+  openHangout,
+  hangoutOpen,
+}: {
+  idToken: string | null;
+  userId: string | null;
+  onMessage: (handler: (msg: GatewayMessage) => void) => () => void;
+  openHangout: (
+    lobbyName?: string,
+    targetUserIds?: string[],
+    targetDisplayNames?: string[],
+    audioOnly?: boolean,
+    isJoiner?: boolean,
+  ) => void;
+  hangoutOpen: boolean;
+}) {
+  const { activeCall, durationMs, dismiss } = useActiveCallResume({
+    idToken,
+    localUserId: userId,
+    onMessage,
+  });
+
+  // Resolve a friendly caller label using the same UUID-suppression rule
+  // HangoutOverlay applies elsewhere — never leak a raw cognitoSub into
+  // the dialog body. Inlined here (vs lifting to ui-components) because
+  // the UUID heuristic is gateway-FE specific; the dialog itself accepts
+  // already-resolved names.
+  const callerLabel = safeResumeName(activeCall?.callerName, activeCall?.callerId);
+
+  // Build participant list — index-paired userIds + names from the API.
+  // Filter out any names that look like raw UUIDs (defensive — the
+  // gateway should already have done this; this is belt-and-suspenders).
+  const participants = activeCall
+    ? activeCall.participantUserIds.map((uid, i) => {
+        const rawName = activeCall.participantNames?.[i] ?? uid;
+        return {
+          userId: uid,
+          name: safeResumeName(rawName, uid),
+        };
+      })
+    : [];
+
+  // Suppress the dialog while the hangout overlay is already open (e.g.
+  // the user accepted via toast before the fetch settled).
+  const shouldShow = !!activeCall && !hangoutOpen;
+
+  return (
+    <ResumeCallDialog
+      open={shouldShow}
+      onClose={dismiss}
+      onReconnect={() => {
+        if (!activeCall) return;
+        // Reuse the existing IncomingCallToast Join path — same shape
+        // openHangout(lobbyName, [], [], false, isJoiner=true) so we
+        // land in the SAME SFU channel as the surviving peer.
+        openHangout(activeCall.lobbyName, [], [], false, true);
+        dismiss();
+      }}
+      callerName={callerLabel}
+      lobbyName={activeCall?.lobbyName ?? ''}
+      elapsedMs={durationMs}
+      participants={participants}
+    />
+  );
+}
+
+/**
+ * Mirror of HangoutOverlay.safeDisplayName, scoped to resume-dialog
+ * use. Suppresses raw UUIDs in favor of a "Someone" fallback so the
+ * dialog body never reads "You were in a call with 7f3e2a1b-...".
+ */
+const _RESUME_UUID_RX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+function safeResumeName(name: string | null | undefined, fallbackId: string | null | undefined): string {
+  if (name && !_RESUME_UUID_RX.test(name)) return name;
+  if (fallbackId && !_RESUME_UUID_RX.test(fallbackId)) return fallbackId;
+  return 'Someone';
 }
