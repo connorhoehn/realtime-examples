@@ -23,7 +23,8 @@ import {
 } from '@connorhoehn/ui-components/video';
 import { useVideoCall } from '../../hooks/useVideoCall';
 import { useHangoutEmbed } from '../../lib/video/useHangoutEmbed';
-import { useActiveSpeaker } from '@connorhoehn/ui-components/video';
+import { useActiveSpeaker, RosterPanel, useMuteWhileTalking, PiPButton } from '@connorhoehn/ui-components/video';
+import type { RosterParticipant } from '@connorhoehn/ui-components/video';
 import { useIdentityContext } from '../../contexts/IdentityContext';
 import type { GatewayMessage } from '../../types/gateway';
 
@@ -52,9 +53,17 @@ function StreamVideo({ stream, muted = false }: { stream: MediaStream; muted?: b
 }
 
 interface HangoutSessionProps {
+  audioOnly?: boolean;
   stageToken: string;
   participantId: string;
+  /** SFU participant key — what useHangoutEmbed uses for the local stream
+   * label. In SKIP_AUTH=true dev this is literally 'dev-user' (platform-api
+   * default). Don't use it for call routing — use identityUserId instead. */
   userId: string;
+  /** Stable identity from IdentityContext (cognitoSub) — used as `callerId`
+   * on outbound invite/ended events so the gateway can route to the right
+   * recipients via userContext.userId. */
+  identityUserId: string;
   displayName: string;
   callId: string;
   /** Lobby this session is in — included in the invite payload so receivers
@@ -72,9 +81,19 @@ interface HangoutSessionProps {
   /** Fired alongside onEnd when the 30s ring timeout elapses without any
    * callee joining. Lets the parent show a "<names> didn't answer" toast. */
   onCalleeNoAnswer?: (label: string) => void;
+  /** Fired when a fatal session error occurs inside HangoutSession
+   * (camera/mic denied, WHIP failed). Parent surfaces a toast and we
+   * auto-end. NOTE: HangoutOverlay-level errors (call create/join via
+   * useVideoCall) are surfaced via `error` from useVideoCall directly. */
+  onSessionError?: (message: string) => void;
   minimized: boolean;
   onToggleMinimize: () => void;
   sendMessage: (msg: Record<string, unknown>) => void;
+  /** Inbound message subscription — used to receive participant-state
+   *  broadcasts (displayName + screenSharing flag) so remote tiles can
+   *  show real names instead of the SFU's opaque msid string and the
+   *  spotlight slot can switch when ANY participant starts sharing. */
+  onMessage?: (handler: (msg: GatewayMessage) => void) => () => void;
 }
 
 /**
@@ -92,9 +111,11 @@ function composeRingingLabel(names: string[]): string {
 }
 
 function HangoutSession({
+  audioOnly = false,
   stageToken,
   participantId,
   userId,
+  identityUserId,
   displayName,
   callId,
   lobbyName,
@@ -102,9 +123,11 @@ function HangoutSession({
   targetDisplayNames,
   onEnd,
   onCalleeNoAnswer,
+  onSessionError,
   minimized,
   onToggleMinimize,
   sendMessage,
+  onMessage,
 }: HangoutSessionProps) {
   const isTargeted = targetUserIds.length > 0;
   const ringingLabel = composeRingingLabel(targetDisplayNames);
@@ -112,13 +135,24 @@ function HangoutSession({
     participants,
     isJoined,
     isScreenSharing,
+    isCameraEnabled,
     error,
     toggleMute,
     toggleCamera,
+    enableCamera,
+    disableCamera,
     startScreenShare,
     stopScreenShare,
     leave,
-  } = useHangoutEmbed({ stageToken, userId, participantId });
+  } = useHangoutEmbed({
+    stageToken,
+    userId,
+    participantId,
+    // Audio-only: ~40-50% faster join (no camera permission/init, no
+    // video codec negotiation, smaller SDP offer). Users can still
+    // toggle camera on mid-call via Wave 6's enableCamera().
+    media: audioOnly ? { audio: true } : undefined,
+  });
 
   const [isMuted, setIsMuted] = useState(false);
   const [isCameraOn, setIsCameraOn] = useState(true);
@@ -131,31 +165,173 @@ function HangoutSession({
     return () => clearInterval(t);
   }, [isJoined]);
 
+  // Fatal hangout error (camera/mic denied, WHIP fail). Surface to parent
+  // for toast + auto-end the session so the widget doesn't sit in a
+  // permanent "connecting" zombie state. We use a ref to guard against
+  // double-fire when `error` and `onEnd` both update in the same tick.
+  const sessionErrorReportedRef = useRef(false);
+  useEffect(() => {
+    if (!error || sessionErrorReportedRef.current) return;
+    sessionErrorReportedRef.current = true;
+    onSessionError?.(error);
+    onEnd();
+  }, [error, onSessionError, onEnd]);
+
+  // W10 — broadcast a global "user-in-call" status when this session
+  // mounts (after isJoined flips true) + clear it when unmounting.
+  // Sidebar / friend-list components listen via the gateway WS and
+  // surface an in-call indicator + redirect call-clicks into the
+  // user's existing lobby (deterministic dm: naming already makes
+  // findOrCreate route both sides to the same channel).
+  useEffect(() => {
+    if (!isJoined) return;
+    try {
+      sendMessage({
+        service: 'call',
+        action: 'user-status',
+        callerId: identityUserId,
+        userId: identityUserId,
+        callId,
+        lobbyName,
+        inCall: true,
+      });
+    } catch { /* */ }
+    return () => {
+      // Best-effort on cleanup — WS may already be closed, that's fine.
+      try {
+        sendMessage({
+          service: 'call',
+          action: 'user-status',
+          callerId: identityUserId,
+          userId: identityUserId,
+          callId,
+          lobbyName,
+          inCall: false,
+        });
+      } catch { /* */ }
+    };
+  }, [isJoined, callId, lobbyName, identityUserId, sendMessage]);
+
+  // Notify peers via `call.ended` on tab close / nav-away. Without this,
+  // the remote's overlay sits with a frozen last-frame until they
+  // manually hang up. WebSocket close on beforeunload is racy, but the
+  // outbound frame buffers synchronously through the WS implementation
+  // so 99% of the time it lands before the socket closes. Best-effort
+  // — server-side cleanup (HIGH-6) is the backstop.
+  useEffect(() => {
+    const handleUnload = () => {
+      try {
+        sendMessage({
+          service: 'call',
+          action: 'ended',
+          callId,
+          callerId: identityUserId,
+          lobbyName,
+          ...(targetUserIds.length > 0 ? { targetUserIds } : {}),
+        });
+      } catch { /* swallow — tab is closing */ }
+    };
+    window.addEventListener('beforeunload', handleUnload);
+    window.addEventListener('pagehide', handleUnload);
+    return () => {
+      window.removeEventListener('beforeunload', handleUnload);
+      window.removeEventListener('pagehide', handleUnload);
+    };
+  }, [sendMessage, callId, identityUserId, lobbyName, targetUserIds]);
+
   // Broadcast a call invite EXACTLY ONCE per call (on first transition to
   // joined). Other connected sessions filter by callerId and surface a
   // CallStartedBanner. Receivers can click Join to enter the same lobby.
   const invitedRef = useRef(false);
   useEffect(() => {
     if (!isJoined || invitedRef.current) return;
-    invitedRef.current = true;
+    // Only mark sent AFTER the send completes. The underlying useWebSocket
+    // send() silently no-ops when ws.readyState !== OPEN — if we set the
+    // ref before sending and the socket happens to be closed at that
+    // instant (briefly during reconnect), the invite gets permanently
+    // dropped because the effect won't re-attempt. Now we re-run when the
+    // socket reopens and the deps change.
     try {
+      // Flat field layout — matches every other service (chat/presence/crdt
+      // all send fields at top-level). Server's dispatch `{service, action,
+      // ...data}` then yields `data = {callId, ...}` directly, which is
+      // what CallService.handleCallEvent reads. Wrapping under `data:{}`
+      // breaks the unwrap path → "callId and lobbyName are required" error.
       sendMessage({
         service: 'call',
         action: 'invite',
-        data: {
-          callId,
-          lobbyName,
-          callerId: userId,
-          callerName: displayName,
-          // When non-empty, gateway routes only to those users' tabs.
-          // When empty, gateway broadcasts to everyone else (ambient).
-          ...(isTargeted ? { targetUserIds } : {}),
-        },
+        callId,
+        lobbyName,
+        callerId: identityUserId,
+        callerName: displayName,
+        // When non-empty, gateway routes only to those users' tabs.
+        // When empty, gateway broadcasts to everyone else (ambient).
+        ...(isTargeted ? { targetUserIds } : {}),
       });
+      invitedRef.current = true;
     } catch (e) {
       console.warn('[HangoutSession] invite send failed', e);
     }
-  }, [isJoined, callId, userId, displayName, sendMessage, lobbyName, isTargeted, targetUserIds]);
+  }, [isJoined, callId, identityUserId, displayName, sendMessage, lobbyName, isTargeted, targetUserIds]);
+
+  // ----- Participant state sync (display names + screen-share flag) -----
+  //
+  // The SFU's WHEP answer uses an opaque `msid` string (often "default")
+  // for remote tracks, so the receiver has no way to display the
+  // sharer's real name OR know they're screen-sharing. We close that
+  // gap by broadcasting `call.participant-state` over the WS whenever
+  // local state changes, and merging remote broadcasts into a map keyed
+  // by participantId. Both name + screenSharing flag travel together
+  // so we only need one event.
+  const [remoteParticipantState, setRemoteParticipantState] = useState<
+    Map<string, { displayName: string; screenSharing: boolean; userId: string }>
+  >(new Map());
+
+  // Broadcast our state on join AND whenever isScreenSharing flips.
+  // Refire-safe: every call is idempotent for receivers (they just
+  // overwrite the map entry).
+  useEffect(() => {
+    if (!isJoined) return;
+    try {
+      sendMessage({
+        service: 'call',
+        action: 'participant-state',
+        callId,
+        callerId: identityUserId,
+        lobbyName,
+        participantId,
+        displayName,
+        screenSharing: isScreenSharing,
+      });
+    } catch (_) { /* swallow — non-fatal */ }
+  }, [isJoined, isScreenSharing, callId, identityUserId, lobbyName, participantId, displayName, sendMessage]);
+
+  // Listen for state from other participants. Scope by lobbyName since
+  // the gateway broadcast may fan out beyond our call.
+  useEffect(() => {
+    if (!onMessage) return;
+    const unregister = onMessage((msg) => {
+      if ((msg as unknown as { type?: string }).type !== 'call') return;
+      const m = msg as unknown as { type: string; action?: string; data?: Record<string, unknown> };
+      if (m.action !== 'participant-state') return;
+      const data = m.data ?? {};
+      if (typeof data.lobbyName === 'string' && data.lobbyName !== lobbyName) return;
+      const pid = typeof data.participantId === 'string' ? data.participantId : null;
+      if (!pid) return;
+      // Skip our own echo — we already know our own state.
+      if (pid === participantId) return;
+      setRemoteParticipantState((prev) => {
+        const next = new Map(prev);
+        next.set(pid, {
+          displayName: typeof data.displayName === 'string' ? data.displayName : pid,
+          screenSharing: data.screenSharing === true,
+          userId: typeof data.callerId === 'string' ? data.callerId : pid,
+        });
+        return next;
+      });
+    });
+    return unregister;
+  }, [onMessage, lobbyName, participantId]);
 
   const localParticipant = participants.find(p => p.isLocal);
   const remoteParticipants = participants.filter(p => !p.isLocal);
@@ -209,17 +385,38 @@ function HangoutSession({
   const layoutRemotes = useMemo<HangoutLayoutParticipant[]>(
     () => realRemoteParticipants.map(p => ({
       id: p.participantId,
-      displayName: p.userId,
+      // Prefer the displayName the peer advertised over the SFU msid
+      // string. Falls back to msid (p.userId) if we haven't received a
+      // participant-state broadcast from this peer yet.
+      displayName: remoteParticipantState.get(p.participantId)?.displayName ?? p.userId,
       videoElement: p.streams[0] ? <StreamVideo stream={p.streams[0]} /> : undefined,
     })),
-    [realRemoteParticipants],
+    [realRemoteParticipants, remoteParticipantState],
   );
 
-  // If anyone is screen-sharing, surface that as the spotlight content.
-  const screenSharer = participants.find(p => p.screenStream);
-  const spotlightContent = screenSharer?.screenStream
-    ? <StreamVideo stream={screenSharer.screenStream} muted={screenSharer.isLocal} />
-    : undefined;
+  // Spotlight content:
+  //   - Local user sharing → use the local screenStream MediaStream
+  //     captured by useLVSHangout (clean preview, no flip).
+  //   - Remote user sharing → use that remote's streams[0]. The
+  //     publisher swapped their video sender to the screen track via
+  //     replaceTrack, so the existing video track now carries screen
+  //     pixels. No second stream from the SFU; same track, new content.
+  const localScreenSharer = participants.find(p => p.isLocal && p.screenStream);
+  const remoteScreenSharerId = useMemo(() => {
+    for (const [pid, state] of remoteParticipantState.entries()) {
+      if (state.screenSharing) return pid;
+    }
+    return null;
+  }, [remoteParticipantState]);
+  const remoteScreenSharer = remoteScreenSharerId
+    ? realRemoteParticipants.find(p => p.participantId === remoteScreenSharerId)
+    : null;
+
+  const spotlightContent = localScreenSharer?.screenStream
+    ? <StreamVideo stream={localScreenSharer.screenStream} muted />
+    : remoteScreenSharer?.streams[0]
+      ? <StreamVideo stream={remoteScreenSharer.streams[0]} />
+      : undefined;
 
   // CallWidget still needs CallWidgetParticipant[] for its own controls
   // logic (mute/camera display, "X in call" count) — strip it down.
@@ -253,12 +450,66 @@ function HangoutSession({
   }, [toggleMute]);
 
   const handleToggleCamera = useCallback(() => {
+    // Two distinct behaviors based on whether a video track is
+    // currently published (Wave 6):
+    //   - No video track yet (audio-only call): click ADDS the
+    //     camera via enableCamera() — re-WHIP, ~1s gap.
+    //   - Has a video track: click flips track.enabled (mute video)
+    //     — no SDP churn, instant.
+    if (!isCameraEnabled) {
+      void enableCamera();
+      setIsCameraOn(true);
+      return;
+    }
     setIsCameraOn(c => {
       const next = !c;
       toggleCamera(next);
       return next;
     });
-  }, [toggleCamera]);
+  }, [toggleCamera, isCameraEnabled, enableCamera]);
+
+  // W9 — mute-while-talking nag. Fires when user is muted AND mic
+  // detects sustained voice for >1.5s. Auto-dismisses after 3s.
+  const localStreamForNag = localParticipant?.streams[0] ?? null;
+  const showMuteNag = useMuteWhileTalking({
+    localStream: localStreamForNag,
+    isMuted,
+  });
+
+  // W9 — roster panel rows. Local first, then remotes with display
+  // names + screen-share badge from the participant-state broadcast.
+  const rosterRows = useMemo<RosterParticipant[]>(() => {
+    const rows: RosterParticipant[] = [];
+    if (localParticipant) {
+      rows.push({
+        id: localParticipant.participantId,
+        displayName,
+        isLocal: true,
+        isMuted,
+        isScreenSharing,
+      });
+    }
+    for (const p of realRemoteParticipants) {
+      const state = remoteParticipantState.get(p.participantId);
+      rows.push({
+        id: p.participantId,
+        displayName: state?.displayName ?? p.userId,
+        isScreenSharing: state?.screenSharing === true,
+      });
+    }
+    return rows;
+  }, [localParticipant, displayName, isMuted, isScreenSharing, realRemoteParticipants, remoteParticipantState]);
+
+  // Show roster only when 5+ in call (you + 4 remotes). Below that
+  // the grid is self-documenting and the panel just steals canvas.
+  const showRoster = rosterRows.length >= 5;
+
+  // Spotlight video ref for the PiPButton — points at the same element
+  // <StreamVideo> renders in the spotlight slot. PiPButton triggers
+  // requestPictureInPicture on it. When no spotlight content (no
+  // screen-share active), PiP isn't terribly useful but the button
+  // gracefully no-ops via getVideoElement returning null.
+  const spotlightVideoRef = useRef<HTMLVideoElement | null>(null);
 
   const handleToggleScreenShare = useCallback(() => {
     if (isScreenSharing) stopScreenShare();
@@ -293,33 +544,80 @@ function HangoutSession({
       // overlay a "Calling <name>..." status pill so the caller knows the
       // invite went out and is awaiting acceptance.
       layoutComponent={
-        <div style={{ position: 'relative', width: '100%', height: '100%' }}>
-          <HangoutLayout
-            participants={layoutRemotes}
-            localParticipant={layoutLocal}
-            mode="auto"
-            activeSpeakerId={activeSpeakerId}
-            spotlightContent={spotlightContent}
-          />
-          {isTargeted && realRemoteParticipants.length === 0 && (
-            <div
-              style={{
-                position: 'absolute',
-                top: 12,
-                left: '50%',
-                transform: 'translateX(-50%)',
-                padding: '6px 12px',
-                borderRadius: 9999,
-                background: 'rgba(0, 0, 0, 0.65)',
-                color: 'white',
-                fontSize: 13,
-                fontWeight: 500,
-                pointerEvents: 'none',
-                whiteSpace: 'nowrap',
-              }}
-            >
-              Calling {ringingLabel || 'user'}…
+        <div style={{ position: 'relative', width: '100%', height: '100%', display: 'flex' }}>
+          <div style={{ position: 'relative', flex: 1, minWidth: 0 }}>
+            <HangoutLayout
+              participants={layoutRemotes}
+              localParticipant={layoutLocal}
+              mode="auto"
+              activeSpeakerId={activeSpeakerId}
+              spotlightContent={spotlightContent}
+            />
+            {isTargeted && realRemoteParticipants.length === 0 && (
+              <div
+                style={{
+                  position: 'absolute',
+                  top: 12,
+                  left: '50%',
+                  transform: 'translateX(-50%)',
+                  padding: '6px 12px',
+                  borderRadius: 9999,
+                  background: 'rgba(0, 0, 0, 0.65)',
+                  color: 'white',
+                  fontSize: 13,
+                  fontWeight: 500,
+                  pointerEvents: 'none',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                Calling {ringingLabel || 'user'}…
+              </div>
+            )}
+            {/* W9 — mute-nag toast. Floats above the layout, auto-
+                dismisses after 3s via useMuteWhileTalking. Click to
+                also dismiss (handler is the parent's setIsMuted toggle
+                — but for now passive: just a hint). */}
+            {showMuteNag && (
+              <div
+                style={{
+                  position: 'absolute',
+                  bottom: 16,
+                  left: '50%',
+                  transform: 'translateX(-50%)',
+                  padding: '8px 14px',
+                  borderRadius: 9999,
+                  background: 'rgba(239, 68, 68, 0.95)', // tailwind red-500
+                  color: 'white',
+                  fontSize: 13,
+                  fontWeight: 500,
+                  pointerEvents: 'none',
+                  whiteSpace: 'nowrap',
+                  boxShadow: '0 4px 12px rgba(0,0,0,0.4)',
+                  zIndex: 20,
+                }}
+                role="alert"
+              >
+                You're muted — tap mic to unmute
+              </div>
+            )}
+            {/* W9 — PiP button in the top-right corner. Floats the
+                spotlight slot into an OS-level Picture-in-Picture
+                window so the call follows the user across tabs. */}
+            <div style={{ position: 'absolute', top: 8, right: 8, zIndex: 10 }}>
+              <PiPButton
+                getVideoElement={() => spotlightVideoRef.current}
+              />
             </div>
+          </div>
+          {/* W9 — roster panel, shown at N≥5. Anchored to the right of
+              the layout area; collapses naturally when the widget is
+              minimized (CallWidget unmounts the layoutComponent). */}
+          {showRoster && (
+            <RosterPanel
+              participants={rosterRows}
+              activeSpeakerId={activeSpeakerId}
+              className="!w-48"
+            />
           )}
         </div>
       }
@@ -353,6 +651,14 @@ export interface HangoutOverlayProps {
   /** Called when a callee explicitly declines the invite. Parent typically
    * surfaces a "<label> declined" toast. */
   onCalleeDeclined?: (label: string) => void;
+  /** Called when the in-session media setup fails (camera/mic permission
+   * denied, WHIP fatal) so the parent can surface a toast. Without this,
+   * the call widget vanishes silently when permission is denied. */
+  onSessionError?: (message: string) => void;
+  /** When true, opens the call in audio-only mode (no camera). ~40-50%
+   * faster join (no camera permission/init, smaller SDP). Users can
+   * still toggle camera on mid-call via the in-call camera button. */
+  audioOnly?: boolean;
 }
 
 /**
@@ -370,10 +676,12 @@ export function HangoutOverlay({
   targetDisplayNames = [],
   onCalleeNoAnswer,
   onCalleeDeclined,
+  onSessionError,
+  audioOnly = false,
 }: HangoutOverlayProps) {
   const isTargeted = targetUserIds.length > 0;
   const ringingLabel = composeRingingLabel(targetDisplayNames);
-  const { idToken, displayName } = useIdentityContext();
+  const { idToken, displayName, userId: identityUserId } = useIdentityContext();
   const [minimized, setMinimized] = useState(false);
   // Stable callId per overlay-open session — used to dedup invite broadcasts
   // and correlate accept/decline events.
@@ -383,7 +691,12 @@ export function HangoutOverlay({
     callState,
     stageToken,
     participantId,
-    userId: callUserId,
+    // useVideoCall returns the userId from platform-api's join response,
+    // which in SKIP_AUTH=true dev is literally the string 'dev-user' (not
+    // the JWT sub). Use it as the SFU participant key only — for call
+    // routing we need identityUserId (cognitoSub) so callerId aligns with
+    // what the gateway's userContext.userId and presence broadcast use.
+    userId: sfuUserId,
     error,
     startCall,
     endCall,
@@ -397,39 +710,52 @@ export function HangoutOverlay({
     displayName,
   });
 
+  // Track failures so a transient backend error (e.g., LVS not deployed)
+  // doesn't trigger an open→startCall→error→close→reopen retry loop.
+  const failedRef = useRef(false);
+
   useEffect(() => {
-    if (open && callState === 'idle') {
+    if (open && callState === 'idle' && !failedRef.current) {
       void startCall();
     }
   }, [open, callState, startCall]);
 
   useEffect(() => {
     if (open && callState === 'error') {
+      failedRef.current = true;
       console.error('[HangoutOverlay] call failed:', error);
       const t = setTimeout(() => onClose(), 1500);
       return () => clearTimeout(t);
     }
+    if (!open) {
+      failedRef.current = false;
+    }
   }, [open, callState, error, onClose]);
 
-  const handleEnd = useCallback(() => {
+  // `opts.broadcast` defaults to true (local user clicked hang-up →
+  // tell the room). When the remote-ended listener calls handleEnd,
+  // it passes { broadcast: false } so we DON'T re-broadcast — the
+  // inbound ended event ALREADY reached all our peers via the gateway
+  // fan-out. Re-broadcasting causes a ping-pong loop: Hank→Alice→Hank→…
+  // (the self-echo guard only catches same-user echoes, not cross-user).
+  const handleEnd = useCallback((opts?: { broadcast?: boolean }) => {
+    const shouldBroadcast = opts?.broadcast !== false;
     void endCall();
-    // Tell the rest of the room the call ended — banner can auto-dismiss.
-    // Targeted calls send `ended` only to those users; broadcast fan-outs.
-    try {
-      sendMessage({
-        service: 'call',
-        action: 'ended',
-        data: {
+    if (shouldBroadcast) {
+      try {
+        sendMessage({
+          service: 'call',
+          action: 'ended',
           callId,
-          callerId: callUserId,
+          callerId: identityUserId,
           lobbyName,
           ...(isTargeted ? { targetUserIds } : {}),
-        },
-      });
-    } catch (_) { /* */ }
+        });
+      } catch (_) { /* */ }
+    }
     onClose();
     setMinimized(false);
-  }, [endCall, onClose, sendMessage, callId, callUserId, lobbyName, isTargeted, targetUserIds]);
+  }, [endCall, onClose, sendMessage, callId, identityUserId, lobbyName, isTargeted, targetUserIds]);
 
   // Listen for decline events routed back from any callee. When this overlay
   // is the original caller (targeted) and the matching callId is declined,
@@ -452,14 +778,54 @@ export function HangoutOverlay({
     return unregister;
   }, [onMessage, isTargeted, ringingLabel, callId, handleEnd, onCalleeDeclined]);
 
+  // Listen for ended events routed back from the remote peer. WHEP doesn't
+  // signal peer-departure (mediasoup just stops sending RTP, and the
+  // browser doesn't fire `ended` on the remote track), so the inbound
+  // tile would otherwise sit as a frozen last-frame until the local user
+  // hangs up too. Match by callId OR by lobbyName so the close fires
+  // regardless of which side originated the call.
+  //
+  // Self-echo guard: handleEnd() itself sends a `call.ended` envelope
+  // (HangoutOverlay:444-460). On broadcast hangouts (targetUserIds=[]),
+  // the gateway fans-out to every connected session — including this
+  // user's OTHER tabs. Without filtering, this listener would re-fire
+  // handleEnd → re-broadcast → loop. Skip envelopes where the carried
+  // callerId matches our own identityUserId.
+  useEffect(() => {
+    if (!onMessage) return;
+    const unregister = onMessage((msg) => {
+      if ((msg as unknown as { type?: string }).type !== 'call') return;
+      const m = msg as unknown as { type: string; action?: string; data?: Record<string, unknown> };
+      if (m.action !== 'ended') return;
+      const data = m.data ?? {};
+      // Self-echo: skip our own ended events that round-tripped via
+      // gateway broadcast (multi-tab same identity).
+      if (typeof data.callerId === 'string' && data.callerId === identityUserId) return;
+      // Caller side: callId matches. Callee side (didn't originate this
+      // overlay's callId): lobbyName matches and we're in that lobby.
+      const callIdMatches = typeof data.callId === 'string' && data.callId === callId;
+      const lobbyMatches = typeof data.lobbyName === 'string' && data.lobbyName === lobbyName;
+      if (!callIdMatches && !lobbyMatches) return;
+      console.info('[HangoutOverlay] remote ended call — closing overlay');
+      // CRITICAL: pass broadcast:false. Re-broadcasting would cause
+      // every peer to receive the ended event and fire handleEnd again,
+      // which would re-broadcast — infinite ping-pong (1308× per the
+      // crash report). The inbound event has already reached all peers.
+      handleEnd({ broadcast: false });
+    });
+    return unregister;
+  }, [onMessage, callId, lobbyName, handleEnd, identityUserId]);
+
   if (!open) return null;
 
-  if (callState === 'active' && stageToken && participantId && callUserId) {
+  if (callState === 'active' && stageToken && participantId && identityUserId) {
     return (
       <HangoutSession
+        audioOnly={audioOnly}
         stageToken={stageToken}
         participantId={participantId}
-        userId={callUserId}
+        userId={sfuUserId}
+        identityUserId={identityUserId}
         displayName={displayName}
         callId={callId}
         lobbyName={lobbyName}
@@ -467,9 +833,11 @@ export function HangoutOverlay({
         targetDisplayNames={targetDisplayNames}
         onEnd={handleEnd}
         onCalleeNoAnswer={onCalleeNoAnswer}
+        onSessionError={onSessionError}
         minimized={minimized}
         onToggleMinimize={() => setMinimized(m => !m)}
         sendMessage={sendMessage}
+        onMessage={onMessage}
       />
     );
   }

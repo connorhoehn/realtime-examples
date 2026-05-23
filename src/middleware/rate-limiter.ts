@@ -250,6 +250,9 @@ class RateLimiter {
             if (message.action === 'awareness') return 'awareness';
             return 'crdt';
         }
+        // P5 (H1) — call signaling has its own tight cap so a runaway
+        // script can't mass-invite. See RATE_LIMITS.call in constants.
+        if (message.service === 'call') return 'call';
         return 'general';
     }
 

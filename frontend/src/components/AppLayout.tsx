@@ -262,13 +262,16 @@ function AppLayoutInner({
     /** Display names paired with targetUserIds — drives "Calling Alice & Bob…"
      * composition. Empty for ambient/broadcast hangouts. */
     targetDisplayNames: string[];
-  }>({ open: false, lobbyName: 'global-hangout', targetUserIds: [], targetDisplayNames: [] });
+    /** Audio-only on join (no camera). User can flip camera on mid-call. */
+    audioOnly: boolean;
+  }>({ open: false, lobbyName: 'global-hangout', targetUserIds: [], targetDisplayNames: [], audioOnly: false });
 
   const openHangout = (
     lobbyName = 'global-hangout',
     targetUserIds: string[] = [],
     targetDisplayNames: string[] = [],
-  ) => setHangout({ open: true, lobbyName, targetUserIds, targetDisplayNames });
+    audioOnly = false,
+  ) => setHangout({ open: true, lobbyName, targetUserIds, targetDisplayNames, audioOnly });
   const closeHangout = () =>
     setHangout(prev => ({ ...prev, open: false }));
   // Collapsible left sidebar — collapsed state shows a 56px icon strip,
@@ -342,6 +345,72 @@ function AppLayoutInner({
   // Stable onMessage ref for notification subscription
   const onMessageRef = useRef(onMessage);
   useEffect(() => { onMessageRef.current = onMessage; }, [onMessage]);
+
+  // W10 — track which userIds are currently in a call. HangoutSession
+  // broadcasts call.user-status when joining/leaving; we accumulate
+  // here and pass down to the sidebar as a Set so user rows can show
+  // an in-call indicator + click-to-join the existing lobby.
+  const [inCallUserIds, setInCallUserIds] = useState<Map<string, { lobbyName: string; callId: string }>>(new Map());
+  // W10 — stable Set memo for the sidebar's has() lookups; hoists the
+  // useMemo out of the JSX prop site (hooks must be top-level).
+  const inCallUserIdSet = useMemo(() => new Set(inCallUserIds.keys()), [inCallUserIds]);
+
+  // W14 — register the call Service Worker on mount + subscribe to
+  // Web Push when an idToken is available. No-op when SW isn't
+  // supported (older Safari) or VITE_WEB_PUSH_VAPID_PUBLIC_KEY is
+  // unset. The SW handles two paths: push notification for incoming
+  // calls (shows native banner even when tab is inactive) and
+  // tab-close end-session keepalive.
+  useEffect(() => {
+    if (!idToken) return;
+    let cancelled = false;
+    void import('../lib/call-sw').then(({ initCallSw }) => initCallSw())
+      .then((handle) => {
+        if (cancelled || !handle.active) return;
+        // Listen for SW message → user clicked "Join" on a push
+        // notification. Open the hangout against the embedded callId.
+        const onSwMessage = (ev: MessageEvent) => {
+          if (ev.data?.type === 'call-join' && ev.data.callId) {
+            // Re-use existing openHangout (broadcast lobby — receiver
+            // will join via callId match in the IncomingCallToast path).
+            // For now this is a soft routing — open the global hangout.
+            // A future iteration could include lobbyName in the push
+            // payload and call openHangout(lobbyName, ...) directly.
+            openHangout();
+          }
+        };
+        if (typeof navigator !== 'undefined' && navigator.serviceWorker) {
+          navigator.serviceWorker.addEventListener('message', onSwMessage);
+        }
+        void handle.subscribePush(idToken);
+      })
+      .catch((e) => console.warn('[call-sw] init failed', e));
+    return () => { cancelled = true; };
+  }, [idToken]);
+  useEffect(() => {
+    if (!onMessage) return;
+    const unregister = onMessage((msg) => {
+      if ((msg as unknown as { type?: string }).type !== 'call') return;
+      const m = msg as unknown as { type: string; action?: string; data?: Record<string, unknown> };
+      if (m.action !== 'user-status') return;
+      const data = m.data ?? {};
+      const targetUserId = typeof data.userId === 'string' ? data.userId : null;
+      if (!targetUserId) return;
+      setInCallUserIds((prev) => {
+        const next = new Map(prev);
+        if (data.inCall === true) {
+          next.set(targetUserId, {
+            lobbyName: typeof data.lobbyName === 'string' ? data.lobbyName : '',
+            callId: typeof data.callId === 'string' ? data.callId : '',
+          });
+        } else {
+          next.delete(targetUserId);
+        }
+        return next;
+      });
+    });
+    return unregister;
+  }, [onMessage]);
 
   // Refs for notification handler (avoids stale closure in [] deps effect)
   const displayNameRef = useRef(displayName);
@@ -565,6 +634,30 @@ function AppLayoutInner({
           >
             <span style={{ fontSize: 14, lineHeight: 1 }}>📞</span>
             <span>{hangout.open ? 'In Hangout' : 'Hangout'}</span>
+          </button>
+          <button
+            onClick={() => openHangout('global-hangout', [], [], true /* audioOnly */)}
+            disabled={hangout.open}
+            title={hangout.open ? 'Hangout in progress' : 'Start audio call (camera off)'}
+            aria-label={hangout.open ? 'Hangout in progress' : 'Start audio call'}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              background: 'transparent',
+              border: `1px solid ${isDark ? '#475569' : '#e2e8f0'}`,
+              borderRadius: 6,
+              padding: '0.25rem 0.625rem',
+              cursor: hangout.open ? 'not-allowed' : 'pointer',
+              fontSize: '0.8125rem',
+              fontWeight: 500,
+              color: isDark ? '#cbd5e1' : '#374151',
+              opacity: hangout.open ? 0.5 : 1,
+              fontFamily: 'inherit',
+            }}
+          >
+            <span style={{ fontSize: 14, lineHeight: 1 }}>🎙️</span>
+            <span>Audio</span>
           </button>
           <button
             onClick={toggleTheme}
@@ -803,6 +896,21 @@ function AppLayoutInner({
                 >
                   📹 Hangout Demo
                 </button>
+                <button
+                  onClick={() => { navigate('/recordings'); setShowAppMenu(false); }}
+                  style={{
+                    display: 'block', width: '100%', textAlign: 'left',
+                    padding: '8px 14px', fontSize: 14, border: 'none',
+                    background: location.pathname.startsWith('/recordings') ? '#f1f5f9' : 'transparent',
+                    color: location.pathname.startsWith('/recordings') ? '#0f172a' : '#374151',
+                    fontWeight: location.pathname.startsWith('/recordings') ? 600 : 400,
+                    cursor: 'pointer', fontFamily: 'inherit',
+                  }}
+                  onMouseEnter={e => { (e.currentTarget as HTMLElement).style.background = '#f8fafc'; }}
+                  onMouseLeave={e => { (e.currentTarget as HTMLElement).style.background = location.pathname.startsWith('/recordings') ? '#f1f5f9' : 'transparent'; }}
+                >
+                  🎞️ Past Calls
+                </button>
               </div>
             )}
           </div>
@@ -859,7 +967,14 @@ function AppLayoutInner({
                 // findOrCreate puts them in the same SFU channel.
                 const me = userId;
                 if (!me) return;
-                const lobbyName = `dm:${[me, targetUserId].sort().join(':')}`;
+                // W10 — if the target is already in a call, jump into
+                // THEIR lobby instead of computing a fresh dm: one.
+                // Lets you "join Alice's call in progress" with one
+                // click. Targeted invite still goes to the user so
+                // their other tabs surface the join correctly.
+                const inCall = inCallUserIds.get(targetUserId);
+                const lobbyName = inCall?.lobbyName
+                  || `dm:${[me, targetUserId].sort().join(':')}`;
                 openHangout(lobbyName, [targetUserId], [targetName]);
               }}
               onCallUsers={(targets) => {
@@ -871,6 +986,7 @@ function AppLayoutInner({
                 const lobbyName = `dm:${[me, ...ids].sort().join(':')}`;
                 openHangout(lobbyName, ids, targets.map(t => t.displayName));
               }}
+              inCallUserIds={inCallUserIdSet}
             />
           ) : (
             <CollapsedIconStrip
@@ -1292,8 +1408,16 @@ function AppLayoutInner({
         lobbyName={hangout.lobbyName}
         targetUserIds={hangout.targetUserIds}
         targetDisplayNames={hangout.targetDisplayNames}
+        audioOnly={hangout.audioOnly}
         onCalleeNoAnswer={(label) => toast(`${label || 'They'} didn't answer`, { type: 'info' })}
         onCalleeDeclined={(label) => toast(`${label || 'They'} declined`, { type: 'info' })}
+        onSessionError={(msg) => {
+          // Friendlier wording for the common case.
+          const friendly = msg.includes('getUserMedia')
+            ? 'Camera or microphone access denied. Check browser permissions.'
+            : msg;
+          toast(friendly, { type: 'error' });
+        }}
       />
 
       {/* Incoming-call banner — listens for `service:'call'` invites. Click

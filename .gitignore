@@ -6,6 +6,9 @@
 !test/**/*.js
 !scripts/**/*.js
 !lib/web-broadcast-shim/**/*.js
+# Service Worker served by Vite at /call-sw.js for W14 push + tab-close
+# keepalive — must be a real file in public/ (Vite doesn't transform).
+!frontend/public/call-sw.js
 *.d.ts
 !frontend/src/vite-env.d.ts
 
@@ -139,4 +142,10 @@ data/
 # mounted into social-api pod for the `claude-code` provider.
 .tilt-claude/
 .ui-components/
+.realtime-modules/
+.distributed-core/
+.event-catalog/
+.message-queue/
+.service-runtime/
+realtime-modules/
 coverage-tmp/

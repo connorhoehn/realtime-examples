@@ -28,18 +28,39 @@ export default defineConfig({
       // copy keeps its own internal dispatcher state.
       react: path.resolve(__dirname, 'node_modules/react'),
       'react-dom': path.resolve(__dirname, 'node_modules/react-dom'),
+      // Peer deps of realtime-modules — when we resolve its src/ files via
+      // alias above, Rollup walks imports from inside `.realtime-modules/src/`
+      // where there's no node_modules. Pin every bare import the dep uses to
+      // frontend/node_modules so resolution succeeds in production build.
+      yjs: path.resolve(__dirname, 'node_modules/yjs'),
+      'y-protocols': path.resolve(__dirname, 'node_modules/y-protocols'),
+      lib0: path.resolve(__dirname, 'node_modules/lib0'),
+      '@tiptap/react': path.resolve(__dirname, 'node_modules/@tiptap/react'),
+      '@tiptap/core': path.resolve(__dirname, 'node_modules/@tiptap/core'),
+      '@tiptap/starter-kit': path.resolve(__dirname, 'node_modules/@tiptap/starter-kit'),
+      '@tiptap/extension-collaboration': path.resolve(__dirname, 'node_modules/@tiptap/extension-collaboration'),
+      '@tiptap/extension-placeholder': path.resolve(__dirname, 'node_modules/@tiptap/extension-placeholder'),
+      '@tiptap/extension-task-item': path.resolve(__dirname, 'node_modules/@tiptap/extension-task-item'),
+      '@tiptap/extension-task-list': path.resolve(__dirname, 'node_modules/@tiptap/extension-task-list'),
+      '@tiptap/y-tiptap': path.resolve(__dirname, 'node_modules/@tiptap/y-tiptap'),
       // realtime-modules ships CommonJS dist files (`require("react")`).
       // Resolving the package via dist confuses Vite's React dedup because
       // CJS requires bypass Vite's alias rewrite. Point both subpath exports
       // at the TypeScript source so Vite transforms them through the normal
       // ESM pipeline and react aliases above are honored.
+      // More specific alias must come BEFORE the prefix-matched one;
+      // vite's alias resolution is order-sensitive (first match wins).
+      '@connorhoehn/realtime-modules/client/video': path.resolve(
+        __dirname,
+        '../.realtime-modules/src/client/video/index.ts',
+      ),
       '@connorhoehn/realtime-modules/client': path.resolve(
         __dirname,
-        '../realtime-modules/src/client/index.ts',
+        '../.realtime-modules/src/client/index.ts',
       ),
       '@connorhoehn/realtime-modules/adapters/tiptap': path.resolve(
         __dirname,
-        '../realtime-modules/src/adapters/tiptap/index.ts',
+        '../.realtime-modules/src/adapters/tiptap/index.ts',
       ),
       // Ensure collaboration-cursor's y-prosemirror imports resolve to the
       // same package that @tiptap/extension-collaboration uses internally.

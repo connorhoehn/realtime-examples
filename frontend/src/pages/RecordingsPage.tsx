@@ -1,0 +1,212 @@
+// frontend/src/pages/RecordingsPage.tsx
+//
+// "Past Calls" surface. Lists the authed user's recent recordings on
+// the left, plays back the selected one on the right. URL-driven so
+// deep links (/recordings/:recordingId) work out of the box.
+//
+// All chrome is from @connorhoehn/ui-components — no inline styles.
+
+import { useEffect, useMemo, useState, useCallback } from 'react';
+import { useParams, useNavigate } from 'react-router';
+import {
+  RecordingList,
+  RecordingPlayer,
+  type RecordingListItem,
+} from '@connorhoehn/ui-components/video';
+import { useIdentityContext } from '../contexts/IdentityContext';
+
+interface RecordingSummary {
+  callId: string;
+  recordingId: string;
+  startedAt: string;
+  endedAt: string;
+  durationMs: number;
+  channelArn: string;
+  lobbyName: string;
+  thumbnailUrl?: string;
+}
+
+interface PlaybackResponse {
+  playlistUrl: string;
+  token: string | null;
+  expiresAt: string | null;
+}
+
+const PLATFORM_API_URL =
+  (import.meta as any).env?.VITE_PLATFORM_API_URL ?? '/api';
+
+export function RecordingsPage() {
+  const { idToken } = useIdentityContext();
+  const { recordingId: routeRecordingId } = useParams<{ recordingId?: string }>();
+  const navigate = useNavigate();
+
+  const [items, setItems] = useState<RecordingSummary[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [listError, setListError] = useState<string | null>(null);
+  const [playback, setPlayback] = useState<PlaybackResponse | null>(null);
+  const [playbackError, setPlaybackError] = useState<string | null>(null);
+
+  // List fetch
+  useEffect(() => {
+    if (!idToken) return;
+    let cancelled = false;
+    setIsLoading(true);
+    setListError(null);
+    fetch(`${PLATFORM_API_URL}/api/recordings?limit=50`, {
+      headers: { Authorization: `Bearer ${idToken}` },
+    })
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return (await res.json()) as { items: RecordingSummary[]; cursor: string | null };
+      })
+      .then((data) => {
+        if (cancelled) return;
+        setItems(data.items ?? []);
+      })
+      .catch((e: any) => {
+        if (cancelled) return;
+        setListError(e?.message ?? String(e));
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [idToken]);
+
+  // Auto-select the route's recordingId, else first item.
+  const selectedId = useMemo(() => {
+    if (routeRecordingId) return routeRecordingId;
+    return items[0]?.recordingId ?? null;
+  }, [routeRecordingId, items]);
+
+  const selected = useMemo(
+    () => items.find((r) => r.recordingId === selectedId) ?? null,
+    [items, selectedId],
+  );
+
+  // Playback token + URL fetch
+  useEffect(() => {
+    if (!idToken || !selected) {
+      setPlayback(null);
+      return;
+    }
+    let cancelled = false;
+    setPlaybackError(null);
+    fetch(
+      `${PLATFORM_API_URL}/api/recordings/${selected.recordingId}/playback-token`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${idToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({}),
+      },
+    )
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return (await res.json()) as PlaybackResponse;
+      })
+      .then((data) => {
+        if (cancelled) return;
+        setPlayback(data);
+      })
+      .catch((e: any) => {
+        if (cancelled) return;
+        setPlaybackError(e?.message ?? String(e));
+      });
+    return () => { cancelled = true; };
+  }, [idToken, selected]);
+
+  const onSelect = useCallback(
+    (id: string) => {
+      navigate(`/recordings/${id}`, { replace: false });
+    },
+    [navigate],
+  );
+
+  const listShape: RecordingListItem[] = useMemo(
+    () =>
+      items.map((r) => ({
+        id: r.recordingId,
+        startIso: r.startedAt,
+        endIso: r.endedAt,
+        durationSec: Math.max(0, Math.floor(r.durationMs / 1000)),
+        label: r.lobbyName,
+        thumbnailUrl: r.thumbnailUrl,
+      })),
+    [items],
+  );
+
+  return (
+    <div className="flex flex-col h-full bg-[var(--color-surface)] text-[var(--color-text-primary)]">
+      <header className="px-6 py-4 border-b border-[var(--color-border)]">
+        <h1 className="text-xl font-semibold">Past Calls</h1>
+        <p className="text-sm text-[var(--color-text-secondary)] mt-1">
+          Recordings of calls you participated in. Click one to play it back.
+        </p>
+      </header>
+      <div className="flex-1 flex min-h-0">
+        <aside className="w-[340px] shrink-0 overflow-y-auto px-4 py-4 border-r border-[var(--color-border)]">
+          <RecordingList
+            recordings={listShape}
+            selectedId={selectedId ?? undefined}
+            onSelect={onSelect}
+            loading={isLoading}
+            emptyState={
+              listError ? (
+                <span className="text-red-400">{listError}</span>
+              ) : (
+                'No recordings yet. End a call and check back here.'
+              )
+            }
+          />
+        </aside>
+        <main className="flex-1 min-w-0 overflow-y-auto p-6 flex flex-col gap-4">
+          {selected ? (
+            <>
+              <RecordingPlayer
+                playlistUrl={playback?.playlistUrl ?? null}
+                autoPlay
+              />
+              <div className="rounded-lg border border-[var(--color-border)] bg-black/20 px-4 py-3 text-sm">
+                <div className="flex items-center gap-4 flex-wrap">
+                  <div>
+                    <span className="text-[var(--color-text-secondary)]">Lobby: </span>
+                    <span className="font-medium">{selected.lobbyName || '—'}</span>
+                  </div>
+                  <div>
+                    <span className="text-[var(--color-text-secondary)]">Started: </span>
+                    <span className="font-medium">
+                      {new Date(selected.startedAt).toLocaleString()}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-[var(--color-text-secondary)]">Duration: </span>
+                    <span className="font-medium">
+                      {Math.floor(selected.durationMs / 1000)}s
+                    </span>
+                  </div>
+                  {playback?.expiresAt && (
+                    <div className="ml-auto text-xs text-[var(--color-text-secondary)]">
+                      Token expires {new Date(playback.expiresAt).toLocaleTimeString()}
+                    </div>
+                  )}
+                </div>
+                {playbackError && (
+                  <div className="mt-2 text-red-400 text-xs">{playbackError}</div>
+                )}
+              </div>
+            </>
+          ) : (
+            <div className="flex-1 flex items-center justify-center text-[var(--color-text-secondary)] text-sm">
+              {isLoading ? 'Loading…' : 'Select a recording from the list to play it back.'}
+            </div>
+          )}
+        </main>
+      </div>
+    </div>
+  );
+}
+
+export default RecordingsPage;

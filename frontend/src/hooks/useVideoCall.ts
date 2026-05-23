@@ -69,10 +69,13 @@ export function useVideoCall(options: UseVideoCallOptions): UseVideoCallReturn {
   useEffect(() => { sessionIdRef.current = sessionId; }, [sessionId]);
   const userIdRef = useRef(userId);
   useEffect(() => { userIdRef.current = userId; }, [userId]);
+  const participantIdRef = useRef(participantId);
+  useEffect(() => { participantIdRef.current = participantId; }, [participantId]);
 
-  // Clean up call on tab close / reload. We include userId in the beacon body
-  // because sendBeacon has no auth header — platform-api uses optionalAuth on
-  // /end and falls back to req.body.userId for ref-counted leave semantics.
+  // Clean up call on tab close / reload. participantId is the per-tab key
+  // platform-api uses to ref-count participants[]; without it, the /end
+  // handler falls back to a userId-keyed removal that wipes ALL of this
+  // user's tabs from participants[] and prematurely ends the session.
   useEffect(() => {
     const handleUnload = () => {
       const sid = sessionIdRef.current;
@@ -82,7 +85,8 @@ export function useVideoCall(options: UseVideoCallOptions): UseVideoCallReturn {
           new Blob([JSON.stringify({
             lobbyName: documentId,
             documentId, // back-compat
-            userId: userIdRef.current,
+            participantId: participantIdRef.current,
+            userId: userIdRef.current, // legacy fallback
           })], { type: 'application/json' }),
         );
       }
@@ -208,7 +212,8 @@ export function useVideoCall(options: UseVideoCallOptions): UseVideoCallReturn {
         body: JSON.stringify({
           lobbyName: documentId,
           documentId, // back-compat
-          userId: userIdRef.current,
+          participantId: participantIdRef.current,
+          userId: userIdRef.current, // legacy fallback
         }),
       }).catch((err) => {
         console.error('[useVideoCall] Failed to end session on server:', err);

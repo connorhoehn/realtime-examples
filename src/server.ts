@@ -298,6 +298,27 @@ class DistributedWebSocketServer {
             },
         );
 
+        // P0 — refuse to boot the WS auth layer in SKIP_AUTH=true mode
+        // when NODE_ENV=production. SKIP_AUTH happily accepts ?userId=X
+        // off the URL and assigns that identity to the connection
+        // (see middleware/auth-middleware.ts:91), which would let any
+        // request impersonate any user in prod. Dev/Tilt unaffected.
+        await assertRequiredInProd(
+            {
+                name: 'skip-auth-guard',
+                ping: async () => {
+                    if (process.env.SKIP_AUTH === 'true') {
+                        throw new Error('SKIP_AUTH=true is not allowed in production');
+                    }
+                },
+            },
+            {
+                requiredEnvVar: 'SKIP_AUTH_GUARD_REQUIRED',
+                logger: this.logger,
+                env: process.env,
+            },
+        );
+
         this.nodeManager = new NodeManager(this.redisPublisher, this.logger);
         await this.nodeManager.registerNode();
 
@@ -709,10 +730,151 @@ class DistributedWebSocketServer {
         // Call service — wires both prom counter (wsg_call_actions_total) and
         // CloudWatch (`Call.<kind>.<action>`) sinks via the `recordCallAction` callback.
         const callMetricsCollector = this.metricsCollector;
+        // SKIP_AUTH=true: dev/test mode where every connection ends up as
+        // 'dev-user' anyway, so callerId-spoofing isn't a real risk. Skip
+        // the authorize check so the dev loop with one tab acting as
+        // multiple identities (via ?as=hank) keeps working.
+        const callAuthEnforced = process.env.SKIP_AUTH !== 'true';
+        const callMessageRouterRef = this.messageRouter;
+        // Lazy import + instantiate the binding repository — only used
+        // when recording is wired downstream. Failing to construct
+        // (e.g. DDB unreachable at boot) shouldn't crash the gateway.
+        let callBindingRepo: any = null;
+        try {
+            const { CallSessionBindingRepository } = require('./realtime-fanout/call/CallSessionBindingRepository');
+            callBindingRepo = new CallSessionBindingRepository();
+        } catch (e: any) {
+            this.logger.warn(`[CallService] binding repo init failed: ${e?.message ?? e} — bindings disabled`);
+        }
+        // P1 — bridge our RedisPubSubManager to the narrow
+        // CallCrossNodePubSub contract so CallService stays decoupled
+        // from distributed-core specifics. Single-node deployments
+        // leave this null and CallService falls back to local-only.
+        const callPubSubBridge = this.pubSub ? {
+            publish: (topic: string, payload: string) => this.pubSub!.publish(topic, payload),
+            subscribe: (topic: string, handler: (payload: string) => void) => {
+                // distributed-core RedisPubSubManager.subscribe takes a
+                // PubSubHandler(topic, payload, metadata) and returns a
+                // subscriptionId. Wrap our narrower (payload)=>void
+                // handler + return an unsubscribe fn keyed by that id.
+                const subId = this.pubSub!.subscribe(topic, (_topic: string, payload: unknown) => {
+                    handler(typeof payload === 'string' ? payload : String(payload));
+                });
+                return () => {
+                    try { this.pubSub!.unsubscribe(subId); } catch { /* */ }
+                };
+            },
+        } : undefined;
+        // P5.2 — augment the messageRouter with a userId-by-clientId
+        // accessor for sibling-tab `accepted` fan-out. Same localClients
+        // lookup the authorize hook above uses; centralized here so
+        // CallService doesn't duplicate the metadata access pattern.
+        const callRouterWithUserLookup: any = this.messageRouter;
+        callRouterWithUserLookup.getUserIdForClient = (clientId: string) => {
+            const entry: any = (this.messageRouter as any).localClients?.get?.(clientId);
+            return entry?.metadata?.userContext?.userId ?? null;
+        };
+        // W11 — Redis-backed CallStateStore. When Redis is wired, peer
+        // nodes + restarts see consistent call membership instead of
+        // each replica owning its own in-memory Map. Falls back to
+        // null (in-memory only) when redisPublisher is null.
+        let callStateStore: any = null;
+        if (this.redisPublisher) {
+            try {
+                const { RedisCallStateStore } = require('./realtime-fanout/call/CallStateStore');
+                callStateStore = new RedisCallStateStore(this.redisPublisher);
+            } catch (e: any) {
+                this.logger.warn(`[CallService] RedisCallStateStore init failed: ${e?.message ?? e} — falling back to in-memory only`);
+            }
+        }
         const callService = new CallService({
-            messageRouter: this.messageRouter,
+            messageRouter: callRouterWithUserLookup,
             logger: this.logger,
+            crossNodePubSub: callPubSubBridge,
+            stateStore: callStateStore,
             config: {
+                // Prevent callerId-spoofing: the caller in the envelope
+                // must match the authenticated userContext.userId of the
+                // sending connection. Without this, any authed client
+                // could send `invite` with `callerId: 'someone-else'` and
+                // appear as that user on the target's ringer.
+                authorize: (clientId: string, action: string, data: { callerId?: unknown }) => {
+                    if (!callAuthEnforced) return true;
+                    const declared = typeof data?.callerId === 'string' ? data.callerId : null;
+                    // No declared callerId = no spoof — let downstream
+                    // routing decide whether it's required (invite needs
+                    // callerId for self-filter; ended/declined tolerate
+                    // omission).
+                    if (!declared) return true;
+                    const entry: any = (callMessageRouterRef as any).localClients?.get?.(clientId);
+                    const authed = entry?.metadata?.userContext?.userId ?? null;
+                    if (!authed) {
+                        // Unauthenticated connections can't claim ANY identity.
+                        return false;
+                    }
+                    if (declared !== authed) {
+                        this.logger.warn(
+                            `[CallService.authorize] DENIED ${action} from client ${clientId}: ` +
+                            `declared callerId=${declared} ≠ authed userId=${authed}`,
+                        );
+                        return false;
+                    }
+                    return true;
+                },
+                // P0 — cross-user policy. Delegates to platform-api so the
+                // policy lives next to the social graph (friends, orgs,
+                // blocks). Returns true when the env var is unset (dev
+                // mode) so Tilt keeps working without the endpoint.
+                canCall: async (callerId: string, targetUserIds: string[]) => {
+                    const policyUrl = process.env.CALL_POLICY_URL;
+                    if (!policyUrl) return true; // dev: allow
+                    if (targetUserIds.length === 0) {
+                        // Broadcast — for now require an explicit env flag
+                        // before allowing ambient broadcast in prod.
+                        return process.env.CALL_BROADCAST_ALLOWED === 'true';
+                    }
+                    try {
+                        const url = new URL(policyUrl);
+                        url.searchParams.set('callerId', callerId);
+                        url.searchParams.set('targetUserIds', targetUserIds.join(','));
+                        const ctl = new AbortController();
+                        const timer = setTimeout(() => ctl.abort(), 2000);
+                        const res = await fetch(url.toString(), {
+                            signal: ctl.signal,
+                            headers: { Authorization: `Bearer ${process.env.INTERNAL_SERVICE_TOKEN ?? ''}` },
+                        });
+                        clearTimeout(timer);
+                        if (!res.ok) {
+                            this.logger.warn(`[CallService.canCall] policy endpoint ${res.status} — failing closed`);
+                            return false;
+                        }
+                        const body = (await res.json()) as { allowed?: boolean };
+                        return body?.allowed === true;
+                    } catch (e: any) {
+                        this.logger.warn(`[CallService.canCall] policy fetch failed: ${e?.message ?? e} — failing closed`);
+                        return false;
+                    }
+                },
+                persistCallBinding: callBindingRepo
+                    ? async (b: { callId: string; callerId: string; lobbyName: string; clientId: string; action: 'invite' | 'accepted' }) => {
+                        // For invite/accepted we don't yet have the
+                        // platform-api sessionId (the FE will POST
+                        // /api/video/sessions separately). We persist a
+                        // placeholder row keyed on callId + lobbyName so
+                        // the webhook handler can later look up by
+                        // lobbyName when it gets back the channelArn.
+                        // The sessionId field is filled in by the
+                        // webhook handler once the binding is observed.
+                        await callBindingRepo.put({
+                            callId: b.callId,
+                            sessionId: `pending:${b.callId}`,
+                            lobbyName: b.lobbyName,
+                            callerId: b.callerId,
+                            participants: [],
+                            createdAt: new Date().toISOString(),
+                        });
+                    }
+                    : undefined,
                 recordCallAction: (action: string, targetKind: 'targeted' | 'broadcast') => {
                     // Prom shadow counter (bounded label cardinality enforced
                     // at registration time in src/observability/metrics.ts).

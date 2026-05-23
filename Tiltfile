@@ -66,27 +66,55 @@ if SHARED_MODE:
 else:
     print('[tilt] standalone mode (no AGENT_HUB_ROOT/.shared-services.json detected)')
 
-# --- Sync sibling ui-components into the build context ---
-# frontend/package.json has `"@connorhoehn/ui-components": "file:../../ui-components"`
-# which on the host resolves to /Users/.../Projects/ui-components, but Docker
-# build can't escape its context. Rsync the dist (and src for type lookups)
-# into .ui-components/ inside the gateway repo so the file: link can be
-# rewritten to ./.ui-components/ before npm install runs. Mirrors the same
-# pattern live-video-streaming uses.
-local('rsync -a --delete --exclude node_modules --exclude .git ../ui-components/ .ui-components/')
+# --- Sync sibling repos into the build context ---
+# Each frontend/server file: dep points at a `.<name>/` directory inside the
+# gateway repo. Docker build contexts can't escape `.`, so we rsync the
+# siblings in before any build runs. Same on the host: vite reads source
+# directly from `.realtime-modules/src/...` via alias in vite.config.ts.
+# Excludes node_modules + .git to keep the contexts small.
+local('rsync -a --delete --exclude node_modules --exclude .git --exclude .agent --exclude .agent-hub --exclude .claude --exclude coverage --exclude test-results --exclude storybook-static ../ui-components/ .ui-components/')
+local('rsync -a --delete --exclude node_modules --exclude .git --exclude .agent --exclude .agent-hub --exclude .claude --exclude coverage --exclude test-results --exclude storybook-static ../realtime-modules/ .realtime-modules/')
+local('rsync -a --delete --exclude node_modules --exclude .git --exclude .agent --exclude .agent-hub --exclude .claude --exclude coverage --exclude test-results --exclude storybook-static ../distributed-core/ .distributed-core/')
+local('rsync -a --delete --exclude node_modules --exclude .git --exclude .agent --exclude .agent-hub --exclude .claude --exclude coverage --exclude test-results --exclude storybook-static ../event-catalog/ .event-catalog/')
+local('rsync -a --delete --exclude node_modules --exclude .git --exclude .agent --exclude .agent-hub --exclude .claude --exclude coverage --exclude test-results --exclude storybook-static ../service-runtime/ .service-runtime/')
+local('rsync -a --delete --exclude node_modules --exclude .git --exclude .agent --exclude .agent-hub --exclude .claude --exclude coverage --exclude test-results --exclude storybook-static ../message-queue/ .message-queue/')
+
+# platform-api lives at ../platform-api; its Dockerfile expects siblings at
+# platform-api/.<name>/. Populate them from each sibling repo.
+local('rsync -a --delete --exclude node_modules --exclude .git --exclude .agent --exclude .agent-hub --exclude .claude --exclude coverage --exclude test-results --exclude storybook-static ../distributed-core/ ../platform-api/.distributed-core/')
+local('rsync -a --delete --exclude node_modules --exclude .git --exclude .agent --exclude .agent-hub --exclude .claude --exclude coverage --exclude test-results --exclude storybook-static ../event-catalog/  ../platform-api/.event-catalog/')
+local('rsync -a --delete --exclude node_modules --exclude .git --exclude .agent --exclude .agent-hub --exclude .claude --exclude coverage --exclude test-results --exclude storybook-static ../service-runtime/ ../platform-api/.service-runtime/')
+local('rsync -a --delete --exclude node_modules --exclude .git --exclude .agent --exclude .agent-hub --exclude .claude --exclude coverage --exclude test-results --exclude storybook-static ../pipeline-runtime/ ../platform-api/.pipeline-runtime/')
+local('rsync -a --delete --exclude node_modules --exclude .git --exclude .agent --exclude .agent-hub --exclude .claude --exclude coverage --exclude test-results --exclude storybook-static ../message-queue/ ../platform-api/.message-queue/')
+
+# message-queue needs distributed-core rsynced INTO its own build context
+# (its Dockerfile uses file:./.distributed-core).
+local('rsync -a --delete --exclude node_modules --exclude .git --exclude .agent --exclude .agent-hub --exclude .claude --exclude coverage --exclude test-results --exclude storybook-static ../distributed-core/ ../message-queue/.distributed-core/')
+
+# LVS (live-video-streaming) has its own Dockerfile that COPYs
+# `distributed-core/` (no leading dot) and `.ui-components/` from its repo
+# root. Populate both before LVS docker_build runs. LVS package.json
+# references `file:../distributed-core` — its Dockerfile rewrites the path
+# at build time, so we just need the dirs present.
+local('rsync -a --delete --exclude node_modules --exclude .git --exclude .agent --exclude .agent-hub --exclude .claude --exclude coverage --exclude test-results --exclude storybook-static ../distributed-core/ ../live-video-streaming/distributed-core/')
+local('rsync -a --delete --exclude node_modules --exclude .git --exclude .agent --exclude .agent-hub --exclude .claude --exclude coverage --exclude test-results --exclude storybook-static ../ui-components/ ../live-video-streaming/.ui-components/')
+
+# Post-rsync rewrites: each sibling's package.json originally references
+# its own siblings via github: or `file:../X` (matching the host layout
+# /Users/.../Projects/). In our rsync layout siblings live at /.X/, so
+# we rewrite cross-sibling refs and strip prepare scripts that would try
+# to rebuild already-shipped dist/.
+local('node ./scripts/normalize-rsynced-siblings.mjs')
 
 # --- Build gateway Docker image ---
 docker_build(
     'websocket-gateway',
     '.',
     dockerfile='Dockerfile',
-    ssh='default',
-    live_update=[
-        # Sync server source files into running container
-        sync('./src', '/app'),
-        # Restart node process when server files change
-        run('kill -HUP 1 || true', trigger=['./src']),
-    ],
+    # No live_update: runtime stage no longer carries the TypeScript toolchain
+    # (compile happens in a builder stage). On src/ changes Tilt does a full
+    # image rebuild — slower (~30s) but guarantees the deployed pod reflects
+    # the committed source.
     ignore=[
         'frontend/node_modules',
         'node_modules',
@@ -98,6 +126,8 @@ docker_build(
         'cdk-outputs.json',
         '.git',
         '.ui-components/node_modules',
+        '.realtime-modules/node_modules',
+        '.distributed-core/node_modules',
     ],
 )
 
@@ -109,7 +139,6 @@ docker_build(
     '..',
     dockerfile='../platform-api/Dockerfile',
     only=['platform-api'],
-    ssh='default',
     live_update=[
         sync('../platform-api/src', '/app/src'),
         run(
@@ -129,6 +158,181 @@ docker_build(
         '**/node_modules',
     ],
 )
+
+# --- Build message-queue Docker image ---
+# Lives at ../message-queue (sibling). Pipeline events flow through it:
+# platform-api publishes step/run events; gateway long-polls PIPELINE_EVENTS.
+# Without MQ deployed, no live pipeline annotations reach the frontend.
+docker_build(
+    'message-queue',
+    '../message-queue',
+    dockerfile='../message-queue/Dockerfile',
+    ignore=[
+        'node_modules',
+        'dist/admin',
+        '.git',
+        'coverage',
+        'test',
+        '.distributed-core/node_modules',
+    ],
+)
+
+# --- Deploy message-queue Helm chart ---
+# Single-replica + cluster disabled — multi-node Raft is overkill for local dev.
+k8s_yaml(helm(
+    '../message-queue/helm/message-queue',
+    name='mq',
+    namespace=NAMESPACE,
+    set=[
+        'replicaCount=1',
+        'image.repository=message-queue',
+        'image.tag=latest',
+        'image.pullPolicy=IfNotPresent',
+        'config.clusterEnabled=false',
+        'podDisruptionBudget.enabled=false',
+        'persistence.enabled=false',
+    ],
+))
+
+# --- Build LVS (live-video-streaming) SFU image ---
+# Lives at ../live-video-streaming. platform-api proxies /api/video/sessions
+# to it via VIDEO_API_URL env. Multi-stage Dockerfile builds ffmpeg + admin UI
+# + node SFU; deps (distributed-core, ui-components) rsynced above.
+docker_build(
+    'live-streaming/sfu',
+    '../live-video-streaming',
+    dockerfile='../live-video-streaming/Dockerfile',
+    ignore=[
+        'node_modules',
+        '.git',
+        'coverage',
+        'test',
+        'distributed-core/node_modules',
+        '.ui-components/node_modules',
+    ],
+)
+
+# --- Deploy minimal SFU pod ---
+# Just enough to satisfy platform-api's POST /api/video/sessions API surface.
+# Full LVS production deployment is multi-replica StatefulSet + coturn + redis
+# + ingress (see ../live-video-streaming/k8s/); this single-pod stub serves
+# the HTTP API at :3001 so the hangout button stops 502'ing. WebRTC media
+# routing past the API call would require the full deployment.
+k8s_yaml(blob('''
+apiVersion: v1
+kind: Service
+metadata:
+  name: lvs-sfu
+  namespace: ''' + NAMESPACE + '''
+spec:
+  selector:
+    app: lvs-sfu
+  ports:
+    - name: http
+      port: 3001
+      targetPort: 3001
+    - name: rtc-tcp
+      port: 40001
+      targetPort: 40001
+      protocol: TCP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: lvs-sfu
+  namespace: ''' + NAMESPACE + '''
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: lvs-sfu
+  template:
+    metadata:
+      labels:
+        app: lvs-sfu
+        app.kubernetes.io/component: lvs-sfu
+    spec:
+      containers:
+        - name: sfu
+          image: live-streaming/sfu
+          imagePullPolicy: Never
+          env:
+            - name: NODE_ID
+              valueFrom: { fieldRef: { fieldPath: metadata.name } }
+            - name: POD_IP
+              valueFrom: { fieldRef: { fieldPath: status.podIP } }
+            - name: PORT
+              value: "3001"
+            - name: ADMIN_TOKEN
+              value: admin
+            # HMAC secret for outbound webhook signatures. Must match
+            # platformApi.env.LVS_WEBHOOK_SECRET (set in Helm overrides
+            # below). Dev fixed value; rotate via secrets in prod.
+            - name: WEBHOOK_HMAC_SECRET
+              value: dev-lvs-webhook-secret
+            # Single-node mode: no peer messaging, no cluster gossip.
+            - name: SEED_NODES
+              value: ""
+            - name: IS_DASHBOARD
+              value: "true"
+            # Reuse the gateway's redis (port 6379), not LVS's own redis (6377).
+            - name: REDIS_URL
+              value: redis://wsg-websocket-gateway-redis:6379
+            # mediasoup UDP RTC port — primary path for subscriber media
+            # (RTP from SFU → browser). Announced IP MUST be reachable from
+            # the host loopback (set to 127.0.0.1) so browser ICE-checks
+            # accept the candidate; port-forwarded UDP routes 40000:40000.
+            - name: MEDIASOUP_RTC_PORT
+              value: "40000"
+            - name: MEDIASOUP_ANNOUNCED_IP
+              value: "127.0.0.1"
+            # ICE-TCP: bind 40001, announce 127.0.0.1 so browser ICE-checks
+            # target localhost:40001 → host port-forward → pod:40001.
+            # Mediasoup requires announced port == bound port, so we
+            # port-forward 40001:40001 1:1 (see k8s_resource below).
+            - name: MEDIASOUP_RTC_TCP_PORT
+              value: "40001"
+            - name: MEDIASOUP_ANNOUNCED_IP_TCP
+              value: "127.0.0.1"
+            # Disable per-pod TCP port staggering — single-pod Deployment
+            # has no StatefulSet ordinal, so keep TCP port fixed at 40001.
+            - name: MEDIASOUP_RTC_TCP_PORT_PER_POD
+              value: "false"
+            - name: ENABLE_UDP
+              value: "true"
+            - name: MESH_ANNOUNCED_IP
+              valueFrom: { fieldRef: { fieldPath: status.podIP } }
+            # Recording output dir — mounted from the host (colima VM) so
+            # recordings survive pod restarts. RecordingManager writes
+            # fragmented MP4s here; the DVR playlist endpoint reads them
+            # back. Default is /tmp/recordings; pinning here keeps Tilt
+            # consistent with the volume mount below.
+            - name: RECORDING_DIR
+              value: /var/recordings
+          volumeMounts:
+            - name: recordings
+              mountPath: /var/recordings
+          ports:
+            - { containerPort: 3001,  name: http,    protocol: TCP }
+            # hostPort exposes the ICE-TCP + RTC-UDP ports directly on the
+            # colima VM, bypassing Tilt's TCP-only port_forwards. This is what
+            # makes UDP media actually reach the pod — `kubectl port-forward`
+            # doesn't forward UDP. Without UDP the browser falls back to
+            # ICE-TCP which can't sustain video bandwidth → frozen frames
+            # after the first keyframe.
+            - { containerPort: 40001, hostPort: 40001, name: rtc-tcp, protocol: TCP }
+            - { containerPort: 40000, hostPort: 40000, name: rtc-udp, protocol: UDP }
+      volumes:
+        # Persistent recordings volume — hostPath to a dir on the colima
+        # VM. DirectoryOrCreate so the first boot doesn't need a manual
+        # mkdir. Survives lvs-sfu pod restarts; cleared only when colima
+        # is reset. In prod, swap for an S3 destination via
+        # `recordingConfiguration.destination=s3` on channel-create.
+        - name: recordings
+          hostPath:
+            path: /var/lib/wsg-recordings
+            type: DirectoryOrCreate
+'''))
 
 # --- Deploy Helm chart ---
 HELM_VALUES = []
@@ -152,6 +356,36 @@ k8s_yaml(helm(
         'gateway.extraVolumes[0].name=aws-creds',
         'gateway.extraVolumes[0].hostPath.path=' + os.getenv('HOME', '/root') + '/.aws',
         'gateway.extraVolumes[0].hostPath.type=DirectoryOrCreate',
+        # MQ wiring — both gateway and platform-api talk to the in-cluster
+        # message-queue Service. Without these, pipeline run events have no
+        # delivery path → no live annotations in the pipeline UI. Both
+        # configmaps render env keys from `.{gateway,platformApi}.env`.
+        'gateway.env.MESSAGE_QUEUE_URL=http://mq-message-queue:3000',
+        'platformApi.env.MESSAGE_QUEUE_URL=http://mq-message-queue:3000',
+        # Pipeline events in event-catalog are declared transport='signal'
+        # (Redis pub/sub). With this flag, gateway runs the Redis-side
+        # pipeline-relay alongside MQ, so the events actually reach WS clients.
+        # Without it the gateway only polls MQ and the signal events go
+        # unread → no live annotations in the pipeline UI.
+        'gateway.env.PIPELINE_USE_REDIS_RELAY=true',
+        # LVS proxy — platform-api POSTs /api/video/sessions, forwards channel
+        # create/end/participant-token calls to the SFU here. Without VIDEO_API_URL
+        # set, callSfu() blows up with EHOSTUNREACH and the hangout overlay 502s.
+        'platformApi.env.VIDEO_API_URL=http://lvs-sfu:3001',
+        'platformApi.env.VIDEO_ADMIN_TOKEN=admin',
+        # LVS recording webhook — shared HMAC secret between LVS
+        # (dispatcher) and platform-api (receiver). Dev-only fixed
+        # value; rotate via secrets in prod.
+        'platformApi.env.LVS_WEBHOOK_SECRET=dev-lvs-webhook-secret',
+        # Bootstrap config — on platform-api start, register a global
+        # webhook subscription with LVS so recording.completed events
+        # land at /hooks/lvs/recording. Idempotent (subscription IDs
+        # tracked in Redis to survive restarts).
+        'platformApi.env.LVS_WEBHOOK_BOOTSTRAP_URL=http://wsg-websocket-gateway-platform-api:3001/hooks/lvs/recording',
+        # Expand ENABLED_SERVICES — chart default omits call/activity/social/
+        # document-events/ingest. Without 'call' the hangout invite signaling
+        # path is dropped and the callee never sees an incoming-call popup.
+        'gateway.env.ENABLED_SERVICES=chat\\,presence\\,cursor\\,reaction\\,crdt\\,pipeline\\,call\\,activity\\,social\\,document-events\\,ingest',
     ],
 ))
 
@@ -185,6 +419,23 @@ k8s_resource('wsg-websocket-gateway-platform-api',
     port_forwards=[str(HOST_PORT_PLATFORM_API) + ':3001'],
     labels=['app'],
     resource_deps=GATEWAY_DEPS,
+)
+
+# --- LVS SFU port forwards ---
+# Frontend reads VITE_VIDEO_ENDPOINT=http://localhost:3901 (see frontend/.env)
+# and connects to ws://localhost:3901/api/channels/.../ws for signaling.
+# Media uses ICE-TCP on 40001 — must be 1:1 host:pod (mediasoup announced
+# port == bound port; can't remap). UDP not forwarded — host→pod UDP rarely
+# works on colima/k3d; browser publishes use the TCP candidate.
+k8s_resource('lvs-sfu',
+    port_forwards=[
+        '3901:3001',
+        '40001:40001',  # mediasoup ICE-TCP (subscriber + publisher fallback)
+        # Note: Tilt's port_forwards are TCP-only. UDP forwarding via
+        # kubectl is unreliable through colima; mediasoup falls back to
+        # TCP automatically when UDP host→pod doesn't establish.
+    ],
+    labels=['app'],
 )
 
 # --- Frontend dev server (runs locally, not in K8s) ---

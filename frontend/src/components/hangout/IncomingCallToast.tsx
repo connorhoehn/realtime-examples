@@ -6,6 +6,7 @@
 // invite's `lobbyName` and `callerId` so the joiner lands in the same room
 // the caller initiated (broadcast OR direct DM).
 
+import { useCallback, useEffect, useRef } from 'react';
 import { CallStartedBanner } from '@connorhoehn/ui-components/video';
 import { useIncomingCalls } from '../../hooks/useIncomingCalls';
 import type { GatewayMessage } from '../../types/gateway';
@@ -26,33 +27,138 @@ export interface IncomingCallToastProps {
   onJoin: (lobbyName: string) => void;
 }
 
+/**
+ * Returns true when the user has asked the OS / browser to minimize motion.
+ * We piggy-back on that signal to also suppress the audible ringtone — users
+ * who opt out of motion typically also want quieter UI. This is conservative
+ * (no separate "prefers-reduced-sound" media query exists yet in 2026).
+ */
+function prefersReducedMotion(): boolean {
+  if (typeof window === 'undefined' || !window.matchMedia) return false;
+  try {
+    return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Plays a two-tone ringtone via WebAudio that loops while the returned
+ * `stop` is uncalled. Pure JS — no asset / base64 blob. We use oscillators
+ * because a 2s WAV at 44.1kHz is ~350KB even base64-encoded and bloats the
+ * bundle for a feature most users never trigger.
+ *
+ * Returns a stop fn that tears down the graph idempotently.
+ */
+function startRingtone(): () => void {
+  const Ctx = (window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext);
+  if (!Ctx) return () => {};
+  let ctx: AudioContext | null;
+  try {
+    ctx = new Ctx();
+  } catch {
+    return () => {};
+  }
+  // Some browsers suspend until user gesture — best effort resume.
+  if (ctx.state === 'suspended') {
+    void ctx.resume().catch(() => {});
+  }
+
+  let stopped = false;
+  let loopTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const playOneCycle = () => {
+    if (stopped || !ctx) return;
+    const now = ctx.currentTime;
+    // Two-tone "calling" cue — A4 then E5, 250ms each with a brief gap,
+    // then ~1s silence before the next cycle (~1.6s loop period).
+    const tones: Array<{ freq: number; start: number; dur: number }> = [
+      { freq: 440, start: now, dur: 0.28 },
+      { freq: 660, start: now + 0.32, dur: 0.28 },
+    ];
+    for (const { freq, start, dur } of tones) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+      // Soft attack/release so it sounds polite, not a beep.
+      gain.gain.setValueAtTime(0, start);
+      gain.gain.linearRampToValueAtTime(0.18, start + 0.02);
+      gain.gain.linearRampToValueAtTime(0, start + dur);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + dur + 0.02);
+    }
+    // Schedule next cycle ~1.6s out so we don't overlap.
+    loopTimer = setTimeout(playOneCycle, 1600);
+  };
+  playOneCycle();
+
+  return () => {
+    stopped = true;
+    if (loopTimer) {
+      clearTimeout(loopTimer);
+      loopTimer = null;
+    }
+    if (ctx) {
+      // close() is async; we don't await — graph is silent already because
+      // every oscillator has its own short lifetime.
+      void ctx.close().catch(() => {});
+      ctx = null;
+    }
+  };
+}
+
 export function IncomingCallToast({ onMessage, sendMessage, localUserId, onJoin }: IncomingCallToastProps) {
   const { current, dismiss, accept } = useIncomingCalls({ onMessage, localUserId });
 
-  if (!current) return null;
+  // Audible ring: only for targeted invites (broadcast/ambient is silent —
+  // would be a notification nightmare in a busy channel). Loops while
+  // `current` exists, cleans up on accept / dismiss / TTL expiry / unmount.
+  const stopRingRef = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    // Stop any previous tone first — covers the case where `current` swaps
+    // to a different invite without going through null.
+    if (stopRingRef.current) {
+      stopRingRef.current();
+      stopRingRef.current = null;
+    }
+    if (!current || !current.targeted) return;
+    // Accessibility: skip the audible cue if the user has reduced-motion on.
+    if (prefersReducedMotion()) return;
+    stopRingRef.current = startRingtone();
+    return () => {
+      if (stopRingRef.current) {
+        stopRingRef.current();
+        stopRingRef.current = null;
+      }
+    };
+    // We key on callId (not the whole object) so re-render-induced object
+    // identity changes don't restart the ringtone.
+  }, [current?.callId, current?.targeted]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const handleDismiss = () => {
+  const handleDismiss = useCallback(() => {
     // Notify the caller — but only for targeted invites where someone is
     // actually waiting for an answer. Broadcast/ambient invites have no
     // single counterparty to inform.
-    if (current.targeted) {
+    if (current?.targeted) {
       try {
         sendMessage({
           service: 'call',
           action: 'declined',
-          data: {
-            callId: current.callId,
-            // Route back to the original caller's tabs (1-element list —
-            // even in group calls the decline goes only to the caller).
-            targetUserIds: [current.callerId],
-            callerId: localUserId,
-            lobbyName: current.lobbyName,
-          },
+          callId: current.callId,
+          // Route back to the original caller's tabs (1-element list —
+          // even in group calls the decline goes only to the caller).
+          targetUserIds: [current.callerId],
+          callerId: localUserId,
+          lobbyName: current.lobbyName,
         });
       } catch (_) { /* fire-and-forget */ }
     }
     dismiss();
-  };
+  }, [current, sendMessage, localUserId, dismiss]);
+
+  if (!current) return null;
 
   return (
     <div
@@ -70,6 +176,12 @@ export function IncomingCallToast({ onMessage, sendMessage, localUserId, onJoin 
         // broadcast hangouts. Same banner component, different copy.
         mode={current.targeted ? 'calling' : 'started'}
         context={current.targeted ? undefined : 'hangout'}
+        // CRITICAL: disable the banner's own auto-expire. It fires
+        // onDismiss on expiry, which would be misinterpreted by the caller
+        // as an explicit decline. The hook's ttlMs is the single source of
+        // truth — when it elapses, `current` flips to null and the toast
+        // unmounts silently.
+        autoExpireSec={0}
         onJoin={() => { accept(); onJoin(current.lobbyName); }}
         onDismiss={handleDismiss}
       />

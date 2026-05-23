@@ -84,6 +84,40 @@ ct --table-name "${PREFIX}document-video-sessions" \
    --attribute-definitions AttributeName=documentId,AttributeType=S AttributeName=sessionId,AttributeType=S \
    --key-schema AttributeName=documentId,KeyType=HASH AttributeName=sessionId,KeyType=RANGE
 
+# Call→session bindings — written by gateway CallService on invite/accepted.
+# Read by platform-api's recording.completed webhook to resolve channelArn → callId.
+# GSIs: sessionId-index for arn→callId lookup; lobbyName-index for fallback path.
+ct --table-name "${PREFIX}call-session-bindings" \
+   --attribute-definitions \
+     AttributeName=callId,AttributeType=S \
+     AttributeName=sessionId,AttributeType=S \
+     AttributeName=lobbyName,AttributeType=S \
+     AttributeName=createdAt,AttributeType=S \
+   --key-schema AttributeName=callId,KeyType=HASH AttributeName=sessionId,KeyType=RANGE \
+   --global-secondary-indexes '[
+     {"IndexName":"sessionId-index","KeySchema":[{"AttributeName":"sessionId","KeyType":"HASH"}],"Projection":{"ProjectionType":"ALL"}},
+     {"IndexName":"lobbyName-index","KeySchema":[{"AttributeName":"lobbyName","KeyType":"HASH"},{"AttributeName":"createdAt","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}}
+   ]'
+
+# Call recordings — primary table, keyed by callId+recordingId. Written by
+# platform-api's webhook handler when LVS fires recording.completed.
+ct --table-name "${PREFIX}video-call-recordings" \
+   --attribute-definitions AttributeName=callId,AttributeType=S AttributeName=recordingId,AttributeType=S \
+   --key-schema AttributeName=callId,KeyType=HASH AttributeName=recordingId,KeyType=RANGE
+
+# Call recording participants — reverse-index for "list my recordings" view.
+# Fan-out write: one row per participant per recording.
+ct --table-name "${PREFIX}video-call-recording-participants" \
+   --attribute-definitions AttributeName=userId,AttributeType=S AttributeName=startedAtRecordingId,AttributeType=S \
+   --key-schema AttributeName=userId,KeyType=HASH AttributeName=startedAtRecordingId,KeyType=RANGE
+
+# W13 — Recording share-links. shareToken (24-byte base64url) is the
+# key — public access via /recordings/share/:shareToken so consumers
+# don't need a Cognito JWT. TTL on `ttl` field (epoch s).
+ct --table-name "${PREFIX}video-recording-share-links" \
+   --attribute-definitions AttributeName=shareToken,AttributeType=S \
+   --key-schema AttributeName=shareToken,KeyType=HASH
+
 ct --table-name "${PREFIX}section-items" \
    --attribute-definitions AttributeName=sectionKey,AttributeType=S AttributeName=itemId,AttributeType=S AttributeName=assignee,AttributeType=S AttributeName=status,AttributeType=S AttributeName=documentId,AttributeType=S \
    --key-schema AttributeName=sectionKey,KeyType=HASH AttributeName=itemId,KeyType=RANGE \

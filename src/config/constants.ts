@@ -43,6 +43,10 @@ export const RATE_LIMITS: Record<string, number> = {
     crdt: 500,
     awareness: 60,
     general: 100,
+    // P5 (H1) — call signaling has very low legitimate frequency
+    // (one invite per call, one accepted, one ended). A burst above
+    // 5/sec is a runaway script or a harassment campaign. Cap hard.
+    call: 5,
 };
 
 /**
@@ -61,6 +65,9 @@ export const PER_USER_RATE_LIMITS: Record<string, number> = {
     crdt: 800,     // CRDT updates can legitimately burst
     awareness: 80,
     general: 60,   // ~60 read-shaped actions/sec/user
+    call: 10,      // 10/sec/user across all their tabs — accommodates
+                   // multi-tab accept-then-end flows without enabling
+                   // mass-invite abuse from one account.
 };
 
 /** Rate limiter cleanup interval — remove stale buckets (ms). */

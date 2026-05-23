@@ -17,6 +17,7 @@ import { AppLayout } from '../components/AppLayout';
 import { WebSocketProvider } from '../contexts/WebSocketContext';
 import { IdentityProvider } from '../contexts/IdentityContext';
 import { PresenceProvider } from '../contexts/PresenceContext';
+import { LVSProvider } from '@connorhoehn/realtime-modules/client/video';
 import { ToastProvider } from '../components/shared/ToastProvider';
 import { ThemeProvider } from '../contexts/ThemeContext';
 import { ErrorBoundary } from '../components/ErrorBoundary';
@@ -93,6 +94,7 @@ const CapabilityDemoPage = lazy(() => import('../pages/CapabilityDemoPage').then
 const CollabDocDemoPage = lazy(() => import('../pages/CollabDocDemoPage').then(m => ({ default: m.CollabDocDemoPage })));
 const PipelineDemoPage = lazy(() => import('../pages/PipelineDemoPage').then(m => ({ default: m.PipelineDemoPage })));
 const HangoutDemoPage = lazy(() => import('../pages/HangoutDemoPage').then(m => ({ default: m.HangoutDemoPage })));
+const RecordingsPage = lazy(() => import('../pages/RecordingsPage').then(m => ({ default: m.RecordingsPage })));
 
 // ---------------------------------------------------------------------------
 // Identity helper
@@ -364,7 +366,14 @@ function GatewayDemo({
       sessionToken,
     }}>
       <IdentityProvider value={{
-        userId: clientId ?? 'anonymous',
+        // userId MUST be the stable identity (cognitoSub) — same value the
+        // gateway derives from the JWT sub and that presence broadcasts in
+        // `metadata.userId`. NEVER fall back to clientId (per-WS UUID) here:
+        // that produces mixed-format dm: lobby names like
+        // `dm:<uuid>:dev-frank` because the caller's "me" is a UUID but the
+        // target read from presence is a stable cognitoSub. Both must be in
+        // the same identifier namespace for findOrCreate dedup to match.
+        userId: cognitoSub ?? 'anonymous',
         displayName,
         userEmail: auth.email,
         idToken: auth.idToken,
@@ -375,6 +384,17 @@ function GatewayDemo({
           currentClientId: clientId,
           setTyping,
         }}>
+          {/*
+            LVSProvider configures realtime-modules' WHIP/WHEP hooks.
+            useLVSHangout (consumed by HangoutOverlay/HangoutDemoPage/VideoCallPanel)
+            internally overrides getAuthToken with the platform-api participant JWT
+            it receives via stageToken. The empty default here is a sentinel for
+            unauthenticated subscribers of public channels (if any).
+          */}
+          <LVSProvider
+            baseUrl={import.meta.env.VITE_VIDEO_ENDPOINT || 'http://localhost:3901'}
+            getAuthToken={() => ''}
+          >
           <ThemeProvider>
           <ToastProvider>
           <Routes>
@@ -611,12 +631,23 @@ function GatewayDemo({
                   <HangoutDemoPage />
                 </ErrorBoundary>
               } />
+              <Route path="/recordings" element={
+                <ErrorBoundary name="Recordings">
+                  <RecordingsPage />
+                </ErrorBoundary>
+              } />
+              <Route path="/recordings/:recordingId" element={
+                <ErrorBoundary name="Recordings">
+                  <RecordingsPage />
+                </ErrorBoundary>
+              } />
               <Route index element={<Navigate to="/previews" replace />} />
               <Route path="*" element={<Navigate to="/previews" replace />} />
             </Route>
           </Routes>
           </ToastProvider>
           </ThemeProvider>
+          </LVSProvider>
         </PresenceProvider>
       </IdentityProvider>
     </WebSocketProvider>

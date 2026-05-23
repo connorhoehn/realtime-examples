@@ -73,11 +73,16 @@ export interface CallLogger {
 /**
  * One match from `getClientsByUserId`. clientId is what CallService
  * actually routes to; userId is kept for logging/debug parity with the
- * gateway original.
+ * gateway original. `nodeId` identifies the owning replica — local clients
+ * carry this node's id, remote clients carry the peer node's id. Callers
+ * generally don't need to branch on nodeId: `messageRouter.sendToClient`
+ * routes via the per-node direct-message Redis pub/sub channel
+ * transparently.
  */
 export interface UserClientMatch {
     clientId: string;
     userId: string;
+    nodeId?: string;
 }
 
 /**
@@ -85,19 +90,32 @@ export interface UserClientMatch {
  * on purpose — these three verbs are the entire surface area.
  *
  *   - `getClientsByUserId(userIds, excludeClientId)` resolves authenticated
- *     userIds → clientId matches. The future Redis cross-replica resolver
- *     drops in here without touching CallService.
+ *     userIds → clientId matches across the entire cluster (Redis-backed).
+ *     Async: reads `websocket:user:<userId>:clients` hash + merges with the
+ *     local in-memory scan.
  *   - `sendToClient(clientId, message)` writes to one socket. May return
  *     false on closed sockets, and may throw (sync or async) when the
  *     publish path errors; CallService uses Promise.allSettled so a
- *     single failure does not short-circuit the rest.
+ *     single failure does not short-circuit the rest. Routes cross-node
+ *     automatically when the clientId is owned by a peer replica.
  *   - `broadcastToAll(message, excludeClientId)` fans out to every
  *     connected client (sender excluded).
  */
 export interface CallMessageRouter {
-    getClientsByUserId?(userIds: string[], excludeClientId: string): UserClientMatch[];
+    getClientsByUserId?(
+        userIds: string[],
+        excludeClientId: string,
+    ): UserClientMatch[] | Promise<UserClientMatch[]>;
     sendToClient(clientId: string, message: unknown): boolean | Promise<boolean | void> | void;
     broadcastToAll(message: unknown, excludeClientId: string): Promise<void> | void;
+    /**
+     * P5.2 — narrow accessor for the authed userId of a local client.
+     * Used by `accepted` fan-out to route to the accepter's sibling
+     * tabs (so they stop ringing). Returns null when the client isn't
+     * known locally OR has no userContext.userId. Optional so existing
+     * test implementations stay valid.
+     */
+    getUserIdForClient?(clientId: string): string | null;
 }
 
 /**
@@ -117,11 +135,47 @@ export interface CallConfig {
     authorize?: (clientId: string, action: CallAction, data: CallInvite) => boolean;
 
     /**
+     * Cross-user policy gate for `invite` actions ONLY. Called AFTER
+     * `authorize` passes the callerId-spoof check. Receives the resolved
+     * callerId (authenticated) plus the resolved targetUserIds (empty
+     * array for broadcasts). Return false (or a Promise that resolves
+     * false) to deny — the service emits an error frame and the action
+     * is dropped without fan-out.
+     *
+     * Production wires this to a platform-api endpoint that returns
+     * mutual-follow / org-membership / not-blocked. Dev/Tilt leaves it
+     * undefined so any user can call any user.
+     *
+     * For broadcasts (empty targetUserIds), the hook is passed an empty
+     * array — consumers can deny broadcast entirely by checking
+     * `targetUserIds.length === 0`.
+     */
+    canCall?: (
+        callerId: string,
+        targetUserIds: string[],
+    ) => boolean | Promise<boolean>;
+
+    /**
      * Optional metrics sink. Called for every successfully-dispatched
      * action with the targetKind discriminator. Consumers wire this to
      * their prom registry / CloudWatch collector / whatever.
      */
     recordCallAction?: (action: CallAction, targetKind: 'targeted' | 'broadcast') => void;
+
+    /**
+     * Optional persistence hook for the call→session binding. Called on
+     * `invite` (with caller's data) and `accepted` (with accepter's
+     * data). The recording-completed webhook later uses this to map
+     * channelArn → callId so the recording can be associated with the
+     * correct call participants. No-op when undefined.
+     */
+    persistCallBinding?: (binding: {
+        callId: string;
+        callerId: string;
+        lobbyName: string;
+        clientId: string;
+        action: 'invite' | 'accepted';
+    }) => Promise<void> | void;
 }
 
 /**
@@ -133,6 +187,37 @@ export interface CallServiceOptions {
     messageRouter: CallMessageRouter;
     logger: CallLogger;
     config?: CallConfig;
+    /**
+     * Optional CallStateStore implementation. When provided, CallService
+     * delegates per-call state to it (Redis-backed for multi-replica
+     * durability). When undefined, falls back to per-process in-memory
+     * Maps (today's behavior, fine for single-node deployments).
+     */
+    stateStore?: import('./CallStateStore').CallStateStore;
+    /**
+     * Optional cross-node pub/sub adapter for P1 multi-replica safety.
+     * When provided, CallService publishes a `call:client-departed`
+     * event on disconnect, and other nodes receive it + fire synthetic
+     * `ended` to peers they own. Without this, a multi-replica gateway
+     * leaks call state across the partition boundary.
+     *
+     * Implementation note: the gateway wires this from the existing
+     * RedisPubSubManager so it shares the connection pool with channel-
+     * message routing. Single-node deployments leave it undefined.
+     */
+    crossNodePubSub?: CallCrossNodePubSub;
+}
+
+/**
+ * Narrow contract for the cross-node pub/sub coupling. Lets CallService
+ * stay decoupled from Redis specifics — tests + single-node deployments
+ * can pass null/undefined and the in-memory disconnect path still works.
+ */
+export interface CallCrossNodePubSub {
+    /** Publish a cross-node call event. Topic is internal to CallService. */
+    publish(topic: string, payload: string): Promise<void> | void;
+    /** Subscribe to a cross-node call event. Returns unsubscribe fn. */
+    subscribe(topic: string, handler: (payload: string) => void): () => void;
 }
 
 /** Minimal error envelope; mirrors the gateway createErrorResponse shape. */

@@ -73,6 +73,14 @@ export interface CollapsibleSidebarProps {
    * shortcut still works independently for 1:1 calls.
    */
   onCallUsers?: (targets: Array<{ userId: string; displayName: string }>) => void;
+
+  /**
+   * W10 — userIds currently in an active call. Drives a small "in call"
+   * dot next to the user's name + repurposes the per-row 📞 button to
+   * "join their call" semantics (parent's onCallUser implementation
+   * looks up the existing lobby instead of computing a fresh dm: one).
+   */
+  inCallUserIds?: Set<string>;
 }
 
 // ---------------------------------------------------------------------------
@@ -95,6 +103,10 @@ function ensureKeyframes() {
       0%   { background-color: rgba(59,130,246,0.18); }
       50%  { background-color: rgba(59,130,246,0.08); }
       100% { background-color: rgba(59,130,246,0.18); }
+    }
+    @keyframes sidebar-incall-pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50%      { opacity: 0.5; transform: scale(0.85); }
     }
   `;
   document.head.appendChild(style);
@@ -275,6 +287,7 @@ export function CollapsibleSidebar({
   videoSlot,
   onCallUser,
   onCallUsers,
+  inCallUserIds,
 }: CollapsibleSidebarProps) {
   ensureKeyframes();
 
@@ -548,12 +561,31 @@ export function CollapsibleSidebar({
                   <span style={{ fontWeight: isSelf ? 600 : 400, flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                     {name}{isSelf ? ' (you)' : ''}
                   </span>
+                  {/* W10 — in-call dot. Pulses softly to draw the eye
+                      without nagging. Sits in the existing call-button
+                      slot so layout doesn't reflow when state flips. */}
+                  {!isSelf && targetUserId && inCallUserIds?.has(targetUserId) && (
+                    <span
+                      title="In a call — click 📞 to join"
+                      aria-label="In a call"
+                      style={{
+                        width: 8,
+                        height: 8,
+                        borderRadius: '50%',
+                        background: '#22c55e',
+                        boxShadow: '0 0 0 2px rgba(34, 197, 94, 0.25)',
+                        flexShrink: 0,
+                        marginRight: 4,
+                        animation: 'sidebar-incall-pulse 1.8s ease-in-out infinite',
+                      }}
+                    />
+                  )}
                   {canCall && (
                     <button
                       type="button"
                       onClick={() => onCallUser!(targetUserId!, name)}
-                      title={`Call ${name}`}
-                      aria-label={`Call ${name}`}
+                      title={targetUserId && inCallUserIds?.has(targetUserId) ? `Join ${name}'s call` : `Call ${name}`}
+                      aria-label={targetUserId && inCallUserIds?.has(targetUserId) ? `Join ${name}'s call` : `Call ${name}`}
                       style={{
                         width: 22,
                         height: 22,
