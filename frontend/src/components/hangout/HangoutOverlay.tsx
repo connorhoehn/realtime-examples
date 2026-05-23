@@ -313,7 +313,7 @@ function HangoutSession({
   // by participantId. Both name + screenSharing flag travel together
   // so we only need one event.
   const [remoteParticipantState, setRemoteParticipantState] = useState<
-    Map<string, { displayName: string; screenSharing: boolean; userId: string }>
+    Map<string, { displayName: string; screenSharing: boolean; cameraOn: boolean; audioOn: boolean; userId: string }>
   >(new Map());
 
   // Broadcast our state on join AND whenever isScreenSharing flips AND
@@ -334,10 +334,12 @@ function HangoutSession({
         participantId,
         displayName,
         screenSharing: isScreenSharing,
+        cameraOn: isCameraOn,
+        audioOn: !isMuted,
       });
     } catch (_) { /* swallow — non-fatal */ }
   // eslint-disable-next-line react-hooks/exhaustive-deps -- participants.length intentional re-trigger for new-peer rebroadcast
-  }, [isJoined, isScreenSharing, callId, identityUserId, lobbyName, participantId, displayName, sendMessage, participants.length]);
+  }, [isJoined, isScreenSharing, isCameraOn, isMuted, callId, identityUserId, lobbyName, participantId, displayName, sendMessage, participants.length]);
 
   // Listen for state from other participants. Scope by lobbyName since
   // the gateway broadcast may fan out beyond our call.
@@ -358,6 +360,10 @@ function HangoutSession({
         next.set(pid, {
           displayName: typeof data.displayName === 'string' ? data.displayName : pid,
           screenSharing: data.screenSharing === true,
+          // Back-compat: older clients don't send cameraOn/audioOn — default
+          // to true (assume on) so they don't get incorrectly avatar-gated.
+          cameraOn: data.cameraOn === undefined ? true : data.cameraOn === true,
+          audioOn: data.audioOn === undefined ? true : data.audioOn === true,
           userId: typeof data.callerId === 'string' ? data.callerId : pid,
         });
         return next;
@@ -469,14 +475,31 @@ function HangoutSession({
   }, [localParticipant, displayName, isMuted, isCameraOn]);
 
   const layoutRemotes = useMemo<HangoutLayoutParticipant[]>(
-    () => realRemoteParticipants.map(p => ({
-      id: p.participantId,
+    () => realRemoteParticipants.map(p => {
+      const state = remoteParticipantState.get(p.participantId);
       // Prefer the displayName the peer advertised over the SFU msid
       // string. Falls back to msid (p.userId) if we haven't received a
       // participant-state broadcast from this peer yet.
-      displayName: remoteParticipantState.get(p.participantId)?.displayName ?? p.userId,
-      videoElement: p.streams[0] ? <StreamVideo stream={p.streams[0]} /> : undefined,
-    })),
+      const resolvedName = state?.displayName ?? p.userId;
+      // When the peer intentionally toggled camera off, mirror the local-
+      // tile pattern: render an Avatar placeholder instead of the (now
+      // black/frozen) <video>. Default cameraOn=true so peers without a
+      // received participant-state broadcast still render their stream.
+      const cameraOn = state?.cameraOn ?? true;
+      const videoElement = cameraOn && p.streams[0]
+        ? <StreamVideo stream={p.streams[0]} />
+        : (
+          <div className="flex items-center justify-center w-full h-full bg-[var(--color-surface-inset,#0f172a)]">
+            <Avatar name={resolvedName} size={96} />
+          </div>
+        );
+      return {
+        id: p.participantId,
+        displayName: resolvedName,
+        isMuted: state?.audioOn === false,
+        videoElement,
+      };
+    }),
     [realRemoteParticipants, remoteParticipantState],
   );
 
@@ -527,12 +550,20 @@ function HangoutSession({
   }), [localParticipant, participantId, displayName]);
 
   const widgetRemote = useMemo<CallWidgetParticipant[]>(
-    () => realRemoteParticipants.map(p => ({
-      id: p.participantId,
-      displayName: remoteParticipantState.get(p.participantId)?.displayName ?? p.userId,
-      videoStream: p.streams[0] ?? null,
-      isMuted: false,
-    })),
+    () => realRemoteParticipants.map(p => {
+      const state = remoteParticipantState.get(p.participantId);
+      const cameraOn = state?.cameraOn ?? true;
+      const audioOn = state?.audioOn ?? true;
+      return {
+        id: p.participantId,
+        displayName: state?.displayName ?? p.userId,
+        // When peer toggled camera off, null the stream so CallWidget
+        // falls through to its own avatar fallback (mirror of the local-
+        // tile pattern). Audio-off surfaces as the muted-mic glyph.
+        videoStream: cameraOn ? (p.streams[0] ?? null) : null,
+        isMuted: !audioOn,
+      };
+    }),
     [realRemoteParticipants, remoteParticipantState],
   );
 
