@@ -128,6 +128,22 @@ export interface CallMessageRouter {
      * test implementations stay valid.
      */
     getUserIdForClient?(clientId: string): string | null;
+
+    /**
+     * Liveness probe — sync check that a clientId is locally connected
+     * AND the underlying WebSocket is in OPEN readyState. Returns:
+     *   - `true`  — local, open socket; safe to send
+     *   - `false` — local socket exists but is closed/closing; ghost
+     *   - `null`  — clientId is NOT local (could be on a peer node, or
+     *               a stale Redis index entry from a crashed process);
+     *               caller cannot determine liveness synchronously
+     *
+     * CallService uses this to skip ghost local sessions before fan-out
+     * so we don't bump the failure counter on sockets we already know
+     * are dead. Optional — implementations without it fall back to
+     * trusting the index + sendToClient's silent-false return.
+     */
+    isClientLive?(clientId: string): boolean | null;
 }
 
 /**

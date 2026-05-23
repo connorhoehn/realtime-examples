@@ -1320,6 +1320,29 @@ class MessageRouter {
   }
 
   /**
+   * Sync liveness probe for a clientId. See CallMessageRouter.isClientLive
+   * in src/realtime-fanout/call/types.ts for the contract — three-state
+   * return so callers can distinguish "definitely dead locally" (false)
+   * from "not local; could be a peer-node client or a stale Redis index
+   * entry from a crashed process" (null).
+   *
+   * CallService consults this before fan-out so ghost local sessions are
+   * skipped without bumping the failure counter on sendToClient.
+   */
+  isClientLive(clientId: string): boolean | null {
+    const local: any = this.localClients.get(clientId);
+    if (!local) return null;
+    // WebSocket.OPEN === 1. Treat anything else (CONNECTING / CLOSING /
+    // CLOSED) as not-live so callers don't try to push frames into a
+    // socket the kernel has already torn down. When readyState is
+    // missing entirely (test fakes / non-ws transports) treat the
+    // local entry as live — we have nothing better to go on.
+    const rs = local.ws && local.ws.readyState;
+    if (typeof rs !== 'number') return true;
+    return rs === 1;
+  }
+
+  /**
    * Subscribe to a Redis channel for routing messages
    */
   async subscribeToRedisChannel(channel: string): Promise<void> {
@@ -2062,11 +2085,25 @@ class MessageRouter {
 
     // Local in-memory pass — authoritative for this node's clients and a
     // catch-all for connections that never wrote to the index (e.g. tests
-    // that mock nodeManager without addUserClient).
+    // that mock nodeManager without addUserClient). Also filters out
+    // sockets whose readyState is not OPEN — those are ghosts mid-close
+    // whose unregister handler hasn't run yet.
     this.localClients.forEach((client: any, clientId: string) => {
       if (clientId === excludeClientId) return;
       const ctx = client && client.metadata && client.metadata.userContext;
       if (ctx && wanted.has(ctx.userId)) {
+        // Liveness gate: skip sockets whose readyState is defined AND
+        // not OPEN (1). When readyState is undefined we trust the
+        // client — tests + non-ws transports register with bare
+        // metadata objects and that's a valid local entry.
+        const rs = client && client.ws && client.ws.readyState;
+        if (typeof rs === 'number' && rs !== 1) {
+          // Dead local socket — kernel/peer has closed but the close
+          // handler hasn't completed yet. Skip and let the deferred
+          // unregister path reap it; returning it as a target would
+          // just bump the delivery-failure counter.
+          return;
+        }
         byClient.set(clientId, { clientId, userId: ctx.userId, nodeId: localNodeId });
       }
     });
@@ -2083,6 +2120,24 @@ class MessageRouter {
           // Prefer the local view (already includes the authoritative
           // ws+metadata) over the Redis snapshot for the same clientId.
           if (byClient.has(entry.clientId)) continue;
+          // Ghost-eviction: an entry claiming to be owned by THIS node
+          // that we have NO localClients record of is a leftover from a
+          // crashed/SIGKILL'd previous incarnation. Drop it from the
+          // Redis hash so it stops showing up as a fan-out target. We
+          // skip adding it to byClient too so this call doesn't try
+          // (and fail) to deliver to it. Best-effort; failures are
+          // already swallowed inside removeUserClient.
+          if (entry.nodeId === localNodeId && !this.localClients.has(entry.clientId)) {
+            if (typeof this.nodeManager.removeUserClient === 'function') {
+              void this.nodeManager.removeUserClient(entry.userId, entry.clientId);
+            }
+            this.logger.warn('getClientsByUserId: evicted ghost userId-index entry', {
+              userId: entry.userId,
+              clientId: entry.clientId,
+              nodeId: entry.nodeId,
+            });
+            continue;
+          }
           byClient.set(entry.clientId, {
             clientId: entry.clientId,
             userId: entry.userId,

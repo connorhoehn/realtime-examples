@@ -651,10 +651,26 @@ export class CallService {
                 }
             });
 
-            this.logger.info(
-                `[CallService] delivery { action: ${action}, callId: ${callId ?? '-'}, delivered: ${delivered}, planned: ${planned}, failures: ${failures.length} }`,
-                { action, callId: callId ?? null, delivered, planned, failures: failures.length, failureDetail: failures },
-            );
+            const deliveryLogMsg = `[CallService] delivery { action: ${action}, callId: ${callId ?? '-'}, delivered: ${delivered}, planned: ${planned}, failures: ${failures.length} }`;
+            const deliveryLogMeta = {
+                action,
+                callId: callId ?? null,
+                delivered,
+                planned,
+                failures: failures.length,
+                failureDetail: failures,
+                failedClientIds: failures.map((f) => f.targetClientId),
+            };
+            if (planned > delivered) {
+                // Stale entries in the userId→clientIds index, peer-node
+                // ghosts, or sockets that closed between the liveness probe
+                // and the send. Promote to WARN with the failed clientIds
+                // so operators can correlate to which user-mapping leaked
+                // (per-incident debugging without grepping `failureDetail`).
+                this.logger.warn(deliveryLogMsg, deliveryLogMeta);
+            } else {
+                this.logger.info(deliveryLogMsg, deliveryLogMeta);
+            }
 
             this.recordCallActionMetric(action, 'targeted');
 
@@ -734,9 +750,37 @@ export class CallService {
             this.messageRouter.getClientsByUserId(userIds, excludeClientId),
         );
         if (!Array.isArray(matches)) return [];
+        // Liveness pre-filter — when the router exposes isClientLive,
+        // drop any clientId whose local socket is NOT in OPEN readyState
+        // BEFORE we try to deliver. Skipping these avoids inflating the
+        // failure counter on sockets we already know are dead and stops
+        // ringing tabs that crashed without their close handler firing.
+        // Three-state contract: true=live, false=dead-local, null=not-
+        // local (peer node or stale Redis index entry — we cannot tell
+        // sync, so trust it and let sendToClient route cross-node).
+        const isLive = typeof this.messageRouter.isClientLive === 'function'
+            ? this.messageRouter.isClientLive.bind(this.messageRouter)
+            : null;
+        const filtered: string[] = [];
+        const dropped: string[] = [];
+        for (const m of matches as Array<{ clientId: string }>) {
+            if (isLive) {
+                const live = isLive(m.clientId);
+                if (live === false) {
+                    dropped.push(m.clientId);
+                    continue;
+                }
+            }
+            filtered.push(m.clientId);
+        }
+        if (dropped.length > 0) {
+            this.logger.warn(
+                `[CallService] findClientsForUsers dropped ${dropped.length} non-OPEN local client(s): [${dropped.join(', ')}]`,
+            );
+        }
         // Return the legacy `string[]` shape (clientIds only) — this is the
         // contract every existing call site expects.
-        return matches.map((m: { clientId: string }) => m.clientId);
+        return filtered;
     }
 
     /**
