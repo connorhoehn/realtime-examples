@@ -20,7 +20,7 @@ gateway:
     NODE_ENV: development
     LOG_LEVEL: debug
     PORT: "8080"
-    ENABLED_SERVICES: "chat,presence,cursor,reaction,crdt,pipeline"
+    ENABLED_SERVICES: "chat,presence,cursor,reaction,crdt,pipeline,room"
     # Phase 59-lite: shadow-write presence into the CRDT registry. Safe to
     # enable in local-dev (single replica → no-op cost). Read by
     # src/cluster/cluster-bootstrap.ts L251/L401.
