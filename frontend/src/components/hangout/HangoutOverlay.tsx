@@ -21,10 +21,10 @@ import {
   type CallWidgetParticipant,
   type HangoutLayoutParticipant,
 } from '@connorhoehn/ui-components/video';
-import { Avatar, EmptyState } from '@connorhoehn/ui-components';
+import { Avatar, EmptyState, IconButton } from '@connorhoehn/ui-components';
 import { useVideoCall } from '../../hooks/useVideoCall';
 import { useHangoutEmbed } from '../../lib/video/useHangoutEmbed';
-import { useActiveSpeaker, RosterPanel, useMuteWhileTalking, PiPButton } from '@connorhoehn/ui-components/video';
+import { useActiveSpeaker, RosterPanel, useMuteWhileTalking } from '@connorhoehn/ui-components/video';
 import { decodeArn } from '@connorhoehn/realtime-modules/client/video';
 import type { RosterParticipant } from '@connorhoehn/ui-components/video';
 import { useIdentityContext } from '../../contexts/IdentityContext';
@@ -42,6 +42,34 @@ function isDebugEnabled(): boolean {
 
 /** Sentinel lobby name used by the broadcast 📞 Hangout header button. */
 export const GLOBAL_HANGOUT_ID = 'global-hangout';
+
+/**
+ * Matches raw UUIDs at the start of a string — used to suppress UUID labels
+ * from ever rendering in front of a user (we'd rather show "Connecting…"
+ * than leak an opaque identifier into the call grid / avatar).
+ */
+const UUID_RX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+
+/**
+ * Resolve a tile/avatar display name with progressive fallback:
+ *   1. The peer-advertised displayName (if it's not a UUID).
+ *   2. The SFU-supplied userId (if it's not a UUID).
+ *   3. The literal "Connecting…" placeholder (never leak a UUID).
+ *
+ * This protects against the failure mode where a participant-state
+ * broadcast hasn't arrived yet AND the SFU userId is a raw cognitoSub
+ * (the local-dev SKIP_AUTH=false case + any prod path where the JWT sub
+ * leaks through).
+ */
+function safeDisplayName(
+  state: { displayName?: string } | undefined,
+  fallbackUserId: string | undefined,
+  fallback = 'Connecting…',
+): string {
+  if (state?.displayName && !UUID_RX.test(state.displayName)) return state.displayName;
+  if (fallbackUserId && !UUID_RX.test(fallbackUserId)) return fallbackUserId;
+  return fallback;
+}
 
 // Helper: wire a MediaStream into a <video> ref and yield the element for the
 // HangoutLayout `videoElement` slot. Manages the imperative srcObject set
@@ -708,8 +736,9 @@ function HangoutSession({
         const state = remoteParticipantState.get(p.participantId);
         // Prefer the displayName the peer advertised over the SFU msid
         // string. Falls back to msid (p.userId) if we haven't received a
-        // participant-state broadcast from this peer yet.
-        const resolvedName = state?.displayName ?? p.userId;
+        // participant-state broadcast from this peer yet — but never
+        // render a raw UUID; degrade to "Connecting…" instead.
+        const resolvedName = safeDisplayName(state, p.userId);
         // When the peer intentionally toggled camera off, mirror the local-
         // tile pattern: render an Avatar placeholder instead of the (now
         // black/frozen) <video>. Default cameraOn=true so peers without a
@@ -788,20 +817,35 @@ function HangoutSession({
   }), [localParticipant, participantId, displayName]);
 
   const widgetRemote = useMemo<CallWidgetParticipant[]>(
-    () => realRemoteParticipants.map(p => {
-      const state = remoteParticipantState.get(p.participantId);
-      const cameraOn = state?.cameraOn ?? true;
-      const audioOn = state?.audioOn ?? true;
-      return {
-        id: p.participantId,
-        displayName: state?.displayName ?? p.userId,
-        // When peer toggled camera off, null the stream so CallWidget
-        // falls through to its own avatar fallback (mirror of the local-
-        // tile pattern). Audio-off surfaces as the muted-mic glyph.
-        videoStream: cameraOn ? (p.streams[0] ?? null) : null,
-        isMuted: !audioOn,
-      };
-    }),
+    () => {
+      // Dedup by identity (state.userId) so the CallWidget "X in call"
+      // count reflects DISTINCT people, not raw producer count. Without
+      // this, a user with two tabs (or a not-yet-culled ghost producer)
+      // inflates the count by one per extra producer. Producers without
+      // an associated identity broadcast yet fall through unfiltered
+      // (using participantId as the dedup key) so we don't accidentally
+      // collapse two real strangers who haven't sent state yet.
+      const seenIdentities = new Set<string>();
+      const out: CallWidgetParticipant[] = [];
+      for (const p of realRemoteParticipants) {
+        const state = remoteParticipantState.get(p.participantId);
+        const identityKey = state?.userId ?? p.participantId;
+        if (seenIdentities.has(identityKey)) continue;
+        seenIdentities.add(identityKey);
+        const cameraOn = state?.cameraOn ?? true;
+        const audioOn = state?.audioOn ?? true;
+        out.push({
+          id: p.participantId,
+          displayName: safeDisplayName(state, p.userId),
+          // When peer toggled camera off, null the stream so CallWidget
+          // falls through to its own avatar fallback (mirror of the local-
+          // tile pattern). Audio-off surfaces as the muted-mic glyph.
+          videoStream: cameraOn ? (p.streams[0] ?? null) : null,
+          isMuted: !audioOn,
+        });
+      }
+      return out;
+    },
     [realRemoteParticipants, remoteParticipantState],
   );
 
@@ -862,7 +906,7 @@ function HangoutSession({
       const state = remoteParticipantState.get(p.participantId);
       rows.push({
         id: p.participantId,
-        displayName: state?.displayName ?? p.userId,
+        displayName: safeDisplayName(state, p.userId),
         isScreenSharing: state?.screenSharing === true,
       });
     }
@@ -925,7 +969,7 @@ function HangoutSession({
     if (realRemoteParticipants.length === 0) return '[]';
     const parts = realRemoteParticipants.map((p) => {
       const state = remoteParticipantState.get(p.participantId);
-      const name = state?.displayName ?? p.userId;
+      const name = safeDisplayName(state, p.userId);
       const flags: string[] = [];
       if (p.hasAudio) flags.push('a');
       if (p.hasVideo) flags.push('v');
@@ -944,8 +988,10 @@ function HangoutSession({
     : !isJoined ? 'connecting'
     : 'active';
 
+  // No outer wrapper — CallWidget receives the same data-* attrs via
+  // `dataAttrs` below, and an extra wrapping <div> made `.first()` resolve
+  // to a 0×0 layout element that Playwright's `toBeVisible` rejected.
   return (
-    <div data-testid="hangout-overlay" data-mode={mode} data-call-id={callId} data-lobby-name={lobbyName}>
     <CallWidget
       state={widgetState}
       mode="video"
@@ -1058,10 +1104,43 @@ function HangoutSession({
             )}
             {/* W9 — PiP button in the top-right corner. Floats the
                 spotlight slot into an OS-level Picture-in-Picture
-                window so the call follows the user across tabs. */}
+                window so the call follows the user across tabs.
+                Wired directly to the browser PiP API so DOMException
+                cases ("Not allowed by permission policy" — fires on
+                Firefox + Safari mobile, plus any iframe without
+                allow="picture-in-picture") surface a console.warn
+                instead of being silently swallowed. */}
             <div style={{ position: 'absolute', top: 8, right: 8, zIndex: 10 }}>
-              <PiPButton
-                getVideoElement={() => spotlightVideoRef.current}
+              <IconButton
+                aria-label="Picture in picture"
+                variant="ghost"
+                size="sm"
+                title="Picture in picture"
+                disabled={typeof document === 'undefined' || !document.pictureInPictureEnabled}
+                onClick={async () => {
+                  const el = spotlightVideoRef.current;
+                  if (!el) return;
+                  try {
+                    if (document.pictureInPictureElement === el) {
+                      await document.exitPictureInPicture();
+                      return;
+                    }
+                    el.disablePictureInPicture = false;
+                    await el.requestPictureInPicture();
+                  } catch (err) {
+                    if (err instanceof DOMException) {
+                      console.warn('[HangoutOverlay] PiP blocked:', err.name, err.message);
+                    } else {
+                      console.warn('[HangoutOverlay] PiP failed:', err);
+                    }
+                  }
+                }}
+                icon={
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <rect x="2" y="4" width="20" height="16" rx="2" />
+                    <rect x="12" y="11" width="8" height="6" rx="1" fill="currentColor" />
+                  </svg>
+                }
               />
             </div>
             {/* Dev panel — ?debug=1 only. Bottom-left, monospace, semi-
@@ -1098,7 +1177,6 @@ function HangoutSession({
         </div>
       }
     />
-    </div>
   );
 }
 
