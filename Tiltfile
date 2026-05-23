@@ -73,6 +73,25 @@ else:
 # directly from `.realtime-modules/src/...` via alias in vite.config.ts.
 # Excludes node_modules + .git to keep the contexts small.
 local('rsync -a --delete --exclude node_modules --exclude .git --exclude .agent --exclude .agent-hub --exclude .claude --exclude coverage --exclude test-results --exclude storybook-static ../ui-components/ .ui-components/')
+# ui-components peer-dep shim: frontend/vite.config.ts aliases
+# `@connorhoehn/ui-components/integrations/realtime-modules` (and the
+# tiptap adapter subpath) to .ui-components/src/... so we get live
+# rsynced source instead of the pinned node_modules dist. That works
+# at runtime — but inside the Docker build, Rollup walks UP from
+# /.ui-components/src/lib/cn.ts looking for a `node_modules/clsx`,
+# never reaches /build/node_modules, and fails the vite build with
+# "Rollup failed to resolve import 'clsx'". (Silently — the deployed
+# pod keeps running the previously-built image, so Tilt's UI shows
+# runtimeStatus:ok while updateStatus:error stays hidden.)
+#
+# Fix: ship JUST the three ui-components direct deps into
+# .ui-components/node_modules/ so Rollup's upward walk resolves
+# locally. Full node_modules tree is 295MB; clsx + cmdk +
+# tailwind-merge total ~1MB, so this is cheap.
+local('mkdir -p .ui-components/node_modules')
+local('rsync -a --delete ../ui-components/node_modules/clsx/          .ui-components/node_modules/clsx/')
+local('rsync -a --delete ../ui-components/node_modules/tailwind-merge/ .ui-components/node_modules/tailwind-merge/')
+local('rsync -a --delete ../ui-components/node_modules/cmdk/          .ui-components/node_modules/cmdk/')
 local('rsync -a --delete --exclude node_modules --exclude .git --exclude .agent --exclude .agent-hub --exclude .claude --exclude coverage --exclude test-results --exclude storybook-static ../realtime-modules/ .realtime-modules/')
 local('rsync -a --delete --exclude node_modules --exclude .git --exclude .agent --exclude .agent-hub --exclude .claude --exclude coverage --exclude test-results --exclude storybook-static ../distributed-core/ .distributed-core/')
 local('rsync -a --delete --exclude node_modules --exclude .git --exclude .agent --exclude .agent-hub --exclude .claude --exclude coverage --exclude test-results --exclude storybook-static ../event-catalog/ .event-catalog/')
@@ -115,6 +134,21 @@ docker_build(
     # (compile happens in a builder stage). On src/ changes Tilt does a full
     # image rebuild — slower (~30s) but guarantees the deployed pod reflects
     # the committed source.
+    #
+    # Reliability note: when this rebuild fails (e.g. vite stage can't
+    # resolve a sibling peer dep), Tilt does NOT roll back to the prior
+    # image — the previously-built `websocket-gateway:latest` keeps
+    # serving and the resource UI shows runtimeStatus:ok while
+    # updateStatus:error stays buried. To surface failures: watch the
+    # Tilt UI for the red "Update failed" badge or run
+    # `tilt --port=11350 logs --source=build wsg-websocket-gateway-gateway`.
+    # See the peer-dep rsync block above for the most recent silent-fail
+    # we patched (Rollup couldn't find clsx from .ui-components/src/).
+    #
+    # NOTE: .ui-components/node_modules is INTENTIONALLY NOT ignored
+    # here — the upstream rsync block ships clsx/cmdk/tailwind-merge
+    # into that path so the in-container vite build can resolve them.
+    # Re-adding it to the ignore list will resurrect the silent-fail.
     ignore=[
         'frontend/node_modules',
         'node_modules',
@@ -125,7 +159,6 @@ docker_build(
         'cdk.json',
         'cdk-outputs.json',
         '.git',
-        '.ui-components/node_modules',
         '.realtime-modules/node_modules',
         '.distributed-core/node_modules',
     ],
@@ -395,10 +428,14 @@ k8s_yaml(helm(
         # land at /hooks/lvs/recording. Idempotent (subscription IDs
         # tracked in Redis to survive restarts).
         'platformApi.env.LVS_WEBHOOK_BOOTSTRAP_URL=http://wsg-websocket-gateway-platform-api:3001/hooks/lvs/recording',
-        # Expand ENABLED_SERVICES — chart default omits call/activity/social/
-        # document-events/ingest. Without 'call' the hangout invite signaling
-        # path is dropped and the callee never sees an incoming-call popup.
-        'gateway.env.ENABLED_SERVICES=chat\\,presence\\,cursor\\,reaction\\,crdt\\,pipeline\\,call\\,activity\\,social\\,document-events\\,ingest',
+        # Expand ENABLED_SERVICES — chart default omits call/room/activity/
+        # social/document-events/ingest. Without 'call' the hangout invite
+        # signaling path is dropped and the callee never sees an incoming-call
+        # popup. 'room' is the slug-addressed room-occupancy service; the
+        # validator already accepts room:* lobby messages, but the WS
+        # session/connected frame only advertises services listed here, so
+        # client introspection (capability negotiation) needs 'room' present.
+        'gateway.env.ENABLED_SERVICES=chat\\,presence\\,cursor\\,reaction\\,crdt\\,pipeline\\,call\\,room\\,activity\\,social\\,document-events\\,ingest',
         # Lane 6 fix: flip presence-service reads to the CRDT registry as
         # the authoritative source (falls back to in-memory on miss).
         # WSG_PRESENCE_REGISTRY_ENABLED (chart default 'true') only turns
