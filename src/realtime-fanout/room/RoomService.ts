@@ -44,9 +44,31 @@ import {
     type RoomServiceOptions,
 } from './types';
 import type { RoomStateStore } from './RoomStateStore';
+import * as metrics from '../../observability/metrics';
 
 const DEFAULT_DEBOUNCE_MS = 500;
 const DEFAULT_MAX_MEMBERS_PER_DELTA = 50;
+
+/**
+ * Derive an org label for the prometheus room metrics from a room slug.
+ *
+ * The room layer is org-agnostic — slugs are assigned by platform-api and
+ * carry no structural org prefix today. To keep label cardinality bounded
+ * AND useful, we use a simple convention: if the slug looks like
+ * `<orgId>:<rest>` we split on the first colon and treat the prefix as
+ * the orgId; otherwise we fall back to `default-org`. This matches the
+ * existing `DEFAULT_ORG_ID = 'default-org'` convention in
+ * platform-api/src/routes/hangoutRooms.ts.
+ */
+function deriveOrgFromSlug(slug: string): string {
+    if (!slug) return 'default-org';
+    const i = slug.indexOf(':');
+    if (i > 0 && i < slug.length - 1) {
+        const prefix = slug.slice(0, i);
+        if (/^[a-zA-Z0-9_-]+$/.test(prefix)) return prefix;
+    }
+    return 'default-org';
+}
 
 export class RoomService {
     messageRouter: RoomMessageRouter;
@@ -253,6 +275,18 @@ export class RoomService {
         }
         const already = room.has(clientId);
         room.set(clientId, { clientId, userId, displayName, participantId });
+        // Metric + structured log. Only emit on a genuinely new arrival to
+        // match the per-room fan-out gate further down — repeated
+        // participant-state envelopes from the same client must not
+        // double-count joins. Org is best-effort derived from the slug.
+        if (!already) {
+            try { metrics.recordRoomMemberJoined(deriveOrgFromSlug(slug)); } catch { /* */ }
+            const count = room.size;
+            this.logger.info(
+                '[room] member joined',
+                { slug, userId, clientId, participantId, roomCount: count },
+            );
+        }
         let mine = this.clientToRooms.get(clientId);
         if (!mine) {
             mine = new Set();
@@ -304,13 +338,26 @@ export class RoomService {
     /**
      * Record that a user left a room. Idempotent. Fans out `member-left`
      * to per-room subscribers and schedules a debounced occupancy-delta.
+     *
+     * `reason` distinguishes the leave path for observability:
+     *   - 'explicit'   — user-status:'left' (or any direct caller-driven leave)
+     *   - 'disconnect' — server's disconnect cleanup loop (WS closed)
+     * Defaults to 'explicit' so existing call sites that haven't been
+     * updated yet stay backwards-compatible.
      */
-    async handleMemberLeft(slug: string, userId: string, clientId: string): Promise<void> {
+    async handleMemberLeft(
+        slug: string,
+        userId: string,
+        clientId: string,
+        reason: 'explicit' | 'disconnect' = 'explicit',
+    ): Promise<void> {
         if (!slug || !clientId) return;
         const room = this.activeRooms.get(slug);
         let removed = false;
+        let remainingCount = 0;
         if (room) {
             removed = room.delete(clientId);
+            remainingCount = room.size;
             if (room.size === 0) this.activeRooms.delete(slug);
         }
         const mine = this.clientToRooms.get(clientId);
@@ -328,6 +375,13 @@ export class RoomService {
         }
 
         if (removed) {
+            // Metric + structured log on actual transition (idempotent
+            // re-calls for an already-departed clientId are not counted).
+            try { metrics.recordRoomMemberLeft(deriveOrgFromSlug(slug), reason); } catch { /* */ }
+            this.logger.info(
+                '[room] member left',
+                { slug, userId, reason, remainingCount },
+            );
             const envelope: RoomServerEvent = {
                 type: 'room',
                 action: 'member-left',
@@ -382,7 +436,7 @@ export class RoomService {
             const entry = room?.get(clientId);
             const userId = entry?.userId ?? '';
             try {
-                await this.handleMemberLeft(slug, userId, clientId);
+                await this.handleMemberLeft(slug, userId, clientId, 'disconnect');
             } catch (e: any) {
                 this.logger.warn(`[RoomService] handleDisconnect cleanup failed for ${slug}/${clientId}: ${e?.message ?? e}`);
             }
@@ -459,8 +513,31 @@ export class RoomService {
 
     private async flushPendingDeltas(): Promise<void> {
         if (this.pendingDeltas.size === 0) return;
+
+        // Set the active-room-count gauge on every flush — this is the
+        // natural cadence (we already pay for the membership-mutation
+        // wakeup, so piggy-back the gauge update). Prefer the
+        // cluster-wide view via the state-store when wired; otherwise
+        // fall back to local activeRooms map (per-node only).
+        let activeCount = this.activeRooms.size;
+        if (this.stateStore) {
+            try {
+                const rows = await this.stateStore.listAllRoomCounts();
+                activeCount = rows.filter((r) => r.count > 0).length;
+            } catch {
+                // Already logged in computeOccupancyDelta path on failure;
+                // fall back to local count without spamming a duplicate warn.
+            }
+        }
+        try { metrics.setRoomActiveCount(activeCount); } catch { /* */ }
+
         if (this.indexSubscribers.size === 0) {
             // No-one listening — drop the batch so we don't accumulate work.
+            // Still emit the debug log so operators see flush cadence.
+            this.logger.debug(
+                '[room] occupancy delta flushed',
+                { deltaCount: this.pendingDeltas.size, subscriberCount: 0 },
+            );
             this.pendingDeltas.clear();
             return;
         }
@@ -485,6 +562,10 @@ export class RoomService {
                 this.logger.warn(`[RoomService] occupancy-delta send failed for ${cid}: ${e?.message ?? e}`);
             }
         }
+        this.logger.debug(
+            '[room] occupancy delta flushed',
+            { deltaCount: deltas.length, subscriberCount: this.indexSubscribers.size },
+        );
     }
 
     private async computeOccupancyDelta(slug: string): Promise<RoomOccupancyDelta> {

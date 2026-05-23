@@ -358,6 +358,62 @@ function recordApiRequest(route: string, outcome: string, durationMs: number): v
     }
 }
 
+// Room occupancy metrics — observability/admin layer. Bounded cardinality
+// for `org` label is enforced by the caller (RoomService passes 'default-org'
+// when slug-derived org extraction yields nothing). `reason` is hard-coded
+// to two values. These are pre-registered LAZILY per-org because we don't
+// know the org set up-front; the first call to a helper materializes the
+// counter for that org via registry.counter, which is idempotent for the
+// same (name, labels) tuple in distributed-core's MetricsRegistry.
+//
+// All three helpers are no-ops when `count`/`org` are missing or invalid —
+// matching the "metrics not configured" contract requested for the room
+// wiring (the registry itself is always configured here, but the helpers
+// defensively skip bad inputs rather than blowing up the caller).
+const ALLOWED_ROOM_LEFT_REASONS: readonly string[] = Object.freeze(['explicit', 'disconnect']);
+const roomMemberJoinedCountersByOrg = new Map<string, any>();
+const roomMemberLeftCountersByOrgReason = new Map<string, any>();
+const roomActiveCount = registry.gauge(
+    'room_active_count',
+    BASE_LABELS,
+    'Number of rooms currently holding one or more members (set on each occupancy-delta flush).',
+);
+
+function recordRoomMemberJoined(org: string): void {
+    if (typeof org !== 'string' || org.length === 0) return;
+    let counter = roomMemberJoinedCountersByOrg.get(org);
+    if (!counter) {
+        counter = registry.counter(
+            'room_member_joined_total',
+            { ...BASE_LABELS, org },
+            'Members joining a room (per-org).',
+        );
+        roomMemberJoinedCountersByOrg.set(org, counter);
+    }
+    counter.inc();
+}
+
+function recordRoomMemberLeft(org: string, reason: string): void {
+    if (typeof org !== 'string' || org.length === 0) return;
+    if (!ALLOWED_ROOM_LEFT_REASONS.includes(reason)) return;
+    const key = `${org}|${reason}`;
+    let counter = roomMemberLeftCountersByOrgReason.get(key);
+    if (!counter) {
+        counter = registry.counter(
+            'room_member_left_total',
+            { ...BASE_LABELS, org, reason },
+            'Members leaving a room (per-org and per-reason).',
+        );
+        roomMemberLeftCountersByOrgReason.set(key, counter);
+    }
+    counter.inc();
+}
+
+function setRoomActiveCount(count: number): void {
+    if (typeof count !== 'number' || !Number.isFinite(count) || count < 0) return;
+    roomActiveCount.set(count);
+}
+
 // Activity publish failure counter — wave2-gw-5. Increments once per
 // `activity.recorded` payload that exhausted all message-queue publish
 // retries. Single time-series (no per-eventType label, to keep cardinality
@@ -588,4 +644,8 @@ export {
     ALLOWED_HTTP_ROUTES,
     ALLOWED_HTTP_METHODS,
     ALLOWED_HTTP_STATUS_CLASSES,
+    recordRoomMemberJoined,
+    recordRoomMemberLeft,
+    setRoomActiveCount,
+    ALLOWED_ROOM_LEFT_REASONS,
 };
