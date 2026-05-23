@@ -325,6 +325,7 @@ function HangoutSession({
   useEffect(() => {
     if (!isJoined) return;
     try {
+      console.info('[participant-state] SEND', { pid: participantId, displayName, screenSharing: isScreenSharing, cameraOn: isCameraOn, audioOn: !isMuted, lobbyName });
       sendMessage({
         service: 'call',
         action: 'participant-state',
@@ -352,9 +353,10 @@ function HangoutSession({
       const data = m.data ?? {};
       if (typeof data.lobbyName === 'string' && data.lobbyName !== lobbyName) return;
       const pid = typeof data.participantId === 'string' ? data.participantId : null;
-      if (!pid) return;
+      if (!pid) { console.info('[participant-state] RECV skip — no pid', data); return; }
       // Skip our own echo — we already know our own state.
       if (pid === participantId) return;
+      console.info('[participant-state] RECV', { pid, displayName: data.displayName, screenSharing: data.screenSharing, cameraOn: data.cameraOn, audioOn: data.audioOn, lobbyName: data.lobbyName });
       setRemoteParticipantState((prev) => {
         const next = new Map(prev);
         next.set(pid, {
