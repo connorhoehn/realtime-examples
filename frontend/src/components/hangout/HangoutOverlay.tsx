@@ -493,11 +493,11 @@ function HangoutSession({
   const widgetRemote = useMemo<CallWidgetParticipant[]>(
     () => realRemoteParticipants.map(p => ({
       id: p.participantId,
-      displayName: p.userId,
+      displayName: remoteParticipantState.get(p.participantId)?.displayName ?? p.userId,
       videoStream: p.streams[0] ?? null,
       isMuted: false,
     })),
-    [realRemoteParticipants],
+    [realRemoteParticipants, remoteParticipantState],
   );
 
   const handleEnd = useCallback(() => {
