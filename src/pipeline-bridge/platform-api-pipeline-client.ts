@@ -37,6 +37,9 @@
 //   method. For now '_' is safe because platform-api reads pipelineId only for
 //   audit context and does not validate it against the stored run.
 
+// @ts-ignore — under tsc Node16 moduleResolution the file:-installed
+// @connorhoehn/service-runtime sibling lacks an `exports` map so TS can't
+// resolve types here; runtime resolution works fine via npm.
 import { signEnvelope, SERVICE_AUTH_HEADER } from '@connorhoehn/service-runtime';
 
 // ---------------------------------------------------------------------------
