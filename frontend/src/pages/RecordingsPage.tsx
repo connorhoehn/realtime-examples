@@ -139,6 +139,21 @@ export function RecordingsPage() {
   // point at the same recordingId — listByUser would return duplicates for
   // anything you participated in alongside others. Suppress the React
   // duplicate-key warning by collapsing to the latest entry per recordingId.
+  // LVS RecordingManager emits thumbnailUrl as a RELATIVE path
+  // (`/api/channels/:arn/recordings/:id/thumbnail.jpg`) when the
+  // backend is LocalBackend (file:// can't be loaded by the browser).
+  // Prepend VITE_VIDEO_ENDPOINT so it resolves against the LVS pod.
+  // S3/etc backends return absolute URLs — leave those untouched.
+  const VIDEO_ENDPOINT =
+    (import.meta as { env?: { VITE_VIDEO_ENDPOINT?: string } }).env
+      ?.VITE_VIDEO_ENDPOINT ?? '';
+  const resolveThumbUrl = (u?: string): string | undefined => {
+    if (!u) return undefined;
+    if (/^https?:\/\//i.test(u)) return u;
+    if (u.startsWith('/')) return VIDEO_ENDPOINT + u;
+    return undefined; // legacy file:// — drop so card renders fallback
+  };
+
   const listShape: RecordingListItem[] = useMemo(() => {
     const seen = new Map<string, RecordingSummary>();
     for (const r of items) seen.set(r.recordingId, r);
@@ -148,8 +163,9 @@ export function RecordingsPage() {
       endIso: r.endedAt,
       durationSec: Math.max(0, Math.floor(r.durationMs / 1000)),
       label: r.lobbyName,
-      thumbnailUrl: r.thumbnailUrl,
+      thumbnailUrl: resolveThumbUrl(r.thumbnailUrl),
     }));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [items]);
 
   return (
