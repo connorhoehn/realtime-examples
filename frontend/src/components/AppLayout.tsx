@@ -30,6 +30,7 @@ import { HangoutOverlay } from './hangout/HangoutOverlay';
 import { IncomingCallToast } from './hangout/IncomingCallToast';
 import { HangoutRoomsSection } from '@connorhoehn/ui-components/integrations/realtime-modules';
 import { joinRoom as apiJoinRoom, useHangoutRooms } from '@connorhoehn/realtime-modules/client/hangout-rooms';
+import { useRoomsSubscription } from '../hooks/useRoomsSubscription';
 import { PLATFORM_API_URL } from '../utils/platformApi';
 import { useDocuments } from '../hooks/useDocuments';
 import { ErrorBoundary } from './ErrorBoundary';
@@ -291,6 +292,42 @@ function AppLayoutInner({
   ) => setHangout({ open: true, lobbyName, targetUserIds, targetDisplayNames, audioOnly, isJoiner, mode, participantId });
   const closeHangout = () =>
     setHangout(prev => ({ ...prev, open: false }));
+
+  // /rooms → "Join" deep-link: when the URL carries `?joinRoom=<slug>`,
+  // resolve a participant session and open the hangout overlay. The
+  // RoomsPage navigates here via `/?joinRoom=<slug>` so the user lands
+  // back in the main app shell. joinedSlugRef guards against re-entry
+  // on re-renders / token refreshes.
+  const joinedSlugRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!idToken) return;
+    const params = new URLSearchParams(window.location.search);
+    const slug = params.get('joinRoom');
+    if (!slug || joinedSlugRef.current === slug) return;
+    joinedSlugRef.current = slug;
+    // Clear the param so a refresh doesn't re-trigger the join.
+    history.replaceState(null, '', '/');
+    void apiJoinRoom(
+      { baseUrl: PLATFORM_API_URL, getAuthToken: () => idToken },
+      slug,
+    )
+      .then((result) => {
+        openHangout(
+          `room:${slug}`,
+          [],
+          [],
+          result.room.settings.audioOnly,
+          true /* isJoiner — no invite ring for room joins */,
+          'room',
+          result.participantId,
+        );
+      })
+      .catch((err) => {
+        console.warn('[hangout-rooms] joinRoom (deep-link) failed', err);
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [idToken]);
+
   // Collapsible left sidebar — collapsed state shows a 56px icon strip,
   // not a fully-hidden surface (the previous behavior left the main content
   // edge-to-edge with only an overlay hamburger as the entry point).
@@ -301,13 +338,21 @@ function AppLayoutInner({
 
   const { rooms } = useRooms({ idToken: idToken!, onMessage });
 
+  // Gateway WS → realtime-modules adapter. One subscribe-index on mount;
+  // returned callbacks drive useHangoutRooms (room.created/updated/
+  // archived) and useRoomOccupancy (per-row live counts) without
+  // adding new context layers.
+  const roomsSubscription = useRoomsSubscription();
+
   // Persistent hangout rooms (sidebar-driven, distinct from chat-room
   // `useRooms` above). Hook returns { rooms, isLoading, error, refetch,
   // createRoom, archiveRoom, joinRoom } — passed wholesale to the
-  // <HangoutRoomsSection> composite as the `rooms` prop.
+  // <HangoutRoomsSection> composite as the `rooms` prop. `ws` wires
+  // gateway-pushed lifecycle events into the local list.
   const hangoutRoomsHook = useHangoutRooms({
     baseUrl: PLATFORM_API_URL,
     getAuthToken: () => idToken ?? '',
+    ws: roomsSubscription.subscribeRoomEvents,
   });
 
   const { documents, createDocument } = useDocuments({
@@ -978,6 +1023,7 @@ function AppLayoutInner({
                   renders its own header; nothing leaks through this slot. */}
               <HangoutRoomsSection
                 rooms={hangoutRoomsHook}
+                occupancyAdapter={roomsSubscription.subscribeRoomsIndex}
                 participantId={
                   hangout.open && hangout.mode === 'room' ? hangout.participantId ?? undefined : undefined
                 }

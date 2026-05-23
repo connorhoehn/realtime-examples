@@ -27,8 +27,13 @@ export class MessageValidator {
     channelNamePattern: RegExp;
 
     constructor() {
-        // Service whitelist - only these services are allowed
-        this.allowedServices = ['chat', 'presence', 'cursor', 'reaction', 'social', 'activity', 'crdt', 'document-events', 'pipeline', 'call'];
+        // Service whitelist - only these services are allowed.
+        // 'room' is the slug-addressed persistent-hangout-rooms service
+        // (see src/realtime-fanout/room/). Without it on the allow-list,
+        // even though server.ts registers it in this.services, the
+        // MessageValidator rejects the frame BEFORE the dispatcher sees it
+        // with "INVALID_MESSAGE_SERVICE: 'room' is not in allowed services".
+        this.allowedServices = ['chat', 'presence', 'cursor', 'reaction', 'social', 'activity', 'crdt', 'document-events', 'pipeline', 'call', 'room'];
 
         // Payload size limit
         this.maxPayloadSize = MAX_PAYLOAD_SIZE_BYTES;
