@@ -448,6 +448,15 @@ function HangoutSession({
     Map<string, { displayName: string; screenSharing: boolean; cameraOn: boolean; audioOn: boolean; userId: string }>
   >(new Map());
 
+  // Set of participantIds belonging to OUR OWN identity but on OTHER tabs
+  // — populated as those tabs broadcast their participant-state. Used
+  // below to suppress phantom "remote" tiles when the same user has the
+  // hangout open in multiple tabs/windows (see receiver effect's filter
+  // (1) for the full bug rationale). useLVSHangout's onTrack only filters
+  // our OWN tab's pid, so the SFU's other-tab producer streams sneak in
+  // as remotes; we drop them here at the render filter.
+  const [selfSiblingPids, setSelfSiblingPids] = useState<Set<string>>(new Set());
+
   // Broadcast our state on join AND whenever isScreenSharing flips AND
   // whenever a new remote arrives (so late-joiners see our real name
   // instead of the SFU msid string — without this, peers who joined
@@ -476,6 +485,34 @@ function HangoutSession({
 
   // Listen for state from other participants. Scope by lobbyName since
   // the gateway broadcast may fan out beyond our call.
+  //
+  // CRITICAL: this listener applies TWO independent self-filters:
+  //
+  //   (1) `data.callerId === identityUserId` — same-user, different-tab.
+  //       Each browser tab opens its own WebSocket (distinct clientId),
+  //       so the gateway's `broadcastToAll(envelope, excludeClientId)`
+  //       excludes only the SENDING tab — not the user's OTHER tabs of
+  //       the same identity. Without this filter, tab2 receives tab1's
+  //       participant-state, sees `pid=tab1Pid !== tab2's participantId`
+  //       (the pid filter below misses), and stores
+  //       `{[tab1Pid]: {displayName: 'Hank Anderson'}}`. Tab2's WHEP
+  //       ALSO subscribes to tab1's producer (the SFU exposes ALL room
+  //       publishers — useLVSHangout's onTrack only filters tab2's OWN
+  //       pid, not tab1's), creating a phantom remote tile labeled with
+  //       tab1's name. Result: Hank's tab2 sees a tile labeled
+  //       "Hank Anderson" in the slot where Carol should appear, with
+  //       his own (other tab's) camera feed or a black frame depending
+  //       on encoder state. The pid-only filter can't catch this —
+  //       tab1 and tab2 always have DIFFERENT pids (each platform-api
+  //       /join mints a fresh SFU participantId). callerId is the
+  //       identity-level key, so that's what we must dedup on for the
+  //       multi-tab same-identity case (which is the local-dev default
+  //       when SKIP_AUTH=true and users open multiple `?as=hank` tabs,
+  //       and also occurs in prod for power users with multi-window).
+  //
+  //   (2) `pid === participantId` — same-tab echo, defence-in-depth.
+  //       The gateway already excludes the sender by clientId, so this
+  //       should never fire in practice, but it's cheap insurance.
   useEffect(() => {
     if (!onMessage) return;
     const unregister = onMessage((msg) => {
@@ -486,9 +523,27 @@ function HangoutSession({
       if (typeof data.lobbyName === 'string' && data.lobbyName !== lobbyName) return;
       const pid = typeof data.participantId === 'string' ? data.participantId : null;
       if (!pid) { console.info('[participant-state] RECV skip — no pid', data); return; }
-      // Skip our own echo — we already know our own state.
+      // (1) Same-user-different-tab filter — see header comment.
+      const senderUserId = typeof data.callerId === 'string' ? data.callerId : null;
+      if (senderUserId && senderUserId === identityUserId) {
+        console.info('[participant-state] RECV skip — self cross-tab', { senderPid: pid, senderUserId, localPid: participantId, localUserId: identityUserId });
+        // Record the sibling-tab pid so the render-time filter below
+        // can drop the SFU-routed phantom remote tile that this other
+        // tab of ours is publishing into the same lobby.
+        setSelfSiblingPids((prev) => {
+          if (prev.has(pid)) return prev;
+          const next = new Set(prev);
+          next.add(pid);
+          return next;
+        });
+        return;
+      }
+      // (2) Same-tab echo guard.
       if (pid === participantId) return;
-      console.info('[participant-state] RECV', { pid, displayName: data.displayName, screenSharing: data.screenSharing, cameraOn: data.cameraOn, audioOn: data.audioOn, lobbyName: data.lobbyName });
+      // Permanent diagnostic — surfaces wrong-name-on-tile class of bugs.
+      // Includes both sender + receiver identity so any future cross-tab
+      // contamination is obvious in console.
+      console.info('[participant-state] RECV', { senderPid: pid, senderUserId, displayName: data.displayName, localPid: participantId, localUserId: identityUserId, screenSharing: data.screenSharing, cameraOn: data.cameraOn, audioOn: data.audioOn });
       setRemoteParticipantState((prev) => {
         const next = new Map(prev);
         next.set(pid, {
@@ -498,13 +553,13 @@ function HangoutSession({
           // to true (assume on) so they don't get incorrectly avatar-gated.
           cameraOn: data.cameraOn === undefined ? true : data.cameraOn === true,
           audioOn: data.audioOn === undefined ? true : data.audioOn === true,
-          userId: typeof data.callerId === 'string' ? data.callerId : pid,
+          userId: senderUserId ?? pid,
         });
         return next;
       });
     });
     return unregister;
-  }, [onMessage, lobbyName, participantId]);
+  }, [onMessage, lobbyName, participantId, identityUserId]);
 
   const localParticipant = participants.find(p => p.isLocal);
   const remoteParticipants = participants.filter(p => !p.isLocal);
@@ -530,9 +585,16 @@ function HangoutSession({
   // whip-<timestamp> participantId. Real remotes always have streams.
   // Also filter screen-share pids so they don't render as duplicate
   // camera tiles in the grid — those land in the spotlight slot instead.
+  // Also filter same-identity sibling-tab pids (see selfSiblingPids docs)
+  // so the user's own other-tab producer doesn't render as a phantom
+  // remote tile labeled with their own name.
   const realRemoteParticipants = useMemo(
-    () => remoteParticipants.filter(p => p.streams.length > 0 && !p.participantId.endsWith(':screen')),
-    [remoteParticipants],
+    () => remoteParticipants.filter(p =>
+      p.streams.length > 0
+      && !p.participantId.endsWith(':screen')
+      && !selfSiblingPids.has(p.participantId)
+    ),
+    [remoteParticipants, selfSiblingPids],
   );
 
   // Flipped true when ANY callee broadcasts call.accepted for our callId.
@@ -614,40 +676,55 @@ function HangoutSession({
   }, [localParticipant, displayName, isMuted, isCameraOn]);
 
   const layoutRemotes = useMemo<HangoutLayoutParticipant[]>(
-    () => realRemoteParticipants.map(p => {
-      const state = remoteParticipantState.get(p.participantId);
-      // Prefer the displayName the peer advertised over the SFU msid
-      // string. Falls back to msid (p.userId) if we haven't received a
-      // participant-state broadcast from this peer yet.
-      const resolvedName = state?.displayName ?? p.userId;
-      // When the peer intentionally toggled camera off, mirror the local-
-      // tile pattern: render an Avatar placeholder instead of the (now
-      // black/frozen) <video>. Default cameraOn=true so peers without a
-      // received participant-state broadcast still render their stream.
-      //
-      // SECOND fallback: even when `cameraOn=true`, the actual MediaStream
-      // video track may be muted (`track.muted=true`), disabled (sender
-      // flipped `track.enabled=false`), or `readyState!=='live'` (track
-      // ended). In any of those cases Chrome paints the `<video>` element
-      // BLACK — which is the bug this slot owns. RemoteTileSlot subscribes
-      // to mute/unmute/ended on the video track and renders an Avatar
-      // fallback whenever the track isn't paintable, regardless of the
-      // peer's broadcast `cameraOn` flag.
-      const cameraOn = state?.cameraOn ?? true;
-      return {
-        id: p.participantId,
-        displayName: resolvedName,
-        isMuted: state?.audioOn === false,
-        videoElement: (
-          <RemoteTileSlot
-            stream={p.streams[0]}
-            displayName={resolvedName}
-            cameraOn={cameraOn}
-          />
-        ),
-      };
-    }),
-    [realRemoteParticipants, remoteParticipantState],
+    () => {
+      // PERMANENT diagnostic — dumps the per-render mapping of remote pid →
+      // resolved displayName + own-tab pid + identity. If a future
+      // regression ever re-routes our OWN identity's name onto a remote
+      // tile (the historical "Hank Anderson in Carol's slot" bug class),
+      // this single log line surfaces it immediately. Format kept compact
+      // so it doesn't drown other call diagnostics.
+      console.info('[layoutRemotes] render', {
+        localPid: participantId,
+        localUserId: identityUserId,
+        siblingPids: Array.from(selfSiblingPids),
+        remoteState: Array.from(remoteParticipantState.entries()).map(([pid, st]) => ({ pid, displayName: st.displayName, userId: st.userId })),
+        realRemotePids: realRemoteParticipants.map(p => p.participantId),
+      });
+      return realRemoteParticipants.map(p => {
+        const state = remoteParticipantState.get(p.participantId);
+        // Prefer the displayName the peer advertised over the SFU msid
+        // string. Falls back to msid (p.userId) if we haven't received a
+        // participant-state broadcast from this peer yet.
+        const resolvedName = state?.displayName ?? p.userId;
+        // When the peer intentionally toggled camera off, mirror the local-
+        // tile pattern: render an Avatar placeholder instead of the (now
+        // black/frozen) <video>. Default cameraOn=true so peers without a
+        // received participant-state broadcast still render their stream.
+        //
+        // SECOND fallback: even when `cameraOn=true`, the actual MediaStream
+        // video track may be muted (`track.muted=true`), disabled (sender
+        // flipped `track.enabled=false`), or `readyState!=='live'` (track
+        // ended). In any of those cases Chrome paints the `<video>` element
+        // BLACK — which is the bug this slot owns. RemoteTileSlot subscribes
+        // to mute/unmute/ended on the video track and renders an Avatar
+        // fallback whenever the track isn't paintable, regardless of the
+        // peer's broadcast `cameraOn` flag.
+        const cameraOn = state?.cameraOn ?? true;
+        return {
+          id: p.participantId,
+          displayName: resolvedName,
+          isMuted: state?.audioOn === false,
+          videoElement: (
+            <RemoteTileSlot
+              stream={p.streams[0]}
+              displayName={resolvedName}
+              cameraOn={cameraOn}
+            />
+          ),
+        };
+      });
+    },
+    [realRemoteParticipants, remoteParticipantState, participantId, identityUserId, selfSiblingPids],
   );
 
   // Spotlight content:
