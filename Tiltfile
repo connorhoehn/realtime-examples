@@ -309,6 +309,19 @@ spec:
             # consistent with the volume mount below.
             - name: RECORDING_DIR
               value: /var/recordings
+            # Disk-space floor (in GB) the recorder requires before
+            # ffmpeg starts. Below this it refuses with a 507. Local-dev
+            # hostPath shares the colima VM disk, so keep this low so
+            # tests don't fail on a fullish dev machine.
+            - name: RECORDING_MIN_FREE_GB
+              value: "0.5"
+            # Webhook envelope format LVS emits. platform-api's
+            # /hooks/lvs/recording receiver normalizes BOTH 'bare' and
+            # 'eventbridge', but we pin to 'bare' here for deterministic
+            # behavior (also matches the default 'native' shape — same
+            # { id, type, channelArn, occurredAt, data } envelope).
+            - name: WEBHOOK_FORMAT
+              value: bare
           volumeMounts:
             - name: recordings
               mountPath: /var/recordings
@@ -386,6 +399,23 @@ k8s_yaml(helm(
         # document-events/ingest. Without 'call' the hangout invite signaling
         # path is dropped and the callee never sees an incoming-call popup.
         'gateway.env.ENABLED_SERVICES=chat\\,presence\\,cursor\\,reaction\\,crdt\\,pipeline\\,call\\,activity\\,social\\,document-events\\,ingest',
+        # Lane 6 fix: flip presence-service reads to the CRDT registry as
+        # the authoritative source (falls back to in-memory on miss).
+        # WSG_PRESENCE_REGISTRY_ENABLED (chart default 'true') only turns
+        # on the shadow-WRITE — without this companion flag the
+        # registry-merge subscribe is rendered ineffective because reads
+        # never consult it. Set on gateway pod only; src/realtime-fanout/
+        # presence-service.ts L203 reads it.
+        'gateway.env.WSG_PRESENCE_REGISTRY_AUTHORITATIVE=true',
+        # Make DDB_TABLE_PREFIX explicit on the gateway side (matches the
+        # platform-api configmap which already defaults to ""). In
+        # standalone mode both pods use the empty prefix so DDB table
+        # names line up byte-for-byte (e.g., gateway writes
+        # `call-session-bindings`, platform-api reads it under the same
+        # name). values-shared-local.yaml overrides both to `gateway_`
+        # so the prefix tracks together — having it explicit here
+        # prevents silent drift if one side is changed later.
+        'gateway.env.DDB_TABLE_PREFIX=',
     ],
 ))
 
