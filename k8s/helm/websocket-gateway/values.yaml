@@ -72,6 +72,16 @@ gateway:
     # production or all approval traffic will be rejected with
     # AUTH_FORBIDDEN. Example: "alice@example.com,bob@example.com"
     PIPELINE_APPROVERS: ""
+    # ── Service-to-service auth ───────────────────────────────────────
+    # SERVICE_AUTH_SECRET is the shared HMAC secret used by
+    # @connorhoehn/service-runtime's signEnvelope / verifyEnvelope helpers
+    # for inter-service HTTP (gateway ↔ platform-api, platform-api ↔ MQ,
+    # and the persistent-hangout room-service's internal endpoint). The
+    # local-dev value below is intentionally a non-secret literal — both
+    # pods must share the same string for header verification to succeed.
+    # Override per-environment via values-production.yaml / a Secret.
+    SERVICE_AUTH_SECRET: "local-dev-service-auth-secret"
+    SERVICE_AUTH_SERVICE_ID: "websocket-gateway"
   extraVolumes: []
   extraVolumeMounts:
     - name: aws-creds
@@ -119,6 +129,13 @@ platformApi:
     # because that namespace does not run LVS — video routes are
     # expected to degrade rather than dial a missing service.
     VIDEO_API_URL: "http://sfu.live-streaming.svc.cluster.local:3001"
+    # ── Service-to-service auth (must match gateway value above) ──────
+    # Shared HMAC secret for signEnvelope/verifyEnvelope. Gateway and
+    # platform-api both verify inbound requests against this value; the
+    # persistent-hangout room-service also uses it on its internal
+    # endpoint. Local-dev literal only — override via Secret in prod.
+    SERVICE_AUTH_SECRET: "local-dev-service-auth-secret"
+    SERVICE_AUTH_SERVICE_ID: "platform-api"
     # NOTE: EVENT_CATALOG_URL intentionally unset. Gateway + platform-api
     # use the library-only event-catalog adoption pattern (in-process
     # registry, no remote service). When the env var is unset the
