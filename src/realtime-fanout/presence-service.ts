@@ -45,8 +45,7 @@
 // `exports`) still finds the dist file at runtime.  Type assertion to `any`
 // is fine here: the library's surface is preserved by this wrapper.
 // eslint-disable-next-line @typescript-eslint/no-var-requires
-const { PresenceService: LibraryPresenceService } =
-    require('./presence/PresenceService') as { PresenceService: any };
+const LibraryPresenceService = require('./presence/PresenceService') as any;
 import { enforceChannelPermission } from './authz-interceptor';
 import { ErrorCodes, createErrorResponse } from '../utils/error-codes';
 import { recordPresenceShadow, recordPresenceAction } from '../observability/metrics';
@@ -454,6 +453,45 @@ class PresenceService extends LibraryPresenceService {
         }
     }
 
+    /**
+     * Union channel presence from the registry (cross-pod source-of-truth)
+     * with the in-memory channelPresence Map (this pod's authoritative view).
+     * Dedupe by clientId, preferring the in-memory entry when both have it
+     * (in-memory is more recently mutated for entries owned by this pod).
+     *
+     * Returns the merged array.  When the registry is unwired or returns
+     * nothing, falls back cleanly to the in-memory array.  When in-memory
+     * is empty, returns the registry data.
+     *
+     * This is the canonical read path for BOTH handleGetPresence(channel)
+     * AND handleSubscribePresence's snapshot reply — both must see the
+     * same union so a peer joining late doesn't miss a peer that's only
+     * in one of the two stores (e.g. due to dual-write timing skew or
+     * registry-disabled pod). On single-pod local-dev this collapses to
+     * the in-memory result.
+     */
+    _mergedChannelPresence(channel: string): any[] {
+        const inMemory: any[] = this.getChannelPresence(channel) || [];
+        if (!this.presenceRegistry || !this.authoritativeReads) {
+            return inMemory;
+        }
+        const fromRegistry = this._readChannelPresenceFromRegistry(channel);
+        if (!Array.isArray(fromRegistry) || fromRegistry.length === 0) {
+            return inMemory;
+        }
+        const byClient = new Map<string, any>();
+        // Seed with registry entries first, then overlay in-memory entries
+        // so in-memory wins on conflict (it's the canonical mutation path
+        // for this pod's owned entries).
+        for (const entry of fromRegistry) {
+            if (entry && entry.clientId) byClient.set(entry.clientId, entry);
+        }
+        for (const entry of inMemory) {
+            if (entry && entry.clientId) byClient.set(entry.clientId, entry);
+        }
+        return Array.from(byClient.values());
+    }
+
     async handleGetPresence(
         clientId: string,
         { targetClientId, channel }: { targetClientId?: string; channel?: string },
@@ -477,12 +515,10 @@ class PresenceService extends LibraryPresenceService {
                     return;
                 }
             } else if (channel) {
-                const fromRegistry = this._readChannelPresenceFromRegistry(channel);
-                if (Array.isArray(fromRegistry) && fromRegistry.length > 0) {
-                    presenceData = fromRegistry;
-                } else {
-                    presenceData = this.getChannelPresence(channel);
-                }
+                // BUG FIX (presence ghost-roster): union registry + in-memory
+                // instead of picking one.  Picking-one caused a client present
+                // in only one store to be hidden from peers reading the other.
+                presenceData = this._mergedChannelPresence(channel);
             } else {
                 this.sendError(clientId, 'Either targetClientId or channel is required');
                 return;
@@ -497,6 +533,67 @@ class PresenceService extends LibraryPresenceService {
         } catch (error) {
             this.logger.error(`Error getting presence for client ${clientId}:`, error);
             this.sendError(clientId, 'Failed to get presence data');
+        }
+    }
+
+    /**
+     * BUG FIX (presence ghost-roster — Carol-doesn't-see-Hank, 2026-05-23):
+     *
+     * The library's handleSubscribePresence reads channel presence from the
+     * in-memory Map only — completely bypassing the registry shadow store
+     * even when authoritativeReads is enabled.  In a multi-pod deployment
+     * this hides any peer whose entry is registry-only; in single-pod local
+     * dev it manifested whenever the in-memory Map drifted from what a
+     * fresh subscriber expected (transient eviction, dual-write skew, etc.)
+     * because the subscribe snapshot is the SOURCE of the roster on the
+     * subscriber side — broadcasts only catch CHANGES after subscribe.
+     *
+     * Fix: override here and use _mergedChannelPresence (union of registry
+     * + in-memory dedup-by-clientId).  Subscribe path was the only handler
+     * that wasn't already overridden in this wrapper; bring it in line with
+     * handleGetPresence's authoritative-read behaviour so both reply with
+     * the same data.
+     */
+    async handleSubscribePresence(
+        clientId: string,
+        { channel }: { channel: string },
+    ): Promise<void> {
+        recordPresenceAction('subscribePresence');
+        if (!channel) {
+            this.sendError(clientId, 'Channel is required');
+            return;
+        }
+
+        try {
+            // Match the library's authz hook semantics: enforce permission
+            // before subscribing.  enforceChannelPermission already sends
+            // its own AUTHZ_CHANNEL_DENIED frame on rejection.
+            if (!enforceChannelPermission(this, clientId, channel)) {
+                return;
+            }
+
+            await this.messageRouter.subscribeToChannel(clientId, `presence:${channel}`);
+
+            // UNION read so subscribers see everyone — both registry and
+            // in-memory entries, deduped by clientId.  Falls back to the
+            // pure in-memory result when authoritativeReads is OFF or no
+            // registry is wired (e.g. local-dev w/o redis), preserving the
+            // existing behaviour for those paths.
+            const channelPresence = this._mergedChannelPresence(channel);
+            this.messageRouter.sendToClient(clientId, {
+                type: 'presence',
+                action: 'subscribed',
+                channel,
+                presence: channelPresence,
+                timestamp: new Date().toISOString(),
+            });
+
+            this.logger.info(
+                `Client ${clientId} subscribed to presence for channel: ${channel} (${channelPresence.length} users)`,
+            );
+        } catch (error) {
+            this.logger.error(`Error subscribing to presence for client ${clientId}:`, error);
+            this.sendError(clientId, 'Failed to subscribe to presence');
         }
     }
 
