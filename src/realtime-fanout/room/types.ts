@@ -32,7 +32,9 @@ export type RoomAction =
     | 'subscribe-index'
     | 'unsubscribe-index'
     | 'subscribe'
-    | 'unsubscribe';
+    | 'unsubscribe'
+    | 'join'
+    | 'leave';
 
 /** Verbs accepted by `handleAction`. Exposed for consumer dispatch tables. */
 export const ALLOWED_ROOM_ACTIONS: ReadonlySet<RoomAction> = new Set<RoomAction>([
@@ -40,6 +42,8 @@ export const ALLOWED_ROOM_ACTIONS: ReadonlySet<RoomAction> = new Set<RoomAction>
     'unsubscribe-index',
     'subscribe',
     'unsubscribe',
+    'join',
+    'leave',
 ]);
 
 /**
@@ -135,6 +139,12 @@ export interface RoomLogger {
  */
 export interface RoomMessageRouter {
     sendToClient(clientId: string, message: unknown): boolean | Promise<boolean | void> | void;
+    /** Optional accessor for the connected client's userContext — used by
+     *  the WS-driven `room:join` / `room:leave` handlers to derive userId
+     *  + displayName when the FE doesn't echo them on the envelope. The
+     *  real MessageRouter exposes `getClientData(clientId)` returning
+     *  `{ userContext: {...} }`; tests may stub this to undefined. */
+    getClientData?: (clientId: string) => { userContext?: { userId?: string; displayName?: string } } | null;
 }
 
 /**

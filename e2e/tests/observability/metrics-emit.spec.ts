@@ -140,8 +140,20 @@ test.describe('observability/metrics-emit', () => {
       throw err;
     }
 
-    // Allow a tick for the metric increment to flush.
-    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    // The REST /join endpoint mints a token but does not itself emit the
+    // room-member-joined event the gateway counts. The increment fires
+    // when a WS client sends a `room:join` envelope (RoomService line
+    // 282). Drive that path via WsClient so the metric actually bumps —
+    // mirrors what the FE does on hangout open.
+    const { WsClient: Ws } = await import('../../clients');
+    const hankWs = await Ws.connectAs({ userName: 'hank' });
+    try {
+      hankWs.room.join({ slug: room.slug, participantId: `e2e-${Date.now()}` });
+      // 1s lets the WS frame flush + the metric increment land.
+      await new Promise((resolve) => setTimeout(resolve, 1_000));
+    } finally {
+      await hankWs.close();
+    }
 
     const after = await scrape(metricsUrl);
     const afterJoinedTotal = sumValues(

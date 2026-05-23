@@ -413,5 +413,17 @@ export class WsClient {
     subscribeSlug: (slug: string): void => {
       this.send('room', 'subscribe', { slug });
     },
+    /**
+     * Drive a room member-joined event. This is the WS path that
+     * actually bumps `room_member_joined_total` (the REST /join endpoint
+     * mints a token but doesn't itself record the metric).
+     */
+    join: (opts: { slug: string; participantId?: string; displayName?: string }): void => {
+      this.send('room', 'join', {
+        slug: opts.slug,
+        ...(opts.participantId ? { participantId: opts.participantId } : {}),
+        ...(opts.displayName ? { displayName: opts.displayName } : {}),
+      });
+    },
   };
 }

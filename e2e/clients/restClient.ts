@@ -415,8 +415,11 @@ class RestClientImpl implements RestClient {
       return (res as { room?: Room })?.room ?? (res as Room);
     },
     archive: async (slug) => {
-      const url = `${this.baseUrls.platformApi}/api/rooms/${encodeURIComponent(slug)}`;
-      await this.del(url);
+      // platform-api exposes archive as `POST /:slug/archive` (soft-delete,
+      // see hangoutRooms.ts:469). DELETE /:slug is not wired — using it
+      // returns 404 because the only DELETE route is /:slug/members/:userId.
+      const url = `${this.baseUrls.platformApi}/api/rooms/${encodeURIComponent(slug)}/archive`;
+      await this.post(url, {});
     },
     join: async (slug) => {
       const url = `${this.baseUrls.platformApi}/api/rooms/${encodeURIComponent(slug)}/join`;

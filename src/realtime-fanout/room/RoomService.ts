@@ -193,6 +193,61 @@ export class RoomService {
                     this.handleUnsubscribe(clientId, slug);
                     return;
                 }
+                case 'join': {
+                    // WS-driven room join — records membership + bumps
+                    // `room_member_joined_total`. Used by clients that hit
+                    // the REST /api/rooms/:slug/join endpoint and then need
+                    // the gateway to record the membership for occupancy
+                    // delta fan-out. Fields userId / displayName / participantId
+                    // are lifted from the WS userContext if absent on the
+                    // payload (the typical browser case where the FE has no
+                    // reason to echo back its own identity).
+                    const slug = typeof payload.slug === 'string' ? payload.slug : '';
+                    if (!slug) {
+                        this.sendError(clientId, 'slug is required on join');
+                        return;
+                    }
+                    const clientData = this.messageRouter.getClientData?.(clientId) as
+                        | { userContext?: { userId?: string; displayName?: string } }
+                        | null;
+                    const userCtx = clientData?.userContext;
+                    const participantId =
+                        typeof payload.participantId === 'string'
+                            ? payload.participantId
+                            : clientId;
+                    const userId =
+                        typeof payload.userId === 'string'
+                            ? payload.userId
+                            : (userCtx?.userId ?? clientId);
+                    const displayName =
+                        typeof payload.displayName === 'string'
+                            ? payload.displayName
+                            : (userCtx?.displayName ?? userId);
+                    await this.handleMemberJoined(
+                        slug,
+                        userId,
+                        clientId,
+                        participantId,
+                        displayName,
+                    );
+                    return;
+                }
+                case 'leave': {
+                    const slug = typeof payload.slug === 'string' ? payload.slug : '';
+                    if (!slug) {
+                        this.sendError(clientId, 'slug is required on leave');
+                        return;
+                    }
+                    const clientData2 = this.messageRouter.getClientData?.(clientId) as
+                        | { userContext?: { userId?: string } }
+                        | null;
+                    const userId =
+                        typeof payload.userId === 'string'
+                            ? payload.userId
+                            : (clientData2?.userContext?.userId ?? clientId);
+                    await this.handleMemberLeft(slug, userId, clientId, 'explicit');
+                    return;
+                }
             }
         } catch (error: any) {
             this.logger.error(`Error handling room action ${action} for client ${clientId}:`, error);
