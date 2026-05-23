@@ -358,6 +358,37 @@ function HangoutSession({
     onEnd();
   }, [error, onSessionError, onEnd]);
 
+  // Room mode — register membership with the gateway's RoomService as
+  // soon as the session mounts (NOT gated on WHIP/isJoined). Otherwise
+  // the room-index occupancy badge stays at 0 until the user's media
+  // negotiates, which can take 5-30s on cold clusters. WHIP failures
+  // also leave the badge stuck at 0 forever — but the user IS in the
+  // room from the gateway's POV, so the occupancy count should reflect
+  // that. The leave is sent on the unmount cleanup of THIS effect (so
+  // a graceful tab-close emits it before the WS closes) AND on hang-up
+  // via the existing user-status:left envelope path.
+  useEffect(() => {
+    if (!isRoom) return;
+    try {
+      sendMessage({
+        service: 'room',
+        action: 'join',
+        slug: roomSlug,
+        participantId,
+        displayName,
+      });
+    } catch { /* */ }
+    return () => {
+      try {
+        sendMessage({
+          service: 'room',
+          action: 'leave',
+          slug: roomSlug,
+        });
+      } catch { /* */ }
+    };
+  }, [isRoom, roomSlug, participantId, displayName, sendMessage]);
+
   // W10 — broadcast a global "user-in-call" status when this session
   // mounts (after isJoined flips true) + clear it when unmounting.
   // Sidebar / friend-list components listen via the gateway WS and
@@ -1301,6 +1332,34 @@ export function HangoutOverlay({
       void startCall();
     }
   }, [open, callState, startCall]);
+
+  // Room mode — register membership with the gateway's RoomService as
+  // soon as the overlay opens (NOT gated on WHIP/callState). The room-
+  // index occupancy badge updates on this signal; without it, the
+  // badge stays at 0 until media negotiates (5-30s on cold clusters,
+  // forever on failed WHIP). We send `service:'room', action:'join'`
+  // which RoomService.handleAction maps to handleMemberJoined.
+  useEffect(() => {
+    if (!open || !isRoom) return;
+    const slug = lobbyName.replace(/^room:/, '');
+    if (!slug) return;
+    try {
+      sendMessage({
+        service: 'room',
+        action: 'join',
+        slug,
+        // Best-effort identity hints; the gateway lifts userId from
+        // the connected client's userContext when these are absent.
+        userId: identityUserId,
+        displayName,
+      });
+    } catch { /* */ }
+    return () => {
+      try {
+        sendMessage({ service: 'room', action: 'leave', slug });
+      } catch { /* */ }
+    };
+  }, [open, isRoom, lobbyName, identityUserId, displayName, sendMessage]);
 
   useEffect(() => {
     if (open && callState === 'error') {
