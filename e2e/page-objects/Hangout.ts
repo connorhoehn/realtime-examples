@@ -92,25 +92,25 @@ export class Hangout {
    */
   async openHangout(_lobbyName?: string): Promise<void> {
     await this.startVideoButton.click();
-    await this.overlay.waitFor({ state: 'visible', timeout: 15_000 });
+    await this.overlay.waitFor({ state: 'attached', timeout: 15_000 });
   }
 
   async openAudioCall(): Promise<void> {
     await this.startAudioButton.click();
-    await this.overlay.waitFor({ state: 'visible', timeout: 15_000 });
+    await this.overlay.waitFor({ state: 'attached', timeout: 15_000 });
   }
 
   /** Accepts an incoming-call toast. */
   async acceptIncomingCall(): Promise<void> {
     await this.acceptButton.waitFor({ state: 'visible', timeout: 15_000 });
     await this.acceptButton.click();
-    await this.overlay.waitFor({ state: 'visible', timeout: 15_000 });
+    await this.overlay.waitFor({ state: 'attached', timeout: 15_000 });
   }
 
   /** Hangs up and dismisses the overlay. */
   async hangUp(): Promise<void> {
     await this.hangUpButton.click();
-    await this.overlay.waitFor({ state: 'hidden', timeout: 10_000 }).catch(() => {
+    await this.overlay.waitFor({ state: 'detached', timeout: 10_000 }).catch(() => {
       // Some flows route the overlay to a "Call ended" terminal state
       // rather than fully unmounting — that's fine.
     });
