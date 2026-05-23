@@ -64,6 +64,99 @@ function StreamVideo({ stream, muted = false }: { stream: MediaStream; muted?: b
   );
 }
 
+/**
+ * Compute whether a stream has at least one *paintable* video track.
+ * A track is "usable" when it's live, enabled (sender hasn't track.enabled=false'd it),
+ * and not muted (the wire isn't carrying frames).
+ *
+ * Chrome paints a black square when any of these are false but `<video>` is
+ * still attached — this is what the user perceives as "Hank's tile is black
+ * even though his camera is on".
+ */
+function streamHasUsableVideo(stream: MediaStream | undefined | null): boolean {
+  if (!stream) return false;
+  const tracks = stream.getVideoTracks();
+  if (tracks.length === 0) return false;
+  return tracks.some(t => t.readyState === 'live' && t.enabled && !t.muted);
+}
+
+/**
+ * Subscribe to a stream's video-track state changes (mute / unmute / ended,
+ * plus addtrack / removetrack on the stream). Bumps an internal counter on
+ * every transition so consumers can re-derive `streamHasUsableVideo` from
+ * a fresh render. Also emits an info log on every transition so the bug
+ * leaves a breadcrumb in the console (per ticket requirement).
+ */
+function useTrackStateBump(stream: MediaStream | undefined | null, participantLabel: string): number {
+  const [bump, setBump] = useState(0);
+  useEffect(() => {
+    if (!stream) return;
+    const tracks = stream.getVideoTracks();
+    const log = (event: string, t: MediaStreamTrack) => {
+      console.info('[HangoutOverlay] remote track', event, {
+        participant: participantLabel,
+        kind: t.kind,
+        enabled: t.enabled,
+        muted: t.muted,
+        readyState: t.readyState,
+        id: t.id,
+      });
+      setBump(n => n + 1);
+    };
+    const onMute = (e: Event) => log('mute', e.target as MediaStreamTrack);
+    const onUnmute = (e: Event) => log('unmute', e.target as MediaStreamTrack);
+    const onEnded = (e: Event) => log('ended', e.target as MediaStreamTrack);
+    for (const t of tracks) {
+      t.addEventListener('mute', onMute);
+      t.addEventListener('unmute', onUnmute);
+      t.addEventListener('ended', onEnded);
+    }
+    const onAdd = () => setBump(n => n + 1);
+    const onRemove = () => setBump(n => n + 1);
+    stream.addEventListener('addtrack', onAdd);
+    stream.addEventListener('removetrack', onRemove);
+    return () => {
+      for (const t of tracks) {
+        t.removeEventListener('mute', onMute);
+        t.removeEventListener('unmute', onUnmute);
+        t.removeEventListener('ended', onEnded);
+      }
+      stream.removeEventListener('addtrack', onAdd);
+      stream.removeEventListener('removetrack', onRemove);
+    };
+  }, [stream, participantLabel]);
+  return bump;
+}
+
+/**
+ * Per-remote-tile slot. Owns the track-state subscription so each remote
+ * gets its own listener (a single shared hook in the parent would fight
+ * itself across N participants). Renders `<StreamVideo>` ONLY when the
+ * sender's track is actually paintable; otherwise renders an Avatar
+ * placeholder so the tile is never an empty black square.
+ */
+function RemoteTileSlot({
+  stream,
+  displayName,
+  cameraOn,
+}: {
+  stream: MediaStream | undefined;
+  displayName: string;
+  cameraOn: boolean;
+}) {
+  // Re-render on track mute/unmute/ended so streamHasUsableVideo is fresh.
+  useTrackStateBump(stream, displayName);
+  const hasUsableVideo = streamHasUsableVideo(stream);
+  if (!cameraOn || !hasUsableVideo || !stream) {
+    return (
+      <div className="flex items-center justify-center w-full h-full bg-[var(--color-surface-inset,#0f172a)]">
+        <Avatar name={displayName} size={96} />
+      </div>
+    );
+  }
+  return <StreamVideo stream={stream} />;
+}
+
 interface HangoutSessionProps {
   audioOnly?: boolean;
   /** When true, this session was opened via the IncomingCallToast Join
@@ -531,19 +624,27 @@ function HangoutSession({
       // tile pattern: render an Avatar placeholder instead of the (now
       // black/frozen) <video>. Default cameraOn=true so peers without a
       // received participant-state broadcast still render their stream.
+      //
+      // SECOND fallback: even when `cameraOn=true`, the actual MediaStream
+      // video track may be muted (`track.muted=true`), disabled (sender
+      // flipped `track.enabled=false`), or `readyState!=='live'` (track
+      // ended). In any of those cases Chrome paints the `<video>` element
+      // BLACK — which is the bug this slot owns. RemoteTileSlot subscribes
+      // to mute/unmute/ended on the video track and renders an Avatar
+      // fallback whenever the track isn't paintable, regardless of the
+      // peer's broadcast `cameraOn` flag.
       const cameraOn = state?.cameraOn ?? true;
-      const videoElement = cameraOn && p.streams[0]
-        ? <StreamVideo stream={p.streams[0]} />
-        : (
-          <div className="flex items-center justify-center w-full h-full bg-[var(--color-surface-inset,#0f172a)]">
-            <Avatar name={resolvedName} size={96} />
-          </div>
-        );
       return {
         id: p.participantId,
         displayName: resolvedName,
         isMuted: state?.audioOn === false,
-        videoElement,
+        videoElement: (
+          <RemoteTileSlot
+            stream={p.streams[0]}
+            displayName={resolvedName}
+            cameraOn={cameraOn}
+          />
+        ),
       };
     }),
     [realRemoteParticipants, remoteParticipantState],
