@@ -1098,6 +1098,7 @@ function HangoutSession({
         </div>
       }
     />
+    </div>
   );
 }
 
