@@ -963,6 +963,16 @@ function HangoutSession({
       minimized={minimized}
       position="bottom-right"
       draggable
+      // E2E metadata — moved off a wrapping <div> (which `display:
+      // contents` makes invisible to Playwright's `toBeVisible`) onto
+      // the CallWidget's actual rendered root, so tests can both find
+      // the overlay AND assert it's visible.
+      dataAttrs={{
+        'data-testid': 'hangout-overlay',
+        'data-mode': mode,
+        'data-call-id': callId,
+        'data-lobby-name': lobbyName,
+      }}
       // Drop in the multi-person layout. CallWidget keeps the chrome
       // (drag/minimize/controls); HangoutLayout owns the inner geometry.
       // When this is a targeted 1:1 call and the callee hasn't joined yet,
@@ -1088,7 +1098,6 @@ function HangoutSession({
         </div>
       }
     />
-    </div>
   );
 }
 
@@ -1368,7 +1377,6 @@ export function HangoutOverlay({
     : (error ?? undefined);
 
   return (
-    <div data-testid="hangout-overlay" data-state="pending">
     <CallWidget
       state={widgetState}
       mode="video"
@@ -1379,8 +1387,11 @@ export function HangoutOverlay({
       onDecline={handleEnd}
       position="bottom-right"
       draggable
+      dataAttrs={{
+        'data-testid': 'hangout-overlay',
+        'data-state': 'pending',
+      }}
     />
-    </div>
   );
 }
 
