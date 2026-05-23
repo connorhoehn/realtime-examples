@@ -29,7 +29,7 @@ import ShortcutsHelp from './shared/ShortcutsHelp';
 import { HangoutOverlay } from './hangout/HangoutOverlay';
 import { IncomingCallToast } from './hangout/IncomingCallToast';
 import { HangoutRoomsSection } from '@connorhoehn/ui-components/integrations/realtime-modules';
-import { joinRoom as apiJoinRoom } from '@connorhoehn/realtime-modules/client/hangout-rooms';
+import { joinRoom as apiJoinRoom, useHangoutRooms } from '@connorhoehn/realtime-modules/client/hangout-rooms';
 import { PLATFORM_API_URL } from '../utils/platformApi';
 import { useDocuments } from '../hooks/useDocuments';
 import { ErrorBoundary } from './ErrorBoundary';
@@ -300,6 +300,15 @@ function AppLayoutInner({
   const SIDEBAR_WIDTH = sidebarOpen ? SIDEBAR_OPEN_WIDTH : SIDEBAR_COLLAPSED_WIDTH;
 
   const { rooms } = useRooms({ idToken: idToken!, onMessage });
+
+  // Persistent hangout rooms (sidebar-driven, distinct from chat-room
+  // `useRooms` above). Hook returns { rooms, isLoading, error, refetch,
+  // createRoom, archiveRoom, joinRoom } — passed wholesale to the
+  // <HangoutRoomsSection> composite as the `rooms` prop.
+  const hangoutRoomsHook = useHangoutRooms({
+    baseUrl: PLATFORM_API_URL,
+    getAuthToken: () => idToken ?? '',
+  });
 
   const { documents, createDocument } = useDocuments({
     sendMessage,
@@ -968,17 +977,18 @@ function AppLayoutInner({
                   without scrolling past per-channel rosters. The composite
                   renders its own header; nothing leaks through this slot. */}
               <HangoutRoomsSection
-                activeParticipantId={
-                  hangout.open && hangout.mode === 'room' ? hangout.participantId : null
+                rooms={hangoutRoomsHook}
+                participantId={
+                  hangout.open && hangout.mode === 'room' ? hangout.participantId ?? undefined : undefined
                 }
-                onJoinRoom={async (slug) => {
+                onJoinRoom={async (room) => {
                   try {
                     const result = await apiJoinRoom(
-                      { baseUrl: PLATFORM_API_URL, getAuthToken: () => idToken },
-                      slug,
+                      { baseUrl: PLATFORM_API_URL, getAuthToken: () => idToken ?? '' },
+                      room.slug,
                     );
                     openHangout(
-                      `room:${slug}`,
+                      `room:${room.slug}`,
                       [],
                       [],
                       result.room.settings.audioOnly,
