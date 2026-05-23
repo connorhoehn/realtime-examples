@@ -122,14 +122,40 @@ export class CallService {
 
         this.inviteSweepTimer = setInterval(() => {
             const now = Date.now();
-            for (const [userId, callIds] of this.activeInvitesByUserId) {
+            // Collect expired callIds first so we can fully forgetCall
+            // them — Map mutation while iterating the index is OK for the
+            // current key, but forgetCall ripples through activeCalls +
+            // clientToCalls + acceptedCallIds + stateStore which is safer
+            // to do after the scan.
+            const expiredCallIds = new Set<string>();
+            for (const [, callIds] of this.activeInvitesByUserId) {
                 for (const callId of callIds) {
                     const state = this.activeCalls.get(callId);
-                    if (!state || (typeof state.inviteExpiresAt === 'number' && now > state.inviteExpiresAt)) {
+                    if (!state) {
+                        // Index references a call we already forgot —
+                        // safe to drop the stale reference.
                         callIds.delete(callId);
+                        continue;
+                    }
+                    if (typeof state.inviteExpiresAt === 'number' && now > state.inviteExpiresAt) {
+                        expiredCallIds.add(callId);
                     }
                 }
+            }
+            for (const callId of expiredCallIds) {
+                this.forgetCall(callId);
+            }
+            // Second pass: prune any user-index entries that ended up
+            // empty (either from the orphan-drop above, or from forgetCall
+            // which calls clearInviteRegistryForCall internally).
+            for (const [userId, callIds] of this.activeInvitesByUserId) {
                 if (callIds.size === 0) this.activeInvitesByUserId.delete(userId);
+            }
+            // Sweep stale recentInvites dedup entries too — bounded, but
+            // long-lived processes shouldn't carry hours-old timestamps.
+            const dedupCutoff = now - INVITE_DEDUP_WINDOW_MS;
+            for (const [k, ts] of this.recentInvites) {
+                if (ts < dedupCutoff) this.recentInvites.delete(k);
             }
         }, CallService.INVITE_SWEEP_INTERVAL_MS);
         if (typeof (this.inviteSweepTimer as any).unref === 'function') {
@@ -278,8 +304,15 @@ export class CallService {
         let replayed = 0;
         for (const callId of Array.from(callIds)) {
             const state = this.activeCalls.get(callId);
-            if (!state || (typeof state.inviteExpiresAt === 'number' && now > state.inviteExpiresAt)) {
+            if (!state) {
+                // Stale user-index reference; drop it.
                 callIds.delete(callId);
+                continue;
+            }
+            if (typeof state.inviteExpiresAt === 'number' && now > state.inviteExpiresAt) {
+                // Fully forget — covers all participants' indexes + the
+                // call entry + acceptedCallIds + stateStore mirror.
+                this.forgetCall(callId);
                 continue;
             }
             const data: CallInvite = {
@@ -434,10 +467,6 @@ export class CallService {
                     set.add(callId);
                 }
             }
-            if (action === 'accepted' && wasFirstAccepted) {
-                this.acceptedCallIds.add(callId);
-                this.clearInviteRegistryForCall(callId);
-            }
             // Persist call→session binding so the recording.completed
             // webhook (downstream) can resolve channelArn → callId.
             // Fire-and-forget — DDB write failure shouldn't block routing.
@@ -450,6 +479,14 @@ export class CallService {
                     );
                 });
             }
+        }
+        // Bug fix: `accepted` bookkeeping must NOT be gated on lobbyName.
+        // FE accepted payloads commonly carry only { callId, callerId } —
+        // gating clearInviteRegistryForCall on lobbyName left receivers'
+        // ringers + replay registry stuck after a successful accept.
+        if (action === 'accepted' && callId && wasFirstAccepted) {
+            this.acceptedCallIds.add(callId);
+            this.clearInviteRegistryForCall(callId);
         }
         if (callId && (action === 'ended' || action === 'declined' || action === 'cancelled')) {
             this.clearInviteRegistryForCall(callId);
