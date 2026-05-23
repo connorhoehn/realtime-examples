@@ -13,6 +13,15 @@ export interface ActiveCallStateView {
     lobbyName: string;
     targetUserIds: string[];
     participantClientIds: string[];
+    /**
+     * Wall-clock millis when the call's `invite` envelope first registered
+     * a participant. Populated lazily by registerParticipant; null when the
+     * store didn't capture it (older entries pre-dating this field, or
+     * synthetic registrations from tests).
+     */
+    invitedAt?: number | null;
+    /** Optional human-readable caller name captured at invite time. */
+    callerName?: string | null;
 }
 
 export interface CallStateStore {
@@ -43,6 +52,18 @@ export interface CallStateStore {
 
     /** Diagnostics — counts for /metrics. */
     stats(): Promise<{ activeCalls: number; trackedClients: number }>;
+
+    /**
+     * Optional capture of when this call's `invite` registered (millis
+     * since epoch) plus the caller's display name (when known). Called
+     * once after registerParticipant on `invite`. Implementations that
+     * don't track this surface it as a no-op + null/undefined on the
+     * getCall view; the resume endpoint then falls back to `now`.
+     */
+    setInviteMetadata?(
+        callId: string,
+        meta: { invitedAt?: number; callerName?: string },
+    ): Promise<void>;
 }
 
 // ---------------------------------------------------------------------------
@@ -54,6 +75,9 @@ interface InMemoryActiveCall {
     lobbyName: string;
     targetUserIds: string[];
     participantClientIds: Set<string>;
+    /** Resume-dialog metadata captured at invite time. */
+    invitedAt?: number;
+    callerName?: string;
 }
 
 export class InMemoryCallStateStore implements CallStateStore {
@@ -93,12 +117,26 @@ export class InMemoryCallStateStore implements CallStateStore {
             lobbyName: state.lobbyName,
             targetUserIds: state.targetUserIds,
             participantClientIds: Array.from(state.participantClientIds),
+            invitedAt: state.invitedAt ?? null,
+            callerName: state.callerName ?? null,
         };
     }
 
     async getCallIdsByClient(clientId: string): Promise<string[]> {
         const calls = this.clientToCalls.get(clientId);
         return calls ? Array.from(calls) : [];
+    }
+
+    async setInviteMetadata(
+        callId: string,
+        meta: { invitedAt?: number; callerName?: string },
+    ): Promise<void> {
+        const state = this.activeCalls.get(callId);
+        if (!state) return;
+        if (typeof meta.invitedAt === 'number') state.invitedAt = meta.invitedAt;
+        if (typeof meta.callerName === 'string' && meta.callerName.length) {
+            state.callerName = meta.callerName;
+        }
     }
 
     async forgetCall(callId: string): Promise<void> {
@@ -290,12 +328,50 @@ export class RedisCallStateStore implements CallStateStore {
             await this.expire(callKey, TTL_SECONDS);
             await this.expire(participantsKey, TTL_SECONDS);
         } catch { /* */ }
+        // invitedAt was written by setInviteMetadata; legacy entries
+        // pre-dating the field write absent.
+        let invitedAt: number | null = null;
+        if (typeof hash.invitedAt === 'string' && hash.invitedAt.length) {
+            const parsed = Number.parseInt(hash.invitedAt, 10);
+            if (Number.isFinite(parsed)) invitedAt = parsed;
+        }
+        const callerName = typeof hash.callerName === 'string' && hash.callerName.length
+            ? hash.callerName
+            : null;
         return {
             callerId: hash.callerId,
             lobbyName: hash.lobbyName ?? '',
             targetUserIds,
             participantClientIds,
+            invitedAt,
+            callerName,
         };
+    }
+
+    async setInviteMetadata(
+        callId: string,
+        meta: { invitedAt?: number; callerName?: string },
+    ): Promise<void> {
+        const callKey = this.callKey(callId);
+        // Only write the hash when the call entry already exists — the
+        // resume endpoint reads from the same hash and a phantom invitedAt
+        // would leak after forgetCall().
+        const hash = await this.hgetall(callKey);
+        if (!hash || !hash.callerId) return;
+        const r: any = this.redis as any;
+        if (typeof meta.invitedAt === 'number') {
+            try {
+                if (typeof r.hSet === 'function') await r.hSet(callKey, 'invitedAt', String(meta.invitedAt));
+                else if (typeof r.hset === 'function') await r.hset(callKey, 'invitedAt', String(meta.invitedAt));
+            } catch { /* best-effort */ }
+        }
+        if (typeof meta.callerName === 'string' && meta.callerName.length) {
+            try {
+                if (typeof r.hSet === 'function') await r.hSet(callKey, 'callerName', meta.callerName);
+                else if (typeof r.hset === 'function') await r.hset(callKey, 'callerName', meta.callerName);
+            } catch { /* best-effort */ }
+        }
+        try { await this.expire(callKey, TTL_SECONDS); } catch { /* */ }
     }
 
     async getCallIdsByClient(clientId: string): Promise<string[]> {

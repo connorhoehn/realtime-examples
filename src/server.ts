@@ -31,6 +31,7 @@ const promMetrics = require('./observability/metrics') as any;
 import { handlePostmortem, _internal as postmortemInternal } from './observability/postmortem';
 import { requireServiceAuthRawHttp, createShutdownManager, drainHttpServer } from '@connorhoehn/service-runtime';
 import { matchApiRoute, dispatchApiRoute } from './realtime-fanout/api-routes';
+import { handleActiveCallsRequest } from './realtime-fanout/call/resume-route';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const eventCatalogSetup = require('./observability/event-catalog-setup') as any;
 import { makeHealthHandler } from '@connorhoehn/service-runtime';
@@ -1236,6 +1237,13 @@ class DistributedWebSocketServer {
                 // WS `presence:subscribed` reply ships, so the client
                 // can reuse the same merge code on either path.
                 this.handlePresenceChannelSnapshot(req, res, urlPathOnly);
+            } else if ((req.method === 'GET' || req.method === 'OPTIONS') && urlPathOnly === '/api/calls/active') {
+                // Resume-call-on-refresh data source. Browser-facing
+                // (bearer JWT, not HMAC service-auth) and strictly
+                // scoped to the authed user's own active sessions —
+                // see resume-route.ts for the wire contract + filter
+                // semantics.
+                this.handleActiveCallsResume(req, res);
             } else if (urlPathOnly.startsWith('/api/')) {
                 // realtime-modules proxy-client HTTP surface (v0.2.0):
                 //   POST /api/channels/:id/messages
@@ -2297,6 +2305,89 @@ class DistributedWebSocketServer {
             ...corsHeaders,
         });
         res.end(JSON.stringify({ channel, presence }));
+    }
+
+    /**
+     * GET /api/calls/active — resume-call-on-refresh data source.
+     *
+     * Auth: Cognito ID token via `Authorization: Bearer <token>`. Same
+     * bearer-on-fake-ws-protocol trick as handlePresenceChannelSnapshot
+     * so SKIP_AUTH dev bypass + JWKS verification stay in one place.
+     *
+     * The handler is intentionally thin — buildResumeList in
+     * resume-route.ts does the work and is the unit-testable surface.
+     * This server hook only does CORS + bearer extraction + dispatch.
+     */
+    async handleActiveCallsResume(req: any, res: any): Promise<void> {
+        const origin = (req.headers && (req.headers.origin || req.headers.Origin)) as string | undefined;
+        const corsHeaders: Record<string, string> = {
+            'Access-Control-Allow-Origin': origin || '*',
+            'Access-Control-Allow-Methods': 'GET, OPTIONS',
+            'Access-Control-Allow-Headers': 'Authorization, Content-Type',
+            'Access-Control-Allow-Credentials': 'true',
+            'Vary': 'Origin',
+        };
+        if (req.method === 'OPTIONS') {
+            res.writeHead(204, corsHeaders);
+            res.end();
+            return;
+        }
+
+        const authHeader = (req.headers && (req.headers['authorization'] || req.headers['Authorization'])) as string | undefined;
+        const bearerMatch = typeof authHeader === 'string' ? authHeader.match(/^Bearer\s+(.+)$/i) : null;
+        const bearer = bearerMatch ? bearerMatch[1] : null;
+
+        if (!bearer && process.env.SKIP_AUTH !== 'true') {
+            res.writeHead(401, { 'Content-Type': 'application/json', ...corsHeaders });
+            res.end(JSON.stringify({ error: { code: 'AUTH_TOKEN_MISSING', message: 'Bearer token required' } }));
+            return;
+        }
+
+        let authedUserId: string;
+        try {
+            const fakeReq: any = {
+                headers: {
+                    'sec-websocket-protocol': bearer ? `bearer-token-v1, ${bearer}` : '',
+                },
+                url: req.url,
+            };
+            const userContext = await this.authMiddleware.validateToken(fakeReq);
+            authedUserId = userContext.userId;
+        } catch (err: any) {
+            const status = (err && err.statusCode) || 401;
+            const code = (err && err.code) || 'AUTH_FAILED';
+            const message = (err && err.message) || 'Authentication failed';
+            res.writeHead(status, { 'Content-Type': 'application/json', ...corsHeaders });
+            res.end(JSON.stringify({ error: { code, message } }));
+            return;
+        }
+
+        const callService: any = this.services && this.services.get
+            ? this.services.get('call')
+            : null;
+        const stateStore: any = callService && typeof callService.getResumableStateStore === 'function'
+            ? callService.getResumableStateStore()
+            : null;
+
+        try {
+            await handleActiveCallsRequest(
+                req,
+                res,
+                authedUserId,
+                {
+                    stateStore,
+                    messageRouter: this.messageRouter as any,
+                    logger: this.logger,
+                },
+                corsHeaders,
+            );
+        } catch (err: any) {
+            this.logger.error('[active-calls] handler threw', { error: err && err.message });
+            if (!res.headersSent) {
+                res.writeHead(500, { 'Content-Type': 'application/json', ...corsHeaders });
+                res.end(JSON.stringify({ error: { code: 'INTERNAL_ERROR', message: 'failed to read active calls' } }));
+            }
+        }
     }
 
     _attachPresenceRegistryWhenReady(): void {

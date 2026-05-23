@@ -544,6 +544,20 @@ export class CallService {
                     }
                     state.originalLobbyName = lobbyName;
                 }
+                // W12 — mirror invitedAt + callerName to the durable store
+                // so the GET /api/calls/active resume endpoint has a
+                // wall-clock startedAt for the dialog's live timer and a
+                // friendly caller label for the prompt body. Fire-and-forget
+                // (Redis hiccup shouldn't block invite routing).
+                if (this.stateStore && typeof this.stateStore.setInviteMetadata === 'function') {
+                    const callerNameRaw = typeof payload.callerName === 'string' ? payload.callerName : '';
+                    const meta: { invitedAt: number; callerName?: string } = {
+                        invitedAt: state?.invitedAt ?? Date.now(),
+                    };
+                    if (callerNameRaw.length) meta.callerName = callerNameRaw;
+                    void this.stateStore.setInviteMetadata(callId, meta)
+                        .catch((e: any) => this.logger.warn(`[CallService] stateStore.setInviteMetadata failed for ${callId}: ${e?.message ?? e}`));
+                }
                 for (const targetUserId of targetUserIds) {
                     let set = this.activeInvitesByUserId.get(targetUserId);
                     if (!set) {
@@ -825,6 +839,47 @@ export class CallService {
             stateful: true,
             activeCalls: this.activeCalls.size,
             trackedClients: this.clientToCalls.size,
+        };
+    }
+
+    /**
+     * Read-only accessor exposing a CallStateStore-shaped view of this
+     * service's state for the GET /api/calls/active resume endpoint.
+     * Prefers the durable Redis stateStore when wired (multi-pod
+     * visibility), and falls back to a per-process in-memory adapter
+     * over `activeCalls`/`clientToCalls` so single-node deployments
+     * still get a working resume dialog. Surface area is intentionally
+     * narrow (the three readers the resume route actually uses).
+     */
+    getResumableStateStore(): import('./CallStateStore').CallStateStore {
+        if (this.stateStore) return this.stateStore;
+        const self = this;
+        return {
+            async registerParticipant() { /* read-only adapter */ },
+            async removeParticipant() { return null; },
+            async forgetCall() { /* read-only adapter */ },
+            async getCall(callId: string) {
+                const state = self.activeCalls.get(callId);
+                if (!state) return null;
+                return {
+                    callerId: state.callerId,
+                    lobbyName: state.lobbyName,
+                    targetUserIds: state.targetUserIds,
+                    participantClientIds: Array.from(state.participantClientIds),
+                    invitedAt: typeof state.invitedAt === 'number' ? state.invitedAt : null,
+                    callerName: state.originalCallerName ?? null,
+                };
+            },
+            async getCallIdsByClient(clientId: string) {
+                const ids = self.clientToCalls.get(clientId);
+                return ids ? Array.from(ids) : [];
+            },
+            async stats() {
+                return {
+                    activeCalls: self.activeCalls.size,
+                    trackedClients: self.clientToCalls.size,
+                };
+            },
         };
     }
 }
