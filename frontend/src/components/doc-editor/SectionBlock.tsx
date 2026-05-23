@@ -7,7 +7,7 @@ import { useState } from 'react';
 import type { XmlFragment } from 'yjs';
 import * as Y from 'yjs';
 import type { Section, TaskItem, Participant } from '../../types/document';
-import type { CollaborationProvider } from './TiptapEditor';
+import { type CollaborationProvider } from '@connorhoehn/realtime-modules/adapters/tiptap';
 import { getRenderer } from '../../renderers';
 import DefaultRenderer from '../../renderers/default/DefaultRenderer';
 import type { CommentThread } from '../../types/document';

@@ -230,7 +230,6 @@ export default function ErrorOverlay({ error, anchor, onDismiss, onRetry }: Erro
             {stackOpen && (
               <pre
                 style={{
-                  marginTop: 6,
                   padding: 10,
                   background: '#f8fafc',
                   border: `1px solid ${colors.border}`,

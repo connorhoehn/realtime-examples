@@ -5,8 +5,7 @@
 import type { XmlFragment } from 'yjs';
 import * as Y from 'yjs';
 import type { DocumentMeta, Section, TaskItem } from '../../types/document';
-import TiptapEditor from './TiptapEditor';
-import type { CollaborationProvider } from './TiptapEditor';
+import { TiptapEditor, type CollaborationProvider } from '@connorhoehn/realtime-modules/adapters/tiptap';
 
 // ---------------------------------------------------------------------------
 // Style constants (shared with ReaderMode)

@@ -7,7 +7,7 @@ import type { XmlFragment } from 'yjs';
 import * as Y from 'yjs';
 import type { Section, TaskItem, Participant } from '../../types/document';
 import SectionBlock from './SectionBlock';
-import type { CollaborationProvider } from './TiptapEditor';
+import { type CollaborationProvider } from '@connorhoehn/realtime-modules/adapters/tiptap';
 import type { CommentThread } from '../../types/document';
 
 export interface SectionListProps {

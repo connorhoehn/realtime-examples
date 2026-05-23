@@ -8,8 +8,7 @@ import { useState } from 'react';
 import type { XmlFragment } from 'yjs';
 import * as Y from 'yjs';
 import type { Section, Participant, CommentThread, SectionReview } from '../../types/document';
-import type { CollaborationProvider } from './TiptapEditor';
-import TiptapEditor from './TiptapEditor';
+import { TiptapEditor, type CollaborationProvider } from '@connorhoehn/realtime-modules/adapters/tiptap';
 import SectionComments from './SectionComments';
 
 // ---------------------------------------------------------------------------

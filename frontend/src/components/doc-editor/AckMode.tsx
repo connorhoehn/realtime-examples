@@ -6,7 +6,7 @@ import { useState, useEffect } from 'react';
 import type { XmlFragment } from 'yjs';
 import * as Y from 'yjs';
 import type { Section, Participant, CommentThread } from '../../types/document';
-import type { CollaborationProvider } from './TiptapEditor';
+import { type CollaborationProvider } from '@connorhoehn/realtime-modules/adapters/tiptap';
 import ReviewProgress from './ReviewProgress';
 import ChunkViewer from './ChunkViewer';
 
