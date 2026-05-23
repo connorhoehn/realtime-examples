@@ -291,6 +291,9 @@ function GatewayDemo({
     connectionState,
     displayName,
     userId: cognitoSub,
+    // Seed self into the local users map so #general doesn't appear
+    // empty on first connect (server's snapshot reply races our `set`).
+    clientId,
   });
 
   const {

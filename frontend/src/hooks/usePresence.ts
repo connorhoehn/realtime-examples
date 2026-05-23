@@ -34,23 +34,36 @@ export interface UsePresenceOptions {
    * other clients can target this user — required by the per-user call
    * button in CollapsibleSidebar. */
   userId?: string | null;
+  /** Per-tab WebSocket clientId. When provided, the local user is
+   *  optimistically added to the users map right after we send our
+   *  `presence:set` — without it, the server's snapshot reply to
+   *  `subscribe` races our own `set` and the user never sees themselves
+   *  in the list until a refresh forces a fresh snapshot. */
+  clientId?: string | null;
 }
 
 // Heartbeat interval in milliseconds
 const HEARTBEAT_INTERVAL_MS = 30_000;
+// Periodic re-subscribe to force a fresh server snapshot. Without
+// this, if a `presence:update` broadcast is ever lost (network blip,
+// transient gateway state, multi-pod race), the missing user STAYS
+// missing until the next manual reconnect. 60s caps that to a one-
+// minute UX window.
+const RESUBSCRIBE_INTERVAL_MS = 60_000;
 
 // ---------------------------------------------------------------------------
 // Hook
 // ---------------------------------------------------------------------------
 
 export function usePresence(options: UsePresenceOptions): UsePresenceReturn {
-  const { sendMessage, onMessage, currentChannel, connectionState, displayName, userId } = options;
+  const { sendMessage, onMessage, currentChannel, connectionState, displayName, userId, clientId } = options;
 
   // ---- State ---------------------------------------------------------------
   const [users, setUsers] = useState<Map<string, PresenceUser>>(new Map());
 
   // ---- Refs ----------------------------------------------------------------
   const heartbeatRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const resubscribeRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const typingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Keep stable references for use inside effects without stale closures
@@ -139,6 +152,30 @@ export function usePresence(options: UsePresenceOptions): UsePresenceReturn {
       channels: [currentChannel],
     });
 
+    // Optimistic self-add. The server's snapshot reply to `subscribe`
+    // races our `set` above — without this the user wouldn't see
+    // themselves in the channel list until a manual refresh. The
+    // server's eventual broadcast also doesn't go back to the sender,
+    // so we'd never get a real `presence:update` for ourselves
+    // either. Seed locally on the assumption that `set` will succeed;
+    // if it doesn't, the next snapshot (next subscribe or refresh)
+    // would have us anyway.
+    if (clientId) {
+      setUsers((prev) => {
+        if (prev.has(clientId)) return prev;
+        const next = new Map(prev);
+        next.set(clientId, {
+          clientId,
+          status: 'online',
+          metadata: {
+            displayName: displayNameRef.current,
+            userId: userIdRef.current ?? undefined,
+          },
+        });
+        return next;
+      });
+    }
+
     // Start heartbeat interval
     heartbeatRef.current = setInterval(() => {
       sendMessageRef.current({
@@ -149,11 +186,28 @@ export function usePresence(options: UsePresenceOptions): UsePresenceReturn {
       });
     }, HEARTBEAT_INTERVAL_MS);
 
+    // Periodic re-subscribe — defensive snapshot refresh. The server's
+    // reply (`presence:subscribed`) replaces the local users map with
+    // the authoritative current set for the channel, so any user we
+    // missed (broadcast dropped, joined before our subscribe completed)
+    // shows up within RESUBSCRIBE_INTERVAL_MS.
+    resubscribeRef.current = setInterval(() => {
+      sendMessageRef.current({
+        service: 'presence',
+        action: 'subscribe',
+        channel: currentChannelRef.current,
+      });
+    }, RESUBSCRIBE_INTERVAL_MS);
+
     // Cleanup: unsubscribe and clear interval when channel changes or unmounts
     return () => {
       if (heartbeatRef.current !== null) {
         clearInterval(heartbeatRef.current);
         heartbeatRef.current = null;
+      }
+      if (resubscribeRef.current !== null) {
+        clearInterval(resubscribeRef.current);
+        resubscribeRef.current = null;
       }
       // Only unsubscribe if we were actually connected when this effect ran
       sendMessageRef.current({
