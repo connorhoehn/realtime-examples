@@ -549,3 +549,50 @@ local_resource(
     resource_deps=[] if SHARED_MODE else ['wsg-websocket-gateway-dynamodb'],
     labels=['setup'],
 )
+
+# --- E2E test suite (manual trigger) ---
+# Press "Trigger Update" in the Tilt UI to run. Manual-only because
+# the full suite takes ~3-5 min and would otherwise run on every code
+# change; the smoke variant is fast enough to run on demand after a
+# cluster restart to verify the foundation is healthy.
+#
+# Reads from the live Tilt cluster (frontend:15174, gateway:18080,
+# platform-api:13001, lvs-sfu:3901, DDB:18000, Redis:16379). Fake
+# camera + dev JWT identity — no service mocks.
+#
+# Three variants exposed:
+#   e2e-smoke  — 2 specs, ~17s — sanity check the harness works
+#   e2e-calls  — all call + room scenarios, ~2-3 min
+#   e2e-all    — full suite incl. recordings + presence + observability
+#
+# Resource deps ensure the cluster is fully up before smoke runs.
+E2E_DEPS = [
+    'wsg-websocket-gateway-gateway',
+    'wsg-websocket-gateway-platform-api',
+    'frontend-dev',
+    'lvs-sfu',
+]
+local_resource(
+    'e2e-smoke',
+    cmd='cd e2e && npm test -- tests/smoke.spec.ts',
+    resource_deps=E2E_DEPS,
+    labels=['e2e'],
+    trigger_mode=TRIGGER_MODE_MANUAL,
+    auto_init=False,
+)
+local_resource(
+    'e2e-calls',
+    cmd='cd e2e && npm test -- tests/calls/ tests/rooms/',
+    resource_deps=E2E_DEPS,
+    labels=['e2e'],
+    trigger_mode=TRIGGER_MODE_MANUAL,
+    auto_init=False,
+)
+local_resource(
+    'e2e-all',
+    cmd='cd e2e && npm test',
+    resource_deps=E2E_DEPS,
+    labels=['e2e'],
+    trigger_mode=TRIGGER_MODE_MANUAL,
+    auto_init=False,
+)

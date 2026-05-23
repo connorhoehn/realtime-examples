@@ -45,6 +45,22 @@ Override the base URL when running against a non-default Vite port:
 PLAYWRIGHT_BASE_URL=http://localhost:5174 npm test
 ```
 
+### From Tilt UI
+
+The root `Tiltfile` exposes three manual-trigger resources under the
+`e2e` label — click the trigger icon in the Tilt UI:
+
+| Resource    | What it runs                              | ~Time |
+| ----------- | ----------------------------------------- | ----- |
+| `e2e-smoke` | `tests/smoke.spec.ts` only                | 17s   |
+| `e2e-calls` | All call + room scenarios                 | 2-3m  |
+| `e2e-all`   | Full suite (calls + rooms + recordings + presence + observability) | 5m+   |
+
+All three depend on the gateway/platform-api/frontend/lvs-sfu resources
+being healthy first, so a fresh `tilt up` won't fire them prematurely.
+None are `auto_init=True` — manual click only, to avoid running on
+every code change.
+
 ## Architecture
 
 - **Real cluster** — every test hits the real WS gateway, real
