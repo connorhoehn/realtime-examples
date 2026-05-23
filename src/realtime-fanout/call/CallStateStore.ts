@@ -169,18 +169,26 @@ export class RedisCallStateStore implements CallStateStore {
 
     async registerParticipant(callId: string, clientId: string, callerId: string, lobbyName: string, targetUserIds: string[]): Promise<void> {
         const callKey = this.callKey(callId);
+        const participantsKey = this.participantsKey(callId);
+        const clientKey = this.clientKey(clientId);
         // HSETNX is atomic + only-if-not-exists, so the first-write
         // values for callerId/lobby/targetUserIds win without a
         // racy hgetall→hset compare.
         await this.hsetnx(callKey, 'callerId', callerId);
         await this.hsetnx(callKey, 'lobbyName', lobbyName);
         await this.hsetnx(callKey, 'targetUserIds', JSON.stringify(targetUserIds));
-        await this.redis.sadd(this.participantsKey(callId), clientId);
-        await this.redis.sadd(this.clientKey(clientId), callId);
-        // Refresh TTLs.
+        await this.redis.sadd(participantsKey, clientId);
+        await this.redis.sadd(clientKey, callId);
+        // Refresh TTLs. Order matters here — set TTL on every key we
+        // wrote in this call so a concurrent `removeParticipant` that
+        // raced past its own SCARD/DEL window can't leave us with an
+        // orphaned key that has no expiry. If another node DEL'd the
+        // hash between our HSETNX and EXPIRE, EXPIRE on a missing key
+        // is a no-op (returns 0) — the next register attempt will
+        // recreate it, and the safety-net 4h TTL kicks in regardless.
         await this.redis.expire(callKey, TTL_SECONDS);
-        await this.redis.expire(this.participantsKey(callId), TTL_SECONDS);
-        await this.redis.expire(this.clientKey(clientId), TTL_SECONDS);
+        await this.redis.expire(participantsKey, TTL_SECONDS);
+        await this.redis.expire(clientKey, TTL_SECONDS);
     }
 
     private async hsetnx(key: string, field: string, value: string): Promise<unknown> {
@@ -191,23 +199,58 @@ export class RedisCallStateStore implements CallStateStore {
     }
 
     async removeParticipant(callId: string, clientId: string): Promise<{ remaining: number } | null> {
-        const existing = await this.redis.hgetall(this.callKey(callId));
+        const callKey = this.callKey(callId);
+        const participantsKey = this.participantsKey(callId);
+        const clientKey = this.clientKey(clientId);
+        const existing = await this.redis.hgetall(callKey);
         if (!existing || !existing.callerId) return null;
-        await this.redis.srem(this.participantsKey(callId), clientId);
-        await this.redis.srem(this.clientKey(clientId), callId);
-        const remaining = (await this.redis.smembers(this.participantsKey(callId))).length;
+        await this.redis.srem(participantsKey, clientId);
+        await this.redis.srem(clientKey, callId);
+        const remainingMembers = await this.redis.smembers(participantsKey);
+        const remaining = remainingMembers.length;
         if (remaining === 0) {
-            await this.redis.del(this.callKey(callId), this.participantsKey(callId));
+            // Race-safety re-check: between the SREM above and the DEL
+            // below another node could SADD a new participant. Without
+            // this second read we'd nuke a call that just got a fresh
+            // member, leaving a phantom entry in their clientKey. The
+            // re-check narrows the race; the safety-net 4h TTL closes
+            // anything we still get wrong.
+            const recheck = await this.redis.smembers(participantsKey);
+            if (recheck.length === 0) {
+                await this.redis.del(callKey, participantsKey);
+            } else {
+                // Peer rejoined mid-removal — keep the call alive and
+                // bump TTL so the new participant's expire wins.
+                await this.redis.expire(callKey, TTL_SECONDS);
+                await this.redis.expire(participantsKey, TTL_SECONDS);
+            }
+        } else {
+            // Partial removal — refresh TTL on the surviving keys so a
+            // long call (multi-hour support session) doesn't get reaped
+            // mid-conversation just because everyone is reading rather
+            // than churning membership.
+            await this.redis.expire(callKey, TTL_SECONDS);
+            await this.redis.expire(participantsKey, TTL_SECONDS);
         }
         return { remaining };
     }
 
     async getCall(callId: string): Promise<ActiveCallStateView | null> {
-        const hash = await this.redis.hgetall(this.callKey(callId));
+        const callKey = this.callKey(callId);
+        const participantsKey = this.participantsKey(callId);
+        const hash = await this.redis.hgetall(callKey);
         if (!hash || !hash.callerId) return null;
-        const participantClientIds = await this.redis.smembers(this.participantsKey(callId));
+        const participantClientIds = await this.redis.smembers(participantsKey);
         let targetUserIds: string[] = [];
         try { targetUserIds = JSON.parse(hash.targetUserIds || '[]'); } catch { /* */ }
+        // Bump TTL on read. Long calls (multi-hour) frequently have no
+        // membership churn — only metadata reads — and would otherwise
+        // be evicted by the 4h safety-net while users are still on
+        // them. Best-effort: a failed EXPIRE shouldn't block the read.
+        try {
+            await this.redis.expire(callKey, TTL_SECONDS);
+            await this.redis.expire(participantsKey, TTL_SECONDS);
+        } catch { /* */ }
         return {
             callerId: hash.callerId,
             lobbyName: hash.lobbyName ?? '',
@@ -217,7 +260,14 @@ export class RedisCallStateStore implements CallStateStore {
     }
 
     async getCallIdsByClient(clientId: string): Promise<string[]> {
-        return this.redis.smembers(this.clientKey(clientId));
+        const clientKey = this.clientKey(clientId);
+        const callIds = await this.redis.smembers(clientKey);
+        // Bump TTL on read so an idle-but-still-connected client's
+        // reverse-index doesn't expire out from under them. Best-effort.
+        if (callIds.length > 0) {
+            try { await this.redis.expire(clientKey, TTL_SECONDS); } catch { /* */ }
+        }
+        return callIds;
     }
 
     async forgetCall(callId: string): Promise<void> {

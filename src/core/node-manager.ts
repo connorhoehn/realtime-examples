@@ -38,6 +38,7 @@ class NodeManager {
     channelNodes: (channel: string) => string;
     nodeChannels: (nodeId: string) => string;
     nodeHeartbeat: (nodeId: string) => string;
+    userClients: (userId: string) => string;
   };
   channelNodesCache: Map<string, { nodes: string[]; expiry: number }>;
   CHANNEL_NODES_CACHE_TTL_MS: number;
@@ -60,6 +61,10 @@ class NodeManager {
       channelNodes: (channel: string) => `websocket:channel:${channel}:nodes`,
       nodeChannels: (nodeId: string) => `websocket:node:${nodeId}:channels`,
       nodeHeartbeat: (nodeId: string) => `websocket:node:${nodeId}:heartbeat`,
+      // wsg cross-node userId index: HSET userClients(userId) <clientId> <nodeId>
+      // Hash form chosen over set-of-JSON so per-client removal stays O(1) via
+      // HDEL and the resulting lookup is a single HGETALL per userId.
+      userClients: (userId: string) => `websocket:user:${userId}:clients`,
     };
 
     // Local in-memory cache for channel -> nodes mapping to reduce Redis SMEMBERS calls.
@@ -251,6 +256,98 @@ class NodeManager {
     } catch (error: any) {
       this.logger.error('Failed to unregister client', { clientId, errorMessage: error && error.message });
     }
+  }
+
+  /**
+   * Cross-node userId → clientId index — write side.
+   *
+   * Adds `clientId → nodeId` to the per-user hash so any node can resolve
+   * the set of connected clients for a given userId. Called by
+   * MessageRouter.registerLocalClient after authentication has populated
+   * `metadata.userContext.userId`. Idempotent — repeated calls overwrite
+   * the same field.
+   *
+   * Standalone mode (no Redis): no-op; the local in-memory scan in
+   * MessageRouter.getClientsByUserId still works for the single-pod path.
+   */
+  async addUserClient(userId: string, clientId: string): Promise<void> {
+    if (!this.redis) return;
+    if (typeof userId !== 'string' || userId.length === 0) return;
+    if (typeof clientId !== 'string' || clientId.length === 0) return;
+    try {
+      await this.redis.hSet(this.keys.userClients(userId), clientId, this.nodeId);
+      this.logger.debug('Added user→client mapping', { userId, clientId, nodeId: this.nodeId });
+    } catch (error: any) {
+      this.logger.error('Failed to add user→client mapping', {
+        userId,
+        clientId,
+        errorMessage: error && error.message,
+      });
+    }
+  }
+
+  /**
+   * Cross-node userId → clientId index — remove side.
+   *
+   * Removes `clientId` from the per-user hash. Called on disconnect.
+   * Safe to call when the entry no longer exists (HDEL returns 0).
+   */
+  async removeUserClient(userId: string, clientId: string): Promise<void> {
+    if (!this.redis) return;
+    if (typeof userId !== 'string' || userId.length === 0) return;
+    if (typeof clientId !== 'string' || clientId.length === 0) return;
+    try {
+      await this.redis.hDel(this.keys.userClients(userId), clientId);
+      this.logger.debug('Removed user→client mapping', { userId, clientId, nodeId: this.nodeId });
+    } catch (error: any) {
+      this.logger.error('Failed to remove user→client mapping', {
+        userId,
+        clientId,
+        errorMessage: error && error.message,
+      });
+    }
+  }
+
+  /**
+   * Cross-node userId → clientId index — read side.
+   *
+   * Returns every `{ userId, clientId, nodeId }` triple currently
+   * registered for any of `userIds`. Includes entries from this node
+   * and all peer nodes. Standalone mode returns an empty array (callers
+   * fall back to the local in-memory scan).
+   *
+   * The downstream `MessageRouter.sendToClient(clientId, ...)` already
+   * routes cross-node via the per-node `websocket:direct:<nodeId>`
+   * Redis pub/sub channel (see message-router.ts:973–1020), so we do
+   * NOT need a new inbox channel — the cross-replica routing falls
+   * out of returning a clientId whose nodeId is not ours.
+   */
+  async getClientsForUsers(
+    userIds: string[],
+  ): Promise<Array<{ userId: string; clientId: string; nodeId: string }>> {
+    if (!this.redis) return [];
+    if (!Array.isArray(userIds) || userIds.length === 0) return [];
+    const out: Array<{ userId: string; clientId: string; nodeId: string }> = [];
+    for (const userId of userIds) {
+      if (typeof userId !== 'string' || userId.length === 0) continue;
+      try {
+        const entries: Record<string, string> = await this.redis.hGetAll(
+          this.keys.userClients(userId),
+        );
+        if (!entries) continue;
+        for (const [clientId, nodeId] of Object.entries(entries)) {
+          if (typeof clientId === 'string' && typeof nodeId === 'string') {
+            out.push({ userId, clientId, nodeId });
+          }
+        }
+      } catch (error: any) {
+        this.logger.error('Failed to read user→client mapping', {
+          userId,
+          errorMessage: error && error.message,
+        });
+      }
+    }
+    return out;
   }
 
   /**

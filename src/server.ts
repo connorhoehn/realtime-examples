@@ -765,15 +765,19 @@ class DistributedWebSocketServer {
                 };
             },
         } : undefined;
-        // P5.2 — augment the messageRouter with a userId-by-clientId
-        // accessor for sibling-tab `accepted` fan-out. Same localClients
-        // lookup the authorize hook above uses; centralized here so
-        // CallService doesn't duplicate the metadata access pattern.
+        // P5.2 — sibling-tab `accepted` fan-out needs a sync
+        // `getUserIdForClient(clientId)` accessor. Lane 2 fix:
+        // MessageRouter now exposes a cross-node-aware version (local
+        // lookup first, then a pub/sub-fed mirror for clients on peer
+        // nodes), so no per-server override is needed. The local-only
+        // override previously here silently broke sibling-tab dismiss
+        // whenever the accepter and their other tabs landed on
+        // different replicas. Reference kept for parity with the
+        // authorize hook below which still reaches into localClients
+        // directly (that hook is correct to be local-only — authorize
+        // gates the SENDING client which is by definition on this
+        // node).
         const callRouterWithUserLookup: any = this.messageRouter;
-        callRouterWithUserLookup.getUserIdForClient = (clientId: string) => {
-            const entry: any = (this.messageRouter as any).localClients?.get?.(clientId);
-            return entry?.metadata?.userContext?.userId ?? null;
-        };
         // W11 — Redis-backed CallStateStore. When Redis is wired, peer
         // nodes + restarts see consistent call membership instead of
         // each replica owning its own in-memory Map. Falls back to

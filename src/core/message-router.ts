@@ -75,6 +75,14 @@ const { JsonSchemaValidator } = require('distributed-core/messaging-queue') as {
 const CHANNEL_SEQUENCES_TTL_MS = 5 * 60 * 1000; // 5 min idle TTL
 const CHANNEL_SEQUENCES_SWEEP_INTERVAL_MS = 60 * 1000; // sweep every 60s
 
+// ---- Lane 2: cross-node clientId↔userId mirror topic ---------------------
+// Single dedicated Redis pub/sub channel for every node to learn about
+// authenticated client connects/disconnects on peer nodes. Keeps the sync
+// `getUserIdForClient(clientId)` lookup cross-node-aware without forcing
+// callers (CallService.handleCallEvent for `accepted` sibling-tab fan-out)
+// to switch to an async-aware contract.
+const USER_CLIENT_TOPIC = 'websocket:user-client:mirror';
+
 class MessageRouter {
   nodeManager: any;
   redisPublisher: any;
@@ -154,6 +162,12 @@ class MessageRouter {
   // Supplements (never replaces) static channel handling — unknown channels
   // always get null and fall through to existing defaults.
   _channelConfigs: Map<string, import('../control-plane/types').RealtimeChannelConfig>;
+  // Lane 2: cross-node clientId → userId mirror. Populated from local
+  // registrations + a cluster-wide pub/sub fan-out so any node can
+  // resolve any client's authed userId synchronously. See constructor
+  // for the why; see _publishUserClientChange + handleUserClientEvent
+  // for the wiring.
+  _userIdMirror: Map<string, string>;
 
   constructor(nodeManager: any, redisPublisher: any, redisSubscriber: any, logger: any, sessionService: any = null, pubSub: any = null) {
     this.nodeManager = nodeManager;
@@ -261,6 +275,18 @@ class MessageRouter {
       thrown: 0,
     };
 
+    // ---- Lane 2: cross-node clientId → userId mirror -----------------
+    // CallService needs a synchronous `getUserIdForClient(clientId)` for
+    // sibling-tab `accepted` fan-out (so OTHER tabs of the accepter stop
+    // ringing). Local lookups hit `localClients.get(clientId)?.metadata`
+    // and were the original implementation. That broke across nodes —
+    // when the accepter was on node A and their other tabs on node B,
+    // node A's lookup returned null and node B's tabs never got the
+    // dismiss. This mirror is populated by a small pub/sub fan-out
+    // (`USER_CLIENT_TOPIC`) so every node has a fast in-memory view of
+    // every authenticated {clientId → userId} in the cluster.
+    this._userIdMirror = new Map();
+
     this.setupRedisHealthMonitoring();
     this.setupNodeMessageHandlers();
     this._startChannelSequencesSweeper();
@@ -350,6 +376,24 @@ class MessageRouter {
     // Register with node manager
     this.nodeManager.registerClient(clientId, metadata);
 
+    // Cross-node userId → clientId index. Authenticated connections carry
+    // `metadata.userContext.userId`; anonymous connections skip the index
+    // entirely (they cannot be targeted by userId routing anyway). Best-effort
+    // — failures are swallowed inside addUserClient so a Redis blip cannot
+    // break a connect.
+    const userId = metadata && metadata.userContext && metadata.userContext.userId;
+    if (typeof userId === 'string' && userId.length > 0
+        && typeof this.nodeManager.addUserClient === 'function') {
+      // Fire-and-forget — the call is best-effort and we don't want to make
+      // registerLocalClient async (it would cascade into server.ts boot path).
+      void this.nodeManager.addUserClient(userId, clientId);
+      // Lane 2: populate the local-side mirror immediately + publish to
+      // peers so their mirrors see this client too. Keeps the sync
+      // `getUserIdForClient(clientId)` lookup cross-node-aware.
+      this._userIdMirror.set(clientId, userId);
+      void this._publishUserClientChange('add', clientId, userId);
+    }
+
     this.logger.debug('Registered local client', { clientId });
   }
 
@@ -417,6 +461,10 @@ class MessageRouter {
         this.logger.warn('Cleanup failures for client', { clientId, failures });
       }
 
+      // Pull userId BEFORE we delete the local entry — needed for the
+      // cross-node userId index cleanup below.
+      const userId = client.metadata && client.metadata.userContext && client.metadata.userContext.userId;
+
       this.localClients.delete(clientId);
       this.rateLimiter.removeClient(clientId);
 
@@ -424,6 +472,29 @@ class MessageRouter {
         await this.nodeManager.unregisterClient(clientId);
       } catch (error: any) {
         this.logger.warn('Failed to unregister client from node manager', { clientId, errorMessage: error && error.message });
+      }
+
+      // Drop the cross-node userId → clientId entry. Best-effort; failures
+      // are logged inside removeUserClient and do not abort the disconnect.
+      if (typeof userId === 'string' && userId.length > 0
+          && typeof this.nodeManager.removeUserClient === 'function') {
+        try {
+          await this.nodeManager.removeUserClient(userId, clientId);
+        } catch (error: any) {
+          this.logger.warn('Failed to drop user→client mapping on disconnect', {
+            clientId,
+            userId,
+            errorMessage: error && error.message,
+          });
+        }
+      }
+
+      // Lane 2: drop the local mirror entry + publish removal to peers.
+      // Always attempted (even when userId is missing, the local cache
+      // may still hold a stale entry from a previous register attempt).
+      this._userIdMirror.delete(clientId);
+      if (typeof userId === 'string' && userId.length > 0) {
+        void this._publishUserClientChange('remove', clientId, userId);
       }
 
       this.logger.debug('Unregistered local client', { clientId });
@@ -1136,10 +1207,116 @@ class MessageRouter {
         );
       }
 
+      // Lane 2: subscribe to the cross-node clientId↔userId mirror feed.
+      // Used by CallService.handleCallEvent's sibling-tab accepted fan-out
+      // (`getUserIdForClient(clientId)` must work for clients on peer
+      // nodes too). Best-effort: a Redis subscribe failure here only
+      // degrades cross-node mirror freshness — local lookups still work
+      // via `localClients`. Only wired when pubSub is available; the
+      // raw-redis path skipped because this topic is multiplexed across
+      // all nodes and pubSub already handles the message-router fan-out
+      // contract.
+      if (this.pubSub) {
+        try {
+          const subId = this.pubSub.subscribe(USER_CLIENT_TOPIC, (_topic: string, payload: unknown) => {
+            this.handleUserClientEvent(payload as string);
+          });
+          this._pubSubSubscriptionIds.set(USER_CLIENT_TOPIC, subId);
+        } catch (e: any) {
+          this.logger.warn('user-client mirror subscribe failed', { errorMessage: e && e.message });
+        }
+      }
+
       this.logger.info('Node message handlers setup', { nodeId: this.nodeManager.nodeId });
     } catch (error: any) {
       this.logger.error('Failed to setup node message handlers:', error);
     }
+  }
+
+  /**
+   * Lane 2: publish a user-client membership change to peer nodes so
+   * their `_userIdMirror` stays current. Best-effort — Redis hiccup
+   * shouldn't block a connect/disconnect. The local mirror is updated
+   * by the caller before this fires, so the publishing node always
+   * sees its own changes immediately even if the publish times out.
+   */
+  async _publishUserClientChange(
+    op: 'add' | 'remove',
+    clientId: string,
+    userId: string,
+  ): Promise<void> {
+    if (!this.pubSub && !this.redisPublisher) return;
+    try {
+      const payload = JSON.stringify({
+        op,
+        clientId,
+        userId,
+        fromNode: this.nodeManager && this.nodeManager.nodeId,
+      });
+      await withOperationTimeout(
+        this.pubSub
+          ? () => this.pubSub.publish(USER_CLIENT_TOPIC, payload)
+          : () => this.redisPublisher.publish(USER_CLIENT_TOPIC, payload),
+        REDIS_PUBLISH_TIMEOUT_MS,
+      );
+    } catch (e: any) {
+      // Mirror staleness is a degradation, not a hard failure.
+      this.logger.debug && this.logger.debug('user-client mirror publish failed', {
+        op,
+        clientId,
+        errorMessage: e && e.message,
+      });
+    }
+  }
+
+  /**
+   * Lane 2: apply a remote user-client membership change to the local
+   * mirror. Skips events we originated (we already updated the mirror
+   * locally before publishing) so we never thrash an entry that a
+   * concurrent local register may have re-set. Malformed payloads are
+   * dropped silently — the mirror is best-effort.
+   */
+  handleUserClientEvent(payload: string): void {
+    let evt: { op?: string; clientId?: string; userId?: string; fromNode?: string };
+    try {
+      evt = JSON.parse(payload);
+    } catch {
+      return;
+    }
+    if (!evt || typeof evt.clientId !== 'string' || evt.clientId.length === 0) return;
+    if (typeof evt.fromNode === 'string' && evt.fromNode === (this.nodeManager && this.nodeManager.nodeId)) {
+      return; // own event — already mirrored locally
+    }
+    if (evt.op === 'add' && typeof evt.userId === 'string' && evt.userId.length > 0) {
+      this._userIdMirror.set(evt.clientId, evt.userId);
+    } else if (evt.op === 'remove') {
+      this._userIdMirror.delete(evt.clientId);
+    }
+  }
+
+  /**
+   * Lane 2: resolve the authenticated userId for any connected client
+   * in the cluster. Synchronous on purpose — CallService's sibling-tab
+   * fan-out (`accepted` handler) calls this without awaiting and the
+   * signature is contractually `string | null`.
+   *
+   * Lookup order:
+   *   1. Local `localClients` — authoritative for clients on this node.
+   *   2. `_userIdMirror` — populated by the pub/sub fan-out, gives
+   *      cross-node visibility without a Redis round-trip.
+   *
+   * Returns null when the clientId is unknown OR the connection is
+   * anonymous (no userContext.userId — never written to the mirror).
+   */
+  getUserIdForClient(clientId: string): string | null {
+    const local: any = this.localClients.get(clientId);
+    const localUserId = local && local.metadata && local.metadata.userContext
+      && local.metadata.userContext.userId;
+    if (typeof localUserId === 'string' && localUserId.length > 0) {
+      return localUserId;
+    }
+    const mirrored = this._userIdMirror.get(clientId);
+    return typeof mirrored === 'string' && mirrored.length > 0 ? mirrored : null;
   }
 
   /**
@@ -1844,24 +2021,82 @@ class MessageRouter {
 
   /**
    * Resolve clientIds for a set of authenticated userIds.
+   *
+   * Cross-node aware: returns every connected client (local or on a peer
+   * node) authenticated as any of `userIds`, excluding `excludeClientId`.
+   * Each match carries the owning `nodeId` so callers know whether the
+   * downstream `sendToClient(clientId, ...)` will short-circuit locally
+   * or fan out through the per-node direct-message Redis pub/sub channel
+   * (`websocket:direct:<nodeId>`) — see `sendToClient` for that routing.
+   *
+   * Returns:
+   *   { clientId, userId, nodeId }[]
+   *
+   * BREAKING: was previously synchronous and lacked `nodeId`. All call
+   * sites must `await` and tolerate the extra field (additive — old
+   * { clientId, userId } consumers keep working).
+   *
+   * Behaviour by mode:
+   *   - Redis attached (multi-pod): reads the `websocket:user:<u>:clients`
+   *     hash and merges with the local in-memory scan (so unauthenticated
+   *     anonymous local clients are still seen — they never write to the
+   *     index — and the local fastpath stays fast for the common case).
+   *   - Standalone (no Redis): returns only the local in-memory scan.
    */
-  getClientsByUserId(userIds: string[], excludeClientId: string | null = null): Array<{ clientId: string; userId: string }> {
-    const out: Array<{ clientId: string; userId: string }> = [];
-    if (!Array.isArray(userIds) || userIds.length === 0) return out;
+  async getClientsByUserId(
+    userIds: string[],
+    excludeClientId: string | null = null,
+  ): Promise<Array<{ clientId: string; userId: string; nodeId: string }>> {
+    if (!Array.isArray(userIds) || userIds.length === 0) return [];
     const wanted = new Set<string>();
     for (const id of userIds) {
       if (typeof id === 'string' && id.length) wanted.add(id);
     }
-    if (wanted.size === 0) return out;
+    if (wanted.size === 0) return [];
 
+    // Dedupe by clientId so the same client cannot appear twice when a
+    // local entry also shows up in the Redis hash (which is the normal
+    // case — every local client also writes to the index).
+    const byClient = new Map<string, { clientId: string; userId: string; nodeId: string }>();
+    const localNodeId = this.nodeManager && this.nodeManager.nodeId;
+
+    // Local in-memory pass — authoritative for this node's clients and a
+    // catch-all for connections that never wrote to the index (e.g. tests
+    // that mock nodeManager without addUserClient).
     this.localClients.forEach((client: any, clientId: string) => {
       if (clientId === excludeClientId) return;
       const ctx = client && client.metadata && client.metadata.userContext;
       if (ctx && wanted.has(ctx.userId)) {
-        out.push({ clientId, userId: ctx.userId });
+        byClient.set(clientId, { clientId, userId: ctx.userId, nodeId: localNodeId });
       }
     });
-    return out;
+
+    // Cross-node pass via the Redis-backed userId index. Missing helper
+    // (standalone mode or a test that mocks nodeManager) → skip; the local
+    // pass above is the correct answer for single-pod.
+    if (typeof this.nodeManager.getClientsForUsers === 'function') {
+      try {
+        const remote = await this.nodeManager.getClientsForUsers(Array.from(wanted));
+        for (const entry of remote as Array<{ userId: string; clientId: string; nodeId: string }>) {
+          if (!entry || !entry.clientId) continue;
+          if (entry.clientId === excludeClientId) continue;
+          // Prefer the local view (already includes the authoritative
+          // ws+metadata) over the Redis snapshot for the same clientId.
+          if (byClient.has(entry.clientId)) continue;
+          byClient.set(entry.clientId, {
+            clientId: entry.clientId,
+            userId: entry.userId,
+            nodeId: entry.nodeId,
+          });
+        }
+      } catch (error: any) {
+        this.logger.warn('getClientsByUserId: cross-node lookup failed', {
+          errorMessage: error && error.message,
+        });
+      }
+    }
+
+    return Array.from(byClient.values());
   }
 
   /**
@@ -1940,6 +2175,18 @@ class MessageRouter {
       await this._channelSequencesSweepTimer.stop();
       this._channelSequencesSweepTimer = null;
     }
+
+    // Lane 2: unsubscribe from the user-client mirror feed + drop the
+    // local mirror so a hot-reloaded router doesn't accumulate stale
+    // entries from the previous incarnation.
+    if (this.pubSub) {
+      const subId = this._pubSubSubscriptionIds.get(USER_CLIENT_TOPIC);
+      if (subId) {
+        try { this.pubSub.unsubscribe(subId); } catch { /* */ }
+        this._pubSubSubscriptionIds.delete(USER_CLIENT_TOPIC);
+      }
+    }
+    this._userIdMirror.clear();
 
     this.localClients.clear();
     this.subscribedChannels.clear();
