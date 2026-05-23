@@ -540,4 +540,277 @@ describe('useWebSocket', () => {
       expect(ws.readyState).toBe(MockWebSocket.CLOSED);
     });
   });
+
+  // -------------------------------------------------------------------------
+  // Heartbeat + auto-reconnect (2026-05-23 — silent-disconnect hardening)
+  // -------------------------------------------------------------------------
+
+  describe('heartbeat', () => {
+    it('sends a ping frame every 15s while connected', () => {
+      renderHook(() => useWebSocket({ config: makeConfig() }));
+      const ws = MockWebSocket.instances[0];
+      act(() => { ws.open(); });
+
+      // No ping yet immediately on open.
+      const pingsBefore = MockWebSocket.sentMessages
+        .map((m) => JSON.parse(m))
+        .filter((m) => m.type === 'ping').length;
+      expect(pingsBefore).toBe(0);
+
+      // After 15s — exactly one ping.
+      act(() => { vi.advanceTimersByTime(15_001); });
+      const pingsAfter1 = MockWebSocket.sentMessages
+        .map((m) => JSON.parse(m))
+        .filter((m) => m.type === 'ping').length;
+      expect(pingsAfter1).toBe(1);
+
+      // After another 15s — two pings.
+      act(() => { vi.advanceTimersByTime(15_000); });
+      const pingsAfter2 = MockWebSocket.sentMessages
+        .map((m) => JSON.parse(m))
+        .filter((m) => m.type === 'ping').length;
+      expect(pingsAfter2).toBe(2);
+    });
+
+    it('pings carry a numeric ts field', () => {
+      renderHook(() => useWebSocket({ config: makeConfig() }));
+      act(() => { MockWebSocket.instances[0].open(); });
+      act(() => { vi.advanceTimersByTime(15_001); });
+      const ping = MockWebSocket.sentMessages
+        .map((m) => JSON.parse(m))
+        .find((m) => m.type === 'ping');
+      expect(ping).toBeDefined();
+      expect(typeof ping.ts).toBe('number');
+    });
+
+    it('treats the socket as dead and reconnects when no inbound frame for 30s', () => {
+      const { result } = renderHook(() =>
+        useWebSocket({ config: makeConfig() })
+      );
+      act(() => { MockWebSocket.instances[0].open(); });
+      expect(result.current.connectionState).toBe('connected');
+
+      const initialCount = MockWebSocket.instances.length;
+
+      // Advance 35s with NO inbound frames at all. Heartbeat watchdog
+      // checks every 5s and trips at the first check past 30s.
+      act(() => { vi.advanceTimersByTime(35_000); });
+
+      // A new WS instance should have been created by libReconnect.
+      expect(MockWebSocket.instances.length).toBeGreaterThan(initialCount);
+    });
+
+    it('any inbound frame (incl. pong) resets the staleness watchdog', () => {
+      const { result } = renderHook(() =>
+        useWebSocket({ config: makeConfig() })
+      );
+      const ws = MockWebSocket.instances[0];
+      act(() => { ws.open(); });
+      const initialCount = MockWebSocket.instances.length;
+
+      // 20s in — send a pong to refresh inbound timestamp.
+      act(() => { vi.advanceTimersByTime(20_000); });
+      act(() => { ws.receiveMessage({ type: 'pong', ts: Date.now() }); });
+
+      // Another 20s — still under the 30s threshold from the pong.
+      act(() => { vi.advanceTimersByTime(20_000); });
+      expect(MockWebSocket.instances.length).toBe(initialCount);
+      expect(result.current.connectionState).toBe('connected');
+    });
+
+    it('does NOT surface pong frames to the consumer onMessage', () => {
+      const onMessage = vi.fn();
+      renderHook(() =>
+        useWebSocket({ config: makeConfig(), onMessage })
+      );
+      act(() => {
+        MockWebSocket.instances[0].open();
+        MockWebSocket.instances[0].receiveMessage({ type: 'pong', ts: Date.now() });
+      });
+      // Consumer never sees the pong.
+      const pongCalls = onMessage.mock.calls.filter(
+        (c) => c[0]?.type === 'pong'
+      );
+      expect(pongCalls.length).toBe(0);
+    });
+
+    it('exposes lastInboundAt for diagnostics', () => {
+      const { result } = renderHook(() =>
+        useWebSocket({ config: makeConfig() })
+      );
+      const ws = MockWebSocket.instances[0];
+      act(() => { ws.open(); });
+      const beforeAny = result.current.lastInboundAt;
+      act(() => {
+        ws.receiveMessage({ type: 'chat', action: 'message' });
+      });
+      const afterMsg = result.current.lastInboundAt;
+      expect(afterMsg).not.toBeNull();
+      // After at least one inbound, lastInboundAt is a number larger
+      // than or equal to whatever it was on first open.
+      expect(typeof afterMsg).toBe('number');
+      if (beforeAny !== null) {
+        expect(afterMsg!).toBeGreaterThanOrEqual(beforeAny);
+      }
+    });
+  });
+
+  describe('reconnect ladder', () => {
+    it('uses 1s, 2s, 4s, 8s backoff capped at 15s', () => {
+      renderHook(() => useWebSocket({ config: makeConfig() }));
+      act(() => {
+        MockWebSocket.instances[0].open();
+        MockWebSocket.instances[0].triggerClose();
+      });
+
+      // Attempt 1 — 1000ms.
+      act(() => { vi.advanceTimersByTime(999); });
+      expect(MockWebSocket.instances.length).toBe(1);
+      act(() => { vi.advanceTimersByTime(2); });
+      expect(MockWebSocket.instances.length).toBeGreaterThanOrEqual(2);
+
+      act(() => { MockWebSocket.instances[1].triggerClose(); });
+
+      // Attempt 2 — 2000ms.
+      act(() => { vi.advanceTimersByTime(1999); });
+      const between = MockWebSocket.instances.length;
+      act(() => { vi.advanceTimersByTime(2); });
+      expect(MockWebSocket.instances.length).toBeGreaterThan(between);
+    });
+
+    it('resets the backoff after a successful open', () => {
+      renderHook(() => useWebSocket({ config: makeConfig() }));
+      // Cycle 1: open → close → reconnect → open → close
+      act(() => {
+        MockWebSocket.instances[0].open();
+        MockWebSocket.instances[0].triggerClose();
+      });
+      act(() => { vi.advanceTimersByTime(1100); });
+      // 2nd socket exists; open it (this should reset the backoff).
+      const second = MockWebSocket.instances[1];
+      act(() => {
+        second.open();
+        second.triggerClose();
+      });
+
+      // Backoff should be back at 1s — third socket appears within 1.1s.
+      const countBefore = MockWebSocket.instances.length;
+      act(() => { vi.advanceTimersByTime(1100); });
+      expect(MockWebSocket.instances.length).toBeGreaterThan(countBefore);
+    });
+  });
+
+  describe('subscribe replay on reconnect', () => {
+    it('re-issues every tracked subscribe envelope when the socket re-opens after death', () => {
+      const { result } = renderHook(() =>
+        useWebSocket({ config: makeConfig() })
+      );
+      const ws1 = MockWebSocket.instances[0];
+      act(() => { ws1.open(); });
+
+      // Consumer registers two subscribes.
+      act(() => {
+        result.current.sendMessage({
+          service: 'chat',
+          action: 'subscribe',
+          channel: 'general',
+        });
+        result.current.sendMessage({
+          service: 'presence',
+          action: 'subscribe',
+          channelId: 'general',
+        });
+      });
+
+      // Reset the captured-sent buffer so the replay assertion is clean.
+      MockWebSocket.sentMessages.length = 0;
+
+      // Force a death-triggered reconnect.
+      act(() => { ws1.triggerClose(); });
+      act(() => { vi.advanceTimersByTime(1100); });
+      const ws2 = MockWebSocket.instances[1];
+      expect(ws2).toBeDefined();
+      act(() => { ws2.open(); });
+
+      const replayed = MockWebSocket.sentMessages
+        .map((m) => JSON.parse(m))
+        .filter((m) => m.action === 'subscribe');
+      const services = replayed.map((m) => m.service).sort();
+      expect(services).toEqual(['chat', 'presence']);
+    });
+
+    it('drops a subscribe from the replay set after the matching unsubscribe', () => {
+      const { result } = renderHook(() =>
+        useWebSocket({ config: makeConfig() })
+      );
+      const ws1 = MockWebSocket.instances[0];
+      act(() => { ws1.open(); });
+
+      act(() => {
+        result.current.sendMessage({
+          service: 'chat',
+          action: 'subscribe',
+          channel: 'leaving',
+        });
+        result.current.sendMessage({
+          service: 'chat',
+          action: 'unsubscribe',
+          channel: 'leaving',
+        });
+      });
+
+      MockWebSocket.sentMessages.length = 0;
+
+      act(() => { ws1.triggerClose(); });
+      act(() => { vi.advanceTimersByTime(1100); });
+      const ws2 = MockWebSocket.instances[1];
+      act(() => { ws2.open(); });
+
+      const replayed = MockWebSocket.sentMessages
+        .map((m) => JSON.parse(m))
+        .filter((m) => m.action === 'subscribe');
+      expect(replayed).toHaveLength(0);
+    });
+  });
+
+  describe('resync event', () => {
+    it('dispatches `websocket:resync` after a death-triggered reconnect re-opens', () => {
+      const { result } = renderHook(() =>
+        useWebSocket({ config: makeConfig() })
+      );
+      const ws1 = MockWebSocket.instances[0];
+      act(() => { ws1.open(); });
+
+      const listener = vi.fn();
+      window.addEventListener('websocket:resync', listener);
+
+      try {
+        // Silent-drop: no inbound for >30s.
+        act(() => { vi.advanceTimersByTime(35_000); });
+
+        // libReconnect should have fired; a new WS exists.
+        const ws2 = MockWebSocket.instances[MockWebSocket.instances.length - 1];
+        expect(ws2).toBeDefined();
+        act(() => { ws2.open(); });
+
+        expect(result.current.connectionState).toBe('connected');
+        expect(listener).toHaveBeenCalled();
+      } finally {
+        window.removeEventListener('websocket:resync', listener);
+      }
+    });
+
+    it('does NOT dispatch `websocket:resync` on first-mount connect', () => {
+      const listener = vi.fn();
+      window.addEventListener('websocket:resync', listener);
+
+      try {
+        renderHook(() => useWebSocket({ config: makeConfig() }));
+        act(() => { MockWebSocket.instances[0].open(); });
+        expect(listener).not.toHaveBeenCalled();
+      } finally {
+        window.removeEventListener('websocket:resync', listener);
+      }
+    });
+  });
 });

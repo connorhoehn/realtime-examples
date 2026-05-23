@@ -1624,6 +1624,28 @@ class DistributedWebSocketServer {
             const startTime = Date.now();
             this._metrics.messagesReceived++;
 
+            // ---- Heartbeat frame fast-path ---------------------------------
+            // The client sends `{ type: 'ping', ts: <number> }` every 15s as
+            // a JSON-level heartbeat (distinct from the WS-level ping/pong
+            // the lib already speaks). Echo with `{ type: 'pong', ts }` so
+            // the client can detect silent half-open sockets. Handled here,
+            // BEFORE validateAndRateLimit, because the validator requires
+            // a `service` + `action` shape that pings don't carry.
+            try {
+                const parsed = typeof rawMessage === 'string'
+                    ? JSON.parse(rawMessage)
+                    : rawMessage;
+                if (parsed && typeof parsed === 'object' && parsed.type === 'ping') {
+                    this.sendToClient(clientId, {
+                        type: 'pong',
+                        ts: typeof parsed.ts === 'number' ? parsed.ts : Date.now(),
+                    });
+                    return;
+                }
+            } catch {
+                // Not JSON / not our shape — fall through to normal validator.
+            }
+
             const message = await this.messageRouter.validateAndRateLimit(clientId, rawMessage);
 
             if (!message) {

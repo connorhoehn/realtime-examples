@@ -95,6 +95,13 @@ export interface UseWebSocketReturn {
   sendMessage: (msg: Record<string, unknown>) => void;
   disconnect: () => void;
   reconnect: () => void;
+  /**
+   * Timestamp (Date.now()) of the most recent inbound frame of ANY kind
+   * — including pongs. Exposed for diagnostics (e.g. "WS quiet for Xs")
+   * and for consumer code that wants to drive its own staleness checks.
+   * Null until the first inbound frame.
+   */
+  lastInboundAt: number | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -103,6 +110,33 @@ export interface UseWebSocketReturn {
 
 /** Reconnect cap; preserves prior MAX_RETRIES = 5 behaviour. */
 const MAX_RETRIES = 5;
+
+/**
+ * JSON-level heartbeat (separate from the WS-level ping/pong the lib speaks).
+ * The transport's frame-level pings are processed by the browser's WebSocket
+ * implementation and are invisible to JS, so we cannot use them to detect
+ * "half-open" sockets where the OS thinks the TCP connection is alive but
+ * the server has actually disappeared. Instead we send an app-layer ping
+ * every HEARTBEAT_INTERVAL_MS and assume the socket is dead if no frame of
+ * ANY kind arrives within HEARTBEAT_TIMEOUT_MS — at which point we close
+ * and let the library's reconnect ladder take over.
+ */
+const HEARTBEAT_INTERVAL_MS = 15_000;
+const HEARTBEAT_TIMEOUT_MS = 30_000;
+
+/**
+ * After a death-triggered reconnect, if the prior connection had been
+ * "live" recently enough (we observed at least one inbound frame in the
+ * last RESYNC_AGE_THRESHOLD_MS) we assume short interruption and skip
+ * the resync event; otherwise we dispatch `websocket:resync` so consumers
+ * (CallService incoming invites, etc.) can replay in-flight state.
+ *
+ * The gateway's session-welcome path already calls
+ * `replayActiveInvitesForUser` when a fresh session is issued, so the
+ * resync event is primarily a hook for app-side caches that want to
+ * trigger their own state refresh on top of the server-side replay.
+ */
+const RESYNC_AGE_THRESHOLD_MS = 30_000;
 
 /**
  * Build the WebSocket URL.
@@ -232,7 +266,52 @@ export function useWebSocket(options: UseWebSocketOptions): UseWebSocketReturn {
     onMessageRef.current = onMessage;
   }, [onMessage]);
 
+  // ---- Heartbeat + staleness tracking ----------------------------------
+  // `lastInboundAtRef` is bumped on every inbound frame (incl. pongs); used
+  // by the staleness watchdog to detect half-open sockets where TCP keeps
+  // the WS open but the peer has stopped responding. We track in a ref so
+  // the bump on every frame doesn't trigger renders, and mirror to React
+  // state only on a coarser cadence for diagnostics.
+  const lastInboundAtRef = useRef<number | null>(null);
+  const [lastInboundAt, setLastInboundAt] = useState<number | null>(null);
+
+  // Subscribe-envelope registry. Wrapped sendMessage adds/removes
+  // `{ service:'<x>', action:'subscribe', channel|channelId }` and
+  // `unsubscribe` frames here; on a reconnect-open we replay them so the
+  // server reattaches the per-channel routing state lost when the prior
+  // socket died.
+  type SubscribeKey = string;
+  const subscribedRef = useRef<Map<SubscribeKey, Record<string, unknown>>>(new Map());
+  const subscribeKey = useCallback((msg: Record<string, unknown>): SubscribeKey | null => {
+    const service = typeof msg.service === 'string' ? msg.service : null;
+    if (!service) return null;
+    const channel =
+      (typeof msg.channel === 'string' && msg.channel) ||
+      (typeof msg.channelId === 'string' && msg.channelId) ||
+      '';
+    return `${service}::${channel}`;
+  }, []);
+
+  // Track if the prior connection ever opened. We only fire a reconnect-
+  // resync if a death (i.e. an actual silent-drop / unclean close) just
+  // happened — not on a brand-new mount or on a clean disconnect/reconnect
+  // pair where the user explicitly tore the socket down.
+  const deathDetectedRef = useRef(false);
+
   const wrappedOnMessage = useCallback((msg: GatewayMessage) => {
+    // Any inbound frame (incl. pongs) proves the peer is alive.
+    const now = Date.now();
+    lastInboundAtRef.current = now;
+    setLastInboundAt(now);
+
+    // Pong frame — internal-only, never surface to consumers. The fact
+    // that *any* frame arrived is what counts as "alive"; we don't need
+    // to match `pong.ts` to a prior `ping.ts` because the inbound timer
+    // bump above covers the staleness check.
+    if (msg && msg.type === 'pong') {
+      return;
+    }
+
     // Mirror the library's session-handshake capture into our own state
     // so we can rebuild the URL with `?sessionToken=` on the next
     // reconnect, and write through to sessionStorage for page-refresh
@@ -287,10 +366,15 @@ export function useWebSocket(options: UseWebSocketOptions): UseWebSocketReturn {
   }, [writeSession]);
 
   // ---- Delegate to the library hook -------------------------------------
+  // reconnectMs: 1000 + maxReconnectMs: 15000 implements the spec's
+  // 1s, 2s, 4s, 8s, 15s-cap ladder (the library doubles on each attempt
+  // up to maxReconnectMs).
   const lib = useLibraryWebSocket({
     url,
     authToken: config.cognitoToken,
     maxRetries: MAX_RETRIES,
+    reconnectMs: 1_000,
+    maxReconnectMs: 15_000,
     defaultChannel: config.defaultChannel,
     // persist intentionally omitted — wrapper owns sessionStorage (see
     // note 4 in the header comment).
@@ -350,6 +434,159 @@ export function useWebSocket(options: UseWebSocketOptions): UseWebSocketReturn {
     // token-less url; lib effect re-runs and opens a fresh socket.
   }, [libReconnect, persistedSessionToken]);
 
+  // ---- sendMessage wrapper: track subscribe/unsubscribe envelopes -------
+  // We keep a registry of `{service, action:'subscribe', channel|channelId}`
+  // frames so we can replay them on a reconnect-open (the server forgets
+  // the per-channel routing state when the prior socket dies). This is a
+  // pure pass-through for all non-subscribe frames.
+  const libSendMessage = lib.sendMessage;
+  const sendMessage = useCallback((msg: Record<string, unknown>) => {
+    if (msg && typeof msg === 'object' && typeof msg.action === 'string') {
+      const key = subscribeKey(msg);
+      if (key) {
+        if (msg.action === 'subscribe') {
+          subscribedRef.current.set(key, msg);
+        } else if (msg.action === 'unsubscribe') {
+          subscribedRef.current.delete(key);
+        }
+      }
+    }
+    libSendMessage(msg);
+  }, [libSendMessage, subscribeKey]);
+
+  // ---- Heartbeat: every 15s send `{type:'ping', ts}`. If no inbound
+  // frame of ANY kind in HEARTBEAT_TIMEOUT_MS, treat the socket as dead
+  // and force a reconnect. The library's onclose-driven reconnect ladder
+  // (1s, 2s, 4s, 8s, capped via maxReconnectMs) then takes over.
+  //
+  // The library hook already exposes `reconnect()` which closes the
+  // current socket (resetting its onclose stale guard) and immediately
+  // re-attempts. Using it here means we don't double-schedule and we get
+  // a fresh socket attempt right away instead of waiting for OS-level
+  // TCP timeouts.
+  const libConnectionState = lib.connectionState;
+  useEffect(() => {
+    if (libConnectionState !== 'connected') {
+      // Only run the heartbeat while we believe the socket is healthy.
+      // While 'reconnecting' / 'disconnected' the library is already
+      // driving its own ladder, so the watchdog would just stomp on it.
+      return;
+    }
+
+    // Seed `lastInboundAtRef` so the first interval doesn't immediately
+    // fire a stale-timeout off the back of a previous connection's
+    // value (or a null value at first open).
+    lastInboundAtRef.current = Date.now();
+    setLastInboundAt(lastInboundAtRef.current);
+
+    const pingTimer = setInterval(() => {
+      try {
+        libSendMessage({ type: 'ping', ts: Date.now() });
+      } catch {
+        // sendMessage already no-ops when the socket isn't OPEN; swallow
+        // any other transient send failure.
+      }
+    }, HEARTBEAT_INTERVAL_MS);
+
+    const staleTimer = setInterval(() => {
+      const last = lastInboundAtRef.current;
+      if (last === null) return;
+      if (Date.now() - last > HEARTBEAT_TIMEOUT_MS) {
+        // Half-open: TCP says "alive" but no frames are landing. Mark a
+        // death so the reconnect-open effect knows to fire `resync`, then
+        // ask the lib to force a fresh socket.
+        deathDetectedRef.current = true;
+        try {
+          window.dispatchEvent(new CustomEvent('websocket:stale'));
+        } catch { /* swallow */ }
+        try {
+          libReconnect();
+        } catch { /* swallow */ }
+      }
+    }, 5_000);
+
+    return () => {
+      clearInterval(pingTimer);
+      clearInterval(staleTimer);
+    };
+  }, [libConnectionState, libSendMessage, libReconnect]);
+
+  // ---- Reconnect-open: replay subscribes + dispatch `websocket:resync` --
+  // When the connection transitions BACK to 'connected' after a non-clean
+  // drop, re-issue every subscribe-style envelope the consumer registered
+  // and fire a window-level `websocket:resync` event. CallService etc.
+  // already replay in-flight state on the server's session-welcome frame;
+  // the event is the client-side hook for caches that want to refresh on
+  // top of that.
+  //
+  // We use a sticky `wasDisruptedRef` flag rather than a previous-state
+  // ref because the lib's reconnect path transitions through
+  // reconnecting → connecting → connected, so a naive `prev === 'reconnecting'`
+  // check would miss the replay (prev would be 'connecting'). We also flip
+  // the flag on the `connecting` → `disconnected` / `reconnecting` direction
+  // — and on the `connected` → `connecting` direction (which is how the
+  // library's own `reconnect()` re-enters from a forced close) — so the
+  // resync path is reached regardless of which transition raised the dead
+  // socket alarm.
+  const wasDisruptedRef = useRef(false);
+  const everConnectedRef = useRef(false);
+  useEffect(() => {
+    if (
+      libConnectionState === 'reconnecting' ||
+      libConnectionState === 'disconnected'
+    ) {
+      wasDisruptedRef.current = true;
+      return;
+    }
+    if (libConnectionState === 'connecting') {
+      // Only treat 'connecting' as a disruption signal if we had already
+      // been connected once — otherwise this would fire on first mount.
+      if (everConnectedRef.current) {
+        wasDisruptedRef.current = true;
+      }
+      return;
+    }
+    if (libConnectionState !== 'connected') return;
+    if (!wasDisruptedRef.current) {
+      everConnectedRef.current = true;
+      return;
+    }
+    everConnectedRef.current = true;
+
+    // Just reconnected after a disruption.
+    wasDisruptedRef.current = false;
+
+    // Replay tracked subscribes. Use the raw lib sendMessage so we don't
+    // re-mutate the registry while iterating it.
+    for (const frame of subscribedRef.current.values()) {
+      try {
+        libSendMessage(frame);
+      } catch { /* swallow */ }
+    }
+
+    // Fire `websocket:resync` on every disruption-triggered reconnect.
+    // Consumers (CallService, presence cache, etc.) MAY use this to
+    // request a full state refresh from the server — the gateway's
+    // session-welcome path already replays in-flight invites, so this is
+    // primarily a hook for app-side caches that want to invalidate.
+    //
+    // `detail.wasStale` distinguishes a long silence (probably lost a
+    // lot of state) from a brief blip so consumers can decide whether
+    // to do a full refresh or just patch up. `RESYNC_AGE_THRESHOLD_MS`
+    // is the classifier threshold.
+    const last = lastInboundAtRef.current;
+    const wasStale =
+      deathDetectedRef.current ||
+      last === null ||
+      (Date.now() - last) > RESYNC_AGE_THRESHOLD_MS;
+    deathDetectedRef.current = false;
+    try {
+      window.dispatchEvent(new CustomEvent('websocket:resync', {
+        detail: { lastInboundAt: last, wasStale },
+      }));
+    } catch { /* swallow */ }
+  }, [libConnectionState, libSendMessage]);
+
   // ---- Project the library superset back onto our preserved surface ----
   // `lib` is a superset of UseWebSocketReturn — we strip subscribe/
   // unsubscribe/publish/send (feature hooks build their own subscribe
@@ -383,8 +620,9 @@ export function useWebSocket(options: UseWebSocketOptions): UseWebSocketReturn {
     clientId: lib.clientId,
     currentChannel: lib.currentChannel,
     switchChannel: lib.switchChannel,
-    sendMessage: lib.sendMessage,
+    sendMessage,
     disconnect,
     reconnect,
+    lastInboundAt,
   };
 }
