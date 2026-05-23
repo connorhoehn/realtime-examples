@@ -20,6 +20,7 @@
   },
   "include": [
     "playwright.config.ts",
+    "clients/**/*.ts",
     "fixtures/**/*.ts",
     "page-objects/**/*.ts",
     "tests/**/*.ts",

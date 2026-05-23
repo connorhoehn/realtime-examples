@@ -1,0 +1,233 @@
+import type { Page, Locator } from '@playwright/test';
+
+/**
+ * Hangout — wraps the in-channel video overlay (HangoutOverlay.tsx).
+ *
+ * The overlay is mounted via the AppLayout floating "Start hangout" /
+ * "Start audio call" buttons (both carry aria-label hooks). Once open,
+ * it renders a tile grid of remote peers + a controls bar. Selectors
+ * lean on aria-labels and roles so a Tailwind refactor doesn't break
+ * the suite.
+ *
+ * Tile structure: each remote peer renders a <video> bound to the
+ * incoming MediaStream, wrapped in a container that exposes the peer's
+ * display name. We probe the <video> readyState + srcObject to
+ * differentiate "video tile" vs. "avatar placeholder" without a
+ * dedicated data-testid.
+ */
+export interface RemoteTile {
+  name: string;
+  hasVideo: boolean;
+  hasAudio: boolean;
+  isAvatar: boolean;
+}
+
+export interface SpotlightContent {
+  type: 'screen' | 'camera' | null;
+  sourceUserName?: string;
+}
+
+export class Hangout {
+  constructor(public readonly page: Page) {}
+
+  /** The hangout overlay root. */
+  get overlay(): Locator {
+    return this.page.locator(
+      '[data-testid="hangout-overlay"], [role="dialog"][aria-label*="hangout" i]'
+    ).first();
+  }
+
+  /** "Start hangout" button in the channel header. */
+  get startVideoButton(): Locator {
+    return this.page.getByRole('button', { name: /start hangout/i });
+  }
+
+  /** "Start audio call" button in the channel header. */
+  get startAudioButton(): Locator {
+    return this.page.getByRole('button', { name: /start audio call/i });
+  }
+
+  /** "Accept" / "Join" button on the incoming-call toast. */
+  get acceptButton(): Locator {
+    return this.page.getByRole('button', { name: /(accept|join|answer)/i });
+  }
+
+  /** Hang-up button inside the overlay. */
+  get hangUpButton(): Locator {
+    return this.overlay.getByRole('button', { name: /(hang up|leave|end call)/i });
+  }
+
+  /** Camera toggle button. */
+  get cameraButton(): Locator {
+    return this.overlay.getByRole('button', {
+      name: /(turn (on|off) camera|toggle camera|camera (on|off))/i,
+    });
+  }
+
+  /** Microphone toggle button. */
+  get micButton(): Locator {
+    return this.overlay.getByRole('button', {
+      name: /(mute|unmute|microphone)/i,
+    });
+  }
+
+  /** Screen-share start button. */
+  get screenShareButton(): Locator {
+    return this.overlay.getByRole('button', {
+      name: /(share screen|start screen share|screenshare)/i,
+    });
+  }
+
+  /** Screen-share stop button (appears once sharing). */
+  get stopScreenShareButton(): Locator {
+    return this.overlay.getByRole('button', {
+      name: /(stop sharing|stop screen share)/i,
+    });
+  }
+
+  /**
+   * Opens the hangout overlay. If lobbyName is provided and the UI
+   * exposes a lobby-picker, callers should override; for now this just
+   * clicks the channel header's "Start hangout" button.
+   */
+  async openHangout(_lobbyName?: string): Promise<void> {
+    await this.startVideoButton.click();
+    await this.overlay.waitFor({ state: 'visible', timeout: 15_000 });
+  }
+
+  async openAudioCall(): Promise<void> {
+    await this.startAudioButton.click();
+    await this.overlay.waitFor({ state: 'visible', timeout: 15_000 });
+  }
+
+  /** Accepts an incoming-call toast. */
+  async acceptIncomingCall(): Promise<void> {
+    await this.acceptButton.waitFor({ state: 'visible', timeout: 15_000 });
+    await this.acceptButton.click();
+    await this.overlay.waitFor({ state: 'visible', timeout: 15_000 });
+  }
+
+  /** Hangs up and dismisses the overlay. */
+  async hangUp(): Promise<void> {
+    await this.hangUpButton.click();
+    await this.overlay.waitFor({ state: 'hidden', timeout: 10_000 }).catch(() => {
+      // Some flows route the overlay to a "Call ended" terminal state
+      // rather than fully unmounting — that's fine.
+    });
+  }
+
+  async toggleCamera(): Promise<void> {
+    await this.cameraButton.click();
+  }
+
+  async toggleMute(): Promise<void> {
+    await this.micButton.click();
+  }
+
+  async startScreenShare(): Promise<void> {
+    await this.screenShareButton.click();
+  }
+
+  async stopScreenShare(): Promise<void> {
+    await this.stopScreenShareButton.click();
+  }
+
+  /**
+   * Returns one entry per remote-peer tile currently mounted in the
+   * overlay grid. `hasVideo` is true when the underlying <video> has a
+   * non-null srcObject AND non-zero videoWidth (i.e. the stream has at
+   * least one frame). `isAvatar` is true when the tile renders an
+   * avatar placeholder in place of a <video>.
+   */
+  async getRemoteTiles(): Promise<RemoteTile[]> {
+    return this.page.evaluate(() => {
+      const overlay = document.querySelector(
+        '[data-testid="hangout-overlay"], [role="dialog"][aria-label*="hangout" i]'
+      );
+      if (!overlay) return [];
+
+      // Tile heuristic: any descendant with either data-peer-id or a
+      // child <video>. Page-object users should add a more specific
+      // selector once the FE lands a dedicated data-testid="remote-tile".
+      const tileSelectors = '[data-peer-id], [data-testid="remote-tile"], .hangout-tile';
+      let tiles = Array.from(overlay.querySelectorAll(tileSelectors));
+      if (tiles.length === 0) {
+        // Fallback: any <video> outside the local-self-view (assumed
+        // first <video>) is treated as a remote tile parent.
+        const videos = Array.from(overlay.querySelectorAll('video'));
+        tiles = videos.slice(1).map((v) => v.closest('div') ?? v);
+      }
+
+      return tiles.map((el) => {
+        const name =
+          el.getAttribute('data-peer-name') ??
+          el.getAttribute('aria-label') ??
+          (el.querySelector('[data-peer-name], .peer-name')?.textContent ??
+            '').trim() ??
+          '';
+        const video = el.querySelector('video') as HTMLVideoElement | null;
+        const audio = el.querySelector('audio') as HTMLAudioElement | null;
+        const hasVideo =
+          !!video && !!video.srcObject && video.videoWidth > 0;
+        const hasAudio =
+          (!!video && !!video.srcObject) || (!!audio && !!audio.srcObject);
+        const isAvatar = !hasVideo;
+        return { name, hasVideo, hasAudio, isAvatar };
+      });
+    });
+  }
+
+  /**
+   * Returns the dominant spotlight content (the large central tile when
+   * one peer is screen-sharing or pinned). Returns `{type:null}` when no
+   * spotlight is active (grid view).
+   */
+  async getSpotlightContent(): Promise<SpotlightContent> {
+    return this.page.evaluate(() => {
+      const spotlight = document.querySelector(
+        '[data-testid="hangout-spotlight"], [data-spotlight], .hangout-spotlight'
+      );
+      if (!spotlight) return { type: null };
+      const isScreen =
+        spotlight.getAttribute('data-spotlight-type') === 'screen' ||
+        !!spotlight.querySelector('[data-track-kind="screen"]');
+      const name =
+        spotlight.getAttribute('data-spotlight-user') ??
+        spotlight.querySelector('[data-peer-name]')?.textContent ??
+        undefined;
+      return {
+        type: isScreen ? 'screen' : 'camera',
+        sourceUserName: name ?? undefined,
+      };
+    });
+  }
+
+  /**
+   * Polls getRemoteTiles() until at least `n` tiles render. Useful at
+   * the top of a multi-user test before asserting per-tile state.
+   */
+  async waitForRemoteCount(n: number, timeoutMs = 20_000): Promise<void> {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const tiles = await this.getRemoteTiles();
+      if (tiles.length >= n) return;
+      await this.page.waitForTimeout(250);
+    }
+    const finalCount = (await this.getRemoteTiles()).length;
+    throw new Error(
+      `Hangout.waitForRemoteCount: expected ≥${n} remote tiles, saw ${finalCount} after ${timeoutMs}ms`
+    );
+  }
+
+  /**
+   * Returns the call-duration timer text (e.g. "00:42"). Returns null
+   * when the timer element isn't mounted (call hasn't started yet).
+   */
+  async getCallDuration(): Promise<string | null> {
+    const timer = this.overlay.locator(
+      '[data-testid="call-timer"], [data-call-duration]'
+    );
+    if ((await timer.count()) === 0) return null;
+    return (await timer.first().innerText()).trim();
+  }
+}
