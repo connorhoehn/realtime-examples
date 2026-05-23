@@ -133,7 +133,6 @@ function useTrackStateBump(stream: MediaStream | undefined | null, participantLa
   const [bump, setBump] = useState(0);
   useEffect(() => {
     if (!stream) return;
-    const tracks = stream.getVideoTracks();
     const log = (event: string, t: MediaStreamTrack) => {
       console.info('[HangoutOverlay] remote track', event, {
         participant: participantLabel,
@@ -148,17 +147,33 @@ function useTrackStateBump(stream: MediaStream | undefined | null, participantLa
     const onMute = (e: Event) => log('mute', e.target as MediaStreamTrack);
     const onUnmute = (e: Event) => log('unmute', e.target as MediaStreamTrack);
     const onEnded = (e: Event) => log('ended', e.target as MediaStreamTrack);
-    for (const t of tracks) {
+    // Track tracks we've already wired so addtrack doesn't double-listen if
+    // the same track is re-announced.
+    const attached = new WeakSet<MediaStreamTrack>();
+    const attach = (t: MediaStreamTrack) => {
+      if (attached.has(t)) return;
+      attached.add(t);
       t.addEventListener('mute', onMute);
       t.addEventListener('unmute', onUnmute);
       t.addEventListener('ended', onEnded);
-    }
-    const onAdd = () => setBump(n => n + 1);
+    };
+    // Initial pass — any video tracks already present at mount.
+    for (const t of stream.getVideoTracks()) attach(t);
+    // Inbound WebRTC tracks arrive via `addtrack` AFTER mount, and start in
+    // `muted: true`. Without attaching mute/unmute listeners to the new
+    // track, the eventual `unmute` (when RTP packets actually decode) is
+    // never observed → `streamHasUsableVideo` stays false → avatar
+    // fallback sticks even though video is live.
+    const onAdd = (e: Event) => {
+      const t = (e as MediaStreamTrackEvent).track;
+      if (t && t.kind === 'video') attach(t);
+      setBump(n => n + 1);
+    };
     const onRemove = () => setBump(n => n + 1);
     stream.addEventListener('addtrack', onAdd);
     stream.addEventListener('removetrack', onRemove);
     return () => {
-      for (const t of tracks) {
+      for (const t of stream.getVideoTracks()) {
         t.removeEventListener('mute', onMute);
         t.removeEventListener('unmute', onUnmute);
         t.removeEventListener('ended', onEnded);
