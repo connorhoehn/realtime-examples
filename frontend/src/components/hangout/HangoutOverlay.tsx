@@ -21,7 +21,7 @@ import {
   type CallWidgetParticipant,
   type HangoutLayoutParticipant,
 } from '@connorhoehn/ui-components/video';
-import { Avatar } from '@connorhoehn/ui-components';
+import { Avatar, EmptyState } from '@connorhoehn/ui-components';
 import { useVideoCall } from '../../hooks/useVideoCall';
 import { useHangoutEmbed } from '../../lib/video/useHangoutEmbed';
 import { useActiveSpeaker, RosterPanel, useMuteWhileTalking, PiPButton } from '@connorhoehn/ui-components/video';
@@ -70,6 +70,17 @@ interface HangoutSessionProps {
    *  click — the user is the CALLEE. Suppresses the joined → broadcast
    *  invite effect so the original caller doesn't get re-rung. */
   isJoiner?: boolean;
+  /** Session topology:
+   *   - 'dm'   (default): 1:1 or group invite-call. Hang-up emits
+   *     `call.ended` (which kicks peers listening on lobbyName); the
+   *     joined→invite broadcast fires for the caller; targeted-ring
+   *     timeout is honored.
+   *   - 'room': persistent multi-party room (e.g. `room:<slug>`). NO
+   *     invite broadcast, NO `call.ended` on leave (rooms outlive any
+   *     individual member — one leave shouldn't tear down everyone
+   *     else's session). Inbound `call.ended` matching lobbyName is
+   *     IGNORED; only callId-match closes our local overlay. */
+  mode?: 'dm' | 'room';
   stageToken: string;
   participantId: string;
   /** SFU participant key — what useHangoutEmbed uses for the local stream
@@ -129,6 +140,7 @@ function composeRingingLabel(names: string[]): string {
 function HangoutSession({
   audioOnly = false,
   isJoiner = false,
+  mode = 'dm',
   stageToken,
   participantId,
   userId,
@@ -146,6 +158,8 @@ function HangoutSession({
   sendMessage,
   onMessage,
 }: HangoutSessionProps) {
+  const isRoom = mode === 'room';
+  const roomSlug = isRoom ? lobbyName.replace(/^room:/, '') : '';
   const isTargeted = targetUserIds.length > 0;
   const ringingLabel = composeRingingLabel(targetDisplayNames);
   const {
@@ -238,14 +252,29 @@ function HangoutSession({
   useEffect(() => {
     const handleUnload = () => {
       try {
-        sendMessage({
-          service: 'call',
-          action: 'ended',
-          callId,
-          callerId: identityUserId,
-          lobbyName,
-          ...(targetUserIds.length > 0 ? { targetUserIds } : {}),
-        });
+        if (isRoom) {
+          // Room mode: don't emit call.ended (it would kick every other
+          // participant matching lobbyName). Instead announce a per-user
+          // 'left' so room peers can update their roster without
+          // tearing down the session.
+          sendMessage({
+            service: 'call',
+            action: 'user-status',
+            callId,
+            callerId: identityUserId,
+            lobbyName,
+            status: 'left',
+          });
+        } else {
+          sendMessage({
+            service: 'call',
+            action: 'ended',
+            callId,
+            callerId: identityUserId,
+            lobbyName,
+            ...(targetUserIds.length > 0 ? { targetUserIds } : {}),
+          });
+        }
       } catch { /* swallow — tab is closing */ }
     };
     window.addEventListener('beforeunload', handleUnload);
@@ -254,7 +283,7 @@ function HangoutSession({
       window.removeEventListener('beforeunload', handleUnload);
       window.removeEventListener('pagehide', handleUnload);
     };
-  }, [sendMessage, callId, identityUserId, lobbyName, targetUserIds]);
+  }, [sendMessage, callId, identityUserId, lobbyName, targetUserIds, isRoom]);
 
   // Broadcast a call invite EXACTLY ONCE per call (on first transition to
   // joined). Other connected sessions filter by callerId and surface a
@@ -272,6 +301,16 @@ function HangoutSession({
     // fan back to the named targets, same problem.
     if (isJoiner) {
       invitedRef.current = true; // mark so we don't keep re-checking
+      return;
+    }
+    // Room mode short-circuit: persistent rooms have no concept of an
+    // "invite" — peers walk into the lobby via a shared link/route
+    // (e.g. /r/{slug}). Broadcasting `call.invite` here would ring
+    // every connected user with an incoming-call toast every time
+    // anyone enters the room. Rooms must opt OUT of the targeted-
+    // call signaling path entirely.
+    if (isRoom) {
+      invitedRef.current = true;
       return;
     }
     // Only mark sent AFTER the send completes. The underlying useWebSocket
@@ -301,7 +340,7 @@ function HangoutSession({
     } catch (e) {
       console.warn('[HangoutSession] invite send failed', e);
     }
-  }, [isJoined, callId, identityUserId, displayName, sendMessage, lobbyName, isTargeted, targetUserIds, isJoiner]);
+  }, [isJoined, callId, identityUserId, displayName, sendMessage, lobbyName, isTargeted, targetUserIds, isJoiner, isRoom]);
 
   // ----- Participant state sync (display names + screen-share flag) -----
   //
@@ -410,6 +449,11 @@ function HangoutSession({
   const [calleeAccepted, setCalleeAccepted] = useState(false);
   useEffect(() => {
     if (!onMessage) return;
+    // Room mode: nobody was rung, so there's no `accepted` event to wait
+    // for. The "Calling…" pill is already gated off by isTargeted (rooms
+    // pass targetUserIds=[]), but the early return makes the dead-code
+    // path explicit for the next reader.
+    if (isRoom) return;
     const unregister = onMessage((msg) => {
       const m = msg as unknown as { type?: string; action?: string; data?: Record<string, unknown> };
       if (m.type !== 'call' || m.action !== 'accepted') return;
@@ -419,7 +463,7 @@ function HangoutSession({
       setCalleeAccepted(true);
     });
     return unregister;
-  }, [onMessage, callId]);
+  }, [onMessage, callId, isRoom]);
 
   // Targeted-call ringing timeout. For targeted (1:1 or group) calls only,
   // if no callee has joined within 60s, auto-end so the caller's "Calling X…"
@@ -761,6 +805,25 @@ function HangoutSession({
                 Calling {ringingLabel || 'user'}…
               </div>
             )}
+            {/* Room mode — empty-room placeholder. Persistent rooms have
+                no inherent "calling" state (nobody is being rung), so
+                a solo occupant gets an encouraging share-the-link
+                EmptyState instead of staring at their own tile in
+                silence. Tailwind classes only — no inline styles. */}
+            {isRoom && isJoined && realRemoteParticipants.length === 0 && (
+              <div
+                className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-black/40 p-6"
+                role="status"
+                aria-live="polite"
+              >
+                <div className="pointer-events-auto max-w-md rounded-lg bg-[var(--color-surface,#1e293b)] p-6 shadow-xl">
+                  <EmptyState
+                    title="Waiting for others to join"
+                    body={`Share /r/${roomSlug} with anyone you want in the room.`}
+                  />
+                </div>
+              </div>
+            )}
             {/* W9 — mute-nag toast. Floats above the layout, auto-
                 dismisses after 3s via useMuteWhileTalking. Click to
                 also dismiss (handler is the parent's setIsMuted toggle
@@ -871,6 +934,11 @@ export interface HangoutOverlayProps {
    *  accepting). Suppresses the joined-→-broadcast-invite effect so
    *  the original caller doesn't get re-rung. */
   isJoiner?: boolean;
+  /** Session topology — see HangoutSessionProps.mode for full semantics.
+   *   - 'dm'   (default): targeted/broadcast invite-call flow.
+   *   - 'room': persistent multi-party room (no invite broadcast, no
+   *     lobby-wide `call.ended` on leave, ignore inbound ended-by-lobby). */
+  mode?: 'dm' | 'room';
 }
 
 /**
@@ -891,8 +959,10 @@ export function HangoutOverlay({
   onSessionError,
   audioOnly = false,
   isJoiner = false,
+  mode = 'dm',
 }: HangoutOverlayProps) {
   const isTargeted = targetUserIds.length > 0;
+  const isRoom = mode === 'room';
   const ringingLabel = composeRingingLabel(targetDisplayNames);
   const { idToken, displayName, userId: identityUserId } = useIdentityContext();
   const [minimized, setMinimized] = useState(false);
@@ -956,19 +1026,34 @@ export function HangoutOverlay({
     void endCall();
     if (shouldBroadcast) {
       try {
-        sendMessage({
-          service: 'call',
-          action: 'ended',
-          callId,
-          callerId: identityUserId,
-          lobbyName,
-          ...(isTargeted ? { targetUserIds } : {}),
-        });
+        if (isRoom) {
+          // Room mode: never emit `call.ended` on hang-up. The lobby is
+          // long-lived and other participants must not be kicked when
+          // one person leaves. Emit a per-user `user-status: left` so
+          // peers can prune their roster.
+          sendMessage({
+            service: 'call',
+            action: 'user-status',
+            callId,
+            callerId: identityUserId,
+            lobbyName,
+            status: 'left',
+          });
+        } else {
+          sendMessage({
+            service: 'call',
+            action: 'ended',
+            callId,
+            callerId: identityUserId,
+            lobbyName,
+            ...(isTargeted ? { targetUserIds } : {}),
+          });
+        }
       } catch (_) { /* */ }
     }
     onClose();
     setMinimized(false);
-  }, [endCall, onClose, sendMessage, callId, identityUserId, lobbyName, isTargeted, targetUserIds]);
+  }, [endCall, onClose, sendMessage, callId, identityUserId, lobbyName, isTargeted, targetUserIds, isRoom]);
 
   // Listen for decline events routed back from any callee. When this overlay
   // is the original caller (targeted) and the matching callId is declined,
@@ -978,6 +1063,11 @@ export function HangoutOverlay({
   useEffect(() => {
     if (!onMessage) return;
     if (!isTargeted) return;
+    // Room mode: declines don't apply (nobody was rung). Skip the
+    // listener entirely so a stray decline event can't accidentally
+    // tear down the room. The listener body would already no-op via
+    // the callId mismatch, but the early return makes intent explicit.
+    if (isRoom) return;
     const unregister = onMessage((msg) => {
       if ((msg as unknown as { type?: string }).type !== 'call') return;
       const m = msg as unknown as { type: string; action?: string; data?: Record<string, unknown> };
@@ -989,7 +1079,7 @@ export function HangoutOverlay({
       handleEnd();
     });
     return unregister;
-  }, [onMessage, isTargeted, ringingLabel, callId, handleEnd, onCalleeDeclined]);
+  }, [onMessage, isTargeted, ringingLabel, callId, handleEnd, onCalleeDeclined, isRoom]);
 
   // Listen for ended events routed back from the remote peer. WHEP doesn't
   // signal peer-departure (mediasoup just stops sending RTP, and the
@@ -1018,7 +1108,17 @@ export function HangoutOverlay({
       // overlay's callId): lobbyName matches and we're in that lobby.
       const callIdMatches = typeof data.callId === 'string' && data.callId === callId;
       const lobbyMatches = typeof data.lobbyName === 'string' && data.lobbyName === lobbyName;
-      if (!callIdMatches && !lobbyMatches) return;
+      // Room mode: persistent rooms have many members; one peer's
+      // `call.ended` for the lobby must NOT kick everyone else. Only
+      // honor callId-match (which in room mode would only fire if
+      // somehow our own callId is echoed — practically a no-op since
+      // each tab generates its own callId). The lobbyName-match path
+      // is the legacy DM signaling; gate it off for rooms.
+      if (isRoom) {
+        if (!callIdMatches) return;
+      } else if (!callIdMatches && !lobbyMatches) {
+        return;
+      }
       console.info('[HangoutOverlay] remote ended call — closing overlay');
       // CRITICAL: pass broadcast:false. Re-broadcasting would cause
       // every peer to receive the ended event and fire handleEnd again,
@@ -1027,7 +1127,7 @@ export function HangoutOverlay({
       handleEnd({ broadcast: false });
     });
     return unregister;
-  }, [onMessage, callId, lobbyName, handleEnd, identityUserId]);
+  }, [onMessage, callId, lobbyName, handleEnd, identityUserId, isRoom]);
 
   if (!open) return null;
 
@@ -1036,6 +1136,7 @@ export function HangoutOverlay({
       <HangoutSession
         audioOnly={audioOnly}
         isJoiner={isJoiner}
+        mode={mode}
         stageToken={stageToken}
         participantId={participantId}
         userId={sfuUserId}
