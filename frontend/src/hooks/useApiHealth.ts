@@ -125,9 +125,33 @@ export function useApiHealth(pollMs: number = DEFAULT_POLL_MS): ApiHealthSnapsho
     void tick();
     const handle = setInterval(() => { void tick(); }, pollMs);
 
+    // Tab returns from background / network comes back → poll immediately
+    // instead of waiting up to pollMs for the next interval tick. Without
+    // this, a user who returns to a backgrounded tab mid-call sees up to
+    // 30s of stale "ok" status even if platform-api crashed while away,
+    // hiding the real reason their next call action fails.
+    const onVisibility = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        void tick();
+      }
+    };
+    const onOnline = () => { void tick(); };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibility);
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', onOnline);
+    }
+
     return () => {
       cancelledRef.current = true;
       clearInterval(handle);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibility);
+      }
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('online', onOnline);
+      }
     };
   }, [baseUrl, pollMs]);
 

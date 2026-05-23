@@ -256,7 +256,25 @@ export function useWebSocket(options: UseWebSocketOptions): UseWebSocketReturn {
     // code/message; we read the nested `msg.error` envelope so consumers
     // see the real error code (e.g. AUTH_TOKEN_EXPIRED) and not 'UNKNOWN'.
     if (msg && msg.type === 'error' && msg.error) {
-      setErrorOverride(msg.error as GatewayError);
+      const err = msg.error as GatewayError;
+      setErrorOverride(err);
+      // Auth-failure pathway: the gateway closes the upgrade with HTTP 401
+      // when the JWT is expired/invalid; the library treats the resulting
+      // 1006 close as transient and silently retries up to maxRetries with
+      // the SAME stale token, then surfaces RECONNECT_EXHAUSTED. The user
+      // sees a "Disconnected" badge with no explanation and no auto-
+      // recovery — fatal during an active hangout. Dispatch a window event
+      // so the auth layer (useAuth) can force a Cognito refresh; the
+      // resulting token change triggers the App-level reconnect-on-token-
+      // change effect, which restarts the WS with the live JWT.
+      if (
+        err &&
+        (err.code === 'AUTH_TOKEN_EXPIRED' || err.code === 'AUTH_FAILED')
+      ) {
+        try {
+          window.dispatchEvent(new CustomEvent('websocket:auth-expired', { detail: err }));
+        } catch { /* swallow — SSR / no-window */ }
+      }
     }
 
     try {
@@ -338,6 +356,25 @@ export function useWebSocket(options: UseWebSocketOptions): UseWebSocketReturn {
   // frames via sendMessage) and overlay the error-frame fix + disconnect
   // + reconnect shims.
   const lastError = errorOverride ?? lib.lastError;
+
+  // Belt-and-suspenders: the wrappedOnMessage path dispatches the auth-
+  // expired event when the gateway sends a structured error frame. If the
+  // library surfaces the auth failure via lib.lastError instead (e.g. the
+  // gateway closed the upgrade with HTTP 401 and no error frame ever
+  // arrived), we still want to trigger a token refresh. Watch the merged
+  // lastError and re-dispatch on auth codes. Guard against re-dispatching
+  // for the same error object across re-renders.
+  const lastDispatchedAuthErrorRef = useRef<unknown>(null);
+  useEffect(() => {
+    if (!lastError) return;
+    if (lastDispatchedAuthErrorRef.current === lastError) return;
+    if (lastError.code === 'AUTH_TOKEN_EXPIRED' || lastError.code === 'AUTH_FAILED') {
+      lastDispatchedAuthErrorRef.current = lastError;
+      try {
+        window.dispatchEvent(new CustomEvent('websocket:auth-expired', { detail: lastError }));
+      } catch { /* swallow */ }
+    }
+  }, [lastError]);
 
   return {
     connectionState: lib.connectionState,

@@ -37,6 +37,16 @@ export interface UseAuthReturn extends AuthState {
   signIn: (email: string, password: string) => Promise<void>;
   signUp: (email: string, password: string) => Promise<void>;
   signOut: () => void;
+  /**
+   * Force a token refresh now (vs waiting for the scheduled 2-min-before-
+   * expiry timer). Returns the fresh ID token, or null if refresh failed
+   * (which also triggers signOut). Callable by the WS layer when it sees
+   * an `AUTH_TOKEN_EXPIRED` error frame from the gateway, by the page
+   * visibilitychange handler when the tab returns from being backgrounded
+   * across an expiry boundary (OS suspends setTimeout), and by the
+   * `online` handler when the network returns after an outage.
+   */
+  refreshSession: () => Promise<string | null>;
 }
 
 // ---------------------------------------------------------------------------
@@ -88,15 +98,68 @@ const DEV_NAMES = [
   { first: 'Grace', last: 'Wilson' },
   { first: 'Hank', last: 'Anderson' },
 ];
+// Deterministic dev identity, PER TAB. Stored in sessionStorage so each
+// browser tab keeps its own identity across reloads but doesn't leak
+// across tabs (localStorage would share identity between every tab in a
+// browser profile, defeating multi-user dev testing).
+//
+// Selection order:
+//   1. `?as=<first>` URL param (e.g. ?as=hank) — wins, persists to this
+//      tab's sessionStorage so subsequent reloads stay on the same user.
+//      The URL itself can be cleaned up by router redirects — fine,
+//      sessionStorage holds the identity.
+//   2. sessionStorage `dev_identity` — previously-chosen identity for
+//      this specific tab.
+//   3. Random pick from DEV_NAMES — only on a fresh tab with no prior
+//      selection and no ?as= override.
+//
+// Suffix is dropped entirely — `userId = 'dev-' + first.toLowerCase()`.
+// No randomness in the sub so the gateway-side userContext.userId is
+// stable across reconnects and matches what presence broadcasts.
 function getDevIdentity(): { token: string; email: string } {
   const KEY = 'dev_identity';
-  const stored = sessionStorage.getItem(KEY);
-  if (stored) return JSON.parse(stored);
 
+  // One-time migration: an earlier version wrote dev_identity to
+  // localStorage, which leaked the same identity across every tab in a
+  // browser profile. Purge any stale entry so the new sessionStorage
+  // path takes effect on first reload.
+  try { localStorage.removeItem(KEY); } catch { /* ignore */ }
+
+  // 1) URL ?as= override (use `/?as=hank`, `/?as=alice`, etc. when you
+  //    want to spawn a new tab as a specific user — handy for opening
+  //    two browser tabs as two different users in dev).
+  const params = new URLSearchParams(window.location.search);
+  const overrideFirst = params.get('as');
+  if (overrideFirst) {
+    const lower = overrideFirst.toLowerCase();
+    const match = DEV_NAMES.find((n) => n.first.toLowerCase() === lower);
+    if (match) {
+      const id = mintDevIdentity(match.first, match.last);
+      sessionStorage.setItem(KEY, JSON.stringify(id));
+      return id;
+    }
+  }
+
+  // 2) Previously-stored identity for THIS tab (sessionStorage).
+  const stored = sessionStorage.getItem(KEY);
+  if (stored) {
+    try {
+      const parsed = JSON.parse(stored) as { token: string; email: string };
+      if (parsed.token && parsed.email) return parsed;
+    } catch { /* fall through */ }
+  }
+
+  // 3) First-time random pick. Persist in sessionStorage so reloads
+  //    keep the same identity for THIS tab.
   const idx = Math.floor(Math.random() * DEV_NAMES.length);
   const { first, last } = DEV_NAMES[idx];
-  const suffix = Math.random().toString(36).slice(2, 6);
-  const userId = `dev-${first.toLowerCase()}-${suffix}`;
+  const id = mintDevIdentity(first, last);
+  sessionStorage.setItem(KEY, JSON.stringify(id));
+  return id;
+}
+
+function mintDevIdentity(first: string, last: string): { token: string; email: string } {
+  const userId = `dev-${first.toLowerCase()}`;
   const email = `${first.toLowerCase()}.${last.toLowerCase()}@local.dev`;
   const payload = btoa(JSON.stringify({
     sub: userId,
@@ -106,9 +169,7 @@ function getDevIdentity(): { token: string; email: string } {
     exp: 9999999999,
   })).replace(/=/g, '');
   const token = `eyJhbGciOiJub25lIn0.${payload}.dev`;
-  const identity = { token, email };
-  sessionStorage.setItem(KEY, JSON.stringify(identity));
-  return identity;
+  return { token, email };
 }
 
 const DEV_IDENTITY = DEV_BYPASS ? getDevIdentity() : null;
@@ -162,55 +223,134 @@ export function useAuth(): UseAuthReturn {
   // Use a ref so the callback can reference itself (scheduleTokenRefresh
   // passes doRefresh as a callback) without violating the "accessed before
   // declaration" rule.
-  const doRefreshRef = useRef<() => void>(() => {});
+  const doRefreshRef = useRef<() => Promise<string | null>>(async () => null);
 
-  const doRefresh = useCallback(() => {
-    const storedToken = localStorage.getItem(STORAGE_REFRESH_TOKEN);
-    if (!storedToken) {
-      signOut();
-      setState((prev) => ({
-        ...prev,
-        status: 'unauthenticated',
-        error: 'Your session has expired. Please sign in again.',
-      }));
-      return;
-    }
+  // De-dup concurrent refresh calls — multiple triggers (scheduled timer +
+  // visibilitychange + WS auth-error + online event) can all race for a
+  // refresh at the same moment after a backgrounded tab returns. Without
+  // this they'd all hit Cognito in parallel and the broadcast channel
+  // would emit 3-4 TOKEN_REFRESHED messages back-to-back.
+  const inFlightRefresh = useRef<Promise<string | null> | null>(null);
 
-    const cognitoUser = userPool.getCurrentUser();
-    if (!cognitoUser) {
-      signOut();
-      setState((prev) => ({
-        ...prev,
-        status: 'unauthenticated',
-        error: 'Your session has expired. Please sign in again.',
-      }));
-      return;
-    }
+  const doRefresh = useCallback((): Promise<string | null> => {
+    if (inFlightRefresh.current) return inFlightRefresh.current;
 
-    const refreshToken = new CognitoRefreshToken({ RefreshToken: storedToken });
-    cognitoUser.refreshSession(refreshToken, (err: Error | null, session: CognitoUserSession | null) => {
-      if (err || !session) {
+    const promise = new Promise<string | null>((resolve) => {
+      const storedToken = localStorage.getItem(STORAGE_REFRESH_TOKEN);
+      if (!storedToken) {
         signOut();
         setState((prev) => ({
           ...prev,
           status: 'unauthenticated',
           error: 'Your session has expired. Please sign in again.',
         }));
+        resolve(null);
         return;
       }
-      const newIdToken = session.getIdToken().getJwtToken();
-      const newRefreshToken = session.getRefreshToken().getToken();
-      localStorage.setItem(STORAGE_ID_TOKEN, newIdToken);
-      localStorage.setItem(STORAGE_REFRESH_TOKEN, newRefreshToken);
-      setState((prev) => ({ ...prev, idToken: newIdToken }));
-      broadcastChannel.current?.postMessage({ type: 'TOKEN_REFRESHED', idToken: newIdToken });
-      // Re-schedule next refresh
-      timerRef.current = scheduleTokenRefresh(newIdToken, () => doRefreshRef.current());
+
+      const cognitoUser = userPool.getCurrentUser();
+      if (!cognitoUser) {
+        signOut();
+        setState((prev) => ({
+          ...prev,
+          status: 'unauthenticated',
+          error: 'Your session has expired. Please sign in again.',
+        }));
+        resolve(null);
+        return;
+      }
+
+      const refreshToken = new CognitoRefreshToken({ RefreshToken: storedToken });
+      cognitoUser.refreshSession(refreshToken, (err: Error | null, session: CognitoUserSession | null) => {
+        if (err || !session) {
+          signOut();
+          setState((prev) => ({
+            ...prev,
+            status: 'unauthenticated',
+            error: 'Your session has expired. Please sign in again.',
+          }));
+          resolve(null);
+          return;
+        }
+        const newIdToken = session.getIdToken().getJwtToken();
+        const newRefreshToken = session.getRefreshToken().getToken();
+        localStorage.setItem(STORAGE_ID_TOKEN, newIdToken);
+        localStorage.setItem(STORAGE_REFRESH_TOKEN, newRefreshToken);
+        setState((prev) => ({ ...prev, idToken: newIdToken }));
+        broadcastChannel.current?.postMessage({ type: 'TOKEN_REFRESHED', idToken: newIdToken });
+        // Re-schedule next refresh
+        if (timerRef.current) clearTimeout(timerRef.current);
+        timerRef.current = scheduleTokenRefresh(newIdToken, () => { void doRefreshRef.current(); });
+        resolve(newIdToken);
+      });
+    }).finally(() => {
+      inFlightRefresh.current = null;
     });
+
+    inFlightRefresh.current = promise;
+    return promise;
   }, [userPool, signOut]);
 
   // Keep doRefreshRef in sync so scheduled callbacks call the latest version.
   useEffect(() => { doRefreshRef.current = doRefresh; }, [doRefresh]);
+
+  // Public-facing wrapper. Skips work in dev-bypass mode (no Cognito).
+  const refreshSession = useCallback(async (): Promise<string | null> => {
+    if (DEV_BYPASS) return DEV_IDENTITY?.token ?? null;
+    return doRefresh();
+  }, [doRefresh]);
+
+  // Recover from suspended timers: when the tab returns from being
+  // backgrounded for longer than the refresh window, the scheduled
+  // setTimeout may not have fired (browsers/OS throttle inactive tabs).
+  // If the cached token is past—or near—its expiry by the time we get
+  // focus back, force a refresh so the next WS reconnect uses a live JWT
+  // (otherwise the WS retries 5× with a dead token and surfaces
+  // RECONNECT_EXHAUSTED, which is invisible to the user mid-call).
+  useEffect(() => {
+    if (DEV_BYPASS) return;
+    const checkAndRefresh = () => {
+      const tok = localStorage.getItem(STORAGE_ID_TOKEN);
+      if (!tok) return;
+      try {
+        const payload = JSON.parse(
+          atob(tok.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))
+        ) as { exp?: number };
+        if (typeof payload.exp !== 'number') return;
+        const msRemaining = payload.exp * 1000 - Date.now();
+        // If we're within the 2-min refresh window (or already past expiry),
+        // refresh now. inFlightRefresh de-dups against a concurrent timer
+        // refresh that may have just fired.
+        if (msRemaining <= 2 * 60 * 1000) {
+          void doRefreshRef.current();
+        }
+      } catch {
+        /* malformed token — let the next WS error path handle it */
+      }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') checkAndRefresh();
+    };
+    const onOnline = () => checkAndRefresh();
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('online', onOnline);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('online', onOnline);
+    };
+  }, []);
+
+  // Listen for the WS layer's auth-expired event (dispatched by useWebSocket
+  // when the gateway sends an AUTH_TOKEN_EXPIRED / AUTH_FAILED error frame).
+  // Without this, a token that expires mid-call leaves the FE retrying 5×
+  // with the dead JWT and silently giving up — the user sees "Disconnected"
+  // with no explanation and no auto-recovery.
+  useEffect(() => {
+    if (DEV_BYPASS) return;
+    const onAuthExpired = () => { void doRefreshRef.current(); };
+    window.addEventListener('websocket:auth-expired', onAuthExpired);
+    return () => window.removeEventListener('websocket:auth-expired', onAuthExpired);
+  }, []);
 
   // ── BROADCAST CHANNEL ─────────────────────────────────────────────────
 
@@ -273,7 +413,7 @@ export function useAuth(): UseAuthReturn {
           error: null,
         });
         // Schedule proactive refresh
-        timerRef.current = scheduleTokenRefresh(idToken, doRefresh);
+        timerRef.current = scheduleTokenRefresh(idToken, () => { void doRefresh(); });
       }
     });
 
@@ -366,5 +506,6 @@ export function useAuth(): UseAuthReturn {
     signIn,
     signUp,
     signOut,
+    refreshSession,
   };
 }
