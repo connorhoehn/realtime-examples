@@ -194,6 +194,13 @@ export class CallService {
         }
     }
 
+    /** Alias for {@link dispose}. The server's shutdown loop invokes
+     *  `service.shutdown` on every registered service; without this
+     *  alias the cross-node subscription leaked across hot reloads. */
+    async shutdown(): Promise<void> {
+        return this.dispose();
+    }
+
     /**
      * Track a client's participation in a call. Idempotent — repeated
      * registrations are safe. State entry is created lazily on first
