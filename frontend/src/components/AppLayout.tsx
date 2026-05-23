@@ -4,7 +4,7 @@
 // Pure presentational component — no hook calls, all data flows in via props.
 // Replaces the monolithic vertical stack in GatewayDemo.
 
-import { useState, useRef, useEffect, useCallback, lazy, Suspense } from 'react';
+import { useState, useRef, useEffect, useCallback, useMemo, lazy, Suspense } from 'react';
 import { Outlet, useNavigate, useLocation } from 'react-router';
 import type { GatewayError } from '../types/gateway';
 import type { EphemeralReaction } from '../hooks/useReactions';
