@@ -39,11 +39,15 @@ test.describe('calls/camera-toggle', () => {
       await carolHangout.toggleCamera();
 
       // Carol's LOCAL tile shows an avatar — local-self-view drops the
-      // video and surfaces the user initials.
-      const carolLocalAvatar = pair.b.page.locator(
-        '[data-testid="local-self-view"] [data-testid="avatar"], [data-local-tile] [data-avatar], [data-self-view][data-camera="off"]'
-      );
-      await expect(carolLocalAvatar.first()).toBeVisible({ timeout: 2_000 });
+      // video and surfaces the user initials. Poll the data-track-kind
+      // attribute on ParticipantTile (data-testid="local-tile") which
+      // flips to "avatar" once the FE swaps to the Avatar fallback.
+      await expect
+        .poll(() => carolHangout.isLocalAvatar(), {
+          message: 'Carol local tile should switch to avatar after camera off',
+          timeout: 2_000,
+        })
+        .toBe(true);
 
       // Hank's REMOTE tile for Carol shows an avatar (not a frozen / black
       // <video>). Poll Hangout.getRemoteTiles for isAvatar=true.

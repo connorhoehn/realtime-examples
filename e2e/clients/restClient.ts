@@ -404,11 +404,15 @@ class RestClientImpl implements RestClient {
     },
     create: async (input) => {
       const url = `${this.baseUrls.platformApi}/api/rooms`;
-      return await this.post<Room>(url, input);
+      // platform-api returns `{ room: Room }`; tolerate a raw Room body
+      // too in case the contract ever flattens.
+      const res = await this.post<Room | { room: Room }>(url, input);
+      return (res as { room?: Room })?.room ?? (res as Room);
     },
     update: async (slug, patch) => {
       const url = `${this.baseUrls.platformApi}/api/rooms/${encodeURIComponent(slug)}`;
-      return await this.patch<Room>(url, patch);
+      const res = await this.patch<Room | { room: Room }>(url, patch);
+      return (res as { room?: Room })?.room ?? (res as Room);
     },
     archive: async (slug) => {
       const url = `${this.baseUrls.platformApi}/api/rooms/${encodeURIComponent(slug)}`;
@@ -513,11 +517,22 @@ class RestClientImpl implements RestClient {
       const url = `${this.baseUrls.gateway}/api/presence/channel/${encodeURIComponent(channel)}`;
       const res = (await this.get(url)) as
         | { channel?: string; presence?: PresenceUser[]; users?: PresenceUser[] };
+      // Gateway returns `users` in some routes and `presence` in others —
+      // normalise so tests don't have to branch. Also lift `userId` out
+      // of metadata.userId when the top-level field is absent — that's
+      // the shape the snapshot endpoint actually returns (clientId is
+      // always top-level; userId rides inside metadata next to displayName).
+      const raw = res.presence ?? res.users ?? [];
+      const presence: PresenceUser[] = raw.map((p) => {
+        if (p.userId) return p;
+        const md = (p.metadata ?? {}) as Record<string, unknown>;
+        const liftedUserId =
+          typeof md.userId === 'string' ? md.userId : undefined;
+        return liftedUserId ? { ...p, userId: liftedUserId } : p;
+      });
       return {
         channel: res.channel ?? channel,
-        // Gateway returns `users` in some routes and `presence` in others —
-        // normalise so tests don't have to branch.
-        presence: res.presence ?? res.users ?? [],
+        presence,
       };
     },
   };

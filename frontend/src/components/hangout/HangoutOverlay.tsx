@@ -1469,6 +1469,13 @@ export function HangoutOverlay({
       dataAttrs={{
         'data-testid': 'hangout-overlay',
         'data-state': 'pending',
+        // Surface mode + lobby + callId on the pending widget too so
+        // e2e tests can assert the overlay opened for the right lobby
+        // BEFORE WHEP negotiation completes (otherwise tests timeout
+        // waiting for 'active' state on cold cluster runs).
+        'data-mode': mode,
+        'data-lobby-name': lobbyName,
+        'data-call-id': callId,
       }}
     />
   );

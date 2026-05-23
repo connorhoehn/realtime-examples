@@ -13,8 +13,12 @@ import { Hangout, RoomsSidebar } from '../../page-objects';
 import { createRestClient } from '../../clients';
 import { SfuVerifier } from '../../verifiers';
 
-const ROOM_NAME = 'TestRoom';
-const ROOM_SLUG = 'testroom';
+// Unique per-run slug so the platform-api's 3-retry suffix loop doesn't
+// 409 when prior runs left testroom-1/-2/-3 (archive is soft-delete and
+// keeps the slug reserved).
+const RUN_ID = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+const ROOM_NAME = `TestRoom-${RUN_ID}`;
+const ROOM_SLUG = `testroom-${RUN_ID}`;
 const LOBBY_NAME = `room:${ROOM_SLUG}`;
 
 test.describe('rooms/create-list-join', () => {

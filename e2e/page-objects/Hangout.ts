@@ -37,6 +37,20 @@ export class Hangout {
     ).first();
   }
 
+  /** The local user's self-view tile (ParticipantTile data-testid="local-tile"). */
+  get localTile(): Locator {
+    return this.overlay.locator('[data-testid="local-tile"]').first();
+  }
+
+  /** True when the local tile is currently rendering its avatar fallback
+   *  (data-track-kind="avatar") rather than a live video element. */
+  async isLocalAvatar(): Promise<boolean> {
+    const tile = this.localTile;
+    if ((await tile.count()) === 0) return false;
+    const kind = await tile.getAttribute('data-track-kind');
+    return kind === 'avatar';
+  }
+
   /** "Start hangout" button in the channel header. */
   get startVideoButton(): Locator {
     return this.page.getByRole('button', { name: /start hangout/i });
@@ -146,19 +160,26 @@ export class Hangout {
       );
       if (!overlay) return [];
 
-      // Tile heuristic: any descendant with either data-peer-id or a
-      // child <video>. Page-object users should add a more specific
-      // selector once the FE lands a dedicated data-testid="remote-tile".
-      const tileSelectors = '[data-peer-id], [data-testid="remote-tile"], .hangout-tile';
-      let tiles = Array.from(overlay.querySelectorAll(tileSelectors));
+      // Prefer the explicit remote-tile testid (ParticipantTile.tsx already
+      // emits data-testid="remote-tile" for non-local tiles + "local-tile"
+      // for the self-view). Fall back to legacy heuristics for any layout
+      // that hasn't yet adopted ParticipantTile.
+      let tiles = Array.from(
+        overlay.querySelectorAll('[data-testid="remote-tile"]'),
+      );
       if (tiles.length === 0) {
-        // Fallback: any <video> outside the local-self-view (assumed
-        // first <video>) is treated as a remote tile parent.
+        const legacy = '[data-peer-id]:not([data-is-local="true"]), .hangout-tile';
+        tiles = Array.from(overlay.querySelectorAll(legacy));
+      }
+      if (tiles.length === 0) {
+        // Last-ditch fallback: any <video> outside the local-self-view
+        // (assumed first <video>) is treated as a remote tile parent.
         const videos = Array.from(overlay.querySelectorAll('video'));
         tiles = videos.slice(1).map((v) => v.closest('div') ?? v);
       }
 
       return tiles.map((el) => {
+        const trackKind = el.getAttribute('data-track-kind');
         const name =
           el.getAttribute('data-peer-name') ??
           el.getAttribute('aria-label') ??
@@ -167,11 +188,14 @@ export class Hangout {
           '';
         const video = el.querySelector('video') as HTMLVideoElement | null;
         const audio = el.querySelector('audio') as HTMLAudioElement | null;
-        const hasVideo =
-          !!video && !!video.srcObject && video.videoWidth > 0;
+        // Honor the explicit data-track-kind hint when ParticipantTile
+        // sets it (avatar branch renders no <video> element at all).
+        const hasVideo = trackKind === 'avatar'
+          ? false
+          : !!video && !!video.srcObject && video.videoWidth > 0;
         const hasAudio =
           (!!video && !!video.srcObject) || (!!audio && !!audio.srcObject);
-        const isAvatar = !hasVideo;
+        const isAvatar = trackKind === 'avatar' || !hasVideo;
         return { name, hasVideo, hasAudio, isAvatar };
       });
     });
