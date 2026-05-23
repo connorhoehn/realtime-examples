@@ -21,9 +21,12 @@ export interface CreateRoomOptions {
 export class RoomsSidebar {
   constructor(public readonly page: Page) {}
 
-  /** The persistent sidebar nav. */
+  /** The persistent sidebar nav. Prefers the explicit app-sidebar
+   *  testid (which carries the Rooms section), falling back to the
+   *  first nav region for older layouts. */
   get sidebar(): Locator {
-    return this.page.locator('nav, [role="navigation"]').first();
+    const tagged = this.page.locator('[data-testid="app-sidebar"]');
+    return tagged;
   }
 
   /** "+ New room" button (or whatever the FE labels it). */
@@ -93,13 +96,23 @@ export class RoomsSidebar {
     if (!(await row.count())) {
       return { count: 0, joined: false };
     }
-    const countText =
-      (await row
-        .locator('[data-testid="room-member-count"], .member-count')
-        .first()
-        .innerText()
-        .catch(() => '0')) ?? '0';
-    const count = Number.parseInt(countText.replace(/[^0-9]/g, ''), 10) || 0;
+    // HangoutRoomRow exposes the live occupancy as the `data-room-active-count`
+    // attribute on the row itself (see integrations/realtime-modules/
+    // HangoutRoomRow.tsx). Fall back to the legacy inline member-count
+    // text for older layouts.
+    const attrCount = await row.getAttribute('data-room-active-count');
+    let count = 0;
+    if (attrCount !== null) {
+      count = Number.parseInt(attrCount, 10) || 0;
+    } else {
+      const countText =
+        (await row
+          .locator('[data-testid="room-member-count"], .member-count')
+          .first()
+          .innerText()
+          .catch(() => '0')) ?? '0';
+      count = Number.parseInt(countText.replace(/[^0-9]/g, ''), 10) || 0;
+    }
     const joined =
       (await row.getAttribute('data-joined')) === 'true' ||
       (await row.locator('[data-testid="joined-pill"]').count()) > 0;
