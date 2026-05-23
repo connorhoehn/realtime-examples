@@ -118,6 +118,30 @@ ct --table-name "${PREFIX}video-recording-share-links" \
    --attribute-definitions AttributeName=shareToken,AttributeType=S \
    --key-schema AttributeName=shareToken,KeyType=HASH
 
+# Hangout rooms — first-class persistent rooms (platform-api). Org-scoped
+# metadata for long-lived video lobbies. Two GSIs: orgId-slug-index for
+# find-by-slug + uniqueness; orgId-state-lastActiveAt-index for the
+# recency-sorted sidebar list (FilterExpression on `state` keeps the GSI
+# count at 2 instead of 3). TTL on `ttl` populated only on archive (90d).
+ct --table-name "${PREFIX}hangout-rooms" \
+   --attribute-definitions \
+     AttributeName=orgId,AttributeType=S \
+     AttributeName=roomId,AttributeType=S \
+     AttributeName=slug,AttributeType=S \
+     AttributeName=lastActiveAt,AttributeType=S \
+   --key-schema AttributeName=orgId,KeyType=HASH AttributeName=roomId,KeyType=RANGE \
+   --global-secondary-indexes '[
+     {"IndexName":"orgId-slug-index","KeySchema":[{"AttributeName":"orgId","KeyType":"HASH"},{"AttributeName":"slug","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}},
+     {"IndexName":"orgId-state-lastActiveAt-index","KeySchema":[{"AttributeName":"orgId","KeyType":"HASH"},{"AttributeName":"lastActiveAt","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}}
+   ]'
+
+# Hangout room members — explicit membership for private rooms. GSI
+# userId-roomId-index powers "rooms I'm a member of" on the sidebar.
+ct --table-name "${PREFIX}hangout-room-members" \
+   --attribute-definitions AttributeName=roomId,AttributeType=S AttributeName=userId,AttributeType=S \
+   --key-schema AttributeName=roomId,KeyType=HASH AttributeName=userId,KeyType=RANGE \
+   --global-secondary-indexes '[{"IndexName":"userId-roomId-index","KeySchema":[{"AttributeName":"userId","KeyType":"HASH"},{"AttributeName":"roomId","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}}]'
+
 ct --table-name "${PREFIX}section-items" \
    --attribute-definitions AttributeName=sectionKey,AttributeType=S AttributeName=itemId,AttributeType=S AttributeName=assignee,AttributeType=S AttributeName=status,AttributeType=S AttributeName=documentId,AttributeType=S \
    --key-schema AttributeName=sectionKey,KeyType=HASH AttributeName=itemId,KeyType=RANGE \
@@ -240,5 +264,31 @@ ct --table-name "${PREFIX}ingest-audit" \
    --attribute-definitions AttributeName=auditId,AttributeType=S AttributeName=targetId,AttributeType=S AttributeName=actor,AttributeType=S AttributeName=createdAt,AttributeType=S \
    --key-schema AttributeName=auditId,KeyType=HASH \
    --global-secondary-indexes '[{"IndexName":"targetId-createdAt-index","KeySchema":[{"AttributeName":"targetId","KeyType":"HASH"},{"AttributeName":"createdAt","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}},{"IndexName":"actor-createdAt-index","KeySchema":[{"AttributeName":"actor","KeyType":"HASH"},{"AttributeName":"createdAt","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}}]'
+
+# ── Persistent hangout rooms ──────────────────────────────────────────
+# hangout-rooms — persistent room metadata, partitioned by orgId so a
+# single tenant's room list is one Query. orgId-slug-index resolves the
+# human-friendly slug at join time; orgId-lastActiveAt-index powers the
+# "recently active rooms" tile in the directory UI. `ttl` (epoch s)
+# expires ephemeral / abandoned rooms — DDB-local does not honor the TTL
+# attribute but AWS-prod sweeps automatically once the update-ttl call
+# below runs.
+ct --table-name "${PREFIX}hangout-rooms" \
+   --attribute-definitions AttributeName=orgId,AttributeType=S AttributeName=roomId,AttributeType=S AttributeName=slug,AttributeType=S AttributeName=lastActiveAt,AttributeType=S \
+   --key-schema AttributeName=orgId,KeyType=HASH AttributeName=roomId,KeyType=RANGE \
+   --global-secondary-indexes '[{"IndexName":"orgId-slug-index","KeySchema":[{"AttributeName":"orgId","KeyType":"HASH"},{"AttributeName":"slug","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}},{"IndexName":"orgId-lastActiveAt-index","KeySchema":[{"AttributeName":"orgId","KeyType":"HASH"},{"AttributeName":"lastActiveAt","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}}]'
+
+aws dynamodb update-time-to-live \
+   --table-name "${PREFIX}hangout-rooms" \
+   --time-to-live-specification "Enabled=true, AttributeName=ttl" \
+   $EP 2>/dev/null || true
+
+# hangout-room-members — membership for private rooms. PK roomId so a
+# room's roster is one Query; userId-roomId-index supports "rooms I
+# belong to" lookups for the directory sidebar.
+ct --table-name "${PREFIX}hangout-room-members" \
+   --attribute-definitions AttributeName=roomId,AttributeType=S AttributeName=userId,AttributeType=S \
+   --key-schema AttributeName=roomId,KeyType=HASH AttributeName=userId,KeyType=RANGE \
+   --global-secondary-indexes '[{"IndexName":"userId-roomId-index","KeySchema":[{"AttributeName":"userId","KeyType":"HASH"},{"AttributeName":"roomId","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}}]'
 
 echo "All tables ready"
