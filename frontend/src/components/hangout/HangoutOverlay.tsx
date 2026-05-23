@@ -54,6 +54,10 @@ function StreamVideo({ stream, muted = false }: { stream: MediaStream; muted?: b
 
 interface HangoutSessionProps {
   audioOnly?: boolean;
+  /** When true, this session was opened via the IncomingCallToast Join
+   *  click — the user is the CALLEE. Suppresses the joined → broadcast
+   *  invite effect so the original caller doesn't get re-rung. */
+  isJoiner?: boolean;
   stageToken: string;
   participantId: string;
   /** SFU participant key — what useHangoutEmbed uses for the local stream
@@ -112,6 +116,7 @@ function composeRingingLabel(names: string[]): string {
 
 function HangoutSession({
   audioOnly = false,
+  isJoiner = false,
   stageToken,
   participantId,
   userId,
@@ -245,6 +250,18 @@ function HangoutSession({
   const invitedRef = useRef(false);
   useEffect(() => {
     if (!isJoined || invitedRef.current) return;
+    // CRITICAL — joiners must not broadcast a new invite. When the
+    // callee clicks Join on the IncomingCallToast, their HangoutSession
+    // hits isJoined=true and would otherwise re-broadcast `call.invite`
+    // here. Broadcast invites (empty targetUserIds) fan out to every
+    // connected user — including the original caller — making the
+    // caller see a fresh "Incoming call" notification immediately after
+    // their callee accepted. Ping-pong loop. Targeted invites would
+    // fan back to the named targets, same problem.
+    if (isJoiner) {
+      invitedRef.current = true; // mark so we don't keep re-checking
+      return;
+    }
     // Only mark sent AFTER the send completes. The underlying useWebSocket
     // send() silently no-ops when ws.readyState !== OPEN — if we set the
     // ref before sending and the socket happens to be closed at that
@@ -272,7 +289,7 @@ function HangoutSession({
     } catch (e) {
       console.warn('[HangoutSession] invite send failed', e);
     }
-  }, [isJoined, callId, identityUserId, displayName, sendMessage, lobbyName, isTargeted, targetUserIds]);
+  }, [isJoined, callId, identityUserId, displayName, sendMessage, lobbyName, isTargeted, targetUserIds, isJoiner]);
 
   // ----- Participant state sync (display names + screen-share flag) -----
   //
@@ -659,6 +676,10 @@ export interface HangoutOverlayProps {
    * faster join (no camera permission/init, smaller SDP). Users can
    * still toggle camera on mid-call via the in-call camera button. */
   audioOnly?: boolean;
+  /** True when the user clicked Join on an IncomingCallToast (callee
+   *  accepting). Suppresses the joined-→-broadcast-invite effect so
+   *  the original caller doesn't get re-rung. */
+  isJoiner?: boolean;
 }
 
 /**
@@ -678,6 +699,7 @@ export function HangoutOverlay({
   onCalleeDeclined,
   onSessionError,
   audioOnly = false,
+  isJoiner = false,
 }: HangoutOverlayProps) {
   const isTargeted = targetUserIds.length > 0;
   const ringingLabel = composeRingingLabel(targetDisplayNames);
@@ -822,6 +844,7 @@ export function HangoutOverlay({
     return (
       <HangoutSession
         audioOnly={audioOnly}
+        isJoiner={isJoiner}
         stageToken={stageToken}
         participantId={participantId}
         userId={sfuUserId}

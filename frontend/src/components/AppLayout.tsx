@@ -264,14 +264,19 @@ function AppLayoutInner({
     targetDisplayNames: string[];
     /** Audio-only on join (no camera). User can flip camera on mid-call. */
     audioOnly: boolean;
-  }>({ open: false, lobbyName: 'global-hangout', targetUserIds: [], targetDisplayNames: [], audioOnly: false });
+    /** True when this session is opening because the user clicked Join
+     *  on an IncomingCallToast. Suppresses the broadcast-invite-on-join
+     *  effect so the caller doesn't get re-rung. */
+    isJoiner: boolean;
+  }>({ open: false, lobbyName: 'global-hangout', targetUserIds: [], targetDisplayNames: [], audioOnly: false, isJoiner: false });
 
   const openHangout = (
     lobbyName = 'global-hangout',
     targetUserIds: string[] = [],
     targetDisplayNames: string[] = [],
     audioOnly = false,
-  ) => setHangout({ open: true, lobbyName, targetUserIds, targetDisplayNames, audioOnly });
+    isJoiner = false,
+  ) => setHangout({ open: true, lobbyName, targetUserIds, targetDisplayNames, audioOnly, isJoiner });
   const closeHangout = () =>
     setHangout(prev => ({ ...prev, open: false }));
   // Collapsible left sidebar — collapsed state shows a 56px icon strip,
@@ -1409,6 +1414,7 @@ function AppLayoutInner({
         targetUserIds={hangout.targetUserIds}
         targetDisplayNames={hangout.targetDisplayNames}
         audioOnly={hangout.audioOnly}
+        isJoiner={hangout.isJoiner}
         onCalleeNoAnswer={(label) => toast(`${label || 'They'} didn't answer`, { type: 'info' })}
         onCalleeDeclined={(label) => toast(`${label || 'They'} declined`, { type: 'info' })}
         onSessionError={(msg) => {
@@ -1427,7 +1433,7 @@ function AppLayoutInner({
         onMessage={onMessage}
         sendMessage={sendMessage}
         localUserId={userId}
-        onJoin={(lobbyName) => openHangout(lobbyName, [] /* we're joining, not calling */)}
+        onJoin={(lobbyName) => openHangout(lobbyName, [] /* we're joining, not calling */, [], false, true /* isJoiner */)}
       />
     </div>
   );
