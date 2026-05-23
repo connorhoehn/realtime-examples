@@ -54,6 +54,18 @@ export default defineConfig({
         __dirname,
         '../.realtime-modules/src/client/video/index.ts',
       ),
+      '@connorhoehn/realtime-modules/client/hangout-rooms': path.resolve(
+        __dirname,
+        '../.realtime-modules/src/client/hangout-rooms/index.ts',
+      ),
+      // ui-components subpath: the installed node_modules dist is pinned
+      // to an older version; alias to the live rsynced source so the
+      // new HangoutRoomsSection composite resolves without a full
+      // build+publish cycle.
+      '@connorhoehn/ui-components/integrations/realtime-modules': path.resolve(
+        __dirname,
+        '../.ui-components/src/integrations/realtime-modules/index.ts',
+      ),
       '@connorhoehn/realtime-modules/client': path.resolve(
         __dirname,
         '../.realtime-modules/src/client/index.ts',
