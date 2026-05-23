@@ -1,0 +1,23 @@
+{
+  "name": "@connorhoehn/websocket-gateway-e2e",
+  "version": "0.1.0",
+  "private": true,
+  "description": "End-to-end Playwright suite for the websocket-gateway local Tilt cluster (gateway + frontend + platform-api + LVS). Multi-user contexts, fake camera/screen capture, real services — no service mocks.",
+  "scripts": {
+    "test": "playwright test",
+    "test:headed": "playwright test --headed",
+    "test:debug": "playwright test --debug",
+    "test:ui": "playwright test --ui",
+    "report": "playwright show-report",
+    "lint": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@aws-sdk/client-dynamodb": "^3.1053.0",
+    "@aws-sdk/lib-dynamodb": "^3.1053.0",
+    "@playwright/test": "^1.49.0",
+    "@types/node": "^22.10.0",
+    "redis": "^5.12.1",
+    "tsx": "^4.22.3",
+    "typescript": "^5.6.3"
+  }
+}
