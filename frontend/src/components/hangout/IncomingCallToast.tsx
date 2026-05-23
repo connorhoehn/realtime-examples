@@ -182,7 +182,26 @@ export function IncomingCallToast({ onMessage, sendMessage, localUserId, onJoin 
         // truth — when it elapses, `current` flips to null and the toast
         // unmounts silently.
         autoExpireSec={0}
-        onJoin={() => { accept(); onJoin(current.lobbyName); }}
+        onJoin={() => {
+          // Tell the caller we accepted — without this, the caller's
+          // HangoutOverlay stays on the "Calling ..." overlay forever
+          // because nothing tells it the callee joined until LVS
+          // produces the first remote track, which can take 5-15s
+          // (or never, if WHEP retries blow out). The gateway's
+          // CallService fans this out to all the caller's tabs.
+          try {
+            sendMessage({
+              service: 'call',
+              action: 'accepted',
+              callId: current.callId,
+              callerId: localUserId,
+              targetUserIds: [current.callerId],
+              lobbyName: current.lobbyName,
+            });
+          } catch (_) { /* fire-and-forget — caller's overlay will still clear when LVS media arrives */ }
+          accept();
+          onJoin(current.lobbyName);
+        }}
         onDismiss={handleDismiss}
       />
     </div>

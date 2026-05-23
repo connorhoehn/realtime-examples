@@ -25,7 +25,19 @@
 //     Consumers expose a `recordCallAction` callback via CallConfig.
 
 /** Verbs allowed on the call WS surface. */
-export type CallAction = 'invite' | 'accepted' | 'declined' | 'cancelled' | 'ended';
+export type CallAction =
+    | 'invite'
+    | 'accepted'
+    | 'declined'
+    | 'cancelled'
+    | 'ended'
+    /** In-call broadcast: peer publishes displayName + screen-sharing flag.
+     *  Receivers merge into their remoteParticipantState map so the grid
+     *  tile renders real names instead of opaque participantIds. */
+    | 'participant-state'
+    /** In-call broadcast: presence-style status (in-call, on-hold).
+     *  Receivers can dim sidebars, suppress invites, etc. */
+    | 'user-status';
 
 /**
  * Wire-form payload supplied by the FE alongside a call action. All
@@ -235,4 +247,6 @@ export const ALLOWED_CALL_ACTIONS: ReadonlySet<CallAction> = new Set<CallAction>
     'declined',
     'cancelled',
     'ended',
+    'participant-state',
+    'user-status',
 ]);

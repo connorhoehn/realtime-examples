@@ -361,22 +361,44 @@ function HangoutSession({
     [remoteParticipants],
   );
 
+  // Flipped true when ANY callee broadcasts call.accepted for our callId.
+  // Used to clear the "Calling …" overlay BEFORE LVS media actually arrives
+  // (which can take 5-15s once WHEP succeeds — too long to leave the caller
+  // staring at the calling state thinking their callee never joined).
+  const [calleeAccepted, setCalleeAccepted] = useState(false);
+  useEffect(() => {
+    if (!onMessage) return;
+    const unregister = onMessage((msg) => {
+      const m = msg as unknown as { type?: string; action?: string; data?: Record<string, unknown> };
+      if (m.type !== 'call' || m.action !== 'accepted') return;
+      const data = m.data ?? {};
+      if (typeof data.callId !== 'string' || data.callId !== callId) return;
+      console.info('[HangoutSession] callee accepted — clearing ring state');
+      setCalleeAccepted(true);
+    });
+    return unregister;
+  }, [onMessage, callId]);
+
   // Targeted-call ringing timeout. For targeted (1:1 or group) calls only,
-  // if no callee has joined within 30s, auto-end so the caller's "Calling X…"
+  // if no callee has joined within 60s, auto-end so the caller's "Calling X…"
   // doesn't hang forever. Ambient/broadcast hangouts have no timeout — the
   // caller can sit alone in the lobby indefinitely.
-  const TARGETED_RING_TIMEOUT_MS = 30_000;
+  // Bumped from 30s to 60s — the worst-case WHEP reconnect ladder
+  // (1+2+4+8+16=31s) used to overflow the old timeout, causing legitimate
+  // calls to abort right before they would have connected.
+  const TARGETED_RING_TIMEOUT_MS = 60_000;
   useEffect(() => {
     if (!isTargeted) return;
     if (!isJoined) return;
     if (realRemoteParticipants.length > 0) return;
+    if (calleeAccepted) return; // accepted but media still arriving — don't time out
     const t = setTimeout(() => {
       console.info('[HangoutSession] targeted call timed out — no answer');
       onCalleeNoAnswer?.(ringingLabel);
       onEnd();
     }, TARGETED_RING_TIMEOUT_MS);
     return () => clearTimeout(t);
-  }, [isTargeted, ringingLabel, isJoined, realRemoteParticipants.length, onEnd, onCalleeNoAnswer]);
+  }, [isTargeted, ringingLabel, isJoined, realRemoteParticipants.length, calleeAccepted, onEnd, onCalleeNoAnswer]);
 
   const { activeSpeakerId } = useActiveSpeaker({
     participants: [
@@ -570,7 +592,7 @@ function HangoutSession({
               activeSpeakerId={activeSpeakerId}
               spotlightContent={spotlightContent}
             />
-            {isTargeted && realRemoteParticipants.length === 0 && (
+            {isTargeted && realRemoteParticipants.length === 0 && !calleeAccepted && (
               <div
                 style={{
                   position: 'absolute',
