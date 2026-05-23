@@ -1156,6 +1156,16 @@ class DistributedWebSocketServer {
                 guarded(req, res);
             } else if (req.method === 'POST' && urlPathOnly.startsWith('/hooks/pipeline/')) {
                 this.handlePipelineWebhook(req, res, urlPathOnly);
+            } else if (req.method === 'GET' && urlPathOnly.startsWith('/api/presence/channel/')) {
+                // Browser-facing presence snapshot — eliminates the
+                // WS-subscribe race that hid peers on first tab load.
+                // Bearer-token auth (Cognito ID token, same as WS upgrade);
+                // the dispatcher's HMAC service-auth path doesn't apply
+                // here because the caller is a browser, not a service.
+                // Returns the same registry+in-memory union the
+                // WS `presence:subscribed` reply ships, so the client
+                // can reuse the same merge code on either path.
+                this.handlePresenceChannelSnapshot(req, res, urlPathOnly);
             } else if (urlPathOnly.startsWith('/api/')) {
                 // realtime-modules proxy-client HTTP surface (v0.2.0):
                 //   POST /api/channels/:id/messages
@@ -2069,6 +2079,112 @@ class DistributedWebSocketServer {
                 res.end(JSON.stringify({ error: 'request aborted' }));
             } catch (_) { /* connection already closed */ }
         });
+    }
+
+    /**
+     * GET /api/presence/channel/:channel
+     *
+     * Browser-facing presence snapshot. Mounted ahead of the dispatcher's
+     * HMAC-gated /api/presence/:channel route so the path prefix doesn't
+     * collide. Returns the same registry+in-memory union the WS
+     * `presence:subscribed` reply ships, letting the client reuse one
+     * merge code path regardless of which reply lands first.
+     *
+     * Auth: Cognito ID token via `Authorization: Bearer <token>`. We mint
+     * a fake WS-upgrade-style request whose `sec-websocket-protocol`
+     * carries the bearer, then delegate to the existing AuthMiddleware so
+     * the JWT verify path (and dev SKIP_AUTH bypass) stays in one place.
+     */
+    async handlePresenceChannelSnapshot(req: any, res: any, urlPathOnly: string): Promise<void> {
+        const PREFIX = '/api/presence/channel/';
+        const rawChannel = (urlPathOnly.slice(PREFIX.length).split('?')[0] ?? '').replace(/\/+$/, '');
+
+        let channel: string;
+        try {
+            channel = decodeURIComponent(rawChannel);
+        } catch (_) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: { code: 'BAD_REQUEST', message: 'invalid channel id encoding' } }));
+            return;
+        }
+
+        if (!channel) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: { code: 'BAD_REQUEST', message: 'channel id is required' } }));
+            return;
+        }
+
+        // Extract bearer token from Authorization header.
+        const authHeader = (req.headers && (req.headers['authorization'] || req.headers['Authorization'])) as string | undefined;
+        const bearerMatch = typeof authHeader === 'string' ? authHeader.match(/^Bearer\s+(.+)$/i) : null;
+        const bearer = bearerMatch ? bearerMatch[1] : null;
+
+        // Re-use AuthMiddleware.validateToken by handing it a request shape
+        // it recognises: bearer token rides in `sec-websocket-protocol` as
+        // the second comma-separated value, matching the WS upgrade path.
+        // This means SKIP_AUTH dev bypass + JWKS verification both
+        // automatically apply — no duplicate auth code on this route.
+        if (!bearer && process.env.SKIP_AUTH !== 'true') {
+            res.writeHead(401, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: { code: 'AUTH_TOKEN_MISSING', message: 'Bearer token required' } }));
+            return;
+        }
+
+        try {
+            const fakeReq: any = {
+                headers: {
+                    'sec-websocket-protocol': bearer ? `bearer-token-v1, ${bearer}` : '',
+                },
+                url: req.url,
+            };
+            await this.authMiddleware.validateToken(fakeReq);
+        } catch (err: any) {
+            const status = (err && err.statusCode) || 401;
+            const code = (err && err.code) || 'AUTH_FAILED';
+            const message = (err && err.message) || 'Authentication failed';
+            res.writeHead(status, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: { code, message } }));
+            return;
+        }
+
+        // Service availability check.
+        const presenceService = this.services && this.services.get
+            ? this.services.get('presence')
+            : null;
+        if (!presenceService) {
+            res.writeHead(503, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: { code: 'SERVICE_UNAVAILABLE', message: 'presence service not available' } }));
+            return;
+        }
+
+        let presence: any[];
+        try {
+            // Prefer the public getter; fall back to the underscore helper
+            // for any historical instance that didn't expose the alias.
+            if (typeof presenceService.getMergedChannelPresence === 'function') {
+                presence = presenceService.getMergedChannelPresence(channel) || [];
+            } else if (typeof presenceService._mergedChannelPresence === 'function') {
+                presence = presenceService._mergedChannelPresence(channel) || [];
+            } else if (typeof presenceService.getChannelPresence === 'function') {
+                presence = presenceService.getChannelPresence(channel) || [];
+            } else {
+                presence = [];
+            }
+        } catch (err: any) {
+            this.logger.error('[presence-snapshot] read failed', { channel, error: err && err.message });
+            res.writeHead(500, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: { code: 'INTERNAL_ERROR', message: 'failed to read presence' } }));
+            return;
+        }
+
+        res.writeHead(200, {
+            'Content-Type': 'application/json',
+            // Disable caching — presence is liveness data; any caching at
+            // the browser or intermediary would defeat the whole point of
+            // this endpoint (eliminate the WS-subscribe-race stale roster).
+            'Cache-Control': 'no-store',
+        });
+        res.end(JSON.stringify({ channel, presence }));
     }
 
     _attachPresenceRegistryWhenReady(): void {

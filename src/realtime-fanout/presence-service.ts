@@ -492,6 +492,17 @@ class PresenceService extends LibraryPresenceService {
         return Array.from(byClient.values());
     }
 
+    /**
+     * Public alias for `_mergedChannelPresence`.  Exposed for HTTP callers
+     * (e.g. GET /api/presence/channel/:channel) that need the same
+     * registry+in-memory union the WS `presence:subscribed` reply ships,
+     * without reaching into an underscore-prefixed helper.  Returns the
+     * canonical PresenceEntry[] for the channel.
+     */
+    getMergedChannelPresence(channel: string): any[] {
+        return this._mergedChannelPresence(channel);
+    }
+
     async handleGetPresence(
         clientId: string,
         { targetClientId, channel }: { targetClientId?: string; channel?: string },

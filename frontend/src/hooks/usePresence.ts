@@ -40,6 +40,11 @@ export interface UsePresenceOptions {
    *  `subscribe` races our own `set` and the user never sees themselves
    *  in the list until a refresh forces a fresh snapshot. */
   clientId?: string | null;
+  /** Cognito ID token for the REST snapshot GET. Optional — when absent
+   *  the hook falls back to localStorage `auth_id_token` (matches
+   *  useAuth's storage key). When SKIP_AUTH=true on the gateway the
+   *  fetch succeeds even without a token. */
+  idToken?: string | null;
 }
 
 // Heartbeat interval in milliseconds
@@ -52,11 +57,45 @@ const HEARTBEAT_INTERVAL_MS = 30_000;
 const RESUBSCRIBE_INTERVAL_MS = 60_000;
 
 // ---------------------------------------------------------------------------
+// REST snapshot helpers
+// ---------------------------------------------------------------------------
+
+/**
+ * Derive the gateway HTTP base URL from VITE_WS_URL.
+ *   ws://host:port  → http://host:port
+ *   wss://host:port → https://host:port
+ *
+ * Returns null when the env var is absent or unparseable so callers can
+ * silently skip the REST snapshot (the WS subscribe reply still works).
+ */
+function getGatewayHttpBase(): string | null {
+  try {
+    const wsUrl = (import.meta as { env?: { VITE_WS_URL?: string } }).env?.VITE_WS_URL;
+    if (!wsUrl) return null;
+    const u = new URL(wsUrl);
+    const httpProto = u.protocol === 'wss:' ? 'https:' : 'http:';
+    return `${httpProto}//${u.host}`;
+  } catch {
+    return null;
+  }
+}
+
+/** Best-effort fallback to the same localStorage key useAuth writes. */
+function readPersistedIdToken(): string | null {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    return window.localStorage.getItem('auth_id_token');
+  } catch {
+    return null;
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Hook
 // ---------------------------------------------------------------------------
 
 export function usePresence(options: UsePresenceOptions): UsePresenceReturn {
-  const { sendMessage, onMessage, currentChannel, connectionState, displayName, userId, clientId } = options;
+  const { sendMessage, onMessage, currentChannel, connectionState, displayName, userId, clientId, idToken } = options;
 
   // ---- State ---------------------------------------------------------------
   const [users, setUsers] = useState<Map<string, PresenceUser>>(new Map());
@@ -86,6 +125,11 @@ export function usePresence(options: UsePresenceOptions): UsePresenceReturn {
   useEffect(() => {
     userIdRef.current = userId;
   }, [userId]);
+
+  const idTokenRef = useRef(idToken);
+  useEffect(() => {
+    idTokenRef.current = idToken;
+  }, [idToken]);
 
   // ---- Message handler -----------------------------------------------------
   useEffect(() => {
@@ -230,6 +274,89 @@ export function usePresence(options: UsePresenceOptions): UsePresenceReturn {
     };
   }, [currentChannel, connectionState]); // eslint-disable-line react-hooks/exhaustive-deps
   // sendMessage intentionally excluded — we use sendMessageRef for stable access.
+
+  // ---- REST snapshot refresh (mount / reconnect / focus) -------------------
+  //
+  // The WS `presence:subscribed` reply is the canonical roster source, but
+  // its sequencing is fragile: the reply races our own `presence:set`, can
+  // be delayed by reconnect backoff, and a backgrounded tab returning to
+  // focus won't see fresh peers until the next 60s re-subscribe tick. This
+  // effect fires `GET /api/presence/channel/:channel` in PARALLEL with the
+  // WS subscribe and merges the response into `users` — whichever arrives
+  // first wins; whichever arrives second is a no-op overlay (same merge
+  // semantics as `subscribed`). Eliminates the "open tab → empty sidebar
+  // for a few seconds → refresh" UX.
+  useEffect(() => {
+    if (connectionState !== 'connected' || !currentChannel) return;
+
+    const base = getGatewayHttpBase();
+    if (!base) return; // VITE_WS_URL missing — silently skip; WS path still works.
+
+    let cancelled = false;
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+
+    const fetchSnapshot = async (): Promise<void> => {
+      try {
+        const tok = idTokenRef.current ?? readPersistedIdToken();
+        const headers: Record<string, string> = { Accept: 'application/json' };
+        if (tok) headers.Authorization = `Bearer ${tok}`;
+        const url = `${base}/api/presence/channel/${encodeURIComponent(currentChannelRef.current)}`;
+        const res = await fetch(url, {
+          method: 'GET',
+          headers,
+          ...(controller ? { signal: controller.signal } : {}),
+        });
+        if (cancelled) return;
+        if (!res.ok) return; // 401 in prod w/o token → fall back to WS reply.
+        const body = (await res.json().catch(() => null)) as
+          | { channel?: string; presence?: PresenceUser[] }
+          | null;
+        if (cancelled || !body || !Array.isArray(body.presence)) return;
+        // Channel may have changed while the fetch was in flight — drop
+        // the response if the user navigated away.
+        if (body.channel && body.channel !== currentChannelRef.current) return;
+        setUsers((prev) => {
+          const next = new Map(prev);
+          for (const user of body.presence as PresenceUser[]) {
+            if (user && typeof user.clientId === 'string') {
+              next.set(user.clientId, {
+                clientId: user.clientId,
+                status: user.status || 'online',
+                metadata: (user.metadata as Record<string, unknown>) || {},
+              });
+            }
+          }
+          return next;
+        });
+      } catch {
+        // Aborts + network errors are non-fatal — WS subscribe is the
+        // authoritative source; this is a UX-latency optimisation.
+      }
+    };
+
+    // Mount fire-and-forget.
+    void fetchSnapshot();
+
+    // Tab returns from background → refresh now. Without this, a user who
+    // backgrounded for >60s and returns sees stale roster until the next
+    // re-subscribe interval. focus is the broadest event that captures
+    // both window-level focus AND tab-visibility-resume in modern browsers.
+    const onFocus = () => { void fetchSnapshot(); };
+    if (typeof window !== 'undefined') {
+      window.addEventListener('focus', onFocus);
+    }
+
+    return () => {
+      cancelled = true;
+      controller?.abort();
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('focus', onFocus);
+      }
+    };
+    // currentChannel + connectionState together capture the
+    // "reconnect → re-fire" requirement: when connectionState flips from
+    // disconnected → connected this effect re-runs and re-issues the GET.
+  }, [currentChannel, connectionState]);
 
   // ---- setTyping -----------------------------------------------------------
   const setTyping = useCallback(
