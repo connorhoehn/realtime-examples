@@ -240,6 +240,24 @@ export interface CallErrorFrame {
     timestamp: string;
 }
 
+/**
+ * Per-call signaling state used by the in-process active-invite registry.
+ * Replay-on-connect needs enough of the original invite payload to
+ * reconstruct the toast envelope when a freshly-connected client picks
+ * up an invite that fired before they were online.
+ */
+export interface ActiveCallState {
+    callerId: string;
+    lobbyName: string;
+    targetUserIds: string[];
+    participantClientIds: Set<string>;
+    invitedAt?: number;
+    inviteExpiresAt?: number;
+    originalCallerName?: string;
+    originalLobbyName?: string;
+    originalTargetUserIds?: string[];
+}
+
 /** Verbs accepted by `handleAction`. Exposed for consumer dispatch tables. */
 export const ALLOWED_CALL_ACTIONS: ReadonlySet<CallAction> = new Set<CallAction>([
     'invite',

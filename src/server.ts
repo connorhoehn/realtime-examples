@@ -1484,6 +1484,20 @@ class DistributedWebSocketServer {
                 });
 
                 metadata.log.info({ restored }, 'Session welcome dispatched');
+
+                try {
+                    const callService = this.services.get('call');
+                    const replayUserId = userContextForClient?.userId;
+                    if (
+                        callService &&
+                        typeof (callService as any).replayActiveInvitesForUser === 'function' &&
+                        replayUserId
+                    ) {
+                        await (callService as any).replayActiveInvitesForUser(clientId, replayUserId);
+                    }
+                } catch (error: any) {
+                    metadata.log.warn({ err: error?.message ?? error }, 'replayActiveInvitesForUser failed');
+                }
             } catch (error: any) {
                 this.logger.error('Unhandled error in connection handler', {
                     ip: clientIP,

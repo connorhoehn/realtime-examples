@@ -41,6 +41,7 @@
 
 import {
     ALLOWED_CALL_ACTIONS,
+    type ActiveCallState,
     type CallAction,
     type CallConfig,
     type CallCrossNodePubSub,
@@ -71,22 +72,10 @@ interface CrossNodeDepartedPayload {
     sourceNodeId?: string;
 }
 
-/**
- * Per-call signaling state. We don't keep media-plane state (that lives
- * in LVS), but we DO keep enough metadata to fire a synthetic `ended`
- * event when a participant's WS drops without going through the normal
- * hangup path — otherwise the peer's overlay sits with a frozen
- * last-frame until they manually close. Single-node in-memory only;
- * cross-node coordination can come later if needed.
- */
-interface ActiveCallState {
-    callerId: string;
-    lobbyName: string;
-    targetUserIds: string[];
-    participantClientIds: Set<string>;
-}
-
 export class CallService {
+    private static INVITE_TTL_MS = 60_000;
+    private static INVITE_SWEEP_INTERVAL_MS = 15_000;
+
     messageRouter: CallMessageRouter;
     logger: CallLogger;
 
@@ -96,6 +85,9 @@ export class CallService {
     private persistBindingHook: NonNullable<CallConfig['persistCallBinding']> | null;
     private activeCalls = new Map<string, ActiveCallState>();
     private clientToCalls = new Map<string, Set<string>>();
+    private activeInvitesByUserId = new Map<string /*userId*/, Set<string /*callId*/>>();
+    private acceptedCallIds = new Set<string>();
+    private inviteSweepTimer: ReturnType<typeof setInterval> | null = null;
     /** P5.1 — recent-invites LRU. Suppresses duplicate invite envelopes
      *  for the same callId within INVITE_DEDUP_WINDOW_MS. Slow double-
      *  clicks + WS retries no longer re-ring receivers. Pruned in-place
@@ -127,6 +119,22 @@ export class CallService {
         this.canCallHook = config.canCall ?? null;
         this.recordCallActionHook = config.recordCallAction ?? null;
         this.persistBindingHook = config.persistCallBinding ?? null;
+
+        this.inviteSweepTimer = setInterval(() => {
+            const now = Date.now();
+            for (const [userId, callIds] of this.activeInvitesByUserId) {
+                for (const callId of callIds) {
+                    const state = this.activeCalls.get(callId);
+                    if (!state || (typeof state.inviteExpiresAt === 'number' && now > state.inviteExpiresAt)) {
+                        callIds.delete(callId);
+                    }
+                }
+                if (callIds.size === 0) this.activeInvitesByUserId.delete(userId);
+            }
+        }, CallService.INVITE_SWEEP_INTERVAL_MS);
+        if (typeof (this.inviteSweepTimer as any).unref === 'function') {
+            (this.inviteSweepTimer as any).unref();
+        }
 
         // Subscribe to cross-node disconnect events. When a peer node
         // detects a client drop, it publishes departed. We check our
@@ -192,6 +200,10 @@ export class CallService {
             try { this.crossNodeUnsubscribe(); } catch { /* ignore */ }
             this.crossNodeUnsubscribe = null;
         }
+        if (this.inviteSweepTimer) {
+            try { clearInterval(this.inviteSweepTimer); } catch { /* ignore */ }
+            this.inviteSweepTimer = null;
+        }
     }
 
     /** Alias for {@link dispose}. The server's shutdown loop invokes
@@ -242,11 +254,63 @@ export class CallService {
             }
         }
         this.activeCalls.delete(callId);
+        this.acceptedCallIds.delete(callId);
+        this.clearInviteRegistryForCall(callId);
         // W11 — mirror to durable store.
         if (this.stateStore) {
             void this.stateStore.forgetCall(callId)
                 .catch((e: any) => this.logger.warn(`[CallService] stateStore.forgetCall failed for ${callId}: ${e?.message ?? e}`));
         }
+    }
+
+    private clearInviteRegistryForCall(callId: string): void {
+        for (const [userId, callIds] of this.activeInvitesByUserId) {
+            if (callIds.delete(callId) && callIds.size === 0) {
+                this.activeInvitesByUserId.delete(userId);
+            }
+        }
+    }
+
+    async replayActiveInvitesForUser(clientId: string, userId: string): Promise<void> {
+        const callIds = this.activeInvitesByUserId.get(userId);
+        if (!callIds || callIds.size === 0) return;
+        const now = Date.now();
+        let replayed = 0;
+        for (const callId of Array.from(callIds)) {
+            const state = this.activeCalls.get(callId);
+            if (!state || (typeof state.inviteExpiresAt === 'number' && now > state.inviteExpiresAt)) {
+                callIds.delete(callId);
+                continue;
+            }
+            const data: CallInvite = {
+                callId,
+                callerId: state.callerId,
+                lobbyName: state.originalLobbyName ?? state.lobbyName,
+                targetUserIds: state.originalTargetUserIds ?? state.targetUserIds,
+                replayed: true,
+                originalTimestamp:
+                    typeof state.invitedAt === 'number' ? new Date(state.invitedAt).toISOString() : undefined,
+            };
+            if (state.originalCallerName) {
+                data.callerName = state.originalCallerName;
+            }
+            const envelope: CallEvent = {
+                type: 'call',
+                action: 'invite',
+                data,
+                timestamp: new Date().toISOString(),
+            };
+            try {
+                await Promise.resolve(this.messageRouter.sendToClient(clientId, envelope));
+                replayed += 1;
+            } catch (e: any) {
+                this.logger.warn(
+                    `[CallService] replay invite send failed for clientId=${clientId} callId=${callId}: ${e?.message ?? e}`,
+                );
+            }
+        }
+        if (callIds.size === 0) this.activeInvitesByUserId.delete(userId);
+        this.logger.info(`[CallService] replayed ${replayed} invites to clientId=${clientId} userId=${userId}`);
     }
 
     async handleAction(clientId: string, action: string, data: CallInvite | null | undefined): Promise<void> {
@@ -292,7 +356,18 @@ export class CallService {
             const now = Date.now();
             const lastSeen = this.recentInvites.get(callId);
             if (lastSeen && (now - lastSeen) < INVITE_DEDUP_WINDOW_MS) {
-                this.logger.info(`[CallService] suppressing duplicate invite for callId=${callId} (${now - lastSeen}ms since last)`);
+                let wouldHaveBeenRecipients = 0;
+                if (targetUserIds.length > 0) {
+                    try {
+                        const recipients = await this.findClientsForUsers(targetUserIds, clientId);
+                        wouldHaveBeenRecipients = recipients.length;
+                    } catch {
+                        /* ignore lookup failure — diagnostic only */
+                    }
+                }
+                this.logger.info(
+                    `[CallService] suppressing duplicate invite for callId=${callId} (${now - lastSeen}ms since last, wouldHaveBeenRecipients=${wouldHaveBeenRecipients})`,
+                );
                 return;
             }
             this.recentInvites.set(callId, now);
@@ -313,6 +388,9 @@ export class CallService {
             const callerForPolicy = typeof payload.callerId === 'string' ? payload.callerId : '';
             try {
                 const allowed = await Promise.resolve(this.canCallHook(callerForPolicy, targetUserIds));
+                this.logger.debug(
+                    `[CallService.canCall] check { caller: ${callerForPolicy}, targets: [${targetUserIds.join(', ')}], result: ${allowed} }`,
+                );
                 if (!allowed) {
                     this.logger.warn(
                         `[CallService.canCall] DENIED invite from ${callerForPolicy} to [${targetUserIds.join(', ') || 'broadcast'}]`,
@@ -332,8 +410,34 @@ export class CallService {
         // Track participation so handleDisconnect can fire synthetic
         // `ended` to peers if this client drops uncleanly.
         const callerId = typeof payload.callerId === 'string' ? payload.callerId : '';
+        const wasFirstAccepted = action === 'accepted' && !!callId && !this.acceptedCallIds.has(callId);
         if (callId && lobbyName && (action === 'invite' || action === 'accepted')) {
             this.registerParticipant(callId, clientId, callerId, lobbyName, targetUserIds);
+            if (action === 'invite') {
+                const state = this.activeCalls.get(callId);
+                if (state) {
+                    const now = Date.now();
+                    state.invitedAt = now;
+                    state.inviteExpiresAt = now + CallService.INVITE_TTL_MS;
+                    state.originalTargetUserIds = targetUserIds.slice();
+                    if (typeof payload.callerName === 'string') {
+                        state.originalCallerName = payload.callerName as string;
+                    }
+                    state.originalLobbyName = lobbyName;
+                }
+                for (const targetUserId of targetUserIds) {
+                    let set = this.activeInvitesByUserId.get(targetUserId);
+                    if (!set) {
+                        set = new Set();
+                        this.activeInvitesByUserId.set(targetUserId, set);
+                    }
+                    set.add(callId);
+                }
+            }
+            if (action === 'accepted' && wasFirstAccepted) {
+                this.acceptedCallIds.add(callId);
+                this.clearInviteRegistryForCall(callId);
+            }
             // Persist call→session binding so the recording.completed
             // webhook (downstream) can resolve channelArn → callId.
             // Fire-and-forget — DDB write failure shouldn't block routing.
@@ -348,6 +452,7 @@ export class CallService {
             }
         }
         if (callId && (action === 'ended' || action === 'declined' || action === 'cancelled')) {
+            this.clearInviteRegistryForCall(callId);
             // Drop this client from the call; if it was the last
             // participant, forget the call entirely.
             const state = this.activeCalls.get(callId);
@@ -409,18 +514,10 @@ export class CallService {
                 }
             });
 
-            if (failures.length > 0) {
-                this.logger.warn(
-                    `Client ${clientId} call event '${action}': ${delivered}/${planned} delivered ` +
-                        `(callId=${callId ?? '-'} lobby=${lobbyName ?? '-'})`,
-                    { failures },
-                );
-            } else {
-                this.logger.info(
-                    `Client ${clientId} sent call event '${action}' to users [${targetUserIds.join(', ')}] ` +
-                        `(callId=${callId ?? '-'} lobby=${lobbyName ?? '-'} delivered=${delivered}/${planned})`,
-                );
-            }
+            this.logger.info(
+                `[CallService] delivery { action: ${action}, callId: ${callId ?? '-'}, delivered: ${delivered}, planned: ${planned}, failures: ${failures.length} }`,
+                { action, callId: callId ?? null, delivered, planned, failures: failures.length, failureDetail: failures },
+            );
 
             this.recordCallActionMetric(action, 'targeted');
 

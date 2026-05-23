@@ -128,6 +128,8 @@ export class InMemoryCallStateStore implements CallStateStore {
 // surface of distributed-core's Redis client wrapper.
 export interface CallStateRedis {
     hset(key: string, field: string, value: string): Promise<unknown>;
+    hSetNX?(key: string, field: string, value: string): Promise<unknown>;
+    hsetnx?(key: string, field: string, value: string): Promise<unknown>;
     hgetall(key: string): Promise<Record<string, string>>;
     hdel(key: string, ...fields: string[]): Promise<unknown>;
     sadd(key: string, ...members: string[]): Promise<unknown>;
@@ -167,21 +169,25 @@ export class RedisCallStateStore implements CallStateStore {
 
     async registerParticipant(callId: string, clientId: string, callerId: string, lobbyName: string, targetUserIds: string[]): Promise<void> {
         const callKey = this.callKey(callId);
-        // HSET is no-op for existing fields (preserves the first-write
-        // values for callerId/lobby), so duplicate registers don't
-        // overwrite.
-        const existing = await this.redis.hgetall(callKey);
-        if (!existing || !existing.callerId) {
-            await this.redis.hset(callKey, 'callerId', callerId);
-            await this.redis.hset(callKey, 'lobbyName', lobbyName);
-            await this.redis.hset(callKey, 'targetUserIds', JSON.stringify(targetUserIds));
-        }
+        // HSETNX is atomic + only-if-not-exists, so the first-write
+        // values for callerId/lobby/targetUserIds win without a
+        // racy hgetall→hset compare.
+        await this.hsetnx(callKey, 'callerId', callerId);
+        await this.hsetnx(callKey, 'lobbyName', lobbyName);
+        await this.hsetnx(callKey, 'targetUserIds', JSON.stringify(targetUserIds));
         await this.redis.sadd(this.participantsKey(callId), clientId);
         await this.redis.sadd(this.clientKey(clientId), callId);
         // Refresh TTLs.
         await this.redis.expire(callKey, TTL_SECONDS);
         await this.redis.expire(this.participantsKey(callId), TTL_SECONDS);
         await this.redis.expire(this.clientKey(clientId), TTL_SECONDS);
+    }
+
+    private async hsetnx(key: string, field: string, value: string): Promise<unknown> {
+        const r: any = this.redis as any;
+        if (typeof r.hSetNX === 'function') return r.hSetNX(key, field, value);
+        if (typeof r.hsetnx === 'function') return r.hsetnx(key, field, value);
+        throw new Error('CallStateRedis: hSetNX/hsetnx not available on redis client');
     }
 
     async removeParticipant(callId: string, clientId: string): Promise<{ remaining: number } | null> {
