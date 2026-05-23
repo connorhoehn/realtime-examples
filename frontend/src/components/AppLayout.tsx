@@ -975,11 +975,18 @@ function AppLayoutInner({
                 // W10 — if the target is already in a call, jump into
                 // THEIR lobby instead of computing a fresh dm: one.
                 // Lets you "join Alice's call in progress" with one
-                // click. Targeted invite still goes to the user so
-                // their other tabs surface the join correctly.
+                // click. In this case we're the JOINER (not initiating
+                // a fresh ring), so set isJoiner=true to suppress the
+                // broadcast-invite-on-join effect — without it, every
+                // tab of the target user (including the one already in
+                // the call) gets a fresh "Incoming call" toast and the
+                // in-call tab rings for a call it's already in.
                 const inCall = inCallUserIds.get(targetUserId);
-                const lobbyName = inCall?.lobbyName
-                  || `dm:${[me, targetUserId].sort().join(':')}`;
+                if (inCall) {
+                  openHangout(inCall.lobbyName, [], [], false, true /* isJoiner */);
+                  return;
+                }
+                const lobbyName = `dm:${[me, targetUserId].sort().join(':')}`;
                 openHangout(lobbyName, [targetUserId], [targetName]);
               }}
               onCallUsers={(targets) => {
