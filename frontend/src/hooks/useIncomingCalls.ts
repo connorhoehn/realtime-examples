@@ -5,7 +5,7 @@
 // so the initiator's own other tabs don't ring themselves — this is the v1
 // minimum filter (no backend userId→clientIds index required).
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { GatewayMessage } from '../types/gateway';
 
 export interface IncomingCall {
@@ -55,7 +55,9 @@ export function useIncomingCalls({
       if (!callId || !callerId) return;
 
       // Cancellation / end / accept-by-someone-else — clear matching banner.
-      if (m.action === 'ended' || m.action === 'cancelled') {
+      // `accepted` is the multi-tab dismiss path: when Carol accepts on tab 1,
+      // tabs 2-3 must auto-dismiss their toast (otherwise they keep ringing).
+      if (m.action === 'ended' || m.action === 'cancelled' || m.action === 'accepted') {
         setCurrent((cur) => (cur && cur.callId === callId ? null : cur));
         return;
       }
@@ -76,6 +78,14 @@ export function useIncomingCalls({
       if (typeof data.targetUserId === 'string' && data.targetUserId.length) {
         targets.add(data.targetUserId);
       }
+      // Replay-style invite (server replays in-flight invites on connect):
+      // anchor receivedAt to the ORIGINAL timestamp so the TTL countdown
+      // reflects time-already-ringing, not time-since-this-tab-opened.
+      let receivedAt = Date.now();
+      if (data.replayed === true && typeof data.originalTimestamp === 'string') {
+        const parsed = Date.parse(data.originalTimestamp);
+        if (Number.isFinite(parsed)) receivedAt = parsed;
+      }
       const incoming: IncomingCall = {
         callId,
         callerId,
@@ -84,7 +94,7 @@ export function useIncomingCalls({
         // Targeted when the invite names us specifically (1:1 or group).
         // Broadcast invites have an empty target set and reach every session.
         targeted: !!(localUserId && targets.has(localUserId)),
-        receivedAt: Date.now(),
+        receivedAt,
       };
 
       setCurrent((cur) => {
@@ -97,21 +107,38 @@ export function useIncomingCalls({
     return unregister;
   }, [onMessage, localUserId]);
 
-  // TTL: if the banner sits unanswered too long, drop it.
+  // TTL: if the banner sits unanswered too long, drop it WITHOUT firing a
+  // decline. This is the single source of truth for invite expiry — the
+  // CallStartedBanner's own autoExpireSec is disabled by the consumer
+  // (IncomingCallToast passes autoExpireSec={0}) precisely because the
+  // banner's expire path fires onDismiss, which the consumer interprets as
+  // an explicit decline. Owning the timer here lets us "age out" silently.
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
     if (!current) return;
     const remaining = current.receivedAt + ttlMs - Date.now();
     if (remaining <= 0) {
-      setCurrent(null);
-      return;
+      // Drop on next tick — avoid setState during effect setup.
+      timerRef.current = setTimeout(() => setCurrent(null), 0);
+    } else {
+      timerRef.current = setTimeout(() => setCurrent(null), remaining);
     }
-    const t = setTimeout(() => setCurrent(null), remaining);
-    return () => clearTimeout(t);
+    return () => {
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+    };
   }, [current, ttlMs]);
 
-  return {
-    current,
-    dismiss: () => setCurrent(null),
-    accept: () => setCurrent(null),
-  };
+  // Stable handlers — avoid re-renders in IncomingCallToast when the hook
+  // returns a fresh closure on every render.
+  const dismiss = useCallback(() => setCurrent(null), []);
+  const accept = useCallback(() => setCurrent(null), []);
+
+  return { current, dismiss, accept };
 }

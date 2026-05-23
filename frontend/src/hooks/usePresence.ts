@@ -93,15 +93,21 @@ export function usePresence(options: UsePresenceOptions): UsePresenceReturn {
       if (msg.type !== 'presence') return;
 
       if (msg.action === 'subscribed') {
-        // Server sends { presence: [...] } with the current channel users
+        // Server sends { presence: [...] } with the current channel users.
+        // MERGE (don't clobber) — the snapshot may race the optimistic
+        // self-seed below, and the server may have transient gaps. Start
+        // from prev and overlay incoming users by clientId; don't drop
+        // anyone in prev who isn't in this snapshot.
         const incoming = (msg.presence as PresenceUser[] | undefined)
           ?? (msg.users as PresenceUser[] | undefined)
           ?? [];
-        const map = new Map<string, PresenceUser>();
-        for (const user of incoming) {
-          map.set(user.clientId, user);
-        }
-        setUsers(map);
+        setUsers((prev) => {
+          const next = new Map(prev);
+          for (const user of incoming) {
+            next.set(user.clientId, user);
+          }
+          return next;
+        });
         return;
       }
 
@@ -140,10 +146,11 @@ export function usePresence(options: UsePresenceOptions): UsePresenceReturn {
       return;
     }
 
-    // Subscribe to the channel
-    sendMessage({ service: 'presence', action: 'subscribe', channel: currentChannel });
-
-    // Announce ourselves as online in this channel
+    // Announce ourselves FIRST so the server's channel-presence Map is
+    // populated before any peer's `subscribe` reads from it. Then subscribe
+    // to receive the snapshot. (Reversed in this order to fix a race where
+    // peers' fresh `subscribe` reads landed before our `set` was applied,
+    // hiding us from their roster until the next snapshot interval.)
     sendMessage({
       service: 'presence',
       action: 'set',
@@ -151,6 +158,9 @@ export function usePresence(options: UsePresenceOptions): UsePresenceReturn {
       metadata: { displayName: displayNameRef.current, userId: userIdRef.current ?? undefined },
       channels: [currentChannel],
     });
+
+    // Subscribe to the channel.
+    sendMessage({ service: 'presence', action: 'subscribe', channel: currentChannel });
 
     // Optimistic self-add. The server's snapshot reply to `subscribe`
     // races our `set` above — without this the user wouldn't see

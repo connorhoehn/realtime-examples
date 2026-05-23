@@ -21,12 +21,24 @@ import {
   type CallWidgetParticipant,
   type HangoutLayoutParticipant,
 } from '@connorhoehn/ui-components/video';
+import { Avatar } from '@connorhoehn/ui-components';
 import { useVideoCall } from '../../hooks/useVideoCall';
 import { useHangoutEmbed } from '../../lib/video/useHangoutEmbed';
 import { useActiveSpeaker, RosterPanel, useMuteWhileTalking, PiPButton } from '@connorhoehn/ui-components/video';
+import { decodeArn } from '@connorhoehn/realtime-modules/client/video';
 import type { RosterParticipant } from '@connorhoehn/ui-components/video';
 import { useIdentityContext } from '../../contexts/IdentityContext';
 import type { GatewayMessage } from '../../types/gateway';
+
+/** True when the URL has `?debug=1` — gates the dev panel render. */
+function isDebugEnabled(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.location.search.includes('debug=1');
+  } catch {
+    return false;
+  }
+}
 
 /** Sentinel lobby name used by the broadcast 📞 Hangout header button. */
 export const GLOBAL_HANGOUT_ID = 'global-hangout';
@@ -409,17 +421,30 @@ function HangoutSession({
 
   // Build layout participants. ParticipantTile is purely presentational —
   // we pre-render <video> elements with srcObject attached.
+  //
+  // Camera-off render parity: when the user toggles camera off, the track's
+  // `enabled` flips false (which is the right behavior over-the-wire — we
+  // stop sending video), but the local <video srcObject={stream}> still
+  // shows the last camera frame. Swap in an Avatar placeholder so the
+  // local tile reflects the same state remote viewers see.
   const layoutLocal = useMemo<HangoutLayoutParticipant | null>(() => {
     if (!localParticipant) return null;
     const stream = localParticipant.streams[0];
+    const videoElement = isCameraOn && stream
+      ? <StreamVideo stream={stream} muted />
+      : (
+        <div className="flex items-center justify-center w-full h-full bg-[var(--color-surface-inset,#0f172a)]">
+          <Avatar name={displayName} size={96} />
+        </div>
+      );
     return {
       id: localParticipant.participantId,
       displayName,
       isMuted,
       isLocal: true,
-      videoElement: stream ? <StreamVideo stream={stream} muted /> : undefined,
+      videoElement,
     };
-  }, [localParticipant, displayName, isMuted]);
+  }, [localParticipant, displayName, isMuted, isCameraOn]);
 
   const layoutRemotes = useMemo<HangoutLayoutParticipant[]>(
     () => realRemoteParticipants.map(p => ({
@@ -550,6 +575,61 @@ function HangoutSession({
   // gracefully no-ops via getVideoElement returning null.
   const spotlightVideoRef = useRef<HTMLVideoElement | null>(null);
 
+  // Dev panel state — ?debug=1 toggles a bottom-left overlay with the
+  // current call's transport details. Cheap to compute; gated at render
+  // time so production users never see it.
+  const debugEnabled = useMemo(() => isDebugEnabled(), []);
+  const channelArn = useMemo(() => decodeArn(stageToken) ?? '', [stageToken]);
+  // Track the latest subscriber transition for the dev panel's "last
+  // WHEP outcome" line. We approximate phase by watching:
+  //   - error from the hook → 'error: <msg>'
+  //   - first real remote arrives → 'subscribed (N peers)'
+  //   - isJoined flips true with 0 remotes → 'idle (solo)'
+  const [whepLastOutcome, setWhepLastOutcome] = useState<string>('idle');
+  useEffect(() => {
+    if (error) {
+      setWhepLastOutcome(`error: ${error}`);
+      return;
+    }
+    if (!isJoined) {
+      setWhepLastOutcome('connecting');
+      return;
+    }
+    if (realRemoteParticipants.length === 0) {
+      setWhepLastOutcome('idle (solo)');
+    } else {
+      setWhepLastOutcome(`subscribed (${realRemoteParticipants.length} peers)`);
+    }
+  }, [error, isJoined, realRemoteParticipants.length]);
+
+  // Derive pub/sub phases from the visible signals exposed by useLVSHangout
+  // (the underlying useLVSPublisher/useLVSSubscriber phases are not
+  // re-exported through the composite hook today).
+  const pubPhase = error ? 'error' : isJoined ? 'live' : 'connecting';
+  const subPhase = realRemoteParticipants.length > 0 ? 'subscribed' : 'idle';
+
+  // Screen-share pid: prefer the local pid when we're the sharer, else
+  // the remote pid that advertised screenSharing=true via the participant-
+  // state broadcast.
+  const screenSharePid = localScreenSharer
+    ? localScreenSharer.participantId
+    : (remoteScreenSharerId ?? null);
+
+  // Remote participants summary string — `[Alice (a+v), Bob (a+v+scrn)]`.
+  const remoteSummary = useMemo(() => {
+    if (realRemoteParticipants.length === 0) return '[]';
+    const parts = realRemoteParticipants.map((p) => {
+      const state = remoteParticipantState.get(p.participantId);
+      const name = state?.displayName ?? p.userId;
+      const flags: string[] = [];
+      if (p.hasAudio) flags.push('a');
+      if (p.hasVideo) flags.push('v');
+      if (state?.screenSharing) flags.push('scrn');
+      return `${name} (${flags.join('+') || '—'})`;
+    });
+    return `[${parts.join(', ')}]`;
+  }, [realRemoteParticipants, remoteParticipantState]);
+
   const handleToggleScreenShare = useCallback(() => {
     if (isScreenSharing) stopScreenShare();
     else void startScreenShare();
@@ -647,6 +727,26 @@ function HangoutSession({
                 getVideoElement={() => spotlightVideoRef.current}
               />
             </div>
+            {/* Dev panel — ?debug=1 only. Bottom-left, monospace, semi-
+                transparent. Tailwind classes only (CLAUDE.md mandate). */}
+            {debugEnabled && (
+              <div
+                className="absolute bottom-2 left-2 z-20 max-w-[360px] rounded bg-black/70 px-3 py-2 font-mono text-[11px] leading-snug text-emerald-200 shadow-lg pointer-events-none whitespace-pre-wrap break-all"
+                role="status"
+                aria-label="Hangout debug panel"
+              >
+                <div>callId: {callId}</div>
+                <div>lobby: {lobbyName}</div>
+                <div>channelArn: {channelArn || '—'}</div>
+                <div>sfuNode: n/a</div>
+                <div>pubPhase: {pubPhase} / subPhase: {subPhase}</div>
+                <div>localPid: {participantId}</div>
+                <div>screenSharePid: {screenSharePid ?? '—'}</div>
+                <div>remotes: {remoteSummary}</div>
+                <div>lastWHEP: {whepLastOutcome}</div>
+                <div>recording: n/a</div>
+              </div>
+            )}
           </div>
           {/* W9 — roster panel, shown at N≥5. Anchored to the right of
               the layout area; collapses naturally when the widget is
