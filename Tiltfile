@@ -418,6 +418,11 @@ k8s_yaml(helm(
         # create/end/participant-token calls to the SFU here. Without VIDEO_API_URL
         # set, callSfu() blows up with EHOSTUNREACH and the hangout overlay 502s.
         'platformApi.env.VIDEO_API_URL=http://lvs-sfu:3001',
+        # Browser-reachable LVS URL. VIDEO_API_URL is the cluster-internal
+        # DNS, which the user's browser can't resolve. VIDEO_PUBLIC_URL is
+        # what platform-api hands back in any URL the FE needs to fetch
+        # (recording playlists, signed thumbnail proxies, etc).
+        'platformApi.env.VIDEO_PUBLIC_URL=http://localhost:3901',
         'platformApi.env.VIDEO_ADMIN_TOKEN=admin',
         # LVS recording webhook — shared HMAC secret between LVS
         # (dispatcher) and platform-api (receiver). Dev-only fixed
