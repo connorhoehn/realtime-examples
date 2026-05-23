@@ -42,7 +42,14 @@ export function useIncomingCalls({
   localUserId,
   ttlMs = 60_000,
 }: UseIncomingCallsOptions): UseIncomingCallsReturn {
-  const [current, setCurrent] = useState<IncomingCall | null>(null);
+  // FIFO queue of pending invites. `current` is always queue[0]. When the
+  // user dismisses or accepts, queue.shift() promotes the next invite to
+  // current. Without this, a second invite arriving mid-ring would silently
+  // replace the first (no decline emitted, caller stuck thinking they're
+  // still being heard). De-dup on callId keeps idempotent re-broadcasts
+  // from stacking the same call twice.
+  const [queue, setQueue] = useState<IncomingCall[]>([]);
+  const current = queue.length > 0 ? queue[0] : null;
 
   useEffect(() => {
     const unregister = onMessage((msg: GatewayMessage) => {
@@ -54,11 +61,12 @@ export function useIncomingCalls({
       const callerId = typeof data.callerId === 'string' ? data.callerId : null;
       if (!callId || !callerId) return;
 
-      // Cancellation / end / accept-by-someone-else — clear matching banner.
-      // `accepted` is the multi-tab dismiss path: when Carol accepts on tab 1,
-      // tabs 2-3 must auto-dismiss their toast (otherwise they keep ringing).
+      // Cancellation / end / accept-by-someone-else — drop matching invite
+      // from the queue. `accepted` is the multi-tab dismiss path: when Carol
+      // accepts on tab 1, tabs 2-3 must drop the same-callId invite from
+      // their queues (otherwise they keep ringing).
       if (m.action === 'ended' || m.action === 'cancelled' || m.action === 'accepted') {
-        setCurrent((cur) => (cur && cur.callId === callId ? null : cur));
+        setQueue((q) => q.filter((inv) => inv.callId !== callId));
         return;
       }
 
@@ -97,22 +105,23 @@ export function useIncomingCalls({
         receivedAt,
       };
 
-      setCurrent((cur) => {
-        // Don't replace an already-displayed banner for the same call (idempotent
-        // re-broadcasts) or a more recent in-progress one.
-        if (cur && cur.callId === incoming.callId) return cur;
-        return incoming;
+      setQueue((q) => {
+        // De-dup idempotent re-broadcasts (same callId already in queue).
+        if (q.some((inv) => inv.callId === incoming.callId)) return q;
+        return [...q, incoming];
       });
     });
     return unregister;
   }, [onMessage, localUserId]);
 
-  // TTL: if the banner sits unanswered too long, drop it WITHOUT firing a
-  // decline. This is the single source of truth for invite expiry — the
-  // CallStartedBanner's own autoExpireSec is disabled by the consumer
-  // (IncomingCallToast passes autoExpireSec={0}) precisely because the
-  // banner's expire path fires onDismiss, which the consumer interprets as
-  // an explicit decline. Owning the timer here lets us "age out" silently.
+  // TTL: if the banner sits unanswered too long, drop it from the queue
+  // WITHOUT firing a decline. This is the single source of truth for invite
+  // expiry — the CallStartedBanner's own autoExpireSec is disabled by the
+  // consumer (IncomingCallToast passes autoExpireSec={0}) precisely because
+  // the banner's expire path fires onDismiss, which the consumer interprets
+  // as an explicit decline. Owning the timer here lets us "age out" silently.
+  // Keyed on callId so a TTL fire for a stale (already-dismissed) invite
+  // doesn't clobber a freshly-promoted one.
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
     if (timerRef.current) {
@@ -120,12 +129,14 @@ export function useIncomingCalls({
       timerRef.current = null;
     }
     if (!current) return;
+    const expiringCallId = current.callId;
     const remaining = current.receivedAt + ttlMs - Date.now();
+    const fire = () => setQueue((q) => q.filter((inv) => inv.callId !== expiringCallId));
     if (remaining <= 0) {
       // Drop on next tick — avoid setState during effect setup.
-      timerRef.current = setTimeout(() => setCurrent(null), 0);
+      timerRef.current = setTimeout(fire, 0);
     } else {
-      timerRef.current = setTimeout(() => setCurrent(null), remaining);
+      timerRef.current = setTimeout(fire, remaining);
     }
     return () => {
       if (timerRef.current) {
@@ -136,9 +147,10 @@ export function useIncomingCalls({
   }, [current, ttlMs]);
 
   // Stable handlers — avoid re-renders in IncomingCallToast when the hook
-  // returns a fresh closure on every render.
-  const dismiss = useCallback(() => setCurrent(null), []);
-  const accept = useCallback(() => setCurrent(null), []);
+  // returns a fresh closure on every render. Both pop the head of the
+  // queue; the next pending invite (if any) auto-promotes to current.
+  const dismiss = useCallback(() => setQueue((q) => q.slice(1)), []);
+  const accept = useCallback(() => setQueue((q) => q.slice(1)), []);
 
   return { current, dismiss, accept };
 }

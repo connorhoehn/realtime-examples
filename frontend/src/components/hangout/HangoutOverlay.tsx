@@ -316,9 +316,12 @@ function HangoutSession({
     Map<string, { displayName: string; screenSharing: boolean; userId: string }>
   >(new Map());
 
-  // Broadcast our state on join AND whenever isScreenSharing flips.
-  // Refire-safe: every call is idempotent for receivers (they just
-  // overwrite the map entry).
+  // Broadcast our state on join AND whenever isScreenSharing flips AND
+  // whenever a new remote arrives (so late-joiners see our real name
+  // instead of the SFU msid string — without this, peers who joined
+  // AFTER us would render us as a UUID until we happened to toggle a
+  // state flag). Refire-safe: every call is idempotent for receivers
+  // (they just overwrite the map entry).
   useEffect(() => {
     if (!isJoined) return;
     try {
@@ -333,7 +336,8 @@ function HangoutSession({
         screenSharing: isScreenSharing,
       });
     } catch (_) { /* swallow — non-fatal */ }
-  }, [isJoined, isScreenSharing, callId, identityUserId, lobbyName, participantId, displayName, sendMessage]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- participants.length intentional re-trigger for new-peer rebroadcast
+  }, [isJoined, isScreenSharing, callId, identityUserId, lobbyName, participantId, displayName, sendMessage, participants.length]);
 
   // Listen for state from other participants. Scope by lobbyName since
   // the gateway broadcast may fan out beyond our call.
@@ -365,11 +369,29 @@ function HangoutSession({
   const localParticipant = participants.find(p => p.isLocal);
   const remoteParticipants = participants.filter(p => !p.isLocal);
 
+  // Identify screen-share producers — convention: pid ends with `:screen`.
+  // useLVSHangout's parallel WHEP routes screen tracks onto the BASE pid's
+  // `screenStream`, but the main subscriber's WHEP answer ALSO includes
+  // `${pid}:screen` as a separate participant entry (the SFU broadcasts all
+  // producers). Without filtering, the screen producer renders as a
+  // DUPLICATE camera tile in the grid — which is what the user saw as
+  // "screen share showed video (not screen) on other tab" before the
+  // server-side routing fix landed. Keep them in `screenOnlyParticipants`
+  // so we can still find the remote sharer's screen track for the
+  // spotlight slot (since HangoutParticipant.screenStream isn't populated
+  // for remotes in the current realtime-modules version).
+  const screenOnlyParticipants = useMemo(
+    () => remoteParticipants.filter(p => p.participantId.endsWith(':screen')),
+    [remoteParticipants],
+  );
+
   // Filter "ghost" remotes (no stream attached) — typically the user's own
   // producers re-emitted because the JWT doesn't carry the SFU's
   // whip-<timestamp> participantId. Real remotes always have streams.
+  // Also filter screen-share pids so they don't render as duplicate
+  // camera tiles in the grid — those land in the spotlight slot instead.
   const realRemoteParticipants = useMemo(
-    () => remoteParticipants.filter(p => p.streams.length > 0),
+    () => remoteParticipants.filter(p => p.streams.length > 0 && !p.participantId.endsWith(':screen')),
     [remoteParticipants],
   );
 
@@ -461,10 +483,13 @@ function HangoutSession({
   // Spotlight content:
   //   - Local user sharing → use the local screenStream MediaStream
   //     captured by useLVSHangout (clean preview, no flip).
-  //   - Remote user sharing → use that remote's streams[0]. The
-  //     publisher swapped their video sender to the screen track via
-  //     replaceTrack, so the existing video track now carries screen
-  //     pixels. No second stream from the SFU; same track, new content.
+  //   - Remote user sharing → prefer the DEDICATED screen producer (pid
+  //     `${basePid}:screen`) routed via useLVSHangout's parallel WHEP.
+  //     The base camera producer keeps publishing the camera in parallel;
+  //     using its streams[0] for spotlight would render CAMERA instead
+  //     of SCREEN — that was the bug the user saw before the server
+  //     screen-routing fix landed (and would still happen if we ever
+  //     fell back to the wrong stream).
   const localScreenSharer = participants.find(p => p.isLocal && p.screenStream);
   const remoteScreenSharerId = useMemo(() => {
     for (const [pid, state] of remoteParticipantState.entries()) {
@@ -472,14 +497,25 @@ function HangoutSession({
     }
     return null;
   }, [remoteParticipantState]);
-  const remoteScreenSharer = remoteScreenSharerId
+  // Look up the SCREEN producer (pid + ':screen'), not the base camera
+  // producer. Falls back to base camera's streams[0] only when there's no
+  // separate screen producer — keeps backward-compat with replaceTrack
+  // publishers that swap video sender in-place.
+  const remoteScreenProducer = remoteScreenSharerId
+    ? screenOnlyParticipants.find(p => p.participantId === `${remoteScreenSharerId}:screen`)
+    : null;
+  const remoteScreenSharerBase = remoteScreenSharerId
     ? realRemoteParticipants.find(p => p.participantId === remoteScreenSharerId)
     : null;
+  const remoteScreenStream = remoteScreenProducer?.streams[0]
+    ?? remoteScreenSharerBase?.screenStream
+    ?? remoteScreenSharerBase?.streams[0]
+    ?? null;
 
   const spotlightContent = localScreenSharer?.screenStream
     ? <StreamVideo stream={localScreenSharer.screenStream} muted />
-    : remoteScreenSharer?.streams[0]
-      ? <StreamVideo stream={remoteScreenSharer.streams[0]} />
+    : remoteScreenStream
+      ? <StreamVideo stream={remoteScreenStream} />
       : undefined;
 
   // CallWidget still needs CallWidgetParticipant[] for its own controls
