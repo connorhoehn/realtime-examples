@@ -177,8 +177,8 @@ export class RedisCallStateStore implements CallStateStore {
         await this.hsetnx(callKey, 'callerId', callerId);
         await this.hsetnx(callKey, 'lobbyName', lobbyName);
         await this.hsetnx(callKey, 'targetUserIds', JSON.stringify(targetUserIds));
-        await this.redis.sadd(participantsKey, clientId);
-        await this.redis.sadd(clientKey, callId);
+        await this.sadd(participantsKey, clientId);
+        await this.sadd(clientKey, callId);
         // Refresh TTLs. Order matters here — set TTL on every key we
         // wrote in this call so a concurrent `removeParticipant` that
         // raced past its own SCARD/DEL window can't leave us with an
@@ -186,9 +186,9 @@ export class RedisCallStateStore implements CallStateStore {
         // hash between our HSETNX and EXPIRE, EXPIRE on a missing key
         // is a no-op (returns 0) — the next register attempt will
         // recreate it, and the safety-net 4h TTL kicks in regardless.
-        await this.redis.expire(callKey, TTL_SECONDS);
-        await this.redis.expire(participantsKey, TTL_SECONDS);
-        await this.redis.expire(clientKey, TTL_SECONDS);
+        await this.expire(callKey, TTL_SECONDS);
+        await this.expire(participantsKey, TTL_SECONDS);
+        await this.expire(clientKey, TTL_SECONDS);
     }
 
     private async hsetnx(key: string, field: string, value: string): Promise<unknown> {
@@ -198,15 +198,54 @@ export class RedisCallStateStore implements CallStateStore {
         throw new Error('CallStateRedis: hSetNX/hsetnx not available on redis client');
     }
 
+    // node-redis v4 uses camelCase (sAdd/sRem/sMembers/hGetAll); ioredis +
+    // distributed-core's wrapper use snake_case (sadd/srem/...). Probe both
+    // so the same store works against either client without injection plumbing.
+    private async sadd(key: string, member: string): Promise<unknown> {
+        const r: any = this.redis as any;
+        if (typeof r.sAdd === 'function') return r.sAdd(key, member);
+        if (typeof r.sadd === 'function') return r.sadd(key, member);
+        throw new Error('CallStateRedis: sAdd/sadd not available on redis client');
+    }
+    private async srem(key: string, member: string): Promise<unknown> {
+        const r: any = this.redis as any;
+        if (typeof r.sRem === 'function') return r.sRem(key, member);
+        if (typeof r.srem === 'function') return r.srem(key, member);
+        throw new Error('CallStateRedis: sRem/srem not available on redis client');
+    }
+    private async smembers(key: string): Promise<string[]> {
+        const r: any = this.redis as any;
+        if (typeof r.sMembers === 'function') return r.sMembers(key);
+        if (typeof r.smembers === 'function') return r.smembers(key);
+        throw new Error('CallStateRedis: sMembers/smembers not available on redis client');
+    }
+    private async hgetall(key: string): Promise<Record<string, string>> {
+        const r: any = this.redis as any;
+        if (typeof r.hGetAll === 'function') return r.hGetAll(key);
+        if (typeof r.hgetall === 'function') return r.hgetall(key);
+        throw new Error('CallStateRedis: hGetAll/hgetall not available on redis client');
+    }
+    private async del(...keys: string[]): Promise<unknown> {
+        const r: any = this.redis as any;
+        if (typeof r.del === 'function') return r.del(...keys);
+        if (typeof r.unlink === 'function') return r.unlink(...keys);
+        throw new Error('CallStateRedis: del/unlink not available on redis client');
+    }
+    private async expire(key: string, seconds: number): Promise<unknown> {
+        const r: any = this.redis as any;
+        if (typeof r.expire === 'function') return r.expire(key, seconds);
+        throw new Error('CallStateRedis: expire not available on redis client');
+    }
+
     async removeParticipant(callId: string, clientId: string): Promise<{ remaining: number } | null> {
         const callKey = this.callKey(callId);
         const participantsKey = this.participantsKey(callId);
         const clientKey = this.clientKey(clientId);
-        const existing = await this.redis.hgetall(callKey);
+        const existing = await this.hgetall(callKey);
         if (!existing || !existing.callerId) return null;
-        await this.redis.srem(participantsKey, clientId);
-        await this.redis.srem(clientKey, callId);
-        const remainingMembers = await this.redis.smembers(participantsKey);
+        await this.srem(participantsKey, clientId);
+        await this.srem(clientKey, callId);
+        const remainingMembers = await this.smembers(participantsKey);
         const remaining = remainingMembers.length;
         if (remaining === 0) {
             // Race-safety re-check: between the SREM above and the DEL
@@ -215,22 +254,22 @@ export class RedisCallStateStore implements CallStateStore {
             // member, leaving a phantom entry in their clientKey. The
             // re-check narrows the race; the safety-net 4h TTL closes
             // anything we still get wrong.
-            const recheck = await this.redis.smembers(participantsKey);
+            const recheck = await this.smembers(participantsKey);
             if (recheck.length === 0) {
-                await this.redis.del(callKey, participantsKey);
+                await this.del(callKey, participantsKey);
             } else {
                 // Peer rejoined mid-removal — keep the call alive and
                 // bump TTL so the new participant's expire wins.
-                await this.redis.expire(callKey, TTL_SECONDS);
-                await this.redis.expire(participantsKey, TTL_SECONDS);
+                await this.expire(callKey, TTL_SECONDS);
+                await this.expire(participantsKey, TTL_SECONDS);
             }
         } else {
             // Partial removal — refresh TTL on the surviving keys so a
             // long call (multi-hour support session) doesn't get reaped
             // mid-conversation just because everyone is reading rather
             // than churning membership.
-            await this.redis.expire(callKey, TTL_SECONDS);
-            await this.redis.expire(participantsKey, TTL_SECONDS);
+            await this.expire(callKey, TTL_SECONDS);
+            await this.expire(participantsKey, TTL_SECONDS);
         }
         return { remaining };
     }
@@ -238,9 +277,9 @@ export class RedisCallStateStore implements CallStateStore {
     async getCall(callId: string): Promise<ActiveCallStateView | null> {
         const callKey = this.callKey(callId);
         const participantsKey = this.participantsKey(callId);
-        const hash = await this.redis.hgetall(callKey);
+        const hash = await this.hgetall(callKey);
         if (!hash || !hash.callerId) return null;
-        const participantClientIds = await this.redis.smembers(participantsKey);
+        const participantClientIds = await this.smembers(participantsKey);
         let targetUserIds: string[] = [];
         try { targetUserIds = JSON.parse(hash.targetUserIds || '[]'); } catch { /* */ }
         // Bump TTL on read. Long calls (multi-hour) frequently have no
@@ -248,8 +287,8 @@ export class RedisCallStateStore implements CallStateStore {
         // be evicted by the 4h safety-net while users are still on
         // them. Best-effort: a failed EXPIRE shouldn't block the read.
         try {
-            await this.redis.expire(callKey, TTL_SECONDS);
-            await this.redis.expire(participantsKey, TTL_SECONDS);
+            await this.expire(callKey, TTL_SECONDS);
+            await this.expire(participantsKey, TTL_SECONDS);
         } catch { /* */ }
         return {
             callerId: hash.callerId,
@@ -261,21 +300,21 @@ export class RedisCallStateStore implements CallStateStore {
 
     async getCallIdsByClient(clientId: string): Promise<string[]> {
         const clientKey = this.clientKey(clientId);
-        const callIds = await this.redis.smembers(clientKey);
+        const callIds = await this.smembers(clientKey);
         // Bump TTL on read so an idle-but-still-connected client's
         // reverse-index doesn't expire out from under them. Best-effort.
         if (callIds.length > 0) {
-            try { await this.redis.expire(clientKey, TTL_SECONDS); } catch { /* */ }
+            try { await this.expire(clientKey, TTL_SECONDS); } catch { /* */ }
         }
         return callIds;
     }
 
     async forgetCall(callId: string): Promise<void> {
-        const participants = await this.redis.smembers(this.participantsKey(callId));
+        const participants = await this.smembers(this.participantsKey(callId));
         for (const cid of participants) {
-            await this.redis.srem(this.clientKey(cid), callId);
+            await this.srem(this.clientKey(cid), callId);
         }
-        await this.redis.del(this.callKey(callId), this.participantsKey(callId));
+        await this.del(this.callKey(callId), this.participantsKey(callId));
     }
 
     async stats(): Promise<{ activeCalls: number; trackedClients: number }> {
