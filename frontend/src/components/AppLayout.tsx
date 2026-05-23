@@ -28,12 +28,8 @@ import NewDocumentModal from './doc-editor/NewDocumentModal';
 import ShortcutsHelp from './shared/ShortcutsHelp';
 import { HangoutOverlay } from './hangout/HangoutOverlay';
 import { IncomingCallToast } from './hangout/IncomingCallToast';
-// TODO: Replace stubs with the upstream imports once they ship —
-//   import { HangoutRoomsSection } from '@connorhoehn/ui-components/integrations/realtime-modules';
-//   import { joinRoom as apiJoinRoom } from '@connorhoehn/realtime-modules/client/hangout-rooms';
-// The stub file mirrors the expected prop + return shapes so flipping the
-// import path is a one-line diff per symbol.
-import { HangoutRoomsSection, apiJoinRoom } from './hangout/HangoutRoomsSectionStub';
+import { HangoutRoomsSection } from '@connorhoehn/ui-components/integrations/realtime-modules';
+import { joinRoom as apiJoinRoom } from '@connorhoehn/realtime-modules/client/hangout-rooms';
 import { PLATFORM_API_URL } from '../utils/platformApi';
 import { useDocuments } from '../hooks/useDocuments';
 import { ErrorBoundary } from './ErrorBoundary';
