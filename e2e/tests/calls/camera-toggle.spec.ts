@@ -1,0 +1,99 @@
+// e2e/tests/calls/camera-toggle.spec.ts
+//
+// Scenario: in an active 2-person call, Carol toggles her camera off and
+// Hank's remote tile for Carol replaces the <video> with an avatar tile
+// (not a black rectangle). Re-enabling restores the video stream.
+//
+// Why this test exists: the `participant-state` broadcast is what tells
+// the peer "render the avatar"; without it the peer keeps showing the
+// last frame as a frozen image or a black tile. This test catches both
+// the broadcast and the FE switch-to-avatar branch.
+
+import { expect, test } from '@playwright/test';
+import { createUserPair } from '../../fixtures';
+import { TEST_USERS } from '../../fixtures/dataSeeds';
+import { Hangout } from '../../page-objects';
+
+test.describe('calls/camera-toggle', () => {
+  test.setTimeout(60_000);
+
+  test('carol toggles camera; hank sees avatar within 1s, video back within 2s', async ({
+    browser,
+  }) => {
+    const pair = await createUserPair(browser, {
+      a: { as: 'hank' },
+      b: { as: 'carol' },
+    });
+
+    try {
+      const hankHangout = new Hangout(pair.a.page);
+      const carolHangout = new Hangout(pair.b.page);
+
+      // Set up the call.
+      await hankHangout.openHangout();
+      await expect(carolHangout.acceptButton).toBeVisible({ timeout: 5_000 });
+      await carolHangout.acceptIncomingCall();
+      await hankHangout.waitForRemoteCount(1, 15_000);
+
+      // Carol turns her camera off.
+      await carolHangout.toggleCamera();
+
+      // Carol's LOCAL tile shows an avatar — local-self-view drops the
+      // video and surfaces the user initials.
+      const carolLocalAvatar = pair.b.page.locator(
+        '[data-testid="local-self-view"] [data-testid="avatar"], [data-local-tile] [data-avatar], [data-self-view][data-camera="off"]'
+      );
+      await expect(carolLocalAvatar.first()).toBeVisible({ timeout: 2_000 });
+
+      // Hank's REMOTE tile for Carol shows an avatar (not a frozen / black
+      // <video>). Poll Hangout.getRemoteTiles for isAvatar=true.
+      await expect
+        .poll(
+          async () => {
+            const tiles = await hankHangout.getRemoteTiles();
+            const carolTile = tiles.find((t) =>
+              t.name.includes(TEST_USERS.carol.name)
+            );
+            return carolTile?.isAvatar ?? null;
+          },
+          {
+            message: "Hank's remote tile for Carol should show an avatar (camera off)",
+            timeout: 1_000,
+          }
+        )
+        .toBe(true);
+
+      // Carol turns her camera back on.
+      await carolHangout.toggleCamera();
+
+      // Hank's tile renders video again within 2s.
+      await expect
+        .poll(
+          async () => {
+            const tiles = await hankHangout.getRemoteTiles();
+            const carolTile = tiles.find((t) =>
+              t.name.includes(TEST_USERS.carol.name)
+            );
+            return carolTile?.hasVideo ?? false;
+          },
+          {
+            message: "Hank's remote tile for Carol should re-render video",
+            timeout: 2_000,
+          }
+        )
+        .toBe(true);
+    } finally {
+      try {
+        await new Hangout(pair.a.page).hangUp();
+      } catch {
+        /* ignore */
+      }
+      try {
+        await new Hangout(pair.b.page).hangUp();
+      } catch {
+        /* ignore */
+      }
+      await pair.disposeAll();
+    }
+  });
+});
