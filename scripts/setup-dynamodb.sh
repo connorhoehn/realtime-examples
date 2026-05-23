@@ -101,12 +101,27 @@ ct --table-name "${PREFIX}call-session-bindings" \
 
 # Call recordings — primary table, keyed by callId+recordingId. Written by
 # platform-api's webhook handler when LVS fires recording.completed.
+#
+# Non-key attributes (sparse, no schema change required for new ones):
+#   channelArn, lobbyName, sessionId, startedAt, endedAt, durationMs,
+#   totalBytes, segments[], destination, participants[], startedBy,
+#   thumbnailUrl, ttl,
+#   composedUrl (R2 2026-05-23 — xstack grid mp4 of all per-peer tracks),
+#   composedKey, composedSize,
+#   tracks[] (R2 — per-peer raw track URLs, present when >=2 producers).
+# Legacy rows without composedUrl/tracks remain valid — FE falls through
+# to the LVS DVR playlist for playback when composedUrl is missing.
 ct --table-name "${PREFIX}video-call-recordings" \
    --attribute-definitions AttributeName=callId,AttributeType=S AttributeName=recordingId,AttributeType=S \
    --key-schema AttributeName=callId,KeyType=HASH AttributeName=recordingId,KeyType=RANGE
 
 # Call recording participants — reverse-index for "list my recordings" view.
 # Fan-out write: one row per participant per recording.
+#
+# Non-key attributes (sparse): callId, recordingId, channelArn, lobbyName,
+# startedAt, endedAt, durationMs, thumbnailUrl, ttl,
+# composedUrl (R2 — denormalized from primary so list view doesn't join),
+# participantCount (R2 — denormalized for chip render).
 ct --table-name "${PREFIX}video-call-recording-participants" \
    --attribute-definitions AttributeName=userId,AttributeType=S AttributeName=startedAtRecordingId,AttributeType=S \
    --key-schema AttributeName=userId,KeyType=HASH AttributeName=startedAtRecordingId,KeyType=RANGE

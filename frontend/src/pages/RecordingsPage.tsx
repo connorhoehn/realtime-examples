@@ -13,6 +13,7 @@ import {
   RecordingPlayer,
   type RecordingListItem,
 } from '@connorhoehn/ui-components/video';
+import { Avatar, Chip } from '@connorhoehn/ui-components';
 import { useIdentityContext } from '../contexts/IdentityContext';
 
 interface RecordingSummary {
@@ -24,6 +25,27 @@ interface RecordingSummary {
   channelArn: string;
   lobbyName: string;
   thumbnailUrl?: string;
+  /** R2 — composed playback URL (ffmpeg xstack grid of all per-peer tracks).
+   *  When present, the FE uses this as the primary "playback" target —
+   *  one video showing all participants tiled. Null for single-producer
+   *  recordings (FE falls back to the LVS playback-token playlist). */
+  composedUrl?: string;
+  /** R2 — denormalized from the fan-out row so we can render participant
+   *  chips without a join back to the primary table. */
+  participantCount?: number;
+}
+
+/**
+ * `dm:userA:userB` → ['userA', 'userB']. Used to render avatar chips
+ * for DM recordings without re-fetching session metadata. Returns []
+ * for non-DM lobbies (room:, doc:, global, etc.).
+ */
+function deriveDmParticipantIds(lobbyName: string): string[] {
+  if (!lobbyName || !lobbyName.startsWith('dm:')) return [];
+  return lobbyName
+    .slice(3)
+    .split(':')
+    .filter((s) => s.length > 0);
 }
 
 interface PlaybackResponse {
@@ -154,6 +176,23 @@ export function RecordingsPage() {
     return undefined; // legacy file:// — drop so card renders fallback
   };
 
+  /**
+   * Friendly label for the list row. DMs get "DM · userA & userB" so the
+   * row is recognisable at a glance; rooms get "#slug"; everything else
+   * (doc:, global hangouts) shows the raw lobby name.
+   */
+  const labelFor = (lobbyName: string): string => {
+    if (!lobbyName) return '—';
+    if (lobbyName.startsWith('dm:')) {
+      const ids = deriveDmParticipantIds(lobbyName);
+      if (ids.length === 2) return `DM · ${ids[0]} & ${ids[1]}`;
+      if (ids.length > 0) return `DM · ${ids.length} people`;
+      return 'DM';
+    }
+    if (lobbyName.startsWith('room:')) return `#${lobbyName.slice(5)}`;
+    return lobbyName;
+  };
+
   const listShape: RecordingListItem[] = useMemo(() => {
     const seen = new Map<string, RecordingSummary>();
     for (const r of items) seen.set(r.recordingId, r);
@@ -162,8 +201,9 @@ export function RecordingsPage() {
       startIso: r.startedAt,
       endIso: r.endedAt,
       durationSec: Math.max(0, Math.floor(r.durationMs / 1000)),
-      label: r.lobbyName,
+      label: labelFor(r.lobbyName),
       thumbnailUrl: resolveThumbUrl(r.thumbnailUrl),
+      participantCount: r.participantCount,
     }));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [items]);
@@ -210,15 +250,62 @@ export function RecordingsPage() {
           {selected ? (
             <>
               <RecordingPlayer
-                playlistUrl={playback?.playlistUrl ?? null}
+                // R2 — when LVS produced a composed grid mp4 (xstack of
+                // all per-peer tracks), prefer that as the playback
+                // target. Falls back to the LVS playback-token DVR
+                // playlist for legacy single-producer recordings.
+                playlistUrl={selected.composedUrl ?? playback?.playlistUrl ?? null}
                 autoPlay
               />
-              <div className="rounded-lg border border-[var(--color-border)] bg-black/20 px-4 py-3 text-sm">
+              <div className="rounded-lg border border-[var(--color-border)] bg-black/20 px-4 py-3 text-sm flex flex-col gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
+                  {selected.lobbyName.startsWith('dm:') && (
+                    <Chip tone="purple" size="sm" data-testid="recording-dm-badge">
+                      DM
+                    </Chip>
+                  )}
+                  {selected.lobbyName.startsWith('room:') && (
+                    <Chip tone="info" size="sm">Room</Chip>
+                  )}
+                  {selected.composedUrl && (
+                    <Chip tone="success" size="sm" title="Composed grid playback">
+                      Composed
+                    </Chip>
+                  )}
+                  <span className="font-medium ml-1">
+                    {labelFor(selected.lobbyName)}
+                  </span>
+                </div>
+                {/* Participant avatar strip. DM recordings derive IDs from
+                    the lobby name (no extra fetch); room/global recordings
+                    fall back to just rendering a count chip. */}
+                {(() => {
+                  const dmIds = deriveDmParticipantIds(selected.lobbyName);
+                  if (dmIds.length > 0) {
+                    return (
+                      <div
+                        className="flex items-center gap-2 flex-wrap"
+                        data-testid="recording-participants"
+                      >
+                        {dmIds.map((id) => (
+                          <div key={id} className="flex items-center gap-1.5">
+                            <Avatar name={id} size={20} />
+                            <span className="text-xs text-[var(--color-text-secondary)]">{id}</span>
+                          </div>
+                        ))}
+                      </div>
+                    );
+                  }
+                  if (typeof selected.participantCount === 'number' && selected.participantCount > 0) {
+                    return (
+                      <div className="text-xs text-[var(--color-text-secondary)]">
+                        {selected.participantCount} participant{selected.participantCount === 1 ? '' : 's'}
+                      </div>
+                    );
+                  }
+                  return null;
+                })()}
                 <div className="flex items-center gap-4 flex-wrap">
-                  <div>
-                    <span className="text-[var(--color-text-secondary)]">Lobby: </span>
-                    <span className="font-medium">{selected.lobbyName || '—'}</span>
-                  </div>
                   <div>
                     <span className="text-[var(--color-text-secondary)]">Started: </span>
                     <span className="font-medium">
@@ -238,7 +325,7 @@ export function RecordingsPage() {
                   )}
                 </div>
                 {playbackError && (
-                  <div className="mt-2 text-red-400 text-xs">{playbackError}</div>
+                  <div className="mt-1 text-red-400 text-xs">{playbackError}</div>
                 )}
               </div>
             </>
