@@ -1191,6 +1191,14 @@ class DistributedWebSocketServer {
             } else if (req.url === '/stats' && req.method === 'GET') {
                 this.handleStats(req, res);
             } else if (req.url === '/metrics' && req.method === 'GET') {
+                // Prometheus exposition (text/plain). Pre-registered series
+                // (room_member_joined_total, room_member_left_total,
+                // room_active_count) always render even with no traffic so
+                // scrape-time assertions can rely on the schema. Legacy JSON
+                // payload moved to /metrics/json for backward-compat dashboards.
+                res.writeHead(200, { 'Content-Type': 'text/plain; version=0.0.4; charset=utf-8' });
+                res.end(promMetrics.renderPrometheusText());
+            } else if (req.url === '/metrics/json' && req.method === 'GET') {
                 this.handleMetrics(req, res);
             } else if (req.url === '/internal/metrics' && req.method === 'GET') {
                 res.writeHead(200, { 'Content-Type': 'text/plain; version=0.0.4; charset=utf-8' });

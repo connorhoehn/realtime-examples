@@ -379,6 +379,36 @@ const roomActiveCount = registry.gauge(
     'Number of rooms currently holding one or more members (set on each occupancy-delta flush).',
 );
 
+// Pre-register the per-org counters for the default-org so a brand-new
+// gateway (no traffic yet) still exposes the series to scrapers and
+// dashboards. Tests and dashboards assume these series exist even when
+// the value is 0. We seed both counter families for 'default-org' (the
+// fallback when slug-derived org extraction yields nothing) and seed
+// the leave counter for both allowed reasons so reason-split dashboards
+// don't render blank.
+(function preregisterRoomCounters() {
+    const DEFAULT_ORG = 'default-org';
+    roomMemberJoinedCountersByOrg.set(
+        DEFAULT_ORG,
+        registry.counter(
+            'room_member_joined_total',
+            { ...BASE_LABELS, org: DEFAULT_ORG },
+            'Members joining a room (per-org).',
+        ),
+    );
+    for (const reason of ALLOWED_ROOM_LEFT_REASONS) {
+        const key = `${DEFAULT_ORG}|${reason}`;
+        roomMemberLeftCountersByOrgReason.set(
+            key,
+            registry.counter(
+                'room_member_left_total',
+                { ...BASE_LABELS, org: DEFAULT_ORG, reason },
+                'Members leaving a room (per-org and per-reason).',
+            ),
+        );
+    }
+})();
+
 function recordRoomMemberJoined(org: string): void {
     if (typeof org !== 'string' || org.length === 0) return;
     let counter = roomMemberJoinedCountersByOrg.get(org);
