@@ -101,6 +101,26 @@ export class CallService {
      *  routing — disconnect's first step is "find calls this client
      *  was in", and a local Map lookup is faster than a Redis SMEMBERS. */
     private stateStore: import('./CallStateStore').CallStateStore | null;
+    /**
+     * W3 — RoomService bridge. When set, `room:*` lobby participant-
+     * state / user-status envelopes mirror into the room occupancy
+     * tracker without requiring a separate platform-api → gateway HTTP
+     * roundtrip. Optional — left null in tests + when the room service
+     * isn't mounted. See server.ts wiring for the contract.
+     */
+    private roomBridge: {
+        handleMemberJoined: (slug: string, userId: string, clientId: string, participantId: string, displayName: string) => Promise<void> | void;
+        handleMemberLeft: (slug: string, userId: string, clientId: string) => Promise<void> | void;
+    } | null = null;
+    /**
+     * W3 — dedup set of (slug|clientId) pairs already mirrored to
+     * RoomService.handleMemberJoined. participant-state envelopes
+     * arrive frequently (every name/screen-share change) but the
+     * room-membership semantic is "joined once until disconnect/left".
+     * This set ensures we call handleMemberJoined exactly once per
+     * unique (slug, clientId) pair within a call lifetime.
+     */
+    private roomMembershipMirrored = new Set<string>();
 
     constructor(opts: CallServiceOptions) {
         if (!opts || !opts.messageRouter) {
@@ -237,6 +257,24 @@ export class CallService {
      *  alias the cross-node subscription leaked across hot reloads. */
     async shutdown(): Promise<void> {
         return this.dispose();
+    }
+
+    /**
+     * W3 — wire the RoomService bridge. Called once at boot (after both
+     * services are constructed). Permits invite-less registration of
+     * room membership when a participant-state / user-status envelope
+     * arrives for a `room:*` lobby. Without this bridge, room occupancy
+     * would have to flow through platform-api → gateway HTTP, which is
+     * the long-term design but adds a service hop W3 doesn't need yet.
+     *
+     * Idempotent: re-calling replaces the bridge (useful for hot
+     * reload + test reuse).
+     */
+    setRoomBridge(bridge: {
+        handleMemberJoined: (slug: string, userId: string, clientId: string, participantId: string, displayName: string) => Promise<void> | void;
+        handleMemberLeft: (slug: string, userId: string, clientId: string) => Promise<void> | void;
+    } | null): void {
+        this.roomBridge = bridge;
     }
 
     /**
@@ -380,6 +418,54 @@ export class CallService {
         if (action === 'invite' && (!callId || !lobbyName)) {
             this.sendError(clientId, 'callId and lobbyName are required on invite');
             return;
+        }
+
+        // W3 — RoomService bridge. participant-state + user-status are
+        // the only call verbs that fire inside a live session (invite/
+        // accepted/declined/cancelled/ended are signaling-edge events).
+        // For lobbies whose name starts with `room:`, treat the first
+        // such envelope per (slug, clientId) as a "member joined room"
+        // and a user-status: 'left' envelope as "member left room". This
+        // is the W3 substitute for a HMAC-signed platform-api → gateway
+        // HTTP endpoint; it works without any cross-service plumbing
+        // because the FE is already sending these envelopes for the
+        // grid-tile + presence sidebar features.
+        if (
+            this.roomBridge
+            && typeof lobbyName === 'string'
+            && lobbyName.startsWith('room:')
+            && (action === 'participant-state' || action === 'user-status')
+        ) {
+            const slug = lobbyName.slice('room:'.length);
+            if (slug) {
+                const userId = typeof payload.callerId === 'string' ? payload.callerId : '';
+                const participantId = typeof (payload as any).participantId === 'string'
+                    ? (payload as any).participantId
+                    : '';
+                const displayName = typeof (payload as any).displayName === 'string'
+                    ? (payload as any).displayName
+                    : (typeof payload.callerName === 'string' ? payload.callerName : '');
+                const dedupKey = `${slug}|${clientId}`;
+                const userStatus = typeof (payload as any).status === 'string'
+                    ? (payload as any).status
+                    : null;
+                if (action === 'user-status' && userStatus === 'left') {
+                    if (this.roomMembershipMirrored.delete(dedupKey)) {
+                        try {
+                            await Promise.resolve(this.roomBridge.handleMemberLeft(slug, userId, clientId));
+                        } catch (e: any) {
+                            this.logger.warn(`[CallService→Room] handleMemberLeft failed for ${slug}/${clientId}: ${e?.message ?? e}`);
+                        }
+                    }
+                } else if (!this.roomMembershipMirrored.has(dedupKey)) {
+                    this.roomMembershipMirrored.add(dedupKey);
+                    try {
+                        await Promise.resolve(this.roomBridge.handleMemberJoined(slug, userId, clientId, participantId, displayName));
+                    } catch (e: any) {
+                        this.logger.warn(`[CallService→Room] handleMemberJoined failed for ${slug}/${clientId}: ${e?.message ?? e}`);
+                    }
+                }
+            }
         }
 
         // P5.1 — dedup duplicate invites within a 5s window. Same callId
@@ -659,6 +745,17 @@ export class CallService {
      * manually. Best-effort: failures to deliver are logged, not retried.
      */
     async handleDisconnect(clientId: string): Promise<void> {
+        // W3 — drop any room-membership dedup entries for this client.
+        // RoomService has its own `handleDisconnect` (wired via the
+        // services map) that handles the actual member-left fan-out;
+        // here we only need to clean our local mirroring bookkeeping
+        // so reconnects don't get treated as already-joined.
+        if (this.roomMembershipMirrored.size > 0) {
+            const suffix = `|${clientId}`;
+            for (const key of this.roomMembershipMirrored) {
+                if (key.endsWith(suffix)) this.roomMembershipMirrored.delete(key);
+            }
+        }
         const callIds = this.clientToCalls.get(clientId);
         if (!callIds || callIds.size === 0) return;
         for (const callId of callIds) {

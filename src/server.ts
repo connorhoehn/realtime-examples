@@ -108,6 +108,11 @@ import { SocialService } from './realtime-fanout/social/SocialService';
 // done via the `recordCallAction` callback supplied at the wiring site below.
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { CallService } = require('./realtime-fanout/call/CallService') as { CallService: any };
+// RoomService: slug-addressed room-occupancy WS service. Separate from
+// CallService — `subscribe`/`subscribe-index` surface, plus a thin
+// membership-ingress hook called from CallService for `room:*` lobbies
+// (see comment at the wiring site below for the bridge contract).
+import { RoomService, RedisRoomStateStore } from './realtime-fanout/room';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const PipelineService = require('./services/pipeline-service') as any;
 import { PipelineBridge } from './pipeline-bridge/pipeline-bridge';
@@ -898,6 +903,63 @@ class DistributedWebSocketServer {
         });
         this.services.set('call', callService);
         this.logger.info('✅ Call service initialized');
+
+        // Room service — slug-addressed occupancy + index stream. Wires
+        // the same Redis pub/sub bridge used by CallService for cross-
+        // node fan-out, and a Redis-backed state store (mirrors
+        // CallService's RedisCallStateStore pattern). Membership ingress
+        // for W3 rides on CallService for `room:*` lobbies — the bridge
+        // call lives in CallService.handleCallEvent and is documented
+        // there. Long-term: platform-api will POST to a HMAC-signed
+        // /internal/rooms/event endpoint so room membership is
+        // independent of the call signaling path.
+        const roomPubSubBridge = this.pubSub ? {
+            publish: (topic: string, payload: string) => this.pubSub!.publish(topic, payload),
+            subscribe: (topic: string, handler: (payload: string) => void) => {
+                const subId = this.pubSub!.subscribe(topic, (_topic: string, payload: unknown) => {
+                    handler(typeof payload === 'string' ? payload : String(payload));
+                });
+                return () => {
+                    try { this.pubSub!.unsubscribe(subId); } catch { /* */ }
+                };
+            },
+        } : undefined;
+        let roomStateStore: any = null;
+        if (this.redisPublisher) {
+            try {
+                roomStateStore = new RedisRoomStateStore(this.redisPublisher);
+            } catch (e: any) {
+                this.logger.warn(`[RoomService] RedisRoomStateStore init failed: ${e?.message ?? e} — falling back to in-memory only`);
+            }
+        }
+        const roomService = new RoomService({
+            messageRouter: this.messageRouter,
+            logger: this.logger,
+            stateStore: roomStateStore,
+            crossNodePubSub: roomPubSubBridge,
+            nodeId: this.nodeManager?.nodeId,
+            config: {},
+        });
+        this.services.set('room', roomService);
+        // CallService → RoomService bridge: when a participant-state /
+        // user-status envelope arrives for a `room:*` lobby, mirror
+        // membership into RoomService. This is the W3 fallback for
+        // membership ingress (platform-api → gateway HTTP HMAC is the
+        // long-term path). The wiring lives on the call service so
+        // RoomService stays free of any CallService coupling.
+        try {
+            if (typeof (callService as any).setRoomBridge === 'function') {
+                (callService as any).setRoomBridge({
+                    handleMemberJoined: (slug: string, userId: string, clientId: string, participantId: string, displayName: string) =>
+                        roomService.handleMemberJoined(slug, userId, clientId, participantId, displayName),
+                    handleMemberLeft: (slug: string, userId: string, clientId: string) =>
+                        roomService.handleMemberLeft(slug, userId, clientId),
+                });
+            }
+        } catch (e: any) {
+            this.logger.warn(`[RoomService] call→room bridge wiring failed: ${e?.message ?? e}`);
+        }
+        this.logger.info('✅ Room service initialized');
 
         // Activity service — gateway wires the Redis history-store adapter
         // (preserves `activity:history:<channelId>` key shape + LPUSH/LTRIM/EXPIRE
