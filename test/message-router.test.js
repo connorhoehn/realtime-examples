@@ -385,46 +385,74 @@ describe('MessageRouter — getClientsByUserId (M3 split seam)', () => {
         router.registerLocalClient(clientId, {}, { userContext: { userId } });
     }
 
-    test('returns empty array when userIds is empty or non-array', () => {
+    test('returns empty array when userIds is empty or non-array', async () => {
         const { router } = makeRouter();
         registerWithUser(router, 'c1', 'u1');
-        expect(router.getClientsByUserId([])).toEqual([]);
-        expect(router.getClientsByUserId(null)).toEqual([]);
-        expect(router.getClientsByUserId(undefined)).toEqual([]);
+        await expect(router.getClientsByUserId([])).resolves.toEqual([]);
+        await expect(router.getClientsByUserId(null)).resolves.toEqual([]);
+        await expect(router.getClientsByUserId(undefined)).resolves.toEqual([]);
     });
 
-    test('resolves matching clientIds via userContext.userId', () => {
+    test('resolves matching clientIds via userContext.userId', async () => {
         const { router } = makeRouter();
         registerWithUser(router, 'c1', 'u1');
         registerWithUser(router, 'c2', 'u2');
         registerWithUser(router, 'c3', 'u1'); // 2nd tab for u1
-        const matches = router.getClientsByUserId(['u1']);
+        const matches = await router.getClientsByUserId(['u1']);
         const clientIds = matches.map((m) => m.clientId).sort();
         expect(clientIds).toEqual(['c1', 'c3']);
         expect(matches.every((m) => m.userId === 'u1')).toBe(true);
     });
 
-    test('respects excludeClientId (sender exclusion)', () => {
+    test('respects excludeClientId (sender exclusion)', async () => {
         const { router } = makeRouter();
         registerWithUser(router, 'c1', 'u1');
         registerWithUser(router, 'c2', 'u1');
-        const matches = router.getClientsByUserId(['u1'], 'c1');
+        const matches = await router.getClientsByUserId(['u1'], 'c1');
         expect(matches.map((m) => m.clientId)).toEqual(['c2']);
     });
 
-    test('skips clients without userContext (anonymous connections)', () => {
+    test('skips clients without userContext (anonymous connections)', async () => {
         const { router } = makeRouter();
         router.registerLocalClient('anon', {}, {}); // no userContext
         registerWithUser(router, 'c1', 'u1');
-        const matches = router.getClientsByUserId(['u1']);
+        const matches = await router.getClientsByUserId(['u1']);
         expect(matches.map((m) => m.clientId)).toEqual(['c1']);
     });
 
-    test('returns shape { clientId, userId } per match (M3 forward-compat)', () => {
+    test('returns shape { clientId, userId, nodeId } per match (cross-node aware)', async () => {
         const { router } = makeRouter();
         registerWithUser(router, 'c1', 'u1');
-        const matches = router.getClientsByUserId(['u1']);
-        expect(matches[0]).toEqual({ clientId: 'c1', userId: 'u1' });
+        const matches = await router.getClientsByUserId(['u1']);
+        expect(matches[0]).toEqual({ clientId: 'c1', userId: 'u1', nodeId: 'node-test-1' });
+    });
+
+    test('merges cross-node entries from nodeManager.getClientsForUsers', async () => {
+        const nodeManager = makeNodeManager();
+        nodeManager.getClientsForUsers = jest.fn().mockResolvedValue([
+            { userId: 'u1', clientId: 'remote-c9', nodeId: 'peer-node' },
+        ]);
+        const { router } = makeRouter({ nodeManager });
+        registerWithUser(router, 'c1', 'u1');
+        const matches = await router.getClientsByUserId(['u1']);
+        const byClient = Object.fromEntries(matches.map((m) => [m.clientId, m]));
+        expect(byClient['c1'].nodeId).toBe('node-test-1');
+        expect(byClient['remote-c9'].nodeId).toBe('peer-node');
+        expect(nodeManager.getClientsForUsers).toHaveBeenCalledWith(['u1']);
+    });
+
+    test('local entry wins when same clientId appears in both local map and Redis hash', async () => {
+        const nodeManager = makeNodeManager();
+        // Simulate the index returning the same clientId we hold locally
+        // (the normal case — every local client writes to the hash).
+        nodeManager.getClientsForUsers = jest.fn().mockResolvedValue([
+            { userId: 'u1', clientId: 'c1', nodeId: 'node-test-1' },
+        ]);
+        const { router } = makeRouter({ nodeManager });
+        registerWithUser(router, 'c1', 'u1');
+        const matches = await router.getClientsByUserId(['u1']);
+        expect(matches).toHaveLength(1);
+        expect(matches[0]).toEqual({ clientId: 'c1', userId: 'u1', nodeId: 'node-test-1' });
     });
 });
 

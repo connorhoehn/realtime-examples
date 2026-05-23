@@ -474,6 +474,117 @@ describe('NodeManager — unregisterClient', () => {
     });
 });
 
+// ─── cross-node userId index ──────────────────────────────────────────────────
+
+describe('NodeManager — addUserClient / removeUserClient / getClientsForUsers', () => {
+    test('addUserClient writes hSet(userClients(userId), clientId, nodeId)', async () => {
+        const redis = makeRedis();
+        redis.hSet = jest.fn().mockResolvedValue(1);
+        const nm = new NodeManager(redis, new NoopLogger());
+
+        await nm.addUserClient('u1', 'c1');
+
+        expect(redis.hSet).toHaveBeenCalledWith(
+            `websocket:user:u1:clients`,
+            'c1',
+            nm.nodeId,
+        );
+    });
+
+    test('addUserClient is a no-op when redis is null', async () => {
+        const { nm } = makeManager({ redis: null });
+        await expect(nm.addUserClient('u1', 'c1')).resolves.not.toThrow();
+    });
+
+    test('addUserClient is a no-op on empty userId or clientId', async () => {
+        const redis = makeRedis();
+        redis.hSet = jest.fn();
+        const nm = new NodeManager(redis, new NoopLogger());
+        await nm.addUserClient('', 'c1');
+        await nm.addUserClient('u1', '');
+        expect(redis.hSet).not.toHaveBeenCalled();
+    });
+
+    test('addUserClient swallows redis errors', async () => {
+        const logger = { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() };
+        const redis = makeRedis();
+        redis.hSet = jest.fn().mockRejectedValue(new Error('boom'));
+        const nm = new NodeManager(redis, logger);
+        await expect(nm.addUserClient('u1', 'c1')).resolves.not.toThrow();
+        expect(logger.error).toHaveBeenCalled();
+    });
+
+    test('removeUserClient calls hDel(userClients(userId), clientId)', async () => {
+        const redis = makeRedis();
+        redis.hDel = jest.fn().mockResolvedValue(1);
+        const nm = new NodeManager(redis, new NoopLogger());
+
+        await nm.removeUserClient('u1', 'c1');
+
+        expect(redis.hDel).toHaveBeenCalledWith(`websocket:user:u1:clients`, 'c1');
+    });
+
+    test('removeUserClient is a no-op when redis is null', async () => {
+        const { nm } = makeManager({ redis: null });
+        await expect(nm.removeUserClient('u1', 'c1')).resolves.not.toThrow();
+    });
+
+    test('removeUserClient swallows redis errors', async () => {
+        const logger = { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() };
+        const redis = makeRedis();
+        redis.hDel = jest.fn().mockRejectedValue(new Error('gone'));
+        const nm = new NodeManager(redis, logger);
+        await expect(nm.removeUserClient('u1', 'c1')).resolves.not.toThrow();
+        expect(logger.error).toHaveBeenCalled();
+    });
+
+    test('getClientsForUsers returns [] when redis is null', async () => {
+        const { nm } = makeManager({ redis: null });
+        await expect(nm.getClientsForUsers(['u1'])).resolves.toEqual([]);
+    });
+
+    test('getClientsForUsers returns [] on empty input', async () => {
+        const { nm } = makeManager();
+        await expect(nm.getClientsForUsers([])).resolves.toEqual([]);
+    });
+
+    test('getClientsForUsers flattens hGetAll output across multiple userIds', async () => {
+        const redis = makeRedis();
+        redis.hGetAll = jest.fn().mockImplementation((key) => {
+            if (key === 'websocket:user:u1:clients') {
+                return Promise.resolve({ 'c1': 'node-A', 'c2': 'node-B' });
+            }
+            if (key === 'websocket:user:u2:clients') {
+                return Promise.resolve({ 'c3': 'node-A' });
+            }
+            return Promise.resolve({});
+        });
+        const nm = new NodeManager(redis, new NoopLogger());
+
+        const out = await nm.getClientsForUsers(['u1', 'u2']);
+        const sorted = [...out].sort((a, b) => a.clientId.localeCompare(b.clientId));
+        expect(sorted).toEqual([
+            { userId: 'u1', clientId: 'c1', nodeId: 'node-A' },
+            { userId: 'u1', clientId: 'c2', nodeId: 'node-B' },
+            { userId: 'u2', clientId: 'c3', nodeId: 'node-A' },
+        ]);
+    });
+
+    test('getClientsForUsers continues past a userId whose hGetAll throws', async () => {
+        const logger = { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() };
+        const redis = makeRedis();
+        redis.hGetAll = jest.fn().mockImplementation((key) => {
+            if (key === 'websocket:user:u-bad:clients') return Promise.reject(new Error('redis down'));
+            return Promise.resolve({ 'c1': 'node-A' });
+        });
+        const nm = new NodeManager(redis, logger);
+
+        const out = await nm.getClientsForUsers(['u-bad', 'u-ok']);
+        expect(out).toEqual([{ userId: 'u-ok', clientId: 'c1', nodeId: 'node-A' }]);
+        expect(logger.error).toHaveBeenCalled();
+    });
+});
+
 // ─── shutdown ─────────────────────────────────────────────────────────────────
 
 describe('NodeManager — shutdown', () => {
