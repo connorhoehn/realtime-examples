@@ -59,6 +59,7 @@ export function useIncomingCalls({
       const data = m.data ?? {};
       const callId = typeof data.callId === 'string' ? data.callId : null;
       const callerId = typeof data.callerId === 'string' ? data.callerId : null;
+      console.info('[useIncomingCalls] inbound', { action: m.action, callId, callerId, localUserId, targetUserIds: data.targetUserIds, lobbyName: data.lobbyName });
       if (!callId || !callerId) return;
 
       // Cancellation / end / accept-by-someone-else — drop matching invite
@@ -73,7 +74,10 @@ export function useIncomingCalls({
       if (m.action !== 'invite') return;
 
       // Self-filter: don't ring my own tabs when I'm the caller.
-      if (localUserId && callerId === localUserId) return;
+      if (localUserId && callerId === localUserId) {
+        console.info('[useIncomingCalls] dropped — self-filter (callerId===localUserId)', { callerId, localUserId });
+        return;
+      }
 
       // Accept either targetUserIds[] (preferred, supports group calls) or
       // legacy single targetUserId. Empty/missing = ambient broadcast.
@@ -107,7 +111,11 @@ export function useIncomingCalls({
 
       setQueue((q) => {
         // De-dup idempotent re-broadcasts (same callId already in queue).
-        if (q.some((inv) => inv.callId === incoming.callId)) return q;
+        if (q.some((inv) => inv.callId === incoming.callId)) {
+          console.info('[useIncomingCalls] dedup — already in queue', { callId: incoming.callId });
+          return q;
+        }
+        console.info('[useIncomingCalls] QUEUED', { callId: incoming.callId, targeted: incoming.targeted, queueLenAfter: q.length + 1 });
         return [...q, incoming];
       });
     });
