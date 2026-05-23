@@ -28,6 +28,13 @@ import NewDocumentModal from './doc-editor/NewDocumentModal';
 import ShortcutsHelp from './shared/ShortcutsHelp';
 import { HangoutOverlay } from './hangout/HangoutOverlay';
 import { IncomingCallToast } from './hangout/IncomingCallToast';
+// TODO: Replace stubs with the upstream imports once they ship —
+//   import { HangoutRoomsSection } from '@connorhoehn/ui-components/integrations/realtime-modules';
+//   import { joinRoom as apiJoinRoom } from '@connorhoehn/realtime-modules/client/hangout-rooms';
+// The stub file mirrors the expected prop + return shapes so flipping the
+// import path is a one-line diff per symbol.
+import { HangoutRoomsSection, apiJoinRoom } from './hangout/HangoutRoomsSectionStub';
+import { PLATFORM_API_URL } from '../utils/platformApi';
 import { useDocuments } from '../hooks/useDocuments';
 import { ErrorBoundary } from './ErrorBoundary';
 import { EventStreamProvider, useEventStreamContext } from './pipelines/context/EventStreamContext';
@@ -268,7 +275,14 @@ function AppLayoutInner({
      *  on an IncomingCallToast. Suppresses the broadcast-invite-on-join
      *  effect so the caller doesn't get re-rung. */
     isJoiner: boolean;
-  }>({ open: false, lobbyName: 'global-hangout', targetUserIds: [], targetDisplayNames: [], audioOnly: false, isJoiner: false });
+    /** 'dm' = direct/broadcast invite path (default for every existing
+     *  call site). 'room' = persistent hangout room — opened from the
+     *  sidebar HangoutRoomsSection, which mints a participant session
+     *  via REST first and then opens the overlay against that lobby. */
+    mode: 'dm' | 'room';
+    /** Server-issued participant id from apiJoinRoom (room mode only). */
+    participantId: string | null;
+  }>({ open: false, lobbyName: 'global-hangout', targetUserIds: [], targetDisplayNames: [], audioOnly: false, isJoiner: false, mode: 'dm', participantId: null });
 
   const openHangout = (
     lobbyName = 'global-hangout',
@@ -276,7 +290,9 @@ function AppLayoutInner({
     targetDisplayNames: string[] = [],
     audioOnly = false,
     isJoiner = false,
-  ) => setHangout({ open: true, lobbyName, targetUserIds, targetDisplayNames, audioOnly, isJoiner });
+    mode: 'dm' | 'room' = 'dm',
+    participantId: string | null = null,
+  ) => setHangout({ open: true, lobbyName, targetUserIds, targetDisplayNames, audioOnly, isJoiner, mode, participantId });
   const closeHangout = () =>
     setHangout(prev => ({ ...prev, open: false }));
   // Collapsible left sidebar — collapsed state shows a 56px icon strip,
@@ -949,7 +965,41 @@ function AppLayoutInner({
           }}
         >
           {sidebarOpen ? (
-            <CollapsibleSidebar
+            <>
+              {/* Persistent hangout rooms — sourced from platform-api room
+                  registry via the realtime-modules client hook. Placed ABOVE
+                  Channels so room presence stays visible on first load
+                  without scrolling past per-channel rosters. The composite
+                  renders its own header; nothing leaks through this slot. */}
+              <HangoutRoomsSection
+                activeParticipantId={
+                  hangout.open && hangout.mode === 'room' ? hangout.participantId : null
+                }
+                onJoinRoom={async (slug) => {
+                  try {
+                    const result = await apiJoinRoom(
+                      { baseUrl: PLATFORM_API_URL, getAuthToken: () => idToken },
+                      slug,
+                    );
+                    openHangout(
+                      `room:${slug}`,
+                      [],
+                      [],
+                      result.room.settings.audioOnly,
+                      true /* isJoiner — no invite ring for room joins */,
+                      'room',
+                      result.participantId,
+                    );
+                  } catch (err) {
+                    console.warn('[hangout-rooms] joinRoom failed', err);
+                    toast(
+                      err instanceof Error ? err.message : 'Failed to join room',
+                      { type: 'error' },
+                    );
+                  }
+                }}
+              />
+              <CollapsibleSidebar
               connectionState={connectionState}
               onDisconnect={onDisconnect}
               onReconnect={onReconnect}
@@ -1000,6 +1050,7 @@ function AppLayoutInner({
               }}
               inCallUserIds={inCallUserIdSet}
             />
+            </>
           ) : (
             <CollapsedIconStrip
               connectionState={connectionState}
@@ -1412,6 +1463,11 @@ function AppLayoutInner({
           mounted at the AppLayout level. lobbyName + targetUserId vary per
           trigger: header button = global broadcast; sidebar 📞 = direct DM;
           banner Join = whichever lobby the inviter is in. */}
+      {/* `mode` is threaded through to switch DM ringing semantics off for
+          persistent room sessions — the other agent owns the HangoutOverlay
+          changes. We forward it via an extra-props spread so the consumer
+          contract is in place even if the outer HangoutOverlayProps hasn't
+          yet been extended (the inner HangoutSession already accepts it). */}
       <HangoutOverlay
         open={hangout.open}
         onClose={closeHangout}
@@ -1431,6 +1487,7 @@ function AppLayoutInner({
             : msg;
           toast(friendly, { type: 'error' });
         }}
+        {...({ mode: hangout.mode } as { mode?: 'dm' | 'room' })}
       />
 
       {/* Incoming-call banner — listens for `service:'call'` invites. Click
