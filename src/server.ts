@@ -1156,7 +1156,7 @@ class DistributedWebSocketServer {
                 guarded(req, res);
             } else if (req.method === 'POST' && urlPathOnly.startsWith('/hooks/pipeline/')) {
                 this.handlePipelineWebhook(req, res, urlPathOnly);
-            } else if (req.method === 'GET' && urlPathOnly.startsWith('/api/presence/channel/')) {
+            } else if ((req.method === 'GET' || req.method === 'OPTIONS') && urlPathOnly.startsWith('/api/presence/channel/')) {
                 // Browser-facing presence snapshot — eliminates the
                 // WS-subscribe race that hid peers on first tab load.
                 // Bearer-token auth (Cognito ID token, same as WS upgrade);
@@ -2096,6 +2096,25 @@ class DistributedWebSocketServer {
      * the JWT verify path (and dev SKIP_AUTH bypass) stays in one place.
      */
     async handlePresenceChannelSnapshot(req: any, res: any, urlPathOnly: string): Promise<void> {
+        // CORS — the frontend dev server (default :15174) hits this from a
+        // different origin than the gateway HTTP (:8080). The WS upgrade
+        // bypasses CORS but a plain fetch doesn't. Echo the request origin
+        // (or '*' as fallback) so the browser accepts the response, and
+        // short-circuit OPTIONS preflight with the same headers.
+        const origin = (req.headers && (req.headers.origin || req.headers.Origin)) as string | undefined;
+        const corsHeaders: Record<string, string> = {
+            'Access-Control-Allow-Origin': origin || '*',
+            'Access-Control-Allow-Methods': 'GET, OPTIONS',
+            'Access-Control-Allow-Headers': 'Authorization, Content-Type',
+            'Access-Control-Allow-Credentials': 'true',
+            'Vary': 'Origin',
+        };
+        if (req.method === 'OPTIONS') {
+            res.writeHead(204, corsHeaders);
+            res.end();
+            return;
+        }
+
         const PREFIX = '/api/presence/channel/';
         const rawChannel = (urlPathOnly.slice(PREFIX.length).split('?')[0] ?? '').replace(/\/+$/, '');
 
@@ -2103,7 +2122,7 @@ class DistributedWebSocketServer {
         try {
             channel = decodeURIComponent(rawChannel);
         } catch (_) {
-            res.writeHead(400, { 'Content-Type': 'application/json' });
+            res.writeHead(400, { 'Content-Type': 'application/json', ...corsHeaders });
             res.end(JSON.stringify({ error: { code: 'BAD_REQUEST', message: 'invalid channel id encoding' } }));
             return;
         }
@@ -2125,7 +2144,7 @@ class DistributedWebSocketServer {
         // This means SKIP_AUTH dev bypass + JWKS verification both
         // automatically apply — no duplicate auth code on this route.
         if (!bearer && process.env.SKIP_AUTH !== 'true') {
-            res.writeHead(401, { 'Content-Type': 'application/json' });
+            res.writeHead(401, { 'Content-Type': 'application/json', ...corsHeaders });
             res.end(JSON.stringify({ error: { code: 'AUTH_TOKEN_MISSING', message: 'Bearer token required' } }));
             return;
         }
@@ -2142,7 +2161,7 @@ class DistributedWebSocketServer {
             const status = (err && err.statusCode) || 401;
             const code = (err && err.code) || 'AUTH_FAILED';
             const message = (err && err.message) || 'Authentication failed';
-            res.writeHead(status, { 'Content-Type': 'application/json' });
+            res.writeHead(status, { 'Content-Type': 'application/json', ...corsHeaders });
             res.end(JSON.stringify({ error: { code, message } }));
             return;
         }
@@ -2152,7 +2171,7 @@ class DistributedWebSocketServer {
             ? this.services.get('presence')
             : null;
         if (!presenceService) {
-            res.writeHead(503, { 'Content-Type': 'application/json' });
+            res.writeHead(503, { 'Content-Type': 'application/json', ...corsHeaders });
             res.end(JSON.stringify({ error: { code: 'SERVICE_UNAVAILABLE', message: 'presence service not available' } }));
             return;
         }
@@ -2172,7 +2191,7 @@ class DistributedWebSocketServer {
             }
         } catch (err: any) {
             this.logger.error('[presence-snapshot] read failed', { channel, error: err && err.message });
-            res.writeHead(500, { 'Content-Type': 'application/json' });
+            res.writeHead(500, { 'Content-Type': 'application/json', ...corsHeaders });
             res.end(JSON.stringify({ error: { code: 'INTERNAL_ERROR', message: 'failed to read presence' } }));
             return;
         }
@@ -2183,6 +2202,7 @@ class DistributedWebSocketServer {
             // the browser or intermediary would defeat the whole point of
             // this endpoint (eliminate the WS-subscribe-race stale roster).
             'Cache-Control': 'no-store',
+            ...corsHeaders,
         });
         res.end(JSON.stringify({ channel, presence }));
     }
