@@ -82,15 +82,51 @@ class AuthMiddleware {
      * @returns User context extracted from token
      */
     async validateToken(req: http.IncomingMessage): Promise<UserContext> {
-        // Local dev bypass — skip Cognito validation entirely
+        // Local dev bypass — skip Cognito signature verification, but DO honor
+        // the JWT's sub when the FE supplies one. Previously this path always
+        // assigned a random `dev-user-XXXX` userId per connection, which broke
+        // every cross-user routing path (call invites, presence-targeted DMs,
+        // etc.) because the gateway's userContext.userId never matched the
+        // cognitoSub the FE uses for presence broadcasts + lobby naming.
         if (process.env.SKIP_AUTH === 'true') {
-            const url = new URL(req.url!, 'http://localhost');
-            const userId = url.searchParams.get('userId') || `dev-user-${Math.random().toString(36).slice(2, 8)}`;
+            let userId: string | null = null;
+            let email: string | null = null;
+            let displayName: string | null = null;
+
+            const protocolHeader = req.headers['sec-websocket-protocol'];
+            if (protocolHeader) {
+                const protocols = (protocolHeader as string).split(',').map((p) => p.trim());
+                const markerIdx = protocols.indexOf('bearer-token-v1');
+                const tok = markerIdx !== -1 ? protocols[markerIdx + 1] : undefined;
+                if (tok) {
+                    try {
+                        // Decode the JWT body without signature verification
+                        // (dev bypass — trust the FE-minted token).
+                        const decoded = jwt.decode(tok) as Record<string, unknown> | null;
+                        if (decoded && typeof decoded.sub === 'string') {
+                            userId = decoded.sub;
+                            if (typeof decoded.email === 'string') email = decoded.email;
+                            const gn = typeof decoded.given_name === 'string' ? decoded.given_name : '';
+                            const fn = typeof decoded.family_name === 'string' ? decoded.family_name : '';
+                            const combined = [gn, fn].filter(Boolean).join(' ');
+                            displayName = combined || email;
+                        }
+                    } catch { /* fall through to query / random */ }
+                }
+            }
+
+            if (!userId) {
+                const url = new URL(req.url!, 'http://localhost');
+                userId =
+                    url.searchParams.get('userId')
+                    || `dev-user-${Math.random().toString(36).slice(2, 8)}`;
+            }
+
             this.logger.info(`[SKIP_AUTH] Accepting connection for user: ${userId}`);
             return {
                 userId,
-                email: `${userId}@local.dev`,
-                displayName: null,
+                email: email ?? `${userId}@local.dev`,
+                displayName,
                 channels: [],
                 isAdmin: true,
             };
