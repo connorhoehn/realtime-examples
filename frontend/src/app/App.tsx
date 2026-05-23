@@ -96,6 +96,7 @@ const PipelineDemoPage = lazy(() => import('../pages/PipelineDemoPage').then(m =
 const HangoutDemoPage = lazy(() => import('../pages/HangoutDemoPage').then(m => ({ default: m.HangoutDemoPage })));
 const RecordingsPage = lazy(() => import('../pages/RecordingsPage').then(m => ({ default: m.RecordingsPage })));
 const RoomsPage = lazy(() => import('../pages/RoomsPage').then(m => ({ default: m.RoomsPage })));
+const RoomAdminPage = lazy(() => import('../pages/RoomAdminPage').then(m => ({ default: m.RoomAdminPage })));
 
 // ---------------------------------------------------------------------------
 // Identity helper
@@ -638,6 +639,11 @@ function GatewayDemo({
               <Route path="/rooms" element={
                 <ErrorBoundary name="Rooms">
                   <RoomsPage />
+                </ErrorBoundary>
+              } />
+              <Route path="/rooms/:slug/admin" element={
+                <ErrorBoundary name="RoomAdmin">
+                  <RoomAdminPage />
                 </ErrorBoundary>
               } />
               <Route path="/recordings" element={

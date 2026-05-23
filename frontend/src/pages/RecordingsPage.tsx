@@ -7,7 +7,7 @@
 // All chrome is from @connorhoehn/ui-components — no inline styles.
 
 import { useEffect, useMemo, useState, useCallback } from 'react';
-import { useParams, useNavigate } from 'react-router';
+import { useParams, useNavigate, useSearchParams, Link } from 'react-router';
 import {
   RecordingList,
   RecordingPlayer,
@@ -38,7 +38,13 @@ const PLATFORM_API_URL =
 export function RecordingsPage() {
   const { idToken } = useIdentityContext();
   const { recordingId: routeRecordingId } = useParams<{ recordingId?: string }>();
+  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
+
+  // W6 — per-room filter. When `?room=<slug>` is present, fetch only
+  // recordings produced inside `room:<slug>`. Otherwise the default
+  // user-scoped fetch is unchanged.
+  const roomSlug = searchParams.get('room');
 
   const [items, setItems] = useState<RecordingSummary[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -52,7 +58,10 @@ export function RecordingsPage() {
     let cancelled = false;
     setIsLoading(true);
     setListError(null);
-    fetch(`${PLATFORM_API_URL}/api/recordings?limit=50`, {
+    const listUrl = roomSlug
+      ? `${PLATFORM_API_URL}/api/recordings?limit=50&lobbyName=${encodeURIComponent(`room:${roomSlug}`)}`
+      : `${PLATFORM_API_URL}/api/recordings?limit=50`;
+    fetch(listUrl, {
       headers: { Authorization: `Bearer ${idToken}` },
     })
       .then(async (res) => {
@@ -71,7 +80,7 @@ export function RecordingsPage() {
         if (!cancelled) setIsLoading(false);
       });
     return () => { cancelled = true; };
-  }, [idToken]);
+  }, [idToken, roomSlug]);
 
   // Auto-select the route's recordingId, else first item.
   const selectedId = useMemo(() => {
@@ -141,9 +150,23 @@ export function RecordingsPage() {
   return (
     <div className="flex flex-col h-full bg-[var(--color-surface)] text-[var(--color-text-primary)]">
       <header className="px-6 py-4 border-b border-[var(--color-border)]">
-        <h1 className="text-xl font-semibold">Past Calls</h1>
+        <h1 className="text-xl font-semibold">
+          {roomSlug ? <>Recordings · #{roomSlug}</> : 'Past Calls'}
+        </h1>
         <p className="text-sm text-[var(--color-text-secondary)] mt-1">
-          Recordings of calls you participated in. Click one to play it back.
+          {roomSlug ? (
+            <>
+              Recordings from this room.{' '}
+              <Link
+                to="/recordings"
+                className="text-[var(--color-accent)] hover:underline"
+              >
+                Clear filter
+              </Link>
+            </>
+          ) : (
+            'Recordings of calls you participated in. Click one to play it back.'
+          )}
         </p>
       </header>
       <div className="flex-1 flex min-h-0">
