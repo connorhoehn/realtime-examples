@@ -931,6 +931,7 @@ function HangoutSession({
     : 'active';
 
   return (
+    <div data-testid="hangout-overlay" data-mode={mode} data-call-id={callId} data-lobby-name={lobbyName}>
     <CallWidget
       state={widgetState}
       mode="video"
@@ -1071,6 +1072,7 @@ function HangoutSession({
         </div>
       }
     />
+    </div>
   );
 }
 
@@ -1350,6 +1352,7 @@ export function HangoutOverlay({
     : (error ?? undefined);
 
   return (
+    <div data-testid="hangout-overlay" data-state="pending">
     <CallWidget
       state={widgetState}
       mode="video"
@@ -1361,6 +1364,7 @@ export function HangoutOverlay({
       position="bottom-right"
       draggable
     />
+    </div>
   );
 }
 
