@@ -47,12 +47,26 @@ export const GLOBAL_HANGOUT_ID = 'global-hangout';
 // HangoutLayout `videoElement` slot. Manages the imperative srcObject set
 // outside the render loop (React doesn't pass MediaStream through the DOM
 // attribute system).
-function StreamVideo({ stream, muted = false }: { stream: MediaStream; muted?: boolean }) {
+function StreamVideo({
+  stream,
+  muted = false,
+  videoRef,
+}: {
+  stream: MediaStream;
+  muted?: boolean;
+  /** Optional external ref. Lets callers (PiPButton's getVideoElement) reach
+   *  the underlying <video> for OS-level Picture-in-Picture. */
+  videoRef?: React.MutableRefObject<HTMLVideoElement | null>;
+}) {
   const ref = useRef<HTMLVideoElement>(null);
   useEffect(() => {
     const el = ref.current;
     if (el && el.srcObject !== stream) el.srcObject = stream;
-  }, [stream]);
+    if (videoRef) videoRef.current = el;
+    return () => {
+      if (videoRef && videoRef.current === el) videoRef.current = null;
+    };
+  }, [stream, videoRef]);
   return (
     <video
       ref={ref}
@@ -466,7 +480,7 @@ function HangoutSession({
   useEffect(() => {
     if (!isJoined) return;
     try {
-      console.info('[participant-state] SEND', { pid: participantId, displayName, screenSharing: isScreenSharing, cameraOn: isCameraOn, audioOn: !isMuted, lobbyName });
+      console.debug('[participant-state] SEND', { pid: participantId, displayName, screenSharing: isScreenSharing, cameraOn: isCameraOn, audioOn: !isMuted, lobbyName });
       sendMessage({
         service: 'call',
         action: 'participant-state',
@@ -522,11 +536,11 @@ function HangoutSession({
       const data = m.data ?? {};
       if (typeof data.lobbyName === 'string' && data.lobbyName !== lobbyName) return;
       const pid = typeof data.participantId === 'string' ? data.participantId : null;
-      if (!pid) { console.info('[participant-state] RECV skip — no pid', data); return; }
+      if (!pid) { console.debug('[participant-state] RECV skip — no pid', data); return; }
       // (1) Same-user-different-tab filter — see header comment.
       const senderUserId = typeof data.callerId === 'string' ? data.callerId : null;
       if (senderUserId && senderUserId === identityUserId) {
-        console.info('[participant-state] RECV skip — self cross-tab', { senderPid: pid, senderUserId, localPid: participantId, localUserId: identityUserId });
+        console.debug('[participant-state] RECV skip — self cross-tab', { senderPid: pid, senderUserId, localPid: participantId, localUserId: identityUserId });
         // Record the sibling-tab pid so the render-time filter below
         // can drop the SFU-routed phantom remote tile that this other
         // tab of ours is publishing into the same lobby.
@@ -543,7 +557,7 @@ function HangoutSession({
       // Permanent diagnostic — surfaces wrong-name-on-tile class of bugs.
       // Includes both sender + receiver identity so any future cross-tab
       // contamination is obvious in console.
-      console.info('[participant-state] RECV', { senderPid: pid, senderUserId, displayName: data.displayName, localPid: participantId, localUserId: identityUserId, screenSharing: data.screenSharing, cameraOn: data.cameraOn, audioOn: data.audioOn });
+      console.debug('[participant-state] RECV', { senderPid: pid, senderUserId, displayName: data.displayName, localPid: participantId, localUserId: identityUserId, screenSharing: data.screenSharing, cameraOn: data.cameraOn, audioOn: data.audioOn });
       setRemoteParticipantState((prev) => {
         const next = new Map(prev);
         next.set(pid, {
@@ -683,7 +697,7 @@ function HangoutSession({
       // tile (the historical "Hank Anderson in Carol's slot" bug class),
       // this single log line surfaces it immediately. Format kept compact
       // so it doesn't drown other call diagnostics.
-      console.info('[layoutRemotes] render', {
+      console.debug('[layoutRemotes] render', {
         localPid: participantId,
         localUserId: identityUserId,
         siblingPids: Array.from(selfSiblingPids),
@@ -760,9 +774,9 @@ function HangoutSession({
     ?? null;
 
   const spotlightContent = localScreenSharer?.screenStream
-    ? <StreamVideo stream={localScreenSharer.screenStream} muted />
+    ? <StreamVideo stream={localScreenSharer.screenStream} muted videoRef={spotlightVideoRef} />
     : remoteScreenStream
-      ? <StreamVideo stream={remoteScreenStream} />
+      ? <StreamVideo stream={remoteScreenStream} videoRef={spotlightVideoRef} />
       : undefined;
 
   // CallWidget still needs CallWidgetParticipant[] for its own controls
@@ -966,6 +980,8 @@ function HangoutSession({
             />
             {isTargeted && realRemoteParticipants.length === 0 && !calleeAccepted && (
               <div
+                data-testid="calling-pill"
+                data-call-status="calling"
                 style={{
                   position: 'absolute',
                   top: 12,

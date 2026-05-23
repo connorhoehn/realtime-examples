@@ -134,18 +134,23 @@ export function RecordingsPage() {
     [navigate],
   );
 
-  const listShape: RecordingListItem[] = useMemo(
-    () =>
-      items.map((r) => ({
-        id: r.recordingId,
-        startIso: r.startedAt,
-        endIso: r.endedAt,
-        durationSec: Math.max(0, Math.floor(r.durationMs / 1000)),
-        label: r.lobbyName,
-        thumbnailUrl: r.thumbnailUrl,
-      })),
-    [items],
-  );
+  // Dedup by recordingId. The fan-out table writes one row per participant,
+  // and a multi-party call produces multiple participant-index rows that all
+  // point at the same recordingId — listByUser would return duplicates for
+  // anything you participated in alongside others. Suppress the React
+  // duplicate-key warning by collapsing to the latest entry per recordingId.
+  const listShape: RecordingListItem[] = useMemo(() => {
+    const seen = new Map<string, RecordingSummary>();
+    for (const r of items) seen.set(r.recordingId, r);
+    return Array.from(seen.values()).map((r) => ({
+      id: r.recordingId,
+      startIso: r.startedAt,
+      endIso: r.endedAt,
+      durationSec: Math.max(0, Math.floor(r.durationMs / 1000)),
+      label: r.lobbyName,
+      thumbnailUrl: r.thumbnailUrl,
+    }));
+  }, [items]);
 
   return (
     <div className="flex flex-col h-full bg-[var(--color-surface)] text-[var(--color-text-primary)]">
