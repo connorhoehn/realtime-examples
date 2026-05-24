@@ -101,7 +101,7 @@ function StreamVideo({
       autoPlay
       playsInline
       muted={muted}
-      style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+      className="h-full w-full object-cover"
     />
   );
 }
@@ -322,6 +322,7 @@ function HangoutSession({
     toggleCamera,
     enableCamera,
     disableCamera,
+    setCameraEnabled,
     startScreenShare,
     stopScreenShare,
     leave,
@@ -536,14 +537,33 @@ function HangoutSession({
     Map<string, { displayName: string; screenSharing: boolean; cameraOn: boolean; audioOn: boolean; userId: string }>
   >(new Map());
 
-  // Set of participantIds belonging to OUR OWN identity but on OTHER tabs
-  // — populated as those tabs broadcast their participant-state. Used
-  // below to suppress phantom "remote" tiles when the same user has the
-  // hangout open in multiple tabs/windows (see receiver effect's filter
-  // (1) for the full bug rationale). useLVSHangout's onTrack only filters
-  // our OWN tab's pid, so the SFU's other-tab producer streams sneak in
-  // as remotes; we drop them here at the render filter.
-  const [selfSiblingPids, setSelfSiblingPids] = useState<Set<string>>(new Set());
+  // Map of participantIds belonging to OUR OWN identity but on OTHER tabs
+  // — populated as those tabs broadcast their participant-state. Value
+  // is the sibling tab's callId so we can prune the entry when that tab
+  // emits `user-status: inCall=false` (clean-leave) without nuking other
+  // still-active sibling tabs of the same identity. Used below to
+  // suppress phantom "remote" tiles when the same user has the hangout
+  // open in multiple tabs/windows (see receiver effect's filter (1) for
+  // the full bug rationale). useLVSHangout's onTrack only filters our
+  // OWN tab's pid, so the SFU's other-tab producer streams sneak in as
+  // remotes; we drop them here at the render filter.
+  //
+  // Lifecycle (two removal paths — without these the set was append-only
+  // and grew unbounded across sibling rejoins, since each /join mints a
+  // fresh pid and the old one was never reaped):
+  //   (a) The reset effect below: whenever OUR own `callId` changes (new
+  //       HangoutSession instance), drop every entry. Defensive — `callId`
+  //       is a stable prop within a session today, but the explicit reset
+  //       documents intent and makes the set safe under any future change
+  //       that reuses the same HangoutSession across multiple sessions.
+  //   (b) The user-status listener below: on `inCall=false` from our
+  //       own identity, remove all entries whose stored callId matches —
+  //       which is exactly the leaving sibling tab's set of pids.
+  const [selfSiblingPids, setSelfSiblingPids] = useState<Map<string, string>>(new Map());
+  // (a) Lifecycle reset — see Map docs above.
+  useEffect(() => {
+    setSelfSiblingPids(new Map());
+  }, [callId]);
 
   // Broadcast our state on join AND whenever isScreenSharing flips AND
   // whenever a new remote arrives (so late-joiners see our real name
@@ -617,11 +637,14 @@ function HangoutSession({
         console.debug('[participant-state] RECV skip — self cross-tab', { senderPid: pid, senderUserId, localPid: participantId, localUserId: identityUserId });
         // Record the sibling-tab pid so the render-time filter below
         // can drop the SFU-routed phantom remote tile that this other
-        // tab of ours is publishing into the same lobby.
+        // tab of ours is publishing into the same lobby. Keyed by pid,
+        // valued by the sibling's callId — used by the user-status
+        // removal listener below to prune entries when that tab leaves.
+        const senderCallId = typeof data.callId === 'string' ? data.callId : '';
         setSelfSiblingPids((prev) => {
-          if (prev.has(pid)) return prev;
-          const next = new Set(prev);
-          next.add(pid);
+          if (prev.get(pid) === senderCallId) return prev;
+          const next = new Map(prev);
+          next.set(pid, senderCallId);
           return next;
         });
         return;
@@ -648,6 +671,42 @@ function HangoutSession({
     });
     return unregister;
   }, [onMessage, lobbyName, participantId, identityUserId]);
+
+  // (b) Sibling-tab leave reaper — see selfSiblingPids docs above. When
+  // an `inCall=false` arrives from our own identity, remove every pid
+  // associated with that sibling's callId. Without this, a sibling tab
+  // closing mid-session leaves its pid in the set until our session
+  // ends (at which point the (a) reset effect cleans up). The leak was
+  // benign-but-real: each rejoin from the same sibling minted a new pid,
+  // so the set could grow indefinitely across long-lived sessions.
+  useEffect(() => {
+    if (!onMessage) return;
+    const unregister = onMessage((msg) => {
+      if ((msg as unknown as { type?: string }).type !== 'call') return;
+      const m = msg as unknown as { type: string; action?: string; data?: Record<string, unknown> };
+      if (m.action !== 'user-status') return;
+      const data = m.data ?? {};
+      if (data.inCall !== false) return;
+      // Only act on our own identity's leaves — other users never
+      // populate the set in the first place.
+      const senderUserId = typeof data.callerId === 'string' ? data.callerId : null;
+      if (!senderUserId || senderUserId !== identityUserId) return;
+      const leavingCallId = typeof data.callId === 'string' ? data.callId : null;
+      if (!leavingCallId) return;
+      setSelfSiblingPids((prev) => {
+        let changed = false;
+        const next = new Map(prev);
+        for (const [pid, cid] of prev.entries()) {
+          if (cid === leavingCallId) {
+            next.delete(pid);
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+    });
+    return unregister;
+  }, [onMessage, identityUserId]);
 
   const localParticipant = participants.find(p => p.isLocal);
   const remoteParticipants = participants.filter(p => !p.isLocal);
@@ -909,23 +968,23 @@ function HangoutSession({
   }, [toggleMute]);
 
   const handleToggleCamera = useCallback(() => {
-    // Two distinct behaviors based on whether a video track is
-    // currently published (Wave 6):
-    //   - No video track yet (audio-only call): click ADDS the
-    //     camera via enableCamera() — re-WHIP, ~1s gap.
-    //   - Has a video track: click flips track.enabled (mute video)
-    //     — no SDP churn, instant.
-    if (!isCameraEnabled) {
-      void enableCamera();
-      setIsCameraOn(true);
+    // Prefer the recovery-aware `setCameraEnabled` from useLVSHangout
+    // (re-acquires via getUserMedia + RTCRtpSender.replaceTrack on the
+    // existing sender, so a previously-stopped track still surfaces
+    // video). Fall back to the legacy enableCamera/toggleCamera pair
+    // only if the hook hasn't been updated yet (defensive).
+    const next = !isCameraOn;
+    setIsCameraOn(next);
+    if (typeof setCameraEnabled === 'function') {
+      void setCameraEnabled(next);
       return;
     }
-    setIsCameraOn(c => {
-      const next = !c;
-      toggleCamera(next);
-      return next;
-    });
-  }, [toggleCamera, isCameraEnabled, enableCamera]);
+    if (next && !isCameraEnabled) {
+      void enableCamera();
+      return;
+    }
+    toggleCamera(next);
+  }, [isCameraOn, setCameraEnabled, isCameraEnabled, enableCamera, toggleCamera]);
 
   // W9 — mute-while-talking nag. Fires when user is muted AND mic
   // detects sustained voice for >1.5s. Auto-dismisses after 3s.
@@ -1071,8 +1130,8 @@ function HangoutSession({
       // overlay a "Calling <name>..." status pill so the caller knows the
       // invite went out and is awaiting acceptance.
       layoutComponent={
-        <div style={{ position: 'relative', width: '100%', height: '100%', display: 'flex' }}>
-          <div style={{ position: 'relative', flex: 1, minWidth: 0 }}>
+        <div className="relative flex h-full w-full">
+          <div className="relative min-w-0 flex-1">
             <HangoutLayout
               participants={layoutRemotes}
               localParticipant={layoutLocal}
@@ -1084,20 +1143,7 @@ function HangoutSession({
               <div
                 data-testid="calling-pill"
                 data-call-status="calling"
-                style={{
-                  position: 'absolute',
-                  top: 12,
-                  left: '50%',
-                  transform: 'translateX(-50%)',
-                  padding: '6px 12px',
-                  borderRadius: 9999,
-                  background: 'rgba(0, 0, 0, 0.65)',
-                  color: 'white',
-                  fontSize: 13,
-                  fontWeight: 500,
-                  pointerEvents: 'none',
-                  whiteSpace: 'nowrap',
-                }}
+                className="pointer-events-none absolute left-1/2 top-3 -translate-x-1/2 whitespace-nowrap rounded-full bg-black/65 px-3 py-1.5 text-[13px] font-medium text-white"
               >
                 Calling {ringingLabel || 'user'}…
               </div>
@@ -1127,22 +1173,7 @@ function HangoutSession({
                 — but for now passive: just a hint). */}
             {showMuteNag && (
               <div
-                style={{
-                  position: 'absolute',
-                  bottom: 16,
-                  left: '50%',
-                  transform: 'translateX(-50%)',
-                  padding: '8px 14px',
-                  borderRadius: 9999,
-                  background: 'rgba(239, 68, 68, 0.95)', // tailwind red-500
-                  color: 'white',
-                  fontSize: 13,
-                  fontWeight: 500,
-                  pointerEvents: 'none',
-                  whiteSpace: 'nowrap',
-                  boxShadow: '0 4px 12px rgba(0,0,0,0.4)',
-                  zIndex: 20,
-                }}
+                className="pointer-events-none absolute bottom-4 left-1/2 z-20 -translate-x-1/2 whitespace-nowrap rounded-full bg-red-500/95 px-3.5 py-2 text-[13px] font-medium text-white shadow-lg"
                 role="alert"
               >
                 You're muted — tap mic to unmute
@@ -1156,13 +1187,18 @@ function HangoutSession({
                 Firefox + Safari mobile, plus any iframe without
                 allow="picture-in-picture") surface a console.warn
                 instead of being silently swallowed. */}
-            <div style={{ position: 'absolute', top: 8, right: 8, zIndex: 10 }}>
+            <div className="absolute right-2 top-2 z-10">
               <IconButton
                 aria-label="Picture in picture"
                 variant="ghost"
                 size="sm"
                 title="Picture in picture"
-                disabled={typeof document === 'undefined' || !document.pictureInPictureEnabled}
+                data-testid="hangout-pip-button"
+                disabled={
+                  typeof document === 'undefined'
+                  || !document.pictureInPictureEnabled
+                  || !spotlightVideoRef.current
+                }
                 onClick={async () => {
                   const el = spotlightVideoRef.current;
                   if (!el) return;

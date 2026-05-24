@@ -166,13 +166,7 @@ export function IncomingCallToast({ onMessage, sendMessage, localUserId, onJoin 
       data-call-id={current.callId}
       data-caller-id={current.callerId}
       data-targeted={current.targeted ? 'true' : 'false'}
-      style={{
-        position: 'fixed',
-        top: 16,
-        right: 16,
-        zIndex: 10000,
-        maxWidth: 360,
-      }}
+      className="fixed right-4 top-4 z-[10000] max-w-[360px]"
     >
       <CallStartedBanner
         callerName={current.callerName}
