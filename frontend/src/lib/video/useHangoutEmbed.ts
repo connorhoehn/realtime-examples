@@ -18,11 +18,12 @@ import type {
   UseLVSHangoutOptions,
   UseLVSHangoutResult,
   HangoutParticipant,
+  HangoutConnectionState,
 } from '@connorhoehn/realtime-modules/client/video';
 
 export type UseHangoutEmbedOptions = UseLVSHangoutOptions;
 export type UseHangoutEmbedReturn = UseLVSHangoutResult;
-export type { HangoutParticipant };
+export type { HangoutParticipant, HangoutConnectionState };
 
 export function useHangoutEmbed(opts: UseHangoutEmbedOptions): UseHangoutEmbedReturn {
   return useLVSHangout(opts);
