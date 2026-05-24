@@ -29,6 +29,7 @@ import { decodeArn } from '@connorhoehn/realtime-modules/client/video';
 import type { RosterParticipant } from '@connorhoehn/ui-components/video';
 import { useIdentityContext } from '../../contexts/IdentityContext';
 import type { GatewayMessage } from '../../types/gateway';
+import { addSiblingPid, removeSiblingPidsForCall } from './selfSiblingPids';
 
 /** True when the URL has `?debug=1` — gates the dev panel render. */
 function isDebugEnabled(): boolean {
@@ -326,6 +327,7 @@ function HangoutSession({
     startScreenShare,
     stopScreenShare,
     leave,
+    connectionState,
   } = useHangoutEmbed({
     stageToken,
     userId,
@@ -340,10 +342,48 @@ function HangoutSession({
   const [isCameraOn, setIsCameraOn] = useState(true);
   const [duration, setDuration] = useState(0);
 
+  // Lifecycle guards for `leave()` + late-arriving setState during
+  // teardown:
+  //   - mountedRef: flipped false in the unmount cleanup BEFORE any
+  //     other cleanup runs. Effects (e.g. setInterval, onMessage
+  //     handlers) that batch a setState during the unmount tick must
+  //     consult this and bail. Without it, React 18+ surfaces an
+  //     "Unable to perform a setState on an unmounted component" warning
+  //     and — more practically — a setRemoteParticipantState/setSelfSiblingPids
+  //     call from an in-flight onMessage handler can land AFTER unmount
+  //     and resurrect state on a torn-down hook tree.
+  //   - leftRef: idempotency guard for handleEnd. The remote-ended
+  //     listener, the targeted-ring timeout, and the user's hang-up
+  //     click can all fire concurrently; without this guard each
+  //     re-enters handleEnd → leave() → setState chains on a hook
+  //     that's already mid-teardown.
+  // We declare this BEFORE the other effects so the unmount-flip
+  // effect below runs LAST on teardown (effect cleanups fire in
+  // reverse mount order — the first-mounted effect's cleanup runs
+  // LAST, which means flipping `mountedRef` in the FIRST effect would
+  // happen AFTER the later effects already tried their setState
+  // cleanups. So we flip it in a tiny dedicated effect declared HERE,
+  // ahead of everything else).
+  const mountedRef = useRef(true);
+  const leftRef = useRef(false);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      // Flip first — other cleanup paths consult this ref.
+      mountedRef.current = false;
+    };
+  }, []);
+
   useEffect(() => {
     if (!isJoined) return;
     const start = Date.now();
-    const t = setInterval(() => setDuration(Math.floor((Date.now() - start) / 1000)), 1000);
+    const t = setInterval(() => {
+      // setInterval can fire one more time after unmount on slow
+      // machines (the timer callback is queued before clearInterval
+      // takes effect). Guard the setState.
+      if (!mountedRef.current) return;
+      setDuration(Math.floor((Date.now() - start) / 1000));
+    }, 1000);
     return () => clearInterval(t);
   }, [isJoined]);
 
@@ -624,6 +664,12 @@ function HangoutSession({
   useEffect(() => {
     if (!onMessage) return;
     const unregister = onMessage((msg) => {
+      // Unmount-race guard: an in-flight handler invocation could land
+      // after the component has unmounted (the gateway-bus dispatch
+      // batches handlers in a microtask; if unmount happens in the same
+      // tick, the unregister cleanup has flipped mountedRef false but
+      // this handler is already mid-flight).
+      if (!mountedRef.current) return;
       if ((msg as unknown as { type?: string }).type !== 'call') return;
       const m = msg as unknown as { type: string; action?: string; data?: Record<string, unknown> };
       if (m.action !== 'participant-state') return;
@@ -641,12 +687,7 @@ function HangoutSession({
         // valued by the sibling's callId — used by the user-status
         // removal listener below to prune entries when that tab leaves.
         const senderCallId = typeof data.callId === 'string' ? data.callId : '';
-        setSelfSiblingPids((prev) => {
-          if (prev.get(pid) === senderCallId) return prev;
-          const next = new Map(prev);
-          next.set(pid, senderCallId);
-          return next;
-        });
+        setSelfSiblingPids((prev) => addSiblingPid(prev, pid, senderCallId));
         return;
       }
       // (2) Same-tab echo guard.
@@ -682,6 +723,7 @@ function HangoutSession({
   useEffect(() => {
     if (!onMessage) return;
     const unregister = onMessage((msg) => {
+      if (!mountedRef.current) return;
       if ((msg as unknown as { type?: string }).type !== 'call') return;
       const m = msg as unknown as { type: string; action?: string; data?: Record<string, unknown> };
       if (m.action !== 'user-status') return;
@@ -693,17 +735,7 @@ function HangoutSession({
       if (!senderUserId || senderUserId !== identityUserId) return;
       const leavingCallId = typeof data.callId === 'string' ? data.callId : null;
       if (!leavingCallId) return;
-      setSelfSiblingPids((prev) => {
-        let changed = false;
-        const next = new Map(prev);
-        for (const [pid, cid] of prev.entries()) {
-          if (cid === leavingCallId) {
-            next.delete(pid);
-            changed = true;
-          }
-        }
-        return changed ? next : prev;
-      });
+      setSelfSiblingPids((prev) => removeSiblingPidsForCall(prev, leavingCallId));
     });
     return unregister;
   }, [onMessage, identityUserId]);
@@ -757,6 +789,7 @@ function HangoutSession({
     // path explicit for the next reader.
     if (isRoom) return;
     const unregister = onMessage((msg) => {
+      if (!mountedRef.current) return;
       const m = msg as unknown as { type?: string; action?: string; data?: Record<string, unknown> };
       if (m.type !== 'call' || m.action !== 'accepted') return;
       const data = m.data ?? {};
@@ -955,7 +988,16 @@ function HangoutSession({
   );
 
   const handleEnd = useCallback(() => {
-    leave();
+    // Idempotency: handleEnd is fan-in from several paths (user click,
+    // remote-ended, ring timeout, fatal error). Without leftRef, each
+    // concurrent caller re-enters leave() which calls back into useHangoutEmbed
+    // and triggers another setState round, racing the unmount.
+    if (leftRef.current) return;
+    leftRef.current = true;
+    try { leave(); } catch (e) { console.warn('[HangoutSession] leave() failed', e); }
+    // onEnd flips the outer overlay closed → HangoutSession unmounts.
+    // mountedRef will flip false in the unmount cleanup; downstream
+    // setState calls in onMessage handlers are guarded above.
     onEnd();
   }, [leave, onEnd]);
 
@@ -1177,6 +1219,25 @@ function HangoutSession({
                 role="alert"
               >
                 You're muted — tap mic to unmute
+              </div>
+            )}
+            {/* Reconnecting banner — visible whenever the aggregate
+                connectionState reported by useLVSHangout flips to
+                'reconnecting' (publisher mid-debounce re-WHIP, or a
+                WHEP PC went disconnected/failed and the auto-recovery
+                path is mid-retry). Auto-dismisses when state flips
+                back to 'connected'. The 'failed' state surfaces via
+                the existing `error` path (sessionErrorReported effect
+                above), so we only need a banner for the transient
+                reconnecting window. Tailwind-only — no inline styles. */}
+            {connectionState === 'reconnecting' && (
+              <div
+                data-testid="hangout-reconnecting-banner"
+                className="pointer-events-none absolute left-1/2 top-3 z-20 -translate-x-1/2 rounded-full bg-amber-500/95 px-3 py-1.5 text-xs font-medium text-white shadow-lg whitespace-nowrap"
+                role="status"
+                aria-live="polite"
+              >
+                Reconnecting…
               </div>
             )}
             {/* W9 — PiP button in the top-right corner. Floats the

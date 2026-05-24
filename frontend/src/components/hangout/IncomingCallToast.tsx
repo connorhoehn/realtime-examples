@@ -42,23 +42,58 @@ function prefersReducedMotion(): boolean {
   }
 }
 
+// Module-level singleton AudioContext. Safari (and to a lesser extent
+// Chrome) enforces a HARD per-page cap of 6 simultaneous AudioContexts;
+// once exceeded, `new AudioContext()` throws — silently breaking every
+// future ring. Previously each `startRingtone()` call minted a fresh
+// context and best-effort `ctx.close().catch(() => {})` on stop. Close
+// is async and we void'd the promise, so on rapid invite churn (caller
+// cancels + re-rings, or two callers within ~100ms) the previous
+// context wasn't closed yet when the next one was constructed —
+// accumulating against Safari's cap until subsequent rings rejected.
+//
+// Fix: reuse one context per page. Construct lazily (so SSR / non-WebAudio
+// envs don't crash at module-load) and only re-construct if the previous
+// one entered the `'closed'` state (which we never trigger ourselves now,
+// but the browser may close it under tab-discard / memory pressure).
+// Oscillators have short lifetimes so stopping the loop without closing
+// the context leaves nothing audible — the graph naturally goes silent.
+let sharedAudioContext: AudioContext | null = null;
+function getSharedAudioContext(): AudioContext | null {
+  const Ctx = (window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext);
+  if (!Ctx) return null;
+  if (sharedAudioContext && sharedAudioContext.state !== 'closed') {
+    return sharedAudioContext;
+  }
+  try {
+    sharedAudioContext = new Ctx();
+  } catch {
+    sharedAudioContext = null;
+    return null;
+  }
+  return sharedAudioContext;
+}
+
+/** TEST-ONLY: reset the module-level AudioContext singleton between tests
+ * so each `describe` block starts from a clean slate. Not part of any
+ * public API — vitest imports it via relative path. */
+export function __resetSharedAudioContextForTests(): void {
+  sharedAudioContext = null;
+}
+
 /**
  * Plays a two-tone ringtone via WebAudio that loops while the returned
  * `stop` is uncalled. Pure JS — no asset / base64 blob. We use oscillators
  * because a 2s WAV at 44.1kHz is ~350KB even base64-encoded and bloats the
  * bundle for a feature most users never trigger.
  *
- * Returns a stop fn that tears down the graph idempotently.
+ * Returns a stop fn that tears down the graph idempotently. The
+ * AudioContext is NOT closed — it's a module-level singleton shared
+ * across rings (see getSharedAudioContext comment).
  */
 function startRingtone(): () => void {
-  const Ctx = (window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext);
-  if (!Ctx) return () => {};
-  let ctx: AudioContext | null;
-  try {
-    ctx = new Ctx();
-  } catch {
-    return () => {};
-  }
+  const ctx = getSharedAudioContext();
+  if (!ctx) return () => {};
   // Some browsers suspend until user gesture — best effort resume.
   if (ctx.state === 'suspended') {
     void ctx.resume().catch(() => {});
@@ -66,9 +101,15 @@ function startRingtone(): () => void {
 
   let stopped = false;
   let loopTimer: ReturnType<typeof setTimeout> | null = null;
+  // Track live oscillators so stop() can cut them off immediately
+  // instead of waiting for their scheduled stop time. Without this,
+  // calling stop() mid-tone leaves the in-flight oscillator audible
+  // until its osc.stop(start+dur+0.02) fires — up to ~300ms of trailing
+  // tone after the user dismissed.
+  const liveOscillators: OscillatorNode[] = [];
 
   const playOneCycle = () => {
-    if (stopped || !ctx) return;
+    if (stopped) return;
     const now = ctx.currentTime;
     // Two-tone "calling" cue — A4 then E5, 250ms each with a brief gap,
     // then ~1s silence before the next cycle (~1.6s loop period).
@@ -88,6 +129,12 @@ function startRingtone(): () => void {
       osc.connect(gain).connect(ctx.destination);
       osc.start(start);
       osc.stop(start + dur + 0.02);
+      // Remove from the live list when the browser actually stops it.
+      osc.onended = () => {
+        const idx = liveOscillators.indexOf(osc);
+        if (idx !== -1) liveOscillators.splice(idx, 1);
+      };
+      liveOscillators.push(osc);
     }
     // Schedule next cycle ~1.6s out so we don't overlap.
     loopTimer = setTimeout(playOneCycle, 1600);
@@ -100,11 +147,11 @@ function startRingtone(): () => void {
       clearTimeout(loopTimer);
       loopTimer = null;
     }
-    if (ctx) {
-      // close() is async; we don't await — graph is silent already because
-      // every oscillator has its own short lifetime.
-      void ctx.close().catch(() => {});
-      ctx = null;
+    // Cut any in-flight oscillators immediately. We DON'T close the
+    // shared context — see getSharedAudioContext comment.
+    for (const osc of liveOscillators.splice(0)) {
+      try { osc.stop(); } catch { /* already stopped */ }
+      try { osc.disconnect(); } catch { /* */ }
     }
   };
 }
