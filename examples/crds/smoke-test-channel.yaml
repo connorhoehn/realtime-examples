@@ -1,0 +1,30 @@
+# Minimal RealtimeChannel CR for end-to-end smoke testing the
+# dc-k8s-operator → ControlPlaneChannel → websocket-gateway round-trip.
+#
+# Apply with:  kubectl apply -f examples/crds/smoke-test-channel.yaml
+# See runbook: docs/runbooks/deploy-realtimechannel.md
+#
+# NOTE: Namespace MUST match OPERATOR_NAMESPACE — the operator's informers
+# are namespaced (see wire bug #4 in the runbook). Default operator namespace
+# is dcore-system. Move this CR if you reconfigure the operator.
+apiVersion: platform.connorhoehn.dev/v1alpha1
+kind: RealtimeChannel
+metadata:
+  name: smoke-test-channel
+  namespace: dcore-system
+spec:
+  # WS channel path the gateway will register / route messages to.
+  channelName: smoke:test
+
+  # event-catalog FeatureBundle reference. Resolved by operator's
+  # BundleResolver against EVENT_CATALOG_URL (default http://event-catalog:4000).
+  eventBundle: chat-signal@1.0.0
+
+  permissions:
+    publishers: []
+    subscribers: []
+
+  persistence:
+    enabled: false
+    backend: none
+    retainOnDelete: true
