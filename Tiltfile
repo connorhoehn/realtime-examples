@@ -312,21 +312,23 @@ spec:
             - name: REDIS_URL
               value: redis://wsg-websocket-gateway-redis:6379
             # mediasoup UDP RTC port — primary path for subscriber media
-            # (RTP from SFU → browser). Announced IP MUST be reachable from
-            # the host loopback (set to 127.0.0.1) so browser ICE-checks
-            # accept the candidate; port-forwarded UDP routes 40000:40000.
+            # (RTP from SFU → browser). 127.0.0.1 doesn't work under colima
+            # because macOS's `vz` virtualization framework doesn't forward
+            # UDP hostPort cleanly — packets to 127.0.0.1:40000 vanish into
+            # macOS without reaching the colima VM. Announce the colima VM
+            # IP instead (192.168.64.2) so browser sends UDP directly to
+            # the VM, where iptables NAT already DNATs to the pod IP. To
+            # change this for another colima profile: run
+            # `colima list` and use that VM's address.
             - name: MEDIASOUP_RTC_PORT
               value: "40000"
             - name: MEDIASOUP_ANNOUNCED_IP
-              value: "127.0.0.1"
-            # ICE-TCP: bind 40001, announce 127.0.0.1 so browser ICE-checks
-            # target localhost:40001 → host port-forward → pod:40001.
-            # Mediasoup requires announced port == bound port, so we
-            # port-forward 40001:40001 1:1 (see k8s_resource below).
+              value: "192.168.64.2"
+            # ICE-TCP fallback also announces the VM IP for symmetry.
             - name: MEDIASOUP_RTC_TCP_PORT
               value: "40001"
             - name: MEDIASOUP_ANNOUNCED_IP_TCP
-              value: "127.0.0.1"
+              value: "192.168.64.2"
             # Disable per-pod TCP port staggering — single-pod Deployment
             # has no StatefulSet ordinal, so keep TCP port fixed at 40001.
             - name: MEDIASOUP_RTC_TCP_PORT_PER_POD
