@@ -62,7 +62,7 @@ function _recordPipeline(kind: 'trigger' | 'approval' | 'cancel' | 'error'): voi
 }
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
-const { PipelineWsRouter } = require('../realtime-fanout/pipeline/PipelineWsRouter') as {
+const { PipelineWsRouter } = require('@connorhoehn/realtime-modules/pipeline') as {
   PipelineWsRouter: any;
 };
 

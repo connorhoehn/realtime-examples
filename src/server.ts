@@ -90,7 +90,7 @@ import { RedisActivityHistoryStore } from './realtime-fanout/activity/adapters/R
 // (DDB typed-document repository, wizard CRUD, validation rules, bulk
 // import) stays gateway-side under the frontend + platform-api layer.
 // eslint-disable-next-line @typescript-eslint/no-var-requires
-const { DocumentEventsService } = require('./realtime-fanout/typed-documents/DocumentEventsService') as {
+const { DocumentEventsService } = require('@connorhoehn/realtime-modules/typed-documents') as {
     DocumentEventsService: new (opts: {
         messageRouter: any;
         logger: any;
@@ -121,7 +121,7 @@ import { startEventBusSubscriber } from './pipeline-bridge/event-bus-subscriber'
 import { wirePlatformApiPipelineClient } from './pipeline-bridge/platform-api-pipeline-client';
 // IngestService: WS-side ingest subscription surface. The ingest-bridge
 // + ingest-relay below stay gateway-side (event-bus → emitEvent plumbing).
-import { IngestService } from './realtime-fanout/ingest/IngestService';
+import { IngestService } from '@connorhoehn/realtime-modules/ingest';
 import { IngestBridge } from './ingest-bridge/ingest-bridge';
 
 // Utilities
