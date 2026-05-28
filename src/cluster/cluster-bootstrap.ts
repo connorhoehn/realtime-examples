@@ -14,15 +14,27 @@ const Logger = require('../utils/logger');
 import { IS_TEST_ENV } from 'distributed-core';
 
 /**
- * Returns true iff the WSG_ENABLE_OWNERSHIP_ROUTING flag is set to a truthy
- * (case-insensitive) "true".
+ * Returns true unless the WSG_ENABLE_OWNERSHIP_ROUTING flag is explicitly
+ * set to "false" (case-insensitive).
+ *
+ * Default flipped to ON 2026-05-25 (PR-W1.2 of the multi-node sequence —
+ * see .agent/MULTI-NODE-DESIGN.md). Rationale: at N=1 every channel's
+ * `isLocal` resolves to true, so the cross-node `sendToPeer` branch in
+ * `MessageRouter.sendToChannel` never fires. The owner-aware code path
+ * runs in quiet dogfooding mode in production so the multi-node
+ * substrate gets exercised before N>1 is flipped.
+ *
+ * Explicit opt-out: set `WSG_ENABLE_OWNERSHIP_ROUTING=false` (or pass
+ * `opts.enableOwnershipRouting=false`) to disable the substrate
+ * entirely — `bootstrapGatewayCluster` returns null and no
+ * RoomOwnershipService is wired.
  */
 function isOwnershipRoutingEnabled(opts: any = {}): boolean {
     const raw = opts.enableOwnershipRouting != null
         ? String(opts.enableOwnershipRouting)
         : process.env.WSG_ENABLE_OWNERSHIP_ROUTING;
-    if (raw == null) return false;
-    return String(raw).trim().toLowerCase() === 'true';
+    if (raw == null) return true; // default ON (PR-W1.2, 2026-05-25)
+    return String(raw).trim().toLowerCase() !== 'false';
 }
 
 function resolveIdentityFile(opts: any = {}): string | null {

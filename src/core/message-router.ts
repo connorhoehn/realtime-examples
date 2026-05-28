@@ -877,9 +877,16 @@ class MessageRouter {
         }
         // ---------------------------------------------------------------------
 
-        // ---- Wave 4c step 2: owner-aware routing (flag-gated) ----------------
+        // ---- Wave 4c step 2: owner-aware routing (flag-gated; default ON
+        //      since PR-W1.2 / 2026-05-25; see .agent/MULTI-NODE-DESIGN.md) -----
+        //      Unset env → on. Explicit "false" → off. At N=1 every channel's
+        //      `isLocal` returns true and the cross-node branch below (L889)
+        //      never fires; the lookup is just a hash-table probe.
         const ownershipFlagRaw = process.env.WSG_ENABLE_OWNERSHIP_ROUTING;
-        if (ownershipFlagRaw && String(ownershipFlagRaw).trim().toLowerCase() === 'true') {
+        const ownershipEnabled = ownershipFlagRaw == null
+            ? true
+            : String(ownershipFlagRaw).trim().toLowerCase() !== 'false';
+        if (ownershipEnabled) {
           try {
             // R5 #3: prefer DI'd service from attachRoomOwnership(); fall
             // through to the lazy-require cache if no one wired it.

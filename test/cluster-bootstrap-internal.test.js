@@ -49,9 +49,11 @@ afterEach(() => {
 // ─── isOwnershipRoutingEnabled ────────────────────────────────────────────────
 
 describe('isOwnershipRoutingEnabled', () => {
-    test('returns false when env var is unset', () => {
+    // PR-W1.2 (2026-05-25): default flipped to ON. Unset env now resolves
+    // to true; only an explicit "false" disables the substrate.
+    test('returns true when env var is unset (default ON since PR-W1.2)', () => {
         delete process.env.WSG_ENABLE_OWNERSHIP_ROUTING;
-        expect(isOwnershipRoutingEnabled()).toBe(false);
+        expect(isOwnershipRoutingEnabled()).toBe(true);
     });
 
     test('returns true when env var is "true"', () => {
@@ -64,18 +66,23 @@ describe('isOwnershipRoutingEnabled', () => {
         expect(isOwnershipRoutingEnabled()).toBe(true);
     });
 
-    test('returns false for "1"', () => {
+    test('returns true for "1" (anything non-"false" is on)', () => {
         process.env.WSG_ENABLE_OWNERSHIP_ROUTING = '1';
-        expect(isOwnershipRoutingEnabled()).toBe(false);
+        expect(isOwnershipRoutingEnabled()).toBe(true);
     });
 
-    test('returns false for "false"', () => {
+    test('returns false for "false" (only explicit opt-out)', () => {
         process.env.WSG_ENABLE_OWNERSHIP_ROUTING = 'false';
         expect(isOwnershipRoutingEnabled()).toBe(false);
     });
 
+    test('returns false for "FALSE" (case-insensitive opt-out)', () => {
+        process.env.WSG_ENABLE_OWNERSHIP_ROUTING = 'FALSE';
+        expect(isOwnershipRoutingEnabled()).toBe(false);
+    });
+
     test('opts.enableOwnershipRouting=true overrides env', () => {
-        delete process.env.WSG_ENABLE_OWNERSHIP_ROUTING;
+        process.env.WSG_ENABLE_OWNERSHIP_ROUTING = 'false';
         expect(isOwnershipRoutingEnabled({ enableOwnershipRouting: true })).toBe(true);
     });
 

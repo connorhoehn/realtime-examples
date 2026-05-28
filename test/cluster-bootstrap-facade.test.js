@@ -78,9 +78,36 @@ describe('bootstrapGatewayCluster — feature-flag gate', () => {
         expect(dc.Cluster.create).not.toHaveBeenCalled();
     });
 
-    test('returns null when routing flag is absent (defaults to disabled)', async () => {
-        const r = await bootstrapGatewayCluster({ logger: mkLogger() });
-        expect(r).toBeNull();
+    // PR-W1.2 (2026-05-25): default flipped to ON. Absent flag now
+    // bootstraps the substrate at N=1 (quiet dogfood).
+    test('bootstraps the substrate when flag is absent (default ON since PR-W1.2)', async () => {
+        const prior = process.env.WSG_ENABLE_OWNERSHIP_ROUTING;
+        delete process.env.WSG_ENABLE_OWNERSHIP_ROUTING;
+        try {
+            const r = await bootstrapGatewayCluster({
+                logger: mkLogger(),
+                metrics: false,
+                teardownDelayMs: 0,
+            });
+            expect(r).not.toBeNull();
+            expect(dc.Cluster.create).toHaveBeenCalled();
+        } finally {
+            if (prior === undefined) delete process.env.WSG_ENABLE_OWNERSHIP_ROUTING;
+            else process.env.WSG_ENABLE_OWNERSHIP_ROUTING = prior;
+        }
+    });
+
+    test('returns null when env explicitly says "false"', async () => {
+        const prior = process.env.WSG_ENABLE_OWNERSHIP_ROUTING;
+        process.env.WSG_ENABLE_OWNERSHIP_ROUTING = 'false';
+        try {
+            const r = await bootstrapGatewayCluster({ logger: mkLogger() });
+            expect(r).toBeNull();
+            expect(dc.Cluster.create).not.toHaveBeenCalled();
+        } finally {
+            if (prior === undefined) delete process.env.WSG_ENABLE_OWNERSHIP_ROUTING;
+            else process.env.WSG_ENABLE_OWNERSHIP_ROUTING = prior;
+        }
     });
 });
 
