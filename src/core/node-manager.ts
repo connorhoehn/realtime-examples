@@ -43,6 +43,13 @@ class NodeManager {
   channelNodesCache: Map<string, { nodes: string[]; expiry: number }>;
   CHANNEL_NODES_CACHE_TTL_MS: number;
   channelToClients: Map<string, Set<string>>;
+  // PR-W1.5: cluster substrate handles for the readiness probe gate. Wired
+  // post-bootstrap via attachClusterManager(). Both null in single-node
+  // legacy mode and in tests that bypass the cluster substrate; in that
+  // case readinessProbeReady() returns true after registerNode succeeds.
+  _clusterManager: any;
+  _expectedClusterSize: number;
+  _httpReady: boolean;
 
   constructor(redisClient: any, logger: any) {
     this.redis = redisClient;
@@ -73,6 +80,12 @@ class NodeManager {
 
     // Reverse index: channel -> Set<clientId> for O(1) lookups during broadcasting.
     this.channelToClients = new Map();
+
+    // PR-W1.5 readiness state. Attached lazily; defaults make the probe
+    // optimistic until something explicitly downgrades it.
+    this._clusterManager = null;
+    this._expectedClusterSize = 1;
+    this._httpReady = false;
   }
 
   generateNodeId(): string {
@@ -151,6 +164,108 @@ class NodeManager {
       this.logger.error('Failed to register node:', error);
       return false;
     }
+  }
+
+  // ─── PR-W1.5: readiness probe gate ─────────────────────────────────────────
+  //
+  // ALB target-group health checks consume `readinessProbeReady()` to decide
+  // when this pod can start accepting WebSocket upgrades. Multi-node-safe:
+  // when the cluster substrate is wired and the configured size is > 1, the
+  // probe stays red until the cluster has actually joined gossip AND can see
+  // at least one peer. Single-node mode (no clusterManager attached, OR
+  // WSG_CLUSTER_SIZE=1) only requires the HTTP layer to be up.
+  //
+  // The three signals:
+  //   • httpReady — flipped by `markHttpReady()` once the http.Server's
+  //     `listening` event has fired. Stays false during bootstrap.
+  //   • clusterJoined — clusterManager.state === 'joined'. The DC gossip
+  //     state machine transitions JOINING → JOINED once the join handshake
+  //     completes. When no clusterManager is attached (single-node legacy),
+  //     we treat the gate as satisfied.
+  //   • peerCount — when expectedClusterSize > 1, the probe requires at
+  //     least one visible peer in clusterManager.getMembers() so the node
+  //     doesn't go live before any peer is reachable for owner-routing
+  //     fan-out.
+  //
+  // ALL THREE must hold for the probe to flip green.
+
+  /**
+   * Wire the distributed-core ClusterManager (from cluster-bootstrap's
+   * result) plus the configured cluster size for the readiness probe gate.
+   * Idempotent: safe to call multiple times; later calls overwrite.
+   *
+   * @param clusterManager — DC ClusterManager instance, or `null` to clear.
+   * @param expectedSize   — `WSG_CLUSTER_SIZE` resolved value (≥1).
+   */
+  attachClusterManager(clusterManager: any, expectedSize: number = 1): void {
+    this._clusterManager = clusterManager ?? null;
+    const n = Number(expectedSize);
+    this._expectedClusterSize = Number.isFinite(n) && n >= 1 ? Math.floor(n) : 1;
+    if (this.logger && this.logger.debug) {
+      this.logger.debug('[readiness] cluster substrate attached', {
+        nodeId: this.nodeId,
+        expectedClusterSize: this._expectedClusterSize,
+        clusterManagerWired: this._clusterManager !== null,
+      });
+    }
+  }
+
+  /**
+   * Mark the HTTP layer as ready (called once the http.Server has emitted
+   * `listening`). Until this is set, `readinessProbeReady()` returns false
+   * even if the cluster has joined.
+   */
+  markHttpReady(ready: boolean = true): void {
+    this._httpReady = Boolean(ready);
+  }
+
+  /**
+   * Returns true iff HTTP is up AND (no clusterManager attached OR
+   * clusterManager.state === 'joined') AND (single-node OR peer count ≥ 1).
+   *
+   * The probe is intentionally conservative — when any signal is missing or
+   * a getMembers() call throws, the probe returns false so the ALB keeps the
+   * pod out of rotation.
+   */
+  readinessProbeReady(): boolean {
+    if (!this._httpReady) return false;
+
+    // Single-node legacy / Redis-only: no cluster substrate wired. The
+    // existing registerNode() heartbeat is the source of truth; once HTTP
+    // is up we're ready.
+    if (!this._clusterManager) return true;
+
+    let state: string | undefined;
+    try {
+      state = typeof this._clusterManager.state === 'function'
+        ? this._clusterManager.state()
+        : this._clusterManager.state;
+    } catch (_err) {
+      return false;
+    }
+    if (state !== 'joined') return false;
+
+    if (this._expectedClusterSize > 1) {
+      let peers: any[] = [];
+      try {
+        if (typeof this._clusterManager.getMembers === 'function') {
+          peers = this._clusterManager.getMembers() || [];
+        } else if (Array.isArray(this._clusterManager.members)) {
+          peers = this._clusterManager.members;
+        }
+      } catch (_err) {
+        return false;
+      }
+      // Filter out self if the member list includes us. At least one
+      // OTHER peer must be visible.
+      const otherPeers = peers.filter((m: any) => {
+        const id = m && (m.id || m.nodeId);
+        return id && id !== this.nodeId;
+      });
+      if (otherPeers.length < 1) return false;
+    }
+
+    return true;
   }
 
   /**
