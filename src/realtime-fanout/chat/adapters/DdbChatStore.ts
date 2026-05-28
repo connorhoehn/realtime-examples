@@ -26,8 +26,7 @@
  */
 
 import { PutItemCommand, QueryCommand } from '@aws-sdk/client-dynamodb';
-import type { ChatMessage } from '../types';
-import type { ChatStore } from '../ChatStore';
+import type { ChatMessage, ChatStore } from '@connorhoehn/realtime-modules/chat';
 
 const TTL_90_DAYS_SEC = 90 * 24 * 60 * 60;
 

@@ -49,7 +49,7 @@ import type {
 } from './adapters/RedisActivityHistoryStore';
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
-const { ActivityService: LibActivityService } = require('./ActivityService') as {
+const { ActivityService: LibActivityService } = require('@connorhoehn/realtime-modules/activity') as {
     ActivityService: new (opts: GatewayActivityServiceOpts) => any;
 };
 

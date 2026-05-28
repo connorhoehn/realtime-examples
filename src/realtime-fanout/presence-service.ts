@@ -40,12 +40,13 @@
 //    MAX_METADATA_KEYS/SIZE constants govern; library has its own
 //    env-driven defaults)
 
-// Library import via require so TypeScript's CommonJS module resolution in
-// tests (which uses `moduleResolution: node` and doesn't read package
-// `exports`) still finds the dist file at runtime.  Type assertion to `any`
-// is fine here: the library's surface is preserved by this wrapper.
+// Library import from `@connorhoehn/realtime-modules/presence` subpath.
+// Uses `require` so TypeScript's CommonJS module resolution in tests
+// (which uses `moduleResolution: node` and doesn't read package `exports`)
+// still finds the dist file at runtime.  Type assertion to `any` is fine
+// here: the library's surface is preserved by this wrapper.
 // eslint-disable-next-line @typescript-eslint/no-var-requires
-const LibraryPresenceService = require('./presence/PresenceService') as any;
+const { PresenceService: LibraryPresenceService } = require('@connorhoehn/realtime-modules/presence') as any;
 import { enforceChannelPermission } from './authz-interceptor';
 import { ErrorCodes, createErrorResponse } from '../utils/error-codes';
 import { recordPresenceShadow, recordPresenceAction } from '../observability/metrics';

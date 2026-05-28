@@ -60,7 +60,7 @@ import {
 } from './config/constants';
 
 // Realtime-fanout domain services
-import { ChatService } from './realtime-fanout/chat/ChatService';
+import { ChatService } from '@connorhoehn/realtime-modules/chat';
 import { ChannelAwareChatStore } from './realtime-fanout/chat/adapters';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const PresenceService = require('./realtime-fanout/presence-service') as any;

@@ -17,8 +17,7 @@
 //     the default store.
 //   - All ChatStore methods are transparently delegated to the resolved store.
 
-import type { ChatStore } from '../ChatStore';
-import type { ChatMessage } from '../types';
+import type { ChatStore, ChatMessage } from '@connorhoehn/realtime-modules/chat';
 import { DdbChatStore } from './DdbChatStore';
 
 export interface ChannelAwareChatStoreOpts {
