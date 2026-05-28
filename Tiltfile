@@ -66,70 +66,37 @@ if SHARED_MODE:
 else:
     print('[tilt] standalone mode (no AGENT_HUB_ROOT/.shared-services.json detected)')
 
-# --- Sync sibling repos into the build context ---
-# Each frontend/server file: dep points at a `.<name>/` directory inside the
-# gateway repo. Docker build contexts can't escape `.`, so we rsync the
-# siblings in before any build runs. Same on the host: vite reads source
-# directly from `.realtime-modules/src/...` via alias in vite.config.ts.
-# Excludes node_modules + .git to keep the contexts small.
-local('rsync -a --delete --exclude node_modules --exclude .git --exclude .agent --exclude .agent-hub --exclude .claude --exclude coverage --exclude test-results --exclude storybook-static ../ui-components/ .ui-components/')
-# ui-components peer-dep shim: frontend/vite.config.ts aliases
-# `@connorhoehn/ui-components/integrations/realtime-modules` (and the
-# tiptap adapter subpath) to .ui-components/src/... so we get live
-# rsynced source instead of the pinned node_modules dist. That works
-# at runtime — but inside the Docker build, Rollup walks UP from
-# /.ui-components/src/lib/cn.ts looking for a `node_modules/clsx`,
-# never reaches /build/node_modules, and fails the vite build with
-# "Rollup failed to resolve import 'clsx'". (Silently — the deployed
-# pod keeps running the previously-built image, so Tilt's UI shows
-# runtimeStatus:ok while updateStatus:error stays hidden.)
+# --- Sibling deps ---
+# Gateway server + frontend depend on six sibling repos: realtime-modules,
+# ui-components, distributed-core, event-catalog, service-runtime,
+# message-queue. Dockerfiles install them from the github: pins declared in
+# package.json (root + src/ + frontend/).
 #
-# Fix: ship JUST the three ui-components direct deps into
-# .ui-components/node_modules/ so Rollup's upward walk resolves
-# locally. Full node_modules tree is 295MB; clsx + cmdk +
-# tailwind-merge total ~1MB, so this is cheap.
-local('mkdir -p .ui-components/node_modules')
-local('rsync -a --delete ../ui-components/node_modules/clsx/          .ui-components/node_modules/clsx/')
-local('rsync -a --delete ../ui-components/node_modules/tailwind-merge/ .ui-components/node_modules/tailwind-merge/')
-local('rsync -a --delete ../ui-components/node_modules/cmdk/          .ui-components/node_modules/cmdk/')
-local('rsync -a --delete --exclude node_modules --exclude .git --exclude .agent --exclude .agent-hub --exclude .claude --exclude coverage --exclude test-results --exclude storybook-static ../realtime-modules/ .realtime-modules/')
-local('rsync -a --delete --exclude node_modules --exclude .git --exclude .agent --exclude .agent-hub --exclude .claude --exclude coverage --exclude test-results --exclude storybook-static ../distributed-core/ .distributed-core/')
-local('rsync -a --delete --exclude node_modules --exclude .git --exclude .agent --exclude .agent-hub --exclude .claude --exclude coverage --exclude test-results --exclude storybook-static ../event-catalog/ .event-catalog/')
-local('rsync -a --delete --exclude node_modules --exclude .git --exclude .agent --exclude .agent-hub --exclude .claude --exclude coverage --exclude test-results --exclude storybook-static ../service-runtime/ .service-runtime/')
-local('rsync -a --delete --exclude node_modules --exclude .git --exclude .agent --exclude .agent-hub --exclude .claude --exclude coverage --exclude test-results --exclude storybook-static ../message-queue/ .message-queue/')
-
-# platform-api lives at ../platform-api; its Dockerfile expects siblings at
-# platform-api/.<name>/. Populate them from each sibling repo.
-local('rsync -a --delete --exclude node_modules --exclude .git --exclude .agent --exclude .agent-hub --exclude .claude --exclude coverage --exclude test-results --exclude storybook-static ../distributed-core/ ../platform-api/.distributed-core/')
-local('rsync -a --delete --exclude node_modules --exclude .git --exclude .agent --exclude .agent-hub --exclude .claude --exclude coverage --exclude test-results --exclude storybook-static ../event-catalog/  ../platform-api/.event-catalog/')
-local('rsync -a --delete --exclude node_modules --exclude .git --exclude .agent --exclude .agent-hub --exclude .claude --exclude coverage --exclude test-results --exclude storybook-static ../service-runtime/ ../platform-api/.service-runtime/')
-local('rsync -a --delete --exclude node_modules --exclude .git --exclude .agent --exclude .agent-hub --exclude .claude --exclude coverage --exclude test-results --exclude storybook-static ../pipeline-runtime/ ../platform-api/.pipeline-runtime/')
-local('rsync -a --delete --exclude node_modules --exclude .git --exclude .agent --exclude .agent-hub --exclude .claude --exclude coverage --exclude test-results --exclude storybook-static ../message-queue/ ../platform-api/.message-queue/')
-
-# message-queue needs distributed-core rsynced INTO its own build context
-# (its Dockerfile uses file:./.distributed-core).
-local('rsync -a --delete --exclude node_modules --exclude .git --exclude .agent --exclude .agent-hub --exclude .claude --exclude coverage --exclude test-results --exclude storybook-static ../distributed-core/ ../message-queue/.distributed-core/')
-
-# LVS (live-video-streaming) has its own Dockerfile that COPYs
-# `distributed-core/` (no leading dot) and `.ui-components/` from its repo
-# root. Populate both before LVS docker_build runs. LVS package.json
-# references `file:../distributed-core` — its Dockerfile rewrites the path
-# at build time, so we just need the dirs present.
-local('rsync -a --delete --exclude node_modules --exclude .git --exclude .agent --exclude .agent-hub --exclude .claude --exclude coverage --exclude test-results --exclude storybook-static ../distributed-core/ ../live-video-streaming/distributed-core/')
-local('rsync -a --delete --exclude node_modules --exclude .git --exclude .agent --exclude .agent-hub --exclude .claude --exclude coverage --exclude test-results --exclude storybook-static ../ui-components/ ../live-video-streaming/.ui-components/')
-
-# Post-rsync rewrites: each sibling's package.json originally references
-# its own siblings via github: or `file:../X` (matching the host layout
-# /Users/.../Projects/). In our rsync layout siblings live at /.X/, so
-# we rewrite cross-sibling refs and strip prepare scripts that would try
-# to rebuild already-shipped dist/.
-local('node ./scripts/normalize-rsynced-siblings.mjs')
+# Historical note (deleted 2026-05-28): this Tiltfile used to rsync each
+# sibling into .<name>/ inside the gateway repo, then run
+# scripts/normalize-rsynced-siblings.mjs to rewrite their package.json deps
+# to file: refs. Side effects: 450MB+ of untracked siblings in the gateway
+# root, and silent mutation of the sibling repos' tracked package.json /
+# package-lock.json. See docs/runbooks/local-dev-with-sibling.md for the
+# replacement workflow (npm link) and the audit decision log.
+#
+# Follow-up: ../platform-api/Dockerfile + ../message-queue/Dockerfile +
+# ../live-video-streaming/Dockerfile still expect rsynced .<name>/ dirs in
+# their own build contexts (they used to be populated by this Tiltfile).
+# Those builds will fail until each sibling's Dockerfile is updated to pull
+# from its own github: pins. Tracked as a follow-up — out of scope for this
+# decomposition pass.
 
 # --- Build gateway Docker image ---
+# `ssh=['default']` forwards the host ssh-agent into the build so `npm install`
+# can clone the private github: pins (ui-components, distributed-core). The
+# Dockerfile uses RUN --mount=type=ssh on each install step. Make sure
+# ssh-add -l shows your github key before running tilt up.
 docker_build(
     'websocket-gateway',
     '.',
     dockerfile='Dockerfile',
+    ssh=['default'],
     # No live_update: runtime stage no longer carries the TypeScript toolchain
     # (compile happens in a builder stage). On src/ changes Tilt does a full
     # image rebuild — slower (~30s) but guarantees the deployed pod reflects
@@ -145,10 +112,6 @@ docker_build(
     # See the peer-dep rsync block above for the most recent silent-fail
     # we patched (Rollup couldn't find clsx from .ui-components/src/).
     #
-    # NOTE: .ui-components/node_modules is INTENTIONALLY NOT ignored
-    # here — the upstream rsync block ships clsx/cmdk/tailwind-merge
-    # into that path so the in-container vite build can resolve them.
-    # Re-adding it to the ignore list will resurrect the silent-fail.
     ignore=[
         'frontend/node_modules',
         'node_modules',
@@ -159,8 +122,6 @@ docker_build(
         'cdk.json',
         'cdk-outputs.json',
         '.git',
-        '.realtime-modules/node_modules',
-        '.distributed-core/node_modules',
     ],
 )
 
@@ -206,7 +167,6 @@ docker_build(
         '.git',
         'coverage',
         'test',
-        '.distributed-core/node_modules',
     ],
 )
 
@@ -240,8 +200,6 @@ docker_build(
         '.git',
         'coverage',
         'test',
-        'distributed-core/node_modules',
-        '.ui-components/node_modules',
     ],
 )
 
