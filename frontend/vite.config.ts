@@ -43,37 +43,14 @@ export default defineConfig({
       '@tiptap/extension-task-item': path.resolve(__dirname, 'node_modules/@tiptap/extension-task-item'),
       '@tiptap/extension-task-list': path.resolve(__dirname, 'node_modules/@tiptap/extension-task-list'),
       '@tiptap/y-tiptap': path.resolve(__dirname, 'node_modules/@tiptap/y-tiptap'),
-      // realtime-modules ships CommonJS dist files (`require("react")`).
-      // Resolving the package via dist confuses Vite's React dedup because
-      // CJS requires bypass Vite's alias rewrite. Point both subpath exports
-      // at the TypeScript source so Vite transforms them through the normal
-      // ESM pipeline and react aliases above are honored.
-      // More specific alias must come BEFORE the prefix-matched one;
-      // vite's alias resolution is order-sensitive (first match wins).
-      '@connorhoehn/realtime-modules/client/video': path.resolve(
-        __dirname,
-        '../.realtime-modules/src/client/video/index.ts',
-      ),
-      '@connorhoehn/realtime-modules/client/hangout-rooms': path.resolve(
-        __dirname,
-        '../.realtime-modules/src/client/hangout-rooms/index.ts',
-      ),
-      // ui-components subpath: the installed node_modules dist is pinned
-      // to an older version; alias to the live rsynced source so the
-      // new HangoutRoomsSection composite resolves without a full
-      // build+publish cycle.
-      '@connorhoehn/ui-components/integrations/realtime-modules': path.resolve(
-        __dirname,
-        '../.ui-components/src/integrations/realtime-modules/index.ts',
-      ),
-      '@connorhoehn/realtime-modules/client': path.resolve(
-        __dirname,
-        '../.realtime-modules/src/client/index.ts',
-      ),
-      '@connorhoehn/realtime-modules/adapters/tiptap': path.resolve(
-        __dirname,
-        '../.realtime-modules/src/adapters/tiptap/index.ts',
-      ),
+      // Sibling deps (realtime-modules, ui-components) resolve via standard
+      // node_modules from the github: pins in package.json. For tight inner-
+      // loop work on a sibling, use `npm link` (see
+      // docs/runbooks/local-dev-with-sibling.md). The rsync workflow + the
+      // `../.realtime-modules/src/...` aliases that used to live here were
+      // deleted 2026-05-28 because they silently mutated sibling repos'
+      // tracked package.json/package-lock.json.
+      //
       // Ensure collaboration-cursor's y-prosemirror imports resolve to the
       // same package that @tiptap/extension-collaboration uses internally.
       'y-prosemirror': '@tiptap/y-tiptap',
