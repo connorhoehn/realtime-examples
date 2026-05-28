@@ -66,10 +66,10 @@ import { ChannelAwareChatStore } from './realtime-fanout/chat/adapters';
 const PresenceService = require('./realtime-fanout/presence-service') as any;
 // Gateway provides the authz hook + ownership-cleanup-coordinator wiring
 // (cleanupRoom is a public method the adapter layer drives on `onLost`).
-import { CursorService } from './realtime-fanout/cursor/CursorService';
+import { CursorService } from '@connorhoehn/realtime-modules/cursor';
 // Gateway owns the ownership-cleanup wire-up + the authorizeChannel
 // hook at the wiring site below.
-import { ReactionService } from './realtime-fanout/reactions/ReactionService';
+import { ReactionService } from '@connorhoehn/realtime-modules/reactions';
 // CRDT Cut 2: orchestrator lives in realtime-modules; gateway provides
 // concrete DDB + Redis adapters and the authz hook.
 import { CRDTService } from './realtime-fanout/crdt/CRDTService';
@@ -104,7 +104,7 @@ const { DocumentEventsService } = require('./realtime-fanout/typed-documents/Doc
 const SessionService = require('./services/session-service') as any;
 // SocialService: WS-side subscription fan-out. The CRUD + Redis-side
 // BroadcastService stay in platform-api.
-import { SocialService } from './realtime-fanout/social/SocialService';
+import { SocialService } from '@connorhoehn/realtime-modules/social';
 // CallService: options-bag constructor; prom shadow counter wiring is
 // done via the `recordCallAction` callback supplied at the wiring site below.
 // eslint-disable-next-line @typescript-eslint/no-var-requires
