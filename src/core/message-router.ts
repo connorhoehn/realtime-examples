@@ -83,6 +83,33 @@ const CHANNEL_SEQUENCES_SWEEP_INTERVAL_MS = 60 * 1000; // sweep every 60s
 // to switch to an async-aware contract.
 const USER_CLIENT_TOPIC = 'websocket:user-client:mirror';
 
+// ---- PR-W1.4: per-channel-class owner-routing predicate ------------------
+// Channel-class allowlist for owner-aware routing. Only channels whose name
+// starts with one of these prefixes get routed through
+// RoomOwnershipService.getOwner — chat/doc/call rooms benefit from
+// owner-pinned fan-out because the owner node holds the canonical state
+// (chat history cursor, CRDT snapshot anchor, call session metadata).
+//
+// Channel classes NOT in this list — notably presence:*, cursor:*, and
+// reactions:* — are inherently broadcast-shaped: there is no canonical
+// "owner of presence" to pin reads to; every interested subscriber gets
+// the same fan-out either way. Routing them through the owner-aware path
+// would just add a hash-lookup hop for zero benefit. They stay on the
+// Redis pub/sub path even when WSG_ENABLE_OWNERSHIP_ROUTING is on.
+//
+// At N=1 every match still resolves locally (no peer-send), so this flip
+// is observable only when N>1 ships. See .agent/MULTI-NODE-DESIGN.md §3
+// for the full rationale.
+const OWNER_ROUTED_PREFIXES: readonly string[] = ['chat:', 'doc:', 'call:'];
+
+function isOwnerRoutedChannel(channel: string): boolean {
+  if (typeof channel !== 'string' || channel.length === 0) return false;
+  for (const prefix of OWNER_ROUTED_PREFIXES) {
+    if (channel.startsWith(prefix)) return true;
+  }
+  return false;
+}
+
 class MessageRouter {
   nodeManager: any;
   redisPublisher: any;
@@ -877,16 +904,22 @@ class MessageRouter {
         }
         // ---------------------------------------------------------------------
 
-        // ---- Wave 4c step 2: owner-aware routing (flag-gated; default ON
-        //      since PR-W1.2 / 2026-05-25; see .agent/MULTI-NODE-DESIGN.md) -----
-        //      Unset env → on. Explicit "false" → off. At N=1 every channel's
-        //      `isLocal` returns true and the cross-node branch below (L889)
-        //      never fires; the lookup is just a hash-table probe.
+        // ---- Wave 4c step 2: owner-aware routing -----------------------------
+        // Two gates:
+        //  (1) WSG_ENABLE_OWNERSHIP_ROUTING (default ON since PR-W1.2,
+        //      2026-05-25). Unset env → on. Explicit "false" → off.
+        //  (2) PR-W1.4 per-channel-class predicate: only chat:/doc:/call:
+        //      channels take the owner path; presence:/cursor:/reactions:
+        //      stay on Redis fan-out. See OWNER_ROUTED_PREFIXES above.
+        //
+        // At N=1 every owner-routed channel's `isLocal` still resolves to
+        // true; the cross-node branch (L889) is dormant until N>1.
         const ownershipFlagRaw = process.env.WSG_ENABLE_OWNERSHIP_ROUTING;
         const ownershipEnabled = ownershipFlagRaw == null
             ? true
             : String(ownershipFlagRaw).trim().toLowerCase() !== 'false';
-        if (ownershipEnabled) {
+        const channelIsOwnerRouted = isOwnerRoutedChannel(channel);
+        if (ownershipEnabled && channelIsOwnerRouted) {
           try {
             // R5 #3: prefer DI'd service from attachRoomOwnership(); fall
             // through to the lazy-require cache if no one wired it.
@@ -2293,5 +2326,12 @@ class MessageRouter {
     return this._channelConfigs.get(channel) ?? null;
   }
 }
+
+// PR-W1.4: surface the per-channel-class predicate + the prefix list for
+// tests and other consumers that need to mirror the routing decision.
+// Attached after the class declaration so the namespace merges cleanly
+// with the CommonJS `export = MessageRouter` default.
+(MessageRouter as any).OWNER_ROUTED_PREFIXES = OWNER_ROUTED_PREFIXES;
+(MessageRouter as any).isOwnerRoutedChannel = isOwnerRoutedChannel;
 
 export = MessageRouter;

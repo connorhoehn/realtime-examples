@@ -624,7 +624,8 @@ describe('MessageRouter — attachRoomOwnership (DI seam)', () => {
     test('DI-attached service is preferred over the lazy-require fallback in sendToChannel', async () => {
         // With DI attached and the ownership flag on, the broadcast path
         // must consult the DI'd service (isEnabled / getOwner) and never
-        // touch the lazy-require cache.
+        // touch the lazy-require cache. Uses chat:* (owner-routed since
+        // PR-W1.4) so the predicate engages.
         process.env.WSG_ENABLE_OWNERSHIP_ROUTING = 'true';
         const { router } = makeRouter({ pub: null, sub: null });
 
@@ -637,10 +638,10 @@ describe('MessageRouter — attachRoomOwnership (DI seam)', () => {
         };
         router.attachRoomOwnership(svc);
 
-        await router.sendToChannel('room:di', { type: 'x' });
+        await router.sendToChannel('chat:di', { type: 'x' });
 
         expect(isEnabled).toHaveBeenCalled();
-        expect(getOwner).toHaveBeenCalledWith('room:di');
+        expect(getOwner).toHaveBeenCalledWith('chat:di');
         // Lazy-require cache must NOT have been initialized — DI short-circuits.
         expect(router._roomOwnershipServiceCached).toBeUndefined();
     });
@@ -649,14 +650,15 @@ describe('MessageRouter — attachRoomOwnership (DI seam)', () => {
         // Backward-compat: tests/bootstrap paths that flip the flag without
         // wiring DI must still see the lazy-bootstrap path engage. We don't
         // assert on the singleton itself (would pull in the cluster); we
-        // just assert the pending-sentinel transition happens.
+        // just assert the pending-sentinel transition happens. Uses chat:*
+        // (owner-routed since PR-W1.4) so the predicate engages.
         process.env.WSG_ENABLE_OWNERSHIP_ROUTING = 'true';
         const { router } = makeRouter({ pub: null, sub: null });
 
         expect(router._roomOwnershipService).toBeNull();
         expect(router._roomOwnershipServiceCached).toBeUndefined();
 
-        await router.sendToChannel('room:lazy', { type: 'x' });
+        await router.sendToChannel('chat:lazy', { type: 'x' });
 
         // Sentinel was set (null = "pending" or "failed"); the value
         // transitioned away from `undefined`, proving the fallback ran.
