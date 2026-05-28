@@ -38,7 +38,7 @@ import type {
     HotCache,
     SnapshotStore,
     VersionMeta,
-} from '../stores/SnapshotStore';
+} from '@connorhoehn/realtime-modules/server';
 
 const TTL_30_DAYS_SEC = 30 * 24 * 60 * 60;
 

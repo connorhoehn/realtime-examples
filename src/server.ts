@@ -70,9 +70,10 @@ import { CursorService } from '@connorhoehn/realtime-modules/cursor';
 // Gateway owns the ownership-cleanup wire-up + the authorizeChannel
 // hook at the wiring site below.
 import { ReactionService } from '@connorhoehn/realtime-modules/reactions';
-// CRDT Cut 2: orchestrator lives in realtime-modules; gateway provides
-// concrete DDB + Redis adapters and the authz hook.
-import { CRDTService } from './realtime-fanout/crdt/CRDTService';
+// CRDT Cut 2 / Wave 4: orchestrator now consumed from
+// @connorhoehn/realtime-modules/server. Gateway retains the concrete
+// DDB + Redis adapters and the authz hook.
+import { CRDTService } from '@connorhoehn/realtime-modules/server';
 import {
     DdbSnapshotStore,
     DdbMetadataStore,
