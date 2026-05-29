@@ -1934,6 +1934,19 @@ class DistributedWebSocketServer {
                 body.clusterStateError = err && err.message;
             }
         }
+        // PR-W3.4 — surface the combined cluster-health snapshot so
+        // operators can distinguish 'partitioned' (split-brain → 503)
+        // from 'degraded' (Redis blip → still 200) from 'healthy'.
+        if (nm && typeof nm.getClusterHealth === 'function') {
+            const snap = nm.getClusterHealth();
+            body.clusterHealth = {
+                status: snap.status,
+                gossipPeers: snap.gossipPeers,
+                redisPeers: snap.redisPeers,
+                redisReachable: snap.redisReachable,
+            };
+            if (snap.from) body.clusterHealth.from = snap.from;
+        }
         const code = ready ? 200 : 503;
         res.writeHead(code, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify(body));
@@ -1960,13 +1973,29 @@ class DistributedWebSocketServer {
                             const ready = nm && typeof nm.readinessProbeReady === 'function'
                                 ? Boolean(nm.readinessProbeReady())
                                 : false;
+                            const details: Record<string, any> = {
+                                httpReady: nm ? Boolean(nm._httpReady) : false,
+                                clusterManagerWired: nm ? nm._clusterManager !== null : false,
+                                expectedClusterSize: nm ? nm._expectedClusterSize : null,
+                            };
+                            // PR-W3.4 — surface the combined cluster-health
+                            // snapshot in /health so an operator inspecting
+                            // a degraded or partitioned cluster can see
+                            // which substrate is missing without grepping
+                            // logs.
+                            if (nm && typeof nm.getClusterHealth === 'function') {
+                                const snap = nm.getClusterHealth();
+                                details.clusterHealth = {
+                                    status: snap.status,
+                                    gossipPeers: snap.gossipPeers,
+                                    redisPeers: snap.redisPeers,
+                                    redisReachable: snap.redisReachable,
+                                };
+                                if (snap.from) details.clusterHealth.from = snap.from;
+                            }
                             return {
                                 ok: ready,
-                                details: {
-                                    httpReady: nm ? Boolean(nm._httpReady) : false,
-                                    clusterManagerWired: nm ? nm._clusterManager !== null : false,
-                                    expectedClusterSize: nm ? nm._expectedClusterSize : null,
-                                },
+                                details,
                             };
                         },
                     },
@@ -2661,6 +2690,22 @@ class DistributedWebSocketServer {
                         svc && svc.clusterManager ? svc.clusterManager : null,
                         svc && svc.expectedClusterSize ? svc.expectedClusterSize : 1,
                     );
+                }
+                // PR-W3.4 — wire RedisPeerRegister into NodeManager so the
+                // cluster-health snapshot can cross-check gossip against
+                // the Redis-backed peer set, then start the periodic
+                // refresh sweep. Safe at single-node / null-register:
+                // attachPeerRegister(null) leaves redisPeers=0 and N=1
+                // collapses to trivially healthy.
+                if (this.nodeManager
+                    && typeof this.nodeManager.attachPeerRegister === 'function') {
+                    this.nodeManager.attachPeerRegister(
+                        svc && (svc as any).peerRegister ? (svc as any).peerRegister : null,
+                    );
+                }
+                if (this.nodeManager
+                    && typeof this.nodeManager.startClusterHealthSweep === 'function') {
+                    this.nodeManager.startClusterHealthSweep();
                 }
 
                 const peerMessaging = svc && typeof svc.getPeerMessaging === 'function'

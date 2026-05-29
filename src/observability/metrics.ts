@@ -785,6 +785,36 @@ function recordClusterMemberCount(count: number): void {
     clusterMemberCount.set(count);
 }
 
+// PR-W3.4 — split-brain detection counter. Increments when the combined
+// cluster-health verdict (gossip + Redis-register + Redis reachability)
+// resolves to `partitioned`. Bounded cardinality: `from` is enumerated.
+//   from='gossip' → register reports ≥1 peer, gossip reports 0 (this
+//                   node is gossip-isolated)
+//   from='redis'  → gossip reports ≥1 peer, register reports 0 (the
+//                   Redis state store can't see our peers)
+//   from='both'   → both substrates report 0 peers at N>1, OR a
+//                   neither-or-both case where the substrates can't
+//                   agree authoritatively
+// See src/cluster/cluster-health.ts for the full state machine.
+const ALLOWED_SPLIT_BRAIN_SOURCES: readonly string[] = Object.freeze(['gossip', 'redis', 'both']);
+const splitBrainDetectedCounters = new Map<string, any>();
+for (const from of ALLOWED_SPLIT_BRAIN_SOURCES) {
+    splitBrainDetectedCounters.set(
+        from,
+        registry.counter(
+            'cluster_split_brain_detected_total',
+            { ...BASE_LABELS, from },
+            'Cluster-health verdicts that resolved to `partitioned` (per substrate source).',
+        ),
+    );
+}
+
+function recordSplitBrainDetected(from: string): void {
+    if (!ALLOWED_SPLIT_BRAIN_SOURCES.includes(from)) return;
+    const counter = splitBrainDetectedCounters.get(from);
+    if (counter) counter.inc();
+}
+
 function recordConnection(delta: number): void {
     if (delta > 0) activeConnections.inc(delta);
     else if (delta < 0) activeConnections.dec(-delta);
@@ -1005,4 +1035,6 @@ export {
     ALLOWED_PEER_PUBLISH_FAILURE_REASONS,
     recordMessageDrop,
     ALLOWED_MESSAGE_DROP_REASONS,
+    recordSplitBrainDetected,
+    ALLOWED_SPLIT_BRAIN_SOURCES,
 };

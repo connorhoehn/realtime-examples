@@ -7,6 +7,18 @@ import {
   CHANNEL_NODES_CACHE_TTL_MS,
 } from '../config/constants';
 import { recordClusterMemberCount } from '../observability/metrics';
+import {
+  clusterHealth,
+  emitSplitBrainMetric,
+  ClusterHealthSnapshot,
+} from '../cluster/cluster-health';
+
+// PR-W3.4 — how often to refresh the cached cluster-health snapshot.
+// /ready and /health read the cached snapshot synchronously so the
+// probe never blocks on Redis I/O. Override via env var for tests.
+const CLUSTER_HEALTH_REFRESH_MS = Number(process.env.WSG_CLUSTER_HEALTH_REFRESH_MS) > 0
+  ? Number(process.env.WSG_CLUSTER_HEALTH_REFRESH_MS)
+  : 5000;
 
 // Uses require() so CommonJS module resolution path in tsconfig.server.json
 // can find it without needing full NodeNext exports-map support.
@@ -50,6 +62,14 @@ class NodeManager {
   _clusterManager: any;
   _expectedClusterSize: number;
   _httpReady: boolean;
+  // PR-W3.4 — split-brain detection: cached cluster-health snapshot
+  // (gossip + Redis-register + Redis reachability) plus the refresh
+  // sweep that keeps it warm. The snapshot is the source of truth
+  // for /ready and /health so probe handlers never do blocking I/O.
+  _peerRegister: any;
+  _clusterHealthSnapshot: ClusterHealthSnapshot;
+  _clusterHealthSweep: InstanceType<typeof PeriodicSweep> | null;
+  _clusterHealthLastRefreshAt: number;
 
   constructor(redisClient: any, logger: any) {
     this.redis = redisClient;
@@ -86,6 +106,20 @@ class NodeManager {
     this._clusterManager = null;
     this._expectedClusterSize = 1;
     this._httpReady = false;
+
+    // PR-W3.4 — cluster-health cache. Default: optimistic healthy at
+    // N=1 so single-node bootstrap keeps the existing 200 response.
+    // Real values are filled in by `_refreshClusterHealthSnapshot()`
+    // once attachClusterManager()/attachPeerRegister() have been called.
+    this._peerRegister = null;
+    this._clusterHealthSnapshot = {
+      status: 'healthy',
+      gossipPeers: 0,
+      redisPeers: 0,
+      redisReachable: false,
+    };
+    this._clusterHealthSweep = null;
+    this._clusterHealthLastRefreshAt = 0;
   }
 
   generateNodeId(): string {
@@ -220,6 +254,157 @@ class NodeManager {
   }
 
   /**
+   * PR-W3.4 — wire the {@link RedisPeerRegister} so the cluster-health
+   * snapshot can cross-check gossip against the Redis-backed peer set.
+   * Optional: in single-node mode or when peer-register is disabled
+   * (no Redis), pass `null` and the cluster-health verdict will rely
+   * solely on the gossip view + the Redis client's `ping` capability.
+   * Idempotent.
+   */
+  attachPeerRegister(peerRegister: any): void {
+    this._peerRegister = peerRegister || null;
+    if (this.logger && this.logger.debug) {
+      this.logger.debug('[cluster-health] peer-register attached', {
+        nodeId: this.nodeId,
+        wired: this._peerRegister !== null,
+      });
+    }
+  }
+
+  /**
+   * PR-W3.4 — start the periodic refresh sweep that keeps the
+   * cluster-health snapshot warm. /ready and /health read the cached
+   * snapshot synchronously so neither probe ever blocks on Redis I/O.
+   *
+   * Idempotent: a second call replaces an in-flight sweep.
+   */
+  startClusterHealthSweep(): void {
+    if (this._clusterHealthSweep) {
+      void this._clusterHealthSweep.stop();
+      this._clusterHealthSweep = null;
+    }
+    this._clusterHealthSweep = new PeriodicSweep({
+      intervalMs: CLUSTER_HEALTH_REFRESH_MS,
+      fn: () => this._refreshClusterHealthSnapshot(),
+      runOnStart: true,
+      onError: (err: unknown) => {
+        if (this.logger && this.logger.warn) {
+          this.logger.warn('[cluster-health] refresh threw', { err });
+        }
+      },
+    });
+    this._clusterHealthSweep.start();
+  }
+
+  /**
+   * PR-W3.4 — refresh the cached cluster-health snapshot.
+   *
+   * Reads three independent signals:
+   *   1. gossip peer count from the DC ClusterManager
+   *   2. Redis reachability via a cheap PING (best-effort)
+   *   3. Redis-register peer count via `peerRegister.listPeers()`
+   *
+   * Combines them via `clusterHealth()` and emits the split-brain
+   * counter exactly once per refresh if the verdict is `partitioned`.
+   *
+   * Fail-soft: errors on any one signal leave that signal at a
+   * conservative default (0 peers / not reachable) so a Redis blip
+   * surfaces as 'degraded' rather than crashing the sweep.
+   */
+  async _refreshClusterHealthSnapshot(): Promise<void> {
+    // gossip peer count — self excluded
+    let gossipPeers = 0;
+    if (this._clusterManager) {
+      try {
+        let peers: any[] = [];
+        if (typeof this._clusterManager.getMembers === 'function') {
+          peers = this._clusterManager.getMembers() || [];
+        } else if (Array.isArray(this._clusterManager.members)) {
+          peers = this._clusterManager.members;
+        }
+        gossipPeers = peers.filter((m: any) => {
+          const id = m && (m.id || m.nodeId);
+          return id && id !== this.nodeId;
+        }).length;
+      } catch (_err) {
+        gossipPeers = 0;
+      }
+    }
+
+    // Redis PING — best-effort cheap reachability check. Many of our
+    // sites use redisConnected as a bool flag too, but a fresh ping
+    // tells us if the connection is actually alive at this moment.
+    let redisReachable = false;
+    if (this.redis) {
+      try {
+        if (typeof this.redis.ping === 'function') {
+          const res = await this.redis.ping();
+          redisReachable = res === 'PONG' || res === true || typeof res === 'string';
+        } else {
+          // No ping method — fall back to a SET-membership read on our
+          // own key as a liveness proxy.
+          await this.redis.sCard(this.keys.nodes);
+          redisReachable = true;
+        }
+      } catch (_err) {
+        redisReachable = false;
+      }
+    }
+
+    // Redis-register peer count — self excluded. When register is not
+    // wired (single-node / no Redis), we leave it at 0 and N=1
+    // collapses to trivially healthy anyway.
+    let redisPeers = 0;
+    if (this._peerRegister && typeof this._peerRegister.listPeers === 'function') {
+      try {
+        const peers = await this._peerRegister.listPeers();
+        if (Array.isArray(peers)) {
+          redisPeers = peers.filter((p: any) => {
+            const id = p && (p.nodeId || p.id);
+            return id && id !== this.nodeId;
+          }).length;
+        }
+      } catch (_err) {
+        redisPeers = 0;
+      }
+    }
+
+    const snapshot = clusterHealth({
+      gossipPeers,
+      redisPeers,
+      redisReachable,
+      expectedClusterSize: this._expectedClusterSize,
+    });
+
+    this._clusterHealthSnapshot = snapshot;
+    this._clusterHealthLastRefreshAt = Date.now();
+
+    // Emit split-brain metric once per refresh tick when partitioned.
+    // The sweep interval bounds increment rate — see metrics.ts.
+    if (snapshot.status === 'partitioned') {
+      emitSplitBrainMetric(snapshot);
+      if (this.logger && this.logger.warn) {
+        this.logger.warn('[cluster-health] split-brain detected', {
+          nodeId: this.nodeId,
+          from: snapshot.from,
+          gossipPeers: snapshot.gossipPeers,
+          redisPeers: snapshot.redisPeers,
+          redisReachable: snapshot.redisReachable,
+        });
+      }
+    }
+  }
+
+  /**
+   * Returns the cached cluster-health snapshot. O(1) — safe to call
+   * from /ready and /health handlers. The snapshot is refreshed by
+   * `startClusterHealthSweep()`.
+   */
+  getClusterHealth(): ClusterHealthSnapshot {
+    return this._clusterHealthSnapshot;
+  }
+
+  /**
    * Returns true iff HTTP is up AND (no clusterManager attached OR
    * clusterManager.state === 'joined') AND (single-node OR peer count ≥ 1).
    *
@@ -229,6 +414,14 @@ class NodeManager {
    */
   readinessProbeReady(): boolean {
     if (!this._httpReady) return false;
+
+    // PR-W3.4 — split-brain gate. When the combined cluster-health
+    // verdict is 'partitioned', the two substrates (gossip + Redis
+    // register) disagree on liveness — pull this pod out of rotation.
+    // 'degraded' (Redis unreachable but gossip OK) is still serveable,
+    // so we keep returning ready=true and let /health surface the
+    // degradation signal to operators.
+    if (this._clusterHealthSnapshot.status === 'partitioned') return false;
 
     // Single-node legacy / Redis-only: no cluster substrate wired. The
     // existing registerNode() heartbeat is the source of truth; once HTTP
@@ -701,6 +894,12 @@ class NodeManager {
     // Stop heartbeat
     await this.heartbeatSweep?.stop();
     this.heartbeatSweep = null;
+
+    // PR-W3.4 — stop the cluster-health refresh sweep too
+    if (this._clusterHealthSweep) {
+      await this._clusterHealthSweep.stop();
+      this._clusterHealthSweep = null;
+    }
 
     if (this.redis) {
       try {

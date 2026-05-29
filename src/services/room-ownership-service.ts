@@ -64,6 +64,10 @@ class RoomOwnershipService extends EventEmitter {
     // without having to reach back into the cluster substrate.
     clusterManager: any;
     expectedClusterSize: number;
+    // PR-W3.4 — surfaced for the cluster-health snapshot; NodeManager
+    // reads this via `svc.peerRegister` to cross-check gossip vs. the
+    // Redis-backed peer SET.
+    peerRegister: any;
     logger: any;
     lastKnownOwnerMap: Map<string, string>;
     ownedRooms: Set<string>;
@@ -108,6 +112,7 @@ class RoomOwnershipService extends EventEmitter {
         presenceRegistry,
         clusterManager,
         expectedClusterSize,
+        peerRegister,
         logger,
     }: {
         scope?: any;
@@ -119,6 +124,7 @@ class RoomOwnershipService extends EventEmitter {
         presenceRegistry?: any;
         clusterManager?: any;
         expectedClusterSize?: number;
+        peerRegister?: any;
         logger?: any;
     } = {}) {
         super();
@@ -141,6 +147,10 @@ class RoomOwnershipService extends EventEmitter {
             && (expectedClusterSize as number) >= 1
             ? Math.floor(expectedClusterSize as number)
             : 1;
+        // PR-W3.4 — pass-through from cluster-bootstrap so the gateway's
+        // NodeManager can plumb the same RedisPeerRegister into its
+        // cluster-health snapshot without re-bootstrapping anything.
+        this.peerRegister = peerRegister || null;
         this.logger = logger || new (Logger as any)('room-ownership-service');
 
         this.lastKnownOwnerMap = new Map();
@@ -470,6 +480,7 @@ class NullRoomOwnershipService extends EventEmitter {
     presenceRegistry: any;
     clusterManager: any;
     expectedClusterSize: number;
+    peerRegister: any;
     logger: any;
 
     constructor({ logger }: { logger?: any } = {}) {
@@ -484,6 +495,10 @@ class NullRoomOwnershipService extends EventEmitter {
         // (HTTP-readiness gates the probe only).
         this.clusterManager = null;
         this.expectedClusterSize = 1;
+        // PR-W3.4 — mirror RoomOwnershipService.peerRegister; null means
+        // the cluster-health snapshot treats redisPeers as 0 (collapses
+        // to trivially healthy at N=1).
+        this.peerRegister = null;
     }
     isEnabled(): boolean { return false; }
     getPeerMessaging(): null { return null; }
@@ -563,6 +578,7 @@ async function getRoomOwnershipService(opts: { logger?: any; bootstrapOptions?: 
             presenceRegistry: bootstrap.presenceRegistry || null,
             clusterManager: bootstrap.clusterManager || null,
             expectedClusterSize: bootstrap.expectedClusterSize || 1,
+            peerRegister: bootstrap.peerRegister || null,
             logger,
         });
         // Attach the shutdown helper so callers can tear down via the service.
