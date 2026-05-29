@@ -680,13 +680,22 @@ function HangoutSession({
   // Also filter same-identity sibling-tab pids (see selfSiblingPids docs)
   // so the user's own other-tab producer doesn't render as a phantom
   // remote tile labeled with their own name.
+  //
+  // Ghost-producer filter: a real peer broadcasts participant-state on
+  // join (and on every toggle). If we've been subscribed to a pid for
+  // >3s but never saw a participant-state envelope, the publisher is
+  // almost certainly dead — the SFU is still announcing their producer
+  // because ICE consent hasn't timed out yet (8-30s window) but no
+  // client is on the other end. Drop the tile instead of staring at
+  // a frozen frame until the reaper catches up.
   const realRemoteParticipants = useMemo(
     () => remoteParticipants.filter(p =>
       p.streams.length > 0
       && !p.participantId.endsWith(':screen')
       && !selfSiblingPids.has(p.participantId)
+      && !((p.subscriberMs ?? 0) > 3000 && !remoteParticipantState.has(p.participantId))
     ),
-    [remoteParticipants, selfSiblingPids],
+    [remoteParticipants, selfSiblingPids, remoteParticipantState],
   );
 
   // Flipped true when ANY callee broadcasts call.accepted for our callId.
