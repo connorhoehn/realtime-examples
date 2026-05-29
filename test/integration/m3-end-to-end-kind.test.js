@@ -39,25 +39,63 @@ const { GatewayControlPlane } = require('../../src/control-plane/control-plane-s
 const MessageRouter = require('../../src/core/message-router');
 
 // ─── Shared helpers (copied from end-to-end-m2.test.js; no shared module) ────
+//
+// FakeRedisClient mirrors the psubscribe-capable variant from
+// `test/control-plane/end-to-end-m2.test.js:80-143`. The 2026-05-22 fix
+// (`4e63207`) flipped GatewayControlPlane.start() from `subscribe()` to
+// `subscribePattern()`, so the fake must implement `psubscribe`/`punsubscribe`
+// (camelCase + snake_case alias coverage via the alias methods below) or
+// RedisPubSubManager throws "the redis client does not support psubscribe".
+
+function globToRegExp(pattern) {
+  const escaped = pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[^:]*');
+  return new RegExp(`^${escaped}$`);
+}
 
 class FakeRedisServer {
-  constructor() { this._channels = new Map(); }
+  constructor() {
+    this._exactListeners = new Map();
+    this._patternListeners = new Map();
+  }
   registerSubscription(channel, listener) {
-    let set = this._channels.get(channel);
-    if (!set) { set = new Set(); this._channels.set(channel, set); }
+    let set = this._exactListeners.get(channel);
+    if (!set) { set = new Set(); this._exactListeners.set(channel, set); }
     set.add(listener);
   }
   unregisterSubscription(channel, listener) {
-    const set = this._channels.get(channel);
+    const set = this._exactListeners.get(channel);
     if (!set) return;
     set.delete(listener);
-    if (set.size === 0) this._channels.delete(channel);
+    if (set.size === 0) this._exactListeners.delete(channel);
+  }
+  registerPattern(pattern, listener) {
+    let set = this._patternListeners.get(pattern);
+    if (!set) { set = new Set(); this._patternListeners.set(pattern, set); }
+    set.add({ regex: globToRegExp(pattern), listener });
+  }
+  unregisterPattern(pattern, listener) {
+    const set = this._patternListeners.get(pattern);
+    if (!set) return;
+    for (const entry of set) {
+      if (entry.listener === listener) { set.delete(entry); break; }
+    }
+    if (set.size === 0) this._patternListeners.delete(pattern);
   }
   publish(channel, message) {
-    const set = this._channels.get(channel);
-    if (!set) return 0;
-    for (const l of Array.from(set)) { try { l(message, channel); } catch { /* swallow */ } }
-    return set.size;
+    let count = 0;
+    const exact = this._exactListeners.get(channel);
+    if (exact) {
+      for (const l of Array.from(exact)) { try { l(message, channel); } catch { /* swallow */ } count++; }
+    }
+    for (const [, entries] of this._patternListeners) {
+      for (const entry of entries) {
+        if (entry.regex.test(channel)) {
+          try { entry.listener(message, channel); } catch { /* swallow */ }
+          count++;
+        }
+      }
+    }
+    return count;
   }
 }
 
@@ -67,6 +105,7 @@ class FakeRedisClient extends EventEmitter {
     this.isOpen = false;
     this._server = server;
     this._channelListeners = new Map();
+    this._patternListeners = new Map();
   }
   async connect() {
     this.isOpen = true;
@@ -88,7 +127,36 @@ class FakeRedisClient extends EventEmitter {
     const l = this._channelListeners.get(channel);
     if (l) { this._server.unregisterSubscription(channel, l); this._channelListeners.delete(channel); }
   }
-  async quit() { await this.unsubscribe(); this.isOpen = false; return 'OK'; }
+  async psubscribe(pattern, listener) {
+    let set = this._patternListeners.get(pattern);
+    if (!set) { set = new Set(); this._patternListeners.set(pattern, set); }
+    set.add(listener);
+    this._server.registerPattern(pattern, listener);
+  }
+  async punsubscribe(pattern) {
+    if (!pattern) {
+      for (const [p, ls] of this._patternListeners) {
+        for (const l of ls) this._server.unregisterPattern(p, l);
+      }
+      this._patternListeners.clear();
+      return;
+    }
+    const ls = this._patternListeners.get(pattern);
+    if (ls) {
+      for (const l of ls) this._server.unregisterPattern(pattern, l);
+      this._patternListeners.delete(pattern);
+    }
+  }
+  // snake_case aliases (some DC pubsub paths call p_subscribe/pSubscribe).
+  async pSubscribe(pattern, listener) { return this.psubscribe(pattern, listener); }
+  async pUnsubscribe(pattern) { return this.punsubscribe(pattern); }
+  async pPublish(channel, message) { return this.publish(channel, message); }
+  async quit() {
+    await this.unsubscribe();
+    await this.punsubscribe();
+    this.isOpen = false;
+    return 'OK';
+  }
 }
 
 class FakeRedisStore {
@@ -173,8 +241,28 @@ async function waitFor(predicate, timeoutMs = 2000) {
   throw new Error('waitFor: timed out');
 }
 
-// The topic the operator publishes to and the gateway subscribes from.
-const REALTIME_CHANNEL_TOPIC = 'feature.realtime-channel.*';
+// Gateway subscribes via subscribePattern('feature.realtime-channel.*'); the
+// operator publishes to per-CR topics 'feature.realtime-channel.<ns>.<name>'.
+// `makeRealtimeChannelTopic` + `makeManifest` mirror the shape exercised by
+// end-to-end-m2.test.js so the gateway's parseTopic + handleRealtimeChannelConfig
+// path receives a valid FeatureManifest envelope.
+function makeRealtimeChannelTopic(name, namespace = 'default') {
+  return `feature.realtime-channel.${namespace}.${name}`;
+}
+
+function makeManifest(channelName, { permissions = {}, persistence = 'none', maxHistory } = {}, namespace = 'default') {
+  return {
+    kind: 'RealtimeChannel',
+    namespace,
+    name: channelName,
+    spec: {
+      channelName,
+      permissions,
+      persistence: maxHistory !== undefined ? { backend: persistence, maxHistory } : { backend: persistence },
+    },
+    schemaFingerprint: `fp-${channelName}`,
+  };
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // LAYER A — in-process, no cluster required
@@ -230,17 +318,15 @@ describe('M3 end-to-end (in-process): operator publishes → gateway registers �
 
   it('operator publishes RealtimeChannel config → channel registered on messageRouter BEFORE any WS connection', async () => {
     // Verify config propagation independent of any WS client.
-    const config = {
-      name: 'chat:m3-test-room',
-      enabled: true,
+    const channelName = 'chat:m3-test-room';
+    const manifest = makeManifest(channelName, {
       permissions: { publishers: ['role:member'], subscribers: ['role:member'] },
-      persistence: 'none',
-    };
+    });
 
     // Precondition: channel is unknown before operator publish.
-    expect(messageRouter.getChannelConfig('chat:m3-test-room')).toBeNull();
+    expect(messageRouter.getChannelConfig(channelName)).toBeNull();
 
-    await publisher.publish(REALTIME_CHANNEL_TOPIC, config);
+    await publisher.publish(makeRealtimeChannelTopic('m3-test-room'), manifest);
 
     // Config arrives via ControlPlaneChannel → GatewayControlPlane → registerChannelConfig.
     await waitFor(() => messageRouter.getChannelConfig('chat:m3-test-room') !== null);
@@ -259,15 +345,10 @@ describe('M3 end-to-end (in-process): operator publishes → gateway registers �
   it('kubectl apply ChatRoom CR → both WS clients see each other in chat (WS local-broadcast path)', async () => {
     // Simulate "kubectl apply" by publishing via the operator ControlPlaneChannel.
     const channel = 'chat:m3-test-room';
-    const config = {
-      name: channel,
-      enabled: true,
-      permissions: {},
-      persistence: 'none',
-    };
+    const manifest = makeManifest(channel);
 
     // 1. Publish channel config (operator side → simulates CRD reconciler).
-    await publisher.publish(REALTIME_CHANNEL_TOPIC, config);
+    await publisher.publish(makeRealtimeChannelTopic('m3-test-room'), manifest);
 
     // 2. Wait for gateway to register it — this proves config came via
     //    control-plane BEFORE the WS subscriptions arrive.
@@ -308,24 +389,19 @@ describe('M3 end-to-end (in-process): operator publishes → gateway registers �
 
   it('config update propagates: channel can be re-registered with tighter permissions', async () => {
     const channel = 'chat:m3-perm-test';
+    const topic = makeRealtimeChannelTopic('m3-perm-test');
 
     // v1 — open to all roles.
-    await publisher.publish(REALTIME_CHANNEL_TOPIC, {
-      name: channel,
-      enabled: true,
+    await publisher.publish(topic, makeManifest(channel, {
       permissions: { publishers: ['role:member'] },
-      persistence: 'none',
-    });
+    }));
     await waitFor(() => messageRouter.getChannelConfig(channel) !== null);
     expect(messageRouter.getChannelConfig(channel).permissions.publishers).toEqual(['role:member']);
 
     // v2 — tightened to admin only.
-    await publisher.publish(REALTIME_CHANNEL_TOPIC, {
-      name: channel,
-      enabled: true,
+    await publisher.publish(topic, makeManifest(channel, {
       permissions: { publishers: ['role:admin'] },
-      persistence: 'none',
-    });
+    }));
     await waitFor(() => {
       const c = messageRouter.getChannelConfig(channel);
       return c !== null && c.permissions.publishers[0] === 'role:admin';
@@ -575,12 +651,10 @@ spec:
       await new Promise(r => setImmediate(r));
 
       try {
-        await operatorCpc.publish(REALTIME_CHANNEL_TOPIC, {
-          name: channelName,
-          enabled: true,
-          permissions: {},
-          persistence: 'none',
-        });
+        await operatorCpc.publish(
+          makeRealtimeChannelTopic(crName, TEST_NAMESPACE),
+          makeManifest(channelName, {}, TEST_NAMESPACE),
+        );
 
         // 3. Wait for gateway to register the channel.
         await waitFor(() => msgRouter.getChannelConfig(channelName) !== null, 5_000);

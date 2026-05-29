@@ -31,7 +31,13 @@ module.exports = {
       // gap. The strict fix is `moduleResolution: node16`, but that's a
       // codebase-wide migration; ignoring 2307 here is the surgical
       // unblock so tests that require adapter .ts sources can run.
-      diagnostics: { ignoreCodes: ['TS2304', 'TS2582', 'TS2593', 'TS2339', 'TS2345', 'TS2554', 'TS2322', 'TS2307'] }
+      // TS6133: ts-jest emits false-positive "declared but never read" on
+      // imports that ARE used at runtime when worker cache + Node16 module
+      // resolution interact (e.g. `RedisPeerRegister` in src/cluster/
+      // cluster-bootstrap.ts:15 — read at lines 187 & 204; `tsc --noEmit`
+      // is clean). Repros ~50% of full-suite runs and never in isolation.
+      // See /tmp/test-triage-2026-05-28.md.
+      diagnostics: { ignoreCodes: ['TS2304', 'TS2582', 'TS2593', 'TS2339', 'TS2345', 'TS2554', 'TS2322', 'TS2307', 'TS6133'] }
     }]
   },
   moduleFileExtensions: ['ts', 'tsx', 'js', 'jsx', 'json', 'node'],

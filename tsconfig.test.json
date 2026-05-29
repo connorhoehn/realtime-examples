@@ -3,6 +3,7 @@
   "compilerOptions": {
     "strict": false,
     "noImplicitAny": false,
+    "isolatedModules": true,
     "typeRoots": ["./node_modules/@types"],
     "types": ["jest", "node"],
     "rootDir": "."
