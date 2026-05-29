@@ -21,7 +21,7 @@ import {
   type CallWidgetParticipant,
   type HangoutLayoutParticipant,
 } from '@connorhoehn/ui-components/video';
-import { Avatar, EmptyState, IconButton } from '@connorhoehn/ui-components';
+import { Avatar, Banner, EmptyState, IconButton } from '@connorhoehn/ui-components';
 import { useVideoCall } from '../../hooks/useVideoCall';
 import {
   useActiveSpeaker,
@@ -1295,13 +1295,36 @@ export function HangoutOverlay({
     if (open && callState === 'error') {
       failedRef.current = true;
       console.error('[HangoutOverlay] call failed:', error);
-      const t = setTimeout(() => onClose(), 1500);
+      // Previously auto-closed after 1500ms with no visible explanation —
+      // users had no idea what failed. Now we keep the error Banner up
+      // for 8s (long enough to read + dismiss) and the user can also
+      // close earlier via the Banner's dismiss button.
+      const t = setTimeout(() => onClose(), 8000);
       return () => clearTimeout(t);
     }
     if (!open) {
       failedRef.current = false;
     }
   }, [open, callState, error, onClose]);
+
+  // Friendly message for the most common failure shapes. The raw
+  // `Video API error: 500` etc. is unreadable; map known patterns to
+  // plain-language guidance. Unknown errors fall through to the raw
+  // string so we never swallow useful detail.
+  const friendlyError: string | null = useMemo(() => {
+    if (callState !== 'error') return null;
+    const raw = error || '';
+    if (/api error: 5\d\d/i.test(raw)) {
+      return 'Video service is unavailable right now. The call could not be started — please try again in a moment.';
+    }
+    if (/api error: 4\d\d/i.test(raw) || /unauthor/i.test(raw)) {
+      return 'You do not have permission to start this call, or your session has expired. Try signing out and back in.';
+    }
+    if (/network|fetch failed|timeout/i.test(raw)) {
+      return 'Network problem reaching the video service. Check your connection and try again.';
+    }
+    return raw || 'Could not start the call.';
+  }, [callState, error]);
 
   // `opts.broadcast` defaults to true (local user clicked hang-up →
   // tell the room). When the remote-ended listener calls handleEnd,
@@ -1460,28 +1483,45 @@ export function HangoutOverlay({
     : (error ?? undefined);
 
   return (
-    <CallWidget
-      state={widgetState}
-      mode="video"
-      participants={[]}
-      localParticipant={{ id: 'local', displayName, videoStream: null }}
-      callerName={pendingCallerName}
-      onEndCall={handleEnd}
-      onDecline={handleEnd}
-      position="bottom-right"
-      draggable
-      dataAttrs={{
-        'data-testid': 'hangout-overlay',
-        'data-state': 'pending',
-        // Surface mode + lobby + callId on the pending widget too so
-        // e2e tests can assert the overlay opened for the right lobby
-        // BEFORE WHEP negotiation completes (otherwise tests timeout
-        // waiting for 'active' state on cold cluster runs).
-        'data-mode': mode,
-        'data-lobby-name': lobbyName,
-        'data-call-id': callId,
-      }}
-    />
+    <>
+      {friendlyError ? (
+        <div
+          data-testid="hangout-error-banner-wrap"
+          className="fixed bottom-4 right-4 z-[1000] w-[360px] max-w-[calc(100vw-2rem)]"
+        >
+          <Banner
+            variant="error"
+            title="Call failed"
+            onDismiss={() => onClose()}
+            data-testid="hangout-error-banner"
+          >
+            {friendlyError}
+          </Banner>
+        </div>
+      ) : null}
+      <CallWidget
+        state={widgetState}
+        mode="video"
+        participants={[]}
+        localParticipant={{ id: 'local', displayName, videoStream: null }}
+        callerName={pendingCallerName}
+        onEndCall={handleEnd}
+        onDecline={handleEnd}
+        position="bottom-right"
+        draggable
+        dataAttrs={{
+          'data-testid': 'hangout-overlay',
+          'data-state': 'pending',
+          // Surface mode + lobby + callId on the pending widget too so
+          // e2e tests can assert the overlay opened for the right lobby
+          // BEFORE WHEP negotiation completes (otherwise tests timeout
+          // waiting for 'active' state on cold cluster runs).
+          'data-mode': mode,
+          'data-lobby-name': lobbyName,
+          'data-call-id': callId,
+        }}
+      />
+    </>
   );
 }
 
