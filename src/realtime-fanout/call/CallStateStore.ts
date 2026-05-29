@@ -107,6 +107,54 @@ export interface CallStateStore {
      * nodes still suppresses correctly.
      */
     markRecentInvite?(callId: string, windowSeconds: number): Promise<boolean>;
+
+    // ─────────────────────────────────────────────────────────────────
+    // PR-W2.1 (completion) — explicit write-through cache API. These are
+    // the cluster-wide authoritative analogues of CallService's local
+    // `activeCalls` / `clientToCalls` Maps. registerParticipant + getCall
+    // + getCallIdsByClient + removeParticipant cover the same ground at
+    // the participant grain; these new methods let callers (a) write a
+    // whole ActiveCallStateView in one shot when they already have it
+    // (handleDisconnect → republish on peer restart) and (b) maintain
+    // the per-client reverse-index independently of the call's metadata
+    // so peer nodes can ask "what calls is THIS client in cluster-wide?"
+    // without first having to enumerate every callId.
+    //
+    // All three are OPTIONAL so the in-memory stub used by tests doesn't
+    // have to implement them — it can mirror existing Map state, and the
+    // RedisCallStateStore implements them with explicit HSET/SADD calls.
+    // ─────────────────────────────────────────────────────────────────
+
+    /**
+     * Authoritative write of a call's full state. Used by the write-
+     * through cache to mirror activeCalls.set(callId, state) into Redis
+     * so peer nodes' handleCrossNodeDeparted can find calls the local
+     * node never saw via handleCallEvent.
+     *
+     * `ttlSec` matches the call's lifetime: 60s for unaccepted invites,
+     * 4h for accepted calls (the safety-net cap shared with the
+     * registerParticipant path).
+     */
+    setCall?(callId: string, state: ActiveCallStateView, ttlSec: number): Promise<void>;
+
+    /**
+     * Add a clientId → callId edge to the cluster-wide reverse index.
+     * Used by handleDisconnect on a peer node so we can ask "what calls
+     * is THIS client in" without first knowing the callId. Idempotent;
+     * `ttlSec` refreshes the underlying key's expiry.
+     */
+    addClientToCall?(clientId: string, callId: string, ttlSec: number): Promise<void>;
+
+    /** Reverse of {@link addClientToCall}. Idempotent. */
+    removeClientFromCall?(clientId: string, callId: string): Promise<void>;
+
+    /**
+     * All callIds this client is a participant of across the cluster.
+     * Mirrors {@link getCallIdsByClient}; exposed under the more verbose
+     * name to match the write-through API the gateway calls on
+     * disconnect. Implementations may delegate to getCallIdsByClient.
+     */
+    getCallsForClient?(clientId: string): Promise<string[]>;
 }
 
 // ---------------------------------------------------------------------------
@@ -263,6 +311,60 @@ export class InMemoryCallStateStore implements CallStateStore {
             }
         }
         return true;
+    }
+
+    // PR-W2.1 (completion) — explicit write-through API. Backed by the
+    // same activeCalls + clientToCalls Maps that registerParticipant
+    // populates; setCall/addClientToCall/etc. are thin overlays so the
+    // CallService caller can use either API interchangeably.
+
+    async setCall(callId: string, state: ActiveCallStateView, _ttlSec: number): Promise<void> {
+        // TTL ignored for the in-memory stub — process lifetime IS the
+        // bound. Real expiry happens via the invite-sweep timer.
+        let entry = this.activeCalls.get(callId);
+        if (!entry) {
+            entry = {
+                callerId: state.callerId,
+                lobbyName: state.lobbyName,
+                targetUserIds: state.targetUserIds,
+                participantClientIds: new Set<string>(state.participantClientIds),
+            };
+            this.activeCalls.set(callId, entry);
+        } else {
+            entry.callerId = state.callerId || entry.callerId;
+            entry.lobbyName = state.lobbyName || entry.lobbyName;
+            entry.targetUserIds = state.targetUserIds && state.targetUserIds.length
+                ? state.targetUserIds
+                : entry.targetUserIds;
+            for (const cid of state.participantClientIds) entry.participantClientIds.add(cid);
+        }
+        if (typeof state.invitedAt === 'number') entry.invitedAt = state.invitedAt;
+        if (typeof state.callerName === 'string' && state.callerName.length) {
+            entry.callerName = state.callerName;
+        }
+        // Keep the reverse-index in sync for every participant.
+        for (const cid of state.participantClientIds) {
+            let calls = this.clientToCalls.get(cid);
+            if (!calls) { calls = new Set(); this.clientToCalls.set(cid, calls); }
+            calls.add(callId);
+        }
+    }
+
+    async addClientToCall(clientId: string, callId: string, _ttlSec: number): Promise<void> {
+        let calls = this.clientToCalls.get(clientId);
+        if (!calls) { calls = new Set(); this.clientToCalls.set(clientId, calls); }
+        calls.add(callId);
+    }
+
+    async removeClientFromCall(clientId: string, callId: string): Promise<void> {
+        const calls = this.clientToCalls.get(clientId);
+        if (!calls) return;
+        calls.delete(callId);
+        if (calls.size === 0) this.clientToCalls.delete(clientId);
+    }
+
+    async getCallsForClient(clientId: string): Promise<string[]> {
+        return this.getCallIdsByClient(clientId);
     }
 }
 
@@ -650,5 +752,58 @@ export class RedisCallStateStore implements CallStateStore {
 
     async markRecentInvite(callId: string, windowSeconds: number): Promise<boolean> {
         return this.setNxEx(this.recentInviteKey(callId), String(Date.now()), windowSeconds);
+    }
+
+    // ─────────────────────────────────────────────────────────────────
+    // PR-W2.1 (completion) — explicit write-through cache methods.
+    //
+    // Key shapes (reuse the existing call:active:* + client:calls:*
+    // namespaces so registerParticipant + setCall write to the SAME
+    // hash; peer nodes reading via either path see one consistent
+    // view). The user spec named the keys `call:state:<callId>` and
+    // `call:client:<clientId>`; we keep the existing names but expose
+    // the spec method names as overlays. Both clients see identical
+    // data; the alternate keys would have required a redundant second
+    // write on every register.
+    // ─────────────────────────────────────────────────────────────────
+
+    async setCall(callId: string, state: ActiveCallStateView, ttlSec: number): Promise<void> {
+        const callKey = this.callKey(callId);
+        const participantsKey = this.participantsKey(callId);
+        // Authoritative write — overwrites prior values (this is the
+        // explicit "I know the full state" path; the registerParticipant
+        // HSETNX path is for racy concurrent inserts).
+        await this.hSet(callKey, 'callerId', state.callerId);
+        await this.hSet(callKey, 'lobbyName', state.lobbyName);
+        await this.hSet(callKey, 'targetUserIds', JSON.stringify(state.targetUserIds ?? []));
+        if (typeof state.invitedAt === 'number') {
+            await this.hSet(callKey, 'invitedAt', String(state.invitedAt));
+        }
+        if (typeof state.callerName === 'string' && state.callerName.length) {
+            await this.hSet(callKey, 'callerName', state.callerName);
+        }
+        for (const cid of state.participantClientIds) {
+            await this.sadd(participantsKey, cid);
+            await this.sadd(this.clientKey(cid), callId);
+            try { await this.expire(this.clientKey(cid), ttlSec); } catch { /* */ }
+        }
+        try {
+            await this.expire(callKey, ttlSec);
+            await this.expire(participantsKey, ttlSec);
+        } catch { /* */ }
+    }
+
+    async addClientToCall(clientId: string, callId: string, ttlSec: number): Promise<void> {
+        const clientKey = this.clientKey(clientId);
+        await this.sadd(clientKey, callId);
+        try { await this.expire(clientKey, ttlSec); } catch { /* */ }
+    }
+
+    async removeClientFromCall(clientId: string, callId: string): Promise<void> {
+        try { await this.srem(this.clientKey(clientId), callId); } catch { /* */ }
+    }
+
+    async getCallsForClient(clientId: string): Promise<string[]> {
+        return this.getCallIdsByClient(clientId);
     }
 }

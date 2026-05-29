@@ -76,6 +76,14 @@ interface CrossNodeDepartedPayload {
 export class CallService {
     private static INVITE_TTL_MS = 60_000;
     private static INVITE_SWEEP_INTERVAL_MS = 15_000;
+    /** PR-W2.1 (completion) — write-through TTLs in SECONDS for the
+     *  cluster-wide CallStateStore mirror. INVITE_TTL_SEC matches the
+     *  60s wall-clock invite TTL; ACCEPTED_CALL_TTL_SEC is the 4h
+     *  safety-net used for accepted calls (mirrors the Redis-store
+     *  internal TTL_SECONDS so accepted calls don't get reaped mid-
+     *  conversation). */
+    private static INVITE_TTL_SEC = 60;
+    private static ACCEPTED_CALL_TTL_SEC = 4 * 60 * 60;
 
     messageRouter: CallMessageRouter;
     logger: CallLogger;
@@ -239,26 +247,87 @@ export class CallService {
      * already cleaned its own bookkeeping. Idempotent: if we have no
      * affected local participants, the loop is a no-op.
      *
-     * PR-W2.1 — the OLD implementation early-exited on
-     * `activeCalls.get(callId)?.participantClientIds.size === 0` which
-     * structurally defeated the purpose of cross-node fan-out: the peer
-     * node by definition has different local participants than the
-     * origin node, so the origin's local activeCalls Map (which is what
-     * this method previously consulted) almost always returned empty.
-     *
-     * Fixed by consulting the cluster-wide CallStateStore for the call's
-     * participants, then intersecting with locally-live clientIds via
-     * `messageRouter.isClientLive`. Falls back to the legacy local-Map
-     * lookup when stateStore isn't wired (single-node deployments).
+     * PR-W2.1 (completion) — the previous implementation only consulted
+     * `evt.callId` (a single callId carried in the payload). That works
+     * when the origin node's local `clientToCalls` Map was correctly
+     * populated, but the *whole reason* this RPC exists is to handle the
+     * case where the origin lost state (cold restart, crash, peer never
+     * registered the client). The fix: also probe the cluster-wide
+     * reverse-index via `stateStore.getCallsForClient(departedClientId)`
+     * and union the result with `evt.callId`, so we notify peers of
+     * every call this client was in across the entire cluster — not just
+     * the one the origin happened to remember.
      */
     private async handleCrossNodeDeparted(evt: CrossNodeDepartedPayload): Promise<void> {
+        // 1) Collect every callId this departed client might be in.
+        //    Start with the payload's callId (origin node's local Map),
+        //    then union with cluster-wide reverse-index (covers cold-
+        //    restart on the origin + multi-call sessions).
+        const candidateCallIds = new Set<string>();
+        if (evt.callId) candidateCallIds.add(evt.callId);
+        if (this.stateStore && typeof this.stateStore.getCallsForClient === 'function') {
+            try {
+                const cluster = await this.stateStore.getCallsForClient(evt.departedClientId);
+                for (const id of cluster) candidateCallIds.add(id);
+            } catch (e: any) {
+                this.logger.warn(
+                    `[CallService] cross-node getCallsForClient lookup failed for ${evt.departedClientId}: ${e?.message ?? e}`,
+                );
+            }
+        } else if (this.stateStore && typeof this.stateStore.getCallIdsByClient === 'function') {
+            // Older stub fallback: try the participant-grain reverse-index.
+            try {
+                const cluster = await this.stateStore.getCallIdsByClient(evt.departedClientId);
+                for (const id of cluster) candidateCallIds.add(id);
+            } catch { /* best-effort */ }
+        }
+
+        // Always include any local-cache calls keyed to this departed
+        // client too — covers the single-node fallback path where there's
+        // no stateStore.
+        const localFromMap = this.clientToCalls.get(evt.departedClientId);
+        if (localFromMap) {
+            for (const id of localFromMap) candidateCallIds.add(id);
+        }
+
+        if (candidateCallIds.size === 0) return;
+
+        // 2) For each candidate callId, fan out to LOCAL live peers only.
+        //    No early-exit on a single call being empty — keep iterating
+        //    so a multi-call disconnect (rare but real: same tab in two
+        //    lobbies) doesn't drop the second.
+        let totalNotified = 0;
+        for (const callId of candidateCallIds) {
+            await this.notifyLocalPeersOfDeparture(callId, evt.departedClientId, evt.callerId, evt.lobbyName)
+                .then((n) => { totalNotified += n; })
+                .catch((e: any) => this.logger.warn(
+                    `[CallService] cross-node notify loop failed for ${callId}: ${e?.message ?? e}`,
+                ));
+        }
+        this.logger.info(
+            `[CallService] cross-node departure of ${evt.departedClientId} (origin hint=${evt.callId ?? '-'}) — covered ${candidateCallIds.size} call(s); notified ${totalNotified} local peer(s) total`,
+        );
+    }
+
+    /**
+     * Inner per-call fan-out used by {@link handleCrossNodeDeparted}.
+     * Resolves the call's participants from stateStore + local cache,
+     * filters to local-live clientIds, sends synthetic `ended`, and
+     * cleans local state. Returns the count of notified peers.
+     */
+    private async notifyLocalPeersOfDeparture(
+        callId: string,
+        departedClientId: string,
+        fallbackCallerId: string,
+        fallbackLobbyName: string,
+    ): Promise<number> {
         let participantClientIds: string[] = [];
-        let callerId = evt.callerId;
-        let lobbyName = evt.lobbyName;
+        let callerId = fallbackCallerId;
+        let lobbyName = fallbackLobbyName;
 
         if (this.stateStore) {
             try {
-                const view = await this.stateStore.getCall(evt.callId);
+                const view = await this.stateStore.getCall(callId);
                 if (view) {
                     participantClientIds = view.participantClientIds.slice();
                     callerId = view.callerId || callerId;
@@ -266,15 +335,12 @@ export class CallService {
                 }
             } catch (e: any) {
                 this.logger.warn(
-                    `[CallService] cross-node getCall lookup failed for ${evt.callId}: ${e?.message ?? e}`,
+                    `[CallService] cross-node getCall lookup failed for ${callId}: ${e?.message ?? e}`,
                 );
             }
         }
 
-        // Always merge in any local cache entries — covers the
-        // single-node fallback path AND the case where stateStore is
-        // wired but a peer node already started forgetting.
-        const localState = this.activeCalls.get(evt.callId);
+        const localState = this.activeCalls.get(callId);
         if (localState) {
             for (const cid of localState.participantClientIds) {
                 if (!participantClientIds.includes(cid)) participantClientIds.push(cid);
@@ -283,43 +349,32 @@ export class CallService {
             lobbyName = localState.lobbyName || lobbyName;
         }
 
-        if (participantClientIds.length === 0) return;
+        if (participantClientIds.length === 0) return 0;
 
-        // Filter to LOCAL clients only — the cluster-wide list may
-        // include clientIds owned by other peer nodes, and notifying
-        // them from here would cause double-fire (their own node will
-        // also process the cross-node event).
         const isLive = typeof this.messageRouter.isClientLive === 'function'
             ? this.messageRouter.isClientLive.bind(this.messageRouter)
             : null;
         const localPeers: string[] = [];
         for (const cid of participantClientIds) {
-            if (cid === evt.departedClientId) continue;
+            if (cid === departedClientId) continue;
             if (isLive) {
                 const live = isLive(cid);
-                // Three-state: true=local-open, false=local-closed
-                // (ghost), null=remote. Only notify when local-open.
                 if (live === true) localPeers.push(cid);
             } else {
-                // Conservative fallback when liveness probe missing:
-                // trust local cache.
                 if (localState?.participantClientIds.has(cid)) localPeers.push(cid);
             }
         }
 
         if (localPeers.length === 0) {
-            // Nothing for us to do — peer nodes will handle their own.
-            // Still clean local cache + invite registry so we don't
-            // hold ghost state.
-            if (localState) this.forgetCall(evt.callId);
-            return;
+            if (localState) this.forgetCall(callId);
+            return 0;
         }
 
         const envelope: CallEvent = {
             type: 'call',
             action: 'ended',
             data: {
-                callId: evt.callId,
+                callId,
                 callerId,
                 lobbyName,
                 reason: 'peer-disconnected',
@@ -331,15 +386,12 @@ export class CallService {
                 await Promise.resolve(this.messageRouter.sendToClient(peerClientId, envelope));
             } catch (e: any) {
                 this.logger.warn(
-                    `[CallService] cross-node notify failed for peer ${peerClientId} of call ${evt.callId}: ${e?.message ?? e}`,
+                    `[CallService] cross-node notify failed for peer ${peerClientId} of call ${callId}: ${e?.message ?? e}`,
                 );
             }
         }
-        this.logger.info(
-            `[CallService] cross-node departure of ${evt.departedClientId} from call ${evt.callId} — notified ${localPeers.length} local peer(s)`,
-        );
-        // Forget our local + cluster state for this call — it's over.
-        this.forgetCall(evt.callId);
+        this.forgetCall(callId);
+        return localPeers.length;
     }
 
     /** Stop the cross-node subscription. Called on service shutdown. */
@@ -384,6 +436,15 @@ export class CallService {
      * registrations are safe. State entry is created lazily on first
      * touch (typically `invite`) so we don't allocate for envelopes that
      * never identify a callId.
+     *
+     * PR-W2.1 (completion) — write-through cache. Every local Map write
+     * here mirrors to the cluster-wide CallStateStore so peer nodes' WS
+     * disconnect path can find this call via `getCallsForClient`. The
+     * mirror is fire-and-forget: a Redis hiccup must not block invite
+     * routing, and the local Maps are the source of truth FOR THIS NODE
+     * (peer nodes consult the store for cross-node visibility). The
+     * write-through TTL matches the call lifetime — 60s for an open
+     * invite, refreshed to 4h once accepted.
      */
     private registerParticipant(callId: string, clientId: string, callerId: string, lobbyName: string, targetUserIds: string[]): void {
         let state = this.activeCalls.get(callId);
@@ -405,14 +466,36 @@ export class CallService {
         if (this.stateStore) {
             void this.stateStore.registerParticipant(callId, clientId, callerId, lobbyName, targetUserIds)
                 .catch((e: any) => this.logger.warn(`[CallService] stateStore.register failed for ${callId}/${clientId}: ${e?.message ?? e}`));
+            // PR-W2.1 (completion) — also mirror via the explicit
+            // addClientToCall API so peer nodes can query
+            // getCallsForClient on disconnect without first needing to
+            // know the callId. registerParticipant above already covers
+            // the same key (`client:calls:<clientId>`) but exposing this
+            // path keeps the write-through invariant explicit and
+            // testable, AND covers in-memory stub implementations that
+            // don't mirror clientToCalls inside registerParticipant.
+            if (typeof this.stateStore.addClientToCall === 'function') {
+                const ttl = this.acceptedCallIds.has(callId)
+                    ? CallService.ACCEPTED_CALL_TTL_SEC
+                    : CallService.INVITE_TTL_SEC;
+                void this.stateStore.addClientToCall(clientId, callId, ttl)
+                    .catch((e: any) => this.logger.warn(`[CallService] stateStore.addClientToCall failed for ${clientId}/${callId}: ${e?.message ?? e}`));
+            }
         }
     }
 
-    /** Forget a call entirely — used on terminal `ended`/`declined`. */
+    /** Forget a call entirely — used on terminal `ended`/`declined`.
+     *  PR-W2.1 (completion) — also clears the cluster-wide reverse-
+     *  index via `removeClientFromCall` per participant. The
+     *  stateStore.forgetCall path already handles this internally for
+     *  participants in the call's HASH+SET, but going through the
+     *  explicit API ensures in-memory stub implementations that don't
+     *  share that internal state still get cleaned. */
     private forgetCall(callId: string): void {
         const state = this.activeCalls.get(callId);
         if (!state) return;
-        for (const cid of state.participantClientIds) {
+        const departedParticipants = Array.from(state.participantClientIds);
+        for (const cid of departedParticipants) {
             const calls = this.clientToCalls.get(cid);
             if (calls) {
                 calls.delete(callId);
@@ -427,6 +510,12 @@ export class CallService {
         if (this.stateStore) {
             void this.stateStore.forgetCall(callId)
                 .catch((e: any) => this.logger.warn(`[CallService] stateStore.forgetCall failed for ${callId}: ${e?.message ?? e}`));
+            if (typeof this.stateStore.removeClientFromCall === 'function') {
+                for (const cid of departedParticipants) {
+                    void this.stateStore.removeClientFromCall(cid, callId)
+                        .catch((e: any) => this.logger.warn(`[CallService] stateStore.removeClientFromCall failed for ${cid}/${callId}: ${e?.message ?? e}`));
+                }
+            }
         }
     }
 
@@ -714,8 +803,34 @@ export class CallService {
         // `ended` to peers if this client drops uncleanly.
         const callerId = typeof payload.callerId === 'string' ? payload.callerId : '';
         const wasFirstAccepted = action === 'accepted' && !!callId && !this.acceptedCallIds.has(callId);
-        if (callId && lobbyName && (action === 'invite' || action === 'accepted')) {
-            this.registerParticipant(callId, clientId, callerId, lobbyName, targetUserIds);
+        // PR-W2.1 (completion) — relax the historical
+        // `callId && lobbyName` gate for `accepted`. Real FE accept
+        // envelopes routinely carry only { callId, callerId,
+        // targetUserIds } — no lobbyName. That gap left the accepter
+        // unregistered in the cluster-wide CallStateStore, so when the
+        // original caller disconnected from a peer node the cross-node
+        // fan-out couldn't find the accepter as a peer to notify. We
+        // now hydrate lobbyName from local cache / stateStore on
+        // accept, falling back to '' when neither is available. `invite`
+        // still requires lobbyName (enforced earlier via sendError).
+        let resolvedLobbyName = lobbyName ?? '';
+        if (action === 'accepted' && callId && !resolvedLobbyName) {
+            const local = this.activeCalls.get(callId);
+            if (local?.lobbyName) {
+                resolvedLobbyName = local.lobbyName;
+            } else if (this.stateStore) {
+                try {
+                    const view = await this.stateStore.getCall(callId);
+                    if (view?.lobbyName) resolvedLobbyName = view.lobbyName;
+                } catch { /* */ }
+            }
+        }
+        const shouldRegister = !!callId && (
+            (action === 'invite' && !!lobbyName)
+            || action === 'accepted'
+        );
+        if (shouldRegister) {
+            this.registerParticipant(callId!, clientId, callerId, resolvedLobbyName, targetUserIds);
             if (action === 'invite') {
                 const state = this.activeCalls.get(callId);
                 if (state) {
@@ -749,6 +864,35 @@ export class CallService {
                         this.activeInvitesByUserId.set(targetUserId, set);
                     }
                     set.add(callId);
+                    // PR-W2.1 (completion) — mirror per-user invite
+                    // registry into the cluster-wide store so peer
+                    // nodes' replay-on-reconnect can see it. Fire-and-
+                    // forget: a Redis hiccup must not block invite fan-
+                    // out (in-memory map above still handles the local-
+                    // tab replay even if Redis is unreachable).
+                    if (this.stateStore && typeof this.stateStore.registerInvite === 'function') {
+                        const expiresAtMs = state?.inviteExpiresAt ?? (Date.now() + CallService.INVITE_TTL_MS);
+                        void this.stateStore.registerInvite(targetUserId, callId, expiresAtMs)
+                            .catch((e: any) => this.logger.warn(`[CallService] stateStore.registerInvite failed for ${targetUserId}/${callId}: ${e?.message ?? e}`));
+                    }
+                }
+                // PR-W2.1 (completion) — authoritative setCall mirror.
+                // registerParticipant already wrote individual fields
+                // via HSETNX; setCall is the explicit "here's the full
+                // resolved view" overwrite so a peer node reading getCall
+                // on a cross-node-departed event sees the lobby + caller
+                // name even if HSETNX raced.
+                if (state && this.stateStore && typeof this.stateStore.setCall === 'function') {
+                    const view: import('./CallStateStore').ActiveCallStateView = {
+                        callerId: state.callerId,
+                        lobbyName: state.lobbyName,
+                        targetUserIds: state.originalTargetUserIds ?? state.targetUserIds,
+                        participantClientIds: Array.from(state.participantClientIds),
+                        invitedAt: state.invitedAt ?? null,
+                        callerName: state.originalCallerName ?? null,
+                    };
+                    void this.stateStore.setCall(callId, view, CallService.INVITE_TTL_SEC)
+                        .catch((e: any) => this.logger.warn(`[CallService] stateStore.setCall failed for ${callId}: ${e?.message ?? e}`));
                 }
             }
             // Persist call→session binding so the recording.completed
@@ -756,7 +900,7 @@ export class CallService {
             // Fire-and-forget — DDB write failure shouldn't block routing.
             if (this.persistBindingHook) {
                 void Promise.resolve(this.persistBindingHook({
-                    callId, callerId, lobbyName, clientId, action,
+                    callId: callId!, callerId, lobbyName: resolvedLobbyName, clientId, action: action as 'invite' | 'accepted',
                 })).catch((e: any) => {
                     this.logger.warn(
                         `[CallService] persistCallBinding failed for ${action} callId=${callId}: ${e?.message ?? e}`,
@@ -772,6 +916,14 @@ export class CallService {
             this.acceptedCallIds.add(callId);
             this.clearInviteRegistryForCall(callId);
             void this.clearInviteRegistryForCallStore(callId);
+            // PR-W2.1 (completion) — cluster-wide accept dedup so a
+            // racing accepted on a peer node doesn't trigger duplicate
+            // "answered elsewhere" prompts. SETNX with the accepted
+            // call's 4h safety TTL.
+            if (this.stateStore && typeof this.stateStore.markAccepted === 'function') {
+                void this.stateStore.markAccepted(callId, CallService.ACCEPTED_CALL_TTL_SEC)
+                    .catch((e: any) => this.logger.warn(`[CallService] stateStore.markAccepted failed for ${callId}: ${e?.message ?? e}`));
+            }
         }
         if (callId && (action === 'ended' || action === 'declined' || action === 'cancelled')) {
             this.clearInviteRegistryForCall(callId);
@@ -1000,35 +1152,73 @@ export class CallService {
                 if (key.endsWith(suffix)) this.roomMembershipMirrored.delete(key);
             }
         }
-        const callIds = this.clientToCalls.get(clientId);
-        if (!callIds || callIds.size === 0) return;
-        for (const callId of callIds) {
-            const state = this.activeCalls.get(callId);
-            if (!state) continue;
-            const envelope: CallEvent = {
-                type: 'call',
-                action: 'ended',
-                data: {
-                    callId,
-                    callerId: state.callerId,
-                    lobbyName: state.lobbyName,
-                    reason: 'peer-disconnected',
-                },
-                timestamp: new Date().toISOString(),
-            };
-            for (const peerClientId of state.participantClientIds) {
-                if (peerClientId === clientId) continue;
-                try {
-                    await Promise.resolve(this.messageRouter.sendToClient(peerClientId, envelope));
-                } catch (e: any) {
-                    this.logger.warn(
-                        `CallService.handleDisconnect: failed to notify peer ${peerClientId} of ${clientId}'s exit from ${callId}: ${e?.message ?? e}`,
-                    );
-                }
+        // PR-W2.1 (completion) — union the local reverse-index with the
+        // cluster-wide one. After a hot restart the local Map is cold;
+        // without the stateStore fallback we'd skip cleanup + cross-
+        // node fan-out entirely for any call the client had previously
+        // accepted on a now-restarted node.
+        const callIdSet = new Set<string>();
+        const localSet = this.clientToCalls.get(clientId);
+        if (localSet) for (const id of localSet) callIdSet.add(id);
+        if (this.stateStore && typeof this.stateStore.getCallsForClient === 'function') {
+            try {
+                const cluster = await this.stateStore.getCallsForClient(clientId);
+                for (const id of cluster) callIdSet.add(id);
+            } catch (e: any) {
+                this.logger.warn(`[CallService] handleDisconnect getCallsForClient failed for ${clientId}: ${e?.message ?? e}`);
             }
-            this.logger.info(
-                `CallService: client ${clientId} dropped; sent synthetic 'ended' to ${state.participantClientIds.size - 1} local peer(s) of call ${callId}`,
-            );
+        }
+        if (callIdSet.size === 0) return;
+        for (const callId of callIdSet) {
+            const state = this.activeCalls.get(callId);
+            // PR-W2.1 (completion) — when local cache is cold (cluster-
+            // only entry from getCallsForClient), still publish the
+            // cross-node departure + clean stateStore. The peer-node
+            // handleCrossNodeDeparted will notify its own local peers.
+            let callerIdForPayload = '';
+            let lobbyNameForPayload = '';
+            if (state) {
+                callerIdForPayload = state.callerId;
+                lobbyNameForPayload = state.lobbyName;
+                const envelope: CallEvent = {
+                    type: 'call',
+                    action: 'ended',
+                    data: {
+                        callId,
+                        callerId: state.callerId,
+                        lobbyName: state.lobbyName,
+                        reason: 'peer-disconnected',
+                    },
+                    timestamp: new Date().toISOString(),
+                };
+                for (const peerClientId of state.participantClientIds) {
+                    if (peerClientId === clientId) continue;
+                    try {
+                        await Promise.resolve(this.messageRouter.sendToClient(peerClientId, envelope));
+                    } catch (e: any) {
+                        this.logger.warn(
+                            `CallService.handleDisconnect: failed to notify peer ${peerClientId} of ${clientId}'s exit from ${callId}: ${e?.message ?? e}`,
+                        );
+                    }
+                }
+                this.logger.info(
+                    `CallService: client ${clientId} dropped; sent synthetic 'ended' to ${state.participantClientIds.size - 1} local peer(s) of call ${callId}`,
+                );
+            } else if (this.stateStore) {
+                // Cluster-only entry — pull authoritative metadata so the
+                // cross-node payload carries the right callerId/lobby for
+                // the peer's notify envelope.
+                try {
+                    const view = await this.stateStore.getCall(callId);
+                    if (view) {
+                        callerIdForPayload = view.callerId;
+                        lobbyNameForPayload = view.lobbyName;
+                    }
+                } catch { /* best-effort */ }
+                this.logger.info(
+                    `CallService: client ${clientId} dropped; no local state for call ${callId} — cluster-only, publishing cross-node departure`,
+                );
+            }
             // P1 — publish a cross-node departure so peer nodes that
             // hold OTHER participants of this call (multi-replica
             // deployments) can fire their own local synthetic ended.
@@ -1038,8 +1228,8 @@ export class CallService {
                     const payload: CrossNodeDepartedPayload = {
                         callId,
                         departedClientId: clientId,
-                        callerId: state.callerId,
-                        lobbyName: state.lobbyName,
+                        callerId: callerIdForPayload,
+                        lobbyName: lobbyNameForPayload,
                     };
                     await Promise.resolve(
                         this.crossNodePubSub.publish(CROSS_NODE_DEPARTED_TOPIC, JSON.stringify(payload)),
@@ -1049,6 +1239,18 @@ export class CallService {
                 }
             }
             this.forgetCall(callId);
+            // forgetCall above is a no-op when local state is missing
+            // (cluster-only callId). Ensure cluster-wide cleanup still
+            // fires so peer nodes can converge on a terminal state.
+            if (!this.activeCalls.has(callId) && this.stateStore) {
+                if (typeof this.stateStore.removeClientFromCall === 'function') {
+                    void this.stateStore.removeClientFromCall(clientId, callId)
+                        .catch((e: any) => this.logger.warn(`[CallService] stateStore.removeClientFromCall failed for ${clientId}/${callId}: ${e?.message ?? e}`));
+                } else {
+                    void this.stateStore.removeParticipant(callId, clientId)
+                        .catch((e: any) => this.logger.warn(`[CallService] stateStore.removeParticipant failed for ${callId}/${clientId}: ${e?.message ?? e}`));
+                }
+            }
         }
         this.clientToCalls.delete(clientId);
     }
