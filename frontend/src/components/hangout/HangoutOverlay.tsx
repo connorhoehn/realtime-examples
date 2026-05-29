@@ -23,7 +23,7 @@ import {
 } from '@connorhoehn/ui-components/video';
 import { Avatar, EmptyState, IconButton } from '@connorhoehn/ui-components';
 import { useVideoCall } from '../../hooks/useVideoCall';
-import { useActiveSpeaker, RosterPanel, useMuteWhileTalking } from '@connorhoehn/ui-components/video';
+import { useActiveSpeaker, RosterPanel, useMuteWhileTalking, useTrackStateBump, streamHasUsableVideo } from '@connorhoehn/ui-components/video';
 import { decodeArn, useLVSHangout } from '@connorhoehn/realtime-modules/client/video';
 import type { RosterParticipant } from '@connorhoehn/ui-components/video';
 import { useIdentityContext } from '../../contexts/IdentityContext';
@@ -105,85 +105,6 @@ function StreamVideo({
       className="h-full w-full object-cover"
     />
   );
-}
-
-/**
- * Compute whether a stream has at least one *paintable* video track.
- * A track is "usable" when it's live, enabled (sender hasn't track.enabled=false'd it),
- * and not muted (the wire isn't carrying frames).
- *
- * Chrome paints a black square when any of these are false but `<video>` is
- * still attached — this is what the user perceives as "Hank's tile is black
- * even though his camera is on".
- */
-function streamHasUsableVideo(stream: MediaStream | undefined | null): boolean {
-  if (!stream) return false;
-  const tracks = stream.getVideoTracks();
-  if (tracks.length === 0) return false;
-  return tracks.some(t => t.readyState === 'live' && t.enabled && !t.muted);
-}
-
-/**
- * Subscribe to a stream's video-track state changes (mute / unmute / ended,
- * plus addtrack / removetrack on the stream). Bumps an internal counter on
- * every transition so consumers can re-derive `streamHasUsableVideo` from
- * a fresh render. Also emits an info log on every transition so the bug
- * leaves a breadcrumb in the console (per ticket requirement).
- */
-function useTrackStateBump(stream: MediaStream | undefined | null, participantLabel: string): number {
-  const [bump, setBump] = useState(0);
-  useEffect(() => {
-    if (!stream) return;
-    const log = (event: string, t: MediaStreamTrack) => {
-      console.info('[HangoutOverlay] remote track', event, {
-        participant: participantLabel,
-        kind: t.kind,
-        enabled: t.enabled,
-        muted: t.muted,
-        readyState: t.readyState,
-        id: t.id,
-      });
-      setBump(n => n + 1);
-    };
-    const onMute = (e: Event) => log('mute', e.target as MediaStreamTrack);
-    const onUnmute = (e: Event) => log('unmute', e.target as MediaStreamTrack);
-    const onEnded = (e: Event) => log('ended', e.target as MediaStreamTrack);
-    // Track tracks we've already wired so addtrack doesn't double-listen if
-    // the same track is re-announced.
-    const attached = new WeakSet<MediaStreamTrack>();
-    const attach = (t: MediaStreamTrack) => {
-      if (attached.has(t)) return;
-      attached.add(t);
-      t.addEventListener('mute', onMute);
-      t.addEventListener('unmute', onUnmute);
-      t.addEventListener('ended', onEnded);
-    };
-    // Initial pass — any video tracks already present at mount.
-    for (const t of stream.getVideoTracks()) attach(t);
-    // Inbound WebRTC tracks arrive via `addtrack` AFTER mount, and start in
-    // `muted: true`. Without attaching mute/unmute listeners to the new
-    // track, the eventual `unmute` (when RTP packets actually decode) is
-    // never observed → `streamHasUsableVideo` stays false → avatar
-    // fallback sticks even though video is live.
-    const onAdd = (e: Event) => {
-      const t = (e as MediaStreamTrackEvent).track;
-      if (t && t.kind === 'video') attach(t);
-      setBump(n => n + 1);
-    };
-    const onRemove = () => setBump(n => n + 1);
-    stream.addEventListener('addtrack', onAdd);
-    stream.addEventListener('removetrack', onRemove);
-    return () => {
-      for (const t of stream.getVideoTracks()) {
-        t.removeEventListener('mute', onMute);
-        t.removeEventListener('unmute', onUnmute);
-        t.removeEventListener('ended', onEnded);
-      }
-      stream.removeEventListener('addtrack', onAdd);
-      stream.removeEventListener('removetrack', onRemove);
-    };
-  }, [stream, participantLabel]);
-  return bump;
 }
 
 /**
