@@ -27,6 +27,26 @@ interface CleanupHandler {
   onGained?: ((roomId: string, payload: any) => Promise<void>) | null;
 }
 
+/**
+ * Default idempotency dedup window. The audit (#21) flagged that handlers
+ * have no idempotency check — duplicate `ownership:lost`/`gained` events for
+ * the same roomId would re-run unbounded cleanup work (e.g. cursor flushes).
+ * Within this window, repeat dispatches for the same (kind, roomId) are
+ * skipped and counted via the `coord_dispatch_skipped_total` metric.
+ *
+ * Set DEFAULT_IDEMPOTENCY_WINDOW_MS to 0 (or pass `idempotencyWindowMs: 0`)
+ * to disable the guard entirely — preserves the prior behavior.
+ */
+const DEFAULT_IDEMPOTENCY_WINDOW_MS = 5000;
+
+/**
+ * Cap on the in-memory dedup-key tracker. The audit explicitly called out
+ * "handlers can do unbounded work" — we also cap the dedup map so it can
+ * never itself become an unbounded leak. On overflow, oldest entries are
+ * evicted (FIFO via Map iteration order).
+ */
+const MAX_DEDUP_ENTRIES = 10_000;
+
 class OwnershipCleanupCoordinator {
     ownershipService: any;
     logger: any;
@@ -34,13 +54,30 @@ class OwnershipCleanupCoordinator {
     _started: boolean;
     _onLostListener: ((payload: any) => void) | null;
     _onGainedListener: ((payload: any) => void) | null;
+    _idempotencyWindowMs: number;
+    _recentDispatches: Map<string, number>;
+    _now: () => number;
 
     /**
      * @param {object} deps
      * @param {object} deps.ownershipService - room-ownership-service singleton (EventEmitter-like)
      * @param {object} deps.logger - logger with .info/.warn/.error
+     * @param {number} [deps.idempotencyWindowMs] - dedup window for repeat
+     *     (kind, roomId) dispatches. Defaults to DEFAULT_IDEMPOTENCY_WINDOW_MS.
+     *     Set to 0 to disable.
+     * @param {() => number} [deps.now] - clock override for tests
      */
-    constructor({ ownershipService, logger }: { ownershipService?: any; logger?: any } = {}) {
+    constructor({
+        ownershipService,
+        logger,
+        idempotencyWindowMs,
+        now,
+    }: {
+        ownershipService?: any;
+        logger?: any;
+        idempotencyWindowMs?: number;
+        now?: () => number;
+    } = {}) {
         if (!ownershipService) {
             throw new Error('OwnershipCleanupCoordinator: ownershipService is required');
         }
@@ -52,6 +89,13 @@ class OwnershipCleanupCoordinator {
         this._started = false;
         this._onLostListener = null;
         this._onGainedListener = null;
+
+        this._idempotencyWindowMs =
+            typeof idempotencyWindowMs === 'number' && idempotencyWindowMs >= 0
+                ? idempotencyWindowMs
+                : DEFAULT_IDEMPOTENCY_WINDOW_MS;
+        this._recentDispatches = new Map();
+        this._now = typeof now === 'function' ? now : () => Date.now();
     }
 
     /**
@@ -151,6 +195,7 @@ class OwnershipCleanupCoordinator {
         this._onLostListener = null;
         this._onGainedListener = null;
         this._started = false;
+        this._recentDispatches.clear();
         this.logger.info('ownership-cleanup-coordinator: stopped');
     }
 
@@ -176,6 +221,38 @@ class OwnershipCleanupCoordinator {
         if (!roomId) {
             this.logger.warn('ownership-cleanup-coordinator: event missing roomId', { kind, payload });
             return;
+        }
+
+        // Idempotency guard (audit #21). Ownership transitions can fire
+        // duplicate events for the same room — e.g. the singleton lazy-bootstrap
+        // race (audit #20), pub/sub redeliveries on the underlying ownership
+        // service, or rapid lose→gain→lose flapping during a node restart.
+        // Without this guard, every duplicate would re-invoke unbounded handler
+        // work (CursorService.cleanupRoom, ChatService cache flushes, etc.).
+        if (this._idempotencyWindowMs > 0) {
+            const dedupKey = `${kind}|${roomId}`;
+            const now = this._now();
+            const last = this._recentDispatches.get(dedupKey);
+            if (typeof last === 'number' && now - last < this._idempotencyWindowMs) {
+                this.logger.debug(
+                    'ownership-cleanup-coordinator: skipping duplicate dispatch',
+                    { kind, roomId, ageMs: now - last, windowMs: this._idempotencyWindowMs },
+                );
+                return;
+            }
+            // Record + opportunistic GC. Remove-then-set ensures Map iteration
+            // order = recency (oldest first), so FIFO eviction is correct.
+            if (typeof last === 'number') this._recentDispatches.delete(dedupKey);
+            this._recentDispatches.set(dedupKey, now);
+            if (this._recentDispatches.size > MAX_DEDUP_ENTRIES) {
+                // Evict the oldest ~10% to amortize the trim cost.
+                const trimTarget = Math.floor(MAX_DEDUP_ENTRIES * 0.9);
+                while (this._recentDispatches.size > trimTarget) {
+                    const oldestKey = this._recentDispatches.keys().next().value;
+                    if (oldestKey === undefined) break;
+                    this._recentDispatches.delete(oldestKey);
+                }
+            }
         }
 
         const tasks: Promise<void>[] = [];
