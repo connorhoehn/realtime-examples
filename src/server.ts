@@ -2526,7 +2526,10 @@ class DistributedWebSocketServer {
         // eslint-disable-next-line global-require
         const { getRoomOwnershipService } = require('./services/room-ownership-service');
         Promise.resolve()
-            .then(() => getRoomOwnershipService({ logger: this.logger }))
+            .then(() => getRoomOwnershipService({
+                logger: this.logger,
+                bootstrapOptions: { redisClient: this.redisPublisher },
+            }))
             .then((svc: any) => {
                 const registry = svc && svc.presenceRegistry ? svc.presenceRegistry : null;
                 if (!registry) {
@@ -2559,7 +2562,13 @@ class DistributedWebSocketServer {
         // eslint-disable-next-line global-require
         const { getRoomOwnershipService } = require('./services/room-ownership-service');
         Promise.resolve()
-            .then(() => getRoomOwnershipService({ logger: this.logger }))
+            .then(() => getRoomOwnershipService({
+                logger: this.logger,
+                // PR-W2.6 — RedisPeerRegister piggybacks on the gateway's
+                // existing Redis connection. Falls back to null cleanly
+                // when Redis isn't connected (e.g. standalone-mode boot).
+                bootstrapOptions: { redisClient: this.redisPublisher },
+            }))
             .then((svc: any) => {
                 // PR-W2.2: publish the resolved singleton to the late-bound
                 // ref so the CRDT snapshot ownership gate can consult it on

@@ -12,6 +12,7 @@
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const Logger = require('../utils/logger');
 import { IS_TEST_ENV } from 'distributed-core';
+import { RedisPeerRegister } from './redis-peer-register';
 
 /**
  * Returns true unless the WSG_ENABLE_OWNERSHIP_ROUTING flag is explicitly
@@ -136,6 +137,89 @@ function resolveMetricsRegistry(opts: any = {}, logger: any = null): any {
 function delay(ms: number): Promise<void> {
     if (!ms || ms <= 0) return Promise.resolve();
     return new Promise((r) => setTimeout(r, ms));
+}
+
+// ---------------------------------------------------------------------------
+// PR-W2.6 — Redis-backed peer register (seed discovery)
+// ---------------------------------------------------------------------------
+//
+// Construct + register a RedisPeerRegister when:
+//   - a Redis client is supplied via opts.redisClient, AND
+//   - the env name is resolvable (WSG_CLUSTER_ENV or NODE_ENV)
+//
+// At N=1 the register is OPTIONAL (so operators can still see this node
+// in Redis), at N>1 it's the live seed source. `register()` is fire-and-
+// fail-soft — a 200ms Redis hiccup must never wedge the boot path.
+//
+// DC gap: as of v0.36.x, the bootstrap accepts only a STATIC
+// `transport.seedNodes`. We snapshot `listPeers()` at boot time and
+// feed it into that array; live updates after boot rely on DC's gossip
+// once the first peer is reached. The register-only path additionally
+// keeps Redis warm so a future DC release with a `seedProvider` callback
+// can plug straight in.
+function resolvePeerRegisterEnv(opts: any = {}): string | null {
+    if (opts.peerRegisterEnv) return String(opts.peerRegisterEnv);
+    if (process.env.WSG_CLUSTER_ENV) return process.env.WSG_CLUSTER_ENV;
+    if (process.env.NODE_ENV) return process.env.NODE_ENV;
+    return null;
+}
+
+function resolvePeerRegisterTtl(opts: any = {}): number | undefined {
+    const v = opts.peerRegisterTtlSec != null ? opts.peerRegisterTtlSec : process.env.WSG_PEER_REGISTER_TTL_SEC;
+    const n = v != null ? Number(v) : NaN;
+    if (Number.isFinite(n) && n > 0) return Math.floor(n);
+    return undefined;
+}
+
+function resolveAdvertisedAddr(opts: any = {}): string | null {
+    if (opts.advertisedAddr) return String(opts.advertisedAddr);
+    if (process.env.WSG_ADVERTISED_ADDR) return process.env.WSG_ADVERTISED_ADDR;
+    if (process.env.POD_IP && process.env.WSG_PORT) {
+        return `${process.env.POD_IP}:${process.env.WSG_PORT}`;
+    }
+    return null;
+}
+
+async function tryCreatePeerRegister(
+    opts: any,
+    nodeId: string,
+    logger: any,
+): Promise<RedisPeerRegister | null> {
+    const redisClient = opts.redisClient || null;
+    if (!redisClient) {
+        logger.debug && logger.debug('RedisPeerRegister: no redisClient supplied; skipping');
+        return null;
+    }
+    const env = resolvePeerRegisterEnv(opts);
+    if (!env) {
+        logger.debug && logger.debug('RedisPeerRegister: no env resolvable; skipping');
+        return null;
+    }
+    const addr = resolveAdvertisedAddr(opts);
+    if (!addr) {
+        logger.debug && logger.debug('RedisPeerRegister: no advertisedAddr; skipping');
+        return null;
+    }
+    try {
+        const register = new RedisPeerRegister({
+            redisClient,
+            env,
+            nodeId,
+            advertisedAddr: addr,
+            ttlSec: resolvePeerRegisterTtl(opts),
+            logger,
+        });
+        // Fire-and-forget on the boot path — register() itself fails-soft
+        // inside. We `await` here only to surface the initial logging,
+        // but the underlying register is bounded by Redis client timeouts.
+        await register.register();
+        return register;
+    } catch (err: any) {
+        logger.warn && logger.warn('RedisPeerRegister construction/register failed (fail-soft)', {
+            error: err && err.message,
+        });
+        return null;
+    }
 }
 
 /**
@@ -282,6 +366,11 @@ async function bootstrapViaFacade({
 
     await rebalanceManager.start({ seedOwnership: true });
 
+    // PR-W2.6 — best-effort Redis peer register. At N=1 this is purely
+    // diagnostic (operators can see "yes this node is alive" via Redis);
+    // the cluster never reads the set in this path.
+    const peerRegister = await tryCreatePeerRegister(opts, nodeId, logger);
+
     logger.info && logger.info('Gateway cluster bootstrap complete (Cluster.create facade)', {
         nodeId,
         transport,
@@ -289,6 +378,7 @@ async function bootstrapViaFacade({
         tombstoneTTLMs,
         identityFile: identityFile || '(ephemeral)',
         peerMessaging: peerMessaging ? 'enabled' : 'disabled',
+        peerRegister: peerRegister ? 'enabled' : 'disabled',
     });
 
     let shuttingDown = false;
@@ -296,6 +386,15 @@ async function bootstrapViaFacade({
     async function shutdown(): Promise<void> {
         if (shuttingDown) return;
         shuttingDown = true;
+
+        // PR-W2.6 — unregister from the peer set BEFORE stopping gossip so
+        // newly-arriving pods don't try to seed off a node that's already
+        // tearing down. Best-effort: failures here don't block teardown.
+        if (peerRegister) {
+            try { await peerRegister.unregister(); } catch (err: any) {
+                logger.warn && logger.warn('peerRegister.unregister() failed', { error: err && err.message });
+            }
+        }
 
         logger.info && logger.info('Cluster shutdown: phase 1 — clusterManager.stop() (LEAVING gossip)', { nodeId });
         try {
@@ -344,6 +443,8 @@ async function bootstrapViaFacade({
         // Configured size, surfaced so the readiness probe can know
         // whether the peer-count gate applies (size > 1).
         expectedClusterSize: 1,
+        // PR-W2.6 — surface for operator diagnostics + future DC seedProvider.
+        peerRegister,
         shutdown,
     };
 }
@@ -445,18 +546,49 @@ async function bootstrapViaCreateCluster({
     }
     await rebalanceManager.start({ seedOwnership: true });
 
+    // PR-W2.6 — register this node in the Redis peer set AFTER the
+    // cluster has converged + we know our final nodeId. The set is the
+    // live seed-discovery source for future pods that boot after this
+    // one. Fails-soft on Redis errors (boot must never wedge).
+    //
+    // Snapshot of pre-existing peers BEFORE our own register would let us
+    // feed `transport.seedNodes` for the initial dial, but the current
+    // createCluster() call signature doesn't accept a `seedNodes` override
+    // (it builds a fresh in-test cluster). The static seed-list path stays
+    // env-var driven for now; live discovery is enabled via `listPeers()`
+    // surfaced on the bootstrap return value.
+    const peerRegister = await tryCreatePeerRegister(opts, nodeId, logger);
+    if (peerRegister) {
+        try {
+            const peers = await peerRegister.listPeers();
+            logger.info && logger.info('RedisPeerRegister: live peer snapshot', {
+                env: resolvePeerRegisterEnv(opts),
+                count: peers.length,
+            });
+        } catch { /* best-effort */ }
+    }
+
     logger.info && logger.info('Gateway cluster bootstrap complete (createCluster size>1)', {
         nodeId,
         transport,
         size,
         tombstoneTTLMs,
         identityFile: identityFile || '(ephemeral)',
+        peerRegister: peerRegister ? 'enabled' : 'disabled',
     });
 
     let shuttingDown = false;
     async function shutdown(): Promise<void> {
         if (shuttingDown) return;
         shuttingDown = true;
+
+        // PR-W2.6 — unregister before leaving gossip so new pods don't
+        // dial a draining node.
+        if (peerRegister) {
+            try { await peerRegister.unregister(); } catch (err: any) {
+                logger.warn && logger.warn('peerRegister.unregister() failed', { error: err && err.message });
+            }
+        }
 
         logger.info && logger.info('Cluster shutdown: phase 1 — stopping primary node (LEAVING gossip)', { nodeId });
         try {
@@ -502,6 +634,12 @@ async function bootstrapViaCreateCluster({
         // server.ts can wire it into NodeManager.attachClusterManager().
         clusterManager,
         expectedClusterSize: size,
+        // PR-W2.6 — live peer source. SeedDiscovery consumers can call
+        // `peerRegister.listPeers()` at any moment. DC's current API only
+        // accepts a static seed array at create time (gap doc'd inline);
+        // the register-only path stays useful for operator diagnostics
+        // + a future DC seedProvider hook.
+        peerRegister,
         shutdown,
     };
 }
