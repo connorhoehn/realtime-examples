@@ -336,6 +336,14 @@ async function bootstrapViaFacade({
         peerMessaging,
         presenceRegistry,
         cluster,
+        // PR-W1.5 follow-up: surface the underlying ClusterManager so
+        // server.ts can wire it into NodeManager.attachClusterManager() for
+        // the readiness probe gate. The Cluster facade in size===1 path
+        // exposes it as `cluster.clusterManager`.
+        clusterManager,
+        // Configured size, surfaced so the readiness probe can know
+        // whether the peer-count gate applies (size > 1).
+        expectedClusterSize: 1,
         shutdown,
     };
 }
@@ -395,6 +403,10 @@ async function bootstrapViaCreateCluster({
     const nodeId: string = primaryHandle.id;
     const cluster = primaryHandle.getCluster();
     const peerMessaging = primaryHandle.peer || null;
+    // PR-W1.5 follow-up: surface the primary node's ClusterManager so the
+    // readiness probe can gate on `state === 'joined'` + peer visibility.
+    // size > 1 path takes the cluster's primary-node manager.
+    const clusterManager = (cluster && cluster.clusterManager) || null;
 
     const registry = EntityRegistryFactory.create({
         type: 'crdt',
@@ -486,6 +498,10 @@ async function bootstrapViaCreateCluster({
         peerMessaging,
         presenceRegistry,
         cluster: null,
+        // PR-W1.5 follow-up: surface the primary node's ClusterManager so
+        // server.ts can wire it into NodeManager.attachClusterManager().
+        clusterManager,
+        expectedClusterSize: size,
         shutdown,
     };
 }

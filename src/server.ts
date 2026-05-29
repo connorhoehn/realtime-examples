@@ -1234,6 +1234,12 @@ class DistributedWebSocketServer {
 
             if (req.url === '/health' && req.method === 'GET') {
                 this.handleHealthCheck(req, res);
+            } else if (req.url === '/ready' && req.method === 'GET') {
+                // Kubernetes-style readiness probe (PR-W1.5 follow-up).
+                // O(1) memory lookup — does NOT issue Redis/DDB/peer RPCs.
+                // The ALB target group polls this; /health remains the
+                // liveness-style deep-check probe.
+                this.handleReadinessProbe(req, res);
             } else if (req.url === '/cluster' && req.method === 'GET') {
                 this.handleClusterInfo(req, res);
             } else if (req.url === '/stats' && req.method === 'GET') {
@@ -1812,6 +1818,61 @@ class DistributedWebSocketServer {
         return `client_${Date.now()}_${crypto.randomBytes(8).toString('hex')}`;
     }
 
+    /**
+     * Kubernetes-style readiness probe (PR-W1.5 follow-up).
+     *
+     * Synchronous, O(1) memory lookup — does NOT issue Redis/DDB/peer
+     * RPCs. The ALB target group consumes this to decide when the pod
+     * can accept WS upgrades. Returns:
+     *   200 + {"ready":true,...}   when the readiness gate is open
+     *   503 + {"ready":false,...}  otherwise (boot, cluster joining,
+     *                              no peers visible at N>1)
+     *
+     * Distinct from /health, which runs deep checks (Redis ping, DDB
+     * DescribeTable, cluster membership snapshot) and serves the
+     * liveness role. /health is allowed to do I/O; /ready must not.
+     *
+     * State machine the gate encodes:
+     *   idle      — nodeManager not yet constructed
+     *               (httpServer is up before initialize() finishes)
+     *   connecting — clusterManager attached, state ∈ {joining}
+     *   joined    — clusterManager.state === 'joined' but at N>1 no
+     *               other peers visible yet
+     *   ready     — joined AND (N===1 OR ≥1 other peer visible)
+     */
+    handleReadinessProbe(_req: any, res: any): void {
+        const nm = this.nodeManager;
+        // Probe is conservative: pre-NodeManager construction (very early
+        // boot) we report not-ready so the LB keeps the pod out of
+        // rotation until the gate is actually wired.
+        const ready = nm && typeof nm.readinessProbeReady === 'function'
+            ? Boolean(nm.readinessProbeReady())
+            : false;
+        const body: Record<string, any> = {
+            ready,
+            nodeId: nm && nm.nodeId ? nm.nodeId : null,
+            httpReady: nm ? Boolean(nm._httpReady) : false,
+            clusterManagerWired: nm ? nm._clusterManager !== null : false,
+            expectedClusterSize: nm ? nm._expectedClusterSize : null,
+        };
+        // Include the cluster state when available — useful when /ready is
+        // 503 and an operator wants to know *why* without grepping logs.
+        if (nm && nm._clusterManager) {
+            try {
+                const s = typeof nm._clusterManager.state === 'function'
+                    ? nm._clusterManager.state()
+                    : nm._clusterManager.state;
+                body.clusterState = s || null;
+            } catch (err: any) {
+                body.clusterState = 'error';
+                body.clusterStateError = err && err.message;
+            }
+        }
+        const code = ready ? 200 : 503;
+        res.writeHead(code, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(body));
+    }
+
     async handleHealthCheck(req: any, res: any): Promise<void> {
         if (!this._healthHandler) {
             const HEARTBEAT_STALE_MS = 30_000;
@@ -1819,6 +1880,30 @@ class DistributedWebSocketServer {
                 service: 'gateway',
                 version: process.env.SERVICE_VERSION || '0.1.0',
                 checks: [
+                    {
+                        // PR-W1.5 follow-up: gate the deep health probe on the
+                        // O(1) readiness predicate. When the node hasn't yet
+                        // joined the cluster (or N>1 + no peers visible) we
+                        // surface a 503 — same as the new /ready route — so
+                        // existing /health consumers (ALB, K8s) keep the pod
+                        // out of rotation during boot/drain. Steady-state
+                        // returns ok in <1µs.
+                        name: 'readiness-probe',
+                        check: async () => {
+                            const nm = this.nodeManager;
+                            const ready = nm && typeof nm.readinessProbeReady === 'function'
+                                ? Boolean(nm.readinessProbeReady())
+                                : false;
+                            return {
+                                ok: ready,
+                                details: {
+                                    httpReady: nm ? Boolean(nm._httpReady) : false,
+                                    clusterManagerWired: nm ? nm._clusterManager !== null : false,
+                                    expectedClusterSize: nm ? nm._expectedClusterSize : null,
+                                },
+                            };
+                        },
+                    },
                     {
                         name: 'redis',
                         check: async () => {
@@ -2489,6 +2574,20 @@ class DistributedWebSocketServer {
                     this.messageRouter.attachRoomOwnership(svc);
                 }
 
+                // PR-W1.5 follow-up: hand the ClusterManager + the configured
+                // size to NodeManager so the readiness probe gate can know
+                // whether to wait for cluster JOIN + peer visibility. When
+                // the flag is off (`NullRoomOwnershipService`) both fields
+                // are null/1, and the probe collapses to the single-node
+                // HTTP-readiness gate.
+                if (this.nodeManager
+                    && typeof this.nodeManager.attachClusterManager === 'function') {
+                    this.nodeManager.attachClusterManager(
+                        svc && svc.clusterManager ? svc.clusterManager : null,
+                        svc && svc.expectedClusterSize ? svc.expectedClusterSize : 1,
+                    );
+                }
+
                 const peerMessaging = svc && typeof svc.getPeerMessaging === 'function'
                     ? svc.getPeerMessaging()
                     : null;
@@ -2760,8 +2859,18 @@ class DistributedWebSocketServer {
 
         await this.initialize();
 
+        // PR-W1.5 follow-up: flip the HTTP-ready bit AFTER initialize()
+        // completes so /ready (and the readiness-probe gate on /health)
+        // only turn green once the message-router, control-plane,
+        // services, and cluster-bootstrap (if enabled) have all settled.
+        // nodeManager is guaranteed to exist post-initialize.
+        if (this.nodeManager && typeof this.nodeManager.markHttpReady === 'function') {
+            this.nodeManager.markHttpReady(true);
+        }
+
         this.logger.info('✅ All services initialized');
         this.logger.info('Health check endpoint ready', { healthUrl: `http://localhost:${port}/health` });
+        this.logger.info('Readiness probe endpoint ready', { readyUrl: `http://localhost:${port}/ready` });
         this.logger.info('Node ID assigned', { nodeId: this.nodeManager.nodeId });
         this.logger.info('Enabled services', { services: config.server.enabledServices });
         this.logger.info('Redis status', { status: this.redisConnected ? 'Connected' : 'Standalone mode' });

@@ -47,6 +47,11 @@ class RoomOwnershipService extends EventEmitter {
     nodeId: string | null;
     peerMessaging: any;
     presenceRegistry: any;
+    // PR-W1.5 follow-up: DC ClusterManager + configured size, plumbed from
+    // bootstrap so server.ts can wire NodeManager's readiness probe gate
+    // without having to reach back into the cluster substrate.
+    clusterManager: any;
+    expectedClusterSize: number;
     logger: any;
     lastKnownOwnerMap: Map<string, string>;
     ownedRooms: Set<string>;
@@ -89,6 +94,8 @@ class RoomOwnershipService extends EventEmitter {
         nodeId,
         peerMessaging,
         presenceRegistry,
+        clusterManager,
+        expectedClusterSize,
         logger,
     }: {
         scope?: any;
@@ -98,6 +105,8 @@ class RoomOwnershipService extends EventEmitter {
         nodeId?: string;
         peerMessaging?: any;
         presenceRegistry?: any;
+        clusterManager?: any;
+        expectedClusterSize?: number;
         logger?: any;
     } = {}) {
         super();
@@ -112,6 +121,14 @@ class RoomOwnershipService extends EventEmitter {
         // here so server.js can hand it to PresenceService at startup without
         // re-bootstrapping anything.
         this.presenceRegistry = presenceRegistry || null;
+        // PR-W1.5 follow-up: pass-through references for the readiness probe
+        // gate. server.ts reads them and calls NodeManager.attachClusterManager
+        // once this singleton resolves.
+        this.clusterManager = clusterManager || null;
+        this.expectedClusterSize = Number.isFinite(expectedClusterSize as any)
+            && (expectedClusterSize as number) >= 1
+            ? Math.floor(expectedClusterSize as number)
+            : 1;
         this.logger = logger || new (Logger as any)('room-ownership-service');
 
         this.lastKnownOwnerMap = new Map();
@@ -399,6 +416,8 @@ class RoomOwnershipService extends EventEmitter {
 // ---------------------------------------------------------------------------
 class NullRoomOwnershipService extends EventEmitter {
     presenceRegistry: any;
+    clusterManager: any;
+    expectedClusterSize: number;
     logger: any;
 
     constructor({ logger }: { logger?: any } = {}) {
@@ -407,6 +426,12 @@ class NullRoomOwnershipService extends EventEmitter {
         // Mirrors RoomOwnershipService.presenceRegistry so server.js can read
         // this property uniformly without an `instanceof` check.
         this.presenceRegistry = null;
+        // PR-W1.5 follow-up: mirror RoomOwnershipService's readiness-probe
+        // pass-through fields. Null in the no-op singleton so server.ts's
+        // attachClusterManager() collapses to single-node legacy posture
+        // (HTTP-readiness gates the probe only).
+        this.clusterManager = null;
+        this.expectedClusterSize = 1;
     }
     isEnabled(): boolean { return false; }
     getPeerMessaging(): null { return null; }
@@ -484,6 +509,8 @@ async function getRoomOwnershipService(opts: { logger?: any; bootstrapOptions?: 
             nodeId: bootstrap.nodeId,
             peerMessaging: bootstrap.peerMessaging || null,
             presenceRegistry: bootstrap.presenceRegistry || null,
+            clusterManager: bootstrap.clusterManager || null,
+            expectedClusterSize: bootstrap.expectedClusterSize || 1,
             logger,
         });
         // Attach the shutdown helper so callers can tear down via the service.
