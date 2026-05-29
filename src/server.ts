@@ -61,7 +61,10 @@ import {
 
 // Realtime-fanout domain services
 import { ChatService } from '@connorhoehn/realtime-modules/chat';
-import { ChannelAwareChatStore } from './realtime-fanout/chat/adapters';
+import {
+    ChannelAwareChatStore,
+    OwnershipGatedChatStore,
+} from './realtime-fanout/chat/adapters';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const PresenceService = require('./realtime-fanout/presence-service') as any;
 // Gateway provides the authz hook + ownership-cleanup-coordinator wiring
@@ -79,6 +82,7 @@ import {
     DdbMetadataStore,
     RedisHotCache,
     OwnershipGatedSnapshotStore,
+    OwnershipGatedHotCache,
 } from './realtime-fanout/crdt/adapters';
 import { enforceChannelPermission } from './realtime-fanout/authz-interceptor';
 import { getOwnershipCleanupCoordinator } from './services/ownership-cleanup-coordinator';
@@ -363,14 +367,23 @@ class DistributedWebSocketServer {
             null  // Will set messageRouter reference after creation
         );
 
-        // Initialize message router with session service
+        // Initialize message router with session service.
+        // audit #15: pass WSG_CLUSTER_SIZE so getNextSequenceAsync() flips to
+        // the Redis `INCR channel:seq:<channel>` cluster-wide monotonic
+        // path at N>=2. At N=1 (the default and current dev/staging mode)
+        // the in-memory fast path stays verbatim.
+        const _clusterSizeRaw = Number(process.env.WSG_CLUSTER_SIZE);
+        const _routerClusterSize = Number.isFinite(_clusterSizeRaw) && _clusterSizeRaw >= 1
+            ? Math.floor(_clusterSizeRaw)
+            : 1;
         this.messageRouter = new MessageRouter(
             this.nodeManager,
             this.redisPublisher,
             this.redisSubscriber,
             this.logger,
             this.sessionService,
-            this.pubSub
+            this.pubSub,
+            { clusterSize: _routerClusterSize },
         );
 
         // Set messageRouter reference in session service for Redis health check
@@ -548,12 +561,40 @@ class DistributedWebSocketServer {
             // The reference is kept on this._channelAwareChatStore so the
             // control-plane subscriber can call registerChannelTable() when a
             // ChatRoom config arrives.
-            const chatStore = new ChannelAwareChatStore({
+            const channelAwareChatStore = new ChannelAwareChatStore({
                 ddbClient: this.dynamoClient,
                 defaultTableName: chatTableName,
                 logger: this.logger,
             });
-            this._channelAwareChatStore = chatStore;
+            this._channelAwareChatStore = channelAwareChatStore;
+            // PR-W2.9: wrap the per-channel router with the ownership gate.
+            // `ChatService.handleSendMessage` fires `chatStore.putMessage`
+            // on whichever gateway node received the inbound WS frame; under
+            // N>1 every non-owner that fields a `chat send` would issue a
+            // duplicate DDB write. The wrapper short-circuits those.
+            //
+            // The `isLocal` predicate consults the late-bound
+            // RoomOwnershipService singleton via `_roomOwnershipSvcRef.current`,
+            // matching the snapshot-store gate pattern. While the ref is null
+            // (early boot, or NullRoomOwnershipService) we fail OPEN — writes
+            // proceed, preserving the N=1 contract.
+            const chatOwnershipRef = this._roomOwnershipSvcRef;
+            const chatStore = new OwnershipGatedChatStore({
+                inner: channelAwareChatStore,
+                isLocal: (channelId: string) => {
+                    const svc = chatOwnershipRef.current;
+                    if (!svc || typeof svc.isEnabled !== 'function' || !svc.isEnabled()) {
+                        return true;
+                    }
+                    let owner: { isLocal?: boolean } | null = null;
+                    try { owner = svc.getOwner(channelId); } catch { owner = null; }
+                    return owner == null ? true : owner.isLocal !== false;
+                },
+                onSkip: (reason: 'not_owner') => {
+                    try { promMetrics.recordChatWriteSkipped(reason); } catch { /* metric must never break the send path */ }
+                },
+                logger: this.logger,
+            });
             const chatService: any = new ChatService({
                 messageRouter: this.messageRouter,
                 logger: this.logger,
@@ -756,7 +797,32 @@ class DistributedWebSocketServer {
                 ddbClient: this.dynamoClient,
                 tableName: ddbTableName(process.env.DYNAMODB_DOCUMENTS_TABLE || 'crdt-documents'),
             });
-            const hotCache = new RedisHotCache({ redisClient: this.redisPublisher });
+            // PR-W2.10: wrap the Redis hot cache with the ownership gate.
+            // The library writes the post-apply doc state to Redis after
+            // every CRDT update; under N>1 every replica racing the same
+            // key wastes Redis throughput and risks last-write-wins
+            // overwrites of the owner's view. The wrapper short-circuits
+            // writes from non-owner replicas while leaving reads/del
+            // pass-through (non-owners still serve hydrate from cache).
+            // Same fail-OPEN contract as the snapshot + chat gates.
+            const innerHotCache = new RedisHotCache({ redisClient: this.redisPublisher });
+            const hotCacheOwnershipRef = this._roomOwnershipSvcRef;
+            const hotCache = new OwnershipGatedHotCache({
+                inner: innerHotCache,
+                isLocal: (channelId: string) => {
+                    const svc = hotCacheOwnershipRef.current;
+                    if (!svc || typeof svc.isEnabled !== 'function' || !svc.isEnabled()) {
+                        return true;
+                    }
+                    let owner: { isLocal?: boolean } | null = null;
+                    try { owner = svc.getOwner(channelId); } catch { owner = null; }
+                    return owner == null ? true : owner.isLocal !== false;
+                },
+                onSkip: (reason: 'not_owner') => {
+                    try { promMetrics.recordCrdtHotCacheSkipped(reason); } catch { /* metric must never break the apply loop */ }
+                },
+                logger: this.logger,
+            });
             const crdtService = new CRDTService({
                 messageRouter: this.messageRouter,
                 snapshotStore,

@@ -75,6 +75,25 @@ const { JsonSchemaValidator } = require('distributed-core/messaging-queue') as {
 const CHANNEL_SEQUENCES_TTL_MS = 5 * 60 * 1000; // 5 min idle TTL
 const CHANNEL_SEQUENCES_SWEEP_INTERVAL_MS = 60 * 1000; // sweep every 60s
 
+// ---- audit #15 (sev-3): cluster-wide monotonic channel sequences ---------
+// At N>1 each node had its own in-memory `channelSequences` Map, so two
+// nodes broadcasting on the same channel emitted overlapping sequence
+// numbers — clients with reordering buffers saw duplicates. The fix is
+// `INCR channel:seq:<channel>` against Redis (atomic, cluster-wide).
+//
+// REDIS_SEQ_INCR_TIMEOUT_MS: bounded so a Redis spike (or transient
+// unavailability not yet caught by the health-monitor) can't stall the
+// publish path. INCR is ~sub-millisecond in steady-state; this timeout
+// is the spike circuit-breaker. On expiry we degrade to the in-memory
+// counter for this process and warn-log once.
+//
+// REDIS_SEQ_TTL_SECONDS: idle TTL for the Redis key so channels that
+// go quiet eventually evict from Redis as well as from the per-node
+// write-through cache (which the periodic sweeper handles separately).
+const REDIS_SEQ_INCR_TIMEOUT_MS = 50;
+const REDIS_SEQ_TTL_SECONDS = 60 * 60; // 1h
+const REDIS_SEQ_KEY_PREFIX = 'channel:seq:';
+
 // ---- Lane 2: cross-node clientId↔userId mirror topic ---------------------
 // Single dedicated Redis pub/sub channel for every node to learn about
 // authenticated client connects/disconnects on peer nodes. Keeps the sync
@@ -100,6 +119,24 @@ const USER_CLIENT_TOPIC = 'websocket:user-client:mirror';
 // At N=1 every match still resolves locally (no peer-send), so this flip
 // is observable only when N>1 ships. See .agent/MULTI-NODE-DESIGN.md §3
 // for the full rationale.
+//
+// IMPORTANT — scope of this gate (PR-W2.9 + PR-W2.10 follow-up, 2026-05-28):
+// OWNER_ROUTED_PREFIXES only governs the OUTBOUND fan-out (`sendToChannel`).
+// It does NOT route inbound WS service actions through the owner — e.g. a
+// `chat send` frame still triggers `ChatService.handleSendMessage` on the
+// receiving node, which calls `chatStore.putMessage` BEFORE the broadcast
+// hits this owner gate. Similarly, `crdt update` applies the Y.js update
+// to the receiver's local `state.ydoc` and writes the post-apply state to
+// the Redis hot cache, both BEFORE the broadcast.
+//
+// Persistence leaks from those WS handlers are closed at the adapter layer:
+//   - ChatStore writes  → OwnershipGatedChatStore  (PR-W2.9, 2026-05-28)
+//   - CRDT snapshots    → OwnershipGatedSnapshotStore (PR-W2.2)
+//   - CRDT hot cache    → OwnershipGatedHotCache    (PR-W2.10, 2026-05-28)
+//
+// In-memory `state.ydoc` apply on the receiving node is intentional — every
+// node mirrors the doc as a local read cache; the durable + hot writes are
+// gated so the source-of-truth replica is the owner.
 const OWNER_ROUTED_PREFIXES: readonly string[] = ['chat:', 'doc:', 'call:'];
 
 function isOwnerRoutedChannel(channel: string): boolean {
@@ -124,6 +161,16 @@ class MessageRouter {
   channelSequenceLastTouch: Map<string, number>;
   _channelSequencesTtlMs: number;
   _channelSequencesSweepIntervalMs: number;
+  // audit #15 (sev-3): cluster-wide INCR knobs. `_clusterSize` defaults
+  // to 1 so single-node deployments + every existing test (which never
+  // passes the new option) bypass the Redis path entirely. Flips to >=2
+  // wire on the Redis `INCR channel:seq:<channel>` cross-node monotonic
+  // path; see getNextSequenceAsync().
+  _clusterSize: number;
+  // Sticky for the process lifetime once the Redis INCR path fails for
+  // any reason — subsequent calls skip the Redis attempt and use the
+  // in-memory counter. Reset on the publisher's `ready` event.
+  _seqRedisDegraded: boolean;
   // Wave 8 Phase 1: was `ReturnType<typeof setInterval> | null`; swapped to DC's
   // PeriodicSweep primitive which provides overlap protection + unref + try/catch
   // internally. The field name + null sentinel are preserved so existing tests
@@ -196,7 +243,15 @@ class MessageRouter {
   // for the wiring.
   _userIdMirror: Map<string, string>;
 
-  constructor(nodeManager: any, redisPublisher: any, redisSubscriber: any, logger: any, sessionService: any = null, pubSub: any = null) {
+  constructor(
+    nodeManager: any,
+    redisPublisher: any,
+    redisSubscriber: any,
+    logger: any,
+    sessionService: any = null,
+    pubSub: any = null,
+    options: { clusterSize?: number } = {},
+  ) {
     this.nodeManager = nodeManager;
     this.redisPublisher = redisPublisher;
     this.redisSubscriber = redisSubscriber;
@@ -217,6 +272,14 @@ class MessageRouter {
     this._channelSequencesTtlMs = CHANNEL_SEQUENCES_TTL_MS;
     this._channelSequencesSweepIntervalMs = CHANNEL_SEQUENCES_SWEEP_INTERVAL_MS;
     this._channelSequencesSweepTimer = null;
+    // audit #15 (sev-3): cluster-wide INCR config. clusterSize<=1 OR no
+    // redisPublisher → in-memory fast path verbatim. Mirrors the gate
+    // RateLimiter.isRedisBacked() uses (PR-W2.5).
+    this._clusterSize = Number.isFinite(options.clusterSize as number)
+        && (options.clusterSize as number) >= 1
+            ? Math.floor(options.clusterSize as number)
+            : 1;
+    this._seqRedisDegraded = false;
 
     // Redis health tracking
     this.redisAvailable = true; // Assume Redis is available initially
@@ -653,12 +716,19 @@ class MessageRouter {
   }
 
   /**
-   * Get next monotonic sequence number for a channel.
+   * Get next monotonic sequence number for a channel — in-memory only.
    *
    * Also stamps the last-touch timestamp so the periodic sweeper
    * (`_sweepIdleChannelSequences`) can evict entries on send-only
    * channels — i.e. channels this node publishes to but never subscribes
    * to locally, which previously had no cleanup path.
+   *
+   * NOTE: this is the N=1 path. For N>1 the dispatch path calls
+   * `getNextSequenceAsync` instead so the counter is the atomic Redis
+   * `INCR channel:seq:<channel>` (audit #15 sev-3). The in-memory map
+   * remains as the per-node write-through cache + fallback for the
+   * degraded / standalone case, and the sweeper continues to keep it
+   * bounded for send-only publishers.
    */
   getNextSequence(channel: string): number {
     const current = this.channelSequences.get(channel) || 0;
@@ -666,6 +736,96 @@ class MessageRouter {
     this.channelSequences.set(channel, next);
     this.channelSequenceLastTouch.set(channel, Date.now());
     return next;
+  }
+
+  /**
+   * Whether the cluster-wide Redis INCR path is currently active.
+   *
+   * Requires:
+   *  - clusterSize >= 2 (N=1 stays on the in-memory fast path),
+   *  - a redisPublisher with INCR + EXPIRE support,
+   *  - Redis currently healthy (per setupRedisHealthMonitoring), and
+   *  - the sticky degrade flag NOT set (transient INCR failures pin
+   *    the limiter to in-memory until the next `ready` event).
+   *
+   * Exposed for tests and operator dashboards (mirror of
+   * RateLimiter.isRedisBacked() from PR-W2.5).
+   */
+  isSeqRedisBacked(): boolean {
+    return this._clusterSize >= 2
+        && this.redisPublisher != null
+        && this.redisAvailable === true
+        && this._seqRedisDegraded === false
+        && typeof this.redisPublisher.incr === 'function';
+  }
+
+  /**
+   * audit #15 (sev-3): cluster-wide monotonic sequence number for a
+   * channel via Redis `INCR channel:seq:<channel>`.
+   *
+   * Behavior:
+   *  - N=1 OR no Redis OR degraded: returns getNextSequence(channel)
+   *    verbatim — same per-node monotonic counter as before the fix.
+   *  - N>1 + Redis healthy: issues an atomic INCR with a tight timeout
+   *    (REDIS_SEQ_INCR_TIMEOUT_MS) so a Redis spike can't stall the
+   *    publish path. On success the value is also written through to
+   *    the local channelSequences map (cache for observability + so the
+   *    sweeper can still evict idle send-only entries on this node),
+   *    and a 1h EXPIRE is set on the key so quiet channels eventually
+   *    evict cluster-wide too.
+   *  - On any Redis error / timeout: sets _seqRedisDegraded (sticky for
+   *    the process until the next `ready` event), warn-logs once, and
+   *    falls back to the in-memory getNextSequence.
+   *
+   * Always stamps channelSequenceLastTouch so the per-node sweeper
+   * works identically in both paths.
+   */
+  async getNextSequenceAsync(channel: string): Promise<number> {
+    if (!this.isSeqRedisBacked()) {
+      return this.getNextSequence(channel);
+    }
+
+    const key = REDIS_SEQ_KEY_PREFIX + channel;
+    try {
+      const value: number = await withOperationTimeout(
+        async () => {
+          const raw = await this.redisPublisher.incr(key);
+          // Fire-and-forget EXPIRE — refreshes the idle TTL on every
+          // hit so an active channel keeps its sequence, and a quiet
+          // channel evicts after REDIS_SEQ_TTL_SECONDS of silence.
+          // Failure here is non-fatal: the key would just live until
+          // its prior TTL ran out.
+          if (typeof this.redisPublisher.expire === 'function') {
+            try { await this.redisPublisher.expire(key, REDIS_SEQ_TTL_SECONDS); }
+            catch (_expireErr) { /* non-fatal */ }
+          }
+          return Number(raw);
+        },
+        REDIS_SEQ_INCR_TIMEOUT_MS,
+      );
+
+      if (!Number.isFinite(value) || value < 1) {
+        // Defensive — INCR should always return a positive integer.
+        throw new Error(`INCR returned non-numeric: ${String(value)}`);
+      }
+
+      // Write-through to the per-node cache so:
+      //  (a) the sweeper can evict idle send-only entries on this node,
+      //  (b) the in-memory counter doesn't trail Redis if we later
+      //      degrade (next fallback call resumes near the cluster-wide
+      //      high-water mark, not from 1).
+      this.channelSequences.set(channel, value);
+      this.channelSequenceLastTouch.set(channel, Date.now());
+      return value;
+    } catch (err: any) {
+      // Spike or transient error — pin to in-memory for this process.
+      this._seqRedisDegraded = true;
+      this.logger.warn && this.logger.warn(
+        'channelSequences Redis INCR failed, falling back to in-memory',
+        { channel, error: err && err.message },
+      );
+      return this.getNextSequence(channel);
+    }
   }
 
   /**
@@ -929,11 +1089,14 @@ class MessageRouter {
               if (ownership && ownership.isLocal === false) {
                 const peerMessaging = svc.getPeerMessaging && svc.getPeerMessaging();
                 if (peerMessaging && typeof peerMessaging.sendToPeer === 'function') {
+                  // audit #15: cluster-wide INCR (Redis-backed at N>1,
+                  // in-memory fast path at N=1 / Redis-degraded).
+                  const ownerRoutedSeq = await this.getNextSequenceAsync(channel);
                   const peerPayload = buildChannelMessageEnvelope({
                     channel,
                     message,
                     fromNode: this.nodeManager.nodeId,
-                    seq: this.getNextSequence(channel),
+                    seq: ownerRoutedSeq,
                     excludeClientId,
                   });
                   try {
@@ -1042,11 +1205,14 @@ class MessageRouter {
             return;
           }
 
+          // audit #15: cluster-wide INCR (Redis-backed at N>1,
+          // in-memory fast path at N=1 / Redis-degraded).
+          const fanoutSeq = await this.getNextSequenceAsync(channel);
           const routedMessage = buildChannelMessageEnvelope({
             channel,
             message,
             fromNode: this.nodeManager.nodeId,
-            seq: this.getNextSequence(channel),
+            seq: fanoutSeq,
             excludeClientId,
             targetNodes,
           });
@@ -1235,6 +1401,10 @@ class MessageRouter {
     // Monitor redisPublisher ready state
     this.redisPublisher.on('ready', () => {
       this.redisAvailable = true;
+      // audit #15: clear the sticky degrade so the next getNextSequenceAsync
+      // call attempts the Redis INCR path again instead of remaining
+      // permanently on the in-memory fallback after a transient outage.
+      this._seqRedisDegraded = false;
       this.logger.info('Redis connection restored');
     });
 
@@ -1972,21 +2142,100 @@ class MessageRouter {
   }
 
   /**
-   * Send message to a local client
+   * Send message to a local client.
+   *
+   * Audit #14 (sev-4) — delivery-confirmation semantics. Three distinct
+   * drop classes are surfaced through `messages_dropped_total{reason}`:
+   *
+   *   - client_gone     : no entry in `localClients` for `clientId`. Most
+   *                       commonly a cross-node peer-fanout that lost the
+   *                       race against the client's local unregister.
+   *   - socket_state    : entry exists but `ws.readyState !== OPEN`
+   *                       (CONNECTING/CLOSING/CLOSED). The frame would be
+   *                       silently swallowed by `wsSend` upstream; we
+   *                       record the drop ourselves before that happens.
+   *   - serialize_error : `JSON.stringify` threw, or `ws.send` threw
+   *                       (typically EPIPE for a socket that died
+   *                       between the readyState check and the send).
+   *
+   * Returns `true` only when the frame was handed to the underlying socket
+   * without throwing. Note: this still does NOT confirm the frame was
+   * flushed to the network — a follow-up PR will wire `ws.send`'s optional
+   * callback parameter for that ack and (separately) a "delivery-failed"
+   * notification back to the publishing peer so the peer can release call-
+   * state without waiting for a sweeper. This PR's scope is bounded to
+   * drop detection + the bounded-reason counter.
    */
   sendToLocalClient(clientId: string, message: any): boolean {
     const client = this.localClients.get(clientId);
-    if (client && client.ws.readyState === 1) { // WebSocket.OPEN
-      try {
-        const messageStr = typeof message === 'string' ? message : JSON.stringify(message);
-        wsSend(client.ws, messageStr);
-        return true;
-      } catch (error: any) {
-        this.logger.error('Failed to send to local client', { clientId, errorMessage: error && error.message });
-        this._scheduleDeferredUnregister(clientId);
-      }
+    if (!client) {
+      // Audit #14: cross-node peer-fanout most often lands here when the
+      // target client just disconnected. Silent-drop today; now counted.
+      this._recordSendDrop('client_gone');
+      return false;
     }
-    return false;
+    // Audit #14: readyState gate moved out of the if-branch so we can
+    // record `socket_state` drops separately from `client_gone`. WebSocket
+    // constants: 0 CONNECTING, 1 OPEN, 2 CLOSING, 3 CLOSED.
+    if (client.ws.readyState !== 1) {
+      this._recordSendDrop('socket_state');
+      if (this.logger && typeof this.logger.debug === 'function') {
+        this.logger.debug('sendToLocalClient skipped — socket not OPEN', {
+          clientId, readyState: client.ws.readyState,
+        });
+      }
+      return false;
+    }
+    let messageStr: string;
+    try {
+      messageStr = typeof message === 'string' ? message : JSON.stringify(message);
+    } catch (serializeErr: any) {
+      // Audit #14: serialization throw is observable separately from
+      // socket-side failures. A circular ref or BigInt in the payload
+      // would land here.
+      this._recordSendDrop('serialize_error');
+      this.logger.error('Failed to serialize message for local client', {
+        clientId, errorMessage: serializeErr && serializeErr.message,
+      });
+      return false;
+    }
+    try {
+      // wsSend re-checks readyState internally (defense in depth against
+      // a CLOSING transition that fired between our gate above and this
+      // call); on any throw from the underlying ws.send we record a
+      // serialize_error drop. ws.send throws EPIPE / "not open" on a
+      // socket that died between the readyState check and the send.
+      wsSend(client.ws, messageStr);
+      return true;
+    } catch (error: any) {
+      // Audit #14: bucketed as `serialize_error` because the boundary
+      // between "socket died mid-send" and "frame too big / encoding
+      // error" can't be distinguished from ws.send's error shape alone.
+      // The reason-set is deliberately small to keep label cardinality
+      // bounded; adding a 4th `send_throw` bucket is a future call if
+      // operational data shows it's worth the surface area.
+      this._recordSendDrop('serialize_error');
+      this.logger.error('Failed to send to local client', { clientId, errorMessage: error && error.message });
+      this._scheduleDeferredUnregister(clientId);
+      return false;
+    }
+  }
+
+  /**
+   * Internal hook for audit #14 telemetry. Wrapped in a try/catch so a
+   * misconfigured/uninstalled metrics module never breaks the send path.
+   * The metrics module is required lazily (same pattern used for the
+   * recordPeerPublishFailure call sites above) so test files that stub
+   * out the registry keep working.
+   */
+  private _recordSendDrop(reason: 'client_gone' | 'socket_state' | 'serialize_error'): void {
+    try {
+      // eslint-disable-next-line global-require
+      const m = require('../observability/metrics');
+      if (m && typeof m.recordMessageDrop === 'function') {
+        m.recordMessageDrop(reason);
+      }
+    } catch (_metricsErr) { /* metrics optional */ }
   }
 
   /**
