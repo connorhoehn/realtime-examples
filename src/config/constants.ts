@@ -154,6 +154,12 @@ export const SESSION_TTL_SEC = 86400;
 /** Max sessions held in the local LRU cache. */
 export const SESSION_LRU_MAX = 10000;
 
+/**
+ * Max queued degraded-mode session writes that retry once Redis recovers.
+ * Bounded to cap memory under a long Redis outage. Audit #17.
+ */
+export const SESSION_DEGRADED_WRITE_QUEUE_MAX = 1000;
+
 // ---------------------------------------------------------------------------
 // Validation
 // ---------------------------------------------------------------------------
