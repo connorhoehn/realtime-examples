@@ -13,7 +13,7 @@ import {
   RecordingPlayer,
   type RecordingListItem,
 } from '@connorhoehn/ui-components/video';
-import { Avatar, Chip } from '@connorhoehn/ui-components';
+import { Avatar, Chip, PageHeader } from '@connorhoehn/ui-components';
 import { useIdentityContext } from '../contexts/IdentityContext';
 
 interface RecordingSummary {
@@ -210,26 +210,26 @@ export function RecordingsPage() {
 
   return (
     <div className="flex flex-col h-full bg-[var(--color-surface)] text-[var(--color-text-primary)]">
-      <header className="px-6 py-4 border-b border-[var(--color-border)]">
-        <h1 className="text-xl font-semibold">
-          {roomSlug ? <>Recordings · #{roomSlug}</> : 'Past Calls'}
-        </h1>
-        <p className="text-sm text-[var(--color-text-secondary)] mt-1">
-          {roomSlug ? (
-            <>
-              Recordings from this room.{' '}
+      <div className="px-6 py-4 border-b border-[var(--color-border)]">
+        <PageHeader
+          title={roomSlug ? `Recordings · #${roomSlug}` : 'Past Calls'}
+          description={
+            roomSlug
+              ? 'Recordings from this room.'
+              : 'Recordings of calls you participated in. Click one to play it back.'
+          }
+          actions={
+            roomSlug ? (
               <Link
                 to="/recordings"
-                className="text-[var(--color-accent)] hover:underline"
+                className="text-sm text-[var(--color-accent)] hover:underline"
               >
                 Clear filter
               </Link>
-            </>
-          ) : (
-            'Recordings of calls you participated in. Click one to play it back.'
-          )}
-        </p>
-      </header>
+            ) : undefined
+          }
+        />
+      </div>
       <div className="flex-1 flex min-h-0">
         <aside className="w-[340px] shrink-0 overflow-y-auto px-4 py-4 border-r border-[var(--color-border)]">
           <RecordingList
