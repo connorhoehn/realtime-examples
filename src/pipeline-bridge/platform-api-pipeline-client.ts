@@ -25,17 +25,14 @@
 //
 //   NOTE — pipelineId context for getRun / getHistory:
 //     platform-api's route is `GET /api/pipelines/:pipelineId/runs/:runId/history`.
-//     The gateway's PipelineService only passes `runId` to getHistory. We use '_'
-//     as the :pipelineId placeholder and rely on the platform-api bridge's
-//     `getHistory` implementation (which is keyed by runId alone in the DC
-//     PipelineModule). If platform-api adds strict :pipelineId validation, callers
-//     will need to supply it — leave a TODO below.
-//
-// TODO(platform-api): if /api/pipelines/:pipelineId/runs/:runId/history ever
-//   validates that :pipelineId matches the run record, the gateway must pass the
-//   real pipelineId through PipelineService.handleGetHistory and on to this
-//   method. For now '_' is safe because platform-api reads pipelineId only for
-//   audit context and does not validate it against the stored run.
+//     The gateway's PipelineService only passes `runId` to getHistory. To survive
+//     future platform-api changes that validate `:pipelineId` against the stored
+//     run, this client maintains a runId → pipelineId cache populated from
+//     `trigger()` (where pipelineId is known) and from `getRun()` responses
+//     (which include `pipelineId`). When the cache misses, we fall back to '_'
+//     as before — this matches the current platform-api behaviour, which only
+//     reads `:pipelineId` for the persistent-store fallback via
+//     `getStoredRun(pipelineId, runId)` and does not strictly validate it.
 
 // @ts-ignore — under tsc Node16 moduleResolution the file:-installed
 // @connorhoehn/service-runtime sibling lacks an `exports` map so TS can't
@@ -82,6 +79,17 @@ export class PlatformApiPipelineClient {
   private readonly baseUrl: string;
   private readonly log: any;
   private readonly fetchImpl: typeof fetch;
+  /**
+   * runId → pipelineId cache. Populated from trigger() (we know the
+   * pipelineId because the caller passed it) and from getRun() responses
+   * (the run snapshot carries `pipelineId`). Used by getRun + getHistory
+   * to send the real pipelineId when known instead of the '_' placeholder.
+   *
+   * Bounded to PIPELINE_ID_CACHE_LIMIT entries with naive FIFO eviction —
+   * this is best-effort context, not a correctness boundary.
+   */
+  private readonly pipelineIdByRunId: Map<string, string> = new Map();
+  private static readonly PIPELINE_ID_CACHE_LIMIT = 1024;
 
   constructor(opts: PlatformApiPipelineClientOpts) {
     if (!opts.platformApiUrl) throw new Error('PlatformApiPipelineClient: platformApiUrl required');
@@ -103,6 +111,32 @@ export class PlatformApiPipelineClient {
         '[platform-api-pipeline-client] SERVICE_AUTH_SECRET unset — outbound calls will be unsigned',
       );
     }
+  }
+
+  /**
+   * Remember the pipelineId associated with a runId so subsequent getRun /
+   * getHistory calls can supply it in the URL path rather than the '_'
+   * placeholder. Naive FIFO eviction keeps memory bounded.
+   *
+   * Visible for tests.
+   */
+  _rememberPipelineId(runId: string, pipelineId: string | undefined | null): void {
+    if (!runId || !pipelineId || pipelineId === '_') return;
+    if (this.pipelineIdByRunId.has(runId)) {
+      // Refresh insertion order so this entry survives eviction longer.
+      this.pipelineIdByRunId.delete(runId);
+    } else if (
+      this.pipelineIdByRunId.size >= PlatformApiPipelineClient.PIPELINE_ID_CACHE_LIMIT
+    ) {
+      const oldest = this.pipelineIdByRunId.keys().next().value;
+      if (oldest !== undefined) this.pipelineIdByRunId.delete(oldest);
+    }
+    this.pipelineIdByRunId.set(runId, pipelineId);
+  }
+
+  /** Look up the cached pipelineId for a runId, or '_' if unknown. */
+  private _pipelineIdFor(runId: string): string {
+    return this.pipelineIdByRunId.get(runId) || '_';
   }
 
   // --------------------------------------------------------------------------
@@ -145,6 +179,9 @@ export class PlatformApiPipelineClient {
         '[platform-api-pipeline-client] trigger response missing runId',
       );
     }
+    // Cache the pipelineId so getRun / getHistory can route to the real
+    // pipelineId path instead of the '_' placeholder.
+    this._rememberPipelineId(runId, pipelineId);
     return { runId };
   }
 
@@ -153,7 +190,8 @@ export class PlatformApiPipelineClient {
   // --------------------------------------------------------------------------
 
   async getRun(runId: string): Promise<any> {
-    const url = `${this.baseUrl}/api/pipelines/_/runs/${encodeURIComponent(runId)}`;
+    const pipelineIdSlug = encodeURIComponent(this._pipelineIdFor(runId));
+    const url = `${this.baseUrl}/api/pipelines/${pipelineIdSlug}/runs/${encodeURIComponent(runId)}`;
     const resp = await this.fetchImpl(url, {
       method: 'GET',
       headers: buildAuthHeaders(''),
@@ -168,7 +206,14 @@ export class PlatformApiPipelineClient {
       );
     }
 
-    return resp.json();
+    const run = (await resp.json()) as any;
+    // Run snapshot carries pipelineId — populate the cache so a subsequent
+    // getHistory() call for this runId can use the real pipelineId even
+    // when this process didn't originate the run via trigger().
+    if (run && typeof run === 'object' && typeof run.pipelineId === 'string') {
+      this._rememberPipelineId(runId, run.pipelineId);
+    }
+    return run;
   }
 
   // --------------------------------------------------------------------------
@@ -179,8 +224,9 @@ export class PlatformApiPipelineClient {
   // --------------------------------------------------------------------------
 
   async getHistory(runId: string, fromVersion: number = 0): Promise<any[]> {
+    const pipelineIdSlug = encodeURIComponent(this._pipelineIdFor(runId));
     const url =
-      `${this.baseUrl}/api/pipelines/_/runs/${encodeURIComponent(runId)}/history` +
+      `${this.baseUrl}/api/pipelines/${pipelineIdSlug}/runs/${encodeURIComponent(runId)}/history` +
       `?fromVersion=${encodeURIComponent(String(fromVersion))}`;
     const resp = await this.fetchImpl(url, {
       method: 'GET',
