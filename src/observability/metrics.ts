@@ -420,6 +420,53 @@ function recordOwnerHandoff(fromNodeId: any, toNodeId: any, roomClass: any): voi
     counter.inc();
 }
 
+// Audit #14 (sev-4) — sendToClient delivery-confirmation semantics.
+//
+// Prior to this counter, MessageRouter.sendToLocalClient silently dropped
+// frames whenever the underlying WebSocket was not in OPEN state (e.g. the
+// peer-published cross-node fan-out arrived after the local client had
+// already disconnected). The publisher node thought the message landed
+// because the Redis publish succeeded; the receiver node short-circuited
+// without telemetry. This counter restores the observability surface.
+//
+// Bounded cardinality:
+//   reason ∈ ALLOWED_MESSAGE_DROP_REASONS — classifier output for why the
+//            frame did not make it onto the wire. Three buckets today:
+//   - client_gone     : the clientId is no longer in localClients (most
+//                       commonly a cross-node fanout that lost the race
+//                       against the client's local unregister).
+//   - socket_state    : the ws exists and the entry exists, but readyState
+//                       is not OPEN (CONNECTING/CLOSING/CLOSED).
+//   - serialize_error : JSON.stringify threw, or ws.send itself threw
+//                       (typically EPIPE from a socket that died between
+//                       the readyState check and the send call).
+//
+// Unknown reasons are silently skipped — defensive posture matching the
+// other allow-listed counters in this module. The post-PR scope is a
+// "delivery-failed" notification back to the publishing peer (so the peer
+// can release call-state without waiting for a sweeper); that is NOT in
+// this counter's contract — it is observability-only.
+const ALLOWED_MESSAGE_DROP_REASONS: readonly string[] = Object.freeze([
+    'client_gone', 'socket_state', 'serialize_error',
+]);
+const messageDropCounters = new Map<string, any>();
+for (const reason of ALLOWED_MESSAGE_DROP_REASONS) {
+    messageDropCounters.set(
+        reason,
+        registry.counter(
+            'messages_dropped_total',
+            { ...BASE_LABELS, reason },
+            'Outbound frames dropped before reaching the client socket (per reason).',
+        ),
+    );
+}
+
+function recordMessageDrop(reason: string): void {
+    if (!ALLOWED_MESSAGE_DROP_REASONS.includes(reason)) return;
+    const counter = messageDropCounters.get(reason);
+    if (counter) counter.inc();
+}
+
 // PR-W2.7 — peer-publish failure telemetry. One counter per (topic, reason)
 // tuple; both labels are bounded by an allow-list.
 //   topic  ∈ ALLOWED_PEER_PUBLISH_TOPICS — the logical topic family being
@@ -902,4 +949,6 @@ export {
     classifyPeerPublishError,
     ALLOWED_PEER_PUBLISH_TOPICS,
     ALLOWED_PEER_PUBLISH_FAILURE_REASONS,
+    recordMessageDrop,
+    ALLOWED_MESSAGE_DROP_REASONS,
 };
