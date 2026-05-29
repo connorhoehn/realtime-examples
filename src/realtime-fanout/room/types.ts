@@ -204,6 +204,15 @@ export interface RoomConfig {
     occupancyDebounceMs?: number;
     /** Per-room member cap echoed in occupancy-delta `members[]`. Default 50. */
     maxMembersPerDelta?: number;
+    /**
+     * Cache TTL (ms) for getRoomOccupancyCount / getRoomMembers reads
+     * against RoomStateStore. Audit #8 — WS heartbeat handlers can call
+     * these dozens of times per second; the cache coalesces them into
+     * one Redis hit per slug per window. Default 250ms; set 0 to
+     * disable. Cache is invalidated on local mutation so writers see
+     * their own effects without waiting for TTL.
+     */
+    occupancyCacheTtlMs?: number;
 }
 
 /**

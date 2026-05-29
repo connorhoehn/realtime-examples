@@ -43,11 +43,17 @@ import {
     type RoomServerEvent,
     type RoomServiceOptions,
 } from './types';
-import type { RoomStateStore } from './RoomStateStore';
+import type { RoomStateStore, RoomMemberSnapshot } from './RoomStateStore';
 import * as metrics from '../../observability/metrics';
 
 const DEFAULT_DEBOUNCE_MS = 500;
 const DEFAULT_MAX_MEMBERS_PER_DELTA = 50;
+// Short-lived cache for occupancy reads (audit #8). Hot callers like WS
+// heartbeat handlers can poll getRoomOccupancyCount / getRoomMembers
+// many times per second; a small TTL coalesces those into one Redis hit
+// without making the count meaningfully stale (presence churn is on the
+// order of seconds, not milliseconds).
+const DEFAULT_OCCUPANCY_CACHE_TTL_MS = 250;
 
 /**
  * Derive an org label for the prometheus room metrics from a room slug.
@@ -80,13 +86,23 @@ export class RoomService {
 
     private occupancyDebounceMs: number;
     private maxMembersPerDelta: number;
+    private occupancyCacheTtlMs: number;
 
     /** Local per-room membership cache. Per-node only — peer-node members
      *  are reflected in RoomStateStore (Redis) and surfaced via
-     *  `listMembers(slug)` reads on demand for index snapshots. */
+     *  `listMembers(slug)` reads on demand for index snapshots. Kept as a
+     *  fast write path + single-node fallback when no state-store is
+     *  wired. Reads (getRoomOccupancyCount / getRoomMembers) prefer the
+     *  state-store for cluster-wide truth — see audit #8. */
     private activeRooms = new Map<string, Map<string, RoomMemberLocal>>();
     /** Reverse index: which rooms is each LOCAL client a member of. */
     private clientToRooms = new Map<string, Set<string>>();
+
+    /** Per-slug occupancy read cache: short-TTL'd memo of the last
+     *  state-store result. Keeps WS-heartbeat-rate callers from beating
+     *  on Redis. Cleared on local mutation so writers see their own
+     *  effects without waiting for the TTL. */
+    private occupancyCache = new Map<string, { at: number; count: number; members: RoomMemberSnapshot[] }>();
 
     /** Per-slug subscriber sets. */
     private roomSubscribers = new Map<string, Set<string>>();
@@ -117,6 +133,7 @@ export class RoomService {
         const config: RoomConfig = opts.config ?? {};
         this.occupancyDebounceMs = config.occupancyDebounceMs ?? DEFAULT_DEBOUNCE_MS;
         this.maxMembersPerDelta = config.maxMembersPerDelta ?? DEFAULT_MAX_MEMBERS_PER_DELTA;
+        this.occupancyCacheTtlMs = config.occupancyCacheTtlMs ?? DEFAULT_OCCUPANCY_CACHE_TTL_MS;
 
         // Subscribe to cross-node room events. Peer nodes publish their
         // local member-joined/member-left; we mirror into our own
@@ -149,6 +166,7 @@ export class RoomService {
             this.debounceTimer = null;
         }
         this.pendingDeltas.clear();
+        this.occupancyCache.clear();
     }
 
     /** Server invokes shutdown on every service; alias to dispose. */
@@ -356,6 +374,9 @@ export class RoomService {
                 this.logger.warn(`[RoomService] stateStore.addMember failed for ${slug}/${clientId}: ${e?.message ?? e}`);
             }
         }
+        // Invalidate the occupancy read cache for this slug so the next
+        // getRoomOccupancyCount / getRoomMembers caller sees the write.
+        this.occupancyCache.delete(slug);
 
         // Per-room fan-out — only when this is a genuinely new arrival
         // for (slug, clientId). Repeated `participant-state` envelopes
@@ -428,6 +449,9 @@ export class RoomService {
                 this.logger.warn(`[RoomService] stateStore.removeMember failed for ${slug}/${clientId}: ${e?.message ?? e}`);
             }
         }
+        // Invalidate cached occupancy for this slug — readers must not
+        // see a stale "client is still here" after disconnect cleanup.
+        this.occupancyCache.delete(slug);
 
         if (removed) {
             // Metric + structured log on actual transition (idempotent
@@ -506,6 +530,9 @@ export class RoomService {
         // Loop-suppression: ignore our own publishes.
         if (evt.sourceNodeId && this.nodeId && evt.sourceNodeId === this.nodeId) return;
         if (!evt.slug || !evt.clientId) return;
+        // A peer node's mutation invalidates our cached occupancy for
+        // this slug — next reader must re-query the state-store.
+        this.occupancyCache.delete(evt.slug);
         if (evt.verb === 'member-joined') {
             const envelope: RoomServerEvent = {
                 type: 'room',
@@ -624,28 +651,97 @@ export class RoomService {
     }
 
     private async computeOccupancyDelta(slug: string): Promise<RoomOccupancyDelta> {
-        // Prefer state-store (cluster-wide view); fall back to local maps.
-        if (this.stateStore) {
-            try {
-                const members = await this.stateStore.listMembers(slug);
-                const trimmed = members.slice(0, this.maxMembersPerDelta).map((m): RoomMemberRecord => ({
-                    userId: m.userId,
-                    displayName: m.displayName,
-                    participantId: m.participantId,
-                }));
-                return { slug, count: members.length, members: trimmed };
-            } catch (e: any) {
-                this.logger.warn(`[RoomService] state-store listMembers failed for ${slug}, falling back to local: ${e?.message ?? e}`);
-            }
-        }
-        const room = this.activeRooms.get(slug);
-        const members = room ? Array.from(room.values()) : [];
-        const trimmed = members.slice(0, this.maxMembersPerDelta).map((m): RoomMemberRecord => ({
+        // Audit #8: read off the cluster-wide source via the public
+        // accessor so single-node and N-node flush paths share one
+        // implementation. The accessor falls back to local maps on
+        // state-store error.
+        const snapshots = await this.getRoomMembers(slug);
+        const trimmed = snapshots.slice(0, this.maxMembersPerDelta).map((m): RoomMemberRecord => ({
             userId: m.userId,
             displayName: m.displayName,
             participantId: m.participantId,
         }));
-        return { slug, count: members.length, members: trimmed };
+        return { slug, count: snapshots.length, members: trimmed };
+    }
+
+    // -----------------------------------------------------------------
+    // Public occupancy accessors (audit #8 — cluster-wide truth)
+    // -----------------------------------------------------------------
+    //
+    // These methods are the canonical surface for "how many people are
+    // in room X". Under N>1 the local `activeRooms` map only contains
+    // clients connected to THIS node; aggregating off it produces
+    // per-node-only counts, which is the bug audit #8 calls out.
+    //
+    // RoomStateStore (Redis-backed when wired, in-memory otherwise) is
+    // the authoritative source. A short-TTL'd cache absorbs hot
+    // heartbeat-rate callers so we don't open a Redis round-trip on
+    // every WS frame.
+    //
+    // Single-node behaviour is preserved: with no state-store wired,
+    // these read directly off `activeRooms` and the cache is bypassed.
+
+    /**
+     * Get the current cluster-wide occupancy count for a room.
+     *
+     * Reads from RoomStateStore (authoritative). Falls back to the local
+     * activeRooms Map if the state-store throws OR if no state-store is
+     * wired (single-node deployment / tests). Result is memoised for up
+     * to `occupancyCacheTtlMs` (default 250ms) to keep WS-heartbeat-rate
+     * callers from hammering Redis.
+     */
+    async getRoomOccupancyCount(slug: string): Promise<number> {
+        if (!slug) return 0;
+        const snapshots = await this.getRoomMembers(slug);
+        return snapshots.length;
+    }
+
+    /**
+     * Get the full member list for a room, cluster-wide.
+     *
+     * Same semantics as getRoomOccupancyCount — state-store first,
+     * local-map fallback, short-TTL cache. The returned array is sorted
+     * by joinedAt ascending when the state-store implementation
+     * supports it (both InMemoryRoomStateStore and RedisRoomStateStore
+     * do today).
+     */
+    async getRoomMembers(slug: string): Promise<RoomMemberSnapshot[]> {
+        if (!slug) return [];
+        const now = Date.now();
+        const cached = this.occupancyCache.get(slug);
+        if (cached && now - cached.at < this.occupancyCacheTtlMs) {
+            return cached.members;
+        }
+        let members: RoomMemberSnapshot[] | null = null;
+        if (this.stateStore) {
+            try {
+                members = await this.stateStore.listMembers(slug);
+            } catch (e: any) {
+                this.logger.warn(`[RoomService] getRoomMembers state-store failed for ${slug}, falling back to local: ${e?.message ?? e}`);
+                members = null;
+            }
+        }
+        if (members === null) {
+            // No state-store wired, or state-store threw — return the
+            // local Map view. Under N>1 this is per-node only, which is
+            // the documented degraded path (audit #8 fall-back).
+            const room = this.activeRooms.get(slug);
+            if (!room) {
+                members = [];
+            } else {
+                members = Array.from(room.values()).map((m): RoomMemberSnapshot => ({
+                    clientId: m.clientId,
+                    userId: m.userId,
+                    displayName: m.displayName,
+                    participantId: m.participantId,
+                    joinedAt: 0,
+                }));
+            }
+        }
+        if (this.occupancyCacheTtlMs > 0) {
+            this.occupancyCache.set(slug, { at: now, count: members.length, members });
+        }
+        return members;
     }
 
     private async collectFullSnapshot(): Promise<RoomOccupancyDelta[]> {
