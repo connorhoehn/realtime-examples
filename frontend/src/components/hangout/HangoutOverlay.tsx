@@ -1291,10 +1291,20 @@ export function HangoutOverlay({
     };
   }, [open, isRoom, lobbyName, identityUserId, displayName, sendMessage]);
 
+  // Track the previously-logged error so we only console.error + schedule
+  // the auto-close ONCE per transition into the 'error' state. Without
+  // this guard, every parent re-render (which gives us a new `onClose`
+  // ref) re-fired this effect, spamming the console with 15+ identical
+  // [HangoutOverlay] call failed lines per failure.
+  const loggedErrorRef = useRef<string | null>(null);
+
   useEffect(() => {
     if (open && callState === 'error') {
       failedRef.current = true;
-      console.error('[HangoutOverlay] call failed:', error);
+      if (loggedErrorRef.current !== (error || '')) {
+        loggedErrorRef.current = error || '';
+        console.error('[HangoutOverlay] call failed:', error);
+      }
       // Previously auto-closed after 1500ms with no visible explanation —
       // users had no idea what failed. Now we keep the error Banner up
       // for 8s (long enough to read + dismiss) and the user can also
@@ -1304,6 +1314,7 @@ export function HangoutOverlay({
     }
     if (!open) {
       failedRef.current = false;
+      loggedErrorRef.current = null;
     }
   }, [open, callState, error, onClose]);
 
