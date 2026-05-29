@@ -56,6 +56,19 @@ import {
     type ParticipantStateBroadcast,
 } from './types';
 
+// withSpan from distributed-core — required via CommonJS so the lifted
+// module stays compatible with the consumer's tsconfig (matches the same
+// pattern in message-router.ts).
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { withSpan: _withSpan } = require('distributed-core') as {
+    withSpan: <T>(
+        name: string,
+        attrs: Record<string, string | number | boolean>,
+        fn: (span: { setAttribute: (k: string, v: string | number | boolean) => void }) => T | Promise<T>,
+        opts?: { tracerName?: string },
+    ) => Promise<T>;
+};
+
 /** Topic for cross-node disconnect notifications. Single dedicated
  *  channel keeps the topic surface minimal; the payload encodes who
  *  left and which call (when known). */
@@ -653,21 +666,55 @@ export class CallService {
     }
 
     async handleAction(clientId: string, action: string, data: CallInvite | null | undefined): Promise<void> {
-        try {
-            if (!ALLOWED_CALL_ACTIONS.has(action as CallAction)) {
-                this.sendError(clientId, `Unknown call action: ${action}`);
-                return;
-            }
-            const typedAction = action as CallAction;
-            if (!this.authorize(clientId, typedAction, data ?? {})) {
-                this.sendError(clientId, `Not authorized for call action: ${typedAction}`);
-                return;
-            }
-            return await this.handleCallEvent(clientId, typedAction, data);
-        } catch (error: any) {
-            this.logger.error(`Error handling call action ${action} for client ${clientId}:`, error);
-            this.sendError(clientId, 'Internal server error');
-        }
+        // Wrap the whole action in a per-verb span so the trace UI shows
+        // `call.invite` / `call.accepted` / etc. rather than just a single
+        // generic `ws.message.dispatch` span. Inner Redis / peer-fan-out /
+        // stateStore operations inherit this span and stitch cleanly under it.
+        // The error log on the catch path also gets the same span context.
+        return _withSpan(
+            `call.${action}`,
+            {
+                'rpc.method': 'handleAction',
+                'call.action': String(action),
+                'client.id': String(clientId),
+                'call.id': String((data && data.callId) ?? ''),
+                'call.lobby_name': String((data && data.lobbyName) ?? ''),
+            },
+            async (span) => {
+                try {
+                    if (!ALLOWED_CALL_ACTIONS.has(action as CallAction)) {
+                        span.setAttribute('call.outcome', 'unknown_action');
+                        this.sendError(clientId, `Unknown call action: ${action}`);
+                        return;
+                    }
+                    const typedAction = action as CallAction;
+                    if (!this.authorize(clientId, typedAction, data ?? {})) {
+                        span.setAttribute('call.outcome', 'unauthorized');
+                        this.sendError(clientId, `Not authorized for call action: ${typedAction}`);
+                        return;
+                    }
+                    await this.handleCallEvent(clientId, typedAction, data);
+                    span.setAttribute('call.outcome', 'ok');
+                } catch (error: any) {
+                    span.setAttribute('call.outcome', 'error');
+                    // Replace the bare `logger.error(msg, error)` call: the
+                    // CallLogger contract is `error(msg, error?)` where the
+                    // second arg is the error object. Surfacing callId +
+                    // lobbyName + action lets an operator grep the log for
+                    // a specific failed invite without correlating clientId
+                    // → callId across multiple lines.
+                    this.logger.error('[CallService] handleAction failed', {
+                        clientId,
+                        action,
+                        callId: (data && data.callId) ?? null,
+                        lobbyName: (data && data.lobbyName) ?? null,
+                        errorMessage: error && error.message ? error.message : String(error),
+                    });
+                    this.sendError(clientId, 'Internal server error');
+                }
+            },
+            { tracerName: 'gateway' },
+        );
     }
 
     async handleCallEvent(
@@ -1237,8 +1284,28 @@ export class CallService {
                     await Promise.resolve(
                         this.crossNodePubSub.publish(CROSS_NODE_DEPARTED_TOPIC, JSON.stringify(payload)),
                     );
+                    // Structured info log on successful publish: operators need
+                    // to trace a disconnect through the cluster ("did the peer
+                    // even hear about this departure?"). Without this line, the
+                    // only signal is a metric — you can't grep for the specific
+                    // call/client without the warn-on-error path firing. Logged
+                    // at info because cross-node departure is a state change,
+                    // not a hot-path per-message event (fires once per WS close
+                    // per active call — bounded).
+                    this.logger.info('[CallService] cross-node departure published', {
+                        topic: CROSS_NODE_DEPARTED_TOPIC,
+                        callId,
+                        departedClientId: clientId,
+                        callerId: callerIdForPayload || null,
+                        lobbyName: lobbyNameForPayload || null,
+                    });
                 } catch (e: any) {
-                    this.logger.warn(`CallService: cross-node departure publish failed: ${e?.message ?? e}`);
+                    this.logger.warn('[CallService] cross-node departure publish failed', {
+                        topic: CROSS_NODE_DEPARTED_TOPIC,
+                        callId,
+                        departedClientId: clientId,
+                        errorMessage: e?.message ?? String(e),
+                    });
                 }
             }
             this.forgetCall(callId);

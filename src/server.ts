@@ -29,7 +29,7 @@ const MetricsCollector = require('./utils/metrics-collector') as any;
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const promMetrics = require('./observability/metrics') as any;
 import { handlePostmortem, _internal as postmortemInternal } from './observability/postmortem';
-import { requireServiceAuthRawHttp, createShutdownManager, drainHttpServer } from '@connorhoehn/service-runtime';
+import { requireServiceAuthRawHttp, createShutdownManager, drainHttpServer, runWithRequestContext } from '@connorhoehn/service-runtime';
 import { matchApiRoute, dispatchApiRoute } from './realtime-fanout/api-routes';
 import { handleActiveCallsRequest } from './realtime-fanout/call/resume-route';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -1800,10 +1800,26 @@ class DistributedWebSocketServer {
                     data.correlationId = correlationId;
                 }
 
-                await withSpan(
-                    'ws.message.dispatch',
-                    { 'ws.service': service, 'ws.action': action },
-                    async () => serviceInstance.handleAction(clientId, action, data),
+                // Establish AsyncLocalStorage request context so any
+                // logger.* call inside the downstream service tree (CallService,
+                // PresenceService, ChatService …) auto-enriches with this
+                // WS frame's correlationId. The logger reads getCorrelationId()
+                // from service-runtime — without runWithRequestContext here,
+                // correlation IDs only show up on the top-level handleMessage
+                // log line, not on the inner Redis / peer / handler logs.
+                // Span name embeds service.action so per-verb traces (call.invite,
+                // chat.send …) are distinguishable in the trace UI.
+                await runWithRequestContext(
+                    { correlationId, startedAt: Date.now(), metadata: new Map() },
+                    () => withSpan(
+                        `ws.${service}.${action}`,
+                        {
+                            'ws.service': service,
+                            'ws.action': action,
+                            'ws.client_id': clientId,
+                        },
+                        async () => serviceInstance.handleAction(clientId, action, data),
+                    ),
                 );
 
                 const latency = Date.now() - startTime;
