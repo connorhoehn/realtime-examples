@@ -16,7 +16,7 @@
     "@aws-sdk/client-ivschat": "^3.1000.0",
     "@connorhoehn/event-catalog": "github:connorhoehnslalom/event-catalog#v0.3.48",
     "@connorhoehn/service-runtime": "github:connorhoehn/service-runtime#v0.2.4",
-    "distributed-core": "github:connorhoehn/distributed-core#distributed-core-v0.38.1",
+    "distributed-core": "github:connorhoehn/distributed-core#93e891f9d21a5ae3",
     "jsonwebtoken": "^9.0.3",
     "jwks-rsa": "^3.2.2",
     "lib0": "^0.2.117",
