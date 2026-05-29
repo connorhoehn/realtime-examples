@@ -32,6 +32,14 @@ vi.mock('@connorhoehn/ui-components/video', () => ({
   RosterPanel: () => null,
   useActiveSpeaker: () => ({ activeSpeakerId: null }),
   useMuteWhileTalking: () => false,
+  StreamVideo: () => null,
+  RemoteTileSlot: () => null,
+  CallingStatusPill: ({ show }: { show: boolean }) =>
+    show ? React.createElement('div', { 'data-testid': 'calling-pill' }) : null,
+  ReconnectingBanner: ({ show, label = 'Reconnecting…' }: { show: boolean; label?: string }) =>
+    show ? React.createElement('div', { 'data-testid': 'hangout-reconnecting-banner', role: 'status' }, label) : null,
+  MuteWhileTalkingToast: ({ show }: { show: boolean }) =>
+    show ? React.createElement('div', { 'data-testid': 'mute-while-talking-toast' }) : null,
 }));
 
 vi.mock('@connorhoehn/ui-components', () => ({

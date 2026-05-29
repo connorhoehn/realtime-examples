@@ -23,7 +23,16 @@ import {
 } from '@connorhoehn/ui-components/video';
 import { Avatar, EmptyState, IconButton } from '@connorhoehn/ui-components';
 import { useVideoCall } from '../../hooks/useVideoCall';
-import { useActiveSpeaker, RosterPanel, useMuteWhileTalking, useTrackStateBump, streamHasUsableVideo } from '@connorhoehn/ui-components/video';
+import {
+  useActiveSpeaker,
+  RosterPanel,
+  useMuteWhileTalking,
+  StreamVideo,
+  RemoteTileSlot,
+  CallingStatusPill,
+  ReconnectingBanner,
+  MuteWhileTalkingToast,
+} from '@connorhoehn/ui-components/video';
 import { decodeArn, useLVSHangout } from '@connorhoehn/realtime-modules/client/video';
 import type { RosterParticipant } from '@connorhoehn/ui-components/video';
 import { useIdentityContext } from '../../contexts/IdentityContext';
@@ -70,70 +79,6 @@ function safeDisplayName(
   if (state?.displayName && !UUID_RX.test(state.displayName)) return state.displayName;
   if (fallbackUserId && !UUID_RX.test(fallbackUserId)) return fallbackUserId;
   return fallback;
-}
-
-// Helper: wire a MediaStream into a <video> ref and yield the element for the
-// HangoutLayout `videoElement` slot. Manages the imperative srcObject set
-// outside the render loop (React doesn't pass MediaStream through the DOM
-// attribute system).
-function StreamVideo({
-  stream,
-  muted = false,
-  videoRef,
-}: {
-  stream: MediaStream;
-  muted?: boolean;
-  /** Optional external ref. Lets callers (PiPButton's getVideoElement) reach
-   *  the underlying <video> for OS-level Picture-in-Picture. */
-  videoRef?: React.MutableRefObject<HTMLVideoElement | null>;
-}) {
-  const ref = useRef<HTMLVideoElement>(null);
-  useEffect(() => {
-    const el = ref.current;
-    if (el && el.srcObject !== stream) el.srcObject = stream;
-    if (videoRef) videoRef.current = el;
-    return () => {
-      if (videoRef && videoRef.current === el) videoRef.current = null;
-    };
-  }, [stream, videoRef]);
-  return (
-    <video
-      ref={ref}
-      autoPlay
-      playsInline
-      muted={muted}
-      className="h-full w-full object-cover"
-    />
-  );
-}
-
-/**
- * Per-remote-tile slot. Owns the track-state subscription so each remote
- * gets its own listener (a single shared hook in the parent would fight
- * itself across N participants). Renders `<StreamVideo>` ONLY when the
- * sender's track is actually paintable; otherwise renders an Avatar
- * placeholder so the tile is never an empty black square.
- */
-function RemoteTileSlot({
-  stream,
-  displayName,
-  cameraOn,
-}: {
-  stream: MediaStream | undefined;
-  displayName: string;
-  cameraOn: boolean;
-}) {
-  // Re-render on track mute/unmute/ended so streamHasUsableVideo is fresh.
-  useTrackStateBump(stream, displayName);
-  const hasUsableVideo = streamHasUsableVideo(stream);
-  if (!cameraOn || !hasUsableVideo || !stream) {
-    return (
-      <div className="flex items-center justify-center w-full h-full bg-[var(--color-surface-inset,#0f172a)]">
-        <Avatar name={displayName} size={96} />
-      </div>
-    );
-  }
-  return <StreamVideo stream={stream} />;
 }
 
 interface HangoutSessionProps {
@@ -1103,15 +1048,10 @@ function HangoutSession({
               activeSpeakerId={activeSpeakerId}
               spotlightContent={spotlightContent}
             />
-            {isTargeted && realRemoteParticipants.length === 0 && !calleeAccepted && (
-              <div
-                data-testid="calling-pill"
-                data-call-status="calling"
-                className="pointer-events-none absolute left-1/2 top-3 -translate-x-1/2 whitespace-nowrap rounded-full bg-black/65 px-3 py-1.5 text-[13px] font-medium text-white"
-              >
-                Calling {ringingLabel || 'user'}…
-              </div>
-            )}
+            <CallingStatusPill
+              show={isTargeted && realRemoteParticipants.length === 0 && !calleeAccepted}
+              label={ringingLabel || 'user'}
+            />
             {/* Room mode — empty-room placeholder. Persistent rooms have
                 no inherent "calling" state (nobody is being rung), so
                 a solo occupant gets an encouraging share-the-link
@@ -1131,37 +1071,8 @@ function HangoutSession({
                 </div>
               </div>
             )}
-            {/* W9 — mute-nag toast. Floats above the layout, auto-
-                dismisses after 3s via useMuteWhileTalking. Click to
-                also dismiss (handler is the parent's setIsMuted toggle
-                — but for now passive: just a hint). */}
-            {showMuteNag && (
-              <div
-                className="pointer-events-none absolute bottom-4 left-1/2 z-20 -translate-x-1/2 whitespace-nowrap rounded-full bg-red-500/95 px-3.5 py-2 text-[13px] font-medium text-white shadow-lg"
-                role="alert"
-              >
-                You're muted — tap mic to unmute
-              </div>
-            )}
-            {/* Reconnecting banner — visible whenever the aggregate
-                connectionState reported by useLVSHangout flips to
-                'reconnecting' (publisher mid-debounce re-WHIP, or a
-                WHEP PC went disconnected/failed and the auto-recovery
-                path is mid-retry). Auto-dismisses when state flips
-                back to 'connected'. The 'failed' state surfaces via
-                the existing `error` path (sessionErrorReported effect
-                above), so we only need a banner for the transient
-                reconnecting window. Tailwind-only — no inline styles. */}
-            {connectionState === 'reconnecting' && (
-              <div
-                data-testid="hangout-reconnecting-banner"
-                className="pointer-events-none absolute left-1/2 top-3 z-20 -translate-x-1/2 rounded-full bg-amber-500/95 px-3 py-1.5 text-xs font-medium text-white shadow-lg whitespace-nowrap"
-                role="status"
-                aria-live="polite"
-              >
-                Reconnecting…
-              </div>
-            )}
+            <MuteWhileTalkingToast show={showMuteNag} />
+            <ReconnectingBanner show={connectionState === 'reconnecting'} />
             {/* W9 — PiP button in the top-right corner. Floats the
                 spotlight slot into an OS-level Picture-in-Picture
                 window so the call follows the user across tabs.
