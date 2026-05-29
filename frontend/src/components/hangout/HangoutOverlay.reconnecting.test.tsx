@@ -40,10 +40,7 @@ vi.mock('@connorhoehn/ui-components', () => ({
   IconButton: () => null,
 }));
 
-const mockUseHangoutEmbed = vi.fn();
-vi.mock('../../lib/video/useHangoutEmbed', () => ({
-  useHangoutEmbed: (opts: unknown) => mockUseHangoutEmbed(opts),
-}));
+const mockUseLVSHangout = vi.fn();
 
 vi.mock('../../hooks/useVideoCall', () => ({
   useVideoCall: () => ({
@@ -67,12 +64,17 @@ vi.mock('../../contexts/IdentityContext', () => ({
 
 // decodeArn lives in @connorhoehn/realtime-modules; HangoutOverlay only
 // uses it for the debug panel. Return a stable value so the panel (if
-// ever opened) renders deterministically.
+// ever opened) renders deterministically. useLVSHangout is also imported
+// from here post-shim-removal, so we route its calls through the mock fn.
 vi.mock('@connorhoehn/realtime-modules/client/video', async () => {
   const actual = await vi.importActual<Record<string, unknown>>(
     '@connorhoehn/realtime-modules/client/video',
   );
-  return { ...actual, decodeArn: () => 'arn:test:channel/abc' };
+  return {
+    ...actual,
+    decodeArn: () => 'arn:test:channel/abc',
+    useLVSHangout: (opts: unknown) => mockUseLVSHangout(opts),
+  };
 });
 
 import { HangoutOverlay } from './HangoutOverlay';
@@ -120,17 +122,17 @@ function renderOverlay() {
 describe('HangoutOverlay — reconnecting banner', () => {
   afterEach(() => {
     cleanup();
-    mockUseHangoutEmbed.mockReset();
+    mockUseLVSHangout.mockReset();
   });
 
   it('does NOT render the banner when connectionState is "connected"', () => {
-    mockUseHangoutEmbed.mockReturnValue(baseHookReturn('connected'));
+    mockUseLVSHangout.mockReturnValue(baseHookReturn('connected'));
     renderOverlay();
     expect(screen.queryByTestId('hangout-reconnecting-banner')).not.toBeInTheDocument();
   });
 
   it('renders a "Reconnecting…" banner when connectionState is "reconnecting"', () => {
-    mockUseHangoutEmbed.mockReturnValue(baseHookReturn('reconnecting'));
+    mockUseLVSHangout.mockReturnValue(baseHookReturn('reconnecting'));
     renderOverlay();
     const banner = screen.getByTestId('hangout-reconnecting-banner');
     expect(banner).toBeInTheDocument();
@@ -140,11 +142,11 @@ describe('HangoutOverlay — reconnecting banner', () => {
   });
 
   it('hides the banner again once connectionState flips back to "connected"', () => {
-    mockUseHangoutEmbed.mockReturnValue(baseHookReturn('reconnecting'));
+    mockUseLVSHangout.mockReturnValue(baseHookReturn('reconnecting'));
     const { rerender } = renderOverlay();
     expect(screen.getByTestId('hangout-reconnecting-banner')).toBeInTheDocument();
 
-    mockUseHangoutEmbed.mockReturnValue(baseHookReturn('connected'));
+    mockUseLVSHangout.mockReturnValue(baseHookReturn('connected'));
     rerender(
       <HangoutOverlay
         open

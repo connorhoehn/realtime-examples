@@ -7,7 +7,7 @@
 import { useState, useMemo, useRef, useEffect } from 'react';
 import type { DocumentMeta } from '../../types/document';
 import { useVideoCall } from '../../hooks/useVideoCall';
-import { useHangoutEmbed } from '../../lib/video/useHangoutEmbed';
+import { useLVSHangout } from '@connorhoehn/realtime-modules/client/video';
 import {
   VideoGrid,
   useActiveSpeaker,
@@ -171,7 +171,7 @@ function ActiveCallView({ stageToken, participantId, userId, onEndCall }: {
   const {
     participants, isJoined, isScreenSharing, error,
     toggleMute, toggleCamera, startScreenShare, stopScreenShare, leave,
-  } = useHangoutEmbed({ stageToken, userId, participantId });
+  } = useLVSHangout({ stageToken, userId, participantId });
 
   const { activeSpeakerId } = useActiveSpeaker({ participants });
 

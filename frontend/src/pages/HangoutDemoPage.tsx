@@ -22,7 +22,7 @@
 
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useVideoCall } from '../hooks/useVideoCall';
-import { useHangoutEmbed } from '../lib/video/useHangoutEmbed';
+import { useLVSHangout } from '@connorhoehn/realtime-modules/client/video';
 import { useActiveSpeaker } from '@connorhoehn/ui-components/video';
 import { HangoutLayout } from '@connorhoehn/ui-components/video';
 import type { HangoutLayoutParticipant } from '@connorhoehn/ui-components/video';
@@ -73,7 +73,7 @@ function ActiveHangout({ stageToken, participantId, userId, displayName, onLeave
     startScreenShare,
     stopScreenShare,
     leave,
-  } = useHangoutEmbed({ stageToken, userId, participantId });
+  } = useLVSHangout({ stageToken, userId, participantId });
 
   const [isMuted, setIsMuted] = useState(false);
   const [isCameraOn, setIsCameraOn] = useState(true);

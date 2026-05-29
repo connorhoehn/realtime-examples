@@ -23,9 +23,8 @@ import {
 } from '@connorhoehn/ui-components/video';
 import { Avatar, EmptyState, IconButton } from '@connorhoehn/ui-components';
 import { useVideoCall } from '../../hooks/useVideoCall';
-import { useHangoutEmbed } from '../../lib/video/useHangoutEmbed';
 import { useActiveSpeaker, RosterPanel, useMuteWhileTalking } from '@connorhoehn/ui-components/video';
-import { decodeArn } from '@connorhoehn/realtime-modules/client/video';
+import { decodeArn, useLVSHangout } from '@connorhoehn/realtime-modules/client/video';
 import type { RosterParticipant } from '@connorhoehn/ui-components/video';
 import { useIdentityContext } from '../../contexts/IdentityContext';
 import type { GatewayMessage } from '../../types/gateway';
@@ -328,7 +327,7 @@ function HangoutSession({
     stopScreenShare,
     leave,
     connectionState,
-  } = useHangoutEmbed({
+  } = useLVSHangout({
     stageToken,
     userId,
     participantId,
