@@ -78,6 +78,7 @@ import {
     DdbSnapshotStore,
     DdbMetadataStore,
     RedisHotCache,
+    OwnershipGatedSnapshotStore,
 } from './realtime-fanout/crdt/adapters';
 import { enforceChannelPermission } from './realtime-fanout/authz-interceptor';
 import { getOwnershipCleanupCoordinator } from './services/ownership-cleanup-coordinator';
@@ -189,6 +190,13 @@ class DistributedWebSocketServer {
     // Per-channel ChatStore router — allows operator-supplied tableName from
     // ChatRoom CRDs to override the global DYNAMODB_CHAT_TABLE default.
     _channelAwareChatStore: ChannelAwareChatStore | null;
+    // PR-W2.2: late-bound RoomOwnershipService handle. The CRDT snapshot
+    // gate consults this via a closure; it stays null until the singleton
+    // resolves in `_attachPeerMessagingWhenReady`, at which point all
+    // subsequent gate checks see an enabled service. A null ref means
+    // "fail-OPEN — write proceeds" which matches the single-node /
+    // pre-bootstrap contract.
+    _roomOwnershipSvcRef: { current: any | null };
     // wave20-d2: AdmissionGate backpressure — limits concurrent in-flight
     // WS upgrade + auth operations so a thundering-herd storm of new
     // connections cannot saturate the server before it can respond.
@@ -200,6 +208,10 @@ class DistributedWebSocketServer {
         this.messageRouter = null;
         this.sessionService = null;
         this.services = new Map();
+        // PR-W2.2: ref holder so the CRDT snapshot gate (constructed when the
+        // CRDTService is wired below) can read the singleton lazily once the
+        // ownership service finishes bootstrapping in the background.
+        this._roomOwnershipSvcRef = { current: null };
 
         // Validate required environment variables for authentication
         if (!process.env.COGNITO_REGION || !process.env.COGNITO_USER_POOL_ID) {
@@ -702,9 +714,43 @@ class DistributedWebSocketServer {
             // "used before declaration" errors here.
             // eslint-disable-next-line @typescript-eslint/no-var-requires
             const { tableName: ddbTableName } = require('./lib/ddb-table-name') as typeof import('./lib/ddb-table-name');
-            const snapshotStore = new DdbSnapshotStore({
+            const innerSnapshotStore = new DdbSnapshotStore({
                 ddbClient: this.dynamoClient,
                 tableName: ddbTableName(process.env.DYNAMODB_CRDT_TABLE || 'crdt-snapshots'),
+            });
+            // PR-W2.2: wrap the DDB snapshot store with the ownership gate.
+            // The Wave 4 lift moved CRDTService + SnapshotManager into
+            // @connorhoehn/realtime-modules/server, so we can't add a check
+            // inside the periodic writer loop without an RM bump. Instead the
+            // gateway-side adapter short-circuits non-owner writes here.
+            //
+            // The `isLocal` predicate consults the late-bound
+            // RoomOwnershipService singleton via `_roomOwnershipSvcRef.current`,
+            // which is populated by `_attachPeerMessagingWhenReady` once the
+            // cluster bootstrap finishes. While the ref is null (early boot,
+            // or when the cluster flag is off → NullRoomOwnershipService) we
+            // fail OPEN — writes proceed, matching the single-node contract.
+            const ownershipRef = this._roomOwnershipSvcRef;
+            const snapshotStore = new OwnershipGatedSnapshotStore({
+                inner: innerSnapshotStore,
+                isLocal: (channelId: string) => {
+                    const svc = ownershipRef.current;
+                    if (!svc || typeof svc.isEnabled !== 'function' || !svc.isEnabled()) {
+                        // No (real) ownership service wired → single-node /
+                        // disabled cluster → every node is its own owner.
+                        return true;
+                    }
+                    let owner: { isLocal?: boolean } | null = null;
+                    try { owner = svc.getOwner(channelId); } catch { owner = null; }
+                    // Strict false → skip. Null/undefined (room not yet
+                    // claimed in registry) → fail open so we never silently
+                    // black-hole snapshots when ownership tracking lags.
+                    return owner == null ? true : owner.isLocal !== false;
+                },
+                onSkip: (reason: 'not_owner') => {
+                    try { promMetrics.recordCrdtSnapshotSkipped(reason); } catch { /* metric must never break the loop */ }
+                },
+                logger: this.logger,
             });
             const metadataStore = new DdbMetadataStore({
                 ddbClient: this.dynamoClient,
@@ -2430,6 +2476,14 @@ class DistributedWebSocketServer {
         Promise.resolve()
             .then(() => getRoomOwnershipService({ logger: this.logger }))
             .then((svc: any) => {
+                // PR-W2.2: publish the resolved singleton to the late-bound
+                // ref so the CRDT snapshot ownership gate can consult it on
+                // every periodic write tick. Done before any attach calls so
+                // gate checks are unblocked at the earliest possible moment.
+                if (this._roomOwnershipSvcRef) {
+                    this._roomOwnershipSvcRef.current = svc || null;
+                }
+
                 if (svc && this.messageRouter
                     && typeof this.messageRouter.attachRoomOwnership === 'function') {
                     this.messageRouter.attachRoomOwnership(svc);

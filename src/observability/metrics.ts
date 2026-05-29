@@ -178,6 +178,35 @@ function recordCrdtSnapshot(outcome: string, source: string): void {
     if (counter) counter.inc();
 }
 
+// PR-W2.2 — CRDT snapshot ownership gate. Counts snapshot writes that the
+// gateway-side OwnershipGatedSnapshotStore short-circuited because the
+// local node is not the owner of the channel under multi-node deployment.
+// Bounded cardinality:
+//   reason ∈ { 'not_owner' }
+// The only legitimate skip reason today is "this replica does not own the
+// room"; if/when we add more (e.g. circuit-broken DDB), extend the allow-
+// list here. The realtime-modules SnapshotManager calls putSnapshot once
+// per channel per interval, so on an N-node cluster with one owner this
+// counter ticks (N-1) times per interval per active channel.
+const ALLOWED_SNAPSHOT_SKIP_REASONS: readonly string[] = Object.freeze(['not_owner']);
+const snapshotSkipCounters = new Map<string, any>();
+for (const reason of ALLOWED_SNAPSHOT_SKIP_REASONS) {
+    snapshotSkipCounters.set(
+        reason,
+        registry.counter(
+            'crdt_snapshot_writes_skipped_total',
+            { ...BASE_LABELS, reason },
+            'CRDT snapshot writes short-circuited by the gateway-side ownership gate (per reason).',
+        ),
+    );
+}
+
+function recordCrdtSnapshotSkipped(reason: string): void {
+    if (!ALLOWED_SNAPSHOT_SKIP_REASONS.includes(reason)) return;
+    const counter = snapshotSkipCounters.get(reason);
+    if (counter) counter.inc();
+}
+
 // Presence shadow-write counters (R3 quick win #4). Bounded cardinality:
 //   op      ∈ { 'write', 'release' }
 //   outcome ∈ { 'ok', 'fail' }
@@ -644,6 +673,8 @@ export {
     recordDisconnect,
     recordWritebackOutcome,
     recordCrdtSnapshot,
+    recordCrdtSnapshotSkipped,
+    ALLOWED_SNAPSHOT_SKIP_REASONS,
     recordPresenceShadow,
     recordActivityPublishFailure,
     recordClusterMemberCount,

@@ -6,6 +6,12 @@
 export { DdbSnapshotStore } from './DdbSnapshotStore';
 export type { DdbSnapshotStoreOpts } from './DdbSnapshotStore';
 
+export { OwnershipGatedSnapshotStore } from './OwnershipGatedSnapshotStore';
+export type {
+    OwnershipGatedSnapshotStoreOpts,
+    IsLocalFn,
+} from './OwnershipGatedSnapshotStore';
+
 export { DdbMetadataStore } from './DdbMetadataStore';
 export type { DdbMetadataStoreOpts } from './DdbMetadataStore';
 
