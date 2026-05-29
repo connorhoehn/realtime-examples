@@ -60,13 +60,54 @@ export interface CallInvite {
 }
 
 /**
+ * In-call broadcast payload for `participant-state` and `user-status` verbs.
+ * Distinct from CallInvite because the field set is different and
+ * load-bearing fields (participantId, callId, callerId, lobbyName) are NOT
+ * actually optional at the room-bridge call site — passing them via
+ * CallInvite + `as any` casts was masking missing-field bugs (see room
+ * occupancy index corruption in HangoutOverlay.tsx late-join rebroadcast).
+ *
+ * FE-emitted fields are still permitted via the index signature for forward-
+ * compat with new badges (e.g. handRaised) without a wire-protocol bump.
+ */
+export interface ParticipantStateBroadcast {
+    /** SFU participant id — required for room bridge dedup and tile mapping. */
+    participantId?: string;
+    /** Stable per-call identifier. */
+    callId?: string;
+    /** Originating user's id. */
+    callerId?: string;
+    /** Lobby scoping key (e.g. `room:<slug>` or `global-hangout`). */
+    lobbyName?: string;
+    /** Human-readable name for the grid tile. */
+    displayName?: string;
+    /** True when the peer's screen-share producer is live. */
+    screenSharing?: boolean;
+    /** True when the peer's camera is enabled. Undefined treated as true (legacy). */
+    cameraOn?: boolean;
+    /** True when the peer's mic is unmuted. Undefined treated as true (legacy). */
+    audioOn?: boolean;
+    /** For `user-status` verb: 'in-call' | 'left' | 'on-hold' etc. */
+    status?: string;
+    /** Legacy displayName source. */
+    callerName?: string;
+    /** Forward-compat for additional badges. */
+    [k: string]: unknown;
+}
+
+/** Type guard for participant-state / user-status payloads. */
+export function isParticipantStateBroadcast(p: unknown): p is ParticipantStateBroadcast {
+    return typeof p === 'object' && p !== null;
+}
+
+/**
  * Outbound envelope written to each recipient's WS. Shape is byte-faithful
  * to the gateway original so the FE banner code keeps working unchanged.
  */
 export interface CallEvent {
     type: 'call';
     action: CallAction | string;
-    data: CallInvite;
+    data: CallInvite | ParticipantStateBroadcast;
     /** ISO-8601 timestamp; generated at envelope-build time. */
     timestamp: string;
 }

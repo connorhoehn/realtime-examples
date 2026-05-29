@@ -41,6 +41,7 @@
 
 import {
     ALLOWED_CALL_ACTIONS,
+    isParticipantStateBroadcast,
     type ActiveCallState,
     type CallAction,
     type CallConfig,
@@ -52,6 +53,7 @@ import {
     type CallMessageRouter,
     type CallServiceOptions,
     type CallSweeperIsLeader,
+    type ParticipantStateBroadcast,
 } from './types';
 
 /** Topic for cross-node disconnect notifications. Single dedicated
@@ -704,17 +706,14 @@ export class CallService {
         ) {
             const slug = lobbyName.slice('room:'.length);
             if (slug) {
-                const userId = typeof payload.callerId === 'string' ? payload.callerId : '';
-                const participantId = typeof (payload as any).participantId === 'string'
-                    ? (payload as any).participantId
-                    : '';
-                const displayName = typeof (payload as any).displayName === 'string'
-                    ? (payload as any).displayName
-                    : (typeof payload.callerName === 'string' ? payload.callerName : '');
+                const state: ParticipantStateBroadcast = isParticipantStateBroadcast(payload) ? payload : {};
+                const userId = typeof state.callerId === 'string' ? state.callerId : '';
+                const participantId = typeof state.participantId === 'string' ? state.participantId : '';
+                const displayName = typeof state.displayName === 'string'
+                    ? state.displayName
+                    : (typeof state.callerName === 'string' ? state.callerName : '');
                 const dedupKey = `${slug}|${clientId}`;
-                const userStatus = typeof (payload as any).status === 'string'
-                    ? (payload as any).status
-                    : null;
+                const userStatus = typeof state.status === 'string' ? state.status : null;
                 if (action === 'user-status' && userStatus === 'left') {
                     if (this.roomMembershipMirrored.delete(dedupKey)) {
                         try {
@@ -723,6 +722,10 @@ export class CallService {
                             this.logger.warn(`[CallService→Room] handleMemberLeft failed for ${slug}/${clientId}: ${e?.message ?? e}`);
                         }
                     }
+                } else if (action === 'participant-state' && !participantId) {
+                    // Room bridge requires participantId to seed occupancy correctly.
+                    // Without it, RoomService indexes the wrong user and the grid drifts.
+                    this.logger.warn(`[CallService→Room] participant-state for room:${slug} missing participantId — skipping handleMemberJoined for ${clientId}`);
                 } else if (!this.roomMembershipMirrored.has(dedupKey)) {
                     this.roomMembershipMirrored.add(dedupKey);
                     try {
