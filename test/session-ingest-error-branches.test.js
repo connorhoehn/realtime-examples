@@ -68,7 +68,11 @@ describe('SessionService — updateSubscriptions Redis error', () => {
     // Create a session successfully first
     const token = await svc.createSession('c1', { userId: 'u1' });
 
-    // Now make setEx throw for the update call
+    // Audit #17: restoreSession (called inside updateSubscriptions) is
+    // Redis-first; mock get to return the persisted session so the resolve
+    // succeeds, then make the next setEx (the subscription persist) reject.
+    const stored = svc.localSessionStore.get(`session:${token}`);
+    redis.get.mockResolvedValueOnce(JSON.stringify(stored));
     redis.setEx.mockRejectedValueOnce(new Error('timeout'));
 
     const result = await svc.updateSubscriptions(token, ['room:1', 'room:2']);

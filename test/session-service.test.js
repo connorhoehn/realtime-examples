@@ -300,6 +300,11 @@ describe('SessionService', () => {
 
     it('updateSubscriptions logs warn and still returns true when Redis setEx throws', async () => {
       const token = await sessionService.createSession('client-1', { userId: 'u' });
+      // Audit #17: restoreSession is Redis-first; mock get to return the
+      // session so updateSubscriptions resolves the session, then make the
+      // subsequent setEx (the subscription persist) reject.
+      const stored = sessionService.localSessionStore.get(`session:${token}`);
+      mockRedisClient.get.mockResolvedValueOnce(JSON.stringify(stored));
       mockRedisClient.setEx.mockRejectedValueOnce(new Error('redis blip'));
       const ok = await sessionService.updateSubscriptions(token, ['ch-1', 'ch-2']);
       expect(ok).toBe(true);
@@ -322,8 +327,11 @@ describe('SessionService', () => {
       // No exception bubbled — promise resolved with a real token shape.
       expect(token).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
 
-      // Local LRU has the session and it's restorable.
-      mockRedisClient.get.mockResolvedValueOnce(null); // Redis still empty
+      // Audit #17: a clean Redis miss is now treated as authoritative (the
+      // cross-node invalidation propagation path). To confirm the LRU
+      // fallback under a real outage we must mark Redis unavailable so the
+      // restore takes the degraded path.
+      mockMessageRouter.redisAvailable = false;
       const restored = await sessionService.restoreSession(token);
       expect(restored).toBeTruthy();
       expect(restored.clientId).toBe('c-redis-down');

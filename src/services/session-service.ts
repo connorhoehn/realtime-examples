@@ -2,17 +2,35 @@
 import crypto from 'crypto';
 import { LRUCache } from 'lru-cache';
 import { withSpan } from 'distributed-core';
-import { SESSION_TTL_SEC, SESSION_LRU_MAX } from '../config/constants';
+import {
+  SESSION_TTL_SEC,
+  SESSION_LRU_MAX,
+  SESSION_DEGRADED_WRITE_QUEUE_MAX,
+} from '../config/constants';
 import { recordSessionRestoreOutcome } from '../observability/metrics';
 
 /**
- * SessionService manages client session tokens for reconnection support
+ * SessionService manages client session tokens for reconnection support.
  *
- * Provides:
- * - Session token generation with 24hr expiry
- * - Session restoration from Redis or local cache
- * - Subscription tracking within sessions
- * - Graceful degradation when Redis unavailable
+ * Audit #17 (sev-4-on-Redis-down): Redis is the SHARED source of truth for
+ * sessions across nodes. The local `LRUCache` is a per-node read cache only;
+ * it must never be authoritative when Redis is healthy. This guarantees that
+ * a client reconnecting to a different node after a token-refresh or pod
+ * reschedule does NOT face a forced re-auth race.
+ *
+ * Read semantics:
+ *   - When Redis is available: Redis-first → on hit, refresh LRU and return.
+ *     On Redis miss, return null (do NOT fall back to LRU; LRU may be stale).
+ *   - When Redis is unavailable (degraded): fall back to LRU + warn log,
+ *     so an in-flight reconnect on the same node still works.
+ *
+ * Write semantics:
+ *   - Write-through to both LRU and Redis. Redis errors are swallowed (warn
+ *     log) so callers never block on Redis. The failed write is enqueued on
+ *     a bounded retry queue; the next healthy Redis-touching call drains it.
+ *
+ * Invalidation:
+ *   - `destroySession()` removes from both Redis and LRU.
  */
 class SessionService {
   redis: any;
@@ -20,6 +38,9 @@ class SessionService {
   messageRouter: any;
   sessionTTL: number;
   localSessionStore: LRUCache<string, any>;
+  /** Bounded queue of pending Redis writes when Redis is down. Audit #17. */
+  degradedWriteQueue: Array<{ key: string; value: string; ttl: number }>;
+  degradedWriteQueueMax: number;
 
   constructor(redisClient: any, logger: any, messageRouter: any = null) {
     this.redis = redisClient;
@@ -31,6 +52,8 @@ class SessionService {
       ttl: this.sessionTTL * 1000,
       updateAgeOnGet: true, // Accessing a session refreshes its TTL
     });
+    this.degradedWriteQueue = [];
+    this.degradedWriteQueueMax = SESSION_DEGRADED_WRITE_QUEUE_MAX;
   }
 
   /**
@@ -59,20 +82,11 @@ class SessionService {
         const key = `session:${sessionToken}`;
         const value = JSON.stringify(sessionData);
 
-        // Always write to local cache (cache-aside pattern from 01-03)
+        // Write-through to local cache so same-node reconnects are fast.
         this.localSessionStore.set(key, sessionData);
 
-        // Try Redis if available
-        let redisOk = false;
-        if (this.isRedisAvailable()) {
-          try {
-            await this.redis.setEx(key, this.sessionTTL, value);
-            this.logger.debug('Session created in Redis', { sessionToken });
-            redisOk = true;
-          } catch (err) {
-            this.logger.warn('Redis unavailable, session cached locally only');
-          }
-        }
+        // Write-through to Redis (shared source of truth across nodes).
+        const redisOk = await this._writeRedis(key, value);
         span.setAttribute('session.redis.persisted', redisOk);
         return sessionToken;
       },
@@ -94,37 +108,66 @@ class SessionService {
       async (span) => {
         const key = `session:${sessionToken}`;
 
-        // Try Redis first if available
+        // Redis is the cross-node source of truth. When healthy, Redis's
+        // answer wins — including a CLEAN MISS (audit #17: an invalidation
+        // on another node must be visible here even if our LRU still has a
+        // stale copy). LRU only services reads when Redis ERRORS or is
+        // marked unavailable upstream.
         if (this.isRedisAvailable()) {
           try {
             const value = await this.redis.get(key);
+            // Opportunistically drain any queued degraded-mode writes now
+            // that Redis answered. Best-effort, fire-and-forget.
+            void this._drainDegradedQueue();
             if (value) {
-              const session = JSON.parse(value);
-              // Check expiry
-              if (session.expiresAt < Date.now()) {
-                await this.redis.del(key);
-                this.localSessionStore.delete(key);
-                this.logger.debug('Session expired', { sessionToken });
-                span.setAttribute('session.outcome', 'expired');
-                recordSessionRestoreOutcome('expired');
-                return null;
+              let session: any;
+              try {
+                session = JSON.parse(value);
+              } catch (parseErr) {
+                // Corrupted value in Redis — treat as Redis-error and let
+                // the LRU fallback path service the read so an in-flight
+                // user reconnect is not nuked by a single bad blob.
+                this.logger.warn('Redis error during session restore, checking local cache');
+                session = null;
               }
-              // Sync to local cache
-              this.localSessionStore.set(key, session);
-              this.logger.debug('Session restored from Redis', { sessionToken });
-              span.setAttribute('session.outcome', 'redis-hit');
-              // Emit both the tier-specific outcome and the success roll-up
-              // so operators can query either dimension.
-              recordSessionRestoreOutcome('redis_hit');
-              recordSessionRestoreOutcome('success');
-              return session;
+              if (session) {
+                // Check expiry
+                if (session.expiresAt < Date.now()) {
+                  await this.redis.del(key);
+                  this.localSessionStore.delete(key);
+                  this.logger.debug('Session expired', { sessionToken });
+                  span.setAttribute('session.outcome', 'expired');
+                  recordSessionRestoreOutcome('expired');
+                  return null;
+                }
+                // Sync to local cache
+                this.localSessionStore.set(key, session);
+                this.logger.debug('Session restored from Redis', { sessionToken });
+                span.setAttribute('session.outcome', 'redis-hit');
+                // Emit both the tier-specific outcome and the success roll-up
+                // so operators can query either dimension.
+                recordSessionRestoreOutcome('redis_hit');
+                recordSessionRestoreOutcome('success');
+                return session;
+              }
+            } else {
+              // Redis answered cleanly with no session for this key.
+              // Evict any stale LRU copy (cross-node invalidation
+              // propagation, audit #17) and return null.
+              this.localSessionStore.delete(key);
+              this.logger.debug('Session not found', { sessionToken });
+              span.setAttribute('session.outcome', 'miss');
+              recordSessionRestoreOutcome('miss');
+              return null;
             }
           } catch (err) {
             this.logger.warn('Redis error during session restore, checking local cache');
           }
         }
 
-        // Fallback to local cache (LRU cache handles TTL expiry automatically)
+        // Degraded fallback to local cache. Only reached when Redis is
+        // unavailable (router flag) or errored above. LRU built-in TTL
+        // handles expiry automatically.
         const session = this.localSessionStore.get(key);
         if (!session) {
           this.logger.debug('Session not found', { sessionToken });
@@ -169,19 +212,111 @@ class SessionService {
         const value = JSON.stringify(session);
 
         this.localSessionStore.set(key, session);
-
-        if (this.isRedisAvailable()) {
-          try {
-            await this.redis.setEx(key, this.sessionTTL, value);
-            this.logger.debug('Subscriptions updated in Redis for session', { sessionToken });
-          } catch (err) {
-            this.logger.warn('Redis unavailable, subscriptions updated locally only');
-          }
-        }
+        await this._writeRedis(key, value, 'subscriptions');
         return true;
       },
       { tracerName: 'gateway' },
     );
+  }
+
+  /**
+   * Destroy a session (logout, token rotation, explicit invalidation).
+   * Removes from both Redis and the local LRU. Safe to call when Redis is
+   * down — LRU eviction still happens; Redis DEL is best-effort.
+   * Audit #17.
+   * @param {string} sessionToken - Session token to destroy
+   * @returns {Promise<boolean>} True if any tier acknowledged the delete
+   */
+  async destroySession(sessionToken: string): Promise<boolean> {
+    return withSpan(
+      'session.destroySession',
+      {
+        'rpc.method': 'SessionService.destroySession',
+      },
+      async (span) => {
+        const key = `session:${sessionToken}`;
+        const hadLocal = this.localSessionStore.delete(key);
+        let redisOk = false;
+        if (this.isRedisAvailable()) {
+          try {
+            const r = await this.redis.del(key);
+            redisOk = Number(r) > 0;
+          } catch (err) {
+            this.logger.warn('Redis unavailable during session destroy, evicted locally only');
+          }
+        } else {
+          this.logger.warn('Redis unavailable during session destroy, evicted locally only');
+        }
+        span.setAttribute('session.redis.deleted', redisOk);
+        span.setAttribute('session.local.deleted', hadLocal);
+        return hadLocal || redisOk;
+      },
+      { tracerName: 'gateway' },
+    );
+  }
+
+  /**
+   * Write-through to Redis with degraded-mode queueing. Never throws.
+   * Returns true if the write was acknowledged by Redis.
+   * @private
+   */
+  async _writeRedis(key: string, value: string, kind: 'session' | 'subscriptions' = 'session'): Promise<boolean> {
+    const downMsg = kind === 'subscriptions'
+      ? 'Redis unavailable, subscriptions updated locally only'
+      : 'Redis unavailable, session cached locally only';
+    if (!this.isRedisAvailable()) {
+      this._enqueueDegradedWrite(key, value);
+      this.logger.warn(downMsg);
+      return false;
+    }
+    try {
+      await this.redis.setEx(key, this.sessionTTL, value);
+      this.logger.debug('Session persisted to Redis');
+      return true;
+    } catch (err) {
+      this._enqueueDegradedWrite(key, value);
+      this.logger.warn(downMsg);
+      return false;
+    }
+  }
+
+  /**
+   * Push a failed Redis write onto the bounded retry queue. Drops oldest
+   * when the queue is full so memory stays bounded under a long outage.
+   * @private
+   */
+  _enqueueDegradedWrite(key: string, value: string): void {
+    if (this.degradedWriteQueue.length >= this.degradedWriteQueueMax) {
+      this.degradedWriteQueue.shift(); // drop oldest
+    }
+    this.degradedWriteQueue.push({ key, value, ttl: this.sessionTTL });
+  }
+
+  /**
+   * Best-effort drain of the degraded-write queue. Called when a Redis read
+   * succeeds (signal that Redis is back). Stops on first failure to avoid
+   * cascading errors.
+   * @private
+   */
+  async _drainDegradedQueue(): Promise<void> {
+    if (this.degradedWriteQueue.length === 0) return;
+    if (!this.isRedisAvailable()) return;
+    const pending = this.degradedWriteQueue.splice(0);
+    for (let i = 0; i < pending.length; i++) {
+      const op = pending[i];
+      if (!op) continue;
+      try {
+        await this.redis.setEx(op.key, op.ttl, op.value);
+      } catch (err) {
+        // Redis flapped again; re-queue the remainder (from this op onward)
+        // at the front of the queue and bail. Subsequent writes will sit
+        // behind the unflushed ones for ordering stability.
+        this.degradedWriteQueue.unshift(...pending.slice(i));
+        this.logger.warn('Redis re-failed mid-drain; pending writes re-queued');
+        return;
+      }
+    }
+    this.logger.debug('Drained degraded-mode session write queue');
   }
 
   /**
