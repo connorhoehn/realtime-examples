@@ -207,6 +207,56 @@ function recordCrdtSnapshotSkipped(reason: string): void {
     if (counter) counter.inc();
 }
 
+// PR-W2.9 — ChatStore ownership gate. Counts chat-message persistence
+// writes that the gateway-side OwnershipGatedChatStore short-circuited
+// because the local node is not the owner of the channel under multi-
+// node deployment. Bounded cardinality: reason ∈ { 'not_owner' }.
+// On an N-node cluster with one owner per chat room, every non-owner
+// receiving a `chat send` for that room ticks this counter once.
+const ALLOWED_CHAT_WRITE_SKIP_REASONS: readonly string[] = Object.freeze(['not_owner']);
+const chatWriteSkipCounters = new Map<string, any>();
+for (const reason of ALLOWED_CHAT_WRITE_SKIP_REASONS) {
+    chatWriteSkipCounters.set(
+        reason,
+        registry.counter(
+            'chat_writes_skipped_total',
+            { ...BASE_LABELS, reason },
+            'ChatStore writes short-circuited by the gateway-side ownership gate (per reason).',
+        ),
+    );
+}
+
+function recordChatWriteSkipped(reason: string): void {
+    if (!ALLOWED_CHAT_WRITE_SKIP_REASONS.includes(reason)) return;
+    const counter = chatWriteSkipCounters.get(reason);
+    if (counter) counter.inc();
+}
+
+// PR-W2.10 — CRDT hot-cache ownership gate. Counts Redis hot-cache
+// snapshot writes that the gateway-side OwnershipGatedHotCache short-
+// circuited because the local node is not the owner of the channel.
+// Bounded cardinality: reason ∈ { 'not_owner' }. The library writes
+// to hot cache after every CRDT update; on an N-node cluster with one
+// owner per doc this ticks (N-1) times per update for the affected doc.
+const ALLOWED_HOTCACHE_SKIP_REASONS: readonly string[] = Object.freeze(['not_owner']);
+const hotCacheSkipCounters = new Map<string, any>();
+for (const reason of ALLOWED_HOTCACHE_SKIP_REASONS) {
+    hotCacheSkipCounters.set(
+        reason,
+        registry.counter(
+            'crdt_hotcache_writes_skipped_total',
+            { ...BASE_LABELS, reason },
+            'CRDT hot-cache writes short-circuited by the gateway-side ownership gate (per reason).',
+        ),
+    );
+}
+
+function recordCrdtHotCacheSkipped(reason: string): void {
+    if (!ALLOWED_HOTCACHE_SKIP_REASONS.includes(reason)) return;
+    const counter = hotCacheSkipCounters.get(reason);
+    if (counter) counter.inc();
+}
+
 // Presence shadow-write counters (R3 quick win #4). Bounded cardinality:
 //   op      ∈ { 'write', 'release' }
 //   outcome ∈ { 'ok', 'fail' }
@@ -906,6 +956,10 @@ export {
     recordCrdtSnapshot,
     recordCrdtSnapshotSkipped,
     ALLOWED_SNAPSHOT_SKIP_REASONS,
+    recordChatWriteSkipped,
+    ALLOWED_CHAT_WRITE_SKIP_REASONS,
+    recordCrdtHotCacheSkipped,
+    ALLOWED_HOTCACHE_SKIP_REASONS,
     recordPresenceShadow,
     recordActivityPublishFailure,
     recordClusterMemberCount,

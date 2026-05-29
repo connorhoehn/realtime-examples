@@ -17,3 +17,9 @@ export type { DdbMetadataStoreOpts } from './DdbMetadataStore';
 
 export { RedisHotCache } from './RedisHotCache';
 export type { RedisHotCacheOpts } from './RedisHotCache';
+
+export { OwnershipGatedHotCache } from './OwnershipGatedHotCache';
+export type {
+    OwnershipGatedHotCacheOpts,
+    IsLocalFn as HotCacheIsLocalFn,
+} from './OwnershipGatedHotCache';

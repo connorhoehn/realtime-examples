@@ -7,3 +7,9 @@ export type { DdbChatStoreOpts } from './DdbChatStore';
 
 export { ChannelAwareChatStore } from './ChannelAwareChatStore';
 export type { ChannelAwareChatStoreOpts } from './ChannelAwareChatStore';
+
+export { OwnershipGatedChatStore } from './OwnershipGatedChatStore';
+export type {
+    OwnershipGatedChatStoreOpts,
+    IsLocalFn as ChatStoreIsLocalFn,
+} from './OwnershipGatedChatStore';
