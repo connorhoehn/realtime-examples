@@ -23,6 +23,7 @@ import {
 } from '@connorhoehn/ui-components/video';
 import { Avatar, Banner, EmptyState, IconButton } from '@connorhoehn/ui-components';
 import { useVideoCall } from '../../hooks/useVideoCall';
+import { useRecordingState } from '../../hooks/useRecordingState';
 import {
   useActiveSpeaker,
   RosterPanel,
@@ -100,6 +101,10 @@ interface HangoutSessionProps {
   mode?: 'dm' | 'room';
   stageToken: string;
   participantId: string;
+  /** platform-api session id (DDB sort key). Used by useRecordingState to
+   *  poll LVS recording state through the proxy. May be null while the
+   *  call is still being created. */
+  sessionId: string | null;
   /** SFU participant key — what useHangoutEmbed uses for the local stream
    * label. In SKIP_AUTH=true dev this is literally 'dev-user' (platform-api
    * default). Don't use it for call routing — use identityUserId instead. */
@@ -160,6 +165,7 @@ function HangoutSession({
   mode = 'dm',
   stageToken,
   participantId,
+  sessionId,
   userId,
   identityUserId,
   displayName,
@@ -943,6 +949,20 @@ function HangoutSession({
   // time so production users never see it.
   const debugEnabled = useMemo(() => isDebugEnabled(), []);
   const channelArn = useMemo(() => decodeArn(stageToken) ?? '', [stageToken]);
+
+  // Live recording-state poll — drives both the dev panel line and the
+  // user-facing REC pill. Enabled only while we hold a session (sessionId
+  // populated by useVideoCall after /join succeeds). Paused when the
+  // overlay is minimized so a 5s poll doesn't run for every long-lived
+  // background tab. idToken is pulled from context so HangoutSession
+  // doesn't need a new prop for it.
+  const { idToken: recordingIdToken } = useIdentityContext();
+  const recordingState = useRecordingState({
+    sessionId,
+    lobbyName,
+    idToken: recordingIdToken,
+    enabled: !minimized && !!sessionId,
+  });
   // Track the latest subscriber transition for the dev panel's "last
   // WHEP outcome" line. We approximate phase by watching:
   //   - error from the hook → 'error: <msg>'
@@ -1073,6 +1093,25 @@ function HangoutSession({
             )}
             <MuteWhileTalkingToast show={showMuteNag} />
             <ReconnectingBanner show={connectionState === 'reconnecting'} />
+            {/* REC pill — visible whenever LVS's RecordingManager reports
+                an active recording for this channel. Polls platform-api
+                every 5s via useRecordingState; future iteration replaces
+                the poll with a WS-pushed recording-state envelope routed
+                through CallService (LVS plan W2 #17). Top-right corner
+                so it doesn't overlap the centered Calling/Reconnecting
+                pills. Candidate for upstream extraction to
+                @connorhoehn/ui-components/video on the next pill cycle. */}
+            {recordingState.isRecording && (
+              <div
+                data-testid="hangout-recording-pill"
+                className="pointer-events-none absolute right-2 top-3 z-20 flex items-center gap-1.5 rounded-full bg-red-600/95 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-white shadow-lg"
+                role="status"
+                aria-live="polite"
+              >
+                <span className="h-1.5 w-1.5 rounded-full bg-white" aria-hidden="true" />
+                REC
+              </div>
+            )}
             {/* W9 — PiP button in the top-right corner. Floats the
                 spotlight slot into an OS-level Picture-in-Picture
                 window so the call follows the user across tabs.
@@ -1136,7 +1175,7 @@ function HangoutSession({
                 <div>screenSharePid: {screenSharePid ?? '—'}</div>
                 <div>remotes: {remoteSummary}</div>
                 <div>lastWHEP: {whepLastOutcome}</div>
-                <div>recording: n/a</div>
+                <div>recording: {recordingState.isRecording ? `on${recordingState.recordingId ? ` (${recordingState.recordingId})` : ''}` : 'off'}</div>
               </div>
             )}
           </div>
@@ -1234,6 +1273,7 @@ export function HangoutOverlay({
     callState,
     stageToken,
     participantId,
+    sessionId,
     // useVideoCall returns the userId from platform-api's join response,
     // which in SKIP_AUTH=true dev is literally the string 'dev-user' (not
     // the JWT sub). Use it as the SFU participant key only — for call
@@ -1461,6 +1501,7 @@ export function HangoutOverlay({
         mode={mode}
         stageToken={stageToken}
         participantId={participantId}
+        sessionId={sessionId}
         userId={sfuUserId}
         identityUserId={identityUserId}
         displayName={displayName}
