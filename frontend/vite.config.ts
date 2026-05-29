@@ -6,14 +6,25 @@ import path from 'path'
 export default defineConfig({
   plugins: [react()],
   envPrefix: ['VITE_'],
-  // file:-linked deps need explicit optimizeDeps.exclude so Vite doesn't
-  // freeze a pre-bundled copy in node_modules/.vite/deps that ignores
-  // on-disk source changes. ui-components also needed this to avoid a
-  // second React copy crashing hooks.
+  // realtime-modules now ships CJS dist via a github: pin (v0.11.1+);
+  // must be INCLUDED in optimize-deps so Vite pre-bundles its CJS exports
+  // for ESM browser consumption. The legacy `exclude` was correct only
+  // while RM was a `file:` symlink; that's no longer the case so excluding
+  // it caused "module does not provide an export named 'useWebSocket'"
+  // because the browser was loading the raw CJS file as ESM.
+  // ui-components stays excluded — still uses same-React-instance semantics.
+  // @local-ivs is excluded to avoid re-bundling its WebRTC native bindings.
   optimizeDeps: {
+    include: [
+      '@connorhoehn/realtime-modules',
+      '@connorhoehn/realtime-modules/client',
+      '@connorhoehn/realtime-modules/client/ws',
+      '@connorhoehn/realtime-modules/client/video',
+      '@connorhoehn/realtime-modules/client/hangout-rooms',
+      '@connorhoehn/realtime-modules/adapters/tiptap',
+    ],
     exclude: [
       '@connorhoehn/ui-components',
-      '@connorhoehn/realtime-modules',
       '@local-ivs/web-broadcast',
     ],
   },
