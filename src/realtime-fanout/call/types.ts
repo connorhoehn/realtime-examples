@@ -51,7 +51,13 @@ export interface CallInvite {
     lobbyName?: string;
     /** Preferred multi-target list. Empty/missing → broadcast. */
     targetUserIds?: string[];
-    /** Legacy single-target field; coerced into 1-element targetUserIds. */
+    /**
+     * Legacy single-target field; coerced into 1-element targetUserIds at
+     * the CallService handleAction site.
+     * @deprecated Use `targetUserIds` instead. New FE code must not emit
+     * this field. Slated for removal once no consumer in the wild still
+     * sends it (audit logs at info level so we can confirm zero usage).
+     */
     targetUserId?: string;
     /** Originating user's id; FE supplies it for the self-filter on recipients. */
     callerId?: string;

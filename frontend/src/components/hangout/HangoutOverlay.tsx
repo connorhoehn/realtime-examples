@@ -29,6 +29,7 @@ import type { RosterParticipant } from '@connorhoehn/ui-components/video';
 import { useIdentityContext } from '../../contexts/IdentityContext';
 import type { GatewayMessage } from '../../types/gateway';
 import { addSiblingPid, removeSiblingPidsForCall } from './selfSiblingPids';
+import { parseParticipantState, parseUserStatusLeft } from '../../lib/video/validateParticipantState';
 
 /** True when the URL has `?debug=1` — gates the dev panel render. */
 function isDebugEnabled(): boolean {
@@ -672,12 +673,12 @@ function HangoutSession({
       if ((msg as unknown as { type?: string }).type !== 'call') return;
       const m = msg as unknown as { type: string; action?: string; data?: Record<string, unknown> };
       if (m.action !== 'participant-state') return;
-      const data = m.data ?? {};
-      if (typeof data.lobbyName === 'string' && data.lobbyName !== lobbyName) return;
-      const pid = typeof data.participantId === 'string' ? data.participantId : null;
-      if (!pid) { console.debug('[participant-state] RECV skip — no pid', data); return; }
+      const parsed = parseParticipantState(m.data);
+      if (!parsed) { console.debug('[participant-state] RECV skip — invalid envelope', m.data); return; }
+      if (parsed.lobbyName && parsed.lobbyName !== lobbyName) return;
+      const pid = parsed.participantId;
       // (1) Same-user-different-tab filter — see header comment.
-      const senderUserId = typeof data.callerId === 'string' ? data.callerId : null;
+      const senderUserId = parsed.callerId ?? null;
       if (senderUserId && senderUserId === identityUserId) {
         console.debug('[participant-state] RECV skip — self cross-tab', { senderPid: pid, senderUserId, localPid: participantId, localUserId: identityUserId });
         // Record the sibling-tab pid so the render-time filter below
@@ -685,25 +686,20 @@ function HangoutSession({
         // tab of ours is publishing into the same lobby. Keyed by pid,
         // valued by the sibling's callId — used by the user-status
         // removal listener below to prune entries when that tab leaves.
-        const senderCallId = typeof data.callId === 'string' ? data.callId : '';
-        setSelfSiblingPids((prev) => addSiblingPid(prev, pid, senderCallId));
+        setSelfSiblingPids((prev) => addSiblingPid(prev, pid, parsed.callId ?? ''));
         return;
       }
       // (2) Same-tab echo guard.
       if (pid === participantId) return;
       // Permanent diagnostic — surfaces wrong-name-on-tile class of bugs.
-      // Includes both sender + receiver identity so any future cross-tab
-      // contamination is obvious in console.
-      console.debug('[participant-state] RECV', { senderPid: pid, senderUserId, displayName: data.displayName, localPid: participantId, localUserId: identityUserId, screenSharing: data.screenSharing, cameraOn: data.cameraOn, audioOn: data.audioOn });
+      console.debug('[participant-state] RECV', { senderPid: pid, senderUserId, displayName: parsed.displayName, localPid: participantId, localUserId: identityUserId, screenSharing: parsed.screenSharing, cameraOn: parsed.cameraOn, audioOn: parsed.audioOn });
       setRemoteParticipantState((prev) => {
         const next = new Map(prev);
         next.set(pid, {
-          displayName: typeof data.displayName === 'string' ? data.displayName : pid,
-          screenSharing: data.screenSharing === true,
-          // Back-compat: older clients don't send cameraOn/audioOn — default
-          // to true (assume on) so they don't get incorrectly avatar-gated.
-          cameraOn: data.cameraOn === undefined ? true : data.cameraOn === true,
-          audioOn: data.audioOn === undefined ? true : data.audioOn === true,
+          displayName: parsed.displayName ?? pid,
+          screenSharing: parsed.screenSharing,
+          cameraOn: parsed.cameraOn,
+          audioOn: parsed.audioOn,
           userId: senderUserId ?? pid,
         });
         return next;
@@ -726,15 +722,12 @@ function HangoutSession({
       if ((msg as unknown as { type?: string }).type !== 'call') return;
       const m = msg as unknown as { type: string; action?: string; data?: Record<string, unknown> };
       if (m.action !== 'user-status') return;
-      const data = m.data ?? {};
-      if (data.inCall !== false) return;
+      const left = parseUserStatusLeft(m.data);
+      if (!left) return;
       // Only act on our own identity's leaves — other users never
       // populate the set in the first place.
-      const senderUserId = typeof data.callerId === 'string' ? data.callerId : null;
-      if (!senderUserId || senderUserId !== identityUserId) return;
-      const leavingCallId = typeof data.callId === 'string' ? data.callId : null;
-      if (!leavingCallId) return;
-      setSelfSiblingPids((prev) => removeSiblingPidsForCall(prev, leavingCallId));
+      if (left.callerId !== identityUserId) return;
+      setSelfSiblingPids((prev) => removeSiblingPidsForCall(prev, left.callId));
     });
     return unregister;
   }, [onMessage, identityUserId]);
