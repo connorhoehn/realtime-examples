@@ -539,3 +539,96 @@ function _restoreEnv(prev: Record<string, string | undefined>): void {
     }
   }
 }
+
+// ---------------------------------------------------------------------------
+// Single-node harness — N=1 fast path.
+// ---------------------------------------------------------------------------
+//
+// Many Redis-backed paths in the gateway (rate-limiter, sessions, channel
+// sequences, peer-register) have an N=1 fast path that bypasses Redis when
+// `WSG_CLUSTER_SIZE=1`. The perf benchmark in
+// test/multi-node/perf-cluster-size-comparison.test.js needs to compare
+// per-op latency under both modes — this helper is the N=1 counterpart to
+// `spawnTwoGatewayNodes`, structured identically so the bench can swap
+// harnesses without further branching.
+//
+// We still require Redis at spawn time because `GatewayNode.start()` always
+// connects a publisher + subscriber pair (matching production wiring) — the
+// distinction is `WSG_CLUSTER_SIZE=1`, which tells downstream components
+// (NodeManager fast paths, cluster-bootstrap) they're running solo.
+
+export interface OneNodeHarness {
+  node: GatewayNode;
+  redisClient: any;
+  redisUrl: string;
+  cleanup: () => Promise<void>;
+}
+
+export interface SpawnOneOpts {
+  redisUrl?: string;
+  env?: string;
+  port?: number;
+}
+
+/**
+ * Spawn one in-process gateway node against Redis. Mirrors the two-node
+ * factory shape — caller gets `node`, `redisClient`, `cleanup()`. The
+ * benchmark test uses this to measure the N=1 fast-path latency on the
+ * same hot path (registerLocalClient → subscribeToChannel → sendToChannel
+ * → broadcastToLocalChannel).
+ *
+ * Sets WSG_CLUSTER_SIZE=1 + WSG_ENABLE_OWNERSHIP_ROUTING=false (the latter
+ * matches the 2-node harness default; the bench is measuring the
+ * publish/fan-out path, not owner-aware routing).
+ */
+export async function spawnSingleGatewayNode(
+  opts: SpawnOneOpts = {},
+): Promise<OneNodeHarness> {
+  const redisUrl = resolveRedisUrl({ redisUrl: opts.redisUrl }) as string;
+  if (!redisUrl) {
+    throw new Error('spawnSingleGatewayNode: no Redis URL resolved');
+  }
+
+  const reachable = await isRedisReachable(redisUrl);
+  if (!reachable) {
+    throw new Error(
+      `spawnSingleGatewayNode: Redis at ${redisUrl} is not reachable. ${REDIS_SKIP_MESSAGE}`,
+    );
+  }
+
+  const prevEnv: Record<string, string | undefined> = {
+    WSG_CLUSTER_SIZE: process.env.WSG_CLUSTER_SIZE,
+    WSG_ENABLE_OWNERSHIP_ROUTING: process.env.WSG_ENABLE_OWNERSHIP_ROUTING,
+    NODE_ENV: process.env.NODE_ENV,
+  };
+  process.env.WSG_CLUSTER_SIZE = '1';
+  process.env.WSG_ENABLE_OWNERSHIP_ROUTING = 'false';
+  if (opts.env) process.env.NODE_ENV = opts.env;
+
+  const node = new GatewayNode('S');
+
+  let probeClient: any = null;
+  try {
+    await node.start({ redisUrl, nodeLabel: 'S', port: opts.port });
+    probeClient = createClient({ url: redisUrl });
+    probeClient.on('error', () => undefined);
+    await probeClient.connect();
+  } catch (err) {
+    try { await node.shutdown(); } catch (_e) { /* noop */ }
+    if (probeClient) {
+      try { await probeClient.quit(); } catch (_e) { /* noop */ }
+    }
+    _restoreEnv(prevEnv);
+    throw err;
+  }
+
+  const cleanup = async (): Promise<void> => {
+    try { await node.shutdown(); } catch (_e) { /* noop */ }
+    if (probeClient) {
+      try { await probeClient.quit(); } catch (_e) { /* noop */ }
+    }
+    _restoreEnv(prevEnv);
+  };
+
+  return { node, redisClient: probeClient, redisUrl, cleanup };
+}
