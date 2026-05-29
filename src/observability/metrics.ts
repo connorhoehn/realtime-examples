@@ -362,6 +362,159 @@ function recordCleanupSkipped(sweeper: string, reason: string): void {
     if (counter) counter.inc();
 }
 
+// PR-W2.7 — multi-node cluster handoff telemetry. One counter per
+// (room_class) tuple; `from_node_id` / `to_node_id` are tagged at increment
+// time and are bounded in practice by the cluster size (handful of pods).
+// `room_class` is the channel-prefix family (chat:/doc:/call:) — NOT the
+// full channel id, so a tenant with N rooms does not blow up the time-
+// series. We mirror the OWNER_ROUTED_PREFIXES list in message-router (the
+// only channel families that flow through the owner-aware routing path),
+// plus an `unknown` bucket for any channel id that slips through without
+// a recognized prefix (recorded once + warn so we know to extend the list).
+//
+// Cardinality budget: |room_classes| * |from_nodes| * |to_nodes|
+//   ≈ 4 * N * N for an N-pod cluster (chat/doc/call/unknown). At N=10
+//   that's 400 series — comfortably within scrape budget.
+const ALLOWED_ROOM_CLASSES: readonly string[] = Object.freeze([
+    'chat', 'doc', 'call', 'unknown',
+]);
+const ownerHandoffCounters = new Map<string, any>();
+let _ownerHandoffUnknownWarned = false;
+
+function _getOwnerHandoffCounter(fromNodeId: string, toNodeId: string, roomClass: string): any {
+    const key = `${fromNodeId}|${toNodeId}|${roomClass}`;
+    let counter = ownerHandoffCounters.get(key);
+    if (!counter) {
+        counter = registry.counter(
+            'cluster_owner_handoffs_total',
+            { ...BASE_LABELS, from_node_id: fromNodeId, to_node_id: toNodeId, room_class: roomClass },
+            'Room-ownership handoffs observed by this node (per from-node, to-node, room-class).',
+        );
+        ownerHandoffCounters.set(key, counter);
+    }
+    return counter;
+}
+
+function recordOwnerHandoff(fromNodeId: any, toNodeId: any, roomClass: any): void {
+    if (typeof fromNodeId !== 'string' || fromNodeId.length === 0) return;
+    if (typeof toNodeId !== 'string' || toNodeId.length === 0) return;
+    if (typeof roomClass !== 'string' || roomClass.length === 0) return;
+    let resolvedClass = roomClass;
+    if (!ALLOWED_ROOM_CLASSES.includes(resolvedClass)) {
+        // Defensive: bucket into 'unknown' so cardinality stays bounded,
+        // but warn once so an operator notices the allow-list needs an
+        // edit when a new channel family ships.
+        if (!_ownerHandoffUnknownWarned) {
+            _ownerHandoffUnknownWarned = true;
+            try {
+                // eslint-disable-next-line no-console
+                console.warn(
+                    '[metrics] recordOwnerHandoff: unknown room_class',
+                    { roomClass, allowed: ALLOWED_ROOM_CLASSES },
+                );
+            } catch (_e) { /* noop */ }
+        }
+        resolvedClass = 'unknown';
+    }
+    const counter = _getOwnerHandoffCounter(fromNodeId, toNodeId, resolvedClass);
+    counter.inc();
+}
+
+// PR-W2.7 — peer-publish failure telemetry. One counter per (topic, reason)
+// tuple; both labels are bounded by an allow-list.
+//   topic  ∈ ALLOWED_PEER_PUBLISH_TOPICS — the logical topic family being
+//           published. We deliberately collapse `wsg.channel.<channel>`
+//           down to the family name `wsg_channel` so the per-channel id
+//           does not leak into label cardinality.
+//   reason ∈ ALLOWED_PEER_PUBLISH_FAILURE_REASONS — classifier output for
+//           why the publish failed (Redis error, JSON serialization throw,
+//           no subscribers, timeout). Unknown reasons are silently skipped
+//           after one warn — same defensive posture as recordOwnerHandoff.
+const ALLOWED_PEER_PUBLISH_TOPICS: readonly string[] = Object.freeze([
+    'wsg_channel',         // wsg.channel.<channel> — owner-aware peer-routed delivery
+    'wsg_direct',          // wsg.direct.<node>     — direct-message Redis fan-out
+    'wsg_broadcast',       // wsg.broadcast         — broadcast Redis fan-out
+    'wsg_user_client',     // user-client membership mirror
+    'unknown',
+]);
+const ALLOWED_PEER_PUBLISH_FAILURE_REASONS: readonly string[] = Object.freeze([
+    'redis_error', 'serialization_error', 'no_subscribers', 'timeout', 'unknown',
+]);
+const peerPublishFailureCounters = new Map<string, any>();
+let _peerPublishUnknownTopicWarned = false;
+let _peerPublishUnknownReasonWarned = false;
+for (const topic of ALLOWED_PEER_PUBLISH_TOPICS) {
+    for (const reason of ALLOWED_PEER_PUBLISH_FAILURE_REASONS) {
+        peerPublishFailureCounters.set(
+            `${topic}|${reason}`,
+            registry.counter(
+                'peer_publish_failures_total',
+                { ...BASE_LABELS, topic, reason },
+                'Peer-addressed publishes that failed (per topic family and reason).',
+            ),
+        );
+    }
+}
+
+function recordPeerPublishFailure(topic: any, reason: any): void {
+    let resolvedTopic = typeof topic === 'string' && topic.length > 0 ? topic : 'unknown';
+    if (!ALLOWED_PEER_PUBLISH_TOPICS.includes(resolvedTopic)) {
+        if (!_peerPublishUnknownTopicWarned) {
+            _peerPublishUnknownTopicWarned = true;
+            try {
+                // eslint-disable-next-line no-console
+                console.warn(
+                    '[metrics] recordPeerPublishFailure: unknown topic',
+                    { topic, allowed: ALLOWED_PEER_PUBLISH_TOPICS },
+                );
+            } catch (_e) { /* noop */ }
+        }
+        resolvedTopic = 'unknown';
+    }
+    let resolvedReason = typeof reason === 'string' && reason.length > 0 ? reason : 'unknown';
+    if (!ALLOWED_PEER_PUBLISH_FAILURE_REASONS.includes(resolvedReason)) {
+        if (!_peerPublishUnknownReasonWarned) {
+            _peerPublishUnknownReasonWarned = true;
+            try {
+                // eslint-disable-next-line no-console
+                console.warn(
+                    '[metrics] recordPeerPublishFailure: unknown reason',
+                    { reason, allowed: ALLOWED_PEER_PUBLISH_FAILURE_REASONS },
+                );
+            } catch (_e) { /* noop */ }
+        }
+        resolvedReason = 'unknown';
+    }
+    const counter = peerPublishFailureCounters.get(`${resolvedTopic}|${resolvedReason}`);
+    if (counter) counter.inc();
+}
+
+/**
+ * Classify a thrown error from a peer-addressed publish into one of the
+ * bounded `reason` values accepted by recordPeerPublishFailure. Heuristic-
+ * only: callers MAY override when they have more context (e.g. an explicit
+ * "no_subscribers" signal from the transport).
+ */
+function classifyPeerPublishError(err: any): string {
+    if (!err) return 'unknown';
+    const code = (err.code || '').toString();
+    const name = (err.name || '').toString();
+    const message = ((err.message || '') as string).toLowerCase();
+    if (name === 'OperationTimeoutError' || message.includes('timeout') || code === 'ETIMEDOUT') {
+        return 'timeout';
+    }
+    if (name === 'SyntaxError' || name === 'TypeError' && message.includes('json')) {
+        return 'serialization_error';
+    }
+    if (message.includes('no subscribers') || message.includes('no peer') || message.includes('not found')) {
+        return 'no_subscribers';
+    }
+    if (code === 'ECONNREFUSED' || code === 'ECONNRESET' || code === 'EAI_AGAIN' || message.includes('redis')) {
+        return 'redis_error';
+    }
+    return 'unknown';
+}
+
 // Wave 8 Phase 3 — API request counter + duration histogram. Stub exports
 // added here (Phase 6) to keep tsc green while api-routes.ts adopts them.
 // Bounded cardinality:
@@ -743,4 +896,10 @@ export {
     recordCleanupSkipped,
     ALLOWED_SWEEPERS,
     ALLOWED_CLEANUP_SKIP_REASONS,
+    recordOwnerHandoff,
+    ALLOWED_ROOM_CLASSES,
+    recordPeerPublishFailure,
+    classifyPeerPublishError,
+    ALLOWED_PEER_PUBLISH_TOPICS,
+    ALLOWED_PEER_PUBLISH_FAILURE_REASONS,
 };

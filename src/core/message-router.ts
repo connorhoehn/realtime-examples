@@ -975,6 +975,16 @@ class MessageRouter {
                       if (m && typeof m.recordPeerRoutedFallback === 'function') {
                         m.recordPeerRoutedFallback();
                       }
+                      // PR-W2.7 — also bump the bounded peer-publish-
+                      // failures counter so operators can alert on
+                      // sustained cross-node fan-out failure rate
+                      // without grepping the warn log.
+                      if (m && typeof m.recordPeerPublishFailure === 'function') {
+                        const reason = typeof m.classifyPeerPublishError === 'function'
+                          ? m.classifyPeerPublishError(peerErr)
+                          : 'unknown';
+                        m.recordPeerPublishFailure('wsg_channel', reason);
+                      }
                     } catch (_metricsErr) { /* metrics optional */ }
                     // Fall through to Redis fan-out below.
                   }
@@ -1068,6 +1078,17 @@ class MessageRouter {
             if (m && typeof m.recordChannelPublish === 'function') {
               m.recordChannelPublish('server_error');
             }
+            // PR-W2.7 — the channel Redis publish is itself a peer-fan-out
+            // mechanism (the topic is broadcast to all gateway pods'
+            // subscribers). A failure here means cross-node delivery is at
+            // risk — surface it via the bounded peer-publish counter so
+            // alerting doesn't have to parse the .error log.
+            if (m && typeof m.recordPeerPublishFailure === 'function') {
+              const reason = typeof m.classifyPeerPublishError === 'function'
+                ? m.classifyPeerPublishError(error)
+                : 'unknown';
+              m.recordPeerPublishFailure('wsg_channel', reason);
+            }
           } catch (_metricsErr) { /* metrics optional */ }
           // Fallback to local broadcast
           this.broadcastToLocalChannel(channel, message, excludeClientId);
@@ -1126,6 +1147,19 @@ class MessageRouter {
       return true;
     } catch (error: any) {
       this.logger.error('Failed to send message to client', { clientId, errorMessage: error && error.message });
+      // PR-W2.7 — direct-message Redis publish is a peer-fan-out path
+      // (target node's gateway pod subscribes to the wsg.direct.<node>
+      // topic). Failures here are observable for multi-node soak alerts.
+      try {
+        // eslint-disable-next-line global-require
+        const m = require('../observability/metrics');
+        if (m && typeof m.recordPeerPublishFailure === 'function') {
+          const reason = typeof m.classifyPeerPublishError === 'function'
+            ? m.classifyPeerPublishError(error)
+            : 'unknown';
+          m.recordPeerPublishFailure('wsg_direct', reason);
+        }
+      } catch (_metricsErr) { /* metrics optional */ }
       return false;
     }
   }
@@ -1163,6 +1197,18 @@ class MessageRouter {
       this.logger.debug('Message broadcasted to all nodes');
     } catch (error: any) {
       this.logger.error('Failed to broadcast message to remote nodes:', error);
+      // PR-W2.7 — broadcast Redis publish is a peer-fan-out path; surface
+      // failures via the bounded counter so multi-node soak alerts fire.
+      try {
+        // eslint-disable-next-line global-require
+        const m = require('../observability/metrics');
+        if (m && typeof m.recordPeerPublishFailure === 'function') {
+          const reason = typeof m.classifyPeerPublishError === 'function'
+            ? m.classifyPeerPublishError(error)
+            : 'unknown';
+          m.recordPeerPublishFailure('wsg_broadcast', reason);
+        }
+      } catch (_metricsErr) { /* metrics optional */ }
       // Local clients already received the message above
     }
   }

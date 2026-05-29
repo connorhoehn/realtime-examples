@@ -601,6 +601,164 @@ describe('metrics — peer routing counters (receive-side)', () => {
     });
 });
 
+// ─── recordOwnerHandoff (PR-W2.7) ────────────────────────────────────────────
+
+describe('metrics — recordOwnerHandoff', () => {
+    test('increments cluster_owner_handoffs_total for valid (from, to, room_class)', () => {
+        const before = getCounterValueByLabels(
+            metrics.getRegistry(),
+            'cluster_owner_handoffs_total',
+            { from_node_id: 'nodeA', to_node_id: 'nodeB', room_class: 'chat' },
+        );
+        metrics.recordOwnerHandoff('nodeA', 'nodeB', 'chat');
+        const after = getCounterValueByLabels(
+            metrics.getRegistry(),
+            'cluster_owner_handoffs_total',
+            { from_node_id: 'nodeA', to_node_id: 'nodeB', room_class: 'chat' },
+        );
+        expect(after).toBe(before + 1);
+    });
+
+    test('different room_class values land in separate time-series', () => {
+        metrics.recordOwnerHandoff('n1', 'n2', 'doc');
+        metrics.recordOwnerHandoff('n1', 'n2', 'call');
+        expect(getCounterValueByLabels(
+            metrics.getRegistry(),
+            'cluster_owner_handoffs_total',
+            { from_node_id: 'n1', to_node_id: 'n2', room_class: 'doc' },
+        )).toBe(1);
+        expect(getCounterValueByLabels(
+            metrics.getRegistry(),
+            'cluster_owner_handoffs_total',
+            { from_node_id: 'n1', to_node_id: 'n2', room_class: 'call' },
+        )).toBe(1);
+    });
+
+    test('unknown room_class is bucketed into "unknown" (cardinality guard)', () => {
+        const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+        try {
+            metrics.recordOwnerHandoff('nA', 'nB', 'presence');
+            expect(getCounterValueByLabels(
+                metrics.getRegistry(),
+                'cluster_owner_handoffs_total',
+                { from_node_id: 'nA', to_node_id: 'nB', room_class: 'unknown' },
+            )).toBe(1);
+            // No time-series should have been created for room_class='presence'.
+            expect(getCounterValueByLabels(
+                metrics.getRegistry(),
+                'cluster_owner_handoffs_total',
+                { from_node_id: 'nA', to_node_id: 'nB', room_class: 'presence' },
+            )).toBe(0);
+            expect(warnSpy).toHaveBeenCalled();
+        } finally {
+            warnSpy.mockRestore();
+        }
+    });
+
+    test('silently ignores empty / non-string inputs', () => {
+        expect(() => metrics.recordOwnerHandoff('', 'nB', 'chat')).not.toThrow();
+        expect(() => metrics.recordOwnerHandoff('nA', null, 'chat')).not.toThrow();
+        expect(() => metrics.recordOwnerHandoff('nA', 'nB', undefined)).not.toThrow();
+        // None of the above should have produced any series for these inputs.
+        const snapshot = metrics.getRegistry().getSnapshot();
+        const accidental = snapshot.metrics.filter((m) =>
+            m.name === 'cluster_owner_handoffs_total'
+            && (m.labels.from_node_id === '' || !m.labels.to_node_id || !m.labels.room_class),
+        );
+        expect(accidental).toHaveLength(0);
+    });
+
+    test('renderPrometheusText output contains cluster_owner_handoffs_total once seeded', () => {
+        metrics.recordOwnerHandoff('seed-from', 'seed-to', 'chat');
+        const text = metrics.renderPrometheusText();
+        expect(text).toMatch(/cluster_owner_handoffs_total/);
+    });
+
+    test('ALLOWED_ROOM_CLASSES is frozen and contains chat/doc/call/unknown', () => {
+        expect(Object.isFrozen(metrics.ALLOWED_ROOM_CLASSES)).toBe(true);
+        expect(metrics.ALLOWED_ROOM_CLASSES).toEqual(expect.arrayContaining(['chat', 'doc', 'call', 'unknown']));
+    });
+});
+
+// ─── recordPeerPublishFailure (PR-W2.7) ──────────────────────────────────────
+
+describe('metrics — recordPeerPublishFailure', () => {
+    test('increments peer_publish_failures_total for valid (topic, reason)', () => {
+        const before = getCounterValueByLabels(
+            metrics.getRegistry(),
+            'peer_publish_failures_total',
+            { topic: 'wsg_channel', reason: 'redis_error' },
+        );
+        metrics.recordPeerPublishFailure('wsg_channel', 'redis_error');
+        const after = getCounterValueByLabels(
+            metrics.getRegistry(),
+            'peer_publish_failures_total',
+            { topic: 'wsg_channel', reason: 'redis_error' },
+        );
+        expect(after).toBe(before + 1);
+    });
+
+    test('unknown topic falls back to "unknown" bucket (allow-list filtering)', () => {
+        const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+        try {
+            metrics.recordPeerPublishFailure('wsg.channel.chat:room-1', 'redis_error');
+            expect(getCounterValueByLabels(
+                metrics.getRegistry(),
+                'peer_publish_failures_total',
+                { topic: 'unknown', reason: 'redis_error' },
+            )).toBe(1);
+            expect(warnSpy).toHaveBeenCalled();
+        } finally {
+            warnSpy.mockRestore();
+        }
+    });
+
+    test('unknown reason falls back to "unknown" bucket (allow-list filtering)', () => {
+        const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+        try {
+            metrics.recordPeerPublishFailure('wsg_channel', 'kafka_broker_down');
+            expect(getCounterValueByLabels(
+                metrics.getRegistry(),
+                'peer_publish_failures_total',
+                { topic: 'wsg_channel', reason: 'unknown' },
+            )).toBe(1);
+            expect(warnSpy).toHaveBeenCalled();
+        } finally {
+            warnSpy.mockRestore();
+        }
+    });
+
+    test('pre-registers exactly |topics| * |reasons| time-series', () => {
+        const snapshot = metrics.getRegistry().getSnapshot();
+        const series = snapshot.metrics.filter((m) => m.name === 'peer_publish_failures_total');
+        expect(series).toHaveLength(
+            metrics.ALLOWED_PEER_PUBLISH_TOPICS.length
+            * metrics.ALLOWED_PEER_PUBLISH_FAILURE_REASONS.length,
+        );
+    });
+
+    test('classifyPeerPublishError buckets common error shapes', () => {
+        expect(metrics.classifyPeerPublishError(null)).toBe('unknown');
+        expect(metrics.classifyPeerPublishError(undefined)).toBe('unknown');
+        expect(metrics.classifyPeerPublishError({ code: 'ETIMEDOUT' })).toBe('timeout');
+        expect(metrics.classifyPeerPublishError({ message: 'operation timeout' })).toBe('timeout');
+        expect(metrics.classifyPeerPublishError({ code: 'ECONNREFUSED' })).toBe('redis_error');
+        expect(metrics.classifyPeerPublishError({ message: 'redis publisher closed' })).toBe('redis_error');
+        expect(metrics.classifyPeerPublishError({ message: 'no subscribers for channel' })).toBe('no_subscribers');
+        expect(metrics.classifyPeerPublishError({ name: 'SyntaxError', message: 'bad json' })).toBe('serialization_error');
+    });
+
+    test('ALLOWED_PEER_PUBLISH_TOPICS and ALLOWED_PEER_PUBLISH_FAILURE_REASONS are frozen', () => {
+        expect(Object.isFrozen(metrics.ALLOWED_PEER_PUBLISH_TOPICS)).toBe(true);
+        expect(Object.isFrozen(metrics.ALLOWED_PEER_PUBLISH_FAILURE_REASONS)).toBe(true);
+    });
+
+    test('renderPrometheusText output contains peer_publish_failures_total', () => {
+        const text = metrics.renderPrometheusText();
+        expect(text).toMatch(/peer_publish_failures_total/);
+    });
+});
+
 // ─── Activity publish failure counter ────────────────────────────────────────
 
 describe('metrics — recordActivityPublishFailure', () => {

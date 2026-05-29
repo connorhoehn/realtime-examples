@@ -39,6 +39,18 @@ import { bootstrapGatewayCluster } from '../cluster/cluster-bootstrap';
 
 const ROOM_RESOURCE_TYPE = 'room';
 
+// PR-W2.7 — extract the room-class prefix from a channel id. Returns the
+// bare family token (`chat`/`doc`/`call`) so the metrics-side allow-list
+// can match without per-call string slicing. Anything that doesn't match a
+// recognized prefix falls through to `unknown` — recordOwnerHandoff() will
+// bucket it safely and warn once.
+function _roomClassFromChannel(channel: string): string {
+    if (typeof channel !== 'string' || channel.length === 0) return 'unknown';
+    const idx = channel.indexOf(':');
+    if (idx <= 0) return 'unknown';
+    return channel.slice(0, idx);
+}
+
 class RoomOwnershipService extends EventEmitter {
     scope: any;
     rebalanceManager: any;
@@ -188,6 +200,28 @@ class RoomOwnershipService extends EventEmitter {
                 isLocal: true,
             };
             this.logger.info && this.logger.info('ownership:gained', out);
+            // PR-W2.7 — only record when this is a real handoff (a prior
+            // owner existed and differed from us). First-claims with no
+            // previousOwnerId are not handoffs — they're new assignments
+            // and are observable via `room_active_count` instead.
+            // The corresponding `ownership:lost` on the FROM node also
+            // emits this counter; we deliberately accept double-counting
+            // when summing across pods (operators divide by 2 for cluster-
+            // wide handoff totals — same convention as the receive/send
+            // pair for gateway_message_peer_*_count).
+            if (previousOwnerId && newOwnerId && previousOwnerId !== newOwnerId) {
+                try {
+                    // eslint-disable-next-line global-require
+                    const m = require('../observability/metrics');
+                    if (m && typeof m.recordOwnerHandoff === 'function') {
+                        m.recordOwnerHandoff(
+                            previousOwnerId,
+                            newOwnerId,
+                            _roomClassFromChannel(resourceId),
+                        );
+                    }
+                } catch (_metricsErr) { /* metrics optional */ }
+            }
             this.emit('ownership:gained', out);
         };
 
@@ -205,6 +239,24 @@ class RoomOwnershipService extends EventEmitter {
                 isLocal: false,
             };
             this.logger.info && this.logger.info('ownership:lost', out);
+            // PR-W2.7 — handoff from this node to whoever the new owner is.
+            // previousOwnerId defaults to this.nodeId (we just lost it). We
+            // only record when the new owner is known; otherwise the from→to
+            // arrow is incomplete and would land in the `unknown` to-bucket.
+            const fromNodeId = previousOwnerId || this.nodeId;
+            if (fromNodeId && ownerId && fromNodeId !== ownerId) {
+                try {
+                    // eslint-disable-next-line global-require
+                    const m = require('../observability/metrics');
+                    if (m && typeof m.recordOwnerHandoff === 'function') {
+                        m.recordOwnerHandoff(
+                            fromNodeId,
+                            ownerId,
+                            _roomClassFromChannel(resourceId),
+                        );
+                    }
+                } catch (_metricsErr) { /* metrics optional */ }
+            }
             this.emit('ownership:lost', out);
         };
 
