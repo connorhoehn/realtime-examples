@@ -207,6 +207,19 @@ export interface CallConfig {
 }
 
 /**
+ * Sync leadership check for the invite-sweep timer.  When wired and
+ * returns `false`, the sweeper tick is skipped (a peer node owns the
+ * sentinel and will run it instead).  When unwired (undefined) or
+ * returns `true`, the sweeper runs locally — matching N=1 / pre-PR-W2.4
+ * behaviour byte-for-byte.
+ *
+ * Optional callback so existing unit tests that build CallService
+ * without a sweeper-leader continue to pass; the gateway wires this from
+ * createSweeperLeader(SWEEPER_SENTINELS.CALL_INVITE) at server boot.
+ */
+export type CallSweeperIsLeader = () => boolean;
+
+/**
  * Options bag for the lifted CallService constructor. Replaces the
  * gateway original's positional `(messageRouter, logger, metricsCollector)`
  * so additional dependencies can be added without breaking call sites.
@@ -234,6 +247,21 @@ export interface CallServiceOptions {
      * message routing. Single-node deployments leave it undefined.
      */
     crossNodePubSub?: CallCrossNodePubSub;
+    /**
+     * PR-W2.4 — sync leadership check for the per-tick invite sweeper.
+     * When provided and returns false, the tick is skipped + a
+     * `cleanup_skipped_total{sweeper="call_invite",reason="not_leader"}`
+     * metric is incremented.  When omitted, the sweeper runs every tick
+     * (pre-PR / N=1 behaviour).
+     */
+    sweeperIsLeader?: CallSweeperIsLeader;
+    /**
+     * PR-W2.4 — optional metric hook called whenever a sweeper tick is
+     * skipped because `sweeperIsLeader()` returned false.  Gateway wires
+     * this to `recordCleanupSkipped('call_invite', 'not_leader')`.
+     * Tests can pass a jest spy to assert skip counts.
+     */
+    onSweepSkipped?: (reason: 'not_leader') => void;
 }
 
 /**

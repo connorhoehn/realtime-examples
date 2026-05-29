@@ -245,8 +245,21 @@ describe('PresenceService authoritative-read flag default (env var)', () => {
         else process.env.WSG_PRESENCE_REGISTRY_AUTHORITATIVE = ORIGINAL;
     });
 
-    test('defaults to false when env var is unset', () => {
+    // PR-W2.3 (2026-05-28): default flipped ON. Unset env now resolves to
+    // authoritative-reads=true. Kill-switch is the explicit "false" string.
+    test('defaults to true when env var is unset', () => {
         delete process.env.WSG_PRESENCE_REGISTRY_AUTHORITATIVE;
+        const svc = new PresenceService(
+            new MockMessageRouter(),
+            new MockNodeManager(),
+            new SilentLogger()
+        );
+        expect(svc.authoritativeReads).toBe(true);
+        return svc.shutdown();
+    });
+
+    test('kill-switch: env="false" rolls back to in-memory-only reads', () => {
+        process.env.WSG_PRESENCE_REGISTRY_AUTHORITATIVE = 'false';
         const svc = new PresenceService(
             new MockMessageRouter(),
             new MockNodeManager(),

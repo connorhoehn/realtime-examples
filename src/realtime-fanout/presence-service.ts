@@ -49,7 +49,11 @@
 const { PresenceService: LibraryPresenceService } = require('@connorhoehn/realtime-modules/presence') as any;
 import { enforceChannelPermission } from './authz-interceptor';
 import { ErrorCodes, createErrorResponse } from '../utils/error-codes';
-import { recordPresenceShadow, recordPresenceAction } from '../observability/metrics';
+import {
+    recordPresenceShadow,
+    recordPresenceAction,
+    recordCleanupSkipped,
+} from '../observability/metrics';
 import { SubscriptionTracker } from 'distributed-core';
 // Wave 8 Phase 6: tracing for the presence RPC boundary.
 import { withSpan } from 'distributed-core';
@@ -133,6 +137,12 @@ class PresenceService extends LibraryPresenceService {
     isDistributed: boolean;
     authoritativeReads: boolean;
     _ownershipHandlersRegistered: boolean;
+    // PR-W2.4 — sync leadership check for stale-client / stale-presence
+    // sweepers.  When wired and returns false, the tick is skipped + the
+    // `cleanup_skipped_total{sweeper="presence_stale_clients"}` counter
+    // is bumped.  When null (no ownership wiring), every node sweeps —
+    // matching N=1 / pre-PR-W2.4 behaviour.
+    _sweeperIsLeader: (() => boolean) | null;
 
     // Mutable timing tunables (tests set these directly).  Kept in sync
     // with the library-internal staleThresholdMs/cleanupIntervalMs/
@@ -194,14 +204,30 @@ class PresenceService extends LibraryPresenceService {
         this.metricsCollector = metricsCollector;
 
         // Registry shadow-write — always active when a registry is provided.
+        // Phase 59-lite removed the `WSG_PRESENCE_REGISTRY_ENABLED` gate at
+        // bootstrap; PR-W2.3 (2026-05-28) confirms the wrapper-side default
+        // matches: writes ALWAYS dual-write when a registry is wired.  Set
+        // `WSG_PRESENCE_REGISTRY_ENABLED=false` at bootstrap time to skip
+        // wiring the registry entirely (kill-switch, see
+        // `src/cluster/cluster-bootstrap.ts`).
         this.presenceRegistry = opts.presenceRegistry || null;
 
         // Authoritative-read flag: when true, reads consult the registry first
         // and fall back to in-memory maps on miss/error.  When false, reads use
         // the in-memory maps only (writes always dual-write regardless).
+        //
+        // PR-W2.3 (2026-05-28, audit #9 sev-4): default flipped ON.  In a
+        // multi-node deploy each node's local map is a partial view, so
+        // serving reads from it produces split-brain rosters.  At N=1 the
+        // registry is just a CRDT-shaped mirror of the local map, so the
+        // flip is observable-equivalent (covered by the parity test in
+        // `test/services/presence-authoritative-read.test.js`).
+        //
+        // Kill-switch: set `WSG_PRESENCE_REGISTRY_AUTHORITATIVE=false`
+        // explicitly to roll back to in-memory-only reads.
         this.authoritativeReads = opts.authoritativeReads !== undefined
             ? !!opts.authoritativeReads
-            : process.env.WSG_PRESENCE_REGISTRY_AUTHORITATIVE === 'true';
+            : process.env.WSG_PRESENCE_REGISTRY_AUTHORITATIVE !== 'false';
 
         // isDistributed flag — preserved in getStats() output.  Always
         // true today because gateway always wires a messageRouter; the
@@ -210,6 +236,13 @@ class PresenceService extends LibraryPresenceService {
 
         // Ownership-cleanup-coordinator state.
         this._ownershipHandlersRegistered = false;
+
+        // PR-W2.4 — sweeper leader gate.  Wired post-construction by
+        // server.ts via `setSweeperLeader()` once the room-ownership
+        // service is available.  Defaults to null = run every tick,
+        // preserving the pre-PR / N=1 behaviour for code paths and
+        // tests that don't wire it.
+        this._sweeperIsLeader = opts.sweeperIsLeader || null;
 
         // Mutable timing tunables.  Tests overwrite these to force
         // immediate eviction or extend windows.  Library's private
@@ -682,6 +715,38 @@ class PresenceService extends LibraryPresenceService {
     // The library uses its private `staleThresholdMs` field.  Gateway tests
     // mutate `svc.STALE_THRESHOLD` to force eviction; preserve that contract
     // by overriding cleanupStaleClients to use the gateway-side property.
+    //
+    // PR-W2.3 (2026-05-28, audit #9 sev-4): with authoritative-reads ON and
+    // shadow-write ON, a clientId that's stale on THIS node may still have
+    // a fresh heartbeat on PEER node B — reaping would either (a) lose the
+    // entry from the local view (harmless; rehydrates from registry) or
+    // (b) clobber the registry's `offline` flip from `setClientOffline`
+    // below.  Mitigation here is a registry consult: if the registry shows
+    // a fresher `lastHeartbeat` than the local stale threshold, skip the
+    // reap on this node — Node B owns that client now.  This is the local
+    // safety net; the general "only one node should sweep" semantics land
+    // in PR-W2.4 (leader-elected sweepers via RoomOwnershipService).
+
+    /**
+     * Returns true when the registry shows a heartbeat for `clientId` that
+     * is fresher than `cutoffMs` (a Date.now() value).  Conservative: any
+     * error / missing registry / missing record / unparseable timestamp
+     * returns false so the local sweep proceeds as before.
+     */
+    _registrySaysAlive(clientId: string, cutoffMs: number): boolean {
+        if (!this.presenceRegistry) return false;
+        try {
+            const fromRegistry: any = this._readClientPresenceFromRegistry(clientId);
+            if (!fromRegistry) return false;
+            const hb = typeof fromRegistry.lastHeartbeat === 'number'
+                ? fromRegistry.lastHeartbeat
+                : Date.parse(fromRegistry.lastHeartbeat || '');
+            if (!Number.isFinite(hb)) return false;
+            return hb > cutoffMs;
+        } catch (_e) {
+            return false;
+        }
+    }
 
     cleanupStaleClients(): void {
         // Library's `isCleaningUp` is private (and TypeScript-erased so it
@@ -689,16 +754,35 @@ class PresenceService extends LibraryPresenceService {
         // race-safety semantics identical.
         const self = this as any;
         if (self.isCleaningUp) return;
+
+        // PR-W2.4 — leader gate.  When ownership is enabled and a peer
+        // owns the `__leader:presence-sweep` sentinel, that peer is
+        // responsible for this tick; we skip + bump the skip counter.
+        // When the hook is unwired (default for tests + single-node
+        // local-dev), every node sweeps as before.
+        if (this._sweeperIsLeader && !this._sweeperIsLeader()) {
+            try { recordCleanupSkipped('presence_stale_clients', 'not_leader'); }
+            catch (_e) { /* metric hook must not crash the tick */ }
+            return;
+        }
         self.isCleaningUp = true;
 
         try {
             const now = Date.now();
+            const cutoff = now - this.STALE_THRESHOLD;
             const entries: Array<[string, any]> = Array.from(this.clientPresence.entries() as Iterable<[string, any]>);
             let cleaned = 0;
+            let preserved = 0;
 
             for (const [clientId] of entries) {
                 const currentEntry = this.clientPresence.get(clientId);
                 if (!currentEntry || now - currentEntry.lastHeartbeat > this.STALE_THRESHOLD) {
+                    // Cross-node safety: registry may show this client is
+                    // alive on another node.  Skip the reap if so.
+                    if (this._registrySaysAlive(clientId, cutoff)) {
+                        preserved++;
+                        continue;
+                    }
                     this.clientPresence.delete(clientId);
                     cleaned++;
                     this.removeClientFromAllChannels(clientId);
@@ -708,18 +792,41 @@ class PresenceService extends LibraryPresenceService {
             if (cleaned > 0) {
                 this.logger.info(`Presence cleanup: removed ${cleaned} stale clients`);
             }
+            if (preserved > 0) {
+                this.logger.debug(
+                    `Presence cleanup: preserved ${preserved} stale-local entries (alive in registry)`,
+                );
+            }
         } finally {
             self.isCleaningUp = false;
         }
     }
 
     cleanupStalePresence(): void {
+        // PR-W2.4 — leader gate.  Shares the same `presence_stale_clients`
+        // sweeper identity as cleanupStaleClients() (both prune the same
+        // shared state from different angles).
+        if (this._sweeperIsLeader && !this._sweeperIsLeader()) {
+            try { recordCleanupSkipped('presence_stale_clients', 'not_leader'); }
+            catch (_e) { /* metric hook must not crash the tick */ }
+            return;
+        }
         const now = Date.now();
+        const cutoff = now - this.presenceTimeout;
         const staleClients: string[] = [];
+        let preserved = 0;
 
         for (const [clientId, presenceData] of this.clientPresence) {
             const lastSeen = new Date(presenceData.lastSeen).getTime();
             if (now - lastSeen > this.presenceTimeout) {
+                // Cross-node safety: if the registry shows a fresher
+                // heartbeat (i.e. another node has this client live),
+                // don't flip it offline locally — that would shadow-
+                // write `offline` over Node B's `online`.
+                if (this._registrySaysAlive(clientId, cutoff)) {
+                    preserved++;
+                    continue;
+                }
                 staleClients.push(clientId);
             }
         }
@@ -730,6 +837,11 @@ class PresenceService extends LibraryPresenceService {
 
         if (staleClients.length > 0) {
             this.logger.debug(`Marked ${staleClients.length} clients as offline due to inactivity`);
+        }
+        if (preserved > 0) {
+            this.logger.debug(
+                `cleanupStalePresence: preserved ${preserved} stale-local entries (alive in registry)`,
+            );
         }
     }
 

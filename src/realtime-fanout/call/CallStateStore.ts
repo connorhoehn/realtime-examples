@@ -64,6 +64,49 @@ export interface CallStateStore {
         callId: string,
         meta: { invitedAt?: number; callerName?: string },
     ): Promise<void>;
+
+    // ─────────────────────────────────────────────────────────────────
+    // PR-W2.1 — Multi-node parity for the three map-shaped registries
+    // that previously lived in CallService process memory. These are
+    // OPTIONAL so the existing in-memory implementation (single-node)
+    // can stay as-is + so test stubs that only care about the core
+    // registerParticipant/forgetCall paths don't need to implement them.
+    // ─────────────────────────────────────────────────────────────────
+
+    /**
+     * Per-user invite registry. Tracks the callIds a userId is being
+     * invited to so a freshly-connected tab can replay outstanding
+     * invites. TTL is the invite's wall-clock expiry — entries past that
+     * are stale and MUST NOT replay (the call already auto-cancelled).
+     *
+     * `expiresAtMs` is wall-clock millis; implementations convert to
+     * TTL relative to now() internally.
+     */
+    registerInvite?(userId: string, callId: string, expiresAtMs: number): Promise<void>;
+    /** Remove one invite from a user's registry. Idempotent. */
+    clearInviteForUser?(userId: string, callId: string): Promise<void>;
+    /** Remove a callId from EVERY user's registry. Used on accept/end/decline. */
+    clearInviteForCall?(callId: string): Promise<void>;
+    /** Return non-expired callIds in this user's registry. Implementations
+     *  prune expired entries opportunistically. */
+    getActiveInvitesForUser?(userId: string): Promise<string[]>;
+
+    /**
+     * Accept dedup. SETNX-style: returns `true` only the first time
+     * across the whole cluster. `ttlSeconds` is how long to remember the
+     * acceptance (matches the invite TTL so a re-invite after expiry can
+     * also be accepted). */
+    markAccepted?(callId: string, ttlSeconds: number): Promise<boolean>;
+    /** Clear the accept marker — used on terminal `ended/declined/cancelled`. */
+    clearAccepted?(callId: string): Promise<void>;
+
+    /**
+     * Recent-invites dedup. SETNX with TTL = window. Returns `true` if
+     * this is the first time we saw `callId` in the window, `false` if
+     * a duplicate. Cluster-wide so a double-click that races across
+     * nodes still suppresses correctly.
+     */
+    markRecentInvite?(callId: string, windowSeconds: number): Promise<boolean>;
 }
 
 // ---------------------------------------------------------------------------
@@ -83,6 +126,12 @@ interface InMemoryActiveCall {
 export class InMemoryCallStateStore implements CallStateStore {
     private activeCalls = new Map<string, InMemoryActiveCall>();
     private clientToCalls = new Map<string, Set<string>>();
+    // PR-W2.1 — per-userId invite registry. Value is callId→expiresAtMs.
+    private invitesByUser = new Map<string, Map<string, number>>();
+    // PR-W2.1 — accept dedup. Value is the expiry millis (TTL-emulated).
+    private acceptedCalls = new Map<string, number>();
+    // PR-W2.1 — recent-invites dedup. Value is the expiry millis.
+    private recentInvites = new Map<string, number>();
 
     async registerParticipant(callId: string, clientId: string, callerId: string, lobbyName: string, targetUserIds: string[]): Promise<void> {
         let state = this.activeCalls.get(callId);
@@ -155,6 +204,66 @@ export class InMemoryCallStateStore implements CallStateStore {
     async stats(): Promise<{ activeCalls: number; trackedClients: number }> {
         return { activeCalls: this.activeCalls.size, trackedClients: this.clientToCalls.size };
     }
+
+    // PR-W2.1 — invite registry / accept dedup / recent-invite dedup.
+
+    async registerInvite(userId: string, callId: string, expiresAtMs: number): Promise<void> {
+        let m = this.invitesByUser.get(userId);
+        if (!m) { m = new Map(); this.invitesByUser.set(userId, m); }
+        m.set(callId, expiresAtMs);
+    }
+
+    async clearInviteForUser(userId: string, callId: string): Promise<void> {
+        const m = this.invitesByUser.get(userId);
+        if (!m) return;
+        m.delete(callId);
+        if (m.size === 0) this.invitesByUser.delete(userId);
+    }
+
+    async clearInviteForCall(callId: string): Promise<void> {
+        for (const [userId, m] of this.invitesByUser) {
+            if (m.delete(callId) && m.size === 0) this.invitesByUser.delete(userId);
+        }
+    }
+
+    async getActiveInvitesForUser(userId: string): Promise<string[]> {
+        const m = this.invitesByUser.get(userId);
+        if (!m) return [];
+        const now = Date.now();
+        const out: string[] = [];
+        for (const [callId, expiresAt] of m) {
+            if (expiresAt > now) out.push(callId);
+            else m.delete(callId);
+        }
+        if (m.size === 0) this.invitesByUser.delete(userId);
+        return out;
+    }
+
+    async markAccepted(callId: string, ttlSeconds: number): Promise<boolean> {
+        const now = Date.now();
+        const existing = this.acceptedCalls.get(callId);
+        if (typeof existing === 'number' && existing > now) return false;
+        this.acceptedCalls.set(callId, now + ttlSeconds * 1000);
+        return true;
+    }
+
+    async clearAccepted(callId: string): Promise<void> {
+        this.acceptedCalls.delete(callId);
+    }
+
+    async markRecentInvite(callId: string, windowSeconds: number): Promise<boolean> {
+        const now = Date.now();
+        const existing = this.recentInvites.get(callId);
+        if (typeof existing === 'number' && existing > now) return false;
+        this.recentInvites.set(callId, now + windowSeconds * 1000);
+        // Bounded cleanup — keep the Map from growing unboundedly.
+        if (this.recentInvites.size > 10_000) {
+            for (const [k, exp] of this.recentInvites) {
+                if (exp <= now) this.recentInvites.delete(k);
+            }
+        }
+        return true;
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -175,6 +284,15 @@ export interface CallStateRedis {
     smembers(key: string): Promise<string[]>;
     del(...keys: string[]): Promise<unknown>;
     expire(key: string, seconds: number): Promise<unknown>;
+    // PR-W2.1 — string-key SETNX path used for accept dedup + recent
+    // invite dedup. Both clients expose this but under different names;
+    // RedisCallStateStore probes for any of these the same way it probes
+    // hSetNX/hsetnx. `setNX` returns whether the key was created
+    // (true/1 = first write). `set(key, value, { NX, EX })` is node-redis
+    // v4's options-bag form. ioredis exposes `set(key, value, 'NX', 'EX',
+    // seconds)` as positional args.
+    setNX?(key: string, value: string): Promise<boolean | number | unknown>;
+    set?(key: string, value: string, ...args: unknown[]): Promise<unknown>;
 }
 
 /**
@@ -196,6 +314,10 @@ export interface CallStateRedis {
  */
 const CALL_KEY_PREFIX = 'call:active:';
 const CLIENT_KEY_PREFIX = 'client:calls:';
+// PR-W2.1 — three new key prefixes for the migrated registries.
+const USER_INVITES_PREFIX = 'call:invites:user:';   // hash: callId → expiresAtMs
+const ACCEPTED_KEY_PREFIX = 'call:accepted:';        // string: SETNX with TTL
+const RECENT_INVITE_PREFIX = 'call:recent-invite:'; // string: SETNX with TTL
 const TTL_SECONDS = 4 * 60 * 60;
 
 export class RedisCallStateStore implements CallStateStore {
@@ -399,5 +521,134 @@ export class RedisCallStateStore implements CallStateStore {
         // read activeCalls from the per-node InMemoryCallStateStore
         // gauge anyway. Could swap to a counter key later if needed.
         return { activeCalls: -1, trackedClients: -1 };
+    }
+
+    // ─────────────────────────────────────────────────────────────────
+    // PR-W2.1 — invite registry, accept dedup, recent-invite dedup.
+    // Same camelCase/snake_case probe pattern as the existing surface.
+    // ─────────────────────────────────────────────────────────────────
+
+    private userInvitesKey(userId: string): string { return `${USER_INVITES_PREFIX}${userId}`; }
+    private acceptedKey(callId: string): string { return `${ACCEPTED_KEY_PREFIX}${callId}`; }
+    private recentInviteKey(callId: string): string { return `${RECENT_INVITE_PREFIX}${callId}`; }
+
+    /**
+     * Best-effort SETNX wrapper. Probes (in order): `setNX(key, value)`,
+     * `set(key, value, { NX: true, EX: ttl })` (node-redis v4 options-bag),
+     * and `set(key, value, 'NX', 'EX', ttl)` (ioredis positional). All
+     * three return a truthy value on first-write and a falsy/null on
+     * already-set; we normalise to boolean.
+     */
+    private async setNxEx(key: string, value: string, ttlSeconds: number): Promise<boolean> {
+        const r: any = this.redis as any;
+        // node-redis v4 setNX — no TTL flag; follow-up EXPIRE.
+        if (typeof r.setNX === 'function') {
+            const created: any = await r.setNX(key, value);
+            const ok = created === true || created === 1;
+            if (ok) {
+                try { await this.expire(key, ttlSeconds); } catch { /* */ }
+            }
+            return ok;
+        }
+        if (typeof r.set === 'function') {
+            // Try options-bag form first (node-redis v4).
+            try {
+                const result: any = await r.set(key, value, { NX: true, EX: ttlSeconds });
+                if (result === 'OK' || result === true || result === 1) return true;
+                if (result === null || result === false || result === 0) return false;
+                // Some clients return the original value on no-op; treat
+                // non-null/non-OK as "wasn't created" defensively.
+                return false;
+            } catch {
+                // Fall through to ioredis positional form.
+            }
+            try {
+                const result: any = await r.set(key, value, 'NX', 'EX', ttlSeconds);
+                if (result === 'OK') return true;
+                if (result === null) return false;
+                return Boolean(result);
+            } catch {
+                // Last resort — manual hgetall-style probe is racy; fall
+                // through to the hsetnx-style trick on a hash field.
+            }
+        }
+        // Fallback: HSETNX on a single-field hash. Atomic and supported
+        // by both clients. TTL applies to the whole key.
+        const ok = await this.hsetnx(key, '_', value);
+        const created = ok === 1 || ok === true;
+        if (created) {
+            try { await this.expire(key, ttlSeconds); } catch { /* */ }
+        }
+        return created;
+    }
+
+    private async hSet(key: string, field: string, value: string): Promise<unknown> {
+        const r: any = this.redis as any;
+        if (typeof r.hSet === 'function') return r.hSet(key, field, value);
+        if (typeof r.hset === 'function') return r.hset(key, field, value);
+        throw new Error('CallStateRedis: hSet/hset not available on redis client');
+    }
+    private async hDel(key: string, field: string): Promise<unknown> {
+        const r: any = this.redis as any;
+        if (typeof r.hDel === 'function') return r.hDel(key, field);
+        if (typeof r.hdel === 'function') return r.hdel(key, field);
+        throw new Error('CallStateRedis: hDel/hdel not available on redis client');
+    }
+
+    async registerInvite(userId: string, callId: string, expiresAtMs: number): Promise<void> {
+        const key = this.userInvitesKey(userId);
+        await this.hSet(key, callId, String(expiresAtMs));
+        // TTL = max remaining lifetime in seconds (+ slack). The hash
+        // gets refreshed on every invite anyway; expire only protects
+        // against a totally-quiet user whose oldest invite still hasn't
+        // fired its forget.
+        const remaining = Math.max(60, Math.ceil((expiresAtMs - Date.now()) / 1000));
+        try { await this.expire(key, remaining); } catch { /* */ }
+    }
+
+    async clearInviteForUser(userId: string, callId: string): Promise<void> {
+        try { await this.hDel(this.userInvitesKey(userId), callId); } catch { /* */ }
+    }
+
+    async clearInviteForCall(callId: string): Promise<void> {
+        // We don't maintain a reverse callId→userIds index — fall back to
+        // the caller iterating over the call's targetUserIds. The
+        // CallService side already has that list (it was computed at invite
+        // time) so a separate Redis scan would be wasteful. This stub is a
+        // no-op for the global path; CallService calls clearInviteForUser
+        // per target instead.
+        void callId;
+    }
+
+    async getActiveInvitesForUser(userId: string): Promise<string[]> {
+        const hash = await this.hgetall(this.userInvitesKey(userId));
+        if (!hash) return [];
+        const now = Date.now();
+        const live: string[] = [];
+        const stale: string[] = [];
+        for (const [callId, expiresAtStr] of Object.entries(hash)) {
+            const expiresAt = Number.parseInt(expiresAtStr, 10);
+            if (Number.isFinite(expiresAt) && expiresAt > now) live.push(callId);
+            else stale.push(callId);
+        }
+        // Best-effort prune of expired entries — keeps the hash bounded.
+        if (stale.length > 0) {
+            for (const callId of stale) {
+                try { await this.hDel(this.userInvitesKey(userId), callId); } catch { /* */ }
+            }
+        }
+        return live;
+    }
+
+    async markAccepted(callId: string, ttlSeconds: number): Promise<boolean> {
+        return this.setNxEx(this.acceptedKey(callId), '1', ttlSeconds);
+    }
+
+    async clearAccepted(callId: string): Promise<void> {
+        try { await this.del(this.acceptedKey(callId)); } catch { /* */ }
+    }
+
+    async markRecentInvite(callId: string, windowSeconds: number): Promise<boolean> {
+        return this.setNxEx(this.recentInviteKey(callId), String(Date.now()), windowSeconds);
     }
 }

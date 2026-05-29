@@ -331,6 +331,37 @@ function recordSessionRestoreOutcome(result: string): void {
     if (counter) counter.inc();
 }
 
+// PR-W2.4 — leader-elected sweeper telemetry. One counter per (sweeper,
+// reason) tuple; bounded cardinality so a malicious or buggy caller can't
+// blow up the time-series. `reason` is currently only `not_leader` (the
+// sweeper tick fired but this node didn't own the sentinel); future
+// reasons (e.g. `disabled`, `error`) can be added here without touching
+// call sites.
+const ALLOWED_SWEEPERS: readonly string[] = Object.freeze([
+    'call_invite', 'presence_stale_clients',
+]);
+const ALLOWED_CLEANUP_SKIP_REASONS: readonly string[] = Object.freeze(['not_leader']);
+const cleanupSkippedCounters = new Map<string, any>();
+for (const sweeper of ALLOWED_SWEEPERS) {
+    for (const reason of ALLOWED_CLEANUP_SKIP_REASONS) {
+        cleanupSkippedCounters.set(
+            `${sweeper}|${reason}`,
+            registry.counter(
+                'cleanup_skipped_total',
+                { ...BASE_LABELS, sweeper, reason },
+                'Sweeper ticks skipped under leader-election (per sweeper and reason).',
+            ),
+        );
+    }
+}
+
+function recordCleanupSkipped(sweeper: string, reason: string): void {
+    if (!ALLOWED_SWEEPERS.includes(sweeper)) return;
+    if (!ALLOWED_CLEANUP_SKIP_REASONS.includes(reason)) return;
+    const counter = cleanupSkippedCounters.get(`${sweeper}|${reason}`);
+    if (counter) counter.inc();
+}
+
 // Wave 8 Phase 3 — API request counter + duration histogram. Stub exports
 // added here (Phase 6) to keep tsc green while api-routes.ts adopts them.
 // Bounded cardinality:
@@ -709,4 +740,7 @@ export {
     recordRoomMemberLeft,
     setRoomActiveCount,
     ALLOWED_ROOM_LEFT_REASONS,
+    recordCleanupSkipped,
+    ALLOWED_SWEEPERS,
+    ALLOWED_CLEANUP_SKIP_REASONS,
 };

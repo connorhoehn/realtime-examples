@@ -51,6 +51,7 @@ import {
     type CallLogger,
     type CallMessageRouter,
     type CallServiceOptions,
+    type CallSweeperIsLeader,
 } from './types';
 
 /** Topic for cross-node disconnect notifications. Single dedicated
@@ -83,15 +84,23 @@ export class CallService {
     private canCallHook: NonNullable<CallConfig['canCall']> | null;
     private recordCallActionHook: ((action: CallAction, targetKind: 'targeted' | 'broadcast') => void) | null;
     private persistBindingHook: NonNullable<CallConfig['persistCallBinding']> | null;
+    /** Fast local cache of active calls. PR-W2.1: still maintained
+     *  per-node so handleDisconnect can find calls this client was in
+     *  without a Redis SMEMBERS roundtrip. Authoritative state lives in
+     *  the CallStateStore (Redis when wired); peer nodes read THAT.
+     *  Local cache is a write-through view: every mutation here also
+     *  mirrors to stateStore. */
     private activeCalls = new Map<string, ActiveCallState>();
     private clientToCalls = new Map<string, Set<string>>();
+    private inviteSweepTimer: ReturnType<typeof setInterval> | null = null;
+    /** PR-W2.1 — kept ONLY as a fallback when stateStore is null
+     *  (single-node deployments without Redis). When stateStore is
+     *  wired, these three are unused — stateStore.markAccepted /
+     *  markRecentInvite / registerInvite carry the cluster-wide truth.
+     *  Marked private + non-readonly so the existing sweep loop can still
+     *  reference them in the fallback path. */
     private activeInvitesByUserId = new Map<string /*userId*/, Set<string /*callId*/>>();
     private acceptedCallIds = new Set<string>();
-    private inviteSweepTimer: ReturnType<typeof setInterval> | null = null;
-    /** P5.1 — recent-invites LRU. Suppresses duplicate invite envelopes
-     *  for the same callId within INVITE_DEDUP_WINDOW_MS. Slow double-
-     *  clicks + WS retries no longer re-ring receivers. Pruned in-place
-     *  when checked; bounded by INVITE_DEDUP_MAX_ENTRIES. */
     private recentInvites = new Map<string, number>();
     private crossNodePubSub: CallCrossNodePubSub | null;
     private crossNodeUnsubscribe: (() => void) | null = null;
@@ -121,6 +130,15 @@ export class CallService {
      * unique (slug, clientId) pair within a call lifetime.
      */
     private roomMembershipMirrored = new Set<string>();
+    /**
+     * PR-W2.4 — sync leadership check + skip-metric hook for the
+     * invite-sweep timer.  Both are optional: when omitted the sweeper
+     * runs every tick (single-node / pre-PR behaviour).  Wired by
+     * server.ts from createSweeperLeader(SWEEPER_SENTINELS.CALL_INVITE)
+     * + recordCleanupSkipped('call_invite', ...).
+     */
+    private sweeperIsLeader: CallSweeperIsLeader | null = null;
+    private onSweepSkipped: ((reason: 'not_leader') => void) | null = null;
 
     constructor(opts: CallServiceOptions) {
         if (!opts || !opts.messageRouter) {
@@ -133,6 +151,8 @@ export class CallService {
         this.logger = opts.logger;
         this.crossNodePubSub = opts.crossNodePubSub ?? null;
         this.stateStore = opts.stateStore ?? null;
+        this.sweeperIsLeader = opts.sweeperIsLeader ?? null;
+        this.onSweepSkipped = opts.onSweepSkipped ?? null;
 
         const config: CallConfig = opts.config ?? {};
         this.authorize = config.authorize ?? (() => true);
@@ -141,6 +161,18 @@ export class CallService {
         this.persistBindingHook = config.persistCallBinding ?? null;
 
         this.inviteSweepTimer = setInterval(() => {
+            // PR-W2.4 — leader gate.  When ownership is enabled and a
+            // peer node owns the `__leader:call-sweep` sentinel, that
+            // peer is responsible for this tick; we skip + bump the
+            // skip counter.  When the hook is unwired or returns true,
+            // the original tick body runs unchanged.
+            if (this.sweeperIsLeader && !this.sweeperIsLeader()) {
+                if (this.onSweepSkipped) {
+                    try { this.onSweepSkipped('not_leader'); }
+                    catch (_e) { /* metric hook must not crash the tick */ }
+                }
+                return;
+            }
             const now = Date.now();
             // Collect expired callIds first so we can fully forgetCall
             // them — Map mutation while iterating the index is OK for the
@@ -205,26 +237,96 @@ export class CallService {
      * Fan-out logic for a cross-node departure. Mirrors handleDisconnect
      * but ONLY notifies our local participants — the originating node
      * already cleaned its own bookkeeping. Idempotent: if we have no
-     * record of this call (because the departing client was never on
-     * this node), the loop is a no-op.
+     * affected local participants, the loop is a no-op.
+     *
+     * PR-W2.1 — the OLD implementation early-exited on
+     * `activeCalls.get(callId)?.participantClientIds.size === 0` which
+     * structurally defeated the purpose of cross-node fan-out: the peer
+     * node by definition has different local participants than the
+     * origin node, so the origin's local activeCalls Map (which is what
+     * this method previously consulted) almost always returned empty.
+     *
+     * Fixed by consulting the cluster-wide CallStateStore for the call's
+     * participants, then intersecting with locally-live clientIds via
+     * `messageRouter.isClientLive`. Falls back to the legacy local-Map
+     * lookup when stateStore isn't wired (single-node deployments).
      */
     private async handleCrossNodeDeparted(evt: CrossNodeDepartedPayload): Promise<void> {
-        const state = this.activeCalls.get(evt.callId);
-        if (!state || state.participantClientIds.size === 0) return;
+        let participantClientIds: string[] = [];
+        let callerId = evt.callerId;
+        let lobbyName = evt.lobbyName;
+
+        if (this.stateStore) {
+            try {
+                const view = await this.stateStore.getCall(evt.callId);
+                if (view) {
+                    participantClientIds = view.participantClientIds.slice();
+                    callerId = view.callerId || callerId;
+                    lobbyName = view.lobbyName || lobbyName;
+                }
+            } catch (e: any) {
+                this.logger.warn(
+                    `[CallService] cross-node getCall lookup failed for ${evt.callId}: ${e?.message ?? e}`,
+                );
+            }
+        }
+
+        // Always merge in any local cache entries — covers the
+        // single-node fallback path AND the case where stateStore is
+        // wired but a peer node already started forgetting.
+        const localState = this.activeCalls.get(evt.callId);
+        if (localState) {
+            for (const cid of localState.participantClientIds) {
+                if (!participantClientIds.includes(cid)) participantClientIds.push(cid);
+            }
+            callerId = localState.callerId || callerId;
+            lobbyName = localState.lobbyName || lobbyName;
+        }
+
+        if (participantClientIds.length === 0) return;
+
+        // Filter to LOCAL clients only — the cluster-wide list may
+        // include clientIds owned by other peer nodes, and notifying
+        // them from here would cause double-fire (their own node will
+        // also process the cross-node event).
+        const isLive = typeof this.messageRouter.isClientLive === 'function'
+            ? this.messageRouter.isClientLive.bind(this.messageRouter)
+            : null;
+        const localPeers: string[] = [];
+        for (const cid of participantClientIds) {
+            if (cid === evt.departedClientId) continue;
+            if (isLive) {
+                const live = isLive(cid);
+                // Three-state: true=local-open, false=local-closed
+                // (ghost), null=remote. Only notify when local-open.
+                if (live === true) localPeers.push(cid);
+            } else {
+                // Conservative fallback when liveness probe missing:
+                // trust local cache.
+                if (localState?.participantClientIds.has(cid)) localPeers.push(cid);
+            }
+        }
+
+        if (localPeers.length === 0) {
+            // Nothing for us to do — peer nodes will handle their own.
+            // Still clean local cache + invite registry so we don't
+            // hold ghost state.
+            if (localState) this.forgetCall(evt.callId);
+            return;
+        }
+
         const envelope: CallEvent = {
             type: 'call',
             action: 'ended',
             data: {
                 callId: evt.callId,
-                callerId: state.callerId || evt.callerId,
-                lobbyName: state.lobbyName || evt.lobbyName,
+                callerId,
+                lobbyName,
                 reason: 'peer-disconnected',
             },
             timestamp: new Date().toISOString(),
         };
-        // Notify every LOCAL client in this call. The departed client
-        // isn't on our node so we don't filter it out.
-        for (const peerClientId of state.participantClientIds) {
+        for (const peerClientId of localPeers) {
             try {
                 await Promise.resolve(this.messageRouter.sendToClient(peerClientId, envelope));
             } catch (e: any) {
@@ -234,9 +336,9 @@ export class CallService {
             }
         }
         this.logger.info(
-            `[CallService] cross-node departure of ${evt.departedClientId} from call ${evt.callId} — notified ${state.participantClientIds.size} local peer(s)`,
+            `[CallService] cross-node departure of ${evt.departedClientId} from call ${evt.callId} — notified ${localPeers.length} local peer(s)`,
         );
-        // Forget our local state for this call — it's over.
+        // Forget our local + cluster state for this call — it's over.
         this.forgetCall(evt.callId);
     }
 
@@ -320,6 +422,7 @@ export class CallService {
         this.activeCalls.delete(callId);
         this.acceptedCallIds.delete(callId);
         this.clearInviteRegistryForCall(callId);
+        void this.clearInviteRegistryForCallStore(callId);
         // W11 — mirror to durable store.
         if (this.stateStore) {
             void this.stateStore.forgetCall(callId)
@@ -328,6 +431,9 @@ export class CallService {
     }
 
     private clearInviteRegistryForCall(callId: string): void {
+        // Local fallback path — still maintained for the no-stateStore
+        // case. When stateStore is wired, the cluster-wide clear happens
+        // via clearInviteForUser per target (see clearInviteRegistryForCallStore).
         for (const [userId, callIds] of this.activeInvitesByUserId) {
             if (callIds.delete(callId) && callIds.size === 0) {
                 this.activeInvitesByUserId.delete(userId);
@@ -335,16 +441,86 @@ export class CallService {
         }
     }
 
+    /** PR-W2.1 — cluster-wide clear of the per-user invite registry.
+     *  We don't keep a reverse callId→userIds index in Redis (would
+     *  triple the writes); instead we use the call's targetUserIds
+     *  captured at invite time, which is what the registry was indexed
+     *  by in the first place. Best-effort. */
+    private async clearInviteRegistryForCallStore(callId: string): Promise<void> {
+        if (!this.stateStore || typeof this.stateStore.clearInviteForUser !== 'function') return;
+        const state = this.activeCalls.get(callId);
+        const targets = state?.originalTargetUserIds ?? state?.targetUserIds ?? [];
+        for (const userId of targets) {
+            try { await this.stateStore.clearInviteForUser(userId, callId); } catch { /* */ }
+        }
+    }
+
+    /** PR-W2.1 — local fallback for the recent-invite dedup window.
+     *  Mirrors the original Map-based behaviour for when stateStore is
+     *  null. Returns true if this is the first invite seen for callId in
+     *  the window, false on duplicate. */
+    private checkRecentInviteLocal(callId: string): boolean {
+        const now = Date.now();
+        const lastSeen = this.recentInvites.get(callId);
+        if (lastSeen && (now - lastSeen) < INVITE_DEDUP_WINDOW_MS) return false;
+        this.recentInvites.set(callId, now);
+        // Cheap pruning: when over the bound, drop the expired entries.
+        if (this.recentInvites.size > INVITE_DEDUP_MAX_ENTRIES) {
+            const cutoff = now - INVITE_DEDUP_WINDOW_MS;
+            for (const [k, ts] of this.recentInvites) {
+                if (ts < cutoff) this.recentInvites.delete(k);
+            }
+        }
+        return true;
+    }
+
     async replayActiveInvitesForUser(clientId: string, userId: string): Promise<void> {
-        const callIds = this.activeInvitesByUserId.get(userId);
-        if (!callIds || callIds.size === 0) return;
+        // PR-W2.1 — pull the candidate callIds from stateStore when
+        // wired (cluster-wide truth), otherwise from the local Map.
+        let callIds: string[] = [];
+        if (this.stateStore && typeof this.stateStore.getActiveInvitesForUser === 'function') {
+            try {
+                callIds = await this.stateStore.getActiveInvitesForUser(userId);
+            } catch (e: any) {
+                this.logger.warn(`[CallService] getActiveInvitesForUser failed for ${userId}: ${e?.message ?? e}`);
+            }
+        }
+        if (callIds.length === 0) {
+            const local = this.activeInvitesByUserId.get(userId);
+            if (local && local.size > 0) callIds = Array.from(local);
+        }
+        if (callIds.length === 0) return;
         const now = Date.now();
         let replayed = 0;
-        for (const callId of Array.from(callIds)) {
-            const state = this.activeCalls.get(callId);
+        for (const callId of callIds) {
+            // Prefer local cache for the full ActiveCallState (carries the
+            // original lobby name + callerName fields). Fall back to
+            // stateStore when local cache is cold (peer-owned invite).
+            let state: ActiveCallState | null = this.activeCalls.get(callId) ?? null;
+            if (!state && this.stateStore) {
+                try {
+                    const view = await this.stateStore.getCall(callId);
+                    if (view) {
+                        state = {
+                            callerId: view.callerId,
+                            lobbyName: view.lobbyName,
+                            targetUserIds: view.targetUserIds,
+                            participantClientIds: new Set(view.participantClientIds),
+                            invitedAt: view.invitedAt ?? undefined,
+                            originalCallerName: view.callerName ?? undefined,
+                            originalLobbyName: view.lobbyName,
+                            originalTargetUserIds: view.targetUserIds,
+                        };
+                    }
+                } catch { /* */ }
+            }
             if (!state) {
                 // Stale user-index reference; drop it.
-                callIds.delete(callId);
+                const localSet = this.activeInvitesByUserId.get(userId);
+                if (localSet) localSet.delete(callId);
+                if (this.stateStore && typeof this.stateStore.clearInviteForUser === 'function') {
+                    try { await this.stateStore.clearInviteForUser(userId, callId); } catch { /* */ }
+                }
                 continue;
             }
             if (typeof state.inviteExpiresAt === 'number' && now > state.inviteExpiresAt) {
@@ -380,7 +556,8 @@ export class CallService {
                 );
             }
         }
-        if (callIds.size === 0) this.activeInvitesByUserId.delete(userId);
+        const remainLocal = this.activeInvitesByUserId.get(userId);
+        if (remainLocal && remainLocal.size === 0) this.activeInvitesByUserId.delete(userId);
         this.logger.info(`[CallService] replayed ${replayed} invites to clientId=${clientId} userId=${userId}`);
     }
 
@@ -470,11 +647,26 @@ export class CallService {
 
         // P5.1 — dedup duplicate invites within a 5s window. Same callId
         // arriving twice = slow double-click or WS retry; suppress so
-        // receivers don't re-ring. Prune in-place opportunistically.
+        // receivers don't re-ring. PR-W2.1: this check is now cluster-wide
+        // via CallStateStore.markRecentInvite (SETNX with TTL). Falls back
+        // to the in-memory Map when stateStore is null or doesn't
+        // implement the dedup op.
         if (action === 'invite' && callId) {
-            const now = Date.now();
-            const lastSeen = this.recentInvites.get(callId);
-            if (lastSeen && (now - lastSeen) < INVITE_DEDUP_WINDOW_MS) {
+            let isFirstInvite = true;
+            const windowSec = Math.ceil(INVITE_DEDUP_WINDOW_MS / 1000);
+            if (this.stateStore && typeof this.stateStore.markRecentInvite === 'function') {
+                try {
+                    isFirstInvite = await this.stateStore.markRecentInvite(callId, windowSec);
+                } catch (e: any) {
+                    this.logger.warn(
+                        `[CallService] markRecentInvite failed for ${callId}: ${e?.message ?? e} — falling back to local dedup`,
+                    );
+                    isFirstInvite = this.checkRecentInviteLocal(callId);
+                }
+            } else {
+                isFirstInvite = this.checkRecentInviteLocal(callId);
+            }
+            if (!isFirstInvite) {
                 let wouldHaveBeenRecipients = 0;
                 if (targetUserIds.length > 0) {
                     try {
@@ -485,17 +677,9 @@ export class CallService {
                     }
                 }
                 this.logger.info(
-                    `[CallService] suppressing duplicate invite for callId=${callId} (${now - lastSeen}ms since last, wouldHaveBeenRecipients=${wouldHaveBeenRecipients})`,
+                    `[CallService] suppressing duplicate invite for callId=${callId} (wouldHaveBeenRecipients=${wouldHaveBeenRecipients})`,
                 );
                 return;
-            }
-            this.recentInvites.set(callId, now);
-            // Cheap pruning: when over the bound, drop the oldest 10%.
-            if (this.recentInvites.size > INVITE_DEDUP_MAX_ENTRIES) {
-                const cutoff = now - INVITE_DEDUP_WINDOW_MS;
-                for (const [k, ts] of this.recentInvites) {
-                    if (ts < cutoff) this.recentInvites.delete(k);
-                }
             }
         }
 
@@ -587,9 +771,11 @@ export class CallService {
         if (action === 'accepted' && callId && wasFirstAccepted) {
             this.acceptedCallIds.add(callId);
             this.clearInviteRegistryForCall(callId);
+            void this.clearInviteRegistryForCallStore(callId);
         }
         if (callId && (action === 'ended' || action === 'declined' || action === 'cancelled')) {
             this.clearInviteRegistryForCall(callId);
+            void this.clearInviteRegistryForCallStore(callId);
             // Drop this client from the call; if it was the last
             // participant, forget the call entirely.
             const state = this.activeCalls.get(callId);
