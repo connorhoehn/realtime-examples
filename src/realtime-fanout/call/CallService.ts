@@ -22,9 +22,6 @@
 //      multi-select group-call CTA (N-element array). Sender is still
 //      excluded by passing the senderClientId through to the resolver.
 //
-// Legacy single-target field `targetUserId` is still accepted on the
-// wire and coerced into a 1-element `targetUserIds` array — the decline
-// back-route finds it more natural.
 //
 // Lift changes vs the gateway original:
 //   - Constructor switched from positional (router, logger, metrics) to
@@ -1105,10 +1102,8 @@ export class CallService {
     }
 
     /**
-     * Pull the target user-id list out of a call payload, accepting either
-     * the array form (`targetUserIds: string[]`) or the legacy single-target
-     * shape (`targetUserId: string`). Returns a deduped array — empty means
-     * the call should be broadcast.
+     * Pull the target user-id list out of a call payload. Returns a deduped
+     * array — empty means the call should be broadcast.
      */
     normalizeTargetUserIds(payload: CallInvite): string[] {
         const out = new Set<string>();
@@ -1116,9 +1111,6 @@ export class CallService {
             for (const id of payload.targetUserIds) {
                 if (typeof id === 'string' && id.length) out.add(id);
             }
-        }
-        if (typeof payload.targetUserId === 'string' && payload.targetUserId.length) {
-            out.add(payload.targetUserId);
         }
         return Array.from(out);
     }
