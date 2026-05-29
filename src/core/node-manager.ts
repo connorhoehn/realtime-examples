@@ -436,7 +436,15 @@ class NodeManager {
     } catch (_err) {
       return false;
     }
-    if (state !== 'joined') return false;
+    // At N=1 the Cluster facade doesn't surface a `.state` accessor — the
+    // single-node path skips the join state machine. Treat undefined state
+    // as ready here. At N>1 we still require the createCluster path's
+    // ClusterManager to report 'joined' so we don't admit traffic before
+    // gossip is up.
+    if (this._expectedClusterSize > 1 && state !== 'joined') return false;
+    if (this._expectedClusterSize <= 1 && state !== undefined && state !== 'joined') {
+      return false;
+    }
 
     if (this._expectedClusterSize > 1) {
       let peers: any[] = [];
