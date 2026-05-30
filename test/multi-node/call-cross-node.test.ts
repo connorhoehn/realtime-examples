@@ -370,4 +370,99 @@ describe('Call cross-node lifecycle — multi-node migration (PR-W2.1)', () => {
         const callsForAlice = await stateStore.getCallsForClient('client-alice');
         expect(callsForAlice).toContain('c-wt-1');
     });
+
+    // Burndown #1 — locks down the audit's stated worry: a client in
+    // multiple simultaneous calls disconnects, and ALL peers (across
+    // every call) get an `ended` envelope. Without the union-loop in
+    // handleCrossNodeDeparted, only the call carried in the payload
+    // would notify; the second call would silently strand its peer.
+    test('client in two simultaneous calls disconnects → peers in both calls get ended', async () => {
+        fix = buildFixture();
+        fix.register('A', 'client-alice', 'u-alice');
+        fix.register('B', 'client-bob',   'u-bob');
+        fix.register('B', 'client-carol', 'u-carol');
+
+        // Alice opens two parallel calls — one to Bob, one to Carol —
+        // both with Alice as caller on node A.
+        await fix.nodeA.service.handleCallEvent('client-alice', 'invite', {
+            callId: 'c-multi-bob',
+            lobbyName: 'lobby-multi-bob',
+            callerId: 'u-alice',
+            targetUserIds: ['u-bob'],
+        });
+        await fix.nodeB.service.handleCallEvent('client-bob', 'accepted', {
+            callId: 'c-multi-bob',
+            callerId: 'u-bob',
+            targetUserIds: ['u-alice'],
+        });
+
+        await fix.nodeA.service.handleCallEvent('client-alice', 'invite', {
+            callId: 'c-multi-carol',
+            lobbyName: 'lobby-multi-carol',
+            callerId: 'u-alice',
+            targetUserIds: ['u-carol'],
+        });
+        await fix.nodeB.service.handleCallEvent('client-carol', 'accepted', {
+            callId: 'c-multi-carol',
+            callerId: 'u-carol',
+            targetUserIds: ['u-alice'],
+        });
+
+        // Clear both inboxes so we only see disconnect-triggered envelopes.
+        fix.nodeB.ctx.localClients.get('client-bob')!.received.length = 0;
+        fix.nodeB.ctx.localClients.get('client-carol')!.received.length = 0;
+
+        await fix.disconnect('A', 'client-alice');
+
+        const bobEnded = fix.nodeB.ctx.localClients.get('client-bob')!.received.filter(
+            (e) => e?.type === 'call' && e?.action === 'ended',
+        );
+        const carolEnded = fix.nodeB.ctx.localClients.get('client-carol')!.received.filter(
+            (e) => e?.type === 'call' && e?.action === 'ended',
+        );
+
+        expect(bobEnded.map((e) => e.data.callId)).toContain('c-multi-bob');
+        expect(carolEnded.map((e) => e.data.callId)).toContain('c-multi-carol');
+    });
+
+    // Locks down the cold-restart story called out in handleCrossNodeDeparted's
+    // doc comment: origin node loses its local clientToCalls (process
+    // restart, never saw the registerParticipant for this call) but the
+    // cluster-wide reverse-index still has the entry. Peer must resolve
+    // the call via stateStore.getCallsForClient and notify regardless.
+    test('cold-restart on origin — callId NOT in payload, only in stateStore reverse-index', async () => {
+        fix = buildFixture();
+        fix.register('A', 'client-alice', 'u-alice');
+        fix.register('B', 'client-bob',   'u-bob');
+
+        // Seed the cluster-wide reverse-index directly — simulates a call
+        // alice was part of pre-restart that node A no longer remembers
+        // in its per-node Map. The departed-event payload will NOT carry
+        // this callId.
+        const stateStore = (fix.nodeA.service as any).stateStore as InMemoryCallStateStore;
+        await stateStore.setCall('c-coldstart', {
+            callId: 'c-coldstart',
+            lobbyName: 'lobby-cold',
+            callerId: 'u-alice',
+            targetUserIds: ['u-bob'],
+            participantClientIds: new Set(['client-alice', 'client-bob']),
+            isTargeted: true,
+            isRoom: false,
+            createdAtMs: Date.now(),
+        }, 600);
+        await stateStore.addClientToCall('client-alice', 'c-coldstart', 600);
+        await stateStore.addClientToCall('client-bob', 'c-coldstart', 600);
+
+        fix.nodeB.ctx.localClients.get('client-bob')!.received.length = 0;
+
+        // Synthesize a per-client departed publish from node A with NO
+        // callId hint — mimics the cold-restart cleanup path where the
+        // node fires departed but cannot name the call.
+        await fix.disconnect('A', 'client-alice');
+
+        const bobEnded = fix.nodeB.ctx.localClients.get('client-bob')!.received.filter(
+            (e) => e?.type === 'call' && e?.action === 'ended',
+        );
+        expect(bobEnded.map((e) => e.data.callId)).toContain('c-coldstart');
+    });
 });
