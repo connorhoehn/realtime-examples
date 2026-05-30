@@ -292,8 +292,12 @@ function AppLayoutInner({
     mode: 'dm' | 'room' = 'dm',
     participantId: string | null = null,
   ) => setHangout({ open: true, lobbyName, targetUserIds, targetDisplayNames, audioOnly, isJoiner, mode, participantId });
-  const closeHangout = () =>
-    setHangout(prev => ({ ...prev, open: false }));
+  // Stable so HangoutOverlay's error/auto-close useEffect doesn't re-fire
+  // on every parent re-render (B2 — hub#968).
+  const closeHangout = useCallback(
+    () => setHangout(prev => ({ ...prev, open: false })),
+    [],
+  );
 
   // /rooms → "Join" deep-link: when the URL carries `?joinRoom=<slug>`,
   // resolve a participant session and open the hangout overlay. The
