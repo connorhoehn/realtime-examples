@@ -15,6 +15,7 @@ import { expect, test } from '@playwright/test';
 import { createUserPair } from '../../fixtures';
 import { TEST_USERS } from '../../fixtures/dataSeeds';
 import { Hangout } from '../../page-objects';
+import { expectVideoIsRendering } from '../../verifiers';
 
 test.describe('calls/screen-share', () => {
   test.setTimeout(60_000);
@@ -66,6 +67,21 @@ test.describe('calls/screen-share', () => {
       );
       expect(hankBaseTile, "Carol should still see Hank's camera tile").toBeDefined();
       expect(hankBaseTile!.hasVideo).toBe(true);
+
+      // Pixel-variance gate on the screen-share track. The fakeScreen
+      // fixture draws a dark navy field + "SCREEN" text + a sliding bar —
+      // so the receiver should see luma variance well above the default
+      // threshold. Without this check, a regression that delivers a
+      // solid-color screen track to the consumer passes the
+      // spotlight-type='screen' check but ships a black screen to users.
+      const carolSpotlightVideo = pair.b.page
+        .locator(
+          '[data-testid="hangout-spotlight"] video, [data-spotlight] video, .hangout-spotlight video',
+        )
+        .first();
+      await expectVideoIsRendering(carolSpotlightVideo, {
+        timeoutMs: 10_000,
+      });
 
       // Hank stops sharing.
       await hankHangout.stopScreenShare();

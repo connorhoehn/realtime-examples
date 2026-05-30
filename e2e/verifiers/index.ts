@@ -29,3 +29,13 @@ export {
   type RedisVerifierOptions,
   type PresenceRegistryEntry,
 } from './redisVerifier';
+
+export {
+  sampleVideoFrame,
+  waitForRenderedFrame,
+  expectVideoIsRendering,
+  DEFAULT_VARIANCE_THRESHOLD,
+  type FramePixelStats,
+  type SampleOptions,
+  type WaitForRenderedFrameOptions,
+} from './videoFrameVerifier';

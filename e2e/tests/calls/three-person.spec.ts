@@ -14,7 +14,7 @@ import { expect, test } from '@playwright/test';
 import { createUserTrio } from '../../fixtures';
 import { TEST_USERS } from '../../fixtures/dataSeeds';
 import { Hangout } from '../../page-objects';
-import { SfuVerifier } from '../../verifiers';
+import { expectVideoIsRendering, SfuVerifier } from '../../verifiers';
 
 test.describe('calls/three-person', () => {
   test.setTimeout(60_000);
@@ -79,6 +79,28 @@ test.describe('calls/three-person', () => {
       }
       expect(foundState, 'no SFU channel with 3 participants').not.toBeNull();
       expect(foundState!.producers.length).toBeGreaterThanOrEqual(6);
+
+      // Pixel-variance gate: each of the three tabs must render at least
+      // 2 variance-positive remote tiles (not just connected, but actually
+      // delivering varied frames). Catches the "all-three negotiated but
+      // tile 2 went solid-color" failure class that the tile-count check
+      // alone misses.
+      for (const tab of [
+        { name: 'hank', page: trio.a.page },
+        { name: 'carol', page: trio.b.page },
+        { name: 'bob', page: trio.c.page },
+      ]) {
+        const remoteVideos = tab.page.locator(
+          '[data-testid="remote-tile"] video',
+        );
+        const count = await remoteVideos.count();
+        expect(count, `${tab.name} should see ≥2 remote <video> elements`).toBeGreaterThanOrEqual(2);
+        for (let i = 0; i < Math.min(count, 2); i++) {
+          await expectVideoIsRendering(remoteVideos.nth(i), {
+            timeoutMs: 15_000,
+          });
+        }
+      }
 
       // Bob hangs up; Hank + Carol should see one fewer remote tile.
       await bobHangout.hangUp();

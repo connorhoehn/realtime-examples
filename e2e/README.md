@@ -45,6 +45,38 @@ Override the base URL when running against a non-default Vite port:
 PLAYWRIGHT_BASE_URL=http://localhost:5174 npm test
 ```
 
+Run a single shard (calls / hangout / recordings):
+
+```bash
+npm test -- tests/calls
+npm test -- tests/hangout
+npm test -- tests/recordings
+```
+
+### Pixel-content gate (`videoFrameVerifier`)
+
+The `<video> srcObject + videoWidth` probe proves a track was negotiated;
+it does NOT prove the SFU is delivering varied frame content. `verifiers/
+videoFrameVerifier.ts` samples a downsampled frame into a canvas, computes
+luma variance, and asserts the variance is above a configurable threshold
+(default 100). Solid-color "black-screen" failure modes pass the
+negotiation probe and fail this gate with an assertion message that names
+the failure class.
+
+Usage:
+
+```ts
+import { expectVideoIsRendering } from '../../verifiers';
+
+await expectVideoIsRendering(
+  page.locator('[data-testid="remote-tile"] video').first(),
+  { timeoutMs: 15_000 },
+);
+```
+
+Used by `tests/calls/two-tab-camera-bidir.spec.ts`,
+`tests/calls/three-person.spec.ts`, and `tests/calls/screen-share.spec.ts`.
+
 ### From Tilt UI
 
 The root `Tiltfile` exposes three manual-trigger resources under the
