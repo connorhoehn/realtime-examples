@@ -21,7 +21,7 @@ import { usePipelineMetrics } from './hooks/usePipelineMetrics';
 import type { PipelineMetricsSource } from './hooks/usePipelineMetrics';
 import { useObservability } from './context/ObservabilityContext';
 import type { RecentEvent } from './context/ObservabilityContext';
-import KPICard from './components/KPICard';
+import { KPIGrid, StatCard } from '@connorhoehn/ui-components/shared';
 import NodeGrid from './components/NodeGrid';
 import type { NodeSummary } from './components/NodeGridTile';
 import ActiveRunsTable, { type ActiveRunRow } from './components/ActiveRunsTable';
@@ -310,7 +310,7 @@ export default function DashboardPage() {
   const overview = dashboard?.overview ?? {};
   const nodes = useMemo(() => buildPhase1Nodes(overview), [overview]);
 
-  // KPI values: pass through nulls so KPICard can render the em-dash.
+  // KPI values: pass through nulls so StatCard can render the em-dash.
   // `activeRunsCount` from the EventStream takes precedence when non-zero —
   // it's the most up-to-date "active now" since it updates on every dispatch.
   // When the EventStream count is 0 AND the bridge value is null, we fall
@@ -409,44 +409,43 @@ export default function DashboardPage() {
         </div>
       </div>
 
-      {/* KPI row — responsive auto-fit grid (minmax 170px). 5 cards may wrap
-          to 4+1 or 5+0 depending on viewport; both layouts are intentional.
+      {/* KPI row — 4-column grid that wraps the 5th tile to a second row at
+          desktop widths (4+1) and collapses to single-column on mobile.
           Deltas suppressed when the underlying KPI is null/em-dash so we
           don't render a stale "▲ 12%" next to "—". */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))',
-          gap: 16,
-        }}
-      >
-        <KPICard
-          title="Runs today"
+      <KPIGrid columns={4}>
+        <StatCard
+          label="Runs today"
           value={runsToday}
           delta={typeof runsToday === 'number' ? { value: 12, direction: 'up' } : undefined}
           sparklineData={runsSparkline}
         />
-        <KPICard
-          title="Active now"
+        <StatCard
+          label="Active now"
           value={activeNow}
           onClick={handleScrollToActive}
         />
-        <KPICard
-          title="Pending approvals"
+        <StatCard
+          label="Pending approvals"
           value={pendingApprovals}
           onClick={handleGoToPipelines}
         />
-        <KPICard
-          title="Failed (24h)"
+        <StatCard
+          label="Failed (24h)"
           value={failed24h}
-          delta={typeof failed24h === 'number' ? { value: 4, direction: 'down' } : undefined}
+          // down-is-good for failure counts → override default red tone
+          delta={
+            typeof failed24h === 'number'
+              ? { value: 4, direction: 'down', tone: 'positive' }
+              : undefined
+          }
           onClick={handleGoToFailedEvents}
         />
-        <KPICard
-          title="Avg first-token latency"
+        <StatCard
+          label="Avg first-token latency"
           value={avgFirstTokenLatency}
         />
-      </div>
+      </KPIGrid>
 
       {/* Cluster health */}
       <ClusterHealthCard
