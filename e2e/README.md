@@ -74,8 +74,13 @@ await expectVideoIsRendering(
 );
 ```
 
-Used by `tests/calls/two-tab-camera-bidir.spec.ts`,
-`tests/calls/three-person.spec.ts`, and `tests/calls/screen-share.spec.ts`.
+Used by:
+- `tests/calls/two-tab-camera-bidir.spec.ts`
+- `tests/calls/three-person.spec.ts`
+- `tests/calls/screen-share.spec.ts`
+- `tests/hangout/pre-created-hangout-join.spec.ts` (local-tile gate)
+- `tests/hangout/multi-user-hangout-join.spec.ts` (remote-tile gate)
+- `tests/recordings/record-then-play.spec.ts` (playback gate, 5× per record)
 
 ### From Tilt UI
 
