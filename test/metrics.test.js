@@ -777,6 +777,242 @@ describe('metrics — recordActivityPublishFailure', () => {
     });
 });
 
+// ─── recordCleanupSkipped (PR-W2.4) ──────────────────────────────────────────
+
+describe('metrics — recordCleanupSkipped', () => {
+    test('increments cleanup_skipped_total for valid (sweeper, reason)', () => {
+        const before = getCounterValueByLabels(
+            metrics.getRegistry(),
+            'cleanup_skipped_total',
+            { sweeper: 'call_invite', reason: 'not_leader' },
+        );
+        metrics.recordCleanupSkipped('call_invite', 'not_leader');
+        const after = getCounterValueByLabels(
+            metrics.getRegistry(),
+            'cleanup_skipped_total',
+            { sweeper: 'call_invite', reason: 'not_leader' },
+        );
+        expect(after).toBe(before + 1);
+    });
+
+    test('each allowed sweeper lands in its own time-series', () => {
+        metrics.recordCleanupSkipped('call_invite', 'not_leader');
+        metrics.recordCleanupSkipped('presence_stale_clients', 'not_leader');
+        expect(getCounterValueByLabels(
+            metrics.getRegistry(),
+            'cleanup_skipped_total',
+            { sweeper: 'call_invite', reason: 'not_leader' },
+        )).toBe(1);
+        expect(getCounterValueByLabels(
+            metrics.getRegistry(),
+            'cleanup_skipped_total',
+            { sweeper: 'presence_stale_clients', reason: 'not_leader' },
+        )).toBe(1);
+    });
+
+    test('silently ignores unknown sweeper (cardinality guard)', () => {
+        expect(() => metrics.recordCleanupSkipped('garbage_collector', 'not_leader')).not.toThrow();
+        expect(getCounterValueByLabels(
+            metrics.getRegistry(),
+            'cleanup_skipped_total',
+            { sweeper: 'garbage_collector', reason: 'not_leader' },
+        )).toBe(0);
+    });
+
+    test('silently ignores unknown reason (cardinality guard)', () => {
+        expect(() => metrics.recordCleanupSkipped('call_invite', 'disabled')).not.toThrow();
+        expect(getCounterValueByLabels(
+            metrics.getRegistry(),
+            'cleanup_skipped_total',
+            { sweeper: 'call_invite', reason: 'disabled' },
+        )).toBe(0);
+    });
+
+    test('pre-registers exactly |sweepers| * |reasons| time-series', () => {
+        const snapshot = metrics.getRegistry().getSnapshot();
+        const series = snapshot.metrics.filter((m) => m.name === 'cleanup_skipped_total');
+        expect(series).toHaveLength(
+            metrics.ALLOWED_SWEEPERS.length * metrics.ALLOWED_CLEANUP_SKIP_REASONS.length,
+        );
+    });
+
+    test('ALLOWED_SWEEPERS and ALLOWED_CLEANUP_SKIP_REASONS are frozen', () => {
+        expect(Object.isFrozen(metrics.ALLOWED_SWEEPERS)).toBe(true);
+        expect(Object.isFrozen(metrics.ALLOWED_CLEANUP_SKIP_REASONS)).toBe(true);
+    });
+});
+
+// ─── recordMessageDrop (audit #14) ───────────────────────────────────────────
+
+describe('metrics — recordMessageDrop', () => {
+    test('increments messages_dropped_total for each allowed reason', () => {
+        const before = getCounterValueByLabels(
+            metrics.getRegistry(),
+            'messages_dropped_total',
+            { reason: 'client_gone' },
+        );
+        metrics.recordMessageDrop('client_gone');
+        const after = getCounterValueByLabels(
+            metrics.getRegistry(),
+            'messages_dropped_total',
+            { reason: 'client_gone' },
+        );
+        expect(after).toBe(before + 1);
+    });
+
+    test('client_gone / socket_state / serialize_error are independent counters', () => {
+        metrics.recordMessageDrop('client_gone');
+        metrics.recordMessageDrop('socket_state');
+        metrics.recordMessageDrop('socket_state');
+        metrics.recordMessageDrop('serialize_error');
+        expect(getCounterValueByLabels(
+            metrics.getRegistry(), 'messages_dropped_total', { reason: 'client_gone' },
+        )).toBe(1);
+        expect(getCounterValueByLabels(
+            metrics.getRegistry(), 'messages_dropped_total', { reason: 'socket_state' },
+        )).toBe(2);
+        expect(getCounterValueByLabels(
+            metrics.getRegistry(), 'messages_dropped_total', { reason: 'serialize_error' },
+        )).toBe(1);
+    });
+
+    test('silently ignores unknown reason (cardinality guard)', () => {
+        expect(() => metrics.recordMessageDrop('disk_full')).not.toThrow();
+        expect(getCounterValueByLabels(
+            metrics.getRegistry(), 'messages_dropped_total', { reason: 'disk_full' },
+        )).toBe(0);
+    });
+
+    test('pre-registers exactly |reasons| time-series', () => {
+        const snapshot = metrics.getRegistry().getSnapshot();
+        const series = snapshot.metrics.filter((m) => m.name === 'messages_dropped_total');
+        expect(series).toHaveLength(metrics.ALLOWED_MESSAGE_DROP_REASONS.length);
+    });
+
+    test('ALLOWED_MESSAGE_DROP_REASONS is frozen', () => {
+        expect(Object.isFrozen(metrics.ALLOWED_MESSAGE_DROP_REASONS)).toBe(true);
+    });
+
+    test('renderPrometheusText output contains messages_dropped_total', () => {
+        const text = metrics.renderPrometheusText();
+        expect(text).toMatch(/messages_dropped_total/);
+    });
+});
+
+// ─── recordCrdtSnapshotSkipped (PR-W2.2) ─────────────────────────────────────
+
+describe('metrics — recordCrdtSnapshotSkipped', () => {
+    test('increments crdt_snapshot_writes_skipped_total for not_owner', () => {
+        const before = getCounterValueByLabels(
+            metrics.getRegistry(),
+            'crdt_snapshot_writes_skipped_total',
+            { reason: 'not_owner' },
+        );
+        metrics.recordCrdtSnapshotSkipped('not_owner');
+        const after = getCounterValueByLabels(
+            metrics.getRegistry(),
+            'crdt_snapshot_writes_skipped_total',
+            { reason: 'not_owner' },
+        );
+        expect(after).toBe(before + 1);
+    });
+
+    test('silently ignores unknown reason (cardinality guard)', () => {
+        expect(() => metrics.recordCrdtSnapshotSkipped('circuit_broken')).not.toThrow();
+        expect(getCounterValueByLabels(
+            metrics.getRegistry(),
+            'crdt_snapshot_writes_skipped_total',
+            { reason: 'circuit_broken' },
+        )).toBe(0);
+    });
+
+    test('pre-registers exactly |reasons| time-series', () => {
+        const snapshot = metrics.getRegistry().getSnapshot();
+        const series = snapshot.metrics.filter((m) => m.name === 'crdt_snapshot_writes_skipped_total');
+        expect(series).toHaveLength(metrics.ALLOWED_SNAPSHOT_SKIP_REASONS.length);
+    });
+
+    test('ALLOWED_SNAPSHOT_SKIP_REASONS is frozen', () => {
+        expect(Object.isFrozen(metrics.ALLOWED_SNAPSHOT_SKIP_REASONS)).toBe(true);
+    });
+});
+
+// ─── recordChatWriteSkipped (PR-W2.9) ────────────────────────────────────────
+
+describe('metrics — recordChatWriteSkipped', () => {
+    test('increments chat_writes_skipped_total for not_owner', () => {
+        const before = getCounterValueByLabels(
+            metrics.getRegistry(),
+            'chat_writes_skipped_total',
+            { reason: 'not_owner' },
+        );
+        metrics.recordChatWriteSkipped('not_owner');
+        const after = getCounterValueByLabels(
+            metrics.getRegistry(),
+            'chat_writes_skipped_total',
+            { reason: 'not_owner' },
+        );
+        expect(after).toBe(before + 1);
+    });
+
+    test('silently ignores unknown reason (cardinality guard)', () => {
+        expect(() => metrics.recordChatWriteSkipped('rate_limited')).not.toThrow();
+        expect(getCounterValueByLabels(
+            metrics.getRegistry(),
+            'chat_writes_skipped_total',
+            { reason: 'rate_limited' },
+        )).toBe(0);
+    });
+
+    test('pre-registers exactly |reasons| time-series', () => {
+        const snapshot = metrics.getRegistry().getSnapshot();
+        const series = snapshot.metrics.filter((m) => m.name === 'chat_writes_skipped_total');
+        expect(series).toHaveLength(metrics.ALLOWED_CHAT_WRITE_SKIP_REASONS.length);
+    });
+
+    test('ALLOWED_CHAT_WRITE_SKIP_REASONS is frozen', () => {
+        expect(Object.isFrozen(metrics.ALLOWED_CHAT_WRITE_SKIP_REASONS)).toBe(true);
+    });
+});
+
+// ─── recordCrdtHotCacheSkipped (PR-W2.10) ────────────────────────────────────
+
+describe('metrics — recordCrdtHotCacheSkipped', () => {
+    test('increments crdt_hotcache_writes_skipped_total for not_owner', () => {
+        const before = getCounterValueByLabels(
+            metrics.getRegistry(),
+            'crdt_hotcache_writes_skipped_total',
+            { reason: 'not_owner' },
+        );
+        metrics.recordCrdtHotCacheSkipped('not_owner');
+        const after = getCounterValueByLabels(
+            metrics.getRegistry(),
+            'crdt_hotcache_writes_skipped_total',
+            { reason: 'not_owner' },
+        );
+        expect(after).toBe(before + 1);
+    });
+
+    test('silently ignores unknown reason (cardinality guard)', () => {
+        expect(() => metrics.recordCrdtHotCacheSkipped('redis_down')).not.toThrow();
+        expect(getCounterValueByLabels(
+            metrics.getRegistry(),
+            'crdt_hotcache_writes_skipped_total',
+            { reason: 'redis_down' },
+        )).toBe(0);
+    });
+
+    test('pre-registers exactly |reasons| time-series', () => {
+        const snapshot = metrics.getRegistry().getSnapshot();
+        const series = snapshot.metrics.filter((m) => m.name === 'crdt_hotcache_writes_skipped_total');
+        expect(series).toHaveLength(metrics.ALLOWED_HOTCACHE_SKIP_REASONS.length);
+    });
+
+    test('ALLOWED_HOTCACHE_SKIP_REASONS is frozen', () => {
+        expect(Object.isFrozen(metrics.ALLOWED_HOTCACHE_SKIP_REASONS)).toBe(true);
+    });
+});
+
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 /**
