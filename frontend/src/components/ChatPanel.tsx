@@ -5,6 +5,7 @@
 // displayName when available, falling back to the first 8 chars of clientId.
 
 import { useState, useRef, useEffect } from 'react';
+import { Avatar } from '@connorhoehn/ui-components';
 import type { ChatMessage } from '../hooks/useChat';
 
 // ---------------------------------------------------------------------------
@@ -148,12 +149,13 @@ export function ChatPanel({ messages, onSend, disabled = false, onTyping, typing
                 key={index}
                 style={{
                   display: 'flex',
-                  alignItems: 'baseline',
+                  alignItems: 'center',
                   gap: '0.4rem',
                   padding: '0.15rem 0',
                   flexWrap: 'wrap',
                 }}
               >
+                <Avatar name={author} size={20} title={author} />
                 <span
                   style={{
                     color: '#6b7280',
