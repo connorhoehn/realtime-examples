@@ -51,6 +51,7 @@ Run a single shard (calls / hangout / recordings):
 npm test -- tests/calls
 npm test -- tests/hangout
 npm test -- tests/recordings
+npm test -- tests/chat
 ```
 
 ### Pixel-content gate (`videoFrameVerifier`)
