@@ -495,7 +495,17 @@ export function CollapsibleSidebar({
           <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
             {presenceUsers.map(user => {
               const name = (user.metadata.displayName as string | undefined) ?? user.clientId.slice(0, 8);
-              const isSelf = user.clientId === currentClientId;
+              // Compare by userId (cognitoSub) — stable across WS
+              // reconnects. clientId is a per-WS UUID that changes every
+              // time the library issues a new session, which caused the
+              // self-row to flicker between `(you)` and `[checkbox + 📞]`
+              // on each reconnect cycle. Fall back to clientId only when
+              // metadata.userId is unset (legacy / anonymous sessions).
+              const presenceUserId =
+                (user.metadata.userId as string | undefined) ?? null;
+              const isSelf = presenceUserId
+                ? presenceUserId === userId
+                : user.clientId === currentClientId;
               const color = identityToColor(
                 (user.metadata.email as string | undefined) ?? user.clientId
               );
