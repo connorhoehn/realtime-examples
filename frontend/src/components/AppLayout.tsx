@@ -233,10 +233,11 @@ function AppLayoutInner({
   }, [lastError, toast, onReconnect]);
 
   // Derive active view from URL path
-  const activeView: 'panels' | 'social' | 'dashboard' | 'doc-editor' | 'doc-types' | 'field-types' | 'pipelines' | 'ingest' | 'observability' =
+  const activeView: 'panels' | 'social' | 'dashboard' | 'doc-editor' | 'doc-types' | 'field-types' | 'pipelines' | 'ingest' | 'observability' | 'recordings' =
     location.pathname.startsWith('/pipelines') ? 'pipelines' :
     location.pathname.startsWith('/ingest') ? 'ingest' :
     location.pathname.startsWith('/observability') ? 'observability' :
+    location.pathname.startsWith('/recordings') ? 'recordings' :
     location.pathname.startsWith('/documents') ? 'doc-editor' :
     location.pathname.startsWith('/social') ? 'social' :
     location.pathname.startsWith('/dashboard') ? 'dashboard' :
@@ -1159,6 +1160,7 @@ function AppLayoutInner({
                     ['/documents', 'doc-editor', 'Documents'],
                     ['/pipelines', 'pipelines', 'Pipelines'],
                     ['/ingest', 'ingest', 'Ingest'],
+                    ['/recordings', 'recordings', 'Recordings'],
                     ['/observability', 'observability', 'Observability'],
                   ] as const).map(([path, view, label]) => {
                     const isActive = view === 'doc-editor' ? inContent : activeView === view;
