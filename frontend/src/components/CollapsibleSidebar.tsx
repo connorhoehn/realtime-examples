@@ -334,8 +334,19 @@ export function CollapsibleSidebar({
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 0 }}>
 
-      {/* ---- Connection controls ---- */}
-      <div style={{ padding: '4px 0 8px', display: 'flex', alignItems: 'center', gap: 8 }}>
+      {/* ---- Connection controls ----
+           The canonical "Connected" pill is in the header
+           (<ConnectionStatus> in AppLayout) — keeping a second labeled
+           pill here just duplicated and could visually desync on
+           reconnect. We retain a small status dot + the actionable
+           Disconnect/Reconnect button so the sidebar still functions
+           as the controls surface, but the label lives in one place
+           only (audit A7). */}
+      <div
+        style={{ padding: '4px 0 8px', display: 'flex', alignItems: 'center', gap: 8 }}
+        title={isConnected ? 'Connected' : connectionState === 'connecting' || connectionState === 'reconnecting' ? 'Connecting...' : 'Disconnected'}
+        aria-label={isConnected ? 'Connected' : connectionState === 'connecting' || connectionState === 'reconnecting' ? 'Connecting' : 'Disconnected'}
+      >
         <span style={{
           width: 8,
           height: 8,
@@ -344,14 +355,6 @@ export function CollapsibleSidebar({
           display: 'inline-block',
           flexShrink: 0,
         }} />
-        <span style={{
-          fontSize: 13,
-          fontWeight: 500,
-          color: isConnected ? '#16a34a' : '#dc2626',
-          fontFamily: 'system-ui, -apple-system, sans-serif',
-        }}>
-          {isConnected ? 'Connected' : connectionState === 'connecting' || connectionState === 'reconnecting' ? 'Connecting...' : 'Disconnected'}
-        </span>
         <div style={{ marginLeft: 'auto', display: 'flex', gap: 4 }}>
           {isConnected ? (
             <button
