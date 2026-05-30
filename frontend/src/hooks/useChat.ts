@@ -106,27 +106,39 @@ export function useChat(options: UseChatOptions): UseChatReturn {
   }, [onMessage]);
 
   // ---- Subscribe / unsubscribe on connect / channel change -----------------
+  // Tracks the channel we most recently issued a join for so we can tell a
+  // channel switch apart from a connectionState flip. Reconnects to the
+  // SAME channel must NOT clear messages — the incoming history frame
+  // would race with the clear and the user would see an empty pane.
+  const lastJoinedChannelRef = useRef<string | null>(null);
+
   useEffect(() => {
     // Guard: only subscribe when connected and channel is set
     if (connectionState !== 'connected' || !currentChannel) {
       return;
     }
 
+    // Clear messages only when the channel itself changed. On a pure
+    // connectionState flip (disconnect → reconnect to the same channel),
+    // leave the existing messages in place and let the server-sent
+    // history frame replace them atomically.
+    if (lastJoinedChannelRef.current !== currentChannel) {
+      setMessages([]);
+      lastJoinedChannelRef.current = currentChannel;
+    }
+
     // Join the channel
     sendMessage({ service: 'chat', action: 'join', channel: currentChannel });
 
-    // Note: messages are cleared in the cleanup function of the previous
-    // effect iteration, so no need to clear here.
-
-    // Cleanup: leave channel when channel changes or unmounts
+    // Cleanup: leave channel when channel changes or unmounts. Do NOT
+    // clear messages here — that would race with the next history frame
+    // when the cleanup is caused by a connectionState flip.
     return () => {
       sendMessageRef.current({
         service: 'chat',
         action: 'leave',
         channel: currentChannel,
       });
-      // Clear messages on channel exit
-      setMessages([]);
     };
   }, [currentChannel, connectionState]); // eslint-disable-line react-hooks/exhaustive-deps
   // sendMessage intentionally excluded — we use sendMessageRef for stable access.

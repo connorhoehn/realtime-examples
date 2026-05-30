@@ -301,6 +301,83 @@ describe('useChat', () => {
     });
   });
 
+  describe('connection state flip — same channel', () => {
+    it('does NOT clear messages when connectionState flips off and back on for the same channel', () => {
+      const opts = makeChatOptions({ currentChannel: 'general' });
+
+      const { result, rerender } = renderHook(
+        ({ connectionState }: { connectionState: ConnectionState }) =>
+          useChat({ ...opts, connectionState }),
+        { initialProps: { connectionState: 'connected' as ConnectionState } }
+      );
+
+      // Load history on general while connected
+      act(() => {
+        opts.dispatch({
+          type: 'chat',
+          action: 'history',
+          channel: 'general',
+          messages: [
+            { clientId: 'a', message: 'hi', timestamp: 'T1' },
+            { clientId: 'b', message: 'hello', timestamp: 'T2' },
+          ],
+        });
+      });
+
+      expect(result.current.messages).toHaveLength(2);
+
+      // Simulate WS drop → reconnect cycle (same channel throughout)
+      rerender({ connectionState: 'disconnected' });
+      rerender({ connectionState: 'connecting' });
+      rerender({ connectionState: 'connected' });
+
+      // Messages must survive the flip — otherwise the user sees a blank
+      // pane until the server's history frame arrives.
+      expect(result.current.messages).toHaveLength(2);
+      expect(result.current.messages[0].content).toBe('hi');
+      expect(result.current.messages[1].content).toBe('hello');
+    });
+
+    it('replaces messages atomically when history arrives after reconnect', () => {
+      const opts = makeChatOptions({ currentChannel: 'general' });
+
+      const { result, rerender } = renderHook(
+        ({ connectionState }: { connectionState: ConnectionState }) =>
+          useChat({ ...opts, connectionState }),
+        { initialProps: { connectionState: 'connected' as ConnectionState } }
+      );
+
+      act(() => {
+        opts.dispatch({
+          type: 'chat',
+          action: 'history',
+          channel: 'general',
+          messages: [{ clientId: 'a', message: 'old', timestamp: 'T1' }],
+        });
+      });
+
+      // Drop then reconnect (same channel)
+      rerender({ connectionState: 'disconnected' });
+      rerender({ connectionState: 'connected' });
+
+      // Server replays history (now with one extra message from while we were away)
+      act(() => {
+        opts.dispatch({
+          type: 'chat',
+          action: 'history',
+          channel: 'general',
+          messages: [
+            { clientId: 'a', message: 'old', timestamp: 'T1' },
+            { clientId: 'c', message: 'new', timestamp: 'T3' },
+          ],
+        });
+      });
+
+      expect(result.current.messages).toHaveLength(2);
+      expect(result.current.messages[1].content).toBe('new');
+    });
+  });
+
   describe('leave on unmount', () => {
     it('sends leave when hook unmounts', () => {
       const opts = makeChatOptions();
