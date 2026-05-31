@@ -18,12 +18,15 @@ backlog priorities.
   + regression tests in commit 7e91b22. Burndown counts need
   refreshing (hub#970 open for that doc work).
 - **Live UI audit:** `.agent/LIVE-AUDIT-FINDINGS-2026-05-29.md`.
-  Playwright-driven. Gateway-side resolved: A1/A2/A3/A4/A5/A8/B1/B2.
-  Gateway-side open: A6 (recordings nav entry), A7 (duplicate
-  Connected pills). Cross-repo open (platform-api): C1, C2.
-- **Hub backlog:** agent-hub task IDs 963–1078 cover open audit items
-  + multi-node + e2e expansion (hub#1074, hub#1076 blocked pending
-  operator scope decision).
+  Playwright-driven. Gateway-side surface **functionally closed** as
+  of 2026-05-30: A1/A2/A3/A4/A5/A6/A7/A8/B1/B2 all shipped (see the
+  "Shipped after the doc" table for commit SHAs). Remaining open
+  items are cross-repo (platform-api C1, C2) or build-hardening
+  notes (D1, D2 — operator-gated CI / runbook work).
+- **Hub backlog:** agent-hub task IDs 963–1171 cover the multi-node
+  sprint, audit closure, and recent self-driven test-coverage +
+  ui-components migration work. hub#1074/#1076 remain blocked
+  pending operator scope decision.
 
 ## Workflow conventions
 
