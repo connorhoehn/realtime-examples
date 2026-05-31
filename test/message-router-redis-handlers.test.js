@@ -9,6 +9,7 @@
 
 const EventEmitter = require('events');
 const MessageRouter = require('../src/core/message-router');
+const metrics = require('../src/observability/metrics');
 const {
     buildDirectMessageEnvelope,
     buildBroadcastEnvelope,
@@ -59,6 +60,20 @@ function encode(obj) {
     return JSON.stringify(obj);
 }
 
+// Audit #14 helper — read messages_dropped_total{reason=...} from the
+// metrics registry snapshot. Returns 0 when the time-series isn't present
+// (shouldn't happen at runtime because metrics.ts pre-registers all three
+// buckets, but the guard keeps the assertion legible on a cold start).
+function dropCount(reason) {
+    const snapshot = metrics.getRegistry().getSnapshot();
+    const sample = snapshot.metrics.find((m) => {
+        if (m.name !== 'messages_dropped_total' || m.type !== 'counter') return false;
+        const labels = m.labels || {};
+        return labels.reason === reason;
+    });
+    return sample ? sample.value : 0;
+}
+
 afterEach(() => jest.clearAllMocks());
 
 // ─── handleDirectMessage ──────────────────────────────────────────────────────
@@ -106,6 +121,76 @@ describe('MessageRouter — handleDirectMessage', () => {
         });
         expect(() => router.handleDirectMessage(encode(envelope), '')).not.toThrow();
         expect(logger.warns).toHaveLength(0);
+    });
+});
+
+// Audit #14 (sev-4) — cross-node ingress drop counters.
+//
+// handleDirectMessage is the receiver-side entry point for peer fan-out:
+// origin node publishes to wsg.direct.<target>, the target node's subscriber
+// invokes handleDirectMessage which calls sendToLocalClient. The
+// per-reason drop counters (messages_dropped_total{reason}) fire on this
+// path too. test/core/message-router-delivery-confirm.test.js covers the
+// direct sendToLocalClient call but NOT the cross-node ingress shape —
+// these tests close that integration gap so a future refactor of
+// handleDirectMessage can't silently drop frames without a counter tick.
+describe('MessageRouter — handleDirectMessage audit #14 drop counters', () => {
+    test('unregistered clientId ticks messages_dropped_total{reason=client_gone}', () => {
+        const { router } = makeRouter();
+        const before = dropCount('client_gone');
+
+        const envelope = buildDirectMessageEnvelope({
+            clientId: 'no-such-client',
+            message: { type: 'ping' },
+            fromNode: REMOTE_NODE,
+            targetNode: THIS_NODE,
+        });
+        router.handleDirectMessage(encode(envelope), `websocket:direct:${THIS_NODE}`);
+
+        expect(dropCount('client_gone')).toBe(before + 1);
+    });
+
+    test('CLOSING socket (readyState=2) ticks messages_dropped_total{reason=socket_state}', () => {
+        const { router } = makeRouter();
+        const send = jest.fn();
+        const ws = { readyState: 2, send };
+        router.registerLocalClient('c-closing', ws, {});
+        const before = dropCount('socket_state');
+
+        const envelope = buildDirectMessageEnvelope({
+            clientId: 'c-closing',
+            message: { type: 'ping' },
+            fromNode: REMOTE_NODE,
+            targetNode: THIS_NODE,
+        });
+        router.handleDirectMessage(encode(envelope), `websocket:direct:${THIS_NODE}`);
+
+        expect(dropCount('socket_state')).toBe(before + 1);
+        expect(send).not.toHaveBeenCalled();
+    });
+
+    test('happy path (registered + OPEN socket) ticks none of the three drop counters', () => {
+        const { router } = makeRouter();
+        const ws = { readyState: 1, send: jest.fn() };
+        router.registerLocalClient('c-open', ws, {});
+        const before = {
+            client_gone: dropCount('client_gone'),
+            socket_state: dropCount('socket_state'),
+            serialize_error: dropCount('serialize_error'),
+        };
+
+        const envelope = buildDirectMessageEnvelope({
+            clientId: 'c-open',
+            message: { type: 'ping' },
+            fromNode: REMOTE_NODE,
+            targetNode: THIS_NODE,
+        });
+        router.handleDirectMessage(encode(envelope), `websocket:direct:${THIS_NODE}`);
+
+        expect(dropCount('client_gone')).toBe(before.client_gone);
+        expect(dropCount('socket_state')).toBe(before.socket_state);
+        expect(dropCount('serialize_error')).toBe(before.serialize_error);
+        expect(ws.send).toHaveBeenCalledTimes(1);
     });
 });
 
