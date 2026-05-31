@@ -30,6 +30,7 @@ import {
   RosterPanel,
   useMuteWhileTalking,
   StreamVideo,
+  AutoplayGate,
   RemoteTileSlot,
   CallingStatusPill,
   ReconnectingBanner,
@@ -861,10 +862,17 @@ function HangoutSession({
     ?? remoteScreenSharerBase?.streams[0]
     ?? null;
 
+  // Local screen-share preview is muted by construction → never blocked
+  // by autoplay policy, so bare <StreamVideo> stays. The remote spotlight
+  // tile is non-muted (audio routed through it) and IS subject to
+  // Chrome/Safari autoplay rejection when the user joins from a
+  // background tab; wrap with <AutoplayGate> so the recovery chip can
+  // surface and one click resumes playback for every paused <video>
+  // on the page (covers grid tiles too via global play() walk).
   const spotlightContent = localScreenSharer?.screenStream
     ? <StreamVideo stream={localScreenSharer.screenStream} muted videoRef={spotlightVideoRef} />
     : remoteScreenStream
-      ? <StreamVideo stream={remoteScreenStream} videoRef={spotlightVideoRef} />
+      ? <AutoplayGate stream={remoteScreenStream} videoRef={spotlightVideoRef} />
       : undefined;
 
   // CallWidget still needs CallWidgetParticipant[] for its own controls

@@ -36,6 +36,11 @@ vi.mock('@connorhoehn/ui-components/video', () => ({
       'data-testid': 'spotlight-video',
       'data-stream-id': (stream as MediaStream | undefined)?.id ?? '',
     }),
+  AutoplayGate: ({ stream }: { stream?: MediaStream }) =>
+    React.createElement('video', {
+      'data-testid': 'spotlight-video',
+      'data-stream-id': (stream as MediaStream | undefined)?.id ?? '',
+    }),
   RemoteTileSlot: () => null,
   CallingStatusPill: () => null,
   ReconnectingBanner: () => null,
