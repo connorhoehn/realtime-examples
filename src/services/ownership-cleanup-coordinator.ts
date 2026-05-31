@@ -56,6 +56,7 @@ class OwnershipCleanupCoordinator {
     _onLostListener: ((payload: any) => void) | null;
     _onGainedListener: ((payload: any) => void) | null;
     _idempotencyWindowMs: number;
+    _maxDedupEntries: number;
     _recentDispatches: Map<string, number>;
     _now: () => number;
 
@@ -66,17 +67,23 @@ class OwnershipCleanupCoordinator {
      * @param {number} [deps.idempotencyWindowMs] - dedup window for repeat
      *     (kind, roomId) dispatches. Defaults to DEFAULT_IDEMPOTENCY_WINDOW_MS.
      *     Set to 0 to disable.
+     * @param {number} [deps.maxDedupEntries] - cap on the in-memory dedup-key
+     *     tracker. Defaults to MAX_DEDUP_ENTRIES (10_000). Test-only knob so
+     *     the FIFO-eviction boundary at the cap can be exercised deterministically
+     *     without driving production-sized loops.
      * @param {() => number} [deps.now] - clock override for tests
      */
     constructor({
         ownershipService,
         logger,
         idempotencyWindowMs,
+        maxDedupEntries,
         now,
     }: {
         ownershipService?: any;
         logger?: any;
         idempotencyWindowMs?: number;
+        maxDedupEntries?: number;
         now?: () => number;
     } = {}) {
         if (!ownershipService) {
@@ -95,6 +102,10 @@ class OwnershipCleanupCoordinator {
             typeof idempotencyWindowMs === 'number' && idempotencyWindowMs >= 0
                 ? idempotencyWindowMs
                 : DEFAULT_IDEMPOTENCY_WINDOW_MS;
+        this._maxDedupEntries =
+            typeof maxDedupEntries === 'number' && maxDedupEntries > 0
+                ? maxDedupEntries
+                : MAX_DEDUP_ENTRIES;
         this._recentDispatches = new Map();
         this._now = typeof now === 'function' ? now : () => Date.now();
     }
@@ -255,9 +266,9 @@ class OwnershipCleanupCoordinator {
             // order = recency (oldest first), so FIFO eviction is correct.
             if (typeof last === 'number') this._recentDispatches.delete(dedupKey);
             this._recentDispatches.set(dedupKey, now);
-            if (this._recentDispatches.size > MAX_DEDUP_ENTRIES) {
+            if (this._recentDispatches.size > this._maxDedupEntries) {
                 // Evict the oldest ~10% to amortize the trim cost.
-                const trimTarget = Math.floor(MAX_DEDUP_ENTRIES * 0.9);
+                const trimTarget = Math.floor(this._maxDedupEntries * 0.9);
                 while (this._recentDispatches.size > trimTarget) {
                     const oldestKey = this._recentDispatches.keys().next().value;
                     if (oldestKey === undefined) break;

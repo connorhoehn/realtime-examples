@@ -240,3 +240,143 @@ describe('OwnershipCleanupCoordinator — idempotency guard (audit #21)', () => 
         expect(spy.onLost).toHaveBeenCalledTimes(1);
     });
 });
+
+describe('OwnershipCleanupCoordinator — FIFO eviction at maxDedupEntries (audit #21 memory safety)', () => {
+    /**
+     * Build a coord whose dedup map evicts at a small testable cap. The
+     * production default is 10_000; we use a small N to exercise the same
+     * boundary deterministically without driving a 10K-entry loop on every
+     * test run.
+     */
+    function buildBoundedCoord({ windowMs = 60_000, maxDedupEntries = 10 } = {}) {
+        const ownership = new EventEmitter();
+        const logger = silentLogger();
+        let now = 1_000_000;
+        const coord = new OwnershipCleanupCoordinator({
+            ownershipService: ownership,
+            logger,
+            idempotencyWindowMs: windowMs,
+            maxDedupEntries,
+            now: () => now,
+        });
+        const spy = {
+            onLost: jest.fn(async () => {}),
+            onGained: jest.fn(async () => {}),
+        };
+        coord.registerCleanupHandler('chat', spy);
+        coord.start();
+        return {
+            coord,
+            ownership,
+            spy,
+            advance: (ms) => { now += ms; },
+        };
+    }
+
+    test('eviction activates once dedup map exceeds maxDedupEntries — size trims to ~90% of cap', async () => {
+        const { coord, ownership, advance } = buildBoundedCoord({ maxDedupEntries: 10 });
+
+        // Drive 11 distinct first-time dispatches (each occupies one dedup
+        // slot). The 11th insertion crosses the cap and triggers eviction.
+        for (let i = 0; i < 11; i++) {
+            ownership.emit('ownership:lost', { roomId: `room-${i}` });
+            advance(1); // each at a distinct timestamp so FIFO is unambiguous
+        }
+        await drainMicrotasks();
+
+        // Trim target = floor(maxDedupEntries * 0.9) = 9. The while-loop
+        // evicts until size ≤ trimTarget, so the final size is 9.
+        expect(coord._recentDispatches.size).toBe(9);
+    });
+
+    test('FIFO ordering — oldest inserted dedup key is evicted first; newest survives', async () => {
+        const { coord, ownership, advance } = buildBoundedCoord({ maxDedupEntries: 10 });
+
+        for (let i = 0; i < 11; i++) {
+            ownership.emit('ownership:lost', { roomId: `room-${i}` });
+            advance(1);
+        }
+        await drainMicrotasks();
+
+        // Cap = 10, trim target = 9, so the 2 oldest entries (room-0 and
+        // room-1) are evicted; room-2..room-10 survive.
+        expect(coord._recentDispatches.has('onLost|room-0')).toBe(false);
+        expect(coord._recentDispatches.has('onLost|room-1')).toBe(false);
+        expect(coord._recentDispatches.has('onLost|room-2')).toBe(true);
+        expect(coord._recentDispatches.has('onLost|room-10')).toBe(true);
+    });
+
+    test('evicted (kind, roomId) re-dispatches the handler even inside the original idempotency window', async () => {
+        const { ownership, spy, advance } = buildBoundedCoord({
+            windowMs: 60_000,
+            maxDedupEntries: 10,
+        });
+
+        // 11 distinct first-time dispatches. After this room-0 was evicted
+        // (eviction trims to 9 entries, dropping the 2 oldest).
+        for (let i = 0; i < 11; i++) {
+            ownership.emit('ownership:lost', { roomId: `room-${i}` });
+            advance(1);
+        }
+        await drainMicrotasks();
+
+        // Each first-time dispatch fired the handler. 11 distinct rooms = 11 calls.
+        expect(spy.onLost).toHaveBeenCalledTimes(11);
+
+        // Re-emit room-0. We are still well inside the 60s idempotency window
+        // (only ~11ms elapsed). If the dedup entry had survived, this would
+        // be suppressed. Because room-0 was evicted, the handler must fire.
+        advance(100);
+        ownership.emit('ownership:lost', { roomId: 'room-0' });
+        await drainMicrotasks();
+
+        expect(spy.onLost).toHaveBeenCalledTimes(12);
+        expect(spy.onLost).toHaveBeenLastCalledWith('room-0', expect.objectContaining({ roomId: 'room-0' }));
+    });
+
+    test('non-evicted entries inside the window still dedup after eviction tick', async () => {
+        const { ownership, spy, advance } = buildBoundedCoord({
+            windowMs: 60_000,
+            maxDedupEntries: 10,
+        });
+
+        for (let i = 0; i < 11; i++) {
+            ownership.emit('ownership:lost', { roomId: `room-${i}` });
+            advance(1);
+        }
+        await drainMicrotasks();
+        expect(spy.onLost).toHaveBeenCalledTimes(11);
+
+        // room-10 is the newest entry — it survived the trim. Re-emitting it
+        // inside the window must still suppress.
+        advance(100);
+        ownership.emit('ownership:lost', { roomId: 'room-10' });
+        await drainMicrotasks();
+
+        expect(spy.onLost).toHaveBeenCalledTimes(11);
+        expect(recordCoordDispatchSkipped).toHaveBeenCalledWith('lost', 'duplicate');
+    });
+
+    test('constructor default maxDedupEntries falls back to the production cap when omitted', () => {
+        const ownership = new EventEmitter();
+        const coord = new OwnershipCleanupCoordinator({
+            ownershipService: ownership,
+            logger: silentLogger(),
+        });
+        // Production cap is 10_000. The exact number is an implementation
+        // detail; assert it is large enough that real workloads never trip it.
+        expect(coord._maxDedupEntries).toBeGreaterThanOrEqual(10_000);
+    });
+
+    test('invalid maxDedupEntries (zero / negative / non-numeric) falls back to the default', () => {
+        const ownership = new EventEmitter();
+        for (const bad of [0, -1, Number.NaN, 'lots']) {
+            const coord = new OwnershipCleanupCoordinator({
+                ownershipService: ownership,
+                logger: silentLogger(),
+                maxDedupEntries: bad,
+            });
+            expect(coord._maxDedupEntries).toBeGreaterThanOrEqual(10_000);
+        }
+    });
+});
