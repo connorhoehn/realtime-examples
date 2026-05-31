@@ -21,6 +21,7 @@
  */
 
 import Logger from '../utils/logger';
+import { recordCoordDispatchSkipped } from '../observability/metrics';
 
 interface CleanupHandler {
   onLost?: ((roomId: string, payload: any) => Promise<void>) | null;
@@ -238,6 +239,16 @@ class OwnershipCleanupCoordinator {
                     'ownership-cleanup-coordinator: skipping duplicate dispatch',
                     { kind, roomId, ageMs: now - last, windowMs: this._idempotencyWindowMs },
                 );
+                // Metric kind drops the `on` prefix: 'onLost' → 'lost',
+                // 'onGained' → 'gained'. The recorder allow-lists values so
+                // an unexpected kind silently no-ops instead of unbounded
+                // cardinality.
+                try {
+                    recordCoordDispatchSkipped(
+                        kind === 'onLost' ? 'lost' : kind === 'onGained' ? 'gained' : kind,
+                        'duplicate',
+                    );
+                } catch (_e) { /* metrics must never block dispatch */ }
                 return;
             }
             // Record + opportunistic GC. Remove-then-set ensures Map iteration

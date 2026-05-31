@@ -10,10 +10,15 @@
 // different rooms / different kinds / a window-elapsed repeat all dispatch
 // normally; the dedup state is bounded and clears on stop().
 
+jest.mock('../src/observability/metrics', () => ({
+    recordCoordDispatchSkipped: jest.fn(),
+}));
+
 const EventEmitter = require('events');
 const {
     OwnershipCleanupCoordinator,
 } = require('../src/services/ownership-cleanup-coordinator');
+const { recordCoordDispatchSkipped } = require('../src/observability/metrics');
 
 function silentLogger() {
     return {
@@ -61,6 +66,10 @@ async function drainMicrotasks() {
 }
 
 describe('OwnershipCleanupCoordinator — idempotency guard (audit #21)', () => {
+    beforeEach(() => {
+        recordCoordDispatchSkipped.mockClear();
+    });
+
     test('duplicate ownership:lost for same roomId within window fires handler exactly once', async () => {
         const { ownership, spy, advance } = buildCoord({ windowMs: 5000 });
 
@@ -169,5 +178,65 @@ describe('OwnershipCleanupCoordinator — idempotency guard (audit #21)', () => 
             idempotencyWindowMs: -1,
         });
         expect(coord._idempotencyWindowMs).toBeGreaterThan(0);
+    });
+
+    test('bumps coord_dispatch_skipped_total{kind=lost, reason=duplicate} on each suppressed dispatch', async () => {
+        const { ownership, advance } = buildCoord({ windowMs: 5000 });
+
+        ownership.emit('ownership:lost', { roomId: 'room-A' });
+        await drainMicrotasks();
+        expect(recordCoordDispatchSkipped).not.toHaveBeenCalled();
+
+        advance(100);
+        ownership.emit('ownership:lost', { roomId: 'room-A' });
+        await drainMicrotasks();
+        advance(200);
+        ownership.emit('ownership:lost', { roomId: 'room-A' });
+        await drainMicrotasks();
+
+        expect(recordCoordDispatchSkipped).toHaveBeenCalledTimes(2);
+        expect(recordCoordDispatchSkipped).toHaveBeenCalledWith('lost', 'duplicate');
+    });
+
+    test('bumps coord_dispatch_skipped_total{kind=gained, ...} when onGained dedupes', async () => {
+        const { ownership, advance } = buildCoord({ windowMs: 5000 });
+
+        ownership.emit('ownership:gained', { roomId: 'room-A' });
+        await drainMicrotasks();
+        advance(100);
+        ownership.emit('ownership:gained', { roomId: 'room-A' });
+        await drainMicrotasks();
+
+        expect(recordCoordDispatchSkipped).toHaveBeenCalledTimes(1);
+        expect(recordCoordDispatchSkipped).toHaveBeenCalledWith('gained', 'duplicate');
+    });
+
+    test('does not bump the skip counter when the dedup window is disabled (windowMs=0)', async () => {
+        const { ownership } = buildCoord({ windowMs: 0 });
+
+        ownership.emit('ownership:lost', { roomId: 'room-A' });
+        ownership.emit('ownership:lost', { roomId: 'room-A' });
+        ownership.emit('ownership:lost', { roomId: 'room-A' });
+        await drainMicrotasks();
+
+        expect(recordCoordDispatchSkipped).not.toHaveBeenCalled();
+    });
+
+    test('metric failure does not block dispatch (recorder errors are swallowed)', async () => {
+        recordCoordDispatchSkipped.mockImplementationOnce(() => {
+            throw new Error('registry exploded');
+        });
+        const { ownership, spy, advance } = buildCoord({ windowMs: 5000 });
+
+        ownership.emit('ownership:lost', { roomId: 'room-A' });
+        await drainMicrotasks();
+        advance(100);
+        // This skip would normally throw inside the recorder; the dispatch
+        // should still return cleanly and the handler should still NOT
+        // re-fire (the dedup decision is independent of the metric).
+        expect(() => ownership.emit('ownership:lost', { roomId: 'room-A' })).not.toThrow();
+        await drainMicrotasks();
+
+        expect(spy.onLost).toHaveBeenCalledTimes(1);
     });
 });

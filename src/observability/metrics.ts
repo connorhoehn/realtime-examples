@@ -412,6 +412,43 @@ function recordCleanupSkipped(sweeper: string, reason: string): void {
     if (counter) counter.inc();
 }
 
+// Audit #21 — OwnershipCleanupCoordinator dedup-guard telemetry. The
+// coordinator suppresses duplicate (kind, roomId) dispatches inside a
+// per-instance window so that ownership flapping (lose→gain→lose during
+// deploys or the singleton lazy-bootstrap race from audit #20) does not
+// re-fire unbounded cleanup handler work. Counts skips so operators can
+// graph how often the guard actually kicks in instead of grepping debug
+// logs. Bounded cardinality:
+//   kind   ∈ { 'lost', 'gained' }       (lifecycle event family — `on`
+//                                        prefix dropped vs. the JS handler
+//                                        names so the label reads as a
+//                                        Prometheus value, not a function)
+//   reason ∈ { 'duplicate' }            (only skip reason today; new
+//                                        reasons added here without
+//                                        touching call sites)
+const ALLOWED_COORD_DISPATCH_KINDS: readonly string[] = Object.freeze(['lost', 'gained']);
+const ALLOWED_COORD_DISPATCH_SKIP_REASONS: readonly string[] = Object.freeze(['duplicate']);
+const coordDispatchSkippedCounters = new Map<string, any>();
+for (const kind of ALLOWED_COORD_DISPATCH_KINDS) {
+    for (const reason of ALLOWED_COORD_DISPATCH_SKIP_REASONS) {
+        coordDispatchSkippedCounters.set(
+            `${kind}|${reason}`,
+            registry.counter(
+                'coord_dispatch_skipped_total',
+                { ...BASE_LABELS, kind, reason },
+                'OwnershipCleanupCoordinator dispatches skipped by the dedup guard (per kind and reason).',
+            ),
+        );
+    }
+}
+
+function recordCoordDispatchSkipped(kind: string, reason: string): void {
+    if (!ALLOWED_COORD_DISPATCH_KINDS.includes(kind)) return;
+    if (!ALLOWED_COORD_DISPATCH_SKIP_REASONS.includes(reason)) return;
+    const counter = coordDispatchSkippedCounters.get(`${kind}|${reason}`);
+    if (counter) counter.inc();
+}
+
 // PR-W2.7 — multi-node cluster handoff telemetry. One counter per
 // (room_class) tuple; `from_node_id` / `to_node_id` are tagged at increment
 // time and are bounded in practice by the cluster size (handful of pods).
@@ -1027,6 +1064,9 @@ export {
     recordCleanupSkipped,
     ALLOWED_SWEEPERS,
     ALLOWED_CLEANUP_SKIP_REASONS,
+    recordCoordDispatchSkipped,
+    ALLOWED_COORD_DISPATCH_KINDS,
+    ALLOWED_COORD_DISPATCH_SKIP_REASONS,
     recordOwnerHandoff,
     ALLOWED_ROOM_CLASSES,
     recordPeerPublishFailure,
