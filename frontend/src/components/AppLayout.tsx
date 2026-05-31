@@ -8,7 +8,7 @@ import { useState, useRef, useEffect, useCallback, useMemo, lazy, Suspense } fro
 import { Outlet, useNavigate, useLocation } from 'react-router';
 import type { GatewayError, GatewayMessage } from '../types/gateway';
 import type { EphemeralReaction } from '../hooks/useReactions';
-import type { LogEntry } from './EventLog';
+import type { LogEntry } from './TabbedEventLog';
 import { useRooms } from '../hooks/useRooms';
 import { useWebSocketContext } from '../contexts/WebSocketContext';
 import { useIdentityContext } from '../contexts/IdentityContext';

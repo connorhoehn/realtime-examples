@@ -24,7 +24,7 @@ import { ErrorBoundary } from '../components/ErrorBoundary';
 import { useDocuments } from '../hooks/useDocuments';
 import { useRooms } from '../hooks/useRooms';
 import type { RoomItem } from '../hooks/useRooms';
-import type { LogEntry } from '../components/EventLog';
+import type { LogEntry } from '../components/TabbedEventLog';
 import type { ConnectionState, GatewayMessage, GatewayError } from '../types/gateway';
 import type { UseAuthReturn } from '../hooks/useAuth';
 

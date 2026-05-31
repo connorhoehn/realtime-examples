@@ -17,7 +17,7 @@
   },
   "dependencies": {
     "@connorhoehn/realtime-modules": "github:connorhoehn/realtime-modules#realtime-modules-v0.11.1",
-    "@connorhoehn/ui-components": "github:connorhoehnslalom/ui-components#2eecb19830d10671ced1a34f572281be94e9835b",
+    "@connorhoehn/ui-components": "github:connorhoehnslalom/ui-components#66501de3722a5178787635d1dd226351ae8b9bda",
     "@dnd-kit/core": "^6.3.1",
     "@dnd-kit/sortable": "^10.0.0",
     "@dnd-kit/utilities": "^3.2.2",
