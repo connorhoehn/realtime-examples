@@ -119,7 +119,13 @@ export default defineConfig({
         // Vitest hands the symlinked CJS file straight to Node, which resolves
         // react via the nested node_modules and crashes hooks with two React
         // copies. ui-components is ESM and routes through Vite naturally.
-        inline: ['@connorhoehn/realtime-modules'],
+        //
+        // ui-components also inlined: its root barrel transitively pulls a
+        // pipelineAudit chunk that does `import '@schemas/pipeline.schema.json'`,
+        // an alias defined in resolve.alias above. Without inlining, Vitest
+        // resolves the package via Node and the alias is invisible inside
+        // node_modules; with inlining, the alias is honored.
+        inline: ['@connorhoehn/realtime-modules', '@connorhoehn/ui-components'],
       },
     },
   },

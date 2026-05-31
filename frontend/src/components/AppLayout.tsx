@@ -15,7 +15,7 @@ import { useIdentityContext } from '../contexts/IdentityContext';
 import { usePresenceContext } from '../contexts/PresenceContext';
 
 import { ConnectionPill } from '@connorhoehn/ui-components/shared';
-import { ApiDegradedBanner } from './ApiDegradedBanner';
+import { ApiDegradedBanner } from '@connorhoehn/ui-components';
 import { useApiHealth } from '../hooks/useApiHealth';
 import { useToast } from './shared/ToastProvider';
 import { CollapsibleSidebar } from './CollapsibleSidebar';
