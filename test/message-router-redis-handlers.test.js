@@ -258,6 +258,62 @@ describe('MessageRouter — handleBroadcastMessage', () => {
     });
 });
 
+// Audit #14 (sev-4) — cross-node ingress drop counters on the broadcast path.
+//
+// handleBroadcastMessage delegates to broadcastToLocalClients which iterates
+// router.localClients and calls sendToLocalClient per recipient. The
+// per-reason drop counters (messages_dropped_total{reason}) must tick for
+// each recipient whose socket is in a non-OPEN state, so a future refactor
+// of broadcastToLocalClients can't silently swallow frames without an
+// observable counter tick. Mirrors the handleDirectMessage shape above.
+describe('MessageRouter — handleBroadcastMessage audit #14 drop counters', () => {
+    test('CLOSING local socket ticks messages_dropped_total{reason=socket_state} on broadcast ingress', () => {
+        const { router } = makeRouter();
+        const sendOpen = jest.fn();
+        router.registerLocalClient('c-open', { readyState: 1, send: sendOpen }, {});
+        const sendClosing = jest.fn();
+        router.registerLocalClient('c-closing', { readyState: 2, send: sendClosing }, {});
+
+        const before = dropCount('socket_state');
+        const envelope = buildBroadcastEnvelope({
+            message: { type: 'announce' },
+            fromNode: REMOTE_NODE,
+            excludeClientId: null,
+        });
+        router.handleBroadcastMessage(encode(envelope), 'websocket:broadcast:all');
+
+        expect(dropCount('socket_state')).toBe(before + 1);
+        expect(sendOpen).toHaveBeenCalledTimes(1);
+        expect(sendClosing).not.toHaveBeenCalled();
+    });
+
+    test('all-OPEN sockets tick none of the drop counters on broadcast ingress', () => {
+        const { router } = makeRouter();
+        const send1 = jest.fn();
+        const send2 = jest.fn();
+        router.registerLocalClient('c1', { readyState: 1, send: send1 }, {});
+        router.registerLocalClient('c2', { readyState: 1, send: send2 }, {});
+
+        const before = {
+            client_gone: dropCount('client_gone'),
+            socket_state: dropCount('socket_state'),
+            serialize_error: dropCount('serialize_error'),
+        };
+        const envelope = buildBroadcastEnvelope({
+            message: { type: 'tick' },
+            fromNode: REMOTE_NODE,
+            excludeClientId: null,
+        });
+        router.handleBroadcastMessage(encode(envelope), 'websocket:broadcast:all');
+
+        expect(dropCount('client_gone')).toBe(before.client_gone);
+        expect(dropCount('socket_state')).toBe(before.socket_state);
+        expect(dropCount('serialize_error')).toBe(before.serialize_error);
+        expect(send1).toHaveBeenCalledTimes(1);
+        expect(send2).toHaveBeenCalledTimes(1);
+    });
+});
+
 // ─── handleChannelMessage ─────────────────────────────────────────────────────
 
 describe('MessageRouter — handleChannelMessage', () => {
@@ -366,5 +422,90 @@ describe('MessageRouter — handleChannelMessage', () => {
         router.handleChannelMessage(encode(envelope), '');
 
         expect(intercepted).toHaveLength(0);
+    });
+});
+
+// Audit #14 (sev-4) — cross-node ingress drop counters on the channel path.
+//
+// handleChannelMessage delegates to broadcastToLocalChannel which reads
+// the channel subscriber set via nodeManager.getClientsForChannel(...) and
+// calls sendToLocalClient per recipient. Two interesting drop classes
+// appear on this path: (1) the per-node channel index can return a
+// clientId that's no longer in router.localClients (client_gone), and (2)
+// a registered subscriber whose socket is CLOSING/CLOSED (socket_state).
+// Pinning both keeps the audit #14 counter contract intact across the
+// channel fan-out ingress, the same way the handleDirectMessage and
+// handleBroadcastMessage blocks above do for their paths.
+describe('MessageRouter — handleChannelMessage audit #14 drop counters', () => {
+    test('subscriber missing from localClients ticks messages_dropped_total{reason=client_gone}', () => {
+        const nodeManager = makeNodeManager();
+        nodeManager.getClientsForChannel = jest.fn().mockImplementation((ch) =>
+            ch === 'room:7' ? new Set(['ghost']) : new Set(),
+        );
+        const { router } = makeRouter({ nodeManager });
+
+        const before = dropCount('client_gone');
+        const envelope = buildChannelMessageEnvelope({
+            channel: 'room:7',
+            message: { type: 'msg' },
+            fromNode: REMOTE_NODE,
+            targetNodes: [THIS_NODE],
+            seq: 1,
+        });
+        router.handleChannelMessage(encode(envelope), 'websocket:route:room:7');
+
+        expect(dropCount('client_gone')).toBe(before + 1);
+    });
+
+    test('CLOSING local socket ticks messages_dropped_total{reason=socket_state} on channel ingress', () => {
+        const nodeManager = makeNodeManager();
+        nodeManager.getClientsForChannel = jest.fn().mockImplementation((ch) =>
+            ch === 'room:8' ? new Set(['c-closing']) : new Set(),
+        );
+        const { router } = makeRouter({ nodeManager });
+        const send = jest.fn();
+        router.registerLocalClient('c-closing', { readyState: 2, send }, {});
+
+        const before = dropCount('socket_state');
+        const envelope = buildChannelMessageEnvelope({
+            channel: 'room:8',
+            message: { type: 'msg' },
+            fromNode: REMOTE_NODE,
+            targetNodes: [THIS_NODE],
+            seq: 2,
+        });
+        router.handleChannelMessage(encode(envelope), 'websocket:route:room:8');
+
+        expect(dropCount('socket_state')).toBe(before + 1);
+        expect(send).not.toHaveBeenCalled();
+    });
+
+    test('happy path (OPEN socket subscriber on channel ingress) ticks none of the drop counters', () => {
+        const nodeManager = makeNodeManager();
+        nodeManager.getClientsForChannel = jest.fn().mockImplementation((ch) =>
+            ch === 'room:9' ? new Set(['c-open']) : new Set(),
+        );
+        const { router } = makeRouter({ nodeManager });
+        const send = jest.fn();
+        router.registerLocalClient('c-open', { readyState: 1, send }, {});
+
+        const before = {
+            client_gone: dropCount('client_gone'),
+            socket_state: dropCount('socket_state'),
+            serialize_error: dropCount('serialize_error'),
+        };
+        const envelope = buildChannelMessageEnvelope({
+            channel: 'room:9',
+            message: { type: 'msg' },
+            fromNode: REMOTE_NODE,
+            targetNodes: [THIS_NODE],
+            seq: 3,
+        });
+        router.handleChannelMessage(encode(envelope), 'websocket:route:room:9');
+
+        expect(dropCount('client_gone')).toBe(before.client_gone);
+        expect(dropCount('socket_state')).toBe(before.socket_state);
+        expect(dropCount('serialize_error')).toBe(before.serialize_error);
+        expect(send).toHaveBeenCalledTimes(1);
     });
 });
