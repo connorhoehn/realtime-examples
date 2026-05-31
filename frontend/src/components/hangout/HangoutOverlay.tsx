@@ -21,7 +21,7 @@ import {
   type CallWidgetParticipant,
   type HangoutLayoutParticipant,
 } from '@connorhoehn/ui-components/video';
-import { Avatar, Banner, EmptyState, IconButton } from '@connorhoehn/ui-components';
+import { Avatar, Banner, Button, EmptyState, IconButton } from '@connorhoehn/ui-components';
 import { useVideoCall } from '../../hooks/useVideoCall';
 import { useRecordingState } from '../../hooks/useRecordingState';
 import {
@@ -135,6 +135,13 @@ interface HangoutSessionProps {
    * auto-end. NOTE: HangoutOverlay-level errors (call create/join via
    * useVideoCall) are surfaced via `error` from useVideoCall directly. */
   onSessionError?: (message: string) => void;
+  /** Fired when the user clicks Rejoin from the failed-state banner
+   * (connectionState === 'failed' — publisher retry budget exhausted).
+   * Parent tears down the dead session (endCall releases the LVS
+   * participant) and the open→idle→startCall auto-effect mounts a fresh
+   * HangoutSession with a new callId. Distinct from `onEnd` (which
+   * closes the overlay entirely). */
+  onRejoin?: () => void;
   minimized: boolean;
   onToggleMinimize: () => void;
   sendMessage: (msg: Record<string, unknown>) => void;
@@ -176,6 +183,7 @@ function HangoutSession({
   onEnd,
   onCalleeNoAnswer,
   onSessionError,
+  onRejoin,
   minimized,
   onToggleMinimize,
   sendMessage,
@@ -1108,6 +1116,50 @@ function HangoutSession({
             )}
             <MuteWhileTalkingToast show={showMuteNag} />
             <ReconnectingBanner show={connectionState === 'reconnecting'} />
+            {/* Terminal failure banner — `connectionState === 'failed'` means
+                the publisher retry budget is exhausted. Before this banner,
+                a permanently-failed call sat in silence with no affordance:
+                ReconnectingBanner unmounts as soon as the state leaves
+                'reconnecting', and the user stared at a frozen local tile
+                with no way to recover. We render a persistent error Banner
+                with Rejoin (tear down dead PCs + restart fresh session via
+                outer endCall → auto-effect startCall) and Leave (close
+                overlay entirely). No autoclose — user-resolved only.
+                See hub#1239. Companion ui-components <CallFailedBanner>
+                composite handed off to ui-components for a later adoption
+                pass (handoff #431). */}
+            {connectionState === 'failed' && (
+              <div
+                data-testid="hangout-failed-banner-wrap"
+                className="pointer-events-auto absolute left-1/2 top-3 z-30 w-[min(380px,calc(100vw-2rem))] -translate-x-1/2"
+              >
+                <Banner
+                  variant="error"
+                  title="Call disconnected"
+                  data-testid="hangout-failed-banner"
+                >
+                  <div>Connection lost. Rejoin to continue, or leave the call.</div>
+                  <div className="mt-3 flex gap-2">
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      onClick={() => onRejoin?.()}
+                      data-testid="hangout-failed-rejoin"
+                    >
+                      Rejoin
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => onEnd()}
+                      data-testid="hangout-failed-leave"
+                    >
+                      Leave
+                    </Button>
+                  </div>
+                </Banner>
+              </div>
+            )}
             {/* REC pill — visible whenever LVS's RecordingManager reports
                 an active recording for this channel. Polls platform-api
                 every 5s via useRecordingState; future iteration replaces
@@ -1318,6 +1370,18 @@ export function HangoutOverlay({
     }
   }, [open, callState, startCall]);
 
+  // User clicked Rejoin from the in-session failed-state banner
+  // (hub#1239). Tear down the dead PCs via endCall — the auto-effect
+  // above re-fires startCall as soon as callState flips to 'idle',
+  // mounting a fresh HangoutSession with a new callId. Clear failedRef
+  // first so a previous transient backend error doesn't suppress the
+  // restart.
+  const handleRejoin = useCallback(() => {
+    console.info('[HangoutOverlay] user requested rejoin — restarting session');
+    failedRef.current = false;
+    void endCall();
+  }, [endCall]);
+
   // Room mode — register membership with the gateway's RoomService as
   // soon as the overlay opens (NOT gated on WHIP/callState). The room-
   // index occupancy badge updates on this signal; without it, the
@@ -1527,6 +1591,7 @@ export function HangoutOverlay({
         onEnd={handleEnd}
         onCalleeNoAnswer={onCalleeNoAnswer}
         onSessionError={onSessionError}
+        onRejoin={handleRejoin}
         minimized={minimized}
         onToggleMinimize={() => setMinimized(m => !m)}
         sendMessage={sendMessage}
