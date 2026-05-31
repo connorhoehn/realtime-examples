@@ -781,6 +781,17 @@ function HangoutSession({
     [realRemoteParticipants, remoteParticipantState, participantId, identityUserId, selfSiblingPids],
   );
 
+  // Spotlight video ref for the PiPButton — points at the same element
+  // <StreamVideo> renders in the spotlight slot. PiPButton triggers
+  // requestPictureInPicture on it. When no spotlight content (no
+  // screen-share active), PiP isn't terribly useful but the button
+  // gracefully no-ops via getVideoElement returning null.
+  //
+  // Declared early because spotlightContent (below) reads it; was
+  // previously declared further down and hit a TDZ once spotlightContent
+  // started resolving without a participant-state envelope (hub#1240).
+  const spotlightVideoRef = useRef<HTMLVideoElement | null>(null);
+
   // Spotlight content:
   //   - Local user sharing → use the local screenStream MediaStream
   //     captured by useLVSHangout (clean preview, no flip).
@@ -791,13 +802,24 @@ function HangoutSession({
   //     of SCREEN — that was the bug the user saw before the server
   //     screen-routing fix landed (and would still happen if we ever
   //     fell back to the wrong stream).
+  //
+  // Remote screen-sharer detection: derive PURELY from transport truth.
+  // The SFU broadcasts a `${basePid}:screen` participant the instant a
+  // peer starts sharing — that arrives via WHEP. The peer's app-level
+  // `call.participant-state` envelope (with `screenSharing:true`) is
+  // eventually-consistent over the gateway WS and can lag the WHEP
+  // `producer.added` event by multiple seconds, or never arrive at all
+  // if the peer's WS reconnects mid-share. Consulting app-signal here
+  // produced a class of "spotlight stays on camera tile even though
+  // the screen track is already wired" bugs after a reconnect race.
   const localScreenSharer = participants.find(p => p.isLocal && p.screenStream);
-  const remoteScreenSharerId = useMemo(() => {
-    for (const [pid, state] of remoteParticipantState.entries()) {
-      if (state.screenSharing) return pid;
-    }
-    return null;
-  }, [remoteParticipantState]);
+  const remoteScreenSharerId = useMemo<string | null>(() => {
+    const first = screenOnlyParticipants[0];
+    if (!first) return null;
+    return first.participantId.endsWith(':screen')
+      ? first.participantId.slice(0, -':screen'.length)
+      : first.participantId;
+  }, [screenOnlyParticipants]);
   // Look up the SCREEN producer (pid + ':screen'), not the base camera
   // producer. Falls back to base camera's streams[0] only when there's no
   // separate screen producer — keeps backward-compat with replaceTrack
@@ -936,13 +958,6 @@ function HangoutSession({
   // Show roster only when 5+ in call (you + 4 remotes). Below that
   // the grid is self-documenting and the panel just steals canvas.
   const showRoster = rosterRows.length >= 5;
-
-  // Spotlight video ref for the PiPButton — points at the same element
-  // <StreamVideo> renders in the spotlight slot. PiPButton triggers
-  // requestPictureInPicture on it. When no spotlight content (no
-  // screen-share active), PiP isn't terribly useful but the button
-  // gracefully no-ops via getVideoElement returning null.
-  const spotlightVideoRef = useRef<HTMLVideoElement | null>(null);
 
   // Dev panel state — ?debug=1 toggles a bottom-left overlay with the
   // current call's transport details. Cheap to compute; gated at render
