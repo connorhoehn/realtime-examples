@@ -14,7 +14,7 @@ import { useWebSocketContext } from '../contexts/WebSocketContext';
 import { useIdentityContext } from '../contexts/IdentityContext';
 import { usePresenceContext } from '../contexts/PresenceContext';
 
-import { ConnectionStatus } from './ConnectionStatus';
+import { ConnectionPill } from '@connorhoehn/ui-components/shared';
 import { ApiDegradedBanner } from './ApiDegradedBanner';
 import { useApiHealth } from '../hooks/useApiHealth';
 import { useToast } from './shared/ToastProvider';
@@ -666,7 +666,10 @@ function AppLayoutInner({
 
         {/* Center: connection status + active room/channel */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', flex: 1, justifyContent: 'center' }}>
-          <ConnectionStatus state={connectionState} />
+          <ConnectionPill
+            state={connectionState}
+            data-testid={connectionState === 'connected' ? 'connected-indicator' : 'connection-status'}
+          />
           <span style={{
             fontSize: '0.875rem',
             color: '#64748b',
