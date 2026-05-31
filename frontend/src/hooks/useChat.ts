@@ -20,6 +20,7 @@ export interface ChatMessage {
   content: string;
   timestamp: string;  // ISO string from server
   displayName?: string;
+  avatarUrl?: string; // optional sender avatar URL, surfaced via metadata
 }
 
 export interface UseChatOptions {
@@ -28,6 +29,13 @@ export interface UseChatOptions {
   currentChannel: string;
   connectionState: ConnectionState;
   displayName: string;
+  /**
+   * Optional avatar URL for outbound messages. When set, attached as
+   * metadata.avatarUrl so other clients can render a profile image
+   * alongside this sender's messages (ui-components ChatPanel / Avatar
+   * fall back to initials when absent).
+   */
+  avatarUrl?: string;
 }
 
 export interface UseChatReturn {
@@ -40,7 +48,7 @@ export interface UseChatReturn {
 // ---------------------------------------------------------------------------
 
 export function useChat(options: UseChatOptions): UseChatReturn {
-  const { sendMessage, onMessage, currentChannel, connectionState, displayName } = options;
+  const { sendMessage, onMessage, currentChannel, connectionState, displayName, avatarUrl } = options;
 
   // ---- State ---------------------------------------------------------------
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -62,6 +70,11 @@ export function useChat(options: UseChatOptions): UseChatReturn {
     displayNameRef.current = displayName;
   }, [displayName]);
 
+  const avatarUrlRef = useRef(avatarUrl);
+  useEffect(() => {
+    avatarUrlRef.current = avatarUrl;
+  }, [avatarUrl]);
+
   // ---- Message handler -----------------------------------------------------
   // Separate effect from subscribe so the handler survives channel changes
   // without being torn down. Channel filtering is done inside the handler
@@ -71,12 +84,13 @@ export function useChat(options: UseChatOptions): UseChatReturn {
       if (msg.type === 'chat' && msg.action === 'history') {
         // Only process history for the current channel
         if (msg.channel !== currentChannelRef.current) return;
-        const incoming = (msg.messages as Array<{ clientId: string; message: string; timestamp: string; metadata?: { displayName?: string } }> | undefined) ?? [];
+        const incoming = (msg.messages as Array<{ clientId: string; message: string; timestamp: string; metadata?: { displayName?: string; avatarUrl?: string } }> | undefined) ?? [];
         setMessages(incoming.map((m) => ({
           clientId: m.clientId,
           content: m.message,
           timestamp: m.timestamp,
           displayName: m.metadata?.displayName,
+          avatarUrl: m.metadata?.avatarUrl,
         })));
         return;
       }
@@ -84,7 +98,7 @@ export function useChat(options: UseChatOptions): UseChatReturn {
       if (msg.type === 'chat' && msg.action === 'message') {
         // Only process messages for the current channel
         if (msg.channel !== currentChannelRef.current) return;
-        const messageData = msg.message as { id?: string; clientId: string; message: string; timestamp: string; channel: string; metadata?: { displayName?: string } } | undefined;
+        const messageData = msg.message as { id?: string; clientId: string; message: string; timestamp: string; channel: string; metadata?: { displayName?: string; avatarUrl?: string } } | undefined;
         if (!messageData) return;
         const incoming: ChatMessage = {
           id: messageData.id,
@@ -92,6 +106,7 @@ export function useChat(options: UseChatOptions): UseChatReturn {
           content: messageData.message,
           timestamp: messageData.timestamp,
           displayName: messageData.metadata?.displayName,
+          avatarUrl: messageData.metadata?.avatarUrl,
         };
         setMessages((prev) => {
           // Deduplicate by server message ID
@@ -146,14 +161,18 @@ export function useChat(options: UseChatOptions): UseChatReturn {
   // ---- send() ---------------------------------------------------------------
   // Stable callback — accesses current channel and sendMessage via refs
   const send = useCallback((content: string) => {
+    const metadata: { displayName: string; avatarUrl?: string } = {
+      displayName: displayNameRef.current,
+    };
+    if (avatarUrlRef.current) metadata.avatarUrl = avatarUrlRef.current;
     sendMessageRef.current({
       service: 'chat',
       action: 'send',
       channel: currentChannelRef.current,
       message: content,
-      metadata: { displayName: displayNameRef.current },
+      metadata,
     });
-  }, []);  
+  }, []);
   // All deps accessed via refs — stable callback that never causes re-renders
 
   return { messages, send };

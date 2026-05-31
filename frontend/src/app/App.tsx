@@ -120,6 +120,20 @@ function decodeDisplayName(idToken: string | null, email: string | null): string
   return 'anonymous';
 }
 
+/**
+ * Decodes the Cognito ID token's `picture` claim for a profile avatar URL.
+ * Returns undefined when not present — Avatar falls back to initials.
+ */
+function decodeAvatarUrl(idToken: string | null): string | undefined {
+  if (!idToken) return undefined;
+  try {
+    const payload = JSON.parse(atob(idToken.split('.')[1])) as Record<string, unknown>;
+    return typeof payload.picture === 'string' && payload.picture ? payload.picture : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function App() {
   const auth = useAuth();
   const [showSignup, setShowSignup] = useState(false);
@@ -188,6 +202,7 @@ function GatewayDemo({
   // Derive a human-readable display name from the Cognito ID token.
   // config.cognitoToken is auth.idToken (guaranteed non-null for authenticated users).
   const displayName = decodeDisplayName(config.cognitoToken ?? null, auth.email);
+  const avatarUrl = decodeAvatarUrl(config.cognitoToken ?? null);
 
   // Feature hook message handler registry.
   // Each feature hook registers/unregisters its own handler via the onMessage
@@ -329,6 +344,7 @@ function GatewayDemo({
     currentChannel,
     connectionState,
     displayName,
+    avatarUrl,
   });
 
   const { activeReactions, react } = useReactions({

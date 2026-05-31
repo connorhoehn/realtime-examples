@@ -31,6 +31,7 @@ function makeChatOptions(overrides: {
   connectionState?: ConnectionState;
   currentChannel?: string;
   displayName?: string;
+  avatarUrl?: string;
   sendMessageMock?: ReturnType<typeof vi.fn>;
 } = {}) {
   const sendMessage = (overrides.sendMessageMock ?? vi.fn()) as unknown as ((msg: Record<string, unknown>) => void) & ReturnType<typeof vi.fn>;
@@ -53,6 +54,7 @@ function makeChatOptions(overrides: {
     connectionState: overrides.connectionState ?? 'connected' as ConnectionState,
     currentChannel: overrides.currentChannel ?? 'general',
     displayName: overrides.displayName ?? 'tester',
+    avatarUrl: overrides.avatarUrl,
   };
 }
 
@@ -394,6 +396,82 @@ describe('useChat', () => {
           channel: 'general',
         })
       );
+    });
+  });
+
+  describe('avatarUrl plumbing — ui-components v2.15.0 ChatPanel avatars', () => {
+    it('surfaces avatarUrl from history metadata onto ChatMessage', () => {
+      const opts = makeChatOptions();
+      const { result } = renderHook(() => useChat(opts));
+
+      act(() => {
+        opts.dispatch({
+          type: 'chat',
+          action: 'history',
+          channel: 'general',
+          messages: [
+            { clientId: 'a', message: 'hi', timestamp: 'T1', metadata: { displayName: 'Ada', avatarUrl: 'https://cdn/a.png' } },
+            { clientId: 'b', message: 'ho', timestamp: 'T2', metadata: { displayName: 'Bo' } },
+          ],
+        });
+      });
+
+      expect(result.current.messages[0].avatarUrl).toBe('https://cdn/a.png');
+      expect(result.current.messages[1].avatarUrl).toBeUndefined();
+    });
+
+    it('surfaces avatarUrl from real-time message metadata', () => {
+      const opts = makeChatOptions();
+      const { result } = renderHook(() => useChat(opts));
+
+      act(() => {
+        opts.dispatch({
+          type: 'chat',
+          action: 'message',
+          channel: 'general',
+          message: {
+            clientId: 'c',
+            message: 'pic',
+            timestamp: 'T3',
+            channel: 'general',
+            metadata: { displayName: 'Ci', avatarUrl: 'https://cdn/c.png' },
+          },
+        });
+      });
+
+      expect(result.current.messages[0].avatarUrl).toBe('https://cdn/c.png');
+    });
+
+    it('attaches metadata.avatarUrl to outgoing send when avatarUrl option is set', () => {
+      const opts = makeChatOptions({ avatarUrl: 'https://cdn/me.png' });
+      const { result } = renderHook(() => useChat(opts));
+
+      (opts.sendMessage as ReturnType<typeof vi.fn>).mockClear();
+
+      act(() => {
+        result.current.send('hello');
+      });
+
+      const sendCall = (opts.sendMessage as ReturnType<typeof vi.fn>).mock.calls[0][0] as Record<string, unknown>;
+      const meta = sendCall.metadata as { displayName?: string; avatarUrl?: string };
+      expect(meta.avatarUrl).toBe('https://cdn/me.png');
+      expect(meta.displayName).toBe('tester');
+    });
+
+    it('omits metadata.avatarUrl when no avatarUrl option provided', () => {
+      const opts = makeChatOptions(); // no avatarUrl
+      const { result } = renderHook(() => useChat(opts));
+
+      (opts.sendMessage as ReturnType<typeof vi.fn>).mockClear();
+
+      act(() => {
+        result.current.send('hi');
+      });
+
+      const sendCall = (opts.sendMessage as ReturnType<typeof vi.fn>).mock.calls[0][0] as Record<string, unknown>;
+      const meta = sendCall.metadata as { displayName?: string; avatarUrl?: string };
+      expect(meta.avatarUrl).toBeUndefined();
+      expect(meta.displayName).toBe('tester');
     });
   });
 

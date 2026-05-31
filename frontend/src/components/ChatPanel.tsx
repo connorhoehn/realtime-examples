@@ -155,7 +155,7 @@ export function ChatPanel({ messages, onSend, disabled = false, onTyping, typing
                   flexWrap: 'wrap',
                 }}
               >
-                <Avatar name={author} size={20} title={author} />
+                <Avatar name={author} size={20} title={author} src={message.avatarUrl} />
                 <span
                   style={{
                     color: '#6b7280',
