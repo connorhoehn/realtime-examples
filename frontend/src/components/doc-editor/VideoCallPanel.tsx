@@ -7,15 +7,14 @@
 import { useState, useMemo, useRef, useEffect } from 'react';
 import type { DocumentMeta } from '../../types/document';
 import { useVideoCall } from '../../hooks/useVideoCall';
-import { useLVSHangout } from '@connorhoehn/realtime-modules/client/video';
+import { useLVSHangout, type HangoutParticipant } from '@connorhoehn/realtime-modules/client/video';
 import {
   VideoGrid,
+  CallControls,
   useActiveSpeaker,
-  type HangoutParticipant,
   type Participant as VideoGridParticipant,
 } from '@connorhoehn/ui-components/video';
 import { Button } from '../ui/Panel';
-import { colors } from '../../styles/tokens';
 
 interface VideoCallPanelProps {
   documentId: string;
@@ -127,41 +126,6 @@ function toGridParticipants(
   }));
 }
 
-function ControlButton({
-  onClick,
-  active,
-  danger,
-  title,
-  children,
-}: {
-  onClick: () => void;
-  active?: boolean;
-  danger?: boolean;
-  title: string;
-  children: React.ReactNode;
-}) {
-  const bg = danger ? colors.danger
-    : active ? 'rgba(255,255,255,0.25)'
-    : 'rgba(255,255,255,0.1)';
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      title={title}
-      aria-label={title}
-      style={{
-        width: 32, height: 32, borderRadius: 16,
-        background: bg, color: '#fff', border: 'none',
-        cursor: 'pointer', display: 'flex',
-        alignItems: 'center', justifyContent: 'center',
-        fontSize: 14,
-      }}
-    >
-      {children}
-    </button>
-  );
-}
-
 function ActiveCallView({ stageToken, participantId, userId, onEndCall }: {
   stageToken: string;
   participantId: string;
@@ -231,29 +195,21 @@ function ActiveCallView({ stageToken, participantId, userId, onEndCall }: {
       </div>
 
       <div style={{
-        display: 'flex', justifyContent: 'center', gap: 4,
-        padding: '6px 8px', borderTop: '1px solid #374151',
+        borderTop: '1px solid #374151',
         opacity: showControls ? 1 : 0,
-        transition: 'opacity 0.2s', flexShrink: 0,
+        transition: 'opacity 0.2s',
+        flexShrink: 0,
       }}>
-        <ControlButton
-          onClick={() => { setIsMuted(!isMuted); toggleMute(!isMuted); }}
-          active={isMuted} danger={isMuted}
-          title={isMuted ? 'Unmute' : 'Mute'}
-        >{isMuted ? '\u{1F507}' : '\u{1F50A}'}</ControlButton>
-        <ControlButton
-          onClick={() => { setIsCameraOff(!isCameraOff); toggleCamera(isCameraOff); }}
-          active={isCameraOff} danger={isCameraOff}
-          title={isCameraOff ? 'Camera On' : 'Camera Off'}
-        >{isCameraOff ? '\u{1F6AB}' : '\u{1F4F7}'}</ControlButton>
-        <ControlButton
-          onClick={() => isScreenSharing ? stopScreenShare() : startScreenShare()}
-          active={isScreenSharing}
-          title={isScreenSharing ? 'Stop Sharing' : 'Share Screen'}
-        >{'\u{1F4BB}'}</ControlButton>
-        <ControlButton onClick={handleEndCall} danger title="Leave Call">
-          {'\u{1F4DE}'}
-        </ControlButton>
+        <CallControls
+          mode="video"
+          isMuted={isMuted}
+          isCameraOn={!isCameraOff}
+          isScreenSharing={isScreenSharing}
+          onToggleMute={() => { setIsMuted(!isMuted); toggleMute(!isMuted); }}
+          onToggleCamera={() => { setIsCameraOff(!isCameraOff); toggleCamera(isCameraOff); }}
+          onToggleScreenShare={() => isScreenSharing ? stopScreenShare() : startScreenShare()}
+          onEndCall={handleEndCall}
+        />
       </div>
 
       <div style={{ textAlign: 'center', fontSize: 10, color: '#6b7280', padding: '2px 0 4px' }}>
