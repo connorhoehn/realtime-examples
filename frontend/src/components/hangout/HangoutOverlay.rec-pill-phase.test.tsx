@@ -1,0 +1,136 @@
+// frontend/src/components/hangout/HangoutOverlay.rec-pill-phase.test.tsx
+//
+// hub#1262 — the RECording pill is gated on phase === 'live', not on
+// the raw isJoined boolean. This locks in the user-visible promise of
+// the state-machine refactor: while the call is reconnecting or has
+// permanently failed, the REC pill must NOT render — even if the LVS
+// channel still reports an active recording — because the user's media
+// isn't flowing and showing "REC" alongside a broken call is misleading.
+
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { cleanup, render, screen } from '@testing-library/react';
+import React from 'react';
+
+vi.mock('@connorhoehn/ui-components/video', () => ({
+    CallWidget: ({ layoutComponent, dataAttrs }: { layoutComponent?: React.ReactNode; dataAttrs?: Record<string, string> }) =>
+        React.createElement('div', dataAttrs, layoutComponent),
+    HangoutLayout: () => React.createElement('div', { 'data-testid': 'hangout-layout' }),
+    RosterPanel: () => null,
+    useActiveSpeaker: () => ({ activeSpeakerId: null }),
+    useMuteWhileTalking: () => false,
+    StreamVideo: () => null,
+    RemoteTileSlot: () => null,
+    CallingStatusPill: () => null,
+    ReconnectingBanner: ({ show }: { show: boolean }) =>
+        show ? React.createElement('div', { 'data-testid': 'hangout-reconnecting-banner' }) : null,
+    MuteWhileTalkingToast: () => null,
+}));
+
+vi.mock('@connorhoehn/ui-components', () => ({
+    Avatar: () => null,
+    EmptyState: () => null,
+    IconButton: () => null,
+    Banner: ({ children, 'data-testid': testId }: { children?: React.ReactNode; 'data-testid'?: string }) =>
+        React.createElement('div', { 'data-testid': testId }, children),
+    Button: ({ children, onClick, 'data-testid': testId }: { children?: React.ReactNode; onClick?: () => void; 'data-testid'?: string }) =>
+        React.createElement('button', { onClick, 'data-testid': testId }, children),
+}));
+
+vi.mock('../../hooks/useVideoCall', () => ({
+    useVideoCall: () => ({
+        callState: 'active',
+        stageToken: 'tok',
+        participantId: 'me-pid-1',
+        sessionId: 'sess-1',
+        userId: 'me',
+        error: null,
+        startCall: vi.fn(),
+        endCall: vi.fn(),
+    }),
+}));
+
+vi.mock('../../contexts/IdentityContext', () => ({
+    useIdentityContext: () => ({
+        idToken: 'tok',
+        displayName: 'Me',
+        userId: 'me-cognito-sub',
+    }),
+}));
+
+// Always claim recording is active — the test varies only the call's phase.
+vi.mock('../../hooks/useRecordingState', () => ({
+    useRecordingState: () => ({ isRecording: true, recordingId: 'rec-1', startedAt: null }),
+}));
+
+const mockUseLVSHangout = vi.fn();
+vi.mock('@connorhoehn/realtime-modules/client/video', async () => {
+    const actual = await vi.importActual<Record<string, unknown>>('@connorhoehn/realtime-modules/client/video');
+    return {
+        ...actual,
+        decodeArn: () => 'arn:test:channel/abc',
+        useLVSHangout: (opts: unknown) => mockUseLVSHangout(opts),
+    };
+});
+
+import { HangoutOverlay } from './HangoutOverlay';
+
+function hookReturn(connectionState: 'connected' | 'reconnecting' | 'failed' | 'connecting', isJoined: boolean) {
+    return {
+        participants: [
+            { participantId: 'me-pid-1', displayName: 'Me', userId: 'me', isLocal: true, streams: [], hasAudio: true, hasVideo: false },
+        ],
+        isJoined,
+        isScreenSharing: false,
+        isCameraEnabled: false,
+        error: null,
+        connectionState,
+        toggleMute: vi.fn(),
+        toggleCamera: vi.fn(),
+        enableCamera: vi.fn(),
+        disableCamera: vi.fn(),
+        setCameraEnabled: vi.fn(),
+        startScreenShare: vi.fn(),
+        stopScreenShare: vi.fn(),
+        leave: vi.fn(),
+    };
+}
+
+function renderOverlay() {
+    return render(
+        <HangoutOverlay open onClose={vi.fn()} sendMessage={vi.fn()} onMessage={() => () => {}} />,
+    );
+}
+
+describe('HangoutOverlay — REC pill gated on phase==="live" (hub#1262)', () => {
+    afterEach(() => {
+        cleanup();
+        mockUseLVSHangout.mockReset();
+    });
+
+    it('renders the REC pill when phase is "live" (isJoined + connected)', () => {
+        mockUseLVSHangout.mockReturnValue(hookReturn('connected', true));
+        renderOverlay();
+        expect(screen.getByTestId('hangout-recording-pill')).toBeInTheDocument();
+    });
+
+    it('does NOT render the REC pill when phase is "connecting" (isJoined=false)', () => {
+        mockUseLVSHangout.mockReturnValue(hookReturn('connecting', false));
+        renderOverlay();
+        expect(screen.queryByTestId('hangout-recording-pill')).not.toBeInTheDocument();
+    });
+
+    it('does NOT render the REC pill when phase is "reconnecting" (even if isJoined=true)', () => {
+        // The pre-#1262 gate was `isJoined && recordingState.isRecording`, which
+        // would render the pill even mid-reconnect. The machine collapses this
+        // case into phase==='reconnecting' and the pill stays hidden.
+        mockUseLVSHangout.mockReturnValue(hookReturn('reconnecting', true));
+        renderOverlay();
+        expect(screen.queryByTestId('hangout-recording-pill')).not.toBeInTheDocument();
+    });
+
+    it('does NOT render the REC pill when phase is "failed" (transport dead)', () => {
+        mockUseLVSHangout.mockReturnValue(hookReturn('failed', true));
+        renderOverlay();
+        expect(screen.queryByTestId('hangout-recording-pill')).not.toBeInTheDocument();
+    });
+});

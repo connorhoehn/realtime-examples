@@ -24,6 +24,7 @@ import {
 import { Avatar, Banner, Button, EmptyState, IconButton } from '@connorhoehn/ui-components';
 import { useVideoCall } from '../../hooks/useVideoCall';
 import { useRecordingState } from '../../hooks/useRecordingState';
+import { useHangoutMachine, callWidgetStateForPhase } from '../../hooks/useHangoutMachine';
 import {
   useActiveSpeaker,
   RosterPanel,
@@ -267,17 +268,34 @@ function HangoutSession({
     return () => clearInterval(t);
   }, [isJoined]);
 
-  // Fatal hangout error (camera/mic denied, WHIP fail). Surface to parent
-  // for toast + auto-end the session so the widget doesn't sit in a
-  // permanent "connecting" zombie state. We use a ref to guard against
-  // double-fire when `error` and `onEnd` both update in the same tick.
-  const sessionErrorReportedRef = useRef(false);
+  // Single-source-of-truth phase for the session. Replaces inline
+  // (callState, connectionState, isJoined, error) combinations that
+  // previously appeared at ≥7 render-time conditional sites — see
+  // hub#1262. Inner machine always sees callState='active' (this
+  // component is only rendered when the outer overlay has joined),
+  // so phases here are constrained to {connecting, live, reconnecting,
+  // failed}.
+  const phase = useHangoutMachine({
+    callState: 'active',
+    connectionState,
+    isJoined,
+    sessionError: error,
+  });
+
+  // Fatal hangout error → fire onSessionError exactly once per
+  // failure transition. Phase-keyed dep ensures the effect runs only
+  // when phase enters 'failed' (not on every parent re-render that
+  // gives us a new onSessionError reference) — supersedes the
+  // sessionErrorReportedRef latch.
   useEffect(() => {
-    if (!error || sessionErrorReportedRef.current) return;
-    sessionErrorReportedRef.current = true;
+    if (phase !== 'failed' || !error) return;
     onSessionError?.(error);
     onEnd();
-  }, [error, onSessionError, onEnd]);
+    // Intentional: depend only on `phase` + `error`. onSessionError /
+    // onEnd are captured at the moment phase flips; re-running on
+    // their ref churn caused the original double-fire bug.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase, error]);
 
   // Room mode — register membership with the gateway's RoomService as
   // soon as the session mounts (NOT gated on WHIP/isJoined). Otherwise
@@ -1041,9 +1059,11 @@ function HangoutSession({
     else void startScreenShare();
   }, [isScreenSharing, startScreenShare, stopScreenShare]);
 
-  const widgetState: CallWidgetState = error ? 'ended'
-    : !isJoined ? 'connecting'
-    : 'active';
+  // Single source of truth — drives every chrome decision below.
+  // Was: error ? 'ended' : !isJoined ? 'connecting' : 'active'
+  // The phase machine collapses sessionError + connectionState + isJoined
+  // into one enum; the helper maps that to the widget's chrome state.
+  const widgetState: CallWidgetState = callWidgetStateForPhase(phase);
 
   // No outer wrapper — CallWidget receives the same data-* attrs via
   // `dataAttrs` below, and an extra wrapping <div> made `.first()` resolve
@@ -1115,7 +1135,7 @@ function HangoutSession({
               </div>
             )}
             <MuteWhileTalkingToast show={showMuteNag} />
-            <ReconnectingBanner show={connectionState === 'reconnecting'} />
+            <ReconnectingBanner show={phase === 'reconnecting'} />
             {/* Terminal failure banner — `connectionState === 'failed'` means
                 the publisher retry budget is exhausted. Before this banner,
                 a permanently-failed call sat in silence with no affordance:
@@ -1128,7 +1148,7 @@ function HangoutSession({
                 See hub#1239. Companion ui-components <CallFailedBanner>
                 composite handed off to ui-components for a later adoption
                 pass (handoff #431). */}
-            {connectionState === 'failed' && (
+            {phase === 'failed' && (
               <div
                 data-testid="hangout-failed-banner-wrap"
                 className="pointer-events-auto absolute left-1/2 top-3 z-30 w-[min(380px,calc(100vw-2rem))] -translate-x-1/2"
@@ -1173,9 +1193,10 @@ function HangoutSession({
                 before WHIP succeeds. Before the gate, the pill would
                 paint "REC" while the user's media had not even
                 connected — confusing for the user and arguably
-                misleading. Stays an explicit boolean rather than a
-                phase-machine read until hub#1262 lands the reducer. */}
-            {isJoined && recordingState.isRecording && (
+                misleading. As of hub#1262, this gate now reads `phase`
+                from useHangoutMachine so the single canonical "live"
+                state drives every visible affordance. */}
+            {phase === 'live' && recordingState.isRecording && (
               <div
                 data-testid="hangout-recording-pill"
                 className="pointer-events-none absolute right-2 top-3 z-20 flex items-center gap-1.5 rounded-full bg-red-600/95 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-white shadow-lg"
@@ -1367,20 +1388,29 @@ export function HangoutOverlay({
     displayName,
   });
 
-  // Track failures so a transient backend error (e.g., LVS not deployed)
-  // doesn't trigger an open→startCall→error→close→reopen retry loop.
+  // Outer-scope phase — only sees REST lifecycle (callState); transport
+  // state lives inside HangoutSession and drives its own machine.
+  // Phases here are constrained to {idle, creating, joining, connecting,
+  // failed} since connectionState/isJoined aren't visible.
+  const outerPhase = useHangoutMachine({ callState });
+
+  // User-intent latch — NOT a phase duplicate. The phase machine knows
+  // "we are failed"; this ref tracks the orthogonal concern "we already
+  // showed the user a failure and don't want to silently auto-retry
+  // when callState flips back to idle via the 8s onClose path." Cleared
+  // by Rejoin (explicit user intent) and on overlay close.
   const failedRef = useRef(false);
 
   useEffect(() => {
-    if (open && callState === 'idle' && !failedRef.current) {
+    if (open && outerPhase === 'idle' && !failedRef.current) {
       void startCall();
     }
-  }, [open, callState, startCall]);
+  }, [open, outerPhase, startCall]);
 
   // User clicked Rejoin from the in-session failed-state banner
   // (hub#1239). Tear down the dead PCs via endCall — the auto-effect
-  // above re-fires startCall as soon as callState flips to 'idle',
-  // mounting a fresh HangoutSession with a new callId. Clear failedRef
+  // above re-fires startCall as soon as outerPhase flips to 'idle',
+  // mounting a fresh HangoutSession with a new callId. Clear the latch
   // first so a previous transient backend error doesn't suppress the
   // restart.
   const handleRejoin = useCallback(() => {
@@ -1417,39 +1447,35 @@ export function HangoutOverlay({
     };
   }, [open, isRoom, lobbyName, identityUserId, displayName, sendMessage]);
 
-  // Track the previously-logged error so we only console.error + schedule
-  // the auto-close ONCE per transition into the 'error' state. Without
-  // this guard, every parent re-render (which gives us a new `onClose`
-  // ref) re-fired this effect, spamming the console with 15+ identical
-  // [HangoutOverlay] call failed lines per failure.
-  const loggedErrorRef = useRef<string | null>(null);
-
+  // Failure transition — fire console.error + arm the auto-close timer
+  // exactly once per transition into 'failed'. Phase-keyed dep means
+  // parent re-renders that churn onClose / error don't re-fire the
+  // effect (which was the original loggedErrorRef + duplicate-log bug).
+  // Keeps the error Banner visible for 8s so users can read the
+  // explanation before the overlay closes.
   useEffect(() => {
-    if (open && callState === 'error') {
+    if (!open) {
+      failedRef.current = false;
+      return;
+    }
+    if (outerPhase === 'failed') {
       failedRef.current = true;
-      if (loggedErrorRef.current !== (error || '')) {
-        loggedErrorRef.current = error || '';
-        console.error('[HangoutOverlay] call failed:', error);
-      }
-      // Previously auto-closed after 1500ms with no visible explanation —
-      // users had no idea what failed. Now we keep the error Banner up
-      // for 8s (long enough to read + dismiss) and the user can also
-      // close earlier via the Banner's dismiss button.
+      console.error('[HangoutOverlay] call failed:', error);
       const t = setTimeout(() => onClose(), 8000);
       return () => clearTimeout(t);
     }
-    if (!open) {
-      failedRef.current = false;
-      loggedErrorRef.current = null;
-    }
-  }, [open, callState, error, onClose]);
+    // Intentional: `error` and `onClose` are read inside but not in deps.
+    // Tracking them re-fires this effect on every parent re-render and
+    // re-arms the 8s timer mid-failure, masking the user's dismissal.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, outerPhase]);
 
   // Friendly message for the most common failure shapes. The raw
   // `Video API error: 500` etc. is unreadable; map known patterns to
   // plain-language guidance. Unknown errors fall through to the raw
   // string so we never swallow useful detail.
   const friendlyError: string | null = useMemo(() => {
-    if (callState !== 'error') return null;
+    if (outerPhase !== 'failed') return null;
     const raw = error || '';
     if (/api error: 5\d\d/i.test(raw)) {
       return 'Video service is unavailable right now. The call could not be started — please try again in a moment.';
@@ -1461,7 +1487,7 @@ export function HangoutOverlay({
       return 'Network problem reaching the video service. Check your connection and try again.';
     }
     return raw || 'Could not start the call.';
-  }, [callState, error]);
+  }, [outerPhase, error]);
 
   // `opts.broadcast` defaults to true (local user clicked hang-up →
   // tell the room). When the remote-ended listener calls handleEnd,
@@ -1607,10 +1633,9 @@ export function HangoutOverlay({
     );
   }
 
-  const widgetState: CallWidgetState =
-    callState === 'error' ? 'ended'
-    : callState === 'creating' || callState === 'joining' ? 'connecting'
-    : 'idle';
+  // Was: callState==='error' ? 'ended' : (creating|joining) ? 'connecting' : 'idle'.
+  // The phase machine produces the same widget state via the canonical helper.
+  const widgetState: CallWidgetState = callWidgetStateForPhase(outerPhase);
 
   if (widgetState === 'idle') return null;
 
