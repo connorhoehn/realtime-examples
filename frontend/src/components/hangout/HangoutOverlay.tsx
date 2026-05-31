@@ -1167,8 +1167,15 @@ function HangoutSession({
                 through CallService (LVS plan W2 #17). Top-right corner
                 so it doesn't overlap the centered Calling/Reconnecting
                 pills. Candidate for upstream extraction to
-                @connorhoehn/ui-components/video on the next pill cycle. */}
-            {recordingState.isRecording && (
+                @connorhoehn/ui-components/video on the next pill cycle.
+                Gated on isJoined (hub#1265): the poll fires the instant
+                useVideoCall surfaces sessionId, which can land 5-15s
+                before WHIP succeeds. Before the gate, the pill would
+                paint "REC" while the user's media had not even
+                connected — confusing for the user and arguably
+                misleading. Stays an explicit boolean rather than a
+                phase-machine read until hub#1262 lands the reducer. */}
+            {isJoined && recordingState.isRecording && (
               <div
                 data-testid="hangout-recording-pill"
                 className="pointer-events-none absolute right-2 top-3 z-20 flex items-center gap-1.5 rounded-full bg-red-600/95 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-white shadow-lg"
