@@ -842,6 +842,80 @@ describe('metrics — recordCleanupSkipped', () => {
     });
 });
 
+// ─── recordCoordDispatchSkipped (audit #21 dedup-guard) ──────────────────────
+
+describe('metrics — recordCoordDispatchSkipped', () => {
+    test('increments coord_dispatch_skipped_total for valid (kind, reason)', () => {
+        const before = getCounterValueByLabels(
+            metrics.getRegistry(),
+            'coord_dispatch_skipped_total',
+            { kind: 'lost', reason: 'duplicate' },
+        );
+        metrics.recordCoordDispatchSkipped('lost', 'duplicate');
+        const after = getCounterValueByLabels(
+            metrics.getRegistry(),
+            'coord_dispatch_skipped_total',
+            { kind: 'lost', reason: 'duplicate' },
+        );
+        expect(after).toBe(before + 1);
+    });
+
+    test('each allowed kind lands in its own time-series', () => {
+        metrics.recordCoordDispatchSkipped('lost', 'duplicate');
+        metrics.recordCoordDispatchSkipped('gained', 'duplicate');
+        expect(getCounterValueByLabels(
+            metrics.getRegistry(),
+            'coord_dispatch_skipped_total',
+            { kind: 'lost', reason: 'duplicate' },
+        )).toBe(1);
+        expect(getCounterValueByLabels(
+            metrics.getRegistry(),
+            'coord_dispatch_skipped_total',
+            { kind: 'gained', reason: 'duplicate' },
+        )).toBe(1);
+    });
+
+    test('silently ignores unknown kind (cardinality guard)', () => {
+        expect(() => metrics.recordCoordDispatchSkipped('onLost', 'duplicate')).not.toThrow();
+        expect(getCounterValueByLabels(
+            metrics.getRegistry(),
+            'coord_dispatch_skipped_total',
+            { kind: 'onLost', reason: 'duplicate' },
+        )).toBe(0);
+    });
+
+    test('silently ignores unknown reason (cardinality guard)', () => {
+        expect(() => metrics.recordCoordDispatchSkipped('lost', 'rate_limited')).not.toThrow();
+        expect(getCounterValueByLabels(
+            metrics.getRegistry(),
+            'coord_dispatch_skipped_total',
+            { kind: 'lost', reason: 'rate_limited' },
+        )).toBe(0);
+    });
+
+    test('pre-registers exactly |kinds| * |reasons| time-series', () => {
+        const snapshot = metrics.getRegistry().getSnapshot();
+        const series = snapshot.metrics.filter((m) => m.name === 'coord_dispatch_skipped_total');
+        expect(series).toHaveLength(
+            metrics.ALLOWED_COORD_DISPATCH_KINDS.length
+            * metrics.ALLOWED_COORD_DISPATCH_SKIP_REASONS.length,
+        );
+    });
+
+    test('ALLOWED_COORD_DISPATCH_KINDS and ALLOWED_COORD_DISPATCH_SKIP_REASONS are frozen', () => {
+        expect(Object.isFrozen(metrics.ALLOWED_COORD_DISPATCH_KINDS)).toBe(true);
+        expect(Object.isFrozen(metrics.ALLOWED_COORD_DISPATCH_SKIP_REASONS)).toBe(true);
+        expect(metrics.ALLOWED_COORD_DISPATCH_KINDS).toEqual(expect.arrayContaining(['lost', 'gained']));
+        expect(metrics.ALLOWED_COORD_DISPATCH_SKIP_REASONS).toEqual(expect.arrayContaining(['duplicate']));
+    });
+
+    test('renderPrometheusText output contains coord_dispatch_skipped_total once seeded', () => {
+        metrics.recordCoordDispatchSkipped('lost', 'duplicate');
+        const text = metrics.renderPrometheusText();
+        expect(text).toMatch(/coord_dispatch_skipped_total/);
+    });
+});
+
 // ─── recordMessageDrop (audit #14) ───────────────────────────────────────────
 
 describe('metrics — recordMessageDrop', () => {
