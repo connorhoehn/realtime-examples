@@ -1047,6 +1047,14 @@ function AppLayoutInner({
                   hangout.open && hangout.mode === 'room' ? hangout.participantId ?? undefined : undefined
                 }
                 onJoinRoom={async (room) => {
+                  // Defensive: the realtime-modules hook has emitted
+                  // malformed rooms in the wild (slug undefined → 404 at
+                  // /api/rooms/undefined/join). Refuse early with a toast
+                  // rather than firing a doomed request.
+                  if (!room?.slug) {
+                    toast('Cannot join room: missing slug', { type: 'error' });
+                    return;
+                  }
                   try {
                     const result = await apiJoinRoom(
                       { baseUrl: PLATFORM_API_URL, getAuthToken: () => idToken ?? '' },

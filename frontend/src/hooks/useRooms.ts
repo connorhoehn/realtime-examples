@@ -217,9 +217,13 @@ export function useRooms({ idToken, onMessage }: UseRoomsOptions): UseRoomsRetur
 
   const joinRoom = useCallback(async (roomId: string): Promise<void> => {
     if (!idToken) return;
+    if (!roomId) {
+      setError('joinRoom called with empty roomId');
+      return;
+    }
     setError(null);
     try {
-      const res = await fetch(`${baseUrl}/api/rooms/${roomId}/join`, {
+      const res = await fetch(`${baseUrl}/api/rooms/${encodeURIComponent(roomId)}/join`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${idToken}` },
       });
@@ -227,7 +231,7 @@ export function useRooms({ idToken, onMessage }: UseRoomsOptions): UseRoomsRetur
     } catch (err) {
       setError((err as Error).message);
     }
-  }, [idToken, baseUrl]);  
+  }, [idToken, baseUrl]);
 
   // ---- leaveRoom -----------------------------------------------------------
 
