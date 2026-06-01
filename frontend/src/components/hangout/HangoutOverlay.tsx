@@ -223,6 +223,7 @@ function HangoutSession({
   const [isMuted, setIsMuted] = useState(false);
   const [isCameraOn, setIsCameraOn] = useState(true);
   const [duration, setDuration] = useState(0);
+  const [inviteCopied, setInviteCopied] = useState(false);
 
   // Lifecycle guards for `leave()` + late-arriving setState during
   // teardown:
@@ -1125,19 +1126,63 @@ function HangoutSession({
             />
             {/* Room mode — empty-room placeholder. Persistent rooms have
                 no inherent "calling" state (nobody is being rung), so
-                a solo occupant gets an encouraging share-the-link
-                EmptyState instead of staring at their own tile in
-                silence. Tailwind classes only — no inline styles. */}
+                a solo occupant gets a copy-the-invite-link affordance
+                instead of staring at their own tile in silence. Built
+                on ui-components <EmptyState>+<Button>; positioning
+                wrappers use Tailwind only (no inline styles). */}
             {isRoom && isJoined && realRemoteParticipants.length === 0 && (
               <div
                 className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-black/40 p-6"
                 role="status"
                 aria-live="polite"
               >
-                <div className="pointer-events-auto max-w-md rounded-lg bg-[var(--color-surface,#1e293b)] p-6 shadow-xl">
+                <div className="pointer-events-auto w-full max-w-md rounded-lg bg-[var(--color-surface,#1e293b)] p-6 shadow-xl">
                   <EmptyState
+                    icon={<span aria-hidden="true" className="text-3xl">👋</span>}
                     title="Waiting for others to join"
-                    body={`Share /r/${roomSlug} with anyone you want in the room.`}
+                    description={
+                      <span className="block">
+                        Share this link with anyone you want in the room.
+                        <span
+                          className="mt-3 block truncate rounded border border-white/10 bg-black/30 px-3 py-2 font-mono text-xs text-white/80"
+                          data-testid="hangout-invite-link"
+                          title={`${window.location.origin}/?joinRoom=${roomSlug}`}
+                        >
+                          {`${window.location.origin}/?joinRoom=${roomSlug}`}
+                        </span>
+                      </span>
+                    }
+                    action={
+                      <Button
+                        variant={inviteCopied ? 'secondary' : 'primary'}
+                        size="md"
+                        fullWidth
+                        data-testid="hangout-invite-copy"
+                        aria-live="polite"
+                        onClick={async () => {
+                          const url = `${window.location.origin}/?joinRoom=${roomSlug}`;
+                          try {
+                            await navigator.clipboard.writeText(url);
+                          } catch {
+                            // Older Safari / non-secure context — fall back to
+                            // a transient textarea + execCommand so the user
+                            // still gets a working copy on first click.
+                            const ta = document.createElement('textarea');
+                            ta.value = url;
+                            ta.style.position = 'fixed';
+                            ta.style.opacity = '0';
+                            document.body.appendChild(ta);
+                            ta.select();
+                            try { document.execCommand('copy'); } catch { /* noop */ }
+                            document.body.removeChild(ta);
+                          }
+                          setInviteCopied(true);
+                          window.setTimeout(() => setInviteCopied(false), 1500);
+                        }}
+                      >
+                        {inviteCopied ? '✓ Copied!' : 'Copy invite link'}
+                      </Button>
+                    }
                   />
                 </div>
               </div>
