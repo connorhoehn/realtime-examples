@@ -42,6 +42,7 @@ import { useIdentityContext } from '../../contexts/IdentityContext';
 import type { GatewayMessage } from '../../types/gateway';
 import { addSiblingPid, removeSiblingPidsForCall } from './selfSiblingPids';
 import { parseParticipantState, parseUserStatusLeft } from '../../lib/video/validateParticipantState';
+import { ErrorBoundary } from '../ErrorBoundary';
 
 /** True when the URL has `?debug=1` — gates the dev panel render. */
 function isDebugEnabled(): boolean {
@@ -1109,8 +1110,13 @@ function HangoutSession({
       // (drag/minimize/controls); HangoutLayout owns the inner geometry.
       // When this is a targeted 1:1 call and the callee hasn't joined yet,
       // overlay a "Calling <name>..." status pill so the caller knows the
-      // invite went out and is awaiting acceptance.
+      // invite went out and is awaiting acceptance. The ErrorBoundary
+      // contains a render-throw inside HangoutLayout / the empty-room
+      // EmptyState / the failed-call banner — without it, a thrown render
+      // crashes the whole CallWidget chrome too, leaving the user with no
+      // way to End Call.
       layoutComponent={
+        <ErrorBoundary name="HangoutOverlay.layout">
         <div className="relative flex h-full w-full">
           <div className="relative min-w-0 flex-1">
             <HangoutLayout
@@ -1338,6 +1344,7 @@ function HangoutSession({
             />
           )}
         </div>
+        </ErrorBoundary>
       }
     />
   );
