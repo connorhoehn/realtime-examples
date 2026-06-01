@@ -4,9 +4,12 @@
 # Requires bash 3.2+ (macOS system bash compatible).
 #
 # Usage:
-#   ./scripts/cross-repo-health.sh                  # full report
-#   ./scripts/cross-repo-health.sh --pin-only        # pin drift only
-#   ./scripts/cross-repo-health.sh --uncommitted-only # uncommitted/unpushed only
+#   ./scripts/cross-repo-health.sh                    # full report
+#   ./scripts/cross-repo-health.sh --pin-only          # pin drift only
+#   ./scripts/cross-repo-health.sh --uncommitted-only  # uncommitted/unpushed only
+#   ./scripts/cross-repo-health.sh --consistency       # cross-repo pin consistency only
+#   ./scripts/cross-repo-health.sh --strict            # exit 1 if any consistency mismatch
+#                                                     #   (use as a pre-push gate)
 
 set -uo pipefail
 
@@ -22,6 +25,7 @@ REPOS=(
   message-queue
   managed-nosql-store
   aws-agentcore
+  live-video-streaming
 )
 
 # Libraries whose github: pins we track.
@@ -41,20 +45,25 @@ BASE=/Users/dev/Projects
 
 PIN_ONLY=false
 UNCOMMITTED_ONLY=false
+CONSISTENCY_ONLY=false
+STRICT=false
 
 for arg in "${@:-}"; do
   case "$arg" in
     --pin-only)         PIN_ONLY=true ;;
     --uncommitted-only) UNCOMMITTED_ONLY=true ;;
+    --consistency)      CONSISTENCY_ONLY=true ;;
+    --strict)           STRICT=true ;;
     --help|-h)
-      echo "Usage: $0 [--pin-only | --uncommitted-only]"
+      echo "Usage: $0 [--pin-only | --uncommitted-only | --consistency] [--strict]"
+      echo "  --strict   exit 1 if any consistency mismatch detected (CI/pre-push gate)"
       exit 0
       ;;
   esac
 done
 
 SHOW_ALL=true
-if $PIN_ONLY || $UNCOMMITTED_ONLY; then
+if $PIN_ONLY || $UNCOMMITTED_ONLY || $CONSISTENCY_ONLY; then
   SHOW_ALL=false
 fi
 
@@ -320,8 +329,89 @@ if $SHOW_ALL; then
   fi
 fi
 
+# ── Section 5: cross-repo pin consistency ─────────────────────────────────────
+# Why this exists: pin DRIFT (Section 2) measures each repo against the
+# library's latest tag. CONSISTENCY measures repos against EACH OTHER. When
+# two consumers pin the same shared library at different SHAs, that's the
+# class of divergence that bites at runtime — e.g. 2026-06-01's
+# gateway-on-93e891f9 + LVS-on-d4c64c65 where the newer SHA had subpath
+# exports the older did not. Sibling-pin smoke happens here.
+CONSISTENCY_MISMATCHES=0
+if $SHOW_ALL || $CONSISTENCY_ONLY; then
+  echo
+  echo "=== Cross-repo pin consistency  (same lib pinned at different SHAs) ==="
+  # Build lib_key → "sha:repo,sha:repo,..." map by walking every repo's pins.
+  declare -a CONSISTENCY_KEYS=()
+  declare -a CONSISTENCY_ROWS=()
+  for repo in "${REPOS[@]}"; do
+    pkg="$BASE/$repo/package.json"
+    [ -f "$pkg" ] || continue
+    pins=$(grep -E '"(@connorhoehn/|distributed-core)[^"]*":[[:space:]]+"github:' "$pkg" 2>/dev/null || true)
+    [ -z "$pins" ] && continue
+    while IFS= read -r line; do
+      [ -z "$line" ] && continue
+      pkg_name=$(echo "$line" | sed -n 's/.*"\([^"]*\)":[[:space:]]*.*/\1/p' | head -1)
+      spec=$(echo "$line" | grep -oE '"github:[^"]*"' | tr -d '"')
+      [ -z "$spec" ] || [ -z "$pkg_name" ] && continue
+      lib_key=$(pkg_to_lib_key "$pkg_name")
+      [ -z "$lib_key" ] && continue
+      pinned_sha=$(pin_sha "$spec" "$lib_key")
+      # Truncate to 12 chars for grouping (long SHAs and tag-resolved SHAs match
+      # at the prefix; a tag-pin and an explicit SHA-pin on the same commit
+      # should NOT be flagged as a mismatch).
+      sha_short="${pinned_sha:0:12}"
+      [ -z "$sha_short" ] && continue
+      # Append "sha:repo" to the lib_key bucket.
+      i=0
+      found=false
+      for k in "${CONSISTENCY_KEYS[@]:-}"; do
+        if [ "$k" = "$lib_key" ]; then
+          CONSISTENCY_ROWS[$i]="${CONSISTENCY_ROWS[$i]} $sha_short:$repo"
+          found=true
+          break
+        fi
+        i=$((i + 1))
+      done
+      if ! $found; then
+        CONSISTENCY_KEYS+=("$lib_key")
+        CONSISTENCY_ROWS+=("$sha_short:$repo")
+      fi
+    done <<< "$pins"
+  done
+
+  if [ "${#CONSISTENCY_KEYS[@]}" -eq 0 ]; then
+    echo "  (no shared libs across repos)"
+  else
+    i=0
+    for lib_key in "${CONSISTENCY_KEYS[@]}"; do
+      row="${CONSISTENCY_ROWS[$i]}"
+      # Unique SHA count
+      unique_shas=$(echo "$row" | tr ' ' '\n' | awk -F: '{print $1}' | sort -u | grep -v '^$' | wc -l | tr -d ' ')
+      if [ "$unique_shas" -le 1 ]; then
+        printf "  %-30s OK  (all consumers agree)\n" "$lib_key"
+      else
+        printf "  %-30s ⚠ MISMATCH  (%d distinct SHAs)\n" "$lib_key" "$unique_shas"
+        # Group by SHA → list of repos
+        echo "$row" | tr ' ' '\n' | grep -v '^$' | awk -F: '
+          { bucket[$1] = bucket[$1] (bucket[$1] ? ", " : "") $2 }
+          END { for (s in bucket) printf "      %s  ←  %s\n", s, bucket[s] }
+        ' | sort
+        CONSISTENCY_MISMATCHES=$((CONSISTENCY_MISMATCHES + 1))
+      fi
+      i=$((i + 1))
+    done
+  fi
+fi
+
 echo
 echo "Done."
 if $SHOW_ALL; then
-  echo "Run with --pin-only or --uncommitted-only for filtered views."
+  echo "Run with --pin-only, --uncommitted-only, or --consistency for filtered views."
+  echo "Add --strict to exit non-zero on consistency mismatches (CI/pre-push gate)."
+fi
+
+if $STRICT && [ "$CONSISTENCY_MISMATCHES" -gt 0 ]; then
+  echo
+  echo "✗ $CONSISTENCY_MISMATCHES lib(s) pinned at divergent SHAs across repos."
+  exit 1
 fi
