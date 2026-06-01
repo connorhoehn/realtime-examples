@@ -323,7 +323,25 @@ export function useWebSocket(options: UseWebSocketOptions): UseWebSocketReturn {
       const tok = typeof raw.sessionToken === 'string' ? raw.sessionToken : null;
       const cid = typeof raw.clientId === 'string' ? raw.clientId : null;
       if (tok) {
-        setPersistedSessionToken(tok);
+        // Loop-safety: React already noops `setState(sameValue)` for
+        // primitives, so the gateway re-sending the URL's token (i.e.
+        // a successful `restored=true` reconnect) does NOT re-render or
+        // reopen the socket. The reconnect-storm seen 2026-06-01 was
+        // driven by Redis session misses during SFU pod churn (each
+        // miss = fresh token = url change), not by an unconditional
+        // setState here. Surface unexpected churn early in dev so the
+        // next loop is easy to spot — use the setter-callback form to
+        // sidestep the stale-closure capture of `persistedSessionToken`.
+        setPersistedSessionToken((prev) => {
+          if (import.meta.env?.DEV && prev && prev !== tok) {
+            // eslint-disable-next-line no-console
+            console.warn(
+              '[useWebSocket] session token rotated by gateway — if you see this fire repeatedly the loop is real',
+              { prev: prev.slice(0, 8), next: tok.slice(0, 8) },
+            );
+          }
+          return tok;
+        });
         setIntent('active');
       }
       if (tok && cid) {
