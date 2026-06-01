@@ -133,6 +133,7 @@ docker_build(
     '..',
     dockerfile='../platform-api/Dockerfile',
     only=['platform-api'],
+    ssh=['default'],
     live_update=[
         sync('../platform-api/src', '/app/src'),
         run(
@@ -161,6 +162,7 @@ docker_build(
     'message-queue',
     '../message-queue',
     dockerfile='../message-queue/Dockerfile',
+    ssh=['default'],
     ignore=[
         'node_modules',
         'dist/admin',
@@ -195,6 +197,7 @@ docker_build(
     'live-streaming/sfu',
     '../live-video-streaming',
     dockerfile='../live-video-streaming/Dockerfile',
+    ssh=['default'],
     ignore=[
         'node_modules',
         '.git',
@@ -256,6 +259,15 @@ spec:
               value: "3001"
             - name: ADMIN_TOKEN
               value: admin
+            # Local-dev only (hub#1287): SFU's JWT participant tokens are
+            # signed with an ephemeral RS256 keypair that rotates on every
+            # pod restart, invalidating every previously-issued stage token.
+            # Every SFU cycle then bricks the gateway hangout flow until
+            # reload. With this flag, the SFU returns ADMIN_TOKEN as the
+            # participant token AND verifyAny accepts ADMIN_TOKEN as a
+            # wildcard-arn admin credential. NEVER set in prod.
+            - name: LVS_ISSUE_ADMIN_TOKEN
+              value: "true"
             # HMAC secret for outbound webhook signatures. Must match
             # platformApi.env.LVS_WEBHOOK_SECRET (set in Helm overrides
             # below). Dev fixed value; rotate via secrets in prod.
@@ -485,12 +497,14 @@ local_resource(
 # which on Linux reads OAuth tokens from ~/.claude/.credentials.json. On
 # macOS the same tokens live in Keychain instead. This local_resource
 # extracts the Keychain entry once at tilt-up and writes the credentials
-# into ./.tilt-claude/.credentials.json (gitignored). The Helm chart
-# mounts that directory into the platform-api pod at /root/.claude. Run
-# `tilt trigger claude-creds-extract` to refresh after token rotation.
+# into ./.tilt-claude/.credentials.json (gitignored). It also copies the
+# host's ~/.claude.json (user-config file required by newer CLI versions)
+# into ./.tilt-claude/.claude.json. The Helm chart mounts the directory
+# at /root/.claude and also subPath-mounts .claude.json to /root/.claude.json.
+# Run `tilt trigger claude-creds-extract` to refresh after token rotation.
 local_resource(
     'claude-creds-extract',
-    cmd='mkdir -p .tilt-claude && security find-generic-password -s "Claude Code-credentials" -w > .tilt-claude/.credentials.json && chmod 600 .tilt-claude/.credentials.json && echo "[claude-creds] extracted to .tilt-claude/.credentials.json"',
+    cmd='mkdir -p .tilt-claude && security find-generic-password -s "Claude Code-credentials" -w > .tilt-claude/.credentials.json && chmod 600 .tilt-claude/.credentials.json && cp "$HOME/.claude.json" .tilt-claude/.claude.json && chmod 600 .tilt-claude/.claude.json && echo "[claude-creds] extracted credentials + .claude.json to .tilt-claude/"',
     labels=['setup'],
     auto_init=True,
 )
