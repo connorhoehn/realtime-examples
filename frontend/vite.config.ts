@@ -8,8 +8,17 @@ import path from 'path'
 // the legacy realtime-modules backend; set `VITE_VIDEO_PROVIDER=lvs-react`
 // to alias the import to `@connorhoehn/lvs-react` (drop-in API-compatible
 // per LVS handoff 2026-06-02 — see .agent/HANDOFF-TO-WSG-HANGOUT-2026-06-02.md
-// in the live-video-streaming repo). Flip via .env.local or shell env;
-// the rest of the gateway frontend doesn't change its imports.
+// in the live-video-streaming repo).
+//
+// Default-flip blocked 2026-06-02: lvs-react v0.3.0 removed the legacy
+// `participants` field from useLVSHangout (members[] only — per
+// useLVSHangout.js:167-169 in the sibling). HangoutOverlay reads
+// `participants` in 11+ sites; flipping the default crashes the overlay.
+// The flip happens AFTER HangoutOverlay (+ VideoCallPanel + HangoutDemoPage)
+// migrate to `members`, kill selfSiblingPids.ts, and drop the `:screen`
+// suffix path (net ~250 LOC down per the handoff).
+//
+// Flip via .env.local or shell env to exercise the new backend.
 
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => {
