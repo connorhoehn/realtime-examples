@@ -194,6 +194,24 @@ function HangoutSession({
   const roomSlug = isRoom ? lobbyName.replace(/^room:/, '') : '';
   const isTargeted = targetUserIds.length > 0;
   const ringingLabel = composeRingingLabel(targetDisplayNames);
+  // Stable getAuthToken for lvs-react (hub#1287): the default fallback at
+  // lvs-react useLVSHangout.js:163 is `() => stageToken ?? ''`. Empty
+  // string makes lvs-client's StageDiscovery._resolveToken throw with
+  // "StageDiscovery: getAuthToken returned an empty token", which is
+  // exactly the symptom hit on 2026-06-02 even when stageToken was
+  // briefly populated — a closure/race during StrictMode's double-effect
+  // can have the lambda hold a render where stageToken was still falsy.
+  // Funnel through a ref so the function identity is stable and always
+  // reads the FRESHEST stageToken value at call time.
+  const stageTokenRef = useRef(stageToken);
+  useEffect(() => { stageTokenRef.current = stageToken; }, [stageToken]);
+  const getAuthToken = useCallback(() => {
+    const tok = stageTokenRef.current;
+    if (!tok) {
+      throw new Error('stage token not yet available; useLVSHangout should have bailed');
+    }
+    return tok;
+  }, []);
   const {
     members,
     isJoined,
@@ -212,6 +230,7 @@ function HangoutSession({
     stageToken,
     userId,
     participantId,
+    getAuthToken,
     // Audio-only: ~40-50% faster join (no camera permission/init, no
     // video codec negotiation, smaller SDP offer). Users can still
     // toggle camera on mid-call via Wave 6's enableCamera().
