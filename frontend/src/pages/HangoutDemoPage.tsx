@@ -21,7 +21,7 @@
 
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useVideoCall } from '../hooks/useVideoCall';
-import { useLVSHangout } from '@connorhoehn/realtime-modules/client/video';
+import { useLVSHangout } from '@connorhoehn/lvs-react';
 import {
   HangoutLayout,
   StreamVideo,
@@ -67,7 +67,7 @@ function ActiveHangout({
   onLeave,
 }: ActiveHangoutProps) {
   const {
-    participants,
+    members,
     isJoined,
     isScreenSharing,
     error,
@@ -119,56 +119,56 @@ function ActiveHangout({
     onLeave();
   }, [leave, onLeave]);
 
-  const localParticipant = participants.find((p) => p.isLocal);
-  const remoteParticipants = participants.filter(
-    (p) => !p.isLocal && p.streams.length > 0,
+  const localMember = members.find((m) => m.isSelf);
+  const remoteMembers = members.filter(
+    (m) => !m.isSelf && m.isOwner && m.tracks.length > 0,
   );
 
   const { activeSpeakerId } = useActiveSpeaker({
     participants: [
-      ...(localParticipant
+      ...(localMember
         ? [
             {
-              participantId: localParticipant.participantId,
-              streams: localParticipant.streams,
+              participantId: localMember.participantId,
+              streams: localMember.streams,
             },
           ]
         : []),
-      ...remoteParticipants.map((p) => ({
-        participantId: p.participantId,
-        streams: p.streams,
+      ...remoteMembers.map((m) => ({
+        participantId: m.participantId,
+        streams: m.streams,
       })),
     ],
   });
 
   const layoutLocal = useMemo<HangoutLayoutParticipant | null>(() => {
-    if (!localParticipant) return null;
-    const stream = localParticipant.streams[0];
+    if (!localMember) return null;
+    const stream = localMember.streams[0];
     return {
-      id: localParticipant.participantId,
+      id: localMember.participantId,
       displayName,
       isMuted,
       isLocal: true,
       videoElement: stream ? <StreamVideo stream={stream} muted /> : undefined,
     };
-  }, [localParticipant, displayName, isMuted]);
+  }, [localMember, displayName, isMuted]);
 
   const layoutRemotes = useMemo<HangoutLayoutParticipant[]>(
     () =>
-      remoteParticipants.map((p) => ({
-        id: p.participantId,
-        displayName: p.userId,
-        videoElement: p.streams[0] ? <StreamVideo stream={p.streams[0]} /> : undefined,
+      remoteMembers.map((m) => ({
+        id: m.participantId,
+        displayName: m.displayName,
+        videoElement: m.streams[0] ? <StreamVideo stream={m.streams[0]} /> : undefined,
       })),
-    [remoteParticipants],
+    [remoteMembers],
   );
 
-  const screenSharer = participants.find((p) => p.screenStream);
+  const screenSharer = members.find((m) => m.screenStream);
   const spotlightContent = screenSharer?.screenStream ? (
-    <StreamVideo stream={screenSharer.screenStream} muted={screenSharer.isLocal} />
+    <StreamVideo stream={screenSharer.screenStream} muted={screenSharer.isSelf} />
   ) : undefined;
 
-  const callerCount = remoteParticipants.length + 1;
+  const callerCount = remoteMembers.length + 1;
   const statusChip: { tone: 'success' | 'caution' | 'danger' | 'neutral'; label: string } =
     connectionState === 'failed'
       ? { tone: 'danger', label: 'Disconnected' }
@@ -231,7 +231,7 @@ function ActiveHangout({
       ) : null}
 
       <div className="relative min-h-0 flex-1 bg-[var(--color-surface-deep,#020617)]">
-        {participants.length === 0 ? (
+        {members.length === 0 ? (
           <div className="flex h-full items-center justify-center">
             <EmptyState
               title="Joining stage"
@@ -248,7 +248,7 @@ function ActiveHangout({
           />
         )}
 
-        {isJoined && remoteParticipants.length === 0 && (
+        {isJoined && remoteMembers.length === 0 && (
           <div
             className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 rounded-full bg-black/65 px-4 py-2 text-xs text-slate-200"
             role="status"
