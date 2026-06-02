@@ -36,12 +36,10 @@ import {
   ReconnectingBanner,
   MuteWhileTalkingToast,
 } from '@connorhoehn/ui-components/video';
-import { decodeArn, useLVSHangout } from '@connorhoehn/realtime-modules/client/video';
+import { decodeArn, useLVSHangout } from '@connorhoehn/lvs-react';
 import type { RosterParticipant } from '@connorhoehn/ui-components/video';
 import { useIdentityContext } from '../../contexts/IdentityContext';
 import type { GatewayMessage } from '../../types/gateway';
-import { addSiblingPid, removeSiblingPidsForCall } from './selfSiblingPids';
-import { parseParticipantState, parseUserStatusLeft } from '../../lib/video/validateParticipantState';
 import { ErrorBoundary } from '../ErrorBoundary';
 
 /** True when the URL has `?debug=1` — gates the dev panel render. */
@@ -77,7 +75,7 @@ const UUID_RX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i
  */
 function safeDisplayName(
   state: { displayName?: string } | undefined,
-  fallbackUserId: string | undefined,
+  fallbackUserId: string | null | undefined,
   fallback = 'Connecting…',
 ): string {
   if (state?.displayName && !UUID_RX.test(state.displayName)) return state.displayName;
@@ -197,7 +195,7 @@ function HangoutSession({
   const isTargeted = targetUserIds.length > 0;
   const ringingLabel = composeRingingLabel(targetDisplayNames);
   const {
-    participants,
+    members,
     isJoined,
     isScreenSharing,
     isCameraEnabled,
@@ -205,7 +203,6 @@ function HangoutSession({
     toggleMute,
     toggleCamera,
     enableCamera,
-    disableCamera,
     setCameraEnabled,
     startScreenShare,
     stopScreenShare,
@@ -467,215 +464,38 @@ function HangoutSession({
 
   // ----- Participant state sync (display names + screen-share flag) -----
   //
-  // The SFU's WHEP answer uses an opaque `msid` string (often "default")
-  // for remote tracks, so the receiver has no way to display the
-  // sharer's real name OR know they're screen-sharing. We close that
-  // gap by broadcasting `call.participant-state` over the WS whenever
-  // local state changes, and merging remote broadcasts into a map keyed
-  // by participantId. Both name + screenSharing flag travel together
-  // so we only need one event.
-  const [remoteParticipantState, setRemoteParticipantState] = useState<
-    Map<string, { displayName: string; screenSharing: boolean; cameraOn: boolean; audioOn: boolean; userId: string }>
-  >(new Map());
-
-  // Map of participantIds belonging to OUR OWN identity but on OTHER tabs
-  // — populated as those tabs broadcast their participant-state. Value
-  // is the sibling tab's callId so we can prune the entry when that tab
-  // emits `user-status: inCall=false` (clean-leave) without nuking other
-  // still-active sibling tabs of the same identity. Used below to
-  // suppress phantom "remote" tiles when the same user has the hangout
-  // open in multiple tabs/windows (see receiver effect's filter (1) for
-  // the full bug rationale). useLVSHangout's onTrack only filters our
-  // OWN tab's pid, so the SFU's other-tab producer streams sneak in as
-  // remotes; we drop them here at the render filter.
+  // Pre-Wave-5 (realtime-modules v0.11.1 path): the SFU's WHEP answer used
+  // an opaque `msid` string for remote tracks, so the receiver had no way
+  // to display the sharer's real name or know they were screen-sharing —
+  // ~140 LOC of `call.participant-state` SEND + LISTEN + selfSiblingPids
+  // tracking lived here to close that gap, plus filter same-user-different-
+  // tab phantom tiles.
   //
-  // Lifecycle (two removal paths — without these the set was append-only
-  // and grew unbounded across sibling rejoins, since each /join mints a
-  // fresh pid and the old one was never reaped):
-  //   (a) The reset effect below: whenever OUR own `callId` changes (new
-  //       HangoutSession instance), drop every entry. Defensive — `callId`
-  //       is a stable prop within a session today, but the explicit reset
-  //       documents intent and makes the set safe under any future change
-  //       that reuses the same HangoutSession across multiple sessions.
-  //   (b) The user-status listener below: on `inCall=false` from our
-  //       own identity, remove all entries whose stored callId matches —
-  //       which is exactly the leaving sibling tab's set of pids.
-  const [selfSiblingPids, setSelfSiblingPids] = useState<Map<string, string>>(new Map());
-  // (a) Lifecycle reset — see Map docs above.
-  useEffect(() => {
-    setSelfSiblingPids(new Map());
-  }, [callId]);
+  // Wave-5+ (lvs-react v0.3.0): the SFU emits authoritative member state
+  // over stage-WS — `member.displayName`, `member.tracks[].muted`,
+  // `member.screenStream` are all server-emitted now. Cross-tab phantom
+  // suppression uses the Redis-SETNX-arbitrated `member.isOwner` flag
+  // (first tab wins the seat lock; remote tabs of the same user surface
+  // with `isOwner: false` and are filtered at the render boundary). All
+  // of which means: no FE broadcast, no FE listen, no selfSiblingPids
+  // tracking. Net ~140 LOC delete, behavior preserved.
 
-  // Broadcast our state on join AND whenever isScreenSharing flips AND
-  // whenever a new remote arrives (so late-joiners see our real name
-  // instead of the SFU msid string — without this, peers who joined
-  // AFTER us would render us as a UUID until we happened to toggle a
-  // state flag). Refire-safe: every call is idempotent for receivers
-  // (they just overwrite the map entry).
-  useEffect(() => {
-    if (!isJoined) return;
-    try {
-      console.debug('[participant-state] SEND', { pid: participantId, displayName, screenSharing: isScreenSharing, cameraOn: isCameraOn, audioOn: !isMuted, lobbyName });
-      sendMessage({
-        service: 'call',
-        action: 'participant-state',
-        callId,
-        callerId: identityUserId,
-        lobbyName,
-        participantId,
-        displayName,
-        screenSharing: isScreenSharing,
-        cameraOn: isCameraOn,
-        audioOn: !isMuted,
-      });
-    } catch (_) { /* swallow — non-fatal */ }
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- participants.length intentional re-trigger for new-peer rebroadcast
-  }, [isJoined, isScreenSharing, isCameraOn, isMuted, callId, identityUserId, lobbyName, participantId, displayName, sendMessage, participants.length]);
-
-  // Listen for state from other participants. Scope by lobbyName since
-  // the gateway broadcast may fan out beyond our call.
+  const localMember = members.find(m => m.isSelf);
+  // Server-arbitrated cross-tab dedup (Wave 5+): only show remote tabs
+  // that hold the Redis-SETNX seat lock for their (sessionId, memberId)
+  // pair. Pre-Wave-5 tokens default `isOwner: true` on all remotes
+  // (no `mid` claim ⇒ no dedup ⇒ fail-open), so the legacy realtime-
+  // modules path stays functional. Replaces the ~30 LOC selfSiblingPids
+  // tracking that lived here before.
   //
-  // CRITICAL: this listener applies TWO independent self-filters:
-  //
-  //   (1) `data.callerId === identityUserId` — same-user, different-tab.
-  //       Each browser tab opens its own WebSocket (distinct clientId),
-  //       so the gateway's `broadcastToAll(envelope, excludeClientId)`
-  //       excludes only the SENDING tab — not the user's OTHER tabs of
-  //       the same identity. Without this filter, tab2 receives tab1's
-  //       participant-state, sees `pid=tab1Pid !== tab2's participantId`
-  //       (the pid filter below misses), and stores
-  //       `{[tab1Pid]: {displayName: 'Hank Anderson'}}`. Tab2's WHEP
-  //       ALSO subscribes to tab1's producer (the SFU exposes ALL room
-  //       publishers — useLVSHangout's onTrack only filters tab2's OWN
-  //       pid, not tab1's), creating a phantom remote tile labeled with
-  //       tab1's name. Result: Hank's tab2 sees a tile labeled
-  //       "Hank Anderson" in the slot where Carol should appear, with
-  //       his own (other tab's) camera feed or a black frame depending
-  //       on encoder state. The pid-only filter can't catch this —
-  //       tab1 and tab2 always have DIFFERENT pids (each platform-api
-  //       /join mints a fresh SFU participantId). callerId is the
-  //       identity-level key, so that's what we must dedup on for the
-  //       multi-tab same-identity case (which is the local-dev default
-  //       when SKIP_AUTH=true and users open multiple `?as=hank` tabs,
-  //       and also occurs in prod for power users with multi-window).
-  //
-  //   (2) `pid === participantId` — same-tab echo, defence-in-depth.
-  //       The gateway already excludes the sender by clientId, so this
-  //       should never fire in practice, but it's cheap insurance.
-  useEffect(() => {
-    if (!onMessage) return;
-    const unregister = onMessage((msg) => {
-      // Unmount-race guard: an in-flight handler invocation could land
-      // after the component has unmounted (the gateway-bus dispatch
-      // batches handlers in a microtask; if unmount happens in the same
-      // tick, the unregister cleanup has flipped mountedRef false but
-      // this handler is already mid-flight).
-      if (!mountedRef.current) return;
-      if ((msg as unknown as { type?: string }).type !== 'call') return;
-      const m = msg as unknown as { type: string; action?: string; data?: Record<string, unknown> };
-      if (m.action !== 'participant-state') return;
-      const parsed = parseParticipantState(m.data);
-      if (!parsed) { console.debug('[participant-state] RECV skip — invalid envelope', m.data); return; }
-      if (parsed.lobbyName && parsed.lobbyName !== lobbyName) return;
-      const pid = parsed.participantId;
-      // (1) Same-user-different-tab filter — see header comment.
-      const senderUserId = parsed.callerId ?? null;
-      if (senderUserId && senderUserId === identityUserId) {
-        console.debug('[participant-state] RECV skip — self cross-tab', { senderPid: pid, senderUserId, localPid: participantId, localUserId: identityUserId });
-        // Record the sibling-tab pid so the render-time filter below
-        // can drop the SFU-routed phantom remote tile that this other
-        // tab of ours is publishing into the same lobby. Keyed by pid,
-        // valued by the sibling's callId — used by the user-status
-        // removal listener below to prune entries when that tab leaves.
-        setSelfSiblingPids((prev) => addSiblingPid(prev, pid, parsed.callId ?? ''));
-        return;
-      }
-      // (2) Same-tab echo guard.
-      if (pid === participantId) return;
-      // Permanent diagnostic — surfaces wrong-name-on-tile class of bugs.
-      console.debug('[participant-state] RECV', { senderPid: pid, senderUserId, displayName: parsed.displayName, localPid: participantId, localUserId: identityUserId, screenSharing: parsed.screenSharing, cameraOn: parsed.cameraOn, audioOn: parsed.audioOn });
-      setRemoteParticipantState((prev) => {
-        const next = new Map(prev);
-        next.set(pid, {
-          displayName: parsed.displayName ?? pid,
-          screenSharing: parsed.screenSharing,
-          cameraOn: parsed.cameraOn,
-          audioOn: parsed.audioOn,
-          userId: senderUserId ?? pid,
-        });
-        return next;
-      });
-    });
-    return unregister;
-  }, [onMessage, lobbyName, participantId, identityUserId]);
-
-  // (b) Sibling-tab leave reaper — see selfSiblingPids docs above. When
-  // an `inCall=false` arrives from our own identity, remove every pid
-  // associated with that sibling's callId. Without this, a sibling tab
-  // closing mid-session leaves its pid in the set until our session
-  // ends (at which point the (a) reset effect cleans up). The leak was
-  // benign-but-real: each rejoin from the same sibling minted a new pid,
-  // so the set could grow indefinitely across long-lived sessions.
-  useEffect(() => {
-    if (!onMessage) return;
-    const unregister = onMessage((msg) => {
-      if (!mountedRef.current) return;
-      if ((msg as unknown as { type?: string }).type !== 'call') return;
-      const m = msg as unknown as { type: string; action?: string; data?: Record<string, unknown> };
-      if (m.action !== 'user-status') return;
-      const left = parseUserStatusLeft(m.data);
-      if (!left) return;
-      // Only act on our own identity's leaves — other users never
-      // populate the set in the first place.
-      if (left.callerId !== identityUserId) return;
-      setSelfSiblingPids((prev) => removeSiblingPidsForCall(prev, left.callId));
-    });
-    return unregister;
-  }, [onMessage, identityUserId]);
-
-  const localParticipant = participants.find(p => p.isLocal);
-  const remoteParticipants = participants.filter(p => !p.isLocal);
-
-  // Identify screen-share producers — convention: pid ends with `:screen`.
-  // useLVSHangout's parallel WHEP routes screen tracks onto the BASE pid's
-  // `screenStream`, but the main subscriber's WHEP answer ALSO includes
-  // `${pid}:screen` as a separate participant entry (the SFU broadcasts all
-  // producers). Without filtering, the screen producer renders as a
-  // DUPLICATE camera tile in the grid — which is what the user saw as
-  // "screen share showed video (not screen) on other tab" before the
-  // server-side routing fix landed. Keep them in `screenOnlyParticipants`
-  // so we can still find the remote sharer's screen track for the
-  // spotlight slot (since HangoutParticipant.screenStream isn't populated
-  // for remotes in the current realtime-modules version).
-  const screenOnlyParticipants = useMemo(
-    () => remoteParticipants.filter(p => p.participantId.endsWith(':screen')),
-    [remoteParticipants],
-  );
-
-  // Filter "ghost" remotes (no stream attached) — typically the user's own
-  // producers re-emitted because the JWT doesn't carry the SFU's
-  // whip-<timestamp> participantId. Real remotes always have streams.
-  // Also filter screen-share pids so they don't render as duplicate
-  // camera tiles in the grid — those land in the spotlight slot instead.
-  // Also filter same-identity sibling-tab pids (see selfSiblingPids docs)
-  // so the user's own other-tab producer doesn't render as a phantom
-  // remote tile labeled with their own name.
-  //
-  // Ghost-producer filter: a real peer broadcasts participant-state on
-  // join (and on every toggle). If we've been subscribed to a pid for
-  // >3s but never saw a participant-state envelope, the publisher is
-  // almost certainly dead — the SFU is still announcing their producer
-  // because ICE consent hasn't timed out yet (8-30s window) but no
-  // client is on the other end. Drop the tile instead of staring at
-  // a frozen frame until the reaper catches up.
-  const realRemoteParticipants = useMemo(
-    () => remoteParticipants.filter(p =>
-      p.streams.length > 0
-      && !p.participantId.endsWith(':screen')
-      && !selfSiblingPids.has(p.participantId)
-      && !((p.subscriberMs ?? 0) > 3000 && !remoteParticipantState.has(p.participantId))
-    ),
-    [remoteParticipants, selfSiblingPids, remoteParticipantState],
+  // No `:screen` suffix filter anymore — screen tracks live on the same
+  // SessionMember as a SessionTrack with kind='screen', exposed via
+  // `member.screenStream`. No ghost-producer filter — lvs-react v0.3.0
+  // does `firstSeenAt + subscriberMs > 3s && !knownParticipant`
+  // suppression internally.
+  const remoteMembers = useMemo(
+    () => members.filter(m => !m.isSelf && m.isOwner && m.tracks.length > 0),
+    [members],
   );
 
   // Flipped true when ANY callee broadcasts call.accepted for our callId.
@@ -713,7 +533,7 @@ function HangoutSession({
   useEffect(() => {
     if (!isTargeted) return;
     if (!isJoined) return;
-    if (realRemoteParticipants.length > 0) return;
+    if (remoteMembers.length > 0) return;
     if (calleeAccepted) return; // accepted but media still arriving — don't time out
     const t = setTimeout(() => {
       console.info('[HangoutSession] targeted call timed out — no answer');
@@ -721,12 +541,12 @@ function HangoutSession({
       onEnd();
     }, TARGETED_RING_TIMEOUT_MS);
     return () => clearTimeout(t);
-  }, [isTargeted, ringingLabel, isJoined, realRemoteParticipants.length, calleeAccepted, onEnd, onCalleeNoAnswer]);
+  }, [isTargeted, ringingLabel, isJoined, remoteMembers.length, calleeAccepted, onEnd, onCalleeNoAnswer]);
 
   const { activeSpeakerId } = useActiveSpeaker({
     participants: [
-      ...(localParticipant ? [{ participantId: localParticipant.participantId, streams: localParticipant.streams }] : []),
-      ...realRemoteParticipants.map(p => ({ participantId: p.participantId, streams: p.streams })),
+      ...(localMember ? [{ participantId: localMember.participantId, streams: localMember.streams }] : []),
+      ...remoteMembers.map(p => ({ participantId: p.participantId, streams: p.streams })),
     ],
   });
 
@@ -739,8 +559,8 @@ function HangoutSession({
   // shows the last camera frame. Swap in an Avatar placeholder so the
   // local tile reflects the same state remote viewers see.
   const layoutLocal = useMemo<HangoutLayoutParticipant | null>(() => {
-    if (!localParticipant) return null;
-    const stream = localParticipant.streams[0];
+    if (!localMember) return null;
+    const stream = localMember.streams[0];
     const videoElement = isCameraOn && stream
       ? <StreamVideo stream={stream} muted />
       : (
@@ -749,65 +569,49 @@ function HangoutSession({
         </div>
       );
     return {
-      id: localParticipant.participantId,
+      id: localMember.participantId,
       displayName,
       isMuted,
       isLocal: true,
       videoElement,
     };
-  }, [localParticipant, displayName, isMuted, isCameraOn]);
+  }, [localMember, displayName, isMuted, isCameraOn]);
 
   const layoutRemotes = useMemo<HangoutLayoutParticipant[]>(
     () => {
-      // PERMANENT diagnostic — dumps the per-render mapping of remote pid →
-      // resolved displayName + own-tab pid + identity. If a future
+      // PERMANENT diagnostic — dumps the per-render mapping of remote
+      // memberId → displayName + own-tab pid + identity. If a future
       // regression ever re-routes our OWN identity's name onto a remote
       // tile (the historical "Hank Anderson in Carol's slot" bug class),
-      // this single log line surfaces it immediately. Format kept compact
-      // so it doesn't drown other call diagnostics.
+      // this single log line surfaces it immediately.
       console.debug('[layoutRemotes] render', {
         localPid: participantId,
         localUserId: identityUserId,
-        siblingPids: Array.from(selfSiblingPids),
-        remoteState: Array.from(remoteParticipantState.entries()).map(([pid, st]) => ({ pid, displayName: st.displayName, userId: st.userId })),
-        realRemotePids: realRemoteParticipants.map(p => p.participantId),
+        remotes: remoteMembers.map(m => ({ id: m.memberId ?? m.participantId, displayName: m.displayName, userId: m.userId })),
       });
-      return realRemoteParticipants.map(p => {
-        const state = remoteParticipantState.get(p.participantId);
-        // Prefer the displayName the peer advertised over the SFU msid
-        // string. Falls back to msid (p.userId) if we haven't received a
-        // participant-state broadcast from this peer yet — but never
-        // render a raw UUID; degrade to "Connecting…" instead.
-        const resolvedName = safeDisplayName(state, p.userId);
-        // When the peer intentionally toggled camera off, mirror the local-
-        // tile pattern: render an Avatar placeholder instead of the (now
-        // black/frozen) <video>. Default cameraOn=true so peers without a
-        // received participant-state broadcast still render their stream.
-        //
-        // SECOND fallback: even when `cameraOn=true`, the actual MediaStream
-        // video track may be muted (`track.muted=true`), disabled (sender
-        // flipped `track.enabled=false`), or `readyState!=='live'` (track
-        // ended). In any of those cases Chrome paints the `<video>` element
-        // BLACK — which is the bug this slot owns. RemoteTileSlot subscribes
-        // to mute/unmute/ended on the video track and renders an Avatar
-        // fallback whenever the track isn't paintable, regardless of the
-        // peer's broadcast `cameraOn` flag.
-        const cameraOn = state?.cameraOn ?? true;
+      return remoteMembers.map(m => {
+        // Display name + mute/cam state come from lvs-react v0.3.0's
+        // server-arbitrated SessionMember + SessionTrack (driven by the
+        // SFU's producer-state stream over stage-WS). No FE app-signal
+        // broadcast required — see header comment above.
+        const audioTrack = m.tracks.find(t => t.kind === 'audio');
+        const videoTrack = m.tracks.find(t => t.kind === 'video');
+        const cameraOn = Boolean(videoTrack) && !videoTrack!.muted;
         return {
-          id: p.participantId,
-          displayName: resolvedName,
-          isMuted: state?.audioOn === false,
+          id: m.participantId,
+          displayName: m.displayName || safeDisplayName(undefined, m.userId),
+          isMuted: audioTrack ? audioTrack.muted : true,
           videoElement: (
             <RemoteTileSlot
-              stream={p.streams[0]}
-              displayName={resolvedName}
+              stream={m.streams[0]}
+              displayName={m.displayName || safeDisplayName(undefined, m.userId)}
               cameraOn={cameraOn}
             />
           ),
         };
       });
     },
-    [realRemoteParticipants, remoteParticipantState, participantId, identityUserId, selfSiblingPids],
+    [remoteMembers, participantId, identityUserId],
   );
 
   // Spotlight video ref for the PiPButton — points at the same element
@@ -822,47 +626,18 @@ function HangoutSession({
   const spotlightVideoRef = useRef<HTMLVideoElement | null>(null);
 
   // Spotlight content:
-  //   - Local user sharing → use the local screenStream MediaStream
-  //     captured by useLVSHangout (clean preview, no flip).
-  //   - Remote user sharing → prefer the DEDICATED screen producer (pid
-  //     `${basePid}:screen`) routed via useLVSHangout's parallel WHEP.
-  //     The base camera producer keeps publishing the camera in parallel;
-  //     using its streams[0] for spotlight would render CAMERA instead
-  //     of SCREEN — that was the bug the user saw before the server
-  //     screen-routing fix landed (and would still happen if we ever
-  //     fell back to the wrong stream).
-  //
-  // Remote screen-sharer detection: derive PURELY from transport truth.
-  // The SFU broadcasts a `${basePid}:screen` participant the instant a
-  // peer starts sharing — that arrives via WHEP. The peer's app-level
-  // `call.participant-state` envelope (with `screenSharing:true`) is
-  // eventually-consistent over the gateway WS and can lag the WHEP
-  // `producer.added` event by multiple seconds, or never arrive at all
-  // if the peer's WS reconnects mid-share. Consulting app-signal here
-  // produced a class of "spotlight stays on camera tile even though
-  // the screen track is already wired" bugs after a reconnect race.
-  const localScreenSharer = participants.find(p => p.isLocal && p.screenStream);
-  const remoteScreenSharerId = useMemo<string | null>(() => {
-    const first = screenOnlyParticipants[0];
-    if (!first) return null;
-    return first.participantId.endsWith(':screen')
-      ? first.participantId.slice(0, -':screen'.length)
-      : first.participantId;
-  }, [screenOnlyParticipants]);
-  // Look up the SCREEN producer (pid + ':screen'), not the base camera
-  // producer. Falls back to base camera's streams[0] only when there's no
-  // separate screen producer — keeps backward-compat with replaceTrack
-  // publishers that swap video sender in-place.
-  const remoteScreenProducer = remoteScreenSharerId
-    ? screenOnlyParticipants.find(p => p.participantId === `${remoteScreenSharerId}:screen`)
-    : null;
-  const remoteScreenSharerBase = remoteScreenSharerId
-    ? realRemoteParticipants.find(p => p.participantId === remoteScreenSharerId)
-    : null;
-  const remoteScreenStream = remoteScreenProducer?.streams[0]
-    ?? remoteScreenSharerBase?.screenStream
-    ?? remoteScreenSharerBase?.streams[0]
-    ?? null;
+  //   - Local user sharing → `localMember.screenStream` (precomputed by
+  //     lvs-react v0.3.0 — grouped from SessionTrack[kind='screen']).
+  //   - Remote user sharing → first remote `SessionMember` whose
+  //     `screenStream` is populated. The legacy `${basePid}:screen`
+  //     suffix participant-routing convention is gone in v0.3.0; screen
+  //     tracks live on the SAME SessionMember as camera/audio.
+  const localScreenSharer = localMember?.screenStream ? localMember : null;
+  const remoteScreenSharer = useMemo(
+    () => remoteMembers.find(m => Boolean(m.screenStream)) ?? null,
+    [remoteMembers],
+  );
+  const remoteScreenStream = remoteScreenSharer?.screenStream ?? null;
 
   // Local screen-share preview is muted by construction → never blocked
   // by autoplay policy, so bare <StreamVideo> stays. The remote spotlight
@@ -880,10 +655,10 @@ function HangoutSession({
   // CallWidget still needs CallWidgetParticipant[] for its own controls
   // logic (mute/camera display, "X in call" count) — strip it down.
   const widgetLocal = useMemo<CallWidgetParticipant>(() => ({
-    id: localParticipant?.participantId ?? participantId,
+    id: localMember?.participantId ?? participantId,
     displayName,
-    videoStream: localParticipant?.streams[0] ?? null,
-  }), [localParticipant, participantId, displayName]);
+    videoStream: localMember?.streams[0] ?? null,
+  }), [localMember, participantId, displayName]);
 
   const widgetRemote = useMemo<CallWidgetParticipant[]>(
     () => {
@@ -896,26 +671,28 @@ function HangoutSession({
       // collapse two real strangers who haven't sent state yet.
       const seenIdentities = new Set<string>();
       const out: CallWidgetParticipant[] = [];
-      for (const p of realRemoteParticipants) {
-        const state = remoteParticipantState.get(p.participantId);
-        const identityKey = state?.userId ?? p.participantId;
+      for (const m of remoteMembers) {
+        // Dedup by userId (canonical identity) — falls back to memberId
+        // then participantId for pre-Wave-5 tokens that didn't carry sub.
+        const identityKey = m.userId ?? m.memberId ?? m.participantId;
         if (seenIdentities.has(identityKey)) continue;
         seenIdentities.add(identityKey);
-        const cameraOn = state?.cameraOn ?? true;
-        const audioOn = state?.audioOn ?? true;
+        const audioTrack = m.tracks.find(t => t.kind === 'audio');
+        const videoTrack = m.tracks.find(t => t.kind === 'video');
+        const cameraOn = Boolean(videoTrack) && !videoTrack!.muted;
         out.push({
-          id: p.participantId,
-          displayName: safeDisplayName(state, p.userId),
+          id: m.participantId,
+          displayName: m.displayName || safeDisplayName(undefined, m.userId),
           // When peer toggled camera off, null the stream so CallWidget
           // falls through to its own avatar fallback (mirror of the local-
           // tile pattern). Audio-off surfaces as the muted-mic glyph.
-          videoStream: cameraOn ? (p.streams[0] ?? null) : null,
-          isMuted: !audioOn,
+          videoStream: cameraOn ? (m.streams[0] ?? null) : null,
+          isMuted: audioTrack ? audioTrack.muted : true,
         });
       }
       return out;
     },
-    [realRemoteParticipants, remoteParticipantState],
+    [remoteMembers],
   );
 
   const handleEnd = useCallback(() => {
@@ -961,35 +738,34 @@ function HangoutSession({
 
   // W9 — mute-while-talking nag. Fires when user is muted AND mic
   // detects sustained voice for >1.5s. Auto-dismisses after 3s.
-  const localStreamForNag = localParticipant?.streams[0] ?? null;
+  const localStreamForNag = localMember?.streams[0] ?? null;
   const showMuteNag = useMuteWhileTalking({
     localStream: localStreamForNag,
     isMuted,
   });
 
   // W9 — roster panel rows. Local first, then remotes with display
-  // names + screen-share badge from the participant-state broadcast.
+  // names + screen-share badge from SessionMember (server-arbitrated).
   const rosterRows = useMemo<RosterParticipant[]>(() => {
     const rows: RosterParticipant[] = [];
-    if (localParticipant) {
+    if (localMember) {
       rows.push({
-        id: localParticipant.participantId,
+        id: localMember.participantId,
         displayName,
         isLocal: true,
         isMuted,
         isScreenSharing,
       });
     }
-    for (const p of realRemoteParticipants) {
-      const state = remoteParticipantState.get(p.participantId);
+    for (const m of remoteMembers) {
       rows.push({
-        id: p.participantId,
-        displayName: safeDisplayName(state, p.userId),
-        isScreenSharing: state?.screenSharing === true,
+        id: m.participantId,
+        displayName: m.displayName || safeDisplayName(undefined, m.userId),
+        isScreenSharing: Boolean(m.screenStream),
       });
     }
     return rows;
-  }, [localParticipant, displayName, isMuted, isScreenSharing, realRemoteParticipants, remoteParticipantState]);
+  }, [localMember, displayName, isMuted, isScreenSharing, remoteMembers]);
 
   // Show roster only when 5+ in call (you + 4 remotes). Below that
   // the grid is self-documenting and the panel just steals canvas.
@@ -1029,40 +805,39 @@ function HangoutSession({
       setWhepLastOutcome('connecting');
       return;
     }
-    if (realRemoteParticipants.length === 0) {
+    if (remoteMembers.length === 0) {
       setWhepLastOutcome('idle (solo)');
     } else {
-      setWhepLastOutcome(`subscribed (${realRemoteParticipants.length} peers)`);
+      setWhepLastOutcome(`subscribed (${remoteMembers.length} peers)`);
     }
-  }, [error, isJoined, realRemoteParticipants.length]);
+  }, [error, isJoined, remoteMembers.length]);
 
   // Derive pub/sub phases from the visible signals exposed by useLVSHangout
   // (the underlying useLVSPublisher/useLVSSubscriber phases are not
   // re-exported through the composite hook today).
   const pubPhase = error ? 'error' : isJoined ? 'live' : 'connecting';
-  const subPhase = realRemoteParticipants.length > 0 ? 'subscribed' : 'idle';
+  const subPhase = remoteMembers.length > 0 ? 'subscribed' : 'idle';
 
   // Screen-share pid: prefer the local pid when we're the sharer, else
-  // the remote pid that advertised screenSharing=true via the participant-
-  // state broadcast.
+  // the remote member who has a screen track.
   const screenSharePid = localScreenSharer
     ? localScreenSharer.participantId
-    : (remoteScreenSharerId ?? null);
+    : (remoteScreenSharer?.participantId ?? null);
 
-  // Remote participants summary string — `[Alice (a+v), Bob (a+v+scrn)]`.
+  // Remote members summary string — `[Alice (a+v), Bob (a+v+scrn)]`.
+  // Driven by SessionTrack[] (kind + muted), not the deleted FE broadcast.
   const remoteSummary = useMemo(() => {
-    if (realRemoteParticipants.length === 0) return '[]';
-    const parts = realRemoteParticipants.map((p) => {
-      const state = remoteParticipantState.get(p.participantId);
-      const name = safeDisplayName(state, p.userId);
+    if (remoteMembers.length === 0) return '[]';
+    const parts = remoteMembers.map((m) => {
+      const name = m.displayName || safeDisplayName(undefined, m.userId);
       const flags: string[] = [];
-      if (p.hasAudio) flags.push('a');
-      if (p.hasVideo) flags.push('v');
-      if (state?.screenSharing) flags.push('scrn');
+      if (m.tracks.some(t => t.kind === 'audio')) flags.push('a');
+      if (m.tracks.some(t => t.kind === 'video')) flags.push('v');
+      if (m.tracks.some(t => t.kind === 'screen')) flags.push('scrn');
       return `${name} (${flags.join('+') || '—'})`;
     });
     return `[${parts.join(', ')}]`;
-  }, [realRemoteParticipants, remoteParticipantState]);
+  }, [remoteMembers]);
 
   const handleToggleScreenShare = useCallback(() => {
     if (isScreenSharing) stopScreenShare();
@@ -1127,7 +902,7 @@ function HangoutSession({
               spotlightContent={spotlightContent}
             />
             <CallingStatusPill
-              show={isTargeted && realRemoteParticipants.length === 0 && !calleeAccepted}
+              show={isTargeted && remoteMembers.length === 0 && !calleeAccepted}
               label={ringingLabel || 'user'}
             />
             {/* Room mode — empty-room placeholder. Persistent rooms have
@@ -1136,7 +911,7 @@ function HangoutSession({
                 instead of staring at their own tile in silence. Built
                 on ui-components <EmptyState>+<Button>; positioning
                 wrappers use Tailwind only (no inline styles). */}
-            {isRoom && isJoined && realRemoteParticipants.length === 0 && (
+            {isRoom && isJoined && remoteMembers.length === 0 && (
               <div
                 className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-black/40 p-6"
                 role="status"
@@ -1674,7 +1449,7 @@ export function HangoutOverlay({
         stageToken={stageToken}
         participantId={participantId}
         sessionId={sessionId}
-        userId={sfuUserId}
+        userId={sfuUserId ?? ''}
         identityUserId={identityUserId}
         displayName={displayName}
         callId={callId}
