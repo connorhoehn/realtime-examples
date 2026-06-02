@@ -4,26 +4,26 @@ import react from '@vitejs/plugin-react'
 import path from 'path'
 
 // VITE_VIDEO_PROVIDER selects the underlying SDK behind the
-// `@connorhoehn/realtime-modules/client/video` import path. Default keeps
-// the legacy realtime-modules backend; set `VITE_VIDEO_PROVIDER=lvs-react`
-// to alias the import to `@connorhoehn/lvs-react` (drop-in API-compatible
-// per LVS handoff 2026-06-02 — see .agent/HANDOFF-TO-WSG-HANGOUT-2026-06-02.md
-// in the live-video-streaming repo).
+// `@connorhoehn/realtime-modules/client/video` import path.
+//   - unset (default) → @connorhoehn/lvs-react (drop-in API-compat shipped
+//     with SessionMember[] / lvs-client v0.2.0). Production consumers
+//     (HangoutOverlay b972d05, VideoCallPanel 91b646d, HangoutDemoPage
+//     00ce27e) have already migrated to import from `@connorhoehn/lvs-react`
+//     directly, so the alias mostly serves any future consumer that
+//     keeps the legacy specifier.
+//   - `realtime-modules` → opt-back-in to the pre-Wave-3 SDK. Kept for
+//     one validation cycle in case a lvs-react regression surfaces.
 //
-// Default-flip blocked 2026-06-02: lvs-react v0.3.0 removed the legacy
-// `participants` field from useLVSHangout (members[] only — per
-// useLVSHangout.js:167-169 in the sibling). HangoutOverlay reads
-// `participants` in 11+ sites; flipping the default crashes the overlay.
-// The flip happens AFTER HangoutOverlay (+ VideoCallPanel + HangoutDemoPage)
-// migrate to `members`, kill selfSiblingPids.ts, and drop the `:screen`
-// suffix path (net ~250 LOC down per the handoff).
-//
-// Flip via .env.local or shell env to exercise the new backend.
+// The other consumers (4 HangoutOverlay test mocks @ 2d6fe85; 29 e2e
+// specs @ cfccc21) have also been brought across.
 
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
-  const videoProvider = env.VITE_VIDEO_PROVIDER === 'lvs-react' ? 'lvs-react' : 'realtime-modules';
+  // Default flipped to lvs-react 2026-06-02 after the consumer migration
+  // wave (b972d05 + 91b646d + 00ce27e + 2d6fe85 + cfccc21). Only opt
+  // back into realtime-modules with an explicit env override.
+  const videoProvider = env.VITE_VIDEO_PROVIDER === 'realtime-modules' ? 'realtime-modules' : 'lvs-react';
   const useLvsReact = videoProvider === 'lvs-react';
 
   return ({
