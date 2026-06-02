@@ -7,12 +7,14 @@
 //   - Hank's overlay contains "Carol Johnson".
 //   - Carol's overlay contains "Hank Anderson".
 //
-// Why this test exists: the participant-state broadcast carries the
-// displayName from the dev JWT. If that broadcast races behind the
-// initial SFU `participant-joined` event, the FE falls back to the
-// participantId (a UUID). This shows up as raw UUIDs in tile labels —
-// the most-reported "looks unfinished" bug from the design team. This
-// test is the load-bearing guard against any such regression.
+// Why this test exists: the SessionMember.displayName, surfaced over
+// stage-WS by the LVS server, carries the human name from the JWT
+// claims. If that emission races behind the initial member-joined
+// event (or regresses to surfacing the raw memberId), the FE falls
+// back to the participantId (a UUID). This shows up as raw UUIDs in
+// tile labels — the most-reported "looks unfinished" bug from the
+// design team. This test is the load-bearing guard against any such
+// regression.
 
 import { expect, test } from '@playwright/test';
 import { createUserPair } from '../../fixtures';

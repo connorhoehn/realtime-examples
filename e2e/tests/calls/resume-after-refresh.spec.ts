@@ -61,9 +61,10 @@ test.describe('calls/resume-after-refresh', () => {
             await expect(resumeDialog).toBeVisible({ timeout: 8_000 });
 
             // 6. Bob shows up in the participants row. We match by either
-            //    his display name (when participant-state has been
-            //    cached) or his userId (fallback path — but never raw
-            //    UUID, and `dev-bob` is the canonical sub).
+            //    his display name (when the server-side resume payload
+            //    has the SessionMember displayName populated) or his
+            //    userId (fallback path — but never raw UUID, and
+            //    `dev-bob` is the canonical sub).
             const participants = pair.a.page.locator('[data-testid="resume-call-participant"]');
             await expect(participants).toHaveCount(1, { timeout: 5_000 });
             const bobChipName = await participants.first().getAttribute('data-participant-name');

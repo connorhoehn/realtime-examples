@@ -4,10 +4,13 @@
 // Hank's remote tile for Carol replaces the <video> with an avatar tile
 // (not a black rectangle). Re-enabling restores the video stream.
 //
-// Why this test exists: the `participant-state` broadcast is what tells
-// the peer "render the avatar"; without it the peer keeps showing the
-// last frame as a frozen image or a black tile. This test catches both
-// the broadcast and the FE switch-to-avatar branch.
+// Why this test exists: the peer's tile must switch to an avatar when
+// camera goes off — never a frozen last frame or a black <video>. In
+// the lvs-react v0.3.0 path the camera-off state is carried via
+// `member.tracks` (the camera SessionTrack is dropped / muted when the
+// local toggle disables it) — the FE consumes that to swap to the
+// avatar branch. This test catches the FE switch-to-avatar branch
+// regardless of the underlying signal source.
 
 import { expect, test } from '@playwright/test';
 import { createUserPair } from '../../fixtures';

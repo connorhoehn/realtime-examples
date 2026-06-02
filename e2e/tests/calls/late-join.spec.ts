@@ -2,14 +2,16 @@
 //
 // Scenario: Hank starts a hangout. Bob joins 5s later. Carol joins 5s
 // after Bob. Carol's grid renders BOTH Hank and Bob with correct names
-// within 2s of her join. This proves the participant-state re-broadcast
-// fires for late joiners — the LVS producer set is replayed and the FE
-// receives `participant-state` frames for every existing peer.
+// within 2s of her join. This proves the lvs-react SessionMember list
+// is fully populated for late joiners — the SFU's stage-WS emits each
+// existing member's displayName + tracks[] on subscribe so a late
+// joiner's `members[]` array matches the steady-state lobby roster.
 //
 // Why this test exists: when Carol joins late, the SFU already has Bob
-// + Hank as producers, but the gateway has to re-emit participant-state
-// frames so Carol's React state knows what to render. Without the
-// replay, Carol's tiles end up named "Unknown" or with raw UUIDs.
+// + Hank as members, but the stage-WS has to surface them with their
+// displayNames so Carol's React state knows what to render. Without the
+// authoritative replay, Carol's tiles end up named "Unknown" or with
+// raw UUIDs.
 
 import { expect, test } from '@playwright/test';
 import { createUserTrio } from '../../fixtures';

@@ -3,18 +3,19 @@
 // Scenario: 3 users (hank, carol, alice) are in a hangout. Alice's
 // browser is force-closed WITHOUT triggering the FE leave() path — i.e.
 // no `call.leave` ever reaches the gateway. The server must detect the
-// drop (WS-close → presence cleanup → participant-state purge) and
-// surface "2 in call" to the remaining peers within ~6s.
+// drop (WS-close → presence cleanup → SessionMember eviction → stage-WS
+// member.left fanout) and surface "2 in call" to the remaining peers
+// within ~6s.
 //
 // Why this test exists: ghost tiles happen when the server doesn't
 // propagate a peer's WS-close to the rest of the lobby. The dead peer's
-// last participant-state lingers; remaining clients keep rendering the
-// tile (often with a UUID label because the username broadcast never
-// landed). This test guards both legs:
+// last SessionMember entry lingers; remaining clients keep rendering
+// the tile (often with a UUID label because the displayName was never
+// surfaced). This test guards both legs:
 //   - participant count text matches "2 in call" (not "3 in call").
 //   - no rendered tile carries a UUID-looking label (e.g. the dead
-//     peer's participantId leaking through after the displayName state
-//     was evicted).
+//     peer's memberId leaking through after the displayName state was
+//     evicted).
 
 import { expect, test } from '@playwright/test';
 import { createUserTrio } from '../../fixtures';
