@@ -259,15 +259,13 @@ spec:
               value: "3001"
             - name: ADMIN_TOKEN
               value: admin
-            # Local-dev only (hub#1287): SFU's JWT participant tokens are
-            # signed with an ephemeral RS256 keypair that rotates on every
-            # pod restart, invalidating every previously-issued stage token.
-            # Every SFU cycle then bricks the gateway hangout flow until
-            # reload. With this flag, the SFU returns ADMIN_TOKEN as the
-            # participant token AND verifyAny accepts ADMIN_TOKEN as a
-            # wildcard-arn admin credential. NEVER set in prod.
-            - name: LVS_ISSUE_ADMIN_TOKEN
-              value: "true"
+            # NOTE: an earlier LVS_ISSUE_ADMIN_TOKEN=true escape hatch lived
+            # here. It broke lvs-react v0.3.0 — useLVSHangout calls
+            # decodeArn(stageToken), which returns null for the literal
+            # "admin" string (not a JWT), so the connect effect bails to
+            # 'idle' before fetching ICE. Removed 2026-06-02. Real JWTs
+            # are minted again; refresh the page after an SFU pod restart
+            # to pick up a token signed by the current key.
             # HMAC secret for outbound webhook signatures. Must match
             # platformApi.env.LVS_WEBHOOK_SECRET (set in Helm overrides
             # below). Dev fixed value; rotate via secrets in prod.
