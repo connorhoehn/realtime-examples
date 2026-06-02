@@ -929,14 +929,17 @@ function HangoutSession({
                 a solo occupant gets a copy-the-invite-link affordance
                 instead of staring at their own tile in silence. Built
                 on ui-components <EmptyState>+<Button>; positioning
-                wrappers use Tailwind only (no inline styles). */}
+                wrappers use Tailwind only (no inline styles).
+                Backdrop is fully-opaque so the card sits on a clean
+                surface — earlier `bg-black/40` left the user's mirrored
+                camera bleeding through the text. */}
             {isRoom && isJoined && remoteMembers.length === 0 && (
               <div
-                className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-black/40 p-6"
+                className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-[var(--color-surface,#0f172a)] p-6"
                 role="status"
                 aria-live="polite"
               >
-                <div className="pointer-events-auto w-full max-w-md rounded-lg bg-[var(--color-surface,#1e293b)] p-6 shadow-xl">
+                <div className="pointer-events-auto w-full max-w-md rounded-lg bg-[var(--color-surface-raised,#1e293b)] p-6 shadow-xl">
                   <EmptyState
                     icon={<span aria-hidden="true" className="text-3xl">👋</span>}
                     title="Waiting for others to join"
