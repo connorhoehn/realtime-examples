@@ -98,9 +98,9 @@ vi.mock('../../contexts/IdentityContext', () => ({
   }),
 }));
 
-vi.mock('@connorhoehn/realtime-modules/client/video', async () => {
+vi.mock('@connorhoehn/lvs-react', async () => {
   const actual = await vi.importActual<Record<string, unknown>>(
-    '@connorhoehn/realtime-modules/client/video',
+    '@connorhoehn/lvs-react',
   );
   return {
     ...actual,
@@ -113,15 +113,18 @@ import { HangoutOverlay } from './HangoutOverlay';
 
 function baseHookReturn(connectionState: 'connected' | 'reconnecting' | 'failed' | 'connecting' | 'idle') {
   return {
-    participants: [
+    members: [
       {
+        memberId: 'me-pid-1',
         participantId: 'me-pid-1',
         displayName: 'Me',
         userId: 'me',
-        isLocal: true,
+        sessionId: 'arn:test:channel/abc',
+        isSelf: true,
+        isOwner: true,
         streams: [],
-        hasAudio: true,
-        hasVideo: false,
+        tracks: [],
+        connectionQuality: 'excellent' as const,
       },
     ],
     isJoined: connectionState === 'connected' || connectionState === 'reconnecting' || connectionState === 'failed',

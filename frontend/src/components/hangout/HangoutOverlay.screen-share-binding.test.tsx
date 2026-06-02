@@ -1,13 +1,12 @@
 // frontend/src/components/hangout/HangoutOverlay.screen-share-binding.test.tsx
 //
-// Regression coverage for hub#1240: spotlight must light up when the
-// SFU broadcasts a `${basePid}:screen` participant, EVEN IF the peer's
-// app-level `call.participant-state` envelope (with screenSharing:true)
-// has not arrived yet. Before the fix, `remoteScreenSharerId` consulted
-// `remoteParticipantState[pid].screenSharing` — eventually-consistent
-// over the gateway WS — and the spotlight stayed on the camera tile
-// after a peer's WS reconnected mid-share. After the fix, the resolution
-// is purely off the `:screen`-suffixed pid coming from WHEP.
+// Regression coverage for hub#1240: spotlight must light up purely from
+// the transport-level signal — in the v0.3.0 SessionMember world that's
+// `member.screenStream` being populated by lvs-react (precomputed from
+// SessionTrack[kind='screen']). No app-level `call.participant-state`
+// envelope is required. Pre-b972d05 this was the `${basePid}:screen`
+// participant; the new authoritative shape collapses screen onto the
+// same SessionMember as camera/audio and surfaces it via screenStream.
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
@@ -75,9 +74,9 @@ vi.mock('../../contexts/IdentityContext', () => ({
   }),
 }));
 
-vi.mock('@connorhoehn/realtime-modules/client/video', async () => {
+vi.mock('@connorhoehn/lvs-react', async () => {
   const actual = await vi.importActual<Record<string, unknown>>(
-    '@connorhoehn/realtime-modules/client/video',
+    '@connorhoehn/lvs-react',
   );
   return {
     ...actual,
@@ -103,40 +102,52 @@ function fakeStream(id: string): MediaStream {
   } as unknown as MediaStream;
 }
 
+function fakeTrack(kind: 'audio' | 'video' | 'screen'): unknown {
+  // Minimal MediaStreamTrack stand-in. The render path never invokes
+  // anything on it — we just need `kind` to be readable by the
+  // SessionTrack filter.
+  return { kind, muted: false } as unknown;
+}
+
 function lateBindingHookReturn() {
-  const remoteCamera = {
+  // Single remote SessionMember carrying both camera + screen. In the
+  // v0.3.0 shape, lvs-react groups by member and precomputes
+  // screenStream — the legacy `:screen` suffix participant routing is
+  // gone. The screen track shows up as SessionTrack[kind='screen'] on
+  // the same member as the camera; screenStream is the corresponding
+  // MediaStream the consumer renders.
+  const remotePeer = {
+    memberId: 'whip-peer-pid',
     participantId: 'whip-peer-pid',
     displayName: 'Peer',
     userId: 'peer-user',
-    isLocal: false,
+    sessionId: 'arn:test:channel/abc',
+    isSelf: false,
+    isOwner: true,
     streams: [fakeStream('peer-cam')],
-    hasAudio: true,
-    hasVideo: true,
-    subscriberMs: 5000,
-  };
-  const remoteScreen = {
-    participantId: 'whip-peer-pid:screen',
-    displayName: 'Peer (screen)',
-    userId: 'peer-user',
-    isLocal: false,
-    streams: [fakeStream('peer-screen')],
-    hasAudio: false,
-    hasVideo: true,
-    subscriberMs: 5000,
+    screenStream: fakeStream('peer-screen'),
+    tracks: [
+      { trackId: 't-audio', kind: 'audio' as const, memberId: 'whip-peer-pid', mediaStreamTrack: fakeTrack('audio') as MediaStreamTrack, muted: false },
+      { trackId: 't-video', kind: 'video' as const, memberId: 'whip-peer-pid', mediaStreamTrack: fakeTrack('video') as MediaStreamTrack, muted: false },
+      { trackId: 't-screen', kind: 'screen' as const, memberId: 'whip-peer-pid', mediaStreamTrack: fakeTrack('screen') as MediaStreamTrack, muted: false },
+    ],
+    connectionQuality: 'excellent' as const,
   };
   return {
-    participants: [
+    members: [
       {
+        memberId: 'me-pid-1',
         participantId: 'me-pid-1',
         displayName: 'Me',
         userId: 'me',
-        isLocal: true,
+        sessionId: 'arn:test:channel/abc',
+        isSelf: true,
+        isOwner: true,
         streams: [],
-        hasAudio: true,
-        hasVideo: false,
+        tracks: [],
+        connectionQuality: 'excellent' as const,
       },
-      remoteCamera,
-      remoteScreen,
+      remotePeer,
     ],
     isJoined: true,
     isScreenSharing: false,
@@ -175,27 +186,28 @@ describe('HangoutOverlay — screen-share spotlight (transport-truth binding)', 
     lastSpotlight = null;
   });
 
-  it('lights the spotlight from the :screen pid alone (no participant-state envelope received)', () => {
+  it('lights the spotlight from member.screenStream alone (no app-level envelope received)', () => {
     mockUseLVSHangout.mockReturnValue(lateBindingHookReturn());
     renderOverlay();
 
-    // The peer's `call.participant-state` envelope NEVER arrived in this
-    // test (sendMessage/onMessage are no-ops). Before hub#1240, the
-    // spotlight would be empty because `remoteParticipantState` has no
-    // entry with `screenSharing:true`. After the fix, the resolution
-    // walks `screenOnlyParticipants` (the WHEP-derived :screen-suffixed
-    // pid) and selects the screen track.
+    // sendMessage/onMessage are no-ops here — there's no app-signal
+    // envelope feeding the render. Before b972d05, the spotlight
+    // consulted a FE-tracked `remoteParticipantState[pid].screenSharing`
+    // map fed off `call.participant-state` broadcasts. Now the
+    // resolution reads directly off `member.screenStream`, which
+    // lvs-react v0.3.0 precomputes from SessionTrack[kind='screen'].
     expect(screen.getByTestId('hangout-spotlight')).toBeInTheDocument();
     const video = screen.getByTestId('spotlight-video');
     expect(video.getAttribute('data-stream-id')).toBe('peer-screen');
   });
 
-  it('leaves the spotlight empty when there is no :screen producer', () => {
+  it('leaves the spotlight empty when no member has a screenStream', () => {
     const noScreen = lateBindingHookReturn();
-    // Drop the screen producer — only camera remains.
-    noScreen.participants = noScreen.participants.filter(
-      p => !p.participantId.endsWith(':screen'),
-    );
+    // Drop screenStream + the screen track from the remote peer — only
+    // camera/audio remain. The screen-sharer search returns null.
+    const peer = noScreen.members[1] as { screenStream?: MediaStream; tracks: { kind: string }[] };
+    delete peer.screenStream;
+    peer.tracks = peer.tracks.filter(t => t.kind !== 'screen');
     mockUseLVSHangout.mockReturnValue(noScreen);
     renderOverlay();
 
