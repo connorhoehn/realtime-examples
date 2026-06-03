@@ -600,6 +600,7 @@ export default function PipelineRunsPanel({ pipelineId, onClose }: PipelineRunsP
                                 <div style={{ marginTop: 4 }}>
                                   <JudgmentResultViewer
                                     result={output as unknown as JudgmentResult}
+                                    showRawText
                                   />
                                 </div>
                               );

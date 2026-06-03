@@ -20,6 +20,8 @@ import { PresenceProvider } from '../contexts/PresenceContext';
 import { LVSProvider } from '@connorhoehn/realtime-modules/client/video';
 import { ToastProvider } from '../components/shared/ToastProvider';
 import { ThemeProvider } from '../contexts/ThemeContext';
+import { JudgmentApiProvider } from '@connorhoehn/ui-components/pipelines';
+import { judgmentApi } from '../api/judgments';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import { useDocuments } from '../hooks/useDocuments';
 import { useRooms } from '../hooks/useRooms';
@@ -418,6 +420,7 @@ function GatewayDemo({
           >
           <ThemeProvider>
           <ToastProvider>
+          <JudgmentApiProvider value={judgmentApi}>
           <Routes>
             <Route element={<AppLayout {...layoutProps} />}>
               <Route path="/previews" element={
@@ -676,6 +679,7 @@ function GatewayDemo({
               <Route path="*" element={<Navigate to="/previews" replace />} />
             </Route>
           </Routes>
+          </JudgmentApiProvider>
           </ToastProvider>
           </ThemeProvider>
           </LVSProvider>
