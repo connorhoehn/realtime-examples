@@ -7,12 +7,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { useNavigate } from 'react-router';
+import {
+  JudgmentResultViewer,
+  VisionResultViewer,
+  type JudgmentResult,
+  type VisionResult,
+} from '@connorhoehn/ui-components/pipelines';
 import { listPipelineRuns } from '../../api/pipelineRuns';
 import { useEventStream } from './context/EventStreamContext';
 import type { WildcardEvent } from './context/EventStreamContext';
 import type { PipelineRun, RunStatus } from '../../types/pipeline';
 import { colors, chipStyle } from '../../constants/styles';
 import { formatDuration } from './utils/formatTime';
+import { classifyStepOutput } from './utils/classifyStepOutput';
 
 // ---------------------------------------------------------------------------
 // Props
@@ -585,26 +592,49 @@ export default function PipelineRunsPanel({ pipelineId, onClose }: PipelineRunsP
                               {llmResponse}
                             </div>
                           )}
-                          {output && !llmResponse && Object.keys(output).length > 0 && (
-                            <div
-                              style={{
-                                marginTop: 4,
-                                padding: '6px 10px',
-                                background: colors.surfaceInset,
-                                border: `1px solid ${colors.border}`,
-                                borderRadius: 6,
-                                fontSize: 11,
-                                fontFamily: 'monospace',
-                                color: colors.textSecondary,
-                                whiteSpace: 'pre-wrap',
-                                wordBreak: 'break-word',
-                                maxHeight: 120,
-                                overflowY: 'auto',
-                              }}
-                            >
-                              {JSON.stringify(output, null, 2)}
-                            </div>
-                          )}
+                          {(() => {
+                            if (!output || llmResponse) return null;
+                            const kind = classifyStepOutput(output);
+                            if (kind === 'judgment') {
+                              return (
+                                <div style={{ marginTop: 4 }}>
+                                  <JudgmentResultViewer
+                                    result={output as unknown as JudgmentResult}
+                                  />
+                                </div>
+                              );
+                            }
+                            if (kind === 'vision') {
+                              return (
+                                <div style={{ marginTop: 4 }}>
+                                  <VisionResultViewer
+                                    result={output as unknown as VisionResult}
+                                  />
+                                </div>
+                              );
+                            }
+                            if (Object.keys(output).length === 0) return null;
+                            return (
+                              <div
+                                style={{
+                                  marginTop: 4,
+                                  padding: '6px 10px',
+                                  background: colors.surfaceInset,
+                                  border: `1px solid ${colors.border}`,
+                                  borderRadius: 6,
+                                  fontSize: 11,
+                                  fontFamily: 'monospace',
+                                  color: colors.textSecondary,
+                                  whiteSpace: 'pre-wrap',
+                                  wordBreak: 'break-word',
+                                  maxHeight: 120,
+                                  overflowY: 'auto',
+                                }}
+                              >
+                                {JSON.stringify(output, null, 2)}
+                              </div>
+                            );
+                          })()}
                         </div>
                       );
                     })}

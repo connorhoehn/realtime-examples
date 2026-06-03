@@ -1,0 +1,41 @@
+// frontend/src/components/pipelines/utils/classifyStepOutput.ts
+//
+// Best-effort discriminator for `step.output` shapes — used by
+// PipelineRunsPanel to route step output into the right ui-components
+// composite (judge vs vision vs raw JSON).
+//
+// Duck-typing rather than runtime schema validation: the catalog of
+// known step output shapes is small enough that the cost of bringing in
+// zod / runtime validators isn't justified. If a new shape is added,
+// extend the union here and add a test below.
+
+export type StepOutputKind = 'judgment' | 'vision' | 'unknown';
+
+export function classifyStepOutput(
+  output: Record<string, unknown> | undefined | null,
+): StepOutputKind {
+  if (!output) return 'unknown';
+
+  // JudgmentResult — the discriminator is `judgmentId` + the per-criterion
+  // array. (See platform-api/src/pipeline/judge/types.ts.)
+  if (
+    typeof output.judgmentId === 'string' &&
+    Array.isArray(output.criteria) &&
+    typeof output.overallScore === 'number'
+  ) {
+    return 'judgment';
+  }
+
+  // VisionResult — fields the platform-api `image:vision-analyze` step
+  // produces. No `judgmentId`, but caption or tags present (model emits
+  // at least one).
+  if (
+    !('judgmentId' in output) &&
+    (typeof output.caption === 'string' ||
+      Array.isArray((output as { tags?: unknown }).tags))
+  ) {
+    return 'vision';
+  }
+
+  return 'unknown';
+}
