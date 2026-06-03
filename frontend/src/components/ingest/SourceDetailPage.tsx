@@ -175,7 +175,8 @@ function relativeTime(iso: string): string {
 
 function normalizeRules(raw: unknown[]): MappingRule[] {
   if (!Array.isArray(raw)) return [];
-  return raw.map((r: Record<string, unknown>) => {
+  return raw.map((value) => {
+    const r = value as Record<string, unknown>;
     if (typeof r.pattern === 'string') return r as unknown as MappingRule;
     const cond = r.condition as { field?: string; op?: string; value?: string } | undefined;
     return {
@@ -476,11 +477,11 @@ export default function SourceDetailPage() {
             {source.lastSyncStats && (
               <div style={styles.statsGrid}>
                 <div style={styles.statCard}>
-                  <div style={styles.statValue}>{source.lastSyncStats.filesDiscovered}</div>
+                  <div style={styles.statValue}>{source.lastSyncStats.filesFound}</div>
                   <div style={styles.statLabel}>Found</div>
                 </div>
                 <div style={styles.statCard}>
-                  <div style={{ ...styles.statValue, color: colors.state.completed }}>{source.lastSyncStats.filesIngested}</div>
+                  <div style={{ ...styles.statValue, color: colors.state.completed }}>{source.lastSyncStats.filesNew}</div>
                   <div style={styles.statLabel}>Ingested</div>
                 </div>
                 <div style={styles.statCard}>
@@ -488,8 +489,8 @@ export default function SourceDetailPage() {
                   <div style={styles.statLabel}>Skipped</div>
                 </div>
                 <div style={styles.statCard}>
-                  <div style={{ ...styles.statValue, color: source.lastSyncStats.filesFailed > 0 ? colors.state.failed : colors.textPrimary }}>
-                    {source.lastSyncStats.filesFailed}
+                  <div style={{ ...styles.statValue, color: source.lastSyncStats.errors > 0 ? colors.state.failed : colors.textPrimary }}>
+                    {source.lastSyncStats.errors}
                   </div>
                   <div style={styles.statLabel}>Errors</div>
                 </div>

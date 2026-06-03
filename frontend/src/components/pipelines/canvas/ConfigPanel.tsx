@@ -163,8 +163,6 @@ export interface ConfigPanelProps {
 // Styles
 // ---------------------------------------------------------------------------
 
-const panelWidth = 320;
-
 const wrapStyle = (_open: boolean, _reduceMotion: boolean): CSSProperties => ({
   // When rendered inside the right sidebar, fill the parent flex container.
   // The absolute positioning is no longer needed — the sidebar owns the

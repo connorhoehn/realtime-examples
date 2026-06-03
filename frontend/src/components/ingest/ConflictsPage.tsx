@@ -26,7 +26,7 @@ import Chip from '../shared/Chip';
 import EmptyState from '../shared/EmptyState';
 import SkeletonCard from '../shared/SkeletonCard';
 import { colors, pageContainerStyle, fieldStyle, saveBtnStyle } from '../../constants/styles';
-import type { ConflictField, ConflictSide, SyncConflict, ConflictResolution } from '../../types/ingest';
+import type { ConflictField, ConflictSide, ConflictResolution } from '../../types/ingest';
 
 // ---------------------------------------------------------------------------
 // Static styles

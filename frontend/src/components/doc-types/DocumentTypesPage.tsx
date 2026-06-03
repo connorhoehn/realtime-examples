@@ -25,15 +25,6 @@ export interface DocumentTypesPageProps {
 
 type Mode = 'idle' | 'create' | 'edit';
 
-// ---------------------------------------------------------------------------
-// Shared micro-styles
-// ---------------------------------------------------------------------------
-
-const menuBtn: React.CSSProperties = {
-  display: 'block', width: '100%', textAlign: 'left',
-  padding: '8px 14px', fontSize: 13, border: 'none',
-  background: 'transparent', cursor: 'pointer', fontFamily: 'inherit',
-};
 
 // ---------------------------------------------------------------------------
 // Delete confirmation modal

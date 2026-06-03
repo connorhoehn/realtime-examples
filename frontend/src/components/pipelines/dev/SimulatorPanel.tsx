@@ -41,10 +41,18 @@ const EVENT_TYPES = [
   'pipeline.step.failed',
   'pipeline.step.skipped',
   'pipeline.step.cancelled',
+  'pipeline.step.breakpoint',
+  // Step context mutations
+  'pipeline.step.context.patched',
+  'pipeline.step.context.patched-unvalidated',
+  'pipeline.step.context.patch-reverted',
   // LLM streaming
   'pipeline.llm.prompt',
   'pipeline.llm.token',
   'pipeline.llm.response',
+  'pipeline.llm.stream.opened',
+  // Resume from a specific step
+  'pipeline.run.resumed-from-step',
   // Approval
   'pipeline.approval.requested',
   'pipeline.approval.recorded',
@@ -197,6 +205,18 @@ function skeletonFor(eventType: EventKey): Record<string, unknown> {
       return { runId: 'run-sim-1', stepId: 'join-1', received: 1, required: 2, at: isoNow() };
     case 'pipeline.join.fired':
       return { runId: 'run-sim-1', stepId: 'join-1', inputs: ['step-1', 'step-2'], at: isoNow() };
+    case 'pipeline.step.breakpoint':
+      return { runId: 'run-sim-1', stepId: 'step-1', at: isoNow() };
+    case 'pipeline.step.context.patched':
+      return { runId: 'run-sim-1', stepId: 'step-1', patchId: 'patch-1', mode: 'replace', at: isoNow() };
+    case 'pipeline.step.context.patched-unvalidated':
+      return { runId: 'run-sim-1', stepId: 'step-1', patchId: 'patch-2', at: isoNow() };
+    case 'pipeline.step.context.patch-reverted':
+      return { runId: 'run-sim-1', stepId: 'step-1', patchId: 'patch-1', at: isoNow() };
+    case 'pipeline.llm.stream.opened':
+      return { runId: 'run-sim-1', stepId: 'step-1', model: 'claude-opus-4', at: isoNow() };
+    case 'pipeline.run.resumed-from-step':
+      return { runId: 'run-sim-1', fromStepId: 'step-1', at: isoNow() };
     default: {
       // Should be unreachable thanks to the exhaustive check above.
       const _never: never = eventType;

@@ -2,7 +2,7 @@
 //
 // URL-synced filter state using React Router's useSearchParams.
 
-import { useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router';
 import { useCallback, useMemo } from 'react';
 
 export interface UrlFilterState<T extends Record<string, string | undefined>> {
@@ -45,7 +45,7 @@ export function useUrlFilterState<T extends Record<string, string | undefined>>(
 
   const setFilter = useCallback(
     <K extends keyof T>(key: K, value: T[K]) => {
-      setSearchParams((prev) => {
+      setSearchParams((prev: URLSearchParams) => {
         const next = new URLSearchParams(prev);
         if (value === undefined || value === defaults[key]) {
           next.delete(String(key));

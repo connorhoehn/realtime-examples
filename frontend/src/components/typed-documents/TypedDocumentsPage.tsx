@@ -7,6 +7,7 @@
 // simply consumes whatever types the backend has.
 
 import { useEffect, useMemo, useState } from 'react';
+import type React from 'react';
 import { TypedDocumentForm, type ReferenceOption } from './TypedDocumentForm';
 import { ALL_DISPLAY_MODES, visibleFieldsForMode } from './displayMode';
 import {
@@ -24,7 +25,7 @@ function getBaseUrl(): string {
   return (import.meta.env as Record<string, string>).VITE_PLATFORM_API_URL ?? '';
 }
 
-export function TypedDocumentsPage({ idToken }: Props): JSX.Element {
+export function TypedDocumentsPage({ idToken }: Props): React.JSX.Element {
   const [types, setTypes] = useState<ApiDocumentType[]>([]);
   const [typesLoading, setTypesLoading] = useState(true);
   const [typesError, setTypesError] = useState<string | null>(null);

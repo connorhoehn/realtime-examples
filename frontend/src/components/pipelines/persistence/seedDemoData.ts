@@ -179,6 +179,8 @@ function stepStatusForRun(runStatus: RunStatus, rand: () => number): StepStatus 
       return rand() < 0.7 ? 'completed' : 'running';
     case 'awaiting_approval':
       return 'completed';
+    case 'paused_at_breakpoint':
+      return 'completed';
     case 'pending':
       return 'pending';
   }

@@ -69,9 +69,9 @@ export function useIngestProgress(): UseIngestProgressResult {
       if (!isIngestChannel && !isIngestType) return;
 
       const event: IngestProgressEvent = {
+        ...msg,
         type: msgType,
         timestamp: (msg.timestamp as string) ?? new Date().toISOString(),
-        ...msg,
       };
 
       // Append to rolling event buffer

@@ -133,17 +133,6 @@ const emptyStyle: CSSProperties = {
   fontStyle: 'italic',
 };
 
-const closeBtnStyle: CSSProperties = {
-  background: 'none',
-  border: 'none',
-  color: '#6c7086',
-  cursor: 'pointer',
-  fontSize: 14,
-  padding: '2px 6px',
-  borderRadius: 4,
-  lineHeight: 1,
-};
-
 const cursorStyle: CSSProperties = {
   display: 'inline-block',
   width: 2,

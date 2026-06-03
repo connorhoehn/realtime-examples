@@ -18,6 +18,7 @@
 // booleans live as actual booleans tied to checkbox state.
 
 import { useState } from 'react';
+import type React from 'react';
 import type { ApiDocumentType, ApiDocumentTypeField, TypedDocumentValue } from '../../hooks/useTypedDocuments';
 
 export interface ReferenceOption {
@@ -141,7 +142,7 @@ function coerceUnlimited(field: ApiDocumentTypeField, arr: string[]): TypedDocum
   return out.length > 0 ? (out as string[] | number[]) : null;
 }
 
-export function TypedDocumentForm({ type, onSubmit, resetOnSubmit = true, referenceOptions = {} }: TypedDocumentFormProps): JSX.Element {
+export function TypedDocumentForm({ type, onSubmit, resetOnSubmit = true, referenceOptions = {} }: TypedDocumentFormProps): React.JSX.Element {
   const [values, setValues] = useState<FormState>(() => {
     const init: FormState = {};
     for (const f of type.fields) init[f.fieldId] = defaultForField(f);

@@ -28,14 +28,11 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
-import { useClickOutside } from './hooks/useClickOutside';
 import PipelineCard from './PipelineCard';
 import {
-  loadPipeline as loadPipelineLocal,
   createDemoPipeline,
   duplicatePipeline,
   exportPipelineJSON,
-  archivePipeline,
   type PipelineIndexEntry,
 } from './persistence/pipelineStorage';
 import {
@@ -61,11 +58,9 @@ import { useToast } from '../shared/ToastProvider';
 import { useIdentityContext } from '../../contexts/IdentityContext';
 import {
   colors,
-  chipStyle,
   fieldStyle,
   saveBtnStyle,
   cancelBtnStyle,
-  menuBtn,
 } from '../../constants/styles';
 import { downloadJSON } from './utils/fileUtils';
 
@@ -617,16 +612,6 @@ export default function PipelinesPage() {
     setAddTagOpen(false);
     setRemoveTagOpen(false);
   }, []);
-
-  const handleToggleSelectMode = () => {
-    if (selectionMode) {
-      // Turning off also clears any selection.
-      clearSelection();
-      setSelectionMode(false);
-    } else {
-      setSelectionMode(true);
-    }
-  };
 
   const handleToggleSelect = (id: string, shiftKey = false) => {
     const visible = visibleRows;

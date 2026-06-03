@@ -10,7 +10,7 @@
 //   - Top bar shows breadcrumb + "Run from <date> by <user>" + Re-run + ⋯.
 //   - Bottom is a scrubber strip placeholder (Phase 1 stubs, wired in Phase 5).
 
-import React, {
+import {
   useCallback,
   useEffect,
   useMemo,
@@ -207,9 +207,8 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
   // highlight the node. The replay page currently renders a StepTree (no
   // canvas), so we accept the stepId, switch to the Steps tab, and stash it
   // for any future StepTree highlight wiring. TODO: when the read-only canvas
-  // lands, feed `highlightedStepId` into its `currentStepIds` prop.
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const [highlightedStepId, setHighlightedStepId] = useState<string | null>(null);
+  // lands, feed the highlighted step into its `currentStepIds` prop.
+  const [, setHighlightedStepId] = useState<string | null>(null);
   const handleExecutorLogStepClick = useCallback((stepId: string) => {
     setHighlightedStepId(stepId);
     setActiveTab('steps');

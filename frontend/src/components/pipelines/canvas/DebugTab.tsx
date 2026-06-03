@@ -103,7 +103,7 @@ function formatJSON(value: unknown): string {
   }
 }
 
-export default function DebugTab({ stepExecution, nodeId }: DebugTabProps) {
+export default function DebugTab({ stepExecution }: DebugTabProps) {
   if (!stepExecution) {
     return (
       <div style={{ padding: '24px 16px', textAlign: 'center', color: '#94a3b8', fontSize: 13 }}>

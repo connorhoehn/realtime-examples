@@ -6,7 +6,7 @@
 //
 // Route: /pipelines/:pipelineId/compare?a=runIdA&b=runIdB
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router';
 
@@ -370,7 +370,6 @@ function CollapsibleSection({
 function SummarySection({
   runA,
   runB,
-  def,
   modelMap,
 }: {
   runA: PipelineRun;

@@ -862,8 +862,8 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [clearRunsConfirmOpen, setClearRunsConfirmOpen] = useState(false);
   const [versionDiffOpen, setVersionDiffOpen] = useState(false);
-  // Live output panel — visible when a run is active. User can toggle.
-  const [liveOutputVisible, setLiveOutputVisible] = useState(true);
+  // Live output panel — visible when a run is active. (Toggle UI not wired yet.)
+  const liveOutputVisible = true;
   // Right sidebar tab state
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>('config');
   // Remembers the last non-debug tab so we can restore it when the breakpoint

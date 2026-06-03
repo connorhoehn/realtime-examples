@@ -98,7 +98,7 @@ export function IconButton({
       onMouseLeave={(e) => {
         if (!disabled) {
           e.currentTarget.style.background =
-            getVariantStyles(variant).background || colors.ghost;
+            String(getVariantStyles(variant).background ?? colors.ghost);
         }
       }}
     >

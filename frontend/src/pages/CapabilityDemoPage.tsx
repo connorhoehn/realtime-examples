@@ -102,7 +102,7 @@ function FeatureFlagBanner() {
 function FlatView({
   messages,
 }: {
-  messages: ReturnType<typeof useChannel>['chat'] extends null ? never : ReturnType<typeof useChannel>['chat']['messages'];
+  messages: NonNullable<ReturnType<typeof useChannel>['chat']>['messages'];
 }) {
   if (!messages || messages.length === 0) {
     return (
@@ -137,7 +137,7 @@ function ThreadedView({
   messages,
   variant,
 }: {
-  messages: ReturnType<typeof useChannel>['chat'] extends null ? never : ReturnType<typeof useChannel>['chat']['messages'];
+  messages: NonNullable<ReturnType<typeof useChannel>['chat']>['messages'];
   variant: string | undefined;
 }) {
   return (

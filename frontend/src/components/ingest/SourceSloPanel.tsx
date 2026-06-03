@@ -42,7 +42,7 @@ function MiniChart({ points, color, testId }: MiniChartProps) {
           <Tooltip
             cursor={false}
             contentStyle={{ fontSize: 11, padding: '4px 6px' }}
-            formatter={(v: number) => [v, '']}
+            formatter={(value) => [String(value), ''] as [string, string]}
           />
           <Line
             type="monotone"

@@ -219,7 +219,7 @@ export function EventStreamProvider({
     [dispatchEnvelope],
   );
 
-  const subscribeToRun = useCallback((runId: string): (() => void) => {
+  const subscribeToRun = useCallback((_runId: string): (() => void) => {
     // No-op stub — WebSocketEventAdapter provides real subscriptions.
     // Only called during brief initialization before WS adapter takes over.
     return () => {}; // unsubscribe no-op

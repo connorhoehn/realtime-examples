@@ -6,7 +6,7 @@
 import type { CSSProperties } from 'react';
 import { useCallback, useState } from 'react';
 import { useIdentityContext } from '../../contexts/IdentityContext';
-import { colors, fieldStyle, saveBtnStyle } from '../../constants/styles';
+import { colors, fieldStyle } from '../../constants/styles';
 import type { MappingRule } from '../../types/ingest';
 
 const BASE_URL = (import.meta.env as Record<string, string>).VITE_PLATFORM_API_URL ?? '';

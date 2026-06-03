@@ -72,7 +72,7 @@ export interface PipelineRunsValue {
   resolveBreakpoint: (
     runId: string,
     stepId: string,
-    action?: 'continue' | 'resume_all',
+    action?: 'continue' | 'resume_all' | 'step_over',
   ) => void;
   /**
    * hub#2226 — edit-and-continue: apply a paused-context patch via
@@ -204,7 +204,6 @@ export function PipelineRunsProvider({ children }: PipelineRunsProviderProps) {
   // scope so reload doesn't wipe the list view. The seed only runs once on
   // mount to avoid clobbering live state; new runs are folded via events.
   const [runs, setRuns] = useState<Record<string, PipelineRun>>({});
-  const [loadingHistory, setLoadingHistory] = useState(false);
 
   // Track which runs have already been persisted so we don't re-write the
   // same terminal state every time the reducer returns a new reference.
@@ -217,7 +216,6 @@ export function PipelineRunsProvider({ children }: PipelineRunsProviderProps) {
     if (!pipelineId || historyFetchedRef.current === pipelineId) return;
 
     historyFetchedRef.current = pipelineId;
-    setLoadingHistory(true);
     listPipelineRuns(pipelineId, { limit: MAX_RUNS_PER_PIPELINE })
       .then((response) => {
         setRuns((prev) => {
@@ -237,8 +235,7 @@ export function PipelineRunsProvider({ children }: PipelineRunsProviderProps) {
           }
           return next;
         });
-      })
-      .finally(() => setLoadingHistory(false));
+      });
   }, [editor?.definition?.id]);
 
   // Fold every event into the runs state. Using the wildcard channel keeps
@@ -358,7 +355,7 @@ export function PipelineRunsProvider({ children }: PipelineRunsProviderProps) {
   );
 
   const resolveBreakpoint = useCallback(
-    (runId: string, stepId: string, action: 'continue' | 'resume_all' = 'continue'): void => {
+    (runId: string, stepId: string, action: 'continue' | 'resume_all' | 'step_over' = 'continue'): void => {
       const baseUrl = (import.meta.env as Record<string, string>).VITE_PLATFORM_API_URL ?? '';
       // Find the pipelineId from the run record if available.
       const run = runsRef.current[runId];

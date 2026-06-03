@@ -22,6 +22,7 @@ import {
 
 interface RunWithMeta extends PipelineRun {
   pipelineName: string;
+  triggerType?: string;
 }
 
 function relativeTime(iso: string): string {
@@ -141,7 +142,7 @@ export default function AllRunsPage() {
           tokensOut: s.llm?.tokensOut ?? 0,
         }));
       const c = aggregateCost(steps);
-      if (c.total > 0) out[r.id] = formatUsd(c.total);
+      if (c.total.totalCostUsd > 0) out[r.id] = formatUsd(c.total);
     }
     return out;
   }, [filtered]);
@@ -205,9 +206,9 @@ export default function AllRunsPage() {
                     {run.id.slice(0, 11)}
                   </td>
                   <td style={tableCellStyle}>
-                    <Chip variant={statusChipVariant(run.status)} size="sm">{run.status}</Chip>
+                    <Chip tone={statusChipVariant(run.status).tone} size="sm">{run.status}</Chip>
                   </td>
-                  <td style={tableCellStyle}>{run.triggerType}</td>
+                  <td style={tableCellStyle}>{(run as RunWithMeta).triggerType ?? '—'}</td>
                   <td style={tableCellStyle}>{relativeTime(run.startedAt)}</td>
                   <td style={{ ...tableCellStyle, textAlign: 'right', fontFamily: 'monospace', fontSize: 12 }}>
                     {run.completedAt ? formatDuration(new Date(run.completedAt).getTime() - new Date(run.startedAt).getTime()) : '—'}

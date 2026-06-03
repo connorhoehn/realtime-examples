@@ -10,7 +10,7 @@
 import type { CSSProperties } from 'react';
 import EmptyState from '../shared/EmptyState';
 import SkeletonCard from '../shared/SkeletonCard';
-import { colors, fieldStyle, pageContainerStyle, saveBtnStyle, cancelBtnStyle } from '../../constants/styles';
+import { colors, pageContainerStyle, saveBtnStyle, cancelBtnStyle } from '../../constants/styles';
 import { useIngestDLQ } from '../../hooks/useIngestDLQ';
 import type { DLQEntryRow } from '../../hooks/useIngestDLQ';
 

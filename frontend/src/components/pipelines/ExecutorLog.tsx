@@ -21,7 +21,7 @@
 // 2026-05-07) so operators looking at older runs understand why no rows
 // appear.
 
-import React, { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { colors } from '../../constants/styles';
 import Button from './ui/Button';

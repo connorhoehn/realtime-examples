@@ -87,7 +87,7 @@ export async function getPipelineRun(
     const data = (await res.json()) as PipelineRunDetailResponse;
     // Backend uses `runId`; frontend's PipelineRun type uses `id`.
     // Normalize at the boundary so callers see one shape.
-    return { ...(data as Record<string, unknown>), id: data.runId } as PipelineRun;
+    return { ...(data as unknown as Record<string, unknown>), id: data.runId } as PipelineRun;
   } catch (err) {
     console.error('[pipelineRuns] Failed to fetch run:', err);
     return null;
