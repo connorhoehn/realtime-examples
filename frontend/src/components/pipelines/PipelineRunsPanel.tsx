@@ -122,6 +122,12 @@ const rowStyle: CSSProperties = {
   transition: 'background 0.1s',
 };
 
+/** Top spacing for the inline composite viewer wrappers (judge / vision)
+ * rendered under each step row. Module-level constant so the JSX below
+ * doesn't carry literal `style={{}}` object expressions, matching the
+ * pattern used by every other style constant in this file. */
+const stepViewerWrapperStyle: CSSProperties = { marginTop: 4 };
+
 const detailOverlayStyle: CSSProperties = {
   position: 'absolute',
   inset: 0,
@@ -597,7 +603,7 @@ export default function PipelineRunsPanel({ pipelineId, onClose }: PipelineRunsP
                             const kind = classifyStepOutput(output);
                             if (kind === 'judgment') {
                               return (
-                                <div style={{ marginTop: 4 }}>
+                                <div style={stepViewerWrapperStyle}>
                                   <JudgmentResultViewer
                                     result={output as unknown as JudgmentResult}
                                     showRawText
@@ -607,7 +613,7 @@ export default function PipelineRunsPanel({ pipelineId, onClose }: PipelineRunsP
                             }
                             if (kind === 'vision') {
                               return (
-                                <div style={{ marginTop: 4 }}>
+                                <div style={stepViewerWrapperStyle}>
                                   <VisionResultViewer
                                     result={output as unknown as VisionResult}
                                   />
