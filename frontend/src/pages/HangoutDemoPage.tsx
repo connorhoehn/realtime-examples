@@ -1,19 +1,23 @@
 // frontend/src/pages/HangoutDemoPage.tsx
 //
-// Standalone full-page hangout demo backed by LVS. Renders the same
-// chrome as the in-channel HangoutOverlay so a fix in one place
-// surfaces in the other — the global CLAUDE.md "Frontend component
-// discipline (LOAD-BEARING)" rule mandates the demo page use the
-// SAME ui-components primitives prod does, instead of a parallel
-// hand-rolled implementation that can hide regressions.
+// Standalone full-page hangout demo backed by LVS. As of Phase 4-G
+// (ui-components v2.25.0) this page is the gateway's reference
+// implementation for the new composite stack:
 //
-// Composites used (all from @connorhoehn/ui-components):
-//   PageHeader   — title + connection chip + action buttons
-//   Banner       — error surface
-//   Button       — every clickable affordance (no <button> elements)
-//   Chip         — status badge (Connected / Connecting / Failed)
-//   EmptyState   — idle / error / waiting screens
-//   HangoutLayout, StreamVideo — video grid + per-tile rendering
+//   HangoutRoomHeader          — top bar (channel name, phase, elapsed)
+//   WrappedLVSHangoutLayout    — adapter that subscribes to useLVSHangout
+//                                internally and renders <HangoutLayout>.
+//                                overlay render-prop carries
+//                                reconnecting / failed / empty state.
+//   MediaControlsBar           — round mic / cam / screen-share + red Leave
+//
+// We still call `useLVSHangout` once at this level for the control
+// affordances (toggle handlers + screen-share extraction for
+// spotlightContent). WrappedLVSHangoutLayout subscribes internally for
+// the tile grid — two subscriptions but the SDK dedups producers via
+// _producerIndex so it's functionally one source of truth. Future:
+// useLVSHangoutShared() context provider variant (LVS Phase 4 queue)
+// will collapse this to one WS connection.
 //
 // Two-browser test:
 //   Open /hangout-demo in two tabs → click "Start hangout" in each →
@@ -22,18 +26,20 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useVideoCall } from '../hooks/useVideoCall';
 import { useLVSHangout } from '@connorhoehn/lvs-react';
+import { StreamVideo } from '@connorhoehn/ui-components/video';
 import {
-  HangoutLayout,
-  StreamVideo,
-  useActiveSpeaker,
-  type HangoutLayoutParticipant,
+  HangoutRoomHeader,
+  MediaControlsBar,
+  type HangoutPhase,
 } from '@connorhoehn/ui-components/video';
+import {
+  WrappedLVSHangoutLayout,
+  type WrappedHangoutState,
+} from '@connorhoehn/ui-components/integrations/realtime-modules';
 import {
   Banner,
   Button,
-  Chip,
   EmptyState,
-  PageHeader,
 } from '@connorhoehn/ui-components';
 import { useIdentityContext } from '../contexts/IdentityContext';
 import { useWebSocketContext } from '../contexts/WebSocketContext';
@@ -66,12 +72,13 @@ function ActiveHangout({
   displayName,
   onLeave,
 }: ActiveHangoutProps) {
+  // We keep a thin useLVSHangout subscription here for the control
+  // affordances + screen-share extraction. The tile grid below uses its
+  // own subscription via WrappedLVSHangoutLayout.
   const {
     members,
     isJoined,
     isScreenSharing,
-    error,
-    connectionState,
     toggleMute,
     toggleCamera,
     startScreenShare,
@@ -119,143 +126,86 @@ function ActiveHangout({
     onLeave();
   }, [leave, onLeave]);
 
-  const localMember = members.find((m) => m.isSelf);
-  const remoteMembers = members.filter(
-    (m) => !m.isSelf && m.isOwner && m.tracks.length > 0,
-  );
-
-  const { activeSpeakerId } = useActiveSpeaker({
-    participants: [
-      ...(localMember
-        ? [
-            {
-              participantId: localMember.participantId,
-              streams: localMember.streams,
-            },
-          ]
-        : []),
-      ...remoteMembers.map((m) => ({
-        participantId: m.participantId,
-        streams: m.streams,
-      })),
-    ],
-  });
-
-  const layoutLocal = useMemo<HangoutLayoutParticipant | null>(() => {
-    if (!localMember) return null;
-    const stream = localMember.streams[0];
-    return {
-      id: localMember.participantId,
-      displayName,
-      isMuted,
-      isLocal: true,
-      videoElement: stream ? <StreamVideo stream={stream} muted /> : undefined,
-    };
-  }, [localMember, displayName, isMuted]);
-
-  const layoutRemotes = useMemo<HangoutLayoutParticipant[]>(
-    () =>
-      remoteMembers.map((m) => ({
-        id: m.participantId,
-        displayName: m.displayName,
-        videoElement: m.streams[0] ? <StreamVideo stream={m.streams[0]} /> : undefined,
-      })),
-    [remoteMembers],
-  );
-
+  // Screen-share extraction — fed into WrappedLVSHangoutLayout's
+  // spotlightContent slot per the locked contract.
   const screenSharer = members.find((m) => m.screenStream);
-  const spotlightContent = screenSharer?.screenStream ? (
-    <StreamVideo stream={screenSharer.screenStream} muted={screenSharer.isSelf} />
-  ) : undefined;
+  const spotlightContent = useMemo(
+    () =>
+      screenSharer?.screenStream ? (
+        <StreamVideo stream={screenSharer.screenStream} muted={screenSharer.isSelf} />
+      ) : undefined,
+    [screenSharer?.screenStream, screenSharer?.isSelf],
+  );
 
-  const callerCount = remoteMembers.length + 1;
-  const statusChip: { tone: 'success' | 'caution' | 'danger' | 'neutral'; label: string } =
-    connectionState === 'failed'
-      ? { tone: 'danger', label: 'Disconnected' }
-      : connectionState === 'reconnecting'
-        ? { tone: 'caution', label: 'Reconnecting' }
-        : isJoined
-          ? { tone: 'success', label: `Connected • ${formatDuration(duration)}` }
-          : { tone: 'neutral', label: 'Connecting to LVS' };
+  // Roster sizing for the header subtitle.
+  const callerCount = members.filter((m) => m.isOwner || m.isSelf).length;
 
-  return (
-    <div className="flex h-full min-h-0 flex-col">
-      <PageHeader
-        title="Hangout Demo"
-        description={`${callerCount} in call`}
-        badge={<Chip tone={statusChip.tone} size="sm">{statusChip.label}</Chip>}
-        actions={
-          <div className="flex items-center gap-2">
-            <Button
-              variant={isMuted ? 'primary' : 'ghost'}
-              size="sm"
-              onClick={handleToggleMute}
-              aria-label={isMuted ? 'Unmute' : 'Mute'}
-            >
-              {isMuted ? 'Unmute' : 'Mute'}
-            </Button>
-            <Button
-              variant={isCameraOn ? 'ghost' : 'primary'}
-              size="sm"
-              onClick={handleToggleCamera}
-              aria-label={isCameraOn ? 'Turn off camera' : 'Turn on camera'}
-            >
-              {isCameraOn ? 'Camera on' : 'Camera off'}
-            </Button>
-            <Button
-              variant={isScreenSharing ? 'primary' : 'ghost'}
-              size="sm"
-              onClick={handleToggleScreenShare}
-              aria-label={isScreenSharing ? 'Stop sharing' : 'Share screen'}
-            >
-              {isScreenSharing ? 'Stop share' : 'Screen share'}
-            </Button>
-            <Button
-              variant="danger"
-              size="sm"
-              onClick={handleLeave}
-              aria-label="Leave call"
-            >
-              Leave
-            </Button>
+  // Phase mapping for HangoutRoomHeader. Failure is surfaced via the
+  // overlay render-prop instead of the phase, so we only flip to
+  // 'failed' when the wrapper itself reports it.
+  const phase: HangoutPhase = isJoined ? 'joined' : 'joining';
+
+  // overlay render-prop — reconnecting / failed / empty backdrops live here.
+  const renderOverlay = useCallback(
+    (state: WrappedHangoutState) => (
+      <>
+        {state.connectionState === 'reconnecting' ? (
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/40">
+            <div className="rounded-full bg-black/65 px-4 py-2 text-xs text-slate-200">
+              Reconnecting…
+            </div>
           </div>
-        }
-      />
-
-      {error ? (
-        <div className="px-6 pt-3">
-          <Banner variant="error" title="Hangout error">
-            {error}
-          </Banner>
-        </div>
-      ) : null}
-
-      <div className="relative min-h-0 flex-1 bg-[var(--color-surface-deep,#020617)]">
-        {members.length === 0 ? (
-          <div className="flex h-full items-center justify-center">
-            <EmptyState
-              title="Joining stage"
-              body="Acquiring camera and microphone."
-            />
+        ) : null}
+        {state.error ? (
+          <div className="pointer-events-none absolute left-0 right-0 top-0 px-6 pt-3">
+            <Banner variant="error" title="Hangout error">
+              {state.error}
+            </Banner>
           </div>
-        ) : (
-          <HangoutLayout
-            participants={layoutRemotes}
-            localParticipant={layoutLocal}
-            mode="auto"
-            activeSpeakerId={activeSpeakerId}
-            spotlightContent={spotlightContent}
-          />
-        )}
-
-        {isJoined && remoteMembers.length === 0 && (
+        ) : null}
+        {isJoined && state.remoteCount === 0 ? (
           <div
             className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 rounded-full bg-black/65 px-4 py-2 text-xs text-slate-200"
             role="status"
           >
             Open /hangout-demo in another tab and click Start hangout to join.
           </div>
-        )}
+        ) : null}
+      </>
+    ),
+    [isJoined],
+  );
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <HangoutRoomHeader
+        channelName="Hangout Demo"
+        subtitle={`${callerCount} in call`}
+        elapsedLabel={isJoined ? formatDuration(duration) : undefined}
+        phase={phase}
+      />
+
+      <div className="relative min-h-0 flex-1 bg-[var(--color-surface-deep,#020617)]">
+        <WrappedLVSHangoutLayout
+          stageToken={stageToken}
+          participantId={participantId}
+          userId={userId}
+          localTileLabel={displayName}
+          overlay={renderOverlay}
+          spotlightContent={spotlightContent}
+        />
+      </div>
+
+      <div className="flex justify-center px-6 py-4">
+        <MediaControlsBar
+          audioOn={!isMuted}
+          videoOn={isCameraOn}
+          screenSharing={isScreenSharing}
+          onToggleAudio={handleToggleMute}
+          onToggleVideo={handleToggleCamera}
+          onToggleScreenShare={handleToggleScreenShare}
+          onLeave={handleLeave}
+        />
       </div>
     </div>
   );
