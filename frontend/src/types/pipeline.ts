@@ -19,7 +19,8 @@ export type NodeType =
   | 'action'
   | 'fork'
   | 'join'
-  | 'approval';
+  | 'approval'
+  | 'image:vision-analyze';
 
 export type TriggerType =
   | 'manual'
@@ -137,6 +138,36 @@ export interface ApprovalNodeData {
   message?: string;
 }
 
+/**
+ * Custom step type dispatched by platform-api's `VisionStepHandler`
+ * (DC-21 customStepHandlers). Mirror of `ImageVisionAnalyzeStepConfig`
+ * in `platform-api/src/pipeline/image/types.ts` — keep both in sync.
+ */
+export interface ImageVisionAnalyzeNodeData {
+  type: 'image:vision-analyze';
+  /** Anthropic model id. Defaults server-side to claude-sonnet-4-6. */
+  model?: string;
+  /** Optional override of the canned vision system prompt. */
+  systemPrompt?: string;
+  /** User prompt; supports `{{context.…}}` substitution. */
+  userPrompt: string;
+  /**
+   * JSONPath into pipeline context. Whatever the path resolves to must
+   * be a string (imageId) or an `{ imageId }` object. Examples:
+   *   `$.trigger.imageRef`
+   *   `$.steps.upload.output.imageId`
+   */
+  imageRefPath: string;
+  /**
+   * Optional JSON Schema. When supplied, the step runs in extract mode
+   * and the result carries a parsed `extracted` object; omit for
+   * caption-only mode.
+   */
+  outputSchema?: Record<string, unknown>;
+  /** Max output tokens. Defaults server-side to 2048. */
+  maxOutputTokens?: number;
+}
+
 // ---------------------------------------------------------------------------
 // Retry policy — optional per-node resilience config (Phase 50 durability)
 // ---------------------------------------------------------------------------
@@ -155,7 +186,8 @@ export type NodeData =
   | ActionNodeData
   | ForkNodeData
   | JoinNodeData
-  | ApprovalNodeData;
+  | ApprovalNodeData
+  | ImageVisionAnalyzeNodeData;
 
 // ---------------------------------------------------------------------------
 // Definition (template) — persisted, versioned, published

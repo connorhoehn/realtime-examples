@@ -119,6 +119,14 @@ function defaultNodeData(type: NodeType): NodeData {
         approvers: [],
         requiredCount: 1,
       };
+    case 'image:vision-analyze':
+      return {
+        type: 'image:vision-analyze',
+        userPrompt: 'Describe what you see in the image.',
+        imageRefPath: '$.trigger.imageRef',
+        model: 'claude-sonnet-4-6',
+        maxOutputTokens: 2048,
+      };
   }
 }
 

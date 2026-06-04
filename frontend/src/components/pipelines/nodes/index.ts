@@ -11,6 +11,7 @@ import ActionNode from './action/ActionNode';
 import ForkNode from './fork/ForkNode';
 import JoinNode from './join/JoinNode';
 import ApprovalNode from './approval/ApprovalNode';
+import VisionNode from './vision/VisionNode';
 
 export {
   TriggerNode,
@@ -21,17 +22,19 @@ export {
   ForkNode,
   JoinNode,
   ApprovalNode,
+  VisionNode,
 };
 
 export { default as BaseNode, type NodeExecutionState } from './BaseNode';
 
 export const nodeTypes = {
-  trigger:   TriggerNode,
-  llm:       LLMNode,
-  transform: TransformNode,
-  condition: ConditionNode,
-  action:    ActionNode,
-  fork:      ForkNode,
-  join:      JoinNode,
-  approval:  ApprovalNode,
+  trigger:                  TriggerNode,
+  llm:                      LLMNode,
+  transform:                TransformNode,
+  condition:                ConditionNode,
+  action:                   ActionNode,
+  fork:                     ForkNode,
+  join:                     JoinNode,
+  approval:                 ApprovalNode,
+  'image:vision-analyze':   VisionNode,
 } as const;

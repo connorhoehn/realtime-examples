@@ -20,6 +20,7 @@ const OUTPUT_HANDLES: Record<NodeType, readonly string[] | 'fork'> = {
   fork: 'fork', // dynamic: 'branch-0'..'branch-(N-1)'
   join: ['out'],
   approval: ['approved', 'rejected'],
+  'image:vision-analyze': ['out'],
 };
 
 /** Valid input handle ids for each node type. `null` means the type has no input. */
@@ -32,6 +33,7 @@ const INPUT_HANDLES: Record<NodeType, readonly string[] | 'join' | null> = {
   fork: ['in'],
   join: 'join', // dynamic: 'in-0'..'in-(N-1)'
   approval: ['in'],
+  'image:vision-analyze': ['in'],
 };
 
 // ---------------------------------------------------------------------------

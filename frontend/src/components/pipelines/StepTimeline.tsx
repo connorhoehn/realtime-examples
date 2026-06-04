@@ -35,25 +35,27 @@ export interface StepTimelineProps {
 // ---------------------------------------------------------------------------
 
 const NODE_TYPE_COLORS: Record<NodeType, string> = {
-  trigger:   '#6b7280', // gray
-  llm:       '#2563eb', // blue
-  transform: '#16a34a', // green
-  condition: '#ca8a04', // yellow
-  action:    '#7c3aed', // purple
-  fork:      '#6b7280', // gray (structural)
-  join:      '#6b7280', // gray (structural)
-  approval:  '#ea580c', // orange
+  trigger:                '#6b7280', // gray
+  llm:                    '#2563eb', // blue
+  transform:              '#16a34a', // green
+  condition:              '#ca8a04', // yellow
+  action:                 '#7c3aed', // purple
+  fork:                   '#6b7280', // gray (structural)
+  join:                   '#6b7280', // gray (structural)
+  approval:               '#ea580c', // orange
+  'image:vision-analyze': '#0d9488', // teal
 };
 
 const NODE_TYPE_COLORS_LIGHT: Record<NodeType, string> = {
-  trigger:   '#d1d5db',
-  llm:       '#93c5fd',
-  transform: '#86efac',
-  condition: '#fde047',
-  action:    '#c4b5fd',
-  fork:      '#d1d5db',
-  join:      '#d1d5db',
-  approval:  '#fdba74',
+  trigger:                '#d1d5db',
+  llm:                    '#93c5fd',
+  transform:              '#86efac',
+  condition:              '#fde047',
+  action:                 '#c4b5fd',
+  fork:                   '#d1d5db',
+  join:                   '#d1d5db',
+  approval:               '#fdba74',
+  'image:vision-analyze': '#5eead4',
 };
 
 // ---------------------------------------------------------------------------

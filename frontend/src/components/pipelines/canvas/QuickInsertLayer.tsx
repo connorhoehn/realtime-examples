@@ -21,7 +21,7 @@ export default function QuickInsertLayer({
     const onKey = (e: KeyboardEvent) => {
       if (isEditableTarget(e.target)) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (/^[1-8]$/.test(e.key)) {
+      if (/^[1-9]$/.test(e.key)) {
         const idx = Number(e.key) - 1;
         const entry = PALETTE_ITEMS[idx];
         if (!entry) return;

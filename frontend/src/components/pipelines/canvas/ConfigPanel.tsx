@@ -34,6 +34,7 @@ import ActionConfig from '../nodes/action/ActionConfig';
 import ForkConfig from '../nodes/fork/ForkConfig';
 import JoinConfig from '../nodes/join/JoinConfig';
 import ApprovalConfig from '../nodes/approval/ApprovalConfig';
+import VisionConfig from '../nodes/vision/VisionConfig';
 import docsContent from '../nodes/docsContent';
 
 // ---------------------------------------------------------------------------
@@ -80,6 +81,11 @@ const TYPE_META: Record<NodeType, { icon: string; name: string; docs: string }> 
     icon: '✅',
     name: 'Approval',
     docs: 'Pause the pipeline and wait for a human to approve or reject. Supports n-of-m approvers and timeout fallbacks.',
+  },
+  'image:vision-analyze': {
+    icon: '📷',
+    name: 'Vision',
+    docs: 'Analyze an image with a multimodal LLM. Pulls bytes from the pipeline-images blob store by jsonpath, calls the Anthropic Messages API, and emits the structured result.',
   },
 };
 
@@ -277,6 +283,7 @@ const CONFIGS: Record<NodeType, AnyConfig> = {
   fork: ForkConfig as unknown as AnyConfig,
   join: JoinConfig as unknown as AnyConfig,
   approval: ApprovalConfig as unknown as AnyConfig,
+  'image:vision-analyze': VisionConfig as unknown as AnyConfig,
 };
 
 function renderConfig(

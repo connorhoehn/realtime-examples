@@ -63,6 +63,12 @@ const CATEGORIES: PaletteCategory[] = [
     ],
   },
   {
+    name: 'Vision',
+    items: [
+      { type: 'image:vision-analyze', icon: '📷', name: 'Vision', description: 'Analyze an image with a multimodal LLM' },
+    ],
+  },
+  {
     name: 'Human',
     items: [
       { type: 'approval', icon: '✅', name: 'Approval', description: 'Wait for a human decision' },
@@ -72,7 +78,7 @@ const CATEGORIES: PaletteCategory[] = [
 
 /**
  * Flat ordered list of palette items in the same order they appear in the
- * sidebar. The 1-8 keyboard shortcut maps `digit (key - 1)` → this array.
+ * sidebar. The 1-9 keyboard shortcut maps `digit (key - 1)` → this array.
  * Exported so PipelineCanvas can import it without re-flattening categories.
  */
 export const PALETTE_ITEMS: ReadonlyArray<{ type: NodeType; name: string }> =
@@ -212,7 +218,7 @@ export default function NodePalette({ disabledTypes = [] }: NodePaletteProps) {
               {cat.items.map((item) => {
                 const isDisabled = disabledSet.has(item.type);
                 const isHovered = hoveredType === item.type && !isDisabled;
-                // Map back to the flat ordered list to compute the 1-8 shortcut
+                // Map back to the flat ordered list to compute the 1-9 shortcut
                 // digit so the visible number always matches the keyboard.
                 const flatIdx = PALETTE_ITEMS.findIndex((p) => p.type === item.type);
                 const shortcutDigit = flatIdx >= 0 && flatIdx < 9 ? flatIdx + 1 : null;
@@ -306,7 +312,7 @@ export default function NodePalette({ disabledTypes = [] }: NodePaletteProps) {
           ))
         )}
       </div>
-      <div style={footerStyle}>Press 1–8 to insert at center</div>
+      <div style={footerStyle}>Press 1–9 to insert at center</div>
     </div>
   );
 }

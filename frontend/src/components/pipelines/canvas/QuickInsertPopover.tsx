@@ -58,6 +58,7 @@ const ITEMS: QuickInsertItem[] = [
   { type: 'join',      icon: '🔗', name: 'Join',      description: 'Combine parallel branches' },
   { type: 'action',    icon: '🎯', name: 'Action',    description: 'Produce a side effect' },
   { type: 'approval',  icon: '✅', name: 'Approval',  description: 'Wait for a human decision' },
+  { type: 'image:vision-analyze', icon: '📷', name: 'Vision', description: 'Analyze an image with a multimodal LLM' },
 ];
 
 function matches(item: QuickInsertItem, query: string): boolean {

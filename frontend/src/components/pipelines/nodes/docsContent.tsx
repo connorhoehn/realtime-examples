@@ -187,6 +187,40 @@ const docsContent: Record<NodeType, ReactNode> = {
       <p>Two output handles: <code>approved</code> and <code>rejected</code>. The flow resumes down the matching branch.</p>
     </>
   ),
+
+  // -------------------------------------------------------------------------
+  // Vision
+  // -------------------------------------------------------------------------
+  'image:vision-analyze': (
+    <>
+      <h4>What it does</h4>
+      <p>Calls the Anthropic Messages API with an image content block and returns either a freeform caption or a structured JSON object validated against your schema.</p>
+
+      <h4>Where the image comes from</h4>
+      <p>The node does NOT carry image bytes. The <code>imageRefPath</code> is a JSONPath into pipeline context. The value at that path must be either:</p>
+      <ul>
+        <li>a string imageId (e.g. <code>"img_abc"</code>), or</li>
+        <li>an object with an <code>imageId</code> field (e.g. <code>&#123; imageId: "img_abc" &#125;</code>)</li>
+      </ul>
+      <p>Upload images via <code>POST /api/images</code> first; that route returns an <code>imageId</code> the rest of the pipeline can reference.</p>
+
+      <h4>Caption mode vs extract mode</h4>
+      <ul>
+        <li><strong>Caption</strong> (no output schema) — freeform analysis text on the result's <code>caption</code> field.</li>
+        <li><strong>Extract</strong> (with schema) — strict JSON object on the result's <code>extracted</code> field. The system prompt is augmented with schema instructions; a single corrective retry fires on malformed output.</li>
+      </ul>
+
+      <h4>Events emitted</h4>
+      <ul>
+        <li><code>pipeline:image:vision:started</code> — when the call begins.</li>
+        <li><code>pipeline:image:vision:analyzed</code> — on success; carries the full result + usage tokens + cost.</li>
+        <li><code>pipeline:image:vision:failed</code> — on any failure path with a typed <code>reason</code>.</li>
+      </ul>
+
+      <h4>Operator notes</h4>
+      <p>Requires <code>ANTHROPIC_API_KEY</code> on platform-api. See <code>docs/vision-PROVISIONING.md</code> for the two DDB tables.</p>
+    </>
+  ),
 };
 
 export default docsContent;

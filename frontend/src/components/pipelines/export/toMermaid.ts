@@ -39,6 +39,7 @@ const TYPE_PREFIX: Record<string, string> = {
   fork: 'f',
   join: 'j',
   approval: 'ap',
+  'image:vision-analyze': 'vis',
 };
 
 const TYPE_ICON: Record<string, string> = {
@@ -50,6 +51,7 @@ const TYPE_ICON: Record<string, string> = {
   fork: '🔀',
   join: '🔗',
   approval: '✋',
+  'image:vision-analyze': '📷',
 };
 
 // ---------------------------------------------------------------------------
@@ -77,6 +79,7 @@ const TYPE_DISPLAY: Record<string, string> = {
   fork: 'Fork',
   join: 'Join',
   approval: 'Approval',
+  'image:vision-analyze': 'Vision',
 };
 
 function labelFor(node: PipelineNode): string {
@@ -117,6 +120,9 @@ function labelFor(node: PipelineNode): string {
       break;
     case 'join':
       hint = node.data.mode;
+      break;
+    case 'image:vision-analyze':
+      hint = node.data.outputSchema ? 'extract' : 'caption';
       break;
   }
 
