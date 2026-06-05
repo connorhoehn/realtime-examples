@@ -1,0 +1,376 @@
+// Direct port of live-video-streaming/ui/src/routes/hangout/HangoutRoom.tsx
+// adapted for the gateway:
+//   - identity from useIdentityContext (real userId + displayName, not
+//     `user-${random}`)
+//   - auth via gatewayApi (sibling) which routes through platform-api
+//     instead of the SFU admin-bearer
+//   - error surface via gateway ToastProvider
+//   - return-on-leave navigates back to / (gateway home), not /hangout
+//
+// Mount at /hangout-direct/:arn. Self-contained — no overlay, no call
+// invite signaling. The user joins by URL, exactly as the LVS app does.
+
+import type { ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useNavigate, useParams } from 'react-router';
+import {
+  HangoutLayout,
+  HangoutPreJoinShell,
+  HangoutRoomHeader,
+  MediaControlsBar,
+  type HangoutLayoutParticipant,
+  type HangoutPhase as ComposeHangoutPhase,
+  type PreJoinReadyState,
+  type PreJoinRosterEntry,
+} from '@connorhoehn/ui-components/video';
+import { Avatar } from '@connorhoehn/ui-components';
+import {
+  useLVSHangout,
+  type HangoutConnectionState,
+  type HangoutParticipant,
+} from '@connorhoehn/realtime-modules/client/video';
+
+import { useIdentityContext } from '../../../contexts/IdentityContext';
+import { usePreJoinCamera } from '../../../hooks/usePreJoinCamera';
+import { useToast } from '../../shared/ToastProvider';
+import { channelReady, joinHangout, listChannels } from './gatewayApi';
+
+interface SessionTicket {
+  stageToken: string;
+  participantId: string;
+}
+
+function mapPhase(state: HangoutConnectionState): ComposeHangoutPhase {
+  switch (state) {
+    case 'idle': return 'idle';
+    case 'connecting': return 'joining';
+    case 'connected': return 'joined';
+    case 'reconnecting': return 'reconnecting';
+    case 'failed': return 'failed';
+    default: return 'idle';
+  }
+}
+
+function formatElapsed(joinedAtMs: number, nowMs: number): string {
+  const sec = Math.max(0, Math.floor((nowMs - joinedAtMs) / 1000));
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = sec % 60;
+  if (h > 0) return `${h}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+  return `${m}:${s.toString().padStart(2, '0')}`;
+}
+
+function projectToLayoutShape(p: HangoutParticipant): HangoutLayoutParticipant {
+  const isLocal = p.isLocal;
+  const displayName = isLocal
+    ? (p.displayName || 'You')
+    : (p.displayName || p.participantId.slice(0, 8));
+  const stream = p.streams[0];
+  const screen = p.screenStream;
+  let videoElement: ReactNode;
+  if (stream) {
+    videoElement = (
+      <video
+        autoPlay
+        playsInline
+        muted={isLocal}
+        ref={(el) => { if (el && el.srcObject !== stream) el.srcObject = stream; }}
+        className={`w-full h-full object-cover ${isLocal ? 'scale-x-[-1]' : ''}`}
+      />
+    );
+  } else {
+    videoElement = (
+      <div className="w-full h-full grid place-items-center bg-slate-800">
+        <Avatar name={displayName} size={64} />
+      </div>
+    );
+  }
+  const screenElement: ReactNode | undefined = screen ? (
+    <video
+      autoPlay
+      playsInline
+      muted={isLocal}
+      ref={(el) => { if (el && el.srcObject !== screen) el.srcObject = screen; }}
+      className="w-full h-full object-contain bg-black"
+    />
+  ) : undefined;
+  return {
+    id: p.participantId,
+    displayName,
+    isLocal,
+    isMuted: !p.hasAudio,
+    videoElement,
+    screenElement,
+  };
+}
+
+let pendingIntent: { audio: boolean; video: boolean } | null = null;
+function setPendingIntent(v: { audio: boolean; video: boolean } | null) { pendingIntent = v; }
+
+export function HangoutRoom() {
+  const { arn = '' } = useParams<{ arn: string }>();
+  const navigate = useNavigate();
+  const { toast } = useToast();
+  const identity = useIdentityContext();
+
+  const [channelName, setChannelName] = useState<string>('');
+  const [recordingEnabled, setRecordingEnabled] = useState<boolean>(false);
+  useEffect(() => {
+    if (!arn) return;
+    let cancelled = false;
+    listChannels()
+      .then((list) => {
+        if (cancelled) return;
+        const ch = list.find((c) => c.arn === arn);
+        setChannelName(ch?.name || arn.split('/').pop() || arn);
+        setRecordingEnabled(!!ch?.recordingConfiguration?.enabled);
+      })
+      .catch(() => { /* header falls back to the arn slug */ });
+    return () => { cancelled = true; };
+  }, [arn]);
+
+  const cam = usePreJoinCamera(true);
+
+  const [readyState, setReadyState] = useState<PreJoinReadyState>('empty');
+  const [readyParticipants, setReadyParticipants] = useState<PreJoinRosterEntry[]>([]);
+  const [readyLoading, setReadyLoading] = useState<boolean>(true);
+  useEffect(() => {
+    if (!arn) return;
+    let cancelled = false;
+    let timer: number | null = null;
+    const poll = async () => {
+      try {
+        const snap = await channelReady(arn);
+        if (cancelled) return;
+        const next: PreJoinRosterEntry[] = (snap.participants || []).map((p) => ({
+          participantId: p.participantId,
+          ready: !!p.ready,
+          kinds: p.kinds,
+        }));
+        setReadyParticipants(next);
+        const total = next.length;
+        const liveCount = next.filter((p) => p.ready).length;
+        if (total === 0) setReadyState('empty');
+        else if (liveCount < total) setReadyState('pending');
+        else setReadyState('ready');
+      } catch { /* transient; keep last state */ }
+      finally { if (!cancelled) setReadyLoading(false); }
+    };
+    void poll();
+    timer = window.setInterval(poll, 3000);
+    return () => {
+      cancelled = true;
+      if (timer !== null) window.clearInterval(timer);
+    };
+  }, [arn]);
+
+  const [ticket, setTicket] = useState<SessionTicket | null>(null);
+  const [joinError, setJoinError] = useState<string | null>(null);
+  const handleJoin = useCallback(async (intent: { audio: boolean; video: boolean }) => {
+    if (!arn || ticket) return;
+    setJoinError(null);
+    try {
+      const r = await joinHangout(
+        arn,
+        {
+          userId: identity.userId,
+          displayName: identity.displayName,
+          role: 'publisher',
+        },
+        identity.idToken,
+      );
+      setTicket({ stageToken: r.token, participantId: r.participantId });
+      setPendingIntent(intent);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setJoinError(`Couldn't join: ${msg}`);
+      toast(`Couldn't join: ${msg}`, { type: 'error' });
+    }
+  }, [arn, ticket, identity.userId, identity.displayName, identity.idToken, toast]);
+
+  const handleCancel = useCallback(() => navigate('/'), [navigate]);
+
+  if (!ticket) {
+    return (
+      <HangoutPreJoinShell
+        channelName={channelName || arn}
+        previewStream={cam.stream}
+        permission={cam.permission}
+        permissionMessage={cam.errorMessage}
+        audioEnabled={cam.audioEnabled}
+        videoEnabled={cam.videoEnabled}
+        onToggleAudio={cam.toggleAudio}
+        onToggleVideo={cam.toggleVideo}
+        onRetryPermission={cam.retry}
+        participants={readyParticipants}
+        readyState={readyState}
+        readyLoading={readyLoading}
+        onJoin={handleJoin}
+        onCancel={handleCancel}
+        subtitleOverride={joinError ?? undefined}
+      />
+    );
+  }
+
+  return (
+    <InCall
+      arn={arn}
+      ticket={ticket}
+      channelName={channelName || arn}
+      recordingEnabled={recordingEnabled}
+      initialIntent={pendingIntent}
+      identityUserId={identity.userId}
+      identityDisplayName={identity.displayName}
+      identityIdToken={identity.idToken}
+      onLeave={() => {
+        setTicket(null);
+        setPendingIntent(null);
+        navigate('/');
+      }}
+    />
+  );
+}
+
+function InCall({
+  arn,
+  ticket,
+  channelName,
+  recordingEnabled,
+  initialIntent,
+  identityUserId,
+  identityDisplayName,
+  identityIdToken,
+  onLeave,
+}: {
+  arn: string;
+  ticket: SessionTicket;
+  channelName: string;
+  recordingEnabled: boolean;
+  initialIntent: { audio: boolean; video: boolean } | null;
+  identityUserId: string;
+  identityDisplayName: string;
+  identityIdToken: string | null;
+  onLeave: () => void;
+}) {
+  const hangout = useLVSHangout({
+    stageToken: ticket.stageToken,
+    participantId: ticket.participantId,
+    userId: identityUserId,
+    getAuthToken: async () => {
+      // Mid-call token refresh — re-mint a participant token for the
+      // same arn+identity. participantId is stable so subscribers don't
+      // see a phantom rejoin.
+      const r = await joinHangout(
+        arn,
+        { userId: identityUserId, displayName: identityDisplayName, role: 'publisher' },
+        identityIdToken,
+      );
+      return r.token;
+    },
+  });
+
+  const [intentApplied, setIntentApplied] = useState(false);
+  useEffect(() => {
+    if (intentApplied) return;
+    if (!hangout.isJoined) return;
+    if (initialIntent && initialIntent.audio === false) hangout.toggleMute(true);
+    if (initialIntent && initialIntent.video === false) hangout.toggleCamera(true);
+    setIntentApplied(true);
+  }, [hangout, initialIntent, intentApplied]);
+
+  const [audioOn, setAudioOn] = useState<boolean>(initialIntent?.audio ?? true);
+  const handleToggleAudio = useCallback(() => {
+    const next = !audioOn;
+    hangout.toggleMute(!next);
+    setAudioOn(next);
+  }, [audioOn, hangout]);
+  const handleToggleVideo = useCallback(() => {
+    hangout.toggleCamera(hangout.isCameraEnabled);
+  }, [hangout]);
+  const handleToggleScreenShare = useCallback(() => {
+    if (hangout.isScreenSharing) hangout.stopScreenShare();
+    else void hangout.startScreenShare();
+  }, [hangout]);
+  const handleLeave = useCallback(() => {
+    hangout.leave();
+    onLeave();
+  }, [hangout, onLeave]);
+
+  const [joinedAt, setJoinedAt] = useState<number | null>(null);
+  const [, forceTick] = useState(0);
+  useEffect(() => {
+    if (hangout.connectionState === 'connected' && joinedAt === null) {
+      setJoinedAt(Date.now());
+    }
+  }, [hangout.connectionState, joinedAt]);
+  useEffect(() => {
+    if (joinedAt === null) return;
+    const id = window.setInterval(() => forceTick((n) => (n + 1) % 1_000_000), 1000);
+    return () => window.clearInterval(id);
+  }, [joinedAt]);
+  const elapsedLabel = joinedAt !== null ? formatElapsed(joinedAt, Date.now()) : undefined;
+
+  const tiles = useMemo<HangoutLayoutParticipant[]>(
+    () => hangout.participants.map(projectToLayoutShape),
+    [hangout.participants],
+  );
+
+  const remoteCount = useMemo(
+    () => hangout.participants.filter((p) => !p.isLocal).length,
+    [hangout.participants],
+  );
+
+  return (
+    <div className="flex flex-col h-full min-h-0 bg-slate-50 text-slate-900">
+      <HangoutRoomHeader
+        channelName={channelName}
+        subtitle={remoteCount === 0
+          ? 'Waiting for others to join…'
+          : remoteCount === 1
+            ? '1 other in the call'
+            : `${remoteCount} others in the call`}
+        recording={recordingEnabled
+          ? { armed: true, active: hangout.isJoined }
+          : undefined}
+        elapsedLabel={elapsedLabel}
+        phase={mapPhase(hangout.connectionState)}
+      />
+
+      <div className="relative flex-1 min-h-0 p-4">
+        <HangoutLayout
+          participants={tiles}
+          localParticipant={null}
+          className="h-full"
+        />
+        {hangout.error && (
+          <div className="absolute inset-x-0 top-2 mx-auto w-fit max-w-2xl rounded-lg bg-red-600/95 px-4 py-2 text-sm text-white shadow">
+            {hangout.error}
+          </div>
+        )}
+        {!hangout.error && hangout.connectionState === 'reconnecting' && (
+          <div className="absolute inset-x-0 top-2 mx-auto w-fit rounded-full bg-amber-500/90 px-4 py-1.5 text-xs font-medium text-amber-950 shadow">
+            <span className="mr-2 inline-block h-2 w-2 animate-pulse rounded-full bg-amber-700 align-middle" />
+            Reconnecting…
+          </div>
+        )}
+        {!hangout.error && hangout.connectionState === 'failed' && (
+          <div className="absolute inset-x-0 top-2 mx-auto w-fit max-w-2xl rounded-lg bg-red-600/95 px-4 py-2 text-sm text-white shadow">
+            Connection failed — leave and rejoin from the lobby.
+          </div>
+        )}
+      </div>
+
+      <MediaControlsBar
+        audioOn={audioOn}
+        videoOn={hangout.isCameraEnabled}
+        screenSharing={hangout.isScreenSharing}
+        onToggleAudio={handleToggleAudio}
+        onToggleVideo={handleToggleVideo}
+        onToggleScreenShare={handleToggleScreenShare}
+        onLeave={handleLeave}
+      />
+    </div>
+  );
+}
+
+export default HangoutRoom;

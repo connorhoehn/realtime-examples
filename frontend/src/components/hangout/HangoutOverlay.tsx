@@ -31,7 +31,6 @@ import {
   useMuteWhileTalking,
   StreamVideo,
   AutoplayGate,
-  RemoteTileSlot,
   CallingStatusPill,
   ReconnectingBanner,
   MuteWhileTalkingToast,
@@ -175,50 +174,6 @@ function composeRingingLabel(names: string[]): string {
   if (names.length === 1) return names[0];
   if (names.length === 2) return `${names[0]} & ${names[1]}`;
   return `${names.length} people`;
-}
-
-/**
- * Hidden <audio> element bound to a remote participant's MediaStream.
- * Renders alongside (not inside) the visual `<RemoteTileSlot>` so the
- * audio track plays the moment its RTP arrives — independent of the
- * 5-15s wait for the first decoded video frame that gates the visual
- * swap from avatar → <video>.
- *
- * The audio element only consumes audio tracks from the bound
- * MediaStream; video tracks present on the same stream are ignored at
- * the element level, so this doesn't double-render or fight with the
- * sibling <video> inside <StreamVideo>.
- *
- * LVS parity (2026-06-05): the LVS reference UI achieves the same
- * outcome by always rendering `<video srcObject={stream} autoPlay>`
- * even when no video frames have arrived. We keep the avatar UX
- * (people prefer it to a black box) but smuggle the audio in via this
- * parallel attachment.
- */
-function RemoteAudioAttachment({ stream }: { stream: MediaStream | undefined }) {
-  const ref = useRef<HTMLAudioElement>(null);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    if (!stream) {
-      if (el.srcObject) el.srcObject = null;
-      return;
-    }
-    if (el.srcObject !== stream) el.srcObject = stream;
-    // Force play — autoPlay+playsInline alone can still be blocked
-    // on browsers that gate non-muted playback on user gesture. The
-    // hangout open path is itself user-initiated, so the gesture
-    // requirement is satisfied; this just hardens the call when the
-    // element rebinds mid-call (e.g. on stream identity change).
-    const result = el.play();
-    if (result && typeof result.catch === 'function') {
-      result.catch(() => {
-        // Autoplay rejected (e.g. background tab). The hangout's
-        // foreground gesture will retry on the next user interaction.
-      });
-    }
-  }, [stream]);
-  return <audio ref={ref} autoPlay playsInline style={{ display: 'none' }} />;
 }
 
 function HangoutSession({
@@ -707,8 +662,19 @@ function HangoutSession({
   const layoutLocal = useMemo<HangoutLayoutParticipant | null>(() => {
     if (!localMember) return null;
     const stream = localMember.streams[0];
+    // Direct LVS port: bare <video srcObject> with self-mirror via
+    // scale-x-[-1], muted locally to avoid feedback. No autoplay gate
+    // needed for the local tile (self-originated stream is allowed).
     const videoElement = isCameraOn && stream
-      ? <StreamVideo stream={stream} muted />
+      ? (
+        <video
+          autoPlay
+          playsInline
+          muted
+          ref={(el) => { if (el && el.srcObject !== stream) el.srcObject = stream; }}
+          className="w-full h-full object-cover scale-x-[-1]"
+        />
+      )
       : (
         <div className="flex items-center justify-center w-full h-full bg-[var(--color-surface-inset,#0f172a)]">
           <Avatar name={displayName} size={96} />
@@ -753,49 +719,33 @@ function HangoutSession({
         remotes: remoteMembers.map(m => ({ id: m.memberId ?? m.participantId, displayName: m.displayName, userId: m.userId })),
       });
       return remoteMembers.map(m => {
-        // Display name + mute/cam state come from lvs-react v0.3.0's
-        // server-arbitrated SessionMember + SessionTrack (driven by the
-        // SFU's producer-state stream over stage-WS). No FE app-signal
-        // broadcast required — see header comment above.
         const audioTrack = m.tracks.find(t => t.kind === 'audio');
-        const videoTrack = m.tracks.find(t => t.kind === 'video');
-        // LVS-parity (2026-06-05): derive cameraOn from track existence,
-        // NOT from `videoTrack.muted`. Inbound WebRTC tracks arrive with
-        // `muted: true` until RTP decoding starts; reading `.muted` here
-        // makes cameraOn permanently false for the brief decode-startup
-        // window, so RemoteTileSlot renders the avatar even when the
-        // stream is alive. RemoteTileSlot has its own `useTrackStateBump`
-        // that re-renders when the underlying MediaStreamTrack's `mute`/
-        // `unmute` events fire — let that drive the live-vs-avatar swap
-        // internally. We just gate on "is a video track present at all".
-        const cameraOn = Boolean(videoTrack);
-        // LVS-parity fix (2026-06-05): RemoteTileSlot renders an avatar
-        // div with NO srcObject attached when streamHasUsableVideo is
-        // false (i.e. video track exists but hasn't decoded its first
-        // frame yet). That swallows ALL stream playback — including
-        // audio — for the entire 5-15s window between subscribe and
-        // first decoded video frame. The LVS reference UI avoids this
-        // by always attaching <video srcObject={stream}> when stream
-        // exists; the video element happily plays audio + shows a
-        // black frame until video decodes.
-        //
-        // Minimal-impact fix: render a hidden <audio> element in
-        // parallel with RemoteTileSlot. The audio element binds the
-        // same MediaStream and plays the audio track immediately
-        // (ignoring the video tracks). The visible RemoteTileSlot
-        // still controls the avatar↔video swap as before.
+        const stream = m.streams[0];
+        const name = m.displayName || safeDisplayName(undefined, m.userId);
+        // Direct LVS port (2026-06-05): always render <video srcObject>
+        // when stream exists — no streamHasUsableVideo gating. Audio
+        // plays through this element from the moment RTP arrives;
+        // video paints black until the decoder produces a frame.
+        // Matches live-video-streaming/ui/.../HangoutRoom.tsx exactly.
+        const videoElement = stream
+          ? (
+            <video
+              autoPlay
+              playsInline
+              ref={(el) => { if (el && el.srcObject !== stream) el.srcObject = stream; }}
+              className="w-full h-full object-cover"
+            />
+          )
+          : (
+            <div className="w-full h-full grid place-items-center bg-[var(--color-surface-inset,#0f172a)]">
+              <Avatar name={name} size={64} />
+            </div>
+          );
         return {
           id: m.participantId,
-          displayName: m.displayName || safeDisplayName(undefined, m.userId),
+          displayName: name,
           isMuted: audioTrack ? audioTrack.muted : true,
-          videoElement: (<>
-            <RemoteAudioAttachment stream={m.streams[0]} />
-            <RemoteTileSlot
-              stream={m.streams[0]}
-              displayName={m.displayName || safeDisplayName(undefined, m.userId)}
-              cameraOn={cameraOn}
-            />
-          </>),
+          videoElement,
         };
       });
     },

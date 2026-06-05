@@ -96,6 +96,7 @@ const CapabilityDemoPage = lazy(() => import('../pages/CapabilityDemoPage').then
 const CollabDocDemoPage = lazy(() => import('../pages/CollabDocDemoPage').then(m => ({ default: m.CollabDocDemoPage })));
 const PipelineDemoPage = lazy(() => import('../pages/PipelineDemoPage').then(m => ({ default: m.PipelineDemoPage })));
 const HangoutDemoPage = lazy(() => import('../pages/HangoutDemoPage').then(m => ({ default: m.HangoutDemoPage })));
+const LvsPortHangoutRoom = lazy(() => import('../components/hangout/lvs-port/HangoutRoom').then(m => ({ default: m.HangoutRoom })));
 const RecordingsPage = lazy(() => import('../pages/RecordingsPage').then(m => ({ default: m.RecordingsPage })));
 const RoomsPage = lazy(() => import('../pages/RoomsPage').then(m => ({ default: m.RoomsPage })));
 const RoomAdminPage = lazy(() => import('../pages/RoomAdminPage').then(m => ({ default: m.RoomAdminPage })));
@@ -653,6 +654,16 @@ function GatewayDemo({
               <Route path="/hangout-demo" element={
                 <ErrorBoundary name="HangoutDemo">
                   <HangoutDemoPage />
+                </ErrorBoundary>
+              } />
+              {/* Direct port of the LVS reference hangout UI — same
+                  HangoutPreJoinShell + InCall pattern as
+                  live-video-streaming/ui/src/routes/hangout/HangoutRoom.tsx,
+                  adapted for gateway identity + auth. Bypasses the
+                  call-invite overlay so you can join by URL. */}
+              <Route path="/hangout-direct/:arn" element={
+                <ErrorBoundary name="LvsPortHangoutRoom">
+                  <LvsPortHangoutRoom />
                 </ErrorBoundary>
               } />
               <Route path="/rooms" element={
