@@ -722,20 +722,19 @@ function HangoutSession({
         const audioTrack = m.tracks.find(t => t.kind === 'audio');
         const stream = m.streams[0];
         const name = m.displayName || safeDisplayName(undefined, m.userId);
-        // Direct LVS port (2026-06-05): always render <video srcObject>
-        // when stream exists — no streamHasUsableVideo gating. Audio
-        // plays through this element from the moment RTP arrives;
-        // video paints black until the decoder produces a frame.
-        // Matches live-video-streaming/ui/.../HangoutRoom.tsx exactly.
+        // Remote camera tiles are NOT muted (we want audio to play),
+        // which means Chrome/Safari can refuse the initial autoplay
+        // when the user joins from a background tab or — most
+        // commonly — an incognito window where engagement is zero.
+        // The video element shows a permanently black rectangle in
+        // that state even though tracks are bound. Wrapping in
+        // <AutoplayGate> surfaces a recovery chip the first time
+        // autoplay is rejected and runs document.querySelectorAll
+        // ('video').play() on click, so every paused tile resumes
+        // with a single tap. Bare <video> kept as the fallback for
+        // the no-stream case (renders an Avatar placeholder).
         const videoElement = stream
-          ? (
-            <video
-              autoPlay
-              playsInline
-              ref={(el) => { if (el && el.srcObject !== stream) el.srcObject = stream; }}
-              className="w-full h-full object-cover"
-            />
-          )
+          ? <AutoplayGate stream={stream} className="w-full h-full object-cover" />
           : (
             <div className="w-full h-full grid place-items-center bg-[var(--color-surface-inset,#0f172a)]">
               <Avatar name={name} size={64} />
