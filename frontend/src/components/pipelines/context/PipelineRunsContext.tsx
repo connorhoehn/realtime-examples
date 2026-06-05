@@ -900,17 +900,28 @@ export function reduceEvent(
       if (typeof ev.stepId !== 'string') return state;
       const run = state[runId];
       if (!run) return state;
-      const next = withStep(run, ev.stepId, (prev) => ({
-        ...prev,
-        nodeId: ev.stepId,
-        vision: {
-          imageId: ev.imageId,
-          visionModel: ev.visionModel,
-          hasSchema: !!ev.hasSchema,
-          response: '',
-          tokensSeen: 0,
-        },
-      }));
+      const next = withStep(run, ev.stepId, (prev) => {
+        // Preserve any tokens/response a late-arriving started would
+        // otherwise wipe (audit wave 9, finding #4 — started can land
+        // after the first token in the reconnect / replay paths).
+        // On a clean re-run, prev.vision is undefined and we start fresh.
+        const preservedResponse = prev.vision?.response ?? '';
+        const preservedTokens = prev.vision?.tokensSeen ?? 0;
+        return {
+          ...prev,
+          nodeId: ev.stepId,
+          vision: {
+            imageId: ev.imageId,
+            visionModel: ev.visionModel,
+            hasSchema: !!ev.hasSchema,
+            response: preservedResponse,
+            tokensSeen: preservedTokens,
+            // Critically: do NOT carry over a stale `failure` or
+            // `analyzed: true` from a prior attempt. A new started
+            // means a new attempt — those terminal flags reset.
+          },
+        };
+      });
       return { ...state, [runId]: next };
     }
     case 'pipeline.image.vision.token': {

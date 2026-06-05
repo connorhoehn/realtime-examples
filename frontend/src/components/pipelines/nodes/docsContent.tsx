@@ -194,7 +194,7 @@ const docsContent: Record<NodeType, ReactNode> = {
   'image:vision-analyze': (
     <>
       <h4>What it does</h4>
-      <p>Calls the Anthropic Messages API with an image content block and returns either a freeform caption or a structured JSON object validated against your schema.</p>
+      <p>Spawns the Claude Code CLI to analyze an image file and returns either a freeform caption or a structured JSON object validated against your schema. The CLI streams tokens, which surface on the canvas footer as the response builds.</p>
 
       <h4>Where the image comes from</h4>
       <p>The node does NOT carry image bytes. The <code>imageRefPath</code> is a JSONPath into pipeline context. The value at that path must be either:</p>
@@ -202,7 +202,7 @@ const docsContent: Record<NodeType, ReactNode> = {
         <li>a string imageId (e.g. <code>"img_abc"</code>), or</li>
         <li>an object with an <code>imageId</code> field (e.g. <code>&#123; imageId: "img_abc" &#125;</code>)</li>
       </ul>
-      <p>Upload images via <code>POST /api/images</code> first; that route returns an <code>imageId</code> the rest of the pipeline can reference.</p>
+      <p>Upload images via <code>POST /api/images</code> first; that route returns an <code>imageId</code> the rest of the pipeline can reference. The Run modal does this automatically for manual triggers.</p>
 
       <h4>Caption mode vs extract mode</h4>
       <ul>
@@ -213,12 +213,13 @@ const docsContent: Record<NodeType, ReactNode> = {
       <h4>Events emitted</h4>
       <ul>
         <li><code>pipeline:image:vision:started</code> — when the call begins.</li>
+        <li><code>pipeline:image:vision:token</code> — per-chunk text delta as the CLI streams; drives the live response preview.</li>
         <li><code>pipeline:image:vision:analyzed</code> — on success; carries the full result + usage tokens + cost.</li>
-        <li><code>pipeline:image:vision:failed</code> — on any failure path with a typed <code>reason</code>.</li>
+        <li><code>pipeline:image:vision:failed</code> — on any failure path with a typed <code>reason</code> + CLI stderr in <code>error</code>.</li>
       </ul>
 
       <h4>Operator notes</h4>
-      <p>Requires <code>ANTHROPIC_API_KEY</code> on platform-api. See <code>docs/vision-PROVISIONING.md</code> for the two DDB tables.</p>
+      <p>Requires the Claude Code CLI on platform-api's PATH (inherits the operator's OAuth session — no API key needed). See <code>docs/vision-PROVISIONING.md</code> for DDB provisioning + CLI auth troubleshooting.</p>
     </>
   ),
 };

@@ -175,4 +175,71 @@ describe('PipelineRunsContext reducer — pipeline.image.vision.* events', () =>
     });
     expect(after).toBe(initial);
   });
+
+  // Audit wave 9 — regression freeze for the started-after-token race.
+  // In reconnect/replay paths tokens can arrive before started; the
+  // reducer used to wipe accumulated tokens when started landed late.
+  test('started after token preserves the accumulated response', () => {
+    let s = reduceEvent(baseState(), 'pipeline.image.vision.token', {
+      runId: RUN_ID, stepId: STEP_ID, pipelineId: PIPELINE_ID,
+      imageId: IMAGE_ID, seq: 1, delta: 'Hello', accumulated: 'Hello', at: NOW,
+    });
+    s = reduceEvent(s, 'pipeline.image.vision.token', {
+      runId: RUN_ID, stepId: STEP_ID, pipelineId: PIPELINE_ID,
+      imageId: IMAGE_ID, seq: 2, delta: ' world', accumulated: 'Hello world', at: NOW,
+    });
+    // Now started lands LATE — should not blow away the tokens.
+    s = reduceEvent(s, 'pipeline.image.vision.started', {
+      runId: RUN_ID, stepId: STEP_ID, pipelineId: PIPELINE_ID,
+      imageId: IMAGE_ID, visionModel: 'sonnet', hasSchema: false, at: NOW,
+    });
+    const v = s[RUN_ID]?.steps[STEP_ID]?.vision;
+    expect(v?.response).toBe('Hello world');
+    expect(v?.tokensSeen).toBe(2);
+    // But the started event fields ARE applied (filled in over synthesized empties).
+    expect(v?.imageId).toBe(IMAGE_ID);
+    expect(v?.visionModel).toBe('sonnet');
+  });
+
+  // Audit wave 9 — `started` on a retry must clear any prior `failure`
+  // and `analyzed` flags so the UI doesn't show stale terminal state.
+  test('started clears prior failure flag (retry case)', () => {
+    let s = reduceEvent(baseState(), 'pipeline.image.vision.started', {
+      runId: RUN_ID, stepId: STEP_ID, pipelineId: PIPELINE_ID,
+      imageId: IMAGE_ID, visionModel: 'sonnet', hasSchema: false, at: NOW,
+    });
+    s = reduceEvent(s, 'pipeline.image.vision.failed', {
+      runId: RUN_ID, stepId: STEP_ID, pipelineId: PIPELINE_ID,
+      reason: 'malformed', error: 'no JSON', at: NOW,
+    });
+    // Retry begins — fresh started.
+    s = reduceEvent(s, 'pipeline.image.vision.started', {
+      runId: RUN_ID, stepId: STEP_ID, pipelineId: PIPELINE_ID,
+      imageId: IMAGE_ID, visionModel: 'sonnet', hasSchema: false, at: NOW,
+    });
+    const v = s[RUN_ID]?.steps[STEP_ID]?.vision;
+    expect(v?.failure).toBeUndefined();
+    expect(v?.analyzed).toBeUndefined();
+  });
+
+  test('started clears prior analyzed flag on retry', () => {
+    let s = reduceEvent(baseState(), 'pipeline.image.vision.started', {
+      runId: RUN_ID, stepId: STEP_ID, pipelineId: PIPELINE_ID,
+      imageId: IMAGE_ID, visionModel: 'sonnet', hasSchema: false, at: NOW,
+    });
+    s = reduceEvent(s, 'pipeline.image.vision.analyzed', {
+      runId: RUN_ID, stepId: STEP_ID, pipelineId: PIPELINE_ID,
+      visionId: 'vis_1', imageId: IMAGE_ID, visionModel: 'sonnet',
+      result: { caption: 'first', extracted: null },
+      usage: { inputTokens: 1, outputTokens: 1 }, costUsd: 0.001, latencyMs: 100, at: NOW,
+    });
+    // Retry — started again.
+    s = reduceEvent(s, 'pipeline.image.vision.started', {
+      runId: RUN_ID, stepId: STEP_ID, pipelineId: PIPELINE_ID,
+      imageId: IMAGE_ID, visionModel: 'sonnet', hasSchema: false, at: NOW,
+    });
+    const v = s[RUN_ID]?.steps[STEP_ID]?.vision;
+    expect(v?.analyzed).toBeUndefined();
+    expect(v?.result).toBeUndefined();
+  });
 });
