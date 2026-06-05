@@ -1319,6 +1319,14 @@ export function HangoutOverlay({
   // and correlate accept/decline events.
   const [callId] = useState(() => `call-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
 
+  // Wall-clock when THIS overlay instance mounted. Drives the stale-
+  // ended grace period in the `ended` listener below: a `call.ended`
+  // for a lobby that fires <2s after mount is almost certainly the
+  // dying broadcast of a previously-torn-down call in the same DM
+  // pair, NOT a real end signal for the call we just started.
+  // Audit wave on hangout lifecycle (2026-06-05) flagged this race.
+  const mountedAtMsRef = useRef<number>(Date.now());
+
   const {
     callState,
     stageToken,
@@ -1505,7 +1513,13 @@ export function HangoutOverlay({
       if (typeof data.callId !== 'string' || data.callId !== callId) return;
       console.info('[HangoutOverlay] callee declined — closing overlay');
       onCalleeDeclined?.(ringingLabel);
-      handleEnd();
+      // broadcast:false — the gateway already fanned the `declined`
+      // frame out. Re-broadcasting `ended` in response triggers a
+      // duplicate end frame round-trip (caller emits ended → callee
+      // listener may re-handleEnd → ended again). Audit wave on
+      // hangout lifecycle 2026-06-05 flagged this as one of two end-
+      // event duplication sources.
+      handleEnd({ broadcast: false });
     });
     return unregister;
   }, [onMessage, isTargeted, ringingLabel, callId, handleEnd, onCalleeDeclined, isRoom]);
@@ -1547,6 +1561,23 @@ export function HangoutOverlay({
         if (!callIdMatches) return;
       } else if (!callIdMatches && !lobbyMatches) {
         return;
+      }
+      // Stale-ended grace period: if this overlay just mounted (<2s
+      // ago) and the ended frame matches by lobby ONLY (not by callId),
+      // treat it as a dying broadcast from a previously-torn-down call
+      // in the same DM pair — ignore. After 2s any lobby-match end is
+      // legitimate. The grace period intentionally doesn't apply when
+      // callId matches: a real same-callId end is always honored.
+      if (!callIdMatches && lobbyMatches) {
+        const sinceMountMs = Date.now() - mountedAtMsRef.current;
+        if (sinceMountMs < 2000) {
+          console.info('[HangoutOverlay] ignoring stale lobby-matched ended (grace period)', {
+            sinceMountMs,
+            staleCallId: data.callId,
+            ourCallId: callId,
+          });
+          return;
+        }
       }
       console.info('[HangoutOverlay] remote ended call — closing overlay');
       // CRITICAL: pass broadcast:false. Re-broadcasting would cause
