@@ -1,8 +1,11 @@
 import React, { useState } from 'react';
+import { VisionResultViewer, type VisionResult } from '@connorhoehn/ui-components/pipelines';
 import { colors } from '../../../constants/styles';
 import type { StepExecution } from '../../../types/pipeline';
 import { StepSection } from './StepSection';
 import { codeBlockStyle, proseBlockStyle, thStyle, tdStyle, eventChipStyle } from './stepStyles';
+import { classifyStepOutput } from '../utils/classifyStepOutput';
+import { imageDisplayUrl } from '../../../lib/imageUpload';
 
 export interface StepThreadProps {
   stepId: string;
@@ -219,17 +222,40 @@ export function StepThread({ stepId, step, index, nodeType, nodeConfig, onRetryF
                 {llmResponse ?? llmData?.response}
               </div>
             </StepSection>
-          ) : (
-            <StepSection title="Output">
-              {output && Object.keys(output).length > 0 ? (
-                <pre style={codeBlockStyle}>
-                  {JSON.stringify(output, null, 2)}
-                </pre>
-              ) : (
-                <span style={{ fontSize: 12, color: colors.textTertiary, fontStyle: 'italic' }}>No output data</span>
-              )}
-            </StepSection>
-          )}
+          ) : (() => {
+            // image:vision-analyze pipelines deserve the structured
+            // VisionResultViewer composite — caption + tags + extracted
+            // JSON + image preview. classifyStepOutput sniffs the shape;
+            // we adapt imageId → imageUrl for the viewer (it expects a
+            // URL, not a blob ref).
+            if (output && classifyStepOutput(output) === 'vision') {
+              const v = output as Record<string, unknown>;
+              const imgId = typeof v.imageId === 'string' ? v.imageId : null;
+              const extracted = (v.extracted ?? {}) as Record<string, unknown>;
+              const adapted: VisionResult = {
+                ...(extracted as Record<string, unknown>),
+                ...(typeof v.caption === 'string' ? { caption: v.caption } : {}),
+                ...(typeof v.rawModelText === 'string' ? { rawModelText: v.rawModelText } : {}),
+                ...(imgId ? { imageUrl: imageDisplayUrl(imgId) } : {}),
+              } as VisionResult;
+              return (
+                <StepSection title="Vision result">
+                  <VisionResultViewer result={adapted} />
+                </StepSection>
+              );
+            }
+            return (
+              <StepSection title="Output">
+                {output && Object.keys(output).length > 0 ? (
+                  <pre style={codeBlockStyle}>
+                    {JSON.stringify(output, null, 2)}
+                  </pre>
+                ) : (
+                  <span style={{ fontSize: 12, color: colors.textTertiary, fontStyle: 'italic' }}>No output data</span>
+                )}
+              </StepSection>
+            );
+          })()}
 
           {/* Token usage / LLM stats */}
           {(llmData || output?.tokensIn != null) && (
