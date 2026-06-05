@@ -4,7 +4,7 @@
 // on request shape (headers, raw body) without standing up a server.
 
 import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
-import { uploadImage, imageDisplayUrl, ImageUploadError, UPLOAD_MAX_BYTES } from '../imageUpload';
+import { uploadImage, uploadImageFromUrl, imageDisplayUrl, ImageUploadError, UPLOAD_MAX_BYTES } from '../imageUpload';
 
 function makeFile(bytes: number, type = 'image/jpeg'): File {
   const buf = new Uint8Array(bytes);
@@ -112,6 +112,56 @@ describe('uploadImage — error paths', () => {
       new Response('not json', { status: 500, statusText: 'Server Boom' }),
     );
     await expect(uploadImage(makeFile(100))).rejects.toThrow(/500/);
+  });
+});
+
+describe('uploadImageFromUrl', () => {
+  test('rejects empty url before issuing fetch', async () => {
+    await expect(uploadImageFromUrl('')).rejects.toThrow(/empty/);
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+  });
+
+  test('rejects non-http protocols on the client', async () => {
+    await expect(uploadImageFromUrl('file:///etc/passwd')).rejects.toThrow(/must be http/);
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+  });
+
+  test('rejects malformed urls', async () => {
+    await expect(uploadImageFromUrl('not a url')).rejects.toThrow(/invalid/);
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+  });
+
+  test('POSTs JSON {url} to /api/images/from-url', async () => {
+    (globalThis.fetch as ReturnType<typeof vi.fn>).mockResolvedValueOnce(
+      new Response(JSON.stringify({ imageId: 'img_x', mimeType: 'image/jpeg', sizeBytes: 100, width: 100, height: 100 }), {
+        status: 201,
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+    await uploadImageFromUrl('https://example.com/cat.jpg');
+    const [url, init] = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls[0];
+    expect(url).toMatch(/\/api\/images\/from-url$/);
+    expect((init as RequestInit).method).toBe('POST');
+    const headers = (init as RequestInit).headers as Record<string, string>;
+    expect(headers['Content-Type']).toBe('application/json');
+    expect(JSON.parse((init as RequestInit).body as string)).toEqual({ url: 'https://example.com/cat.jpg' });
+  });
+
+  test('threads Authorization header when authToken provided', async () => {
+    (globalThis.fetch as ReturnType<typeof vi.fn>).mockResolvedValueOnce(
+      new Response('{"imageId":"x","mimeType":"image/jpeg","sizeBytes":1,"width":1,"height":1}', { status: 201 }),
+    );
+    await uploadImageFromUrl('https://example.com/cat.jpg', { authToken: 'tok_abc' });
+    const [, init] = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls[0];
+    const headers = (init as RequestInit).headers as Record<string, string>;
+    expect(headers.Authorization).toBe('Bearer tok_abc');
+  });
+
+  test('throws ImageUploadError with server detail on non-2xx', async () => {
+    (globalThis.fetch as ReturnType<typeof vi.fn>).mockResolvedValueOnce(
+      new Response(JSON.stringify({ error: 'refusing to fetch from internal address' }), { status: 400, headers: { 'content-type': 'application/json' } }),
+    );
+    await expect(uploadImageFromUrl('http://10.0.0.1/img')).rejects.toThrow(/internal address/);
   });
 });
 

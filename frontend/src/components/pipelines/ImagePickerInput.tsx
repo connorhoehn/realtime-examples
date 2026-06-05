@@ -1,0 +1,286 @@
+// frontend/src/components/pipelines/ImagePickerInput.tsx
+//
+// Combined image picker for trigger-input forms. Lets the user provide
+// an image by:
+//   - pasting a URL (POSTs /api/images/from-url server-side), OR
+//   - picking a file from disk (POSTs /api/images with raw bytes).
+//
+// Both paths resolve to the same UploadedImage shape; the parent stores
+// the result in trigger-input values so the rest of the Run flow can
+// thread `{imageId, ...meta}` into `context.trigger.<key>`.
+//
+// Renders a thumbnail preview from imageDisplayUrl() once a value is
+// committed.
+
+import { useRef, useState, type ChangeEvent, type CSSProperties, type DragEvent } from 'react';
+import { useIdentityContext } from '../../contexts/IdentityContext';
+import { colors } from '../../constants/styles';
+import {
+  ALLOWED_MIME,
+  ImageUploadError,
+  imageDisplayUrl,
+  uploadImage,
+  uploadImageFromUrl,
+  type UploadedImage,
+} from '../../lib/imageUpload';
+
+export interface ImagePickerInputProps {
+  /** Display name shown above the picker (the trigger context key). */
+  label: string;
+  /** Current resolved value, when one exists. */
+  value: UploadedImage | null;
+  /** Called once an upload (file or URL) resolves successfully. */
+  onChange: (next: UploadedImage | null) => void;
+  /** Optional autofocus for the URL input — first key in the form. */
+  autoFocus?: boolean;
+}
+
+const wrapStyle: CSSProperties = {
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 8,
+  fontSize: 12,
+};
+
+const labelStyle: CSSProperties = {
+  fontWeight: 600,
+  color: colors.textPrimary,
+};
+
+const helpStyle: CSSProperties = {
+  fontSize: 11,
+  color: colors.textTertiary,
+};
+
+const errorStyle: CSSProperties = {
+  fontSize: 11,
+  color: '#dc2626',
+};
+
+const inputRowStyle: CSSProperties = {
+  display: 'flex',
+  gap: 6,
+  alignItems: 'stretch',
+};
+
+const urlInputStyle: CSSProperties = {
+  flex: 1,
+  padding: '6px 8px',
+  borderRadius: 6,
+  border: `1px solid ${colors.border}`,
+  fontSize: 12,
+  fontFamily: 'inherit',
+  background: colors.surface,
+  color: colors.textPrimary,
+};
+
+const fetchBtnStyle = (disabled: boolean): CSSProperties => ({
+  padding: '6px 12px',
+  fontSize: 12,
+  fontWeight: 600,
+  borderRadius: 6,
+  border: `1px solid ${disabled ? colors.border : '#646cff'}`,
+  background: disabled ? colors.surfaceInset : '#646cff',
+  color: disabled ? colors.textTertiary : '#fff',
+  cursor: disabled ? 'not-allowed' : 'pointer',
+  fontFamily: 'inherit',
+});
+
+const dropZoneStyle = (hover: boolean): CSSProperties => ({
+  marginTop: 4,
+  padding: '14px 12px',
+  borderRadius: 8,
+  border: `1px dashed ${hover ? '#646cff' : colors.border}`,
+  background: hover ? '#eef2ff' : colors.surfaceInset,
+  color: colors.textSecondary,
+  textAlign: 'center',
+  cursor: 'pointer',
+  fontSize: 12,
+});
+
+const thumbWrapStyle: CSSProperties = {
+  marginTop: 4,
+  display: 'flex',
+  gap: 10,
+  alignItems: 'flex-start',
+  padding: 8,
+  borderRadius: 8,
+  background: colors.surfaceInset,
+  border: `1px solid ${colors.border}`,
+};
+
+const thumbStyle: CSSProperties = {
+  width: 80,
+  height: 80,
+  objectFit: 'cover',
+  borderRadius: 6,
+  background: '#0001',
+};
+
+const metaStyle: CSSProperties = {
+  flex: 1,
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 2,
+  fontSize: 11,
+  color: colors.textSecondary,
+  fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+  wordBreak: 'break-all',
+};
+
+const clearBtnStyle: CSSProperties = {
+  alignSelf: 'flex-start',
+  padding: '4px 8px',
+  fontSize: 11,
+  fontWeight: 600,
+  borderRadius: 4,
+  border: `1px solid ${colors.border}`,
+  background: 'transparent',
+  color: colors.textSecondary,
+  cursor: 'pointer',
+  fontFamily: 'inherit',
+};
+
+export default function ImagePickerInput({
+  label,
+  value,
+  onChange,
+  autoFocus,
+}: ImagePickerInputProps) {
+  const { idToken } = useIdentityContext();
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [url, setUrl] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [dropHover, setDropHover] = useState(false);
+
+  const runUpload = async (action: () => Promise<UploadedImage>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await action();
+      onChange(result);
+      setUrl('');
+    } catch (err) {
+      if (err instanceof ImageUploadError) {
+        setError(err.message);
+      } else {
+        setError((err as Error).message);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleFetchUrl = () => {
+    if (!url.trim()) return;
+    void runUpload(() => uploadImageFromUrl(url, { authToken: idToken ?? undefined }));
+  };
+
+  const handleFile = (file: File) => {
+    void runUpload(() => uploadImage(file, { authToken: idToken ?? undefined }));
+  };
+
+  const handleFileInput = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) handleFile(file);
+    // Reset the file input so picking the same file twice re-fires the change.
+    e.target.value = '';
+  };
+
+  const handleDrop = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setDropHover(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file) handleFile(file);
+  };
+
+  return (
+    <div style={wrapStyle}>
+      <span style={labelStyle}>{label}</span>
+
+      {/* URL input + fetch button */}
+      <div style={inputRowStyle}>
+        <input
+          type="url"
+          spellCheck={false}
+          placeholder="Paste an image URL (https://…)"
+          value={url}
+          onChange={(e) => setUrl(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !busy && url.trim().length > 0) {
+              e.preventDefault();
+              handleFetchUrl();
+            }
+          }}
+          style={urlInputStyle}
+          autoFocus={autoFocus}
+          disabled={busy}
+          data-autofocus={autoFocus ? true : undefined}
+        />
+        <button
+          type="button"
+          onClick={handleFetchUrl}
+          disabled={busy || url.trim().length === 0}
+          style={fetchBtnStyle(busy || url.trim().length === 0)}
+        >
+          {busy ? 'Loading…' : 'Fetch'}
+        </button>
+      </div>
+
+      {/* OR — file drop / picker */}
+      <div
+        onClick={() => fileInputRef.current?.click()}
+        onDragOver={(e) => {
+          e.preventDefault();
+          if (!dropHover) setDropHover(true);
+        }}
+        onDragLeave={() => setDropHover(false)}
+        onDrop={handleDrop}
+        style={dropZoneStyle(dropHover)}
+        role="button"
+        tabIndex={0}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            fileInputRef.current?.click();
+          }
+        }}
+      >
+        {busy ? 'Uploading…' : 'or drop an image here / click to choose a file'}
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept={[...ALLOWED_MIME].join(',')}
+          onChange={handleFileInput}
+          style={{ display: 'none' }}
+        />
+      </div>
+
+      <div style={helpStyle}>
+        Accepts JPEG, PNG, or WebP. Server resizes to 1568px long edge and strips EXIF.
+      </div>
+      {error && <div style={errorStyle}>{error}</div>}
+
+      {value && (
+        <div style={thumbWrapStyle}>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={imageDisplayUrl(value.imageId)}
+            alt="Uploaded preview"
+            style={thumbStyle}
+          />
+          <div style={metaStyle}>
+            <span>imageId: {value.imageId.slice(0, 18)}…</span>
+            <span>
+              {value.width} × {value.height} · {Math.ceil(value.sizeBytes / 1024)} KB · {value.mimeType}
+            </span>
+          </div>
+          <button type="button" onClick={() => onChange(null)} style={clearBtnStyle}>
+            Clear
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

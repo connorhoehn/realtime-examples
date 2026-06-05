@@ -53,6 +53,8 @@ import { useToast } from '../shared/ToastProvider';
 import LiveOutputPanel from './LiveOutputPanel';
 import PipelineRunsPanel from './PipelineRunsPanel';
 import ContextInspector from './ContextInspector';
+import ImagePickerInput from './ImagePickerInput';
+import type { UploadedImage } from '../../lib/imageUpload';
 import {
   applyPatch,
   revertPatch,
@@ -86,26 +88,63 @@ function slugify(name: string): string {
   );
 }
 
-function extractTriggerInputKeys(definition: PipelineDefinition | null): string[] {
+type TriggerInputKind = 'text' | 'image';
+
+interface TriggerInputSpec {
+  key: string;
+  kind: TriggerInputKind;
+}
+
+/**
+ * Walk the pipeline definition for trigger-context references that the
+ * Run modal needs to prompt the user for.
+ *
+ * Two kinds emit:
+ *   - 'text'  — {{context.foo}} references in LLM / Transform nodes.
+ *               Caller paints a textarea.
+ *   - 'image' — `$.trigger.<key>` references in vision-node
+ *               `imageRefPath`. Caller paints the image picker (URL +
+ *               file upload).
+ *
+ * When the same key is referenced as both text and image we prefer
+ * 'image' (the vision step needs an imageId, not arbitrary text).
+ */
+function extractTriggerInputKeys(definition: PipelineDefinition | null): TriggerInputSpec[] {
   if (!definition) return [];
-  const keys = new Set<string>();
-  const re = /\{\{\s*context\.([a-zA-Z0-9_.]+)\s*\}\}/g;
+  const kinds = new Map<string, TriggerInputKind>();
+  const textRe = /\{\{\s*context\.([a-zA-Z0-9_.]+)\s*\}\}/g;
   for (const node of definition.nodes) {
     const d = node.data;
     if (d.type === 'llm') {
-      for (const m of (d.userPromptTemplate || '').matchAll(re)) {
-        if (!m[1].startsWith('steps.')) keys.add(m[1]);
+      for (const m of (d.userPromptTemplate || '').matchAll(textRe)) {
+        if (!m[1].startsWith('steps.')) {
+          if (!kinds.has(m[1])) kinds.set(m[1], 'text');
+        }
       }
-      for (const m of (d.systemPrompt || '').matchAll(re)) {
-        if (!m[1].startsWith('steps.')) keys.add(m[1]);
+      for (const m of (d.systemPrompt || '').matchAll(textRe)) {
+        if (!m[1].startsWith('steps.')) {
+          if (!kinds.has(m[1])) kinds.set(m[1], 'text');
+        }
       }
     } else if (d.type === 'transform' && d.expression) {
-      for (const m of d.expression.matchAll(re)) {
-        if (!m[1].startsWith('steps.')) keys.add(m[1]);
+      for (const m of d.expression.matchAll(textRe)) {
+        if (!m[1].startsWith('steps.')) {
+          if (!kinds.has(m[1])) kinds.set(m[1], 'text');
+        }
+      }
+    } else if (d.type === 'image:vision-analyze' && d.imageRefPath) {
+      // Vision nodes use the canonical `$.trigger.<key>(.imageId)?`
+      // shape so they line up with the {{context.trigger.…}} convention
+      // the LLM docs use. The Run modal wraps the picker output under
+      // `trigger` to make the path resolve.
+      const match = /^\$\.trigger\.([a-zA-Z0-9_]+)(?:\.imageId)?$/.exec(d.imageRefPath.trim());
+      if (match) {
+        // Image always wins over text — the vision step needs a real imageId.
+        kinds.set(match[1], 'image');
       }
     }
   }
-  return Array.from(keys);
+  return Array.from(kinds.entries()).map(([key, kind]) => ({ key, kind }));
 }
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -813,7 +852,15 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
         : 'Start a new run';
 
   const [triggerInputOpen, setTriggerInputOpen] = useState(false);
-  const [triggerInputValues, setTriggerInputValues] = useState<Record<string, string>>({});
+  /**
+   * Stored per trigger-input key. Text inputs hold the raw textarea
+   * string; image inputs hold the resolved `UploadedImage` object (or
+   * null while the picker is empty). The shape is unified at submit
+   * time before being passed to `runs.triggerRun`.
+   */
+  const [triggerInputValues, setTriggerInputValues] = useState<
+    Record<string, string | UploadedImage | null>
+  >({});
   const triggerInputKeys = useMemo(
     () => extractTriggerInputKeys(definition),
     [definition],
@@ -842,7 +889,9 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
     if (runDisabled) return;
     if (triggerInputKeys.length > 0) {
       setTriggerInputValues(
-        Object.fromEntries(triggerInputKeys.map((k) => [k, ''])),
+        Object.fromEntries(
+          triggerInputKeys.map((spec) => [spec.key, spec.kind === 'image' ? null : '']),
+        ),
       );
       setTriggerInputOpen(true);
       return;
@@ -852,8 +901,33 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
 
   const handleTriggerInputSubmit = useCallback(() => {
     setTriggerInputOpen(false);
-    doTrigger(triggerInputValues);
-  }, [doTrigger, triggerInputValues]);
+    // Build the wire payload. The executor spreads `triggerPayload`
+    // flat onto context, so to land everything under `context.trigger`
+    // (matching the {{context.trigger.…}} convention the LLM + vision
+    // nodes use), we send `{trigger: {…inputs}}`.
+    //
+    // Image inputs ship the full UploadedImage object so both
+    // `$.trigger.<key>` (the picker resolves to {imageId, …}) and
+    // `$.trigger.<key>.imageId` jsonpaths work.
+    const triggerInputs: Record<string, unknown> = {};
+    for (const spec of triggerInputKeys) {
+      const raw = triggerInputValues[spec.key];
+      if (spec.kind === 'image') {
+        triggerInputs[spec.key] = raw && typeof raw === 'object' ? raw : null;
+      } else {
+        triggerInputs[spec.key] = typeof raw === 'string' ? raw : '';
+      }
+    }
+    doTrigger({ trigger: triggerInputs });
+  }, [doTrigger, triggerInputKeys, triggerInputValues]);
+
+  const triggerInputReady = useMemo(() => {
+    return triggerInputKeys.every((spec) => {
+      const v = triggerInputValues[spec.key];
+      if (spec.kind === 'image') return !!v && typeof v === 'object';
+      return typeof v === 'string' && v.trim().length > 0;
+    });
+  }, [triggerInputKeys, triggerInputValues]);
 
   // ── Overflow menu + popovers ─────────────────────────────────────────
   const [menuOpen, setMenuOpen] = useState(false);
@@ -2013,45 +2087,71 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
         open={triggerInputOpen}
         onClose={() => setTriggerInputOpen(false)}
         title="Trigger inputs"
-        maxWidth={480}
+        maxWidth={520}
         footer={
           <>
             <Button variant="ghost" onClick={() => setTriggerInputOpen(false)}>Cancel</Button>
             <Button
               variant="primary"
               onClick={handleTriggerInputSubmit}
-              disabled={triggerInputKeys.some((k) => !triggerInputValues[k]?.trim())}
+              disabled={!triggerInputReady}
             >
               Run
             </Button>
           </>
         }
       >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           <p style={{ margin: 0, fontSize: 12, color: colors.textSecondary }}>
             This pipeline expects input data. Provide values for the trigger context:
           </p>
-          {triggerInputKeys.map((key) => (
-            <label key={key} style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
-              <span style={{ fontWeight: 500, color: colors.textPrimary }}>{key}</span>
-              <textarea
-                data-autofocus={key === triggerInputKeys[0] ? true : undefined}
-                rows={3}
-                style={{
-                  resize: 'vertical',
-                  padding: '6px 8px',
-                  borderRadius: 6,
-                  border: `1px solid ${colors.border}`,
-                  fontSize: 12,
-                  fontFamily: 'inherit',
-                }}
-                value={triggerInputValues[key] ?? ''}
-                onChange={(e) =>
-                  setTriggerInputValues((prev) => ({ ...prev, [key]: e.target.value }))
-                }
-              />
-            </label>
-          ))}
+          {triggerInputKeys.map((spec, idx) => {
+            if (spec.kind === 'image') {
+              const current = triggerInputValues[spec.key];
+              const resolved =
+                current && typeof current === 'object'
+                  ? (current as UploadedImage)
+                  : null;
+              return (
+                <ImagePickerInput
+                  key={spec.key}
+                  label={spec.key}
+                  value={resolved}
+                  autoFocus={idx === 0}
+                  onChange={(next) =>
+                    setTriggerInputValues((prev) => ({ ...prev, [spec.key]: next }))
+                  }
+                />
+              );
+            }
+            const textVal = typeof triggerInputValues[spec.key] === 'string'
+              ? (triggerInputValues[spec.key] as string)
+              : '';
+            return (
+              <label
+                key={spec.key}
+                style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}
+              >
+                <span style={{ fontWeight: 500, color: colors.textPrimary }}>{spec.key}</span>
+                <textarea
+                  data-autofocus={idx === 0 ? true : undefined}
+                  rows={3}
+                  style={{
+                    resize: 'vertical',
+                    padding: '6px 8px',
+                    borderRadius: 6,
+                    border: `1px solid ${colors.border}`,
+                    fontSize: 12,
+                    fontFamily: 'inherit',
+                  }}
+                  value={textVal}
+                  onChange={(e) =>
+                    setTriggerInputValues((prev) => ({ ...prev, [spec.key]: e.target.value }))
+                  }
+                />
+              </label>
+            );
+          })}
         </div>
       </Modal>
     </div>

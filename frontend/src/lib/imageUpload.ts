@@ -118,3 +118,65 @@ export async function uploadImage(
 export function imageDisplayUrl(imageId: string, baseUrl: string = PLATFORM_API_URL): string {
   return `${baseUrl}/api/images/${encodeURIComponent(imageId)}`;
 }
+
+/**
+ * Server-side URL fetch wrapper around `POST /api/images/from-url`.
+ *
+ * Used by the Run modal when the user pastes an image URL instead of
+ * uploading a file from disk. The server fetches the URL with the
+ * same Sharp pipeline + SSRF defenses + size cap as the upload route.
+ *
+ * Returns the same shape as `uploadImage` — callers can treat both
+ * paths identically.
+ */
+export async function uploadImageFromUrl(
+  url: string,
+  opts: UploadImageOptions = {},
+): Promise<UploadedImage> {
+  const trimmed = url.trim();
+  if (trimmed.length === 0) {
+    throw new ImageUploadError('url is empty');
+  }
+  // Lightweight client-side sanity check — the server enforces a much
+  // stricter validation including SSRF protections.
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      throw new ImageUploadError(`url must be http(s) — got '${parsed.protocol}'`);
+    }
+  } catch (err) {
+    if (err instanceof ImageUploadError) throw err;
+    throw new ImageUploadError(`invalid url: ${(err as Error).message}`);
+  }
+
+  const baseUrl = opts.baseUrl ?? PLATFORM_API_URL;
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  if (opts.authToken) {
+    headers.Authorization = `Bearer ${opts.authToken}`;
+  }
+
+  const response = await fetch(`${baseUrl}/api/images/from-url`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ url: trimmed }),
+    ...(opts.signal ? { signal: opts.signal } : {}),
+  });
+
+  if (!response.ok) {
+    let detail = '';
+    try {
+      const errBody = (await response.json()) as { error?: string };
+      detail = errBody.error ?? '';
+    } catch {
+      detail = await response.text().catch(() => '');
+    }
+    throw new ImageUploadError(
+      `url fetch failed: ${response.status} ${detail || response.statusText}`,
+      response.status,
+    );
+  }
+
+  return (await response.json()) as UploadedImage;
+}

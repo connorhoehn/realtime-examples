@@ -123,6 +123,9 @@ function defaultNodeData(type: NodeType): NodeData {
       return {
         type: 'image:vision-analyze',
         userPrompt: 'Describe what you see in the image.',
+        // Default to the {{context.trigger.…}} convention used by the
+        // LLM node docs. The editor's Run modal wraps the trigger
+        // inputs under `trigger` so this path resolves at runtime.
         imageRefPath: '$.trigger.imageRef',
         model: 'claude-sonnet-4-6',
         maxOutputTokens: 2048,
