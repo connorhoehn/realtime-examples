@@ -941,6 +941,7 @@ function reduceEvent(
         visionModel: string;
         result: unknown;
         usage?: { inputTokens?: number; outputTokens?: number };
+        costUsd?: number;
       };
       if (typeof ev.stepId !== 'string') return state;
       const run = state[runId];
@@ -960,6 +961,7 @@ function reduceEvent(
           result: ev.result,
           tokensIn: ev.usage?.inputTokens,
           tokensOut: ev.usage?.outputTokens,
+          ...(typeof ev.costUsd === 'number' ? { costUsd: ev.costUsd } : {}),
         },
       }));
       return { ...state, [runId]: next };

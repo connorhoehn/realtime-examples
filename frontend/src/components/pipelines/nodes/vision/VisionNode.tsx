@@ -35,6 +35,15 @@ interface VisionFooterInfo {
   failure?: { reason: string; error: string };
   /** When known, drives the in-footer thumbnail preview. */
   imageId?: string;
+  /** Surfaces once the analyzed event lands; rendered as "$0.003" on the footer. */
+  costUsd?: number;
+}
+
+function formatCost(usd: number): string {
+  if (usd === 0) return '$0';
+  if (usd < 0.001) return '<$0.001';
+  if (usd < 1) return `$${usd.toFixed(3)}`;
+  return `$${usd.toFixed(2)}`;
 }
 
 function previewPrompt(template: string): string {
@@ -88,14 +97,15 @@ function VisionResponseFooter({ info }: { info: VisionFooterInfo }) {
   const showTokens = info.tokensIn != null || info.tokensOut != null;
 
   const thumbStyle: CSSProperties = {
-    marginTop: 4,
-    width: open ? 120 : 32,
-    height: open ? 90 : 32,
+    marginTop: 6,
+    width: open ? 160 : 56,
+    height: open ? 120 : 56,
     objectFit: 'cover',
     borderRadius: 4,
     border: `1px solid ${colors.border}`,
     background: colors.surfaceInset,
     cursor: 'zoom-in',
+    display: 'block',
   };
   return (
     <div>
@@ -104,6 +114,11 @@ function VisionResponseFooter({ info }: { info: VisionFooterInfo }) {
         {showTokens && (
           <span style={tokensLabel}>
             {info.tokensIn ?? 0} → {info.tokensOut ?? 0} tokens
+          </span>
+        )}
+        {typeof info.costUsd === 'number' && (
+          <span style={tokensLabel} data-testid="vision-cost" title="Cost based on model usage rate">
+            · {formatCost(info.costUsd)}
           </span>
         )}
         {info.awaiting && (
@@ -180,6 +195,7 @@ export default function VisionNode(props: NodeProps<VisionFlowNode>) {
         awaiting: isAwaiting,
         ...(liveVision.failure ? { failure: liveVision.failure } : {}),
         ...(liveVision.imageId ? { imageId: liveVision.imageId } : {}),
+        ...(typeof liveVision.costUsd === 'number' ? { costUsd: liveVision.costUsd } : {}),
       }
     : undefined;
   const footer = footerInfo ? <VisionResponseFooter info={footerInfo} /> : undefined;

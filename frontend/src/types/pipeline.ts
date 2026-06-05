@@ -350,6 +350,8 @@ export interface StepExecution {
     analyzed?: boolean;
     /** Final VisionResult payload (caption + extracted JSON + cost/usage). */
     result?: unknown;
+    /** Cost surfaced on the analyzed event (model rate × tokens). */
+    costUsd?: number;
     /** Set on `pipeline:image:vision:failed`. */
     failure?: { reason: string; error: string };
   };
