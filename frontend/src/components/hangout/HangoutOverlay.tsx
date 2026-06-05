@@ -266,21 +266,7 @@ function HangoutSession({
     }
     return tok;
   }, []);
-  const {
-    participants,
-    isJoined,
-    isScreenSharing,
-    isCameraEnabled,
-    error,
-    toggleMute,
-    toggleCamera,
-    enableCamera,
-    setCameraEnabled,
-    startScreenShare,
-    stopScreenShare,
-    leave,
-    connectionState,
-  } = useLVSHangout({
+  const hangoutResult = useLVSHangout({
     stageToken,
     userId,
     participantId,
@@ -290,6 +276,22 @@ function HangoutSession({
     // toggle camera on mid-call via Wave 6's enableCamera().
     media: audioOnly ? { audio: true } : undefined,
   });
+  // Defensive: useLVSHangout's first-render return can be a partial
+  // object before its internal effects schedule. Default each field
+  // so destructure-on-undefined never crashes the tree.
+  const participants = hangoutResult?.participants ?? [];
+  const isJoined = hangoutResult?.isJoined ?? false;
+  const isScreenSharing = hangoutResult?.isScreenSharing ?? false;
+  const isCameraEnabled = hangoutResult?.isCameraEnabled ?? false;
+  const error = hangoutResult?.error ?? null;
+  const connectionState = hangoutResult?.connectionState ?? 'idle';
+  const toggleMute = hangoutResult?.toggleMute ?? (() => {});
+  const toggleCamera = hangoutResult?.toggleCamera ?? (() => {});
+  const enableCamera = hangoutResult?.enableCamera ?? (async () => {});
+  const setCameraEnabled = hangoutResult?.setCameraEnabled ?? (async () => {});
+  const startScreenShare = hangoutResult?.startScreenShare ?? (async () => {});
+  const stopScreenShare = hangoutResult?.stopScreenShare ?? (() => {});
+  const leave = hangoutResult?.leave ?? (() => {});
 
   // Compat adapter: project realtime-modules `HangoutParticipant[]` into
   // the legacy `SessionMember[]` shape the rest of HangoutSession code
