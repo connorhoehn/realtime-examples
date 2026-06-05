@@ -882,6 +882,109 @@ function reduceEvent(
         })),
       };
     }
+    // ─── image:vision-analyze step events ────────────────────────────────
+    // These are signal-transport events emitted by platform-api's
+    // VisionStepHandler. We fold them into `step.vision` so the
+    // VisionNode footer renders live progress the same way LLMNode does.
+    //
+    // The underlying step.* lifecycle events (pipeline.step.started/
+    // completed/failed) still fire from DC for the executor's outer
+    // bookkeeping — these vision events carry the domain payload.
+    case 'pipeline:image:vision:started': {
+      const ev = p as { stepId: string; imageId: string; visionModel: string; hasSchema: boolean };
+      if (typeof ev.stepId !== 'string') return state;
+      const run = state[runId];
+      if (!run) return state;
+      const next = withStep(run, ev.stepId, (prev) => ({
+        ...prev,
+        nodeId: ev.stepId,
+        vision: {
+          imageId: ev.imageId,
+          visionModel: ev.visionModel,
+          hasSchema: !!ev.hasSchema,
+          response: '',
+          tokensSeen: 0,
+        },
+      }));
+      return { ...state, [runId]: next };
+    }
+    case 'pipeline:image:vision:token': {
+      const ev = p as { stepId: string; delta: string; accumulated: string; seq: number };
+      if (typeof ev.stepId !== 'string' || typeof ev.accumulated !== 'string') return state;
+      const run = state[runId];
+      if (!run) return state;
+      const next = withStep(run, ev.stepId, (prev) => ({
+        ...prev,
+        nodeId: ev.stepId,
+        vision: prev.vision
+          ? {
+              ...prev.vision,
+              response: ev.accumulated,
+              tokensSeen: Math.max(prev.vision.tokensSeen ?? 0, ev.seq ?? 0),
+            }
+          : {
+              // Token arrived before started — synthesize a minimal slot
+              // so we don't drop the chunks.
+              imageId: '',
+              visionModel: '',
+              hasSchema: false,
+              response: ev.accumulated,
+              tokensSeen: ev.seq ?? 1,
+            },
+      }));
+      return { ...state, [runId]: next };
+    }
+    case 'pipeline:image:vision:analyzed': {
+      const ev = p as {
+        stepId: string;
+        imageId: string;
+        visionModel: string;
+        result: unknown;
+        usage?: { inputTokens?: number; outputTokens?: number };
+      };
+      if (typeof ev.stepId !== 'string') return state;
+      const run = state[runId];
+      if (!run) return state;
+      const next = withStep(run, ev.stepId, (prev) => ({
+        ...prev,
+        nodeId: ev.stepId,
+        vision: {
+          ...(prev.vision ?? {
+            imageId: ev.imageId,
+            visionModel: ev.visionModel,
+            hasSchema: !!(ev.result && typeof ev.result === 'object' && 'extracted' in (ev.result as Record<string, unknown>)),
+            response: '',
+            tokensSeen: 0,
+          }),
+          analyzed: true,
+          result: ev.result,
+          tokensIn: ev.usage?.inputTokens,
+          tokensOut: ev.usage?.outputTokens,
+        },
+      }));
+      return { ...state, [runId]: next };
+    }
+    case 'pipeline:image:vision:failed': {
+      const ev = p as { stepId: string; reason: string; error: string };
+      if (typeof ev.stepId !== 'string') return state;
+      const run = state[runId];
+      if (!run) return state;
+      const next = withStep(run, ev.stepId, (prev) => ({
+        ...prev,
+        nodeId: ev.stepId,
+        vision: prev.vision
+          ? { ...prev.vision, failure: { reason: ev.reason, error: ev.error } }
+          : {
+              imageId: '',
+              visionModel: '',
+              hasSchema: false,
+              response: '',
+              tokensSeen: 0,
+              failure: { reason: ev.reason, error: ev.error },
+            },
+      }));
+      return { ...state, [runId]: next };
+    }
     default:
       return state;
   }

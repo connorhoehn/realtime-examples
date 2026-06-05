@@ -332,6 +332,27 @@ export interface StepExecution {
     /** Wall-clock ms from stream open to first token (DC v0.3.7+). */
     firstTokenLatencyMs?: number;
   };
+  // Vision-specific (image:vision-analyze step). Mirrors the LLM shape
+  // closely so the same streaming visual treatment applies — the
+  // PipelineRunsContext reducer folds pipeline:image:vision:* events
+  // into this slot.
+  vision?: {
+    imageId: string;
+    visionModel: string;
+    hasSchema: boolean;
+    /** Live-accumulating model response — populated by the token stream. */
+    response: string;
+    /** Number of token deltas seen so far (helps the UI detect drops). */
+    tokensSeen: number;
+    tokensIn?: number;
+    tokensOut?: number;
+    /** True once `pipeline:image:vision:analyzed` lands. */
+    analyzed?: boolean;
+    /** Final VisionResult payload (caption + extracted JSON + cost/usage). */
+    result?: unknown;
+    /** Set on `pipeline:image:vision:failed`. */
+    failure?: { reason: string; error: string };
+  };
   // Approval-specific
   approvals?: ApprovalRecord[];
   /**

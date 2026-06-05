@@ -1,14 +1,16 @@
 // frontend/src/components/pipelines/nodes/vision/VisionNode.tsx
 //
 // Vision node — 1 input (`in`), 1 output (`out`). Subtitle is the model;
-// body shows a peek at the user prompt template. Matches the LLMNode
-// presentation pattern so the canvas stays visually consistent.
+// body shows a peek at the user prompt template; footer is an expandable
+// streaming-response preview that mirrors the LLMNode treatment.
 //
 // Dispatched server-side by platform-api's `VisionStepHandler`
 // (registered under the `image:vision-analyze` key in DC-21
-// customStepHandlers — see registerVisionHandlers.ts).
+// customStepHandlers). The runs context folds the per-token
+// `pipeline:image:vision:token` events into `step.vision.response` so
+// the footer animates live as the CLI streams tokens.
 
-import type { CSSProperties } from 'react';
+import { useState, type CSSProperties } from 'react';
 import { Handle, Position, type NodeProps, type Node } from '@xyflow/react';
 import BaseNode, { type NodeExecutionState } from '../BaseNode';
 import type { ImageVisionAnalyzeNodeData } from '../../../../types/pipeline';
@@ -23,11 +25,99 @@ type VisionData = ImageVisionAnalyzeNodeData & {
 
 type VisionFlowNode = Node<VisionData, 'image:vision-analyze'>;
 
+interface VisionFooterInfo {
+  response: string;
+  tokensIn?: number;
+  tokensOut?: number;
+  streaming: boolean;
+  awaiting: boolean;
+  failure?: { reason: string; error: string };
+}
+
 function previewPrompt(template: string): string {
   if (!template || template.trim().length === 0) return 'Not configured';
   const lines = template.split('\n').slice(0, 2);
   const out = lines.join(' ').trim();
   return out.length > 120 ? `${out.slice(0, 117)}…` : out;
+}
+
+function VisionResponseFooter({ info }: { info: VisionFooterInfo }) {
+  const [open, setOpen] = useState(false);
+
+  const toggleBtn: CSSProperties = {
+    background: 'transparent', border: 'none', padding: 0, cursor: 'pointer',
+    fontFamily: 'inherit', fontSize: 12, color: colors.textSecondary,
+    fontWeight: 500, textAlign: 'left',
+  };
+
+  const tokensLabel: CSSProperties = {
+    marginLeft: 6, fontSize: 11, color: colors.textTertiary,
+  };
+
+  const bodyStyle: CSSProperties = {
+    marginTop: 4,
+    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+    fontSize: 11, lineHeight: 1.4,
+    color: colors.textPrimary,
+    whiteSpace: 'pre-wrap',
+    wordBreak: 'break-word',
+    maxHeight: open ? 'none' : '1.4em',
+    overflow: 'hidden',
+  };
+
+  if (info.failure) {
+    return (
+      <div>
+        <span style={{ ...toggleBtn, color: colors.state.failed }}>
+          ✕ {info.failure.reason}
+        </span>
+        <div style={{ ...bodyStyle, color: colors.textSecondary }}>
+          {info.failure.error}
+        </div>
+      </div>
+    );
+  }
+
+  const text = open
+    ? info.response
+    : info.response.length > 60 ? `${info.response.slice(0, 60)}…` : info.response;
+
+  const showTokens = info.tokensIn != null || info.tokensOut != null;
+
+  return (
+    <div>
+      <button type="button" onClick={() => setOpen((v) => !v)} style={toggleBtn}>
+        {open ? '▾' : '▸'} {info.streaming ? 'Streaming' : 'Response'}
+        {showTokens && (
+          <span style={tokensLabel}>
+            {info.tokensIn ?? 0} → {info.tokensOut ?? 0} tokens
+          </span>
+        )}
+        {info.awaiting && (
+          <span
+            style={{ ...tokensLabel, color: colors.state.running }}
+            data-testid="vision-awaiting"
+            title="Vision call sent — waiting for the first token"
+          >
+            · waiting…
+          </span>
+        )}
+        {info.streaming && !info.awaiting && (
+          <span style={tokensLabel}>· streaming…</span>
+        )}
+      </button>
+      <div
+        style={{
+          ...bodyStyle,
+          display: open ? '-webkit-box' : 'block',
+          WebkitLineClamp: open ? 6 : undefined,
+          WebkitBoxOrient: open ? ('vertical' as const) : undefined,
+        }}
+      >
+        {text}
+      </div>
+    </div>
+  );
 }
 
 export default function VisionNode(props: NodeProps<VisionFlowNode>) {
@@ -48,6 +138,26 @@ export default function VisionNode(props: NodeProps<VisionFlowNode>) {
     </span>
   );
 
+  // Translate the runs-context vision slot into a footer-shape.
+  // `awaiting` = started fired but no tokens yet; `streaming` = tokens
+  // arriving while the step is still running. Both clear after analyzed.
+  const liveVision = liveStep?.vision;
+  const isStreaming =
+    state === 'running' && liveVision !== undefined && liveVision.tokensSeen > 0 && !liveVision.analyzed;
+  const isAwaiting =
+    state === 'running' && liveVision !== undefined && liveVision.tokensSeen === 0 && !liveVision.failure;
+  const footerInfo: VisionFooterInfo | undefined = liveVision
+    ? {
+        response: liveVision.response,
+        tokensIn: liveVision.tokensIn,
+        tokensOut: liveVision.tokensOut,
+        streaming: isStreaming,
+        awaiting: isAwaiting,
+        ...(liveVision.failure ? { failure: liveVision.failure } : {}),
+      }
+    : undefined;
+  const footer = footerInfo ? <VisionResponseFooter info={footerInfo} /> : undefined;
+
   const targetHandleStyle: CSSProperties = {
     background: colors.borderEmphasis, width: 10, height: 10,
   };
@@ -65,6 +175,7 @@ export default function VisionNode(props: NodeProps<VisionFlowNode>) {
       subtitle={`${subtitle} · ${mode}`}
       state={state}
       body={body}
+      footer={footer}
       selected={selected}
       onRetry={onRetry}
       ariaLabel={ariaLabel}
