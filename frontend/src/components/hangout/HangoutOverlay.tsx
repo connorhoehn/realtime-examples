@@ -167,6 +167,50 @@ function composeRingingLabel(names: string[]): string {
   return `${names.length} people`;
 }
 
+/**
+ * Hidden <audio> element bound to a remote participant's MediaStream.
+ * Renders alongside (not inside) the visual `<RemoteTileSlot>` so the
+ * audio track plays the moment its RTP arrives — independent of the
+ * 5-15s wait for the first decoded video frame that gates the visual
+ * swap from avatar → <video>.
+ *
+ * The audio element only consumes audio tracks from the bound
+ * MediaStream; video tracks present on the same stream are ignored at
+ * the element level, so this doesn't double-render or fight with the
+ * sibling <video> inside <StreamVideo>.
+ *
+ * LVS parity (2026-06-05): the LVS reference UI achieves the same
+ * outcome by always rendering `<video srcObject={stream} autoPlay>`
+ * even when no video frames have arrived. We keep the avatar UX
+ * (people prefer it to a black box) but smuggle the audio in via this
+ * parallel attachment.
+ */
+function RemoteAudioAttachment({ stream }: { stream: MediaStream | undefined }) {
+  const ref = useRef<HTMLAudioElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    if (!stream) {
+      if (el.srcObject) el.srcObject = null;
+      return;
+    }
+    if (el.srcObject !== stream) el.srcObject = stream;
+    // Force play — autoPlay+playsInline alone can still be blocked
+    // on browsers that gate non-muted playback on user gesture. The
+    // hangout open path is itself user-initiated, so the gesture
+    // requirement is satisfied; this just hardens the call when the
+    // element rebinds mid-call (e.g. on stream identity change).
+    const result = el.play();
+    if (result && typeof result.catch === 'function') {
+      result.catch(() => {
+        // Autoplay rejected (e.g. background tab). The hangout's
+        // foreground gesture will retry on the next user interaction.
+      });
+    }
+  }, [stream]);
+  return <audio ref={ref} autoPlay playsInline style={{ display: 'none' }} />;
+}
+
 function HangoutSession({
   audioOnly = false,
   isJoiner = false,
@@ -654,17 +698,33 @@ function HangoutSession({
         // `unmute` events fire — let that drive the live-vs-avatar swap
         // internally. We just gate on "is a video track present at all".
         const cameraOn = Boolean(videoTrack);
+        // LVS-parity fix (2026-06-05): RemoteTileSlot renders an avatar
+        // div with NO srcObject attached when streamHasUsableVideo is
+        // false (i.e. video track exists but hasn't decoded its first
+        // frame yet). That swallows ALL stream playback — including
+        // audio — for the entire 5-15s window between subscribe and
+        // first decoded video frame. The LVS reference UI avoids this
+        // by always attaching <video srcObject={stream}> when stream
+        // exists; the video element happily plays audio + shows a
+        // black frame until video decodes.
+        //
+        // Minimal-impact fix: render a hidden <audio> element in
+        // parallel with RemoteTileSlot. The audio element binds the
+        // same MediaStream and plays the audio track immediately
+        // (ignoring the video tracks). The visible RemoteTileSlot
+        // still controls the avatar↔video swap as before.
         return {
           id: m.participantId,
           displayName: m.displayName || safeDisplayName(undefined, m.userId),
           isMuted: audioTrack ? audioTrack.muted : true,
-          videoElement: (
+          videoElement: (<>
+            <RemoteAudioAttachment stream={m.streams[0]} />
             <RemoteTileSlot
               stream={m.streams[0]}
               displayName={m.displayName || safeDisplayName(undefined, m.userId)}
               cameraOn={cameraOn}
             />
-          ),
+          </>),
         };
       });
     },
