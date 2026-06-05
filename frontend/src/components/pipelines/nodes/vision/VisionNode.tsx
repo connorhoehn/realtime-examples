@@ -16,6 +16,7 @@ import BaseNode, { type NodeExecutionState } from '../BaseNode';
 import type { ImageVisionAnalyzeNodeData } from '../../../../types/pipeline';
 import { colors } from '../../../../constants/styles';
 import { useRetryFromStep, useLatestStepForNode } from '../../context/PipelineRunsContext';
+import { imageDisplayUrl } from '../../../../lib/imageUpload';
 
 type VisionData = ImageVisionAnalyzeNodeData & {
   _state?: NodeExecutionState;
@@ -32,6 +33,8 @@ interface VisionFooterInfo {
   streaming: boolean;
   awaiting: boolean;
   failure?: { reason: string; error: string };
+  /** When known, drives the in-footer thumbnail preview. */
+  imageId?: string;
 }
 
 function previewPrompt(template: string): string {
@@ -84,6 +87,16 @@ function VisionResponseFooter({ info }: { info: VisionFooterInfo }) {
 
   const showTokens = info.tokensIn != null || info.tokensOut != null;
 
+  const thumbStyle: CSSProperties = {
+    marginTop: 4,
+    width: open ? 120 : 32,
+    height: open ? 90 : 32,
+    objectFit: 'cover',
+    borderRadius: 4,
+    border: `1px solid ${colors.border}`,
+    background: colors.surfaceInset,
+    cursor: 'zoom-in',
+  };
   return (
     <div>
       <button type="button" onClick={() => setOpen((v) => !v)} style={toggleBtn}>
@@ -106,6 +119,18 @@ function VisionResponseFooter({ info }: { info: VisionFooterInfo }) {
           <span style={tokensLabel}>· streaming…</span>
         )}
       </button>
+      {info.imageId && (
+        // Inline thumb so the user can confirm at-a-glance which image
+        // this step is analyzing. Toggles size with the response collapse
+        // so it doesn't crowd the canvas when collapsed.
+        // eslint-disable-next-line jsx-a11y/alt-text
+        <img
+          src={imageDisplayUrl(info.imageId)}
+          alt="Vision input"
+          style={thumbStyle}
+          data-testid="vision-input-thumb"
+        />
+      )}
       <div
         style={{
           ...bodyStyle,
@@ -154,6 +179,7 @@ export default function VisionNode(props: NodeProps<VisionFlowNode>) {
         streaming: isStreaming,
         awaiting: isAwaiting,
         ...(liveVision.failure ? { failure: liveVision.failure } : {}),
+        ...(liveVision.imageId ? { imageId: liveVision.imageId } : {}),
       }
     : undefined;
   const footer = footerInfo ? <VisionResponseFooter info={footerInfo} /> : undefined;

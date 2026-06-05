@@ -20,6 +20,7 @@ import type { PipelineRun, RunStatus } from '../../types/pipeline';
 import { colors, chipStyle } from '../../constants/styles';
 import { formatDuration } from './utils/formatTime';
 import { classifyStepOutput } from './utils/classifyStepOutput';
+import { imageDisplayUrl } from '../../lib/imageUpload';
 
 // ---------------------------------------------------------------------------
 // Props
@@ -612,10 +613,31 @@ export default function PipelineRunsPanel({ pipelineId, onClose }: PipelineRunsP
                               );
                             }
                             if (kind === 'vision') {
+                              // Adapt our backend's VisionResult (which
+                              // carries an `imageId` ref to the
+                              // pipeline-images blob store) to the
+                              // ui-components viewer's shape (which
+                              // expects an `imageUrl`). Bytes are served
+                              // from `GET /api/images/:imageId` by
+                              // platform-api. The viewer also surfaces
+                              // any `extracted` JSON keys it knows
+                              // about (caption, tags, …) so structured
+                              // output shows up alongside the freeform
+                              // analysis when extract-mode pipelines run.
+                              const visionLike = output as Record<string, unknown>;
+                              const imageId = typeof visionLike.imageId === 'string' ? visionLike.imageId : null;
+                              const extracted = (visionLike.extracted ?? {}) as Record<string, unknown>;
+                              const adapted: VisionResult = {
+                                ...(extracted as Record<string, unknown>),
+                                ...(typeof visionLike.caption === 'string' ? { caption: visionLike.caption } : {}),
+                                ...(typeof visionLike.rawModelText === 'string' ? { rawModelText: visionLike.rawModelText } : {}),
+                                ...(imageId ? { imageUrl: imageDisplayUrl(imageId) } : {}),
+                              } as VisionResult;
                               return (
                                 <div style={stepViewerWrapperStyle}>
                                   <VisionResultViewer
-                                    result={output as unknown as VisionResult}
+                                    result={adapted}
+                                    showRawText={false}
                                   />
                                 </div>
                               );

@@ -27,12 +27,14 @@ export function classifyStepOutput(
   }
 
   // VisionResult — fields the platform-api `image:vision-analyze` step
-  // produces. No `judgmentId`, but caption or tags present (model emits
-  // at least one).
+  // produces. The canonical discriminator is `visionId`; legacy/manual
+  // outputs without it still classify when caption/tags are present.
   if (
     !('judgmentId' in output) &&
-    (typeof output.caption === 'string' ||
-      Array.isArray((output as { tags?: unknown }).tags))
+    (typeof output.visionId === 'string' ||
+      typeof output.caption === 'string' ||
+      Array.isArray((output as { tags?: unknown }).tags) ||
+      (typeof output.imageId === 'string' && 'rawModelText' in output))
   ) {
     return 'vision';
   }
