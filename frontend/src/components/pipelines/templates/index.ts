@@ -14,6 +14,7 @@ import type {
   ApprovalNodeData,
   ConditionNodeData,
   ForkNodeData,
+  ImageVisionAnalyzeNodeData,
   JoinNodeData,
   LLMNodeData,
   PipelineDefinition,
@@ -1248,6 +1249,266 @@ function buildSupportTriage(createdBy: string): PipelineDefinition {
 }
 
 // ---------------------------------------------------------------------------
+// 14. Receipt OCR — Manual trigger → Vision (extract) → Transform → Update doc
+// ---------------------------------------------------------------------------
+
+function buildReceiptOCR(createdBy: string): PipelineDefinition {
+  const now = new Date().toISOString();
+
+  const triggerId = crypto.randomUUID();
+  const visionId = crypto.randomUUID();
+  const updateId = crypto.randomUUID();
+
+  const triggerData: TriggerNodeData = {
+    type: 'trigger',
+    triggerType: 'manual',
+  };
+
+  const visionData: ImageVisionAnalyzeNodeData = {
+    type: 'image:vision-analyze',
+    model: 'claude-sonnet-4-6',
+    imageRefPath: '$.trigger.imageRef',
+    userPrompt:
+      'Extract structured data from this receipt. Return the merchant name, date, line items (description + amount), subtotal, tax, and total. If a field is not visible, set it to null.',
+    outputSchema: {
+      type: 'object',
+      properties: {
+        merchant: { type: ['string', 'null'] },
+        date: { type: ['string', 'null'], description: 'YYYY-MM-DD when derivable' },
+        currency: { type: ['string', 'null'] },
+        items: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              description: { type: 'string' },
+              amount: { type: 'number' },
+            },
+            required: ['description', 'amount'],
+          },
+        },
+        subtotal: { type: ['number', 'null'] },
+        tax: { type: ['number', 'null'] },
+        total: { type: ['number', 'null'] },
+        caption: { type: 'string' },
+      },
+      required: ['caption'],
+    },
+    maxOutputTokens: 1024,
+  };
+
+  const updateData: ActionNodeData = {
+    type: 'action',
+    actionType: 'update-document',
+    config: {
+      field: 'receipt',
+      value: `{{context.steps.${visionId}.output.extracted}}`,
+    },
+    idempotent: true,
+    onError: 'fail-run',
+  };
+
+  const nodes: PipelineNode[] = [
+    { id: triggerId, type: 'trigger',                position: { x: col(0), y: row(0) }, data: triggerData },
+    { id: visionId,  type: 'image:vision-analyze',   position: { x: col(1), y: row(0) }, data: visionData },
+    { id: updateId,  type: 'action',                 position: { x: col(2), y: row(0) }, data: updateData },
+  ];
+
+  const edges: PipelineEdge[] = [
+    edge(triggerId, 'out', visionId),
+    edge(visionId, 'out', updateId),
+  ];
+
+  return {
+    id: crypto.randomUUID(),
+    name: 'Receipt OCR',
+    description: 'Upload a receipt image; the pipeline extracts merchant, date, line items, and totals as structured JSON.',
+    icon: '🧾',
+    version: 1,
+    status: 'draft',
+    publishedVersion: undefined,
+    triggerBinding: { event: 'manual' },
+    nodes,
+    edges,
+    createdAt: now,
+    updatedAt: now,
+    createdBy,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 15. Photo Auto-tag — Manual trigger → Vision (extract caption+tags) → Update
+// ---------------------------------------------------------------------------
+
+function buildPhotoAutoTag(createdBy: string): PipelineDefinition {
+  const now = new Date().toISOString();
+
+  const triggerId = crypto.randomUUID();
+  const visionId = crypto.randomUUID();
+  const updateId = crypto.randomUUID();
+
+  const triggerData: TriggerNodeData = {
+    type: 'trigger',
+    triggerType: 'manual',
+  };
+
+  const visionData: ImageVisionAnalyzeNodeData = {
+    type: 'image:vision-analyze',
+    model: 'claude-sonnet-4-6',
+    imageRefPath: '$.trigger.imageRef',
+    userPrompt:
+      'Describe this photo in a single short sentence (the caption). Then return 3-8 lowercase tags that would help someone search for it (subjects, setting, mood, dominant colors). Avoid generic tags like "photo" or "image".',
+    outputSchema: {
+      type: 'object',
+      properties: {
+        caption: { type: 'string' },
+        tags: {
+          type: 'array',
+          items: { type: 'string' },
+          minItems: 3,
+          maxItems: 8,
+        },
+        dominantColors: {
+          type: 'array',
+          items: { type: 'string', description: 'CSS color name or hex' },
+        },
+      },
+      required: ['caption', 'tags'],
+    },
+    maxOutputTokens: 512,
+  };
+
+  const updateData: ActionNodeData = {
+    type: 'action',
+    actionType: 'update-document',
+    config: {
+      field: 'photoMetadata',
+      value: `{{context.steps.${visionId}.output.extracted}}`,
+    },
+    idempotent: true,
+    onError: 'fail-run',
+  };
+
+  const nodes: PipelineNode[] = [
+    { id: triggerId, type: 'trigger',                position: { x: col(0), y: row(0) }, data: triggerData },
+    { id: visionId,  type: 'image:vision-analyze',   position: { x: col(1), y: row(0) }, data: visionData },
+    { id: updateId,  type: 'action',                 position: { x: col(2), y: row(0) }, data: updateData },
+  ];
+
+  const edges: PipelineEdge[] = [
+    edge(triggerId, 'out', visionId),
+    edge(visionId, 'out', updateId),
+  ];
+
+  return {
+    id: crypto.randomUUID(),
+    name: 'Photo Auto-tag',
+    description: 'Upload a photo; the pipeline returns a one-line caption plus 3-8 searchable tags.',
+    icon: '🏞️',
+    version: 1,
+    status: 'draft',
+    publishedVersion: undefined,
+    triggerBinding: { event: 'manual' },
+    nodes,
+    edges,
+    createdAt: now,
+    updatedAt: now,
+    createdBy,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 16. Business Card Extractor — Manual trigger → Vision (extract contact) →
+//     Transform → Update document
+// ---------------------------------------------------------------------------
+
+function buildBusinessCardExtractor(createdBy: string): PipelineDefinition {
+  const now = new Date().toISOString();
+
+  const triggerId = crypto.randomUUID();
+  const visionId = crypto.randomUUID();
+  const flattenId = crypto.randomUUID();
+  const updateId = crypto.randomUUID();
+
+  const triggerData: TriggerNodeData = {
+    type: 'trigger',
+    triggerType: 'manual',
+  };
+
+  const visionData: ImageVisionAnalyzeNodeData = {
+    type: 'image:vision-analyze',
+    model: 'claude-sonnet-4-6',
+    imageRefPath: '$.trigger.imageRef',
+    userPrompt:
+      'Extract contact details from this business card. Return name, title, company, emails (array), phones (array), website, and address. Use null for missing fields. Phones should be in international format when derivable.',
+    outputSchema: {
+      type: 'object',
+      properties: {
+        caption: { type: 'string' },
+        name: { type: ['string', 'null'] },
+        title: { type: ['string', 'null'] },
+        company: { type: ['string', 'null'] },
+        emails: { type: 'array', items: { type: 'string' } },
+        phones: { type: 'array', items: { type: 'string' } },
+        website: { type: ['string', 'null'] },
+        address: { type: ['string', 'null'] },
+      },
+      required: ['caption'],
+    },
+    maxOutputTokens: 768,
+  };
+
+  // Flatten the extracted contact onto context.contact so downstream nodes
+  // can reference {{context.contact.name}} etc.
+  const flattenData: TransformNodeData = {
+    type: 'transform',
+    transformType: 'jsonpath',
+    expression: `$.steps.${visionId}.output.extracted`,
+    outputKey: 'contact',
+  };
+
+  const updateData: ActionNodeData = {
+    type: 'action',
+    actionType: 'update-document',
+    config: {
+      field: 'contact',
+      value: '{{context.contact}}',
+    },
+    idempotent: true,
+    onError: 'fail-run',
+  };
+
+  const nodes: PipelineNode[] = [
+    { id: triggerId, type: 'trigger',                position: { x: col(0), y: row(0) }, data: triggerData },
+    { id: visionId,  type: 'image:vision-analyze',   position: { x: col(1), y: row(0) }, data: visionData },
+    { id: flattenId, type: 'transform',              position: { x: col(2), y: row(0) }, data: flattenData },
+    { id: updateId,  type: 'action',                 position: { x: col(3), y: row(0) }, data: updateData },
+  ];
+
+  const edges: PipelineEdge[] = [
+    edge(triggerId, 'out', visionId),
+    edge(visionId, 'out', flattenId),
+    edge(flattenId, 'out', updateId),
+  ];
+
+  return {
+    id: crypto.randomUUID(),
+    name: 'Business Card Extractor',
+    description: 'Upload a business-card photo; the pipeline extracts contact details into structured fields.',
+    icon: '💼',
+    version: 1,
+    status: 'draft',
+    publishedVersion: undefined,
+    triggerBinding: { event: 'manual' },
+    nodes,
+    edges,
+    createdAt: now,
+    updatedAt: now,
+    createdBy,
+  };
+}
+
+// ---------------------------------------------------------------------------
 // Registry
 // ---------------------------------------------------------------------------
 
@@ -1392,5 +1653,29 @@ export const pipelineTemplates: PipelineTemplate[] = [
     icon: '🎧',
     tags: ['webhook', 'support', 'llm', 'condition', 'approval', 'transform'],
     build: buildSupportTriage,
+  },
+  {
+    id: 'receipt-ocr',
+    name: 'Receipt OCR',
+    description: 'Upload a receipt image; the pipeline extracts merchant, date, line items, and totals as structured JSON.',
+    icon: '🧾',
+    tags: ['vision', 'manual', 'ocr', 'extract', 'image'],
+    build: buildReceiptOCR,
+  },
+  {
+    id: 'photo-auto-tag',
+    name: 'Photo Auto-tag',
+    description: 'Upload a photo; the pipeline returns a one-line caption plus 3-8 searchable tags.',
+    icon: '🏞️',
+    tags: ['vision', 'manual', 'caption', 'tags', 'image'],
+    build: buildPhotoAutoTag,
+  },
+  {
+    id: 'business-card-extractor',
+    name: 'Business Card Extractor',
+    description: 'Upload a business-card photo; the pipeline extracts contact details into structured fields.',
+    icon: '💼',
+    tags: ['vision', 'manual', 'extract', 'contact', 'image'],
+    build: buildBusinessCardExtractor,
   },
 ];
