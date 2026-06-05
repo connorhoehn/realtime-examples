@@ -31,7 +31,7 @@ import { IncomingCallToast } from './hangout/IncomingCallToast';
 import { ResumeCallDialog } from '@connorhoehn/ui-components';
 import { useActiveCallResume } from '../hooks/useActiveCallResume';
 import { HangoutRoomsSection } from '@connorhoehn/ui-components/integrations/realtime-modules';
-import { joinRoom as apiJoinRoom, useHangoutRooms } from '@connorhoehn/realtime-modules/client/hangout-rooms';
+import { joinRoom as apiJoinRoom, RoomApiError, useHangoutRooms } from '@connorhoehn/realtime-modules/client/hangout-rooms';
 import { useRoomsSubscription } from '../hooks/useRoomsSubscription';
 import { PLATFORM_API_URL } from '../utils/platformApi';
 import { useDocuments } from '../hooks/useDocuments';
@@ -319,6 +319,12 @@ function AppLayoutInner({
       slug,
     )
       .then((result) => {
+        // NOTE: result.token + result.sessionId are intentionally dropped.
+        // HangoutOverlay re-mints via useVideoCall.startCall against the
+        // same lobby — LVS keys by lobbyName so we converge on the same
+        // channel. Threading the token through would skip a round-trip
+        // but requires extending useVideoCall to accept pre-minted
+        // creds — separate follow-up.
         openHangout(
           `room:${slug}`,
           [],
@@ -330,6 +336,37 @@ function AppLayoutInner({
         );
       })
       .catch((err) => {
+        // Surface the failure. Prior to 2026-06-05 this was a silent
+        // console.warn, which left users on a share URL pasted to a
+        // never-created room with no feedback at all — the hangout
+        // overlay just never opened. The 404 / 410 cases are by far
+        // the most common (room slug doesn't exist, room archived),
+        // so we split them out with actionable copy.
+        if (err instanceof RoomApiError) {
+          if (err.status === 404) {
+            toast(
+              `That room link isn't valid anymore — the host may not have created it yet, or the room has been deleted.`,
+              { type: 'error', durationMs: 8000 },
+            );
+          } else if (err.status === 410) {
+            toast(`That room has been archived — ask the host to create a new one.`, {
+              type: 'error',
+              durationMs: 8000,
+            });
+          } else if (err.status === 401 || err.status === 403) {
+            toast(`You don't have access to that room.`, { type: 'error', durationMs: 6000 });
+          } else {
+            toast(`Couldn't join the room (HTTP ${err.status}). Try again in a moment.`, {
+              type: 'error',
+              durationMs: 6000,
+            });
+          }
+        } else {
+          toast(`Couldn't reach the room service. Check your network and try again.`, {
+            type: 'error',
+            durationMs: 6000,
+          });
+        }
         console.warn('[hangout-rooms] joinRoom (deep-link) failed', err);
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps

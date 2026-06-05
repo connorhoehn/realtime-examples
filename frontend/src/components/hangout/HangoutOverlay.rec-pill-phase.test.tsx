@@ -63,7 +63,7 @@ vi.mock('../../hooks/useRecordingState', () => ({
 }));
 
 const mockUseLVSHangout = vi.fn();
-vi.mock('@connorhoehn/lvs-react', async () => {
+vi.mock('@connorhoehn/realtime-modules/client/video', async () => {
     const actual = await vi.importActual<Record<string, unknown>>('@connorhoehn/lvs-react');
     return {
         ...actual,
@@ -76,14 +76,14 @@ import { HangoutOverlay } from './HangoutOverlay';
 
 function hookReturn(connectionState: 'connected' | 'reconnecting' | 'failed' | 'connecting', isJoined: boolean) {
     return {
-        members: [
+        participants: [
             {
                 memberId: 'me-pid-1',
                 participantId: 'me-pid-1',
                 displayName: 'Me',
                 userId: 'me',
                 sessionId: 'arn:test:channel/abc',
-                isSelf: true,
+                isLocal: true,
                 isOwner: true,
                 streams: [],
                 tracks: [],

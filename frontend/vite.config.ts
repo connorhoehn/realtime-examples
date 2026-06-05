@@ -1,30 +1,23 @@
 import { defineConfig } from 'vitest/config'
-import { loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
 import path from 'path'
 
-// VITE_VIDEO_PROVIDER selects the underlying SDK behind the
-// `@connorhoehn/realtime-modules/client/video` import path.
-//   - unset (default) → @connorhoehn/lvs-react (drop-in API-compat shipped
-//     with SessionMember[] / lvs-client v0.2.0). Production consumers
-//     (HangoutOverlay b972d05, VideoCallPanel 91b646d, HangoutDemoPage
-//     00ce27e) have already migrated to import from `@connorhoehn/lvs-react`
-//     directly, so the alias mostly serves any future consumer that
-//     keeps the legacy specifier.
-//   - `realtime-modules` → opt-back-in to the pre-Wave-3 SDK. Kept for
-//     one validation cycle in case a lvs-react regression surfaces.
+// The `@connorhoehn/realtime-modules/client/video` import path resolves
+// straight to the realtime-modules package. The previous bifurcation
+// (an alias that rewrote the path to `@connorhoehn/lvs-react` when
+// VITE_VIDEO_PROVIDER was unset) silently broke production: HangoutOverlay
+// destructures `hangoutResult.participants` (the realtime-modules shape)
+// but lvs-react returns `members` instead, so participants was always
+// undefined and the room widget showed "Waiting for others to join"
+// forever. The alias is removed; both consumer paths now run the
+// actually-imported package.
 //
-// The other consumers (4 HangoutOverlay test mocks @ 2d6fe85; 29 e2e
-// specs @ cfccc21) have also been brought across.
+// VideoCallPanel still imports from `@connorhoehn/lvs-react` directly
+// (its render code is written against SessionMember[] shape). That
+// consumer is unaffected by this cleanup.
 
 // https://vite.dev/config/
-export default defineConfig(({ mode }) => {
-  const env = loadEnv(mode, process.cwd(), '');
-  // Default flipped to lvs-react 2026-06-02 after the consumer migration
-  // wave (b972d05 + 91b646d + 00ce27e + 2d6fe85 + cfccc21). Only opt
-  // back into realtime-modules with an explicit env override.
-  const videoProvider = env.VITE_VIDEO_PROVIDER === 'realtime-modules' ? 'realtime-modules' : 'lvs-react';
-  const useLvsReact = videoProvider === 'lvs-react';
+export default defineConfig(() => {
 
   return ({
   plugins: [react()],
@@ -42,16 +35,13 @@ export default defineConfig(({ mode }) => {
       '@connorhoehn/realtime-modules',
       '@connorhoehn/realtime-modules/client',
       '@connorhoehn/realtime-modules/client/ws',
-      // Only pre-bundle the realtime-modules video bundle when it's the
-      // active provider. Under VITE_VIDEO_PROVIDER=lvs-react the
-      // `@connorhoehn/realtime-modules/client/video` specifier is aliased
-      // to @connorhoehn/lvs-react below; pre-bundling the RM video chunk
-      // we'll never load wastes startup time + can pin a stale optimizer
-      // entry that the alias rewrite then doesn't shadow cleanly.
-      ...(useLvsReact ? [] : ['@connorhoehn/realtime-modules/client/video']),
+      '@connorhoehn/realtime-modules/client/video',
       '@connorhoehn/realtime-modules/client/hangout-rooms',
       '@connorhoehn/realtime-modules/adapters/tiptap',
-      ...(useLvsReact ? ['@connorhoehn/lvs-react', '@connorhoehn/lvs-client'] : []),
+      // VideoCallPanel imports from lvs-react directly; pre-bundle it too
+      // so the CJS exports are wrapped as ESM for the browser.
+      '@connorhoehn/lvs-react',
+      '@connorhoehn/lvs-client',
     ],
     exclude: [
       '@connorhoehn/ui-components',
@@ -102,16 +92,6 @@ export default defineConfig(({ mode }) => {
       // tree-shaking the shared video chunk. Alias to the shim so the import
       // resolves to API-compatible code.
       'amazon-ivs-web-broadcast': '@local-ivs/web-broadcast',
-      // VITE_VIDEO_PROVIDER=lvs-react — alias the realtime-modules video
-      // subpath to @connorhoehn/lvs-react (drop-in API compat asserted in
-      // lvs-react's test/compat.test.ts). Application code keeps importing
-      // from `@connorhoehn/realtime-modules/client/video`; the new SDK
-      // serves those symbols transparently. Per LVS handoff 2026-06-02.
-      ...(useLvsReact
-        ? {
-            '@connorhoehn/realtime-modules/client/video': '@connorhoehn/lvs-react',
-          }
-        : {}),
     },
   },
   build: {

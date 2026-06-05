@@ -74,9 +74,9 @@ vi.mock('../../contexts/IdentityContext', () => ({
 // uses it for the debug panel. Return a stable value so the panel (if
 // ever opened) renders deterministically. useLVSHangout is also imported
 // from here post-shim-removal, so we route its calls through the mock fn.
-vi.mock('@connorhoehn/lvs-react', async () => {
+vi.mock('@connorhoehn/realtime-modules/client/video', async () => {
   const actual = await vi.importActual<Record<string, unknown>>(
-    '@connorhoehn/lvs-react',
+    '@connorhoehn/realtime-modules/client/video',
   );
   return {
     ...actual,
@@ -89,14 +89,14 @@ import { HangoutOverlay } from './HangoutOverlay';
 
 function baseHookReturn(connectionState: 'connected' | 'reconnecting' | 'failed' | 'connecting' | 'idle') {
   return {
-    members: [
+    participants: [
       {
         memberId: 'me-pid-1',
         participantId: 'me-pid-1',
         displayName: 'Me',
         userId: 'me',
         sessionId: 'arn:test:channel/abc',
-        isSelf: true,
+        isLocal: true,
         isOwner: true,
         streams: [],
         tracks: [],
