@@ -503,8 +503,10 @@ export default function ConfigPanel({ selectedIds }: ConfigPanelProps) {
             {tab === 'runs' && (
               <div data-testid="config-panel-runs-tab">
                 {nodeRuns.length === 0 ? (
-                  <div style={{ padding: 24, fontSize: 12, color: '#64748b' }}>
-                    No runs touched this node yet.
+                  <div style={{ padding: 24, fontSize: 12, color: '#64748b', lineHeight: 1.5 }}>
+                    {definition?.status === 'published'
+                      ? 'Click ▶ Run in the toolbar to see results here.'
+                      : 'Publish this pipeline first, then run it to see results here.'}
                   </div>
                 ) : (
                   <ul
@@ -528,15 +530,25 @@ export default function ConfigPanel({ selectedIds }: ConfigPanelProps) {
                         const out = step?.output as { imageId?: unknown } | undefined;
                         return typeof out?.imageId === 'string' ? out.imageId : null;
                       })();
+                      const handleNavigateToRun = () => {
+                        if (!pipelineId) return;
+                        navigate(`/pipelines/${pipelineId}/runs/${run.id}`);
+                      };
                       return (
                         <li
                           key={run.id}
                           data-testid={`config-panel-run-row-${run.id}`}
-                          onClick={() => {
-                            if (!pipelineId) return;
-                            navigate(
-                              `/pipelines/${pipelineId}/runs/${run.id}`,
-                            );
+                          role="button"
+                          tabIndex={0}
+                          aria-label={`View run ${run.id.slice(0, 8)}, status ${badge.label}`}
+                          onClick={handleNavigateToRun}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              handleNavigateToRun();
+                            } else if (e.key === ' ') {
+                              e.preventDefault();
+                              handleNavigateToRun();
+                            }
                           }}
                           onMouseEnter={(e) => {
                             (e.currentTarget as HTMLElement).style.background =

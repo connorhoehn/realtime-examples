@@ -17,7 +17,7 @@ export interface VisionConfigProps {
 
 const labelStyle: CSSProperties = { fontSize: 12, fontWeight: 600, color: colors.textSecondary };
 const requiredDot: CSSProperties = { color: '#dc2626', marginLeft: 4 };
-const helpStyle: CSSProperties = { fontSize: 11, color: colors.textTertiary, marginTop: 2 };
+const helpStyle: CSSProperties = { fontSize: 11, color: colors.textTertiaryStrong, marginTop: 2 };
 const errorStyle: CSSProperties = { fontSize: 11, color: '#dc2626', marginTop: 2 };
 const errorFieldStyle: CSSProperties = { ...fieldStyle, borderColor: '#dc2626' };
 
@@ -73,8 +73,9 @@ export default function VisionConfig({ data, onChange }: VisionConfigProps) {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12, padding: '12px 16px' }}>
       {/* Model */}
       <div>
-        <label style={labelStyle}>Model</label>
+        <label htmlFor="vision-model" style={labelStyle}>Model</label>
         <select
+          id="vision-model"
           style={{ ...fieldStyle, marginTop: 4 }}
           value={data.model ?? 'claude-sonnet-4-6'}
           onChange={(e) => onChange({ model: e.target.value })}
@@ -88,10 +89,13 @@ export default function VisionConfig({ data, onChange }: VisionConfigProps) {
 
       {/* Image ref path */}
       <div>
-        <label style={labelStyle}>Image reference path<span style={requiredDot}>●</span></label>
+        <label htmlFor="vision-image-ref-path" style={labelStyle}>Image reference path<span style={requiredDot}>●</span></label>
         <input
+          id="vision-image-ref-path"
           type="text"
           spellCheck={false}
+          aria-invalid={refMissing || refMalformed ? 'true' : undefined}
+          aria-describedby={refMissing ? 'vision-image-ref-path-error' : refMalformed ? 'vision-image-ref-path-error' : undefined}
           style={{
             ...(refMissing || refMalformed ? errorFieldStyle : fieldStyle),
             marginTop: 4,
@@ -102,9 +106,9 @@ export default function VisionConfig({ data, onChange }: VisionConfigProps) {
           placeholder="$.trigger.imageRef"
         />
         {refMissing ? (
-          <div style={errorStyle}>Image reference path is required.</div>
+          <div id="vision-image-ref-path-error" role="alert" style={errorStyle}>Image reference path is required.</div>
         ) : refMalformed ? (
-          <div style={errorStyle}>Path must start with <code>$.</code></div>
+          <div id="vision-image-ref-path-error" role="alert" style={errorStyle}>Path must start with <code>$.</code></div>
         ) : (
           <div style={helpStyle}>
             JSONPath into context. The value must be a string imageId
@@ -136,8 +140,11 @@ export default function VisionConfig({ data, onChange }: VisionConfigProps) {
 
       {/* User prompt */}
       <div>
-        <label style={labelStyle}>User prompt<span style={requiredDot}>●</span></label>
+        <label htmlFor="vision-user-prompt" style={labelStyle}>User prompt<span style={requiredDot}>●</span></label>
         <textarea
+          id="vision-user-prompt"
+          aria-invalid={userMissing ? 'true' : undefined}
+          aria-describedby={userMissing ? 'vision-user-prompt-error' : undefined}
           style={{
             ...(userMissing ? errorFieldStyle : fieldStyle),
             marginTop: 4,
@@ -149,7 +156,7 @@ export default function VisionConfig({ data, onChange }: VisionConfigProps) {
           onChange={(e) => onChange({ userPrompt: e.target.value })}
         />
         {userMissing ? (
-          <div style={errorStyle}>User prompt is required.</div>
+          <div id="vision-user-prompt-error" role="alert" style={errorStyle}>User prompt is required.</div>
         ) : (
           <div style={helpStyle}>
             Supports {'{{ context.* }}'} substitution. Describe what you
@@ -160,8 +167,11 @@ export default function VisionConfig({ data, onChange }: VisionConfigProps) {
 
       {/* Output schema */}
       <div>
-        <label style={labelStyle}>Output schema (optional)</label>
+        <label htmlFor="vision-output-schema" style={labelStyle}>Output schema (optional)</label>
         <textarea
+          id="vision-output-schema"
+          aria-invalid={schemaErr ? 'true' : undefined}
+          aria-describedby={schemaErr ? 'vision-output-schema-error' : undefined}
           style={{
             ...(schemaErr ? errorFieldStyle : fieldStyle),
             marginTop: 4,
@@ -175,7 +185,7 @@ export default function VisionConfig({ data, onChange }: VisionConfigProps) {
           placeholder={'{\n  "type": "object",\n  "properties": {\n    "caption": { "type": "string" },\n    "tags": { "type": "array", "items": { "type": "string" } }\n  }\n}'}
         />
         {schemaErr ? (
-          <div style={errorStyle}>Invalid JSON: {schemaErr}</div>
+          <div id="vision-output-schema-error" role="alert" style={errorStyle}>Invalid JSON: {schemaErr}</div>
         ) : data.outputSchema ? (
           <div style={helpStyle}>Extract mode — model must return JSON matching this schema.</div>
         ) : (
@@ -208,8 +218,9 @@ export default function VisionConfig({ data, onChange }: VisionConfigProps) {
         {advancedOpen && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginTop: 8 }}>
             <div>
-              <label style={labelStyle}>Max output tokens</label>
+              <label htmlFor="vision-max-output-tokens" style={labelStyle}>Max output tokens</label>
               <input
+                id="vision-max-output-tokens"
                 type="number"
                 min={1}
                 max={8192}
@@ -224,8 +235,9 @@ export default function VisionConfig({ data, onChange }: VisionConfigProps) {
             </div>
 
             <div>
-              <label style={labelStyle}>System prompt override (optional)</label>
+              <label htmlFor="vision-system-prompt" style={labelStyle}>System prompt override (optional)</label>
               <textarea
+                id="vision-system-prompt"
                 style={{
                   ...fieldStyle,
                   marginTop: 4,

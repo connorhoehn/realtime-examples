@@ -246,6 +246,29 @@ export default function PipelineRunsPanel({ pipelineId, onClose }: PipelineRunsP
     }
   }, [pipelineId]));
 
+  // Wave 11.5: copy-to-clipboard state for vision result JSON in detail view
+  const [copyLabel, setCopyLabel] = useState<string>('📋 Copy JSON');
+  const handleCopyOutput = useCallback((output: Record<string, unknown>) => {
+    void navigator.clipboard.writeText(JSON.stringify(output, null, 2)).then(() => {
+      setCopyLabel('Copied!');
+      setTimeout(() => setCopyLabel('📋 Copy JSON'), 1000);
+    });
+  }, []);
+
+  // Wave 11.6: aggregate cost across all runs
+  const totalCostUsd = useMemo(() => {
+    return runs.reduce((sum, run) => {
+      // Sum vision step costs from steps map
+      const visionStepCost = Object.values(run.steps).reduce((s, step) => {
+        const v = step.vision;
+        return s + (typeof v?.costUsd === 'number' ? v.costUsd : 0);
+      }, 0);
+      // Also include estimatedCostUsd from the run itself if set
+      const runCost = typeof run.estimatedCostUsd === 'number' ? run.estimatedCostUsd : 0;
+      return sum + (visionStepCost > 0 ? visionStepCost : runCost);
+    }, 0);
+  }, [runs]);
+
   // Detail view for a selected run
   const selectedRun = useMemo(
     () => runs.find((r) => r.id === selectedRunId) ?? null,
@@ -635,6 +658,26 @@ export default function PipelineRunsPanel({ pipelineId, onClose }: PipelineRunsP
                               } as VisionResult;
                               return (
                                 <div style={stepViewerWrapperStyle}>
+                                  {/* Wave 11.5: copy JSON button */}
+                                  <button
+                                    type="button"
+                                    onClick={() => handleCopyOutput(output)}
+                                    style={{
+                                      marginBottom: 4,
+                                      padding: '3px 8px',
+                                      fontSize: 11,
+                                      fontWeight: 500,
+                                      border: `1px solid ${colors.border}`,
+                                      borderRadius: 4,
+                                      background: 'transparent',
+                                      cursor: 'pointer',
+                                      fontFamily: 'inherit',
+                                      color: colors.textSecondary,
+                                      display: 'block',
+                                    }}
+                                  >
+                                    {copyLabel}
+                                  </button>
                                   <VisionResultViewer
                                     result={adapted}
                                     showRawText={false}
@@ -762,6 +805,31 @@ export default function PipelineRunsPanel({ pipelineId, onClose }: PipelineRunsP
           </div>
         )}
 
+        {runs.length > 0 && (
+          <>
+            {/* Wave 11.6: aggregate cost + run count header */}
+            <div
+              style={{
+                padding: '6px 16px',
+                fontSize: 11,
+                color: colors.textTertiary,
+                borderBottom: `1px solid ${colors.border}`,
+                display: 'flex',
+                gap: 6,
+              }}
+            >
+              <span>{runs.length} run{runs.length !== 1 ? 's' : ''}</span>
+              {totalCostUsd > 0 && (
+                <>
+                  <span>·</span>
+                  <span style={{ color: costColor(totalCostUsd), fontWeight: 600 }}>
+                    {formatCost(totalCostUsd)} total
+                  </span>
+                </>
+              )}
+            </div>
+          </>
+        )}
         {runs.length > 0 && (
           <ul style={listStyle}>
             {runs.map((run) => {

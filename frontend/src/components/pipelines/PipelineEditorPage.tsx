@@ -953,6 +953,24 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
     }
   }, [selectedNodeId]);
 
+  // Wave 11.3: listen for VisionNode "Run with new image" requests.
+  // VisionResponseFooter dispatches this event on the "Run with new image →"
+  // link so it doesn't need a direct callback prop threaded through.
+  useEffect(() => {
+    const handler = () => {
+      if (triggerInputKeys.length > 0) {
+        setTriggerInputValues(
+          Object.fromEntries(
+            triggerInputKeys.map((spec) => [spec.key, spec.kind === 'image' ? null : '']),
+          ),
+        );
+      }
+      setTriggerInputOpen(true);
+    };
+    window.addEventListener('pipeline:open-run-modal', handler);
+    return () => window.removeEventListener('pipeline:open-run-modal', handler);
+  }, [triggerInputKeys]);
+
   // Track previous non-debug tab so we can restore it when paused state clears.
   useEffect(() => {
     if (sidebarTab !== 'debug') {

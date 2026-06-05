@@ -10,7 +10,7 @@
 // `pipeline:image:vision:token` events into `step.vision.response` so
 // the footer animates live as the CLI streams tokens.
 
-import { useState, type CSSProperties } from 'react';
+import { memo, useState, type CSSProperties } from 'react';
 import { Handle, Position, type NodeProps, type Node } from '@xyflow/react';
 import BaseNode, { type NodeExecutionState } from '../BaseNode';
 import type { ImageVisionAnalyzeNodeData } from '../../../../types/pipeline';
@@ -37,6 +37,8 @@ interface VisionFooterInfo {
   imageId?: string;
   /** Surfaces once the analyzed event lands; rendered as "$0.003" on the footer. */
   costUsd?: number;
+  /** Wave 11.8: retry handler surfaced on failure rows. */
+  onRetry?: () => void;
 }
 
 function formatCost(usd: number): string {
@@ -53,7 +55,7 @@ function previewPrompt(template: string): string {
   return out.length > 120 ? `${out.slice(0, 117)}…` : out;
 }
 
-function VisionResponseFooter({ info }: { info: VisionFooterInfo }) {
+const VisionResponseFooter = memo(function VisionResponseFooter({ info }: { info: VisionFooterInfo }) {
   const [open, setOpen] = useState(false);
 
   const toggleBtn: CSSProperties = {
@@ -63,7 +65,7 @@ function VisionResponseFooter({ info }: { info: VisionFooterInfo }) {
   };
 
   const tokensLabel: CSSProperties = {
-    marginLeft: 6, fontSize: 11, color: colors.textTertiary,
+    marginLeft: 6, fontSize: 11, color: colors.textTertiaryStrong,
   };
 
   const bodyStyle: CSSProperties = {
@@ -77,12 +79,44 @@ function VisionResponseFooter({ info }: { info: VisionFooterInfo }) {
     overflow: 'hidden',
   };
 
+  // sr-only style: visually hidden but readable by screen readers
+  const srOnlyStyle: CSSProperties = {
+    position: 'absolute', width: 1, height: 1, padding: 0,
+    margin: -1, overflow: 'hidden', clip: 'rect(0,0,0,0)',
+    whiteSpace: 'nowrap', border: 0,
+  };
+
+  const retryBtnStyle: CSSProperties = {
+    marginLeft: 8,
+    background: 'transparent',
+    border: `1px solid ${colors.borderEmphasis}`,
+    borderRadius: 4,
+    padding: '1px 6px',
+    fontSize: 11,
+    cursor: 'pointer',
+    color: colors.textSecondary,
+    fontFamily: 'inherit',
+  };
+
   if (info.failure) {
+    const isRefusal = info.failure.reason === 'refusal';
     return (
       <div>
-        <span style={{ ...toggleBtn, color: colors.state.failed }}>
-          ✕ {info.failure.reason}
-        </span>
+        {/* Wave 12 live region */}
+        <output aria-live="polite" style={srOnlyStyle}>
+          {isRefusal ? 'Content policy refusal' : `Failure: ${info.failure.reason}`}
+        </output>
+        <div style={{ display: 'flex', alignItems: 'flex-start', gap: 4 }}>
+          <span style={{ ...toggleBtn, color: colors.state.failed }}>
+            {isRefusal ? '✕ Content policy refusal' : `✕ ${info.failure.reason}`}
+          </span>
+          {/* Wave 11.8: Retry button on every failure */}
+          {info.onRetry && (
+            <button type="button" onClick={info.onRetry} style={retryBtnStyle} title="Retry this step">
+              Retry ↺
+            </button>
+          )}
+        </div>
         <div style={{ ...bodyStyle, color: colors.textSecondary }}>
           {info.failure.error}
         </div>
@@ -95,6 +129,16 @@ function VisionResponseFooter({ info }: { info: VisionFooterInfo }) {
     : info.response.length > 60 ? `${info.response.slice(0, 60)}…` : info.response;
 
   const showTokens = info.tokensIn != null || info.tokensOut != null;
+  const isCompleted = !info.streaming && !info.awaiting && info.response.length > 0;
+
+  // Wave 11.12: current status string for live region
+  const liveStatus = info.awaiting
+    ? 'Vision: waiting for first token'
+    : info.streaming
+      ? 'Vision: streaming response'
+      : isCompleted
+        ? 'Vision: completed'
+        : '';
 
   const thumbStyle: CSSProperties = {
     marginTop: 6,
@@ -107,18 +151,22 @@ function VisionResponseFooter({ info }: { info: VisionFooterInfo }) {
     cursor: 'zoom-in',
     display: 'block',
   };
+
   return (
     <div>
+      {/* Wave 12: live region for screen readers */}
+      <output aria-live="polite" style={srOnlyStyle}>{liveStatus}</output>
       <button type="button" onClick={() => setOpen((v) => !v)} style={toggleBtn}>
         {open ? '▾' : '▸'} {info.streaming ? 'Streaming' : 'Response'}
-        {showTokens && (
-          <span style={tokensLabel}>
-            {info.tokensIn ?? 0} → {info.tokensOut ?? 0} tokens
-          </span>
-        )}
+        {/* Wave 11.2: cost-first order */}
         {typeof info.costUsd === 'number' && (
           <span style={tokensLabel} data-testid="vision-cost" title="Cost based on model usage rate">
             · {formatCost(info.costUsd)}
+          </span>
+        )}
+        {showTokens && (
+          <span style={tokensLabel}>
+            {' '}· {info.tokensIn ?? 0} → {info.tokensOut ?? 0} tokens
           </span>
         )}
         {info.awaiting && (
@@ -134,6 +182,27 @@ function VisionResponseFooter({ info }: { info: VisionFooterInfo }) {
           <span style={tokensLabel}>· streaming…</span>
         )}
       </button>
+      {/* Wave 11.3: "Run with new image" link when completed + imageId known */}
+      {isCompleted && info.imageId && (
+        <button
+          type="button"
+          onClick={() => window.dispatchEvent(new CustomEvent('pipeline:open-run-modal'))}
+          style={{
+            marginTop: 4,
+            display: 'block',
+            background: 'transparent',
+            border: 'none',
+            padding: 0,
+            cursor: 'pointer',
+            fontSize: 11,
+            color: colors.primary,
+            fontFamily: 'inherit',
+            textDecoration: 'underline',
+          }}
+        >
+          Run with new image →
+        </button>
+      )}
       {info.imageId && (
         // Inline thumb so the user can confirm at-a-glance which image
         // this step is analyzing. Toggles size with the response collapse
@@ -158,7 +227,7 @@ function VisionResponseFooter({ info }: { info: VisionFooterInfo }) {
       </div>
     </div>
   );
-}
+});
 
 export default function VisionNode(props: NodeProps<VisionFlowNode>) {
   const { id, data, selected } = props;
@@ -196,6 +265,7 @@ export default function VisionNode(props: NodeProps<VisionFlowNode>) {
         ...(liveVision.failure ? { failure: liveVision.failure } : {}),
         ...(liveVision.imageId ? { imageId: liveVision.imageId } : {}),
         ...(typeof liveVision.costUsd === 'number' ? { costUsd: liveVision.costUsd } : {}),
+        ...(onRetry ? { onRetry } : {}),
       }
     : undefined;
   const footer = footerInfo ? <VisionResponseFooter info={footerInfo} /> : undefined;

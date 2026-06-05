@@ -12,7 +12,7 @@
 // Renders a thumbnail preview from imageDisplayUrl() once a value is
 // committed.
 
-import { useEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type CSSProperties, type DragEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type CSSProperties, type DragEvent, type SyntheticEvent } from 'react';
 import { useIdentityContext } from '../../contexts/IdentityContext';
 import { colors } from '../../constants/styles';
 import {
@@ -153,10 +153,13 @@ export default function ImagePickerInput({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [dropHover, setDropHover] = useState(false);
+  // Wave 11.4: thumb loading skeleton — true until onLoad or onError fires.
+  const [thumbLoaded, setThumbLoaded] = useState(false);
 
   const runUpload = async (action: () => Promise<UploadedImage>) => {
     setBusy(true);
     setError(null);
+    setThumbLoaded(false);
     try {
       const result = await action();
       onChange(result);
@@ -302,11 +305,25 @@ export default function ImagePickerInput({
 
       {value && (
         <div style={thumbWrapStyle}>
+          {/* Wave 11.4: grey skeleton shown until image loads */}
+          {!thumbLoaded && (
+            <div
+              aria-hidden="true"
+              style={{
+                ...thumbStyle,
+                background: colors.surfaceHover,
+                animation: 'pulse 1.5s ease-in-out infinite',
+                flexShrink: 0,
+              }}
+            />
+          )}
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src={imageDisplayUrl(value.imageId)}
             alt="Uploaded preview"
-            style={thumbStyle}
+            style={{ ...thumbStyle, display: thumbLoaded ? undefined : 'none' }}
+            onLoad={() => setThumbLoaded(true)}
+            onError={(_e: SyntheticEvent<HTMLImageElement>) => setThumbLoaded(true)}
           />
           <div style={metaStyle}>
             <span>imageId: {value.imageId.slice(0, 18)}…</span>

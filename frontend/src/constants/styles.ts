@@ -33,6 +33,8 @@ export const colors = {
   textPrimary:    '#0f172a',
   textSecondary:  '#475569',
   textTertiary:   '#94a3b8',
+  /** WCAG AA–compliant alternative to textTertiary for vision UI help text. */
+  textTertiaryStrong: '#6b7280',
   textDisabled:   '#cbd5e1',
 
   // Surfaces

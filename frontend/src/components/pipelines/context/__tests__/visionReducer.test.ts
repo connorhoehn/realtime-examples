@@ -51,28 +51,30 @@ describe('PipelineRunsContext reducer — pipeline.image.vision.* events', () =>
     expect(vision?.analyzed).toBeUndefined();
   });
 
-  test('token accumulates response from delta + tracks max seq', () => {
+  test('token accumulates response from delta (Wave 13b: delta-only) + tracks max seq', () => {
     let s = reduceEvent(baseState(), 'pipeline.image.vision.started', {
       runId: RUN_ID, stepId: STEP_ID, pipelineId: PIPELINE_ID,
       imageId: IMAGE_ID, visionModel: 'sonnet', hasSchema: false, at: NOW,
     });
+    // Wave 13b: send only delta — no accumulated field
     s = reduceEvent(s, 'pipeline.image.vision.token', {
       runId: RUN_ID, stepId: STEP_ID, pipelineId: PIPELINE_ID,
-      imageId: IMAGE_ID, seq: 1, delta: 'Hello', accumulated: 'Hello', at: NOW,
+      imageId: IMAGE_ID, seq: 1, delta: 'Hello', at: NOW,
     });
     s = reduceEvent(s, 'pipeline.image.vision.token', {
       runId: RUN_ID, stepId: STEP_ID, pipelineId: PIPELINE_ID,
-      imageId: IMAGE_ID, seq: 2, delta: ' world', accumulated: 'Hello world', at: NOW,
+      imageId: IMAGE_ID, seq: 2, delta: ' world', at: NOW,
     });
     const v = s[RUN_ID]?.steps[STEP_ID]?.vision;
+    // Client-side accumulation: 'Hello' + ' world' = 'Hello world'
     expect(v?.response).toBe('Hello world');
     expect(v?.tokensSeen).toBe(2);
   });
 
-  test('token arriving before started lazily synthesizes the slot', () => {
+  test('token arriving before started lazily synthesizes the slot (delta-only)', () => {
     const next = reduceEvent(baseState(), 'pipeline.image.vision.token', {
       runId: RUN_ID, stepId: STEP_ID, pipelineId: PIPELINE_ID,
-      imageId: IMAGE_ID, seq: 1, delta: 'A', accumulated: 'A', at: NOW,
+      imageId: IMAGE_ID, seq: 1, delta: 'A', at: NOW,
     });
     const v = next[RUN_ID]?.steps[STEP_ID]?.vision;
     expect(v).toBeDefined();
@@ -148,7 +150,6 @@ describe('PipelineRunsContext reducer — pipeline.image.vision.* events', () =>
       imageId: IMAGE_ID,
       seq: 1,
       delta: 'x',
-      accumulated: 'x',
       at: NOW,
     });
     expect(after).toBe(initial);
@@ -157,7 +158,7 @@ describe('PipelineRunsContext reducer — pipeline.image.vision.* events', () =>
   test('payload without runId is ignored (no throw)', () => {
     const initial = baseState();
     const after = reduceEvent(initial, 'pipeline.image.vision.token', {
-      stepId: STEP_ID, delta: 'oops', accumulated: 'oops',
+      stepId: STEP_ID, delta: 'oops',
     });
     expect(after).toBe(initial);
   });
@@ -179,14 +180,14 @@ describe('PipelineRunsContext reducer — pipeline.image.vision.* events', () =>
   // Audit wave 9 — regression freeze for the started-after-token race.
   // In reconnect/replay paths tokens can arrive before started; the
   // reducer used to wipe accumulated tokens when started landed late.
-  test('started after token preserves the accumulated response', () => {
+  test('started after token preserves the accumulated response (delta-only)', () => {
     let s = reduceEvent(baseState(), 'pipeline.image.vision.token', {
       runId: RUN_ID, stepId: STEP_ID, pipelineId: PIPELINE_ID,
-      imageId: IMAGE_ID, seq: 1, delta: 'Hello', accumulated: 'Hello', at: NOW,
+      imageId: IMAGE_ID, seq: 1, delta: 'Hello', at: NOW,
     });
     s = reduceEvent(s, 'pipeline.image.vision.token', {
       runId: RUN_ID, stepId: STEP_ID, pipelineId: PIPELINE_ID,
-      imageId: IMAGE_ID, seq: 2, delta: ' world', accumulated: 'Hello world', at: NOW,
+      imageId: IMAGE_ID, seq: 2, delta: ' world', at: NOW,
     });
     // Now started lands LATE — should not blow away the tokens.
     s = reduceEvent(s, 'pipeline.image.vision.started', {

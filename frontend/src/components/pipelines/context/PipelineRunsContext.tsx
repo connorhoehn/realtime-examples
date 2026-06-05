@@ -925,29 +925,37 @@ export function reduceEvent(
       return { ...state, [runId]: next };
     }
     case 'pipeline.image.vision.token': {
-      const ev = p as { stepId: string; delta: string; accumulated: string; seq: number };
-      if (typeof ev.stepId !== 'string' || typeof ev.accumulated !== 'string') return state;
+      // Wave 13b: server now sends only `delta` (drops `accumulated`).
+      // Client accumulates: nextResponse = prev + delta. Eliminates the
+      // O(n²) total allocation from echoing the full accumulated string
+      // on every token (n tokens × n chars each = n² alloc).
+      // `accumulated` is kept for backward-compat but delta wins.
+      const ev = p as { stepId: string; delta: string; accumulated?: string; seq: number };
+      if (typeof ev.stepId !== 'string' || typeof ev.delta !== 'string') return state;
       const run = state[runId];
       if (!run) return state;
-      const next = withStep(run, ev.stepId, (prev) => ({
-        ...prev,
-        nodeId: ev.stepId,
-        vision: prev.vision
-          ? {
-              ...prev.vision,
-              response: ev.accumulated,
-              tokensSeen: Math.max(prev.vision.tokensSeen ?? 0, ev.seq ?? 0),
-            }
-          : {
-              // Token arrived before started — synthesize a minimal slot
-              // so we don't drop the chunks.
-              imageId: '',
-              visionModel: '',
-              hasSchema: false,
-              response: ev.accumulated,
-              tokensSeen: ev.seq ?? 1,
-            },
-      }));
+      const next = withStep(run, ev.stepId, (prev) => {
+        const nextResponse = (prev.vision?.response ?? '') + ev.delta;
+        return {
+          ...prev,
+          nodeId: ev.stepId,
+          vision: prev.vision
+            ? {
+                ...prev.vision,
+                response: nextResponse,
+                tokensSeen: Math.max(prev.vision.tokensSeen ?? 0, ev.seq ?? 0),
+              }
+            : {
+                // Token arrived before started — synthesize a minimal slot
+                // so we don't drop the chunks.
+                imageId: '',
+                visionModel: '',
+                hasSchema: false,
+                response: ev.delta,
+                tokensSeen: ev.seq ?? 1,
+              },
+        };
+      });
       return { ...state, [runId]: next };
     }
     case 'pipeline.image.vision.analyzed': {

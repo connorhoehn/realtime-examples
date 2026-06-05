@@ -73,11 +73,14 @@ describe('vision pipeline templates', () => {
     },
   );
 
-  test('vision templates ship in draft status (user needs to publish before run)', () => {
+  // Wave 11: vision templates auto-publish (matching other templates) so
+  // users can run them immediately from the gallery without a manual publish step.
+  test('vision templates ship in published status (Wave 11: auto-publish)', () => {
     for (const id of VISION_TEMPLATE_IDS) {
       const template = pipelineTemplates.find((t) => t.id === id)!;
       const def = template.build('test-user');
-      expect(def.status).toBe('draft');
+      expect(def.status).toBe('published');
+      expect(def.publishedVersion).toBe(1);
     }
   });
 
@@ -118,5 +121,48 @@ describe('vision pipeline templates', () => {
       return t?.name;
     });
     expect(names).toEqual(['Receipt OCR', 'Photo Auto-tag', 'Business Card Extractor']);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Appended by Wave 14 — userPrompt quality assertions
+// ---------------------------------------------------------------------------
+
+describe('vision templates — userPrompt quality', () => {
+  test('receipt-ocr userPrompt contains receipt-domain keywords', () => {
+    const template = pipelineTemplates.find((t) => t.id === 'receipt-ocr')!;
+    const def = template.build('test-user');
+    const vision = def.nodes.find((n) => n.type === 'image:vision-analyze')!;
+    const userPrompt = (vision.data as { userPrompt: string }).userPrompt.toLowerCase();
+    const hasKeyword =
+      userPrompt.includes('receipt') ||
+      userPrompt.includes('merchant') ||
+      userPrompt.includes('total');
+    expect(hasKeyword).toBe(true);
+  });
+
+  test('photo-auto-tag userPrompt contains photo-domain keywords', () => {
+    const template = pipelineTemplates.find((t) => t.id === 'photo-auto-tag')!;
+    const def = template.build('test-user');
+    const vision = def.nodes.find((n) => n.type === 'image:vision-analyze')!;
+    const userPrompt = (vision.data as { userPrompt: string }).userPrompt.toLowerCase();
+    const hasKeyword =
+      userPrompt.includes('tags') ||
+      userPrompt.includes('photo') ||
+      userPrompt.includes('caption');
+    expect(hasKeyword).toBe(true);
+  });
+
+  test('business-card-extractor userPrompt contains contact-domain keywords', () => {
+    const template = pipelineTemplates.find((t) => t.id === 'business-card-extractor')!;
+    const def = template.build('test-user');
+    const vision = def.nodes.find((n) => n.type === 'image:vision-analyze')!;
+    const userPrompt = (vision.data as { userPrompt: string }).userPrompt.toLowerCase();
+    const hasKeyword =
+      userPrompt.includes('business card') ||
+      userPrompt.includes('contact') ||
+      userPrompt.includes('name') ||
+      userPrompt.includes('email');
+    expect(hasKeyword).toBe(true);
   });
 });

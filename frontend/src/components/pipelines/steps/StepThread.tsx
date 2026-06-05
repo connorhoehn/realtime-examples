@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import { VisionResultViewer, type VisionResult } from '@connorhoehn/ui-components/pipelines';
 import { colors } from '../../../constants/styles';
 import type { StepExecution } from '../../../types/pipeline';
@@ -25,6 +25,16 @@ export interface StepThreadProps {
 
 export function StepThread({ stepId, step, index, nodeType, nodeConfig, onRetryFromStep, onResumeFromStep }: StepThreadProps) {
   const [expanded, setExpanded] = useState(false);
+  // Wave 11.5: copy-to-clipboard state
+  const [copyLabel, setCopyLabel] = useState<'Copy JSON' | 'Copied!'>('Copy JSON');
+  const handleCopyOutput = useCallback(() => {
+    const output = step.output as Record<string, unknown> | undefined;
+    if (!output) return;
+    void navigator.clipboard.writeText(JSON.stringify(output, null, 2)).then(() => {
+      setCopyLabel('Copied!');
+      setTimeout(() => setCopyLabel('Copy JSON'), 1000);
+    });
+  }, [step.output]);
 
   const output = step.output as Record<string, unknown> | undefined;
   const llmResponse = output?.response as string | undefined;
@@ -240,6 +250,25 @@ export function StepThread({ stepId, step, index, nodeType, nodeConfig, onRetryF
               } as VisionResult;
               return (
                 <StepSection title="Vision result">
+                  {/* Wave 11.5: copy JSON button */}
+                  <button
+                    type="button"
+                    onClick={handleCopyOutput}
+                    style={{
+                      marginBottom: 6,
+                      padding: '3px 8px',
+                      fontSize: 11,
+                      fontWeight: 500,
+                      border: '1px solid #d1d5db',
+                      borderRadius: 4,
+                      background: 'transparent',
+                      cursor: 'pointer',
+                      fontFamily: 'inherit',
+                      color: '#475569',
+                    }}
+                  >
+                    📋 {copyLabel}
+                  </button>
                   <VisionResultViewer result={adapted} />
                 </StepSection>
               );
