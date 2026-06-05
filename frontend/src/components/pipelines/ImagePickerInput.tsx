@@ -12,7 +12,7 @@
 // Renders a thumbnail preview from imageDisplayUrl() once a value is
 // committed.
 
-import { useRef, useState, type ChangeEvent, type CSSProperties, type DragEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type CSSProperties, type DragEvent } from 'react';
 import { useIdentityContext } from '../../contexts/IdentityContext';
 import { colors } from '../../constants/styles';
 import {
@@ -195,6 +195,43 @@ export default function ImagePickerInput({
     if (file) handleFile(file);
   };
 
+  // Clipboard paste — Cmd/Ctrl-V anywhere in the modal lifts the
+  // pasted image into the picker. Screenshots taken via the OS
+  // capture tool (macOS Cmd+Shift+5, Win Snipping Tool) land on the
+  // clipboard as `image/png`, so this turns the picker into a one-
+  // shortcut workflow for "grab a screenshot and run it through".
+  //
+  // Strategy: capture-phase window listener gated by `!value` so we
+  // don't intercept paste events when the user has already chosen
+  // an image (avoids stealing focus + paste from other inputs).
+  useEffect(() => {
+    if (value || busy) return;
+    const onPaste = (e: Event) => {
+      const ce = e as unknown as ClipboardEvent;
+      const items = (ce.clipboardData ?? (window as unknown as { clipboardData?: DataTransfer }).clipboardData)?.items;
+      if (!items) return;
+      for (let i = 0; i < items.length; i += 1) {
+        const item = items[i]!;
+        if (item.kind === 'file' && item.type.startsWith('image/')) {
+          const file = item.getAsFile();
+          if (file) {
+            e.preventDefault();
+            handleFile(file);
+            return;
+          }
+        }
+      }
+    };
+    window.addEventListener('paste', onPaste as unknown as EventListener, { capture: true });
+    return () => {
+      window.removeEventListener('paste', onPaste as unknown as EventListener, { capture: true });
+    };
+    // handleFile is stable per render of this component (depends on
+    // idToken + runUpload which both close over current state); we
+    // intentionally re-bind on value/busy changes so the gate works.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [value, busy]);
+
   return (
     <div style={wrapStyle}>
       <span style={labelStyle}>{label}</span>
@@ -259,6 +296,7 @@ export default function ImagePickerInput({
 
       <div style={helpStyle}>
         Accepts JPEG, PNG, or WebP. Server resizes to 1568px long edge and strips EXIF.
+        Tip: <kbd>⌘V</kbd>/<kbd>Ctrl+V</kbd> pastes a screenshot from the clipboard.
       </div>
       {error && <div style={errorStyle}>{error}</div>}
 
