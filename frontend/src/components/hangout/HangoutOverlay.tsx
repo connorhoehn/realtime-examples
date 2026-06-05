@@ -36,7 +36,17 @@ import {
   ReconnectingBanner,
   MuteWhileTalkingToast,
 } from '@connorhoehn/ui-components/video';
-import { decodeArn, useLVSHangout } from '@connorhoehn/lvs-react';
+import { decodeArn } from '@connorhoehn/lvs-react';
+// LVS reference UI parity (2026-06-05): switched useLVSHangout source
+// from @connorhoehn/lvs-react (older fork w/ documented remote-render
+// bugs, drop-call lifecycle races, etc.) to
+// @connorhoehn/realtime-modules/client/video — the implementation the
+// LVS reference UI itself uses and which DOES work end-to-end. Same
+// `useLVSHangout` symbol name, different shape: `participants` (with
+// `isLocal`, `hasAudio`, `hasVideo`, `streams`) instead of `members`
+// (with `isSelf`, `isOwner`, `tracks[]`). Adapter logic below maps
+// the new shape into what the rest of HangoutSession expects.
+import { useLVSHangout } from '@connorhoehn/realtime-modules/client/video';
 import type { RosterParticipant } from '@connorhoehn/ui-components/video';
 import { useIdentityContext } from '../../contexts/IdentityContext';
 import type { GatewayMessage } from '../../types/gateway';
@@ -257,7 +267,7 @@ function HangoutSession({
     return tok;
   }, []);
   const {
-    members,
+    participants,
     isJoined,
     isScreenSharing,
     isCameraEnabled,
@@ -280,6 +290,65 @@ function HangoutSession({
     // toggle camera on mid-call via Wave 6's enableCamera().
     media: audioOnly ? { audio: true } : undefined,
   });
+
+  // Compat adapter: project realtime-modules `HangoutParticipant[]` into
+  // the legacy `SessionMember[]` shape the rest of HangoutSession code
+  // was written against (lvs-react vintage). Lets the swap land
+  // surgically without rewriting every consumer below.
+  //
+  // Field mapping:
+  //   p.isLocal           → m.isSelf
+  //   p.participantId     → m.participantId + m.memberId
+  //   p.displayName       → m.displayName
+  //   p.userId            → m.userId (realtime-modules alias = displayName)
+  //   p.streams           → m.streams
+  //   p.screenStream      → m.screenStream
+  //   (derived)           → m.tracks (from streams[0].getTracks())
+  //   (always true)       → m.isOwner (legacy filter, now no-op)
+  type CompatTrack = { kind: 'audio' | 'video' | 'screen'; muted: boolean; enabled: boolean };
+  type CompatMember = {
+    participantId: string;
+    memberId: string;
+    displayName: string;
+    userId: string | undefined;
+    isSelf: boolean;
+    isOwner: boolean;
+    streams: MediaStream[];
+    screenStream: MediaStream | undefined;
+    tracks: CompatTrack[];
+  };
+  const members: CompatMember[] = useMemo(
+    () => participants.map((p): CompatMember => {
+      const cameraStream = p.streams[0];
+      const tracks: CompatTrack[] = [];
+      if (cameraStream) {
+        for (const t of cameraStream.getTracks()) {
+          if (t.kind === 'audio' || t.kind === 'video') {
+            tracks.push({
+              kind: t.kind,
+              muted: t.muted || !t.enabled,
+              enabled: t.enabled,
+            });
+          }
+        }
+      }
+      if (p.screenStream) {
+        tracks.push({ kind: 'screen', muted: false, enabled: true });
+      }
+      return {
+        participantId: p.participantId,
+        memberId: p.participantId,
+        displayName: p.displayName,
+        userId: p.userId,
+        isSelf: p.isLocal,
+        isOwner: true, // legacy gate dropped in the audit fix; preserve true for any residual filter
+        streams: p.streams,
+        screenStream: p.screenStream,
+        tracks,
+      };
+    }),
+    [participants],
+  );
 
   const [isMuted, setIsMuted] = useState(false);
   const [isCameraOn, setIsCameraOn] = useState(true);
