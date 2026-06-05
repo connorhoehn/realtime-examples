@@ -36,6 +36,7 @@ import JoinConfig from '../nodes/join/JoinConfig';
 import ApprovalConfig from '../nodes/approval/ApprovalConfig';
 import VisionConfig from '../nodes/vision/VisionConfig';
 import docsContent from '../nodes/docsContent';
+import { imageDisplayUrl } from '../../../lib/imageUpload';
 
 // ---------------------------------------------------------------------------
 // Per-type icon + display name (matches NodePalette).
@@ -516,6 +517,17 @@ export default function ConfigPanel({ selectedIds }: ConfigPanelProps) {
                     {nodeRuns.map((run) => {
                       const badge = statusBadge(run.status);
                       const step = run.steps[selectedNode.id];
+                      // For vision-analyze nodes, pull the input
+                      // imageId off the step's vision slot OR its
+                      // output payload (one or the other is set
+                      // depending on whether the run is live or
+                      // historical). Drives the row's thumbnail.
+                      const visionImageId = (() => {
+                        if (selectedNode.type !== 'image:vision-analyze') return null;
+                        if (step?.vision?.imageId) return step.vision.imageId;
+                        const out = step?.output as { imageId?: unknown } | undefined;
+                        return typeof out?.imageId === 'string' ? out.imageId : null;
+                      })();
                       return (
                         <li
                           key={run.id}
@@ -538,56 +550,76 @@ export default function ConfigPanel({ selectedIds }: ConfigPanelProps) {
                             padding: '10px 16px',
                             borderBottom: `1px solid ${colors.border}`,
                             cursor: 'pointer',
+                            display: 'flex',
+                            gap: 10,
+                            alignItems: 'flex-start',
                           }}
                         >
-                          <div
-                            style={{
-                              display: 'flex',
-                              alignItems: 'center',
-                              gap: 8,
-                            }}
-                          >
-                            <span
-                              aria-label={`Status: ${badge.label}`}
-                              style={badge.style}
-                            >
-                              {badge.label}
-                            </span>
-                            <span
+                          {visionImageId && (
+                            // eslint-disable-next-line jsx-a11y/alt-text
+                            <img
+                              src={imageDisplayUrl(visionImageId)}
+                              alt={`Run ${run.id.slice(0, 8)} input`}
                               style={{
-                                fontSize: 12,
-                                color: colors.textSecondary,
-                                fontFamily: 'monospace',
+                                width: 40,
+                                height: 40,
+                                objectFit: 'cover',
+                                borderRadius: 4,
+                                border: `1px solid ${colors.border}`,
+                                flexShrink: 0,
+                              }}
+                            />
+                          )}
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <div
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: 8,
                               }}
                             >
-                              {run.id.slice(0, 8)}
-                            </span>
-                            <span
+                              <span
+                                aria-label={`Status: ${badge.label}`}
+                                style={badge.style}
+                              >
+                                {badge.label}
+                              </span>
+                              <span
+                                style={{
+                                  fontSize: 12,
+                                  color: colors.textSecondary,
+                                  fontFamily: 'monospace',
+                                }}
+                              >
+                                {run.id.slice(0, 8)}
+                              </span>
+                              <span
+                                style={{
+                                  marginLeft: 'auto',
+                                  fontSize: 11,
+                                  color: colors.textTertiary,
+                                }}
+                              >
+                                {relativeTime(run.startedAt)}
+                              </span>
+                            </div>
+                            <div
                               style={{
-                                marginLeft: 'auto',
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: 8,
+                                marginTop: 4,
                                 fontSize: 11,
                                 color: colors.textTertiary,
                               }}
                             >
-                              {relativeTime(run.startedAt)}
-                            </span>
-                          </div>
-                          <div
-                            style={{
-                              display: 'flex',
-                              alignItems: 'center',
-                              gap: 8,
-                              marginTop: 4,
-                              fontSize: 11,
-                              color: colors.textTertiary,
-                            }}
-                          >
-                            <span>{formatDuration(step?.durationMs ?? run.durationMs)}</span>
-                            {step?.status && step.status !== run.status && (
-                              <span style={{ marginLeft: 'auto' }}>
-                                node: {step.status}
-                              </span>
-                            )}
+                              <span>{formatDuration(step?.durationMs ?? run.durationMs)}</span>
+                              {step?.status && step.status !== run.status && (
+                                <span style={{ marginLeft: 'auto' }}>
+                                  node: {step.status}
+                                </span>
+                              )}
+                            </div>
                           </div>
                         </li>
                       );
