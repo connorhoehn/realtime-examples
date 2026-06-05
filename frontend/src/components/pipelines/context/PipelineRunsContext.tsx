@@ -890,7 +890,7 @@ function reduceEvent(
     // The underlying step.* lifecycle events (pipeline.step.started/
     // completed/failed) still fire from DC for the executor's outer
     // bookkeeping — these vision events carry the domain payload.
-    case 'pipeline:image:vision:started': {
+    case 'pipeline.image.vision.started': {
       const ev = p as { stepId: string; imageId: string; visionModel: string; hasSchema: boolean };
       if (typeof ev.stepId !== 'string') return state;
       const run = state[runId];
@@ -908,7 +908,7 @@ function reduceEvent(
       }));
       return { ...state, [runId]: next };
     }
-    case 'pipeline:image:vision:token': {
+    case 'pipeline.image.vision.token': {
       const ev = p as { stepId: string; delta: string; accumulated: string; seq: number };
       if (typeof ev.stepId !== 'string' || typeof ev.accumulated !== 'string') return state;
       const run = state[runId];
@@ -934,7 +934,7 @@ function reduceEvent(
       }));
       return { ...state, [runId]: next };
     }
-    case 'pipeline:image:vision:analyzed': {
+    case 'pipeline.image.vision.analyzed': {
       const ev = p as {
         stepId: string;
         imageId: string;
@@ -964,7 +964,7 @@ function reduceEvent(
       }));
       return { ...state, [runId]: next };
     }
-    case 'pipeline:image:vision:failed': {
+    case 'pipeline.image.vision.failed': {
       const ev = p as { stepId: string; reason: string; error: string };
       if (typeof ev.stepId !== 'string') return state;
       const run = state[runId];
