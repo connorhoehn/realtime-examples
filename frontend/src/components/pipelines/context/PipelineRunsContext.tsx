@@ -504,7 +504,12 @@ export function PipelineRunsProvider({ children }: PipelineRunsProviderProps) {
 // Event reducer — pure, so it can be unit-tested in isolation
 // ---------------------------------------------------------------------------
 
-function reduceEvent(
+/**
+ * Pure event reducer — folds a single wire event onto the runs map.
+ * Exported for unit testing (see __tests__/visionReducer.test.ts).
+ * Not part of the public hook API; consumers go through PipelineRunsContext.
+ */
+export function reduceEvent(
   state: Record<string, PipelineRun>,
   type: string,
   payload: unknown,
