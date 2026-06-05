@@ -512,8 +512,20 @@ function HangoutSession({
   // `member.screenStream`. No ghost-producer filter — lvs-react v0.3.0
   // does `firstSeenAt + subscriberMs > 3s && !knownParticipant`
   // suppression internally.
+  //
+  // Filter rationale (post-LVS-parity audit, 2026-06-05):
+  // - DROPPED `m.isOwner` gate — this was a gateway-invented filter not
+  //   present in the LVS reference UI. The owner-changed event timing
+  //   plus reconnect-driven clientId churn meant remotes intermittently
+  //   showed `isOwner: false` and got silently dropped. The "2-in-call"
+  //   counter + media streams arrive independent of owner state.
+  // - DROPPED `m.tracks.length > 0` gate — between `participantJoined`
+  //   and the first `trackPublished` there's a race window where tracks
+  //   is empty. The LVS reference UI renders the participant (avatar
+  //   placeholder) and lets RemoteTileSlot's `useTrackStateBump` swap
+  //   to video the moment the first track lands.
   const remoteMembers = useMemo(
-    () => members.filter(m => !m.isSelf && m.isOwner && m.tracks.length > 0),
+    () => members.filter(m => !m.isSelf),
     [members],
   );
 
@@ -603,9 +615,26 @@ function HangoutSession({
       // regression ever re-routes our OWN identity's name onto a remote
       // tile (the historical "Hank Anderson in Carol's slot" bug class),
       // this single log line surfaces it immediately.
+      //
+      // Also includes the *unfiltered* `members` shape (only id/userId/
+      // isSelf/isOwner/tracksByKind) so the "everyone in the room but
+      // remotes:[]" failure mode (2026-06-02 two-tab repro: 4 producers
+      // wired SFU-side, fan-out skew = 2, both stage-WS subscribed and
+      // got replay, yet remoteMembers is empty) is debuggable from a
+      // single console line. The filter dropping a remote because
+      // `tracks.length === 0` or `isOwner === false` shows up as a
+      // member appearing in `members` but missing from `remotes`.
       console.debug('[layoutRemotes] render', {
         localPid: participantId,
         localUserId: identityUserId,
+        members: members.map(m => ({
+          id: m.memberId ?? m.participantId,
+          userId: m.userId,
+          isSelf: m.isSelf,
+          isOwner: m.isOwner,
+          trackKinds: m.tracks.map(t => `${t.kind}${t.muted ? '!muted' : ''}`),
+          streamCount: m.streams.length,
+        })),
         remotes: remoteMembers.map(m => ({ id: m.memberId ?? m.participantId, displayName: m.displayName, userId: m.userId })),
       });
       return remoteMembers.map(m => {
@@ -615,7 +644,16 @@ function HangoutSession({
         // broadcast required — see header comment above.
         const audioTrack = m.tracks.find(t => t.kind === 'audio');
         const videoTrack = m.tracks.find(t => t.kind === 'video');
-        const cameraOn = Boolean(videoTrack) && !videoTrack!.muted;
+        // LVS-parity (2026-06-05): derive cameraOn from track existence,
+        // NOT from `videoTrack.muted`. Inbound WebRTC tracks arrive with
+        // `muted: true` until RTP decoding starts; reading `.muted` here
+        // makes cameraOn permanently false for the brief decode-startup
+        // window, so RemoteTileSlot renders the avatar even when the
+        // stream is alive. RemoteTileSlot has its own `useTrackStateBump`
+        // that re-renders when the underlying MediaStreamTrack's `mute`/
+        // `unmute` events fire — let that drive the live-vs-avatar swap
+        // internally. We just gate on "is a video track present at all".
+        const cameraOn = Boolean(videoTrack);
         return {
           id: m.participantId,
           displayName: m.displayName || safeDisplayName(undefined, m.userId),
