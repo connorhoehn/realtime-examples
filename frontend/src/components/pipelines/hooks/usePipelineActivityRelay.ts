@@ -62,6 +62,9 @@ function buildDetail(
       return {
         runId: typed.runId,
         durationMs: typed.durationMs,
+        // `imageOutputCount` is merged in by the relay hook below using
+        // its own per-run counter (image events are not relayed but are
+        // observed alongside the wildcard subscription).
       };
     }
     case 'pipeline.run.failed': {
@@ -110,15 +113,49 @@ export function usePipelineActivityRelay(
     publishRef.current = activityPublish;
   }, [activityPublish]);
 
+  // Per-run image output count. Incremented on each
+  // `pipeline.step.image.produced` event (crop / adjust / save / generate
+  // handlers); merged into the `run.completed` activity detail and dropped
+  // on terminal events to bound memory.
+  const imageCountByRunRef = useRef<Map<string, number>>(new Map());
+
   useEffect(() => {
     const cleanup = subscribe('*', (envelope) => {
       // Wildcard handler: the dispatcher passes `{ eventType, payload }`.
       const wild = envelope as WildcardEvent;
       const eventType = wild.eventType as keyof PipelineEventMap;
+
+      // Side-band counter for image-output events. Not relayed itself,
+      // but observed here so we can stamp the count on run.completed.
+      if (eventType === ('pipeline.step.image.produced' as keyof PipelineEventMap)) {
+        const payload = wild.payload as { runId?: string } | undefined;
+        if (payload?.runId) {
+          const m = imageCountByRunRef.current;
+          m.set(payload.runId, (m.get(payload.runId) ?? 0) + 1);
+        }
+        return;
+      }
+
       if (!RELAYED_EVENT_TYPES.has(eventType)) return;
 
       const detail = buildDetail(eventType, wild.payload);
       if (!detail) return;
+
+      // Merge the image count into the detail when run.completed fires,
+      // then drop the entry so the map doesn't grow unbounded.
+      if (eventType === 'pipeline.run.completed' && typeof detail.runId === 'string') {
+        const runId = detail.runId as string;
+        const count = imageCountByRunRef.current.get(runId) ?? 0;
+        if (count > 0) detail.imageOutputCount = count;
+        imageCountByRunRef.current.delete(runId);
+      }
+      // Drop the counter on failed/cancelled runs too so the map stays bounded.
+      if (
+        (eventType === 'pipeline.run.failed' || eventType === 'pipeline.run.cancelled') &&
+        typeof detail.runId === 'string'
+      ) {
+        imageCountByRunRef.current.delete(detail.runId as string);
+      }
 
       publishRef.current(eventType, detail);
     });

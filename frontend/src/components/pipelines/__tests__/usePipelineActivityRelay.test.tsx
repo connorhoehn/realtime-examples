@@ -199,4 +199,99 @@ describe('usePipelineActivityRelay', () => {
     expect(publish.mock.calls[0][0]).toBe('pipeline.run.started');
     expect(publish.mock.calls[1][0]).toBe('pipeline.run.completed');
   });
+
+  test('attaches imageOutputCount to run.completed detail (counts image.produced events per run)', () => {
+    const publish = vi.fn();
+    const { result } = renderRelay({ activityPublish: publish });
+
+    act(() => {
+      result.current.dispatch('pipeline.run.started', {
+        runId: 'r-img',
+        pipelineId: 'p-1',
+        triggeredBy: { userId: 'u', triggerType: 'manual', payload: {} },
+        at: 't',
+      });
+      // Three crop arms each emit an image:produced event.
+      for (let i = 1; i <= 3; i++) {
+        result.current.dispatch('pipeline.step.image.produced' as never, {
+          runId: 'r-img',
+          stepId: `crop:${i}`,
+          imageId: `img_${i}`,
+          width: 100,
+          height: 100,
+          mimeType: 'image/png',
+          at: 't',
+        } as never);
+      }
+      result.current.dispatch('pipeline.run.completed', {
+        runId: 'r-img',
+        durationMs: 2500,
+        at: 't',
+      });
+    });
+
+    // image.produced events should NOT be relayed themselves, only counted.
+    const relayedTypes = publish.mock.calls.map((c) => c[0]);
+    expect(relayedTypes).toEqual(['pipeline.run.started', 'pipeline.run.completed']);
+
+    // run.completed detail carries imageOutputCount = 3.
+    const completedDetail = publish.mock.calls[1][1] as Record<string, unknown>;
+    expect(completedDetail.runId).toBe('r-img');
+    expect(completedDetail.durationMs).toBe(2500);
+    expect(completedDetail.imageOutputCount).toBe(3);
+  });
+
+  test('omits imageOutputCount when no image events were observed', () => {
+    const publish = vi.fn();
+    const { result } = renderRelay({ activityPublish: publish });
+
+    act(() => {
+      result.current.dispatch('pipeline.run.started', {
+        runId: 'r-noimg',
+        pipelineId: 'p-1',
+        triggeredBy: { userId: 'u', triggerType: 'manual', payload: {} },
+        at: 't',
+      });
+      result.current.dispatch('pipeline.run.completed', {
+        runId: 'r-noimg',
+        durationMs: 100,
+        at: 't',
+      });
+    });
+
+    const completedDetail = publish.mock.calls[1][1] as Record<string, unknown>;
+    expect(completedDetail).not.toHaveProperty('imageOutputCount');
+  });
+
+  test('image events tagged with a different runId do not contaminate count', () => {
+    const publish = vi.fn();
+    const { result } = renderRelay({ activityPublish: publish });
+
+    act(() => {
+      result.current.dispatch('pipeline.run.started', {
+        runId: 'r-target',
+        pipelineId: 'p-1',
+        triggeredBy: { userId: 'u', triggerType: 'manual', payload: {} },
+        at: 't',
+      });
+      // Image events for a DIFFERENT run.
+      result.current.dispatch('pipeline.step.image.produced' as never, {
+        runId: 'r-other',
+        stepId: 'crop:1',
+        imageId: 'img_other',
+        width: 1,
+        height: 1,
+        mimeType: 'image/png',
+        at: 't',
+      } as never);
+      result.current.dispatch('pipeline.run.completed', {
+        runId: 'r-target',
+        durationMs: 50,
+        at: 't',
+      });
+    });
+
+    const completedDetail = publish.mock.calls[1][1] as Record<string, unknown>;
+    expect(completedDetail).not.toHaveProperty('imageOutputCount');
+  });
 });
