@@ -34,6 +34,7 @@ import { useCanvasKeyboard } from './useCanvasKeyboard';
 import CanvasContextMenu from './CanvasContextMenu';
 import QuickInsertLayer from './QuickInsertLayer';
 import CanvasToolbar from './CanvasToolbar';
+import { useScatterChildren } from '../hooks/useScatterChildren';
 
 export function isEditableTarget(el: EventTarget | null): boolean {
   if (!el || !(el instanceof HTMLElement)) return false;
@@ -361,12 +362,47 @@ function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdge
     );
   }, [replayEdgeStates, setEdges]);
 
+  // Scatter virtual-children projection — derived from the live run state.
+  // Virtuals are READ-ONLY: not draggable, not deletable, not persisted.
+  // The hook re-derives only when arm count changes (stable across token /
+  // image events) so the canvas doesn't churn during streaming output.
+  const virtuals = useScatterChildren(definition, nodes);
+
+  // Stable merged arrays for ReactFlow. Virtual nodes/edges are appended
+  // AFTER the canonical ones so RF renders them on top in the same z-stack
+  // (matters for the animated edge layer's overlap with virtual ones).
+  const mergedNodes = useMemo<Node[]>(
+    () => (virtuals.nodes.length === 0 ? nodes : [...nodes, ...virtuals.nodes]),
+    [nodes, virtuals.nodes],
+  );
+  const mergedEdges = useMemo<Edge[]>(
+    () => (virtuals.edges.length === 0 ? edges : [...edges, ...virtuals.edges]),
+    [edges, virtuals.edges],
+  );
+
   const handleNodesChange = useCallback(
     (changes: NodeChange[]) => {
-      onNodesChange(changes);
+      // Suppress virtual-node changes BEFORE they reach RF's local state —
+      // virtuals are projection-only and React Flow shouldn't try to track
+      // their drag/selection state in its internal `nodes` slot.
+      const realChanges = virtuals.virtualNodeIds.size === 0
+        ? changes
+        : changes.filter(
+            (c) =>
+              !(
+                (c.type === 'position' ||
+                  c.type === 'remove' ||
+                  c.type === 'select' ||
+                  c.type === 'dimensions' ||
+                  c.type === 'replace') &&
+                'id' in c &&
+                virtuals.virtualNodeIds.has((c as { id: string }).id)
+              ),
+          );
+      onNodesChange(realChanges);
       const settled: Array<{ id: string; position: { x: number; y: number } }> = [];
       const removed: string[] = [];
-      for (const c of changes) {
+      for (const c of realChanges) {
         if (c.type === 'position' && c.position && c.dragging === false) {
           settled.push({ id: c.id, position: c.position });
         } else if (c.type === 'remove') {
@@ -376,17 +412,26 @@ function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdge
       if (settled.length) setPositions(settled);
       for (const id of removed) removeNode(id);
     },
-    [onNodesChange, setPositions, removeNode],
+    [onNodesChange, setPositions, removeNode, virtuals.virtualNodeIds],
   );
 
   const handleEdgesChange = useCallback(
     (changes: EdgeChange[]) => {
-      onEdgesChange(changes);
-      for (const c of changes) {
+      const realChanges = virtuals.virtualEdgeIds.size === 0
+        ? changes
+        : changes.filter(
+            (c) =>
+              !(
+                'id' in c &&
+                virtuals.virtualEdgeIds.has((c as { id: string }).id)
+              ),
+          );
+      onEdgesChange(realChanges);
+      for (const c of realChanges) {
         if (c.type === 'remove') removeDefEdge(c.id);
       }
     },
-    [onEdgesChange, removeDefEdge],
+    [onEdgesChange, removeDefEdge, virtuals.virtualEdgeIds],
   );
 
   const handleConnect: OnConnect = useCallback(
@@ -601,8 +646,8 @@ function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdge
     >
       <style>{controlsStyleOverrides}</style>
       <ReactFlow
-        nodes={nodes}
-        edges={edges}
+        nodes={mergedNodes}
+        edges={mergedEdges}
         nodeTypes={resolvedNodeTypes}
         edgeTypes={edgeTypes}
         onNodesChange={handleNodesChange}
