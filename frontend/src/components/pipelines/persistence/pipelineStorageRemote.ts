@@ -168,6 +168,26 @@ export async function publishPipeline(id: string): Promise<PipelineDefinition | 
   }
 }
 
+/**
+ * Persist a fully-formed pipeline definition produced by client-side logic
+ * (e.g. freezeRunIntoDefinition). Unlike `savePipeline`, this does NOT bump
+ * the version — the caller owns the version field. Extra opaque fields on
+ * `def` (e.g. `frozenFromRunId`) survive because the remote uses a PUT that
+ * stores the raw body; they are filtered to PipelineDefinition in the local
+ * cache write.
+ */
+export async function saveFrozenPipeline(
+  def: PipelineDefinition & Record<string, unknown>,
+): Promise<PipelineDefinition> {
+  savePipelineLocal(def);
+  try {
+    return await savePipelineRemote(def);
+  } catch (err) {
+    if (isNetworkError(err)) return def;
+    throw err;
+  }
+}
+
 export async function createPipeline(
   partial: Partial<PipelineDefinition> & { name: string; createdBy: string },
 ): Promise<PipelineDefinition> {

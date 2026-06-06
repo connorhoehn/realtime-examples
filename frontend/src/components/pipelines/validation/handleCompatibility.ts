@@ -23,6 +23,9 @@ const OUTPUT_HANDLES: Record<NodeType, readonly string[] | 'fork'> = {
   'image:vision-analyze': ['out'],
   scatter: ['out'],
   'image:crop': ['out'],
+  'image:adjust-bw': ['out', 'error'],
+  'image:adjust-layer': ['out', 'error'],
+  'image:save': ['out', 'error'],
 };
 
 /** Valid input handle ids for each node type. `null` means the type has no input. */
@@ -38,6 +41,9 @@ const INPUT_HANDLES: Record<NodeType, readonly string[] | 'join' | null> = {
   'image:vision-analyze': ['in'],
   scatter: ['in'],
   'image:crop': ['in'],
+  'image:adjust-bw': ['in'],
+  'image:adjust-layer': ['in'],
+  'image:save': ['in'],
 };
 
 // ---------------------------------------------------------------------------

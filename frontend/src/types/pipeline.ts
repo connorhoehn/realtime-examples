@@ -22,7 +22,10 @@ export type NodeType =
   | 'approval'
   | 'image:vision-analyze'
   | 'scatter'
-  | 'image:crop';
+  | 'image:crop'
+  | 'image:adjust-bw'
+  | 'image:adjust-layer'
+  | 'image:save';
 
 export type TriggerType =
   | 'manual'
@@ -205,6 +208,14 @@ export interface ScatterNodeData {
  * Per-arm step ids are `<nodeId>:1`, `<nodeId>:2`, etc. (see Phase 2
  * virtual-children work for full arm-aware UI).
  */
+/** Axis-aligned bounding box in pixel coordinates. */
+export interface BBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 export interface ImageCropNodeData {
   type: 'image:crop';
   /**
@@ -219,11 +230,81 @@ export interface ImageCropNodeData {
    */
   bboxPath?: string;
   /**
+   * Hardcoded bounding box. When present, the platform-api crop handler
+   * should prefer this over context resolution via `bboxPath`. Written by
+   * the Freeze Run action to bake arm bboxes from a completed run into a
+   * deterministic sibling pipeline definition.
+   *
+   * NOTE: The platform-api ImageCropStepHandler needs a follow-up update to
+   * read `data.bbox` when present (before falling back to `bboxPath` context
+   * resolution). This frontend field is forward-compatible — it carries the
+   * value today without breaking existing handler behaviour.
+   */
+  bbox?: BBox;
+  /**
    * Whether the cropped output image is persisted to the ImageBlobStore.
    * Defaults to true on the server side. Set false for ephemeral in-memory
    * crops (e.g. when the result is immediately re-fed into another step).
    */
   materialize?: boolean;
+}
+
+/**
+ * Greyscale conversion node — converts a source image to black and white.
+ * Dispatched server-side by platform-api's AdjustBwStepHandler.
+ */
+export interface ImageAdjustBwNodeData {
+  type: 'image:adjust-bw';
+  /** JSONPath to the source imageId in context. */
+  sourceImagePath?: string;
+  /**
+   * Greyscale conversion algorithm.
+   * - luminosity (default): 0.21R + 0.72G + 0.07B — perceptually accurate.
+   * - average: (R+G+B)/3 — fast, flat.
+   * - desaturate: (max(R,G,B) + min(R,G,B)) / 2 — Lightness channel.
+   */
+  algorithm?: 'luminosity' | 'average' | 'desaturate';
+  /**
+   * Contrast multiplier applied after greyscale conversion.
+   * 1 = no change, <1 = lower contrast, >1 = higher contrast.
+   */
+  contrast?: number;
+}
+
+/** A single composable image adjustment layer. */
+export type AdjustLayer =
+  | { kind: 'brightness'; value: number }
+  | { kind: 'contrast'; value: number }
+  | { kind: 'saturation'; value: number }
+  | { kind: 'hue'; degrees: number }
+  | { kind: 'blur'; radiusPx: number };
+
+/**
+ * Layered image adjustment node — applies a composable stack of colour/filter
+ * operations. Dispatched server-side by platform-api's AdjustLayerStepHandler.
+ */
+export interface ImageAdjustLayerNodeData {
+  type: 'image:adjust-layer';
+  /** JSONPath to the source imageId in context. */
+  sourceImagePath?: string;
+  /** Ordered list of adjustment operations applied top-to-bottom. */
+  layers: AdjustLayer[];
+}
+
+/**
+ * Image save node — writes a produced image to a named file in the artifact
+ * store. Dispatched server-side by platform-api's SaveStepHandler.
+ */
+export interface ImageSaveNodeData {
+  type: 'image:save';
+  /** JSONPath to the source imageId in context. */
+  sourceImagePath?: string;
+  /**
+   * Output filename template. Supports `{{scatter.item.label}}`,
+   * `{{scatter.index}}`, and `{{scatter.parentImageId}}` substitutions.
+   * Default: 'crop-{{scatter.index}}.png'.
+   */
+  filenameTemplate?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -247,7 +328,10 @@ export type NodeData =
   | ApprovalNodeData
   | ImageVisionAnalyzeNodeData
   | ScatterNodeData
-  | ImageCropNodeData;
+  | ImageCropNodeData
+  | ImageAdjustBwNodeData
+  | ImageAdjustLayerNodeData
+  | ImageSaveNodeData;
 
 // ---------------------------------------------------------------------------
 // Definition (template) — persisted, versioned, published

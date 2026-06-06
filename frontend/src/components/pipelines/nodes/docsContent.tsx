@@ -293,6 +293,10 @@ const docsContent: Record<NodeType, ReactNode> = {
           Server default: <code>$.scatter.item.bbox</code>.
         </li>
         <li>
+          <code>bbox</code> — hardcoded bounding box (written by Freeze Run to
+          bake arm bboxes into a deterministic sibling definition).
+        </li>
+        <li>
           <code>materialize</code> — persist the crop (default: true). Set
           false for ephemeral crops consumed immediately by the next step.
         </li>
@@ -314,6 +318,117 @@ const docsContent: Record<NodeType, ReactNode> = {
         <code>&lt;nodeId&gt;:1</code>, <code>&lt;nodeId&gt;:2</code>, etc.
         The canvas thumbnail currently shows the first arm's output; Phase 2
         virtual-children will expose all arms.
+      </p>
+    </>
+  ),
+
+  // -------------------------------------------------------------------------
+  // Image adjust B/W
+  // -------------------------------------------------------------------------
+  'image:adjust-bw': (
+    <>
+      <h4>What it does</h4>
+      <p>
+        Converts a colour source image to greyscale using a configurable
+        algorithm, then applies an optional contrast multiplier. Emits a
+        black-and-white output image via <code>pipeline:step:image:produced</code>.
+      </p>
+
+      <h4>Fields</h4>
+      <ul>
+        <li>
+          <code>sourceImagePath</code> — JSONPath to the source imageId.
+          Server default: <code>$.scatter.parentImageId</code>.
+        </li>
+        <li>
+          <code>algorithm</code> — greyscale conversion method:
+          <ul>
+            <li><code>luminosity</code> (default) — 0.21R + 0.72G + 0.07B, perceptually accurate.</li>
+            <li><code>average</code> — (R+G+B)/3, fast and flat.</li>
+            <li><code>desaturate</code> — (max+min)/2, Lightness channel.</li>
+          </ul>
+        </li>
+        <li>
+          <code>contrast</code> — multiplier applied after conversion (default 1 = no change).
+        </li>
+      </ul>
+
+      <h4>Wiring</h4>
+      <p>
+        Input <code>in</code>, outputs <code>out</code> (success) and{' '}
+        <code>error</code> (failure). Wire <code>out</code> to a Crop, Save, or
+        further transform step.
+      </p>
+    </>
+  ),
+
+  // -------------------------------------------------------------------------
+  // Image adjust layer
+  // -------------------------------------------------------------------------
+  'image:adjust-layer': (
+    <>
+      <h4>What it does</h4>
+      <p>
+        Applies a composable stack of colour and filter operations to a source
+        image. Operations are applied top-to-bottom in order. Emits the adjusted
+        image via <code>pipeline:step:image:produced</code>.
+      </p>
+
+      <h4>Layer kinds</h4>
+      <ul>
+        <li><code>brightness</code> — multiply pixel luminance (1 = no change).</li>
+        <li><code>contrast</code> — multiply contrast (1 = no change).</li>
+        <li><code>saturation</code> — multiply saturation (0 = greyscale, 1 = no change).</li>
+        <li><code>hue</code> — rotate hue in degrees (–360 to 360).</li>
+        <li><code>blur</code> — Gaussian blur radius in pixels.</li>
+      </ul>
+
+      <h4>Fields</h4>
+      <ul>
+        <li>
+          <code>sourceImagePath</code> — JSONPath to the source imageId.
+        </li>
+        <li>
+          <code>layers</code> <strong>(required)</strong> — ordered list of{' '}
+          adjustment operations; must have at least one entry.
+        </li>
+      </ul>
+    </>
+  ),
+
+  // -------------------------------------------------------------------------
+  // Image save
+  // -------------------------------------------------------------------------
+  'image:save': (
+    <>
+      <h4>What it does</h4>
+      <p>
+        Writes a produced image to a named file in the artifact store. The
+        filename is generated from a template that can embed scatter context
+        variables, making each output uniquely identifiable.
+      </p>
+
+      <h4>Fields</h4>
+      <ul>
+        <li>
+          <code>sourceImagePath</code> — JSONPath to the source imageId.
+          Server default: <code>$.scatter.parentImageId</code>.
+        </li>
+        <li>
+          <code>filenameTemplate</code> — output filename. Supports:
+          <ul>
+            <li><code>{'{{scatter.item.label}}'}</code> — the scatter arm's label field.</li>
+            <li><code>{'{{scatter.index}}'}</code> — the arm index (1-based).</li>
+            <li><code>{'{{scatter.parentImageId}}'}</code> — source image id.</li>
+          </ul>
+          Default: <code>{'crop-{{scatter.index}}.png'}</code>.
+        </li>
+      </ul>
+
+      <h4>Wiring</h4>
+      <p>
+        Input <code>in</code>, outputs <code>out</code> (success with{' '}
+        <code>filename</code> written to step output) and <code>error</code>.
       </p>
     </>
   ),

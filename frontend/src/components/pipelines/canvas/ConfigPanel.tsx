@@ -37,6 +37,9 @@ import ApprovalConfig from '../nodes/approval/ApprovalConfig';
 import VisionConfig from '../nodes/vision/VisionConfig';
 import ScatterConfig from '../nodes/scatter/ScatterConfig';
 import CropConfig from '../nodes/crop/CropConfig';
+import AdjustBwConfig from '../nodes/adjust-bw/AdjustBwConfig';
+import AdjustLayerConfig from '../nodes/adjust-layer/AdjustLayerConfig';
+import SaveConfig from '../nodes/save/SaveConfig';
 import docsContent from '../nodes/docsContent';
 import { imageDisplayUrl } from '../../../lib/imageUpload';
 
@@ -99,6 +102,21 @@ const TYPE_META: Record<NodeType, { icon: string; name: string; docs: string }> 
     icon: '✂',
     name: 'Crop',
     docs: 'Crop a rectangular region from a source image using a bounding-box from context. Typically wired after a Scatter node. Optionally persists the cropped image to the blob store.',
+  },
+  'image:adjust-bw': {
+    icon: '◐',
+    name: 'Adjust B/W',
+    docs: 'Convert a source image to black and white using a configurable greyscale algorithm (luminosity, average, or desaturate) with an optional contrast multiplier.',
+  },
+  'image:adjust-layer': {
+    icon: '𝍩',
+    name: 'Adjust Layers',
+    docs: 'Apply a composable stack of colour and filter adjustments: brightness, contrast, saturation, hue rotation, and Gaussian blur. Operations are applied top-to-bottom in the configured order.',
+  },
+  'image:save': {
+    icon: '⬇',
+    name: 'Save Image',
+    docs: 'Write a produced image to a named file in the artifact store. The filename template supports {{scatter.item.label}}, {{scatter.index}}, and {{scatter.parentImageId}} substitutions.',
   },
 };
 
@@ -299,6 +317,9 @@ const CONFIGS: Record<NodeType, AnyConfig> = {
   'image:vision-analyze': VisionConfig as unknown as AnyConfig,
   scatter: ScatterConfig as unknown as AnyConfig,
   'image:crop': CropConfig as unknown as AnyConfig,
+  'image:adjust-bw': AdjustBwConfig as unknown as AnyConfig,
+  'image:adjust-layer': AdjustLayerConfig as unknown as AnyConfig,
+  'image:save': SaveConfig as unknown as AnyConfig,
 };
 
 function renderConfig(

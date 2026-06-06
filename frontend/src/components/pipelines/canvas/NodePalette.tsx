@@ -71,6 +71,14 @@ const CATEGORIES: PaletteCategory[] = [
     ],
   },
   {
+    name: 'Image Transforms',
+    items: [
+      { type: 'image:adjust-bw', icon: '◐', name: 'Adjust B/W', description: 'Convert image to black and white' },
+      { type: 'image:adjust-layer', icon: '𝍩', name: 'Adjust Layers', description: 'Apply stacked colour/filter adjustments' },
+      { type: 'image:save', icon: '⬇', name: 'Save Image', description: 'Write produced image to artifact store' },
+    ],
+  },
+  {
     name: 'Human',
     items: [
       { type: 'approval', icon: '✅', name: 'Approval', description: 'Wait for a human decision' },

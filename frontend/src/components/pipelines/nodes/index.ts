@@ -14,6 +14,9 @@ import ApprovalNode from './approval/ApprovalNode';
 import VisionNode from './vision/VisionNode';
 import ScatterNode from './scatter/ScatterNode';
 import CropNode from './crop/CropNode';
+import AdjustBwNode from './adjust-bw/AdjustBwNode';
+import AdjustLayerNode from './adjust-layer/AdjustLayerNode';
+import SaveNode from './save/SaveNode';
 
 export {
   TriggerNode,
@@ -27,6 +30,9 @@ export {
   VisionNode,
   ScatterNode,
   CropNode,
+  AdjustBwNode,
+  AdjustLayerNode,
+  SaveNode,
 };
 
 export { default as BaseNode, type NodeExecutionState } from './BaseNode';
@@ -43,4 +49,7 @@ export const nodeTypes = {
   'image:vision-analyze':   VisionNode,
   scatter:                  ScatterNode,
   'image:crop':             CropNode,
+  'image:adjust-bw':        AdjustBwNode,
+  'image:adjust-layer':     AdjustLayerNode,
+  'image:save':             SaveNode,
 } as const;

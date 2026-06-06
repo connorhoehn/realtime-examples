@@ -9,6 +9,8 @@ import type {
   ActionNodeData,
   ConditionNodeData,
   ForkNodeData,
+  ImageAdjustBwNodeData,
+  ImageAdjustLayerNodeData,
   ImageCropNodeData,
   JoinNodeData,
   LLMNodeData,
@@ -180,6 +182,15 @@ function checkNodeConfigs(nodes: PipelineNode[], errors: ValidationIssue[]): voi
       case 'image:crop':
         checkImageCrop(node.id, node.data, errors);
         break;
+      case 'image:adjust-bw':
+        checkImageAdjustBw(node.id, node.data, errors);
+        break;
+      case 'image:adjust-layer':
+        checkImageAdjustLayer(node.id, node.data, errors);
+        break;
+      case 'image:save':
+        // All fields are optional — server-side defaults cover missing values.
+        break;
     }
   }
 }
@@ -310,6 +321,28 @@ function checkImageCrop(_nodeId: string, _data: ImageCropNodeData, _errors: Vali
   // All fields are optional — server-side defaults cover missing paths.
   // The platform-api CropStepHandler validates at runtime; no required
   // fields to enforce at the editor level for v1.
+}
+
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+function checkImageAdjustBw(_nodeId: string, _data: ImageAdjustBwNodeData, _errors: ValidationIssue[]): void {
+  // All fields are optional — algorithm defaults to 'luminosity', contrast to 1.
+  // Server-side handler validates at runtime.
+}
+
+function checkImageAdjustLayer(
+  nodeId: string,
+  data: ImageAdjustLayerNodeData,
+  errors: ValidationIssue[],
+): void {
+  if (!data.layers || data.layers.length === 0) {
+    errors.push({
+      code: 'MISSING_CONFIG',
+      severity: 'error',
+      message: "Adjust Layer node requires at least one layer in 'layers'.",
+      nodeId,
+      field: 'layers',
+    });
+  }
 }
 
 function checkJoinInputs(

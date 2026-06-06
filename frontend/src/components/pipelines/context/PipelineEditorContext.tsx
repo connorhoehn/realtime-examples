@@ -147,6 +147,22 @@ function defaultNodeData(type: NodeType): NodeData {
         bboxPath: undefined,
         materialize: true,
       };
+    case 'image:adjust-bw':
+      return {
+        type: 'image:adjust-bw',
+        algorithm: 'luminosity',
+        contrast: 1,
+      };
+    case 'image:adjust-layer':
+      return {
+        type: 'image:adjust-layer',
+        layers: [],
+      };
+    case 'image:save':
+      return {
+        type: 'image:save',
+        filenameTemplate: 'crop-{{scatter.index}}.png',
+      };
   }
 }
 

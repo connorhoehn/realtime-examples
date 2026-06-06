@@ -44,6 +44,8 @@ import {
   exportPipelineJSON,
   loadPipeline,
 } from './persistence/pipelineStorage';
+import { saveFrozenPipeline } from './persistence/pipelineStorageRemote';
+import { freezeRunIntoDefinition } from './persistence/freezeRun';
 import { clearRuns } from './persistence/runHistory';
 import { toMermaid } from './export/toMermaid';
 import EditorModals from './EditorModals';
@@ -1107,6 +1109,33 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
     }
   };
 
+  const handleFreezeRun = useCallback(async () => {
+    if (!definition) return;
+    setMenuOpen(false);
+
+    // Find the latest completed run for this pipeline.
+    const allRuns = Object.values(runs.runs)
+      .filter(
+        (r) => r.pipelineId === pipelineId && r.status === 'completed',
+      )
+      .sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+
+    const latestRun = allRuns[0];
+    if (!latestRun) {
+      toast('No completed run found — run the pipeline first.', { type: 'warning' });
+      return;
+    }
+
+    try {
+      const frozen = freezeRunIntoDefinition(definition, latestRun);
+      await saveFrozenPipeline(frozen as typeof frozen & Record<string, unknown>);
+      toast(`Frozen pipeline created: "${frozen.name}"`, { type: 'success' });
+      navigate(`/pipelines/${frozen.id}`);
+    } catch (err) {
+      toast(`Freeze run failed: ${(err as Error).message}`, { type: 'error' });
+    }
+  }, [definition, runs.runs, pipelineId, toast, navigate]);
+
   const handleViewVersions = () => {
     setMenuOpen(false);
     setVersionDiffOpen(true);
@@ -1517,6 +1546,15 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
             <div style={{ ...popoverStyle, right: 0, minWidth: 200 }} role="menu">
               <button style={menuBtnStyle} role="menuitem" onClick={handleDuplicate}>
                 Duplicate
+              </button>
+              <button
+                style={menuBtnStyle}
+                role="menuitem"
+                onClick={handleFreezeRun}
+                data-testid="freeze-run-btn"
+                title="Create a sibling pipeline where each scatter arm becomes a hardcoded, deterministic CropNode"
+              >
+                Freeze run…
               </button>
               <button
                 style={menuBtnStyle}
