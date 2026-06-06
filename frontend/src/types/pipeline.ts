@@ -687,6 +687,32 @@ export type PipelineEventMap = {
     at: string;
   };
 
+  // Scatter / fan-out (DC d0639fe5+)
+  /** Fires once on the scatter source when the executor dispatches its arms. */
+  'pipeline.step.fanout': {
+    runId: string;
+    stepId: string;
+    count: number;
+    at: string;
+  };
+
+  // Per-step image output (DC d0639fe5+)
+  /**
+   * Fires per produced image artifact (crop, adjust, save). The reducer
+   * appends one ImagePreview to `step.images[]` so node bodies render
+   * thumbnails inline before the step's terminal `step.completed` arrives.
+   */
+  'pipeline.step.image.produced': {
+    runId: string;
+    stepId: string;
+    imageId: string;
+    width: number;
+    height: number;
+    mimeType: string;
+    bbox?: { x: number; y: number; width: number; height: number };
+    at: string;
+  };
+
   // Debug breakpoint
   'pipeline.step.breakpoint': {
     runId: string;

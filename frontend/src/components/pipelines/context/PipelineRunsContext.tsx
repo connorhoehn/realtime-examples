@@ -674,6 +674,46 @@ export function reduceEvent(
         },
       };
     }
+    case 'pipeline.step.image.produced': {
+      // Per-step image artifact event (DC d0639fe5+). Crop / adjust / save
+      // handlers emit this BEFORE the terminal step.completed so the
+      // CropNode body can render a thumbnail inline during the run rather
+      // than waiting on the full completion event. The reducer appends one
+      // ImagePreview per event — node bodies render `images[0]` as the
+      // primary preview, but the array preserves order so multi-output
+      // handlers (e.g. future image:multi-crop) can render all of them.
+      const ev = payload as PipelineEventMap['pipeline.step.image.produced'];
+      const run = state[ev.runId];
+      if (!run) return state;
+      const preview = {
+        imageId: ev.imageId,
+        width: ev.width,
+        height: ev.height,
+        mimeType: ev.mimeType,
+        ...(ev.bbox ? { bbox: ev.bbox } : {}),
+      };
+      const next = withStep(run, ev.stepId, (prev) => ({
+        ...prev,
+        images: [...(prev.images ?? []), preview],
+      }));
+      return { ...state, [ev.runId]: next };
+    }
+    case 'pipeline.step.fanout': {
+      // Currently no fold state — the per-arm step.started/completed events
+      // already carry the synthesized stepIds the canvas / virtual children
+      // need. Pass through to confirm the typed event is recognized;
+      // emit a structured marker on the scatter source's step record so
+      // the run timeline can show "dispatched N arms" UI without scanning
+      // the wire log.
+      const ev = payload as PipelineEventMap['pipeline.step.fanout'];
+      const run = state[ev.runId];
+      if (!run) return state;
+      const next = withStep(run, ev.stepId, (prev) => ({
+        ...prev,
+        output: { ...(typeof prev.output === 'object' && prev.output ? prev.output : {}), fanoutCount: ev.count },
+      }));
+      return { ...state, [ev.runId]: next };
+    }
     case 'pipeline.llm.prompt': {
       const ev = payload as PipelineEventMap['pipeline.llm.prompt'];
       const run = state[ev.runId];
