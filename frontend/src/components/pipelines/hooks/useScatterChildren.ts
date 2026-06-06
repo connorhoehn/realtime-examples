@@ -65,6 +65,24 @@ const EMPTY: ScatterChildrenResult = {
   virtualEdgeIds: new Set<string>(),
 };
 
+/**
+ * A node is a "scatter source" — i.e. it dispatches the downstream subgraph
+ * once per item via the executor's fan-out branch — when either:
+ *   (a) `data.type === 'scatter'` (the canonical scatter node), OR
+ *   (b) The handler returns `StepOutcome.fanOut` from its execute() —
+ *       currently `image:generate` (when numImages > 1) and `image:variation`
+ *       always-fan-out. These node types are recognised here so the canvas
+ *       projects virtual children for them too.
+ */
+function isScatterSource(node: PipelineNode): boolean {
+  const t = node.data.type;
+  return (
+    t === 'scatter' ||
+    t === 'image:generate' ||
+    t === 'image:variation'
+  );
+}
+
 const ARM_LANE_HEIGHT = 140;
 const TEMPLATE_DEPTH_WIDTH = 240;
 const ARM_FIRST_OFFSET = 240;
@@ -103,7 +121,7 @@ function collectTemplateSubgraph(
 
     // Don't descend through another scatter — that scatter has its own
     // virtual-children rendering pass keyed on its own arm indices.
-    if (node.data.type === 'scatter' && node.id !== rootId) continue;
+    if (isScatterSource(node) && node.id !== rootId) continue;
 
     const out = outgoingBySource.get(current) ?? [];
     for (const e of out) {
@@ -221,7 +239,7 @@ export function useScatterChildren(
     if (!definition || !tables || !runsCtx) return '';
     const parts: string[] = [];
     for (const node of definition.nodes) {
-      if (node.data.type !== 'scatter') continue;
+      if (!isScatterSource(node)) continue;
       const pos = rfPositions.get(node.id) ?? node.position;
       parts.push(`s:${node.id}:${pos.x | 0}:${pos.y | 0}`);
       const { nodes: templateNodes } = collectTemplateSubgraph(
@@ -238,7 +256,10 @@ export function useScatterChildren(
         continue;
       }
       const arms = collectArmIndices(run, templateIds);
-      parts.push(`r:${run.runId}:${arms.join(',')}`);
+      // PipelineRun's identifier is `id`, not `runId` — using the wrong
+      // field made every run produce the same `r:undefined` fingerprint
+      // segment, so the virtual graph never re-derived across runs.
+      parts.push(`r:${run.id}:${arms.join(',')}`);
     }
     return fingerprint(parts);
   }, [definition, tables, rfPositions, runsCtx]);
@@ -252,7 +273,7 @@ export function useScatterChildren(
     const virtualEdgeIds = new Set<string>();
 
     for (const scatter of definition.nodes) {
-      if (scatter.data.type !== 'scatter') continue;
+      if (!isScatterSource(scatter)) continue;
 
       const scatterPos = rfPositions.get(scatter.id) ?? scatter.position;
 

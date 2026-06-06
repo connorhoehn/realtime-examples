@@ -133,8 +133,11 @@ function defaultNodeData(type: NodeType): NodeData {
     case 'scatter':
       return {
         type: 'scatter',
-        // Point at the regions array commonly produced by a vision extract step.
-        itemsPath: '$.steps.visionAnalyze.output.extracted.regions',
+        // The executor flat-merges every step's output keys to top-level
+        // context. A vision extract step's `extracted` becomes available
+        // at `$.extracted.regions` after it runs — no node-id substitution
+        // needed and no spurious `.output.` wrapper.
+        itemsPath: '$.extracted.regions',
         itemAlias: 'item',
         maxConcurrency: 4,
       };
@@ -167,6 +170,10 @@ function defaultNodeData(type: NodeType): NodeData {
     case 'image:resize':
       return {
         type: 'image:resize',
+        // The handler errors out when both width and height are omitted;
+        // ship a sensible default so a freshly-dragged Resize node works
+        // on first run without forcing the user to fill in dimensions.
+        width: 512,
         fit: 'cover',
         withoutEnlargement: false,
       };
@@ -221,15 +228,20 @@ function defaultNodeData(type: NodeType): NodeData {
     case 'image:vision-classify':
       return {
         type: 'image:vision-classify',
-        model: 'claude-haiku-4-5',
+        // Full Anthropic model id with version suffix — `claude-haiku-4-5`
+        // alone returns model_not_found from the API.
+        model: 'claude-haiku-4-5-20251001',
         imageRefPath: '$.trigger.imageRef',
-        labels: [],
+        // Validation requires labels.length >= 2 — ship two sensible
+        // defaults so a freshly-dragged classify node passes validation
+        // without forcing the user to add labels before any save works.
+        labels: ['object', 'other'],
         maxOutputTokens: 256,
       };
     case 'image:vision-describe':
       return {
         type: 'image:vision-describe',
-        model: 'claude-haiku-4-5',
+        model: 'claude-haiku-4-5-20251001',
         imageRefPath: '$.trigger.imageRef',
         userPrompt: 'Describe what you see in this image.',
         maxOutputTokens: 512,
@@ -237,7 +249,7 @@ function defaultNodeData(type: NodeType): NodeData {
     case 'image:vision-tag':
       return {
         type: 'image:vision-tag',
-        model: 'claude-haiku-4-5',
+        model: 'claude-haiku-4-5-20251001',
         imageRefPath: '$.trigger.imageRef',
         maxTags: 10,
         maxOutputTokens: 256,
