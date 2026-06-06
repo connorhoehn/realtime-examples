@@ -1,4 +1,5 @@
 // frontend/src/components/pipelines/nodes/watermark/WatermarkNode.tsx
+// DEPRECATED: re-imported from @connorhoehn/ui-components/pipelines after migration commit a8d6e21.
 //
 // image:watermark node — composites an overlay image atop source.
 // Body shows thumbnail once produced; placeholder with gravity info.

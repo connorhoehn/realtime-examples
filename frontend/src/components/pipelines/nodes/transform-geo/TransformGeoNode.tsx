@@ -1,4 +1,5 @@
 // frontend/src/components/pipelines/nodes/transform-geo/TransformGeoNode.tsx
+// DEPRECATED: re-imported from @connorhoehn/ui-components/pipelines after migration commit a8d6e21.
 //
 // image:transform node — applies a chain of geometric ops (rotate / flip / flop).
 // Body lists the ops in order once configured; thumbnail when image produced.

@@ -1,4 +1,5 @@
 // frontend/src/components/pipelines/nodes/vision-describe/VisionDescribeNode.tsx
+// DEPRECATED: re-imported from @connorhoehn/ui-components/pipelines after migration commit a8d6e21.
 //
 // image:vision-describe node — generates image caption via Haiku.
 // Body shows first 80 chars of caption once output lands.

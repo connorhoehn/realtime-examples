@@ -1,4 +1,5 @@
 // frontend/src/components/pipelines/nodes/sharpen/SharpenNode.tsx
+// DEPRECATED: re-imported from @connorhoehn/ui-components/pipelines after migration commit a8d6e21.
 //
 // image:sharpen node — sharpens image via sharp unsharp mask.
 // Body shows sigma chip; thumbnail when produced.

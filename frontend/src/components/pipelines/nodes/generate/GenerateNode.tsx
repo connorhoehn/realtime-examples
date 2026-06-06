@@ -1,4 +1,5 @@
 // frontend/src/components/pipelines/nodes/generate/GenerateNode.tsx
+// DEPRECATED: re-imported from @connorhoehn/ui-components/pipelines after migration commit a8d6e21.
 //
 // image:generate node — Bedrock Titan image generation.
 // Body shows prompt preview pre-run; thumbnail once produced.

@@ -1,4 +1,5 @@
 // frontend/src/components/pipelines/nodes/edit-prompt/EditPromptNode.tsx
+// DEPRECATED: re-imported from @connorhoehn/ui-components/pipelines after migration commit a8d6e21.
 //
 // image:edit-prompt node — Nova Canvas inpaint/outpaint.
 // Body shows thumbnail once produced; placeholder with prompt preview.

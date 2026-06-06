@@ -1,4 +1,5 @@
 // frontend/src/components/pipelines/nodes/scatter/ScatterNode.tsx
+// DEPRECATED: re-imported from @connorhoehn/ui-components/pipelines after migration commit a8d6e21.
 //
 // Scatter node — fans out execution over an array in context, spawning
 // one arm per item. Dispatched server-side by platform-api's

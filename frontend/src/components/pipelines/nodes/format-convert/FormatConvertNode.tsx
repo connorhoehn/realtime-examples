@@ -1,4 +1,5 @@
 // frontend/src/components/pipelines/nodes/format-convert/FormatConvertNode.tsx
+// DEPRECATED: re-imported from @connorhoehn/ui-components/pipelines after migration commit a8d6e21.
 //
 // image:format-convert node — converts image format via sharp.
 // Body shows format chip; thumbnail when produced.

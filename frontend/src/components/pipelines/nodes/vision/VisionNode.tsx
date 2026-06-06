@@ -1,4 +1,5 @@
 // frontend/src/components/pipelines/nodes/vision/VisionNode.tsx
+// DEPRECATED: re-imported from @connorhoehn/ui-components/pipelines after migration commit a8d6e21.
 //
 // Vision node — 1 input (`in`), 1 output (`out`). Subtitle is the model;
 // body shows a peek at the user prompt template; footer is an expandable

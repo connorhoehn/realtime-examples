@@ -1,4 +1,5 @@
 // frontend/src/components/pipelines/nodes/vision-tag/VisionTagNode.tsx
+// DEPRECATED: re-imported from @connorhoehn/ui-components/pipelines after migration commit a8d6e21.
 //
 // image:vision-tag node — extracts ranked tags from image.
 // Body shows top 5 tags as pills once output lands.

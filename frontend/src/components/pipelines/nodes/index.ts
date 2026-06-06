@@ -2,6 +2,10 @@
 //
 // Registry of React Flow node components for the pipeline editor canvas.
 // Consumed by the editor via `<ReactFlow nodeTypes={nodeTypes} />`.
+//
+// Phase 2b+2c migration: all image/vision/transform/generative nodes are now
+// re-imported from @connorhoehn/ui-components. Local copies are deprecated —
+// see the DEPRECATED comment at the top of each local file.
 
 import TriggerNode from './trigger/TriggerNode';
 import LLMNode from './llm/LLMNode';
@@ -11,33 +15,29 @@ import ActionNode from './action/ActionNode';
 import ForkNode from './fork/ForkNode';
 import JoinNode from './join/JoinNode';
 import ApprovalNode from './approval/ApprovalNode';
-import VisionNode from './vision/VisionNode';
-import ScatterNode from './scatter/ScatterNode';
-import CropNode from './crop/CropNode';
-import AdjustBwNode from './adjust-bw/AdjustBwNode';
-import AdjustLayerNode from './adjust-layer/AdjustLayerNode';
-// Sharp transforms
-import ResizeNode from './resize/ResizeNode';
-import TransformGeoNode from './transform-geo/TransformGeoNode';
-import FormatConvertNode from './format-convert/FormatConvertNode';
-import SharpenNode from './sharpen/SharpenNode';
-import WatermarkNode from './watermark/WatermarkNode';
-// Generative AI
-import GenerateNode from './generate/GenerateNode';
-import VariationNode from './variation/VariationNode';
-import EditPromptNode from './edit-prompt/EditPromptNode';
-// Chained vision
-import VisionClassifyNode from './vision-classify/VisionClassifyNode';
-import VisionDescribeNode from './vision-describe/VisionDescribeNode';
-import VisionTagNode from './vision-tag/VisionTagNode';
-import VisionExtractTextNode from './vision-extract-text/VisionExtractTextNode';
 
-// image-source and image:save are ported to ui-components (Phase 1 migration).
-// Re-import them from there so this registry stays in sync with the SDK.
-// TODO: delete local nodes/image-source/ and nodes/save/ after ui-components SDK swap stabilises.
+// Phase 1 migration — image-source, image:save, scatter re-imported from ui-components.
+// Phase 2b+2c migration — all remaining image pipeline nodes re-imported from ui-components.
 import {
   ImageSourceNode,
   SaveNode,
+  ScatterNode,
+  ResizeNode,
+  TransformGeoNode,
+  FormatConvertNode,
+  SharpenNode,
+  WatermarkNode,
+  CropNode,
+  AdjustBwNode,
+  AdjustLayerNode,
+  VisionNode,
+  VisionClassifyNode,
+  VisionDescribeNode,
+  VisionTagNode,
+  VisionExtractTextNode,
+  GenerateNode,
+  VariationNode,
+  EditPromptNode,
 } from '@connorhoehn/ui-components/pipelines';
 
 export {
@@ -49,25 +49,25 @@ export {
   ForkNode,
   JoinNode,
   ApprovalNode,
-  VisionNode,
-  ScatterNode,
-  CropNode,
-  AdjustBwNode,
-  AdjustLayerNode,
+  ImageSourceNode,
   SaveNode,
+  ScatterNode,
   ResizeNode,
   TransformGeoNode,
   FormatConvertNode,
   SharpenNode,
   WatermarkNode,
-  GenerateNode,
-  VariationNode,
-  EditPromptNode,
+  CropNode,
+  AdjustBwNode,
+  AdjustLayerNode,
+  VisionNode,
   VisionClassifyNode,
   VisionDescribeNode,
   VisionTagNode,
   VisionExtractTextNode,
-  ImageSourceNode,
+  GenerateNode,
+  VariationNode,
+  EditPromptNode,
 };
 
 export { default as BaseNode, type NodeExecutionState } from './BaseNode';
@@ -81,27 +81,27 @@ export const nodeTypes = {
   fork:                         ForkNode,
   join:                         JoinNode,
   approval:                     ApprovalNode,
-  'image:vision-analyze':       VisionNode,
-  scatter:                      ScatterNode,
-  'image:crop':                 CropNode,
-  'image:adjust-bw':            AdjustBwNode,
-  'image:adjust-layer':         AdjustLayerNode,
+  'image-source':               ImageSourceNode,
   'image:save':                 SaveNode,
+  scatter:                      ScatterNode,
   // Sharp transforms
   'image:resize':               ResizeNode,
   'image:transform':            TransformGeoNode,
   'image:format-convert':       FormatConvertNode,
   'image:sharpen':              SharpenNode,
   'image:watermark':            WatermarkNode,
-  // Generative AI
-  'image:generate':             GenerateNode,
-  'image:variation':            VariationNode,
-  'image:edit-prompt':          EditPromptNode,
-  // Chained vision
+  // Crop / adjust
+  'image:crop':                 CropNode,
+  'image:adjust-bw':            AdjustBwNode,
+  'image:adjust-layer':         AdjustLayerNode,
+  // Vision analysis
+  'image:vision-analyze':       VisionNode,
   'image:vision-classify':      VisionClassifyNode,
   'image:vision-describe':      VisionDescribeNode,
   'image:vision-tag':           VisionTagNode,
   'image:vision-extract-text':  VisionExtractTextNode,
-  // Source
-  'image-source':               ImageSourceNode,
+  // Generative AI
+  'image:generate':             GenerateNode,
+  'image:variation':            VariationNode,
+  'image:edit-prompt':          EditPromptNode,
 } as const;

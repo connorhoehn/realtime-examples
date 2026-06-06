@@ -1,4 +1,5 @@
 // frontend/src/components/pipelines/nodes/vision-extract-text/VisionExtractTextNode.tsx
+// DEPRECATED: re-imported from @connorhoehn/ui-components/pipelines after migration commit a8d6e21.
 //
 // image:vision-extract-text node — OCR / text extraction.
 // Body shows line count + first OCR'd line once output lands.

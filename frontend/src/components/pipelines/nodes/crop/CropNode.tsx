@@ -1,4 +1,5 @@
 // frontend/src/components/pipelines/nodes/crop/CropNode.tsx
+// DEPRECATED: re-imported from @connorhoehn/ui-components/pipelines after migration commit a8d6e21.
 //
 // Image crop node — crops a region from a source image using bbox coords
 // pulled from pipeline context. Dispatched server-side by platform-api's

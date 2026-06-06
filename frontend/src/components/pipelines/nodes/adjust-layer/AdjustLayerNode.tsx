@@ -1,4 +1,5 @@
 // frontend/src/components/pipelines/nodes/adjust-layer/AdjustLayerNode.tsx
+// DEPRECATED: re-imported from @connorhoehn/ui-components/pipelines after migration commit a8d6e21.
 //
 // Layered image adjustment node — applies a composable stack of colour/filter
 // operations to a source image. Dispatched server-side by platform-api's

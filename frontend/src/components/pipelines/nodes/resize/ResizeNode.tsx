@@ -1,4 +1,7 @@
 // frontend/src/components/pipelines/nodes/resize/ResizeNode.tsx
+// DEPRECATED: re-imported from @connorhoehn/ui-components/pipelines after migration commit a8d6e21.
+// This local copy is no longer used by the registry (nodes/index.ts). Safe to delete once
+// any direct imports in the codebase are removed.
 //
 // image:resize node — resizes an image via sharp.resize().
 // Body shows target dimensions once configured; inline thumbnail when produced.

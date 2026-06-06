@@ -1,4 +1,5 @@
 // frontend/src/components/pipelines/nodes/adjust-bw/AdjustBwNode.tsx
+// DEPRECATED: re-imported from @connorhoehn/ui-components/pipelines after migration commit a8d6e21.
 //
 // Greyscale conversion node — converts a source image to black and white.
 // Dispatched server-side by platform-api's AdjustBwStepHandler.

@@ -1,4 +1,5 @@
 // frontend/src/components/pipelines/nodes/vision-classify/VisionClassifyNode.tsx
+// DEPRECATED: re-imported from @connorhoehn/ui-components/pipelines after migration commit a8d6e21.
 //
 // image:vision-classify node — classifies image into a label set.
 // Body shows label + confidence badge once output lands.

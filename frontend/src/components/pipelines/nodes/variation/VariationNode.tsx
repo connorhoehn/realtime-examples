@@ -1,4 +1,5 @@
 // frontend/src/components/pipelines/nodes/variation/VariationNode.tsx
+// DEPRECATED: re-imported from @connorhoehn/ui-components/pipelines after migration commit a8d6e21.
 //
 // image:variation node — Nova Canvas variation generation (always fan-out).
 // Body shows variation count badge + first thumbnail when produced.
