@@ -225,6 +225,64 @@ export function StepThread({ stepId, step, index, nodeType, nodeConfig, onRetryF
             </StepSection>
           )}
 
+          {/* Produced images — populated by pipeline:step:image:produced
+              events (crop / adjust / save handlers). Renders BEFORE the
+              vision/raw-output section so image pipelines surface their
+              artifacts at the top of the expanded panel. */}
+          {step.images && step.images.length > 0 && (
+            <StepSection title={`Produced images (${step.images.length})`}>
+              <div style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                gap: 8,
+              }}>
+                {step.images.map((img) => {
+                  const bboxLabel = img.bbox
+                    ? `[${img.bbox.x},${img.bbox.y} ${img.bbox.width}×${img.bbox.height}]`
+                    : `${img.width}×${img.height}`;
+                  return (
+                    <figure
+                      key={img.imageId}
+                      style={{
+                        margin: 0,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 4,
+                        width: 128,
+                      }}
+                      title={`${img.imageId} — ${bboxLabel}`}
+                    >
+                      <img
+                        src={imageDisplayUrl(img.imageId)}
+                        alt={`Produced image ${img.imageId}`}
+                        loading="lazy"
+                        style={{
+                          width: 128,
+                          height: 96,
+                          objectFit: 'cover',
+                          borderRadius: 4,
+                          border: `1px solid ${colors.border}`,
+                          background: colors.surfaceInset,
+                          display: 'block',
+                        }}
+                      />
+                      <figcaption style={{
+                        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                        fontSize: 10,
+                        color: colors.textTertiary,
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}>
+                        {bboxLabel}
+                      </figcaption>
+                    </figure>
+                  );
+                })}
+              </div>
+            </StepSection>
+          )}
+
           {/* LLM Response / Output */}
           {(llmResponse || llmData?.response) ? (
             <StepSection title="Response">
