@@ -20,6 +20,7 @@ import type {
   PipelineDefinition,
   PipelineEdge,
   PipelineNode,
+  ScatterNodeData,
   TransformNodeData,
   TriggerNodeData,
 } from '../../../types/pipeline';
@@ -1678,4 +1679,159 @@ export const pipelineTemplates: PipelineTemplate[] = [
     tags: ['vision', 'manual', 'extract', 'contact', 'image'],
     build: buildBusinessCardExtractor,
   },
+  {
+    id: 'document-classify-route',
+    name: 'Document Classifier + Router',
+    description: 'Upload N document pages; vision OCRs each page, classifies as invoice/contract/note, scatters by type, routes to type-specific update actions.',
+    icon: '🗂️',
+    tags: ['vision', 'scatter', 'classify', 'condition', 'router', 'image', 'manual'],
+    build: buildDocumentClassifierRouter,
+  },
 ];
+
+// ---------------------------------------------------------------------------
+// 17. Document Classifier + Router — Manual trigger (page imageRefs[]) →
+//     Vision (OCR + classify) → Scatter → Condition (per docType) →
+//     update-document actions for invoices / contracts / unfiled.
+// Showcases scatter / condition / per-arm routing with image inputs.
+// ---------------------------------------------------------------------------
+function buildDocumentClassifierRouter(createdBy: string): PipelineDefinition {
+  const now = new Date().toISOString();
+
+  const triggerId = crypto.randomUUID();
+  const visionId = crypto.randomUUID();
+  const scatterId = crypto.randomUUID();
+  const conditionInvoiceId = crypto.randomUUID();
+  const conditionContractId = crypto.randomUUID();
+  const actionInvoiceId = crypto.randomUUID();
+  const actionContractId = crypto.randomUUID();
+  const actionUnfiledId = crypto.randomUUID();
+
+  const triggerData: TriggerNodeData = {
+    type: 'trigger',
+    triggerType: 'manual',
+  };
+
+  // Vision returns an array of {docType, text, confidence} entries — one
+  // per page in the trigger payload's pageRefs[]. The scatter node fans
+  // out per result; each arm reads $.region for the per-arm classified page.
+  const visionData: ImageVisionAnalyzeNodeData = {
+    type: 'image:vision-analyze',
+    model: 'claude-sonnet-4-6',
+    imageRefPath: '$.trigger.imageRef',
+    userPrompt:
+      'OCR this page fully. Classify it as one of: invoice, contract, note, other. Return {pages:[{docType, text, confidence}]} where the array has exactly one entry for this page.',
+    outputSchema: {
+      type: 'object',
+      properties: {
+        pages: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              docType: { type: 'string', enum: ['invoice', 'contract', 'note', 'other'] },
+              text: { type: 'string' },
+              confidence: { type: 'number', minimum: 0, maximum: 1 },
+            },
+            required: ['docType', 'text'],
+          },
+        },
+        caption: { type: 'string' },
+      },
+      required: ['caption', 'pages'],
+    },
+    maxOutputTokens: 4096,
+  };
+
+  const scatterData: ScatterNodeData = {
+    type: 'scatter',
+    itemsPath: `$.steps.${visionId}.extracted.pages`,
+    itemAlias: 'page',
+    maxConcurrency: 3,
+  };
+
+  // First branch: docType === 'invoice' → invoice store.
+  const conditionInvoiceData: ConditionNodeData = {
+    type: 'condition',
+    expression: 'page.docType === "invoice"',
+  };
+
+  // Second branch (on the 'false' path of the first condition):
+  // docType === 'contract' → contract store. Otherwise: unfiled.
+  const conditionContractData: ConditionNodeData = {
+    type: 'condition',
+    expression: 'page.docType === "contract"',
+  };
+
+  const actionInvoiceData: ActionNodeData = {
+    type: 'action',
+    actionType: 'update-document',
+    config: {
+      field: 'invoices',
+      value: '{{context.page}}',
+      mode: 'append',
+    },
+    idempotent: true,
+    onError: 'fail-run',
+  };
+  const actionContractData: ActionNodeData = {
+    type: 'action',
+    actionType: 'update-document',
+    config: {
+      field: 'contracts',
+      value: '{{context.page}}',
+      mode: 'append',
+    },
+    idempotent: true,
+    onError: 'fail-run',
+  };
+  const actionUnfiledData: ActionNodeData = {
+    type: 'action',
+    actionType: 'update-document',
+    config: {
+      field: 'unfiled',
+      value: '{{context.page}}',
+      mode: 'append',
+    },
+    idempotent: true,
+    onError: 'fail-run',
+  };
+
+  const nodes: PipelineNode[] = [
+    { id: triggerId,           type: 'trigger',                position: { x: col(0), y: row(0) }, data: triggerData },
+    { id: visionId,            type: 'image:vision-analyze',   position: { x: col(1), y: row(0) }, data: visionData },
+    { id: scatterId,           type: 'scatter',                position: { x: col(2), y: row(0) }, data: scatterData },
+    { id: conditionInvoiceId,  type: 'condition',              position: { x: col(3), y: row(0) }, data: conditionInvoiceData },
+    { id: actionInvoiceId,     type: 'action',                 position: { x: col(4), y: row(-1) }, data: actionInvoiceData },
+    { id: conditionContractId, type: 'condition',              position: { x: col(4), y: row(0) }, data: conditionContractData },
+    { id: actionContractId,    type: 'action',                 position: { x: col(5), y: row(-1) }, data: actionContractData },
+    { id: actionUnfiledId,     type: 'action',                 position: { x: col(5), y: row(1) }, data: actionUnfiledData },
+  ];
+
+  const edges: PipelineEdge[] = [
+    edge(triggerId, 'out', visionId),
+    edge(visionId, 'out', scatterId),
+    edge(scatterId, 'out', conditionInvoiceId),
+    edge(conditionInvoiceId, 'true', actionInvoiceId),
+    edge(conditionInvoiceId, 'false', conditionContractId),
+    edge(conditionContractId, 'true', actionContractId),
+    edge(conditionContractId, 'false', actionUnfiledId),
+  ];
+
+  return {
+    id: crypto.randomUUID(),
+    name: 'Document Classifier + Router',
+    description:
+      'Vision-driven router: OCRs each page, classifies it, scatters per-page results, sends each to the right destination by document type. Showcases scatter + condition branching with image input.',
+    icon: '🗂️',
+    version: 1,
+    status: 'published',
+    publishedVersion: 1,
+    triggerBinding: { event: 'manual' },
+    nodes,
+    edges,
+    createdAt: now,
+    updatedAt: now,
+    createdBy,
+  };
+}
