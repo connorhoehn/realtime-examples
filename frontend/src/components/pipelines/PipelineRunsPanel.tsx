@@ -602,6 +602,44 @@ export default function PipelineRunsPanel({ pipelineId, onClose }: PipelineRunsP
                               </span>
                             )}
                           </div>
+                          {/* Produced images grid — surfaces crop / adjust /
+                              save artifacts from scatter-arm steps directly
+                              in the history panel (matches StepThread). */}
+                          {step.images && step.images.length > 0 && (
+                            <div
+                              style={{
+                                marginTop: 4,
+                                padding: '6px 8px',
+                                display: 'flex',
+                                flexWrap: 'wrap',
+                                gap: 6,
+                                background: colors.surfaceInset,
+                                border: `1px solid ${colors.border}`,
+                                borderRadius: 6,
+                              }}
+                            >
+                              {step.images.map((img) => (
+                                <img
+                                  key={img.imageId}
+                                  src={imageDisplayUrl(img.imageId)}
+                                  alt={`Produced ${img.imageId}`}
+                                  loading="lazy"
+                                  title={img.bbox
+                                    ? `${img.imageId} — [${img.bbox.x},${img.bbox.y} ${img.bbox.width}×${img.bbox.height}]`
+                                    : `${img.imageId} — ${img.width}×${img.height}`}
+                                  style={{
+                                    width: 96,
+                                    height: 72,
+                                    objectFit: 'cover',
+                                    borderRadius: 4,
+                                    border: `1px solid ${colors.border}`,
+                                    display: 'block',
+                                    background: colors.surface,
+                                  }}
+                                />
+                              ))}
+                            </div>
+                          )}
                           {llmResponse && (
                             <div
                               style={{
