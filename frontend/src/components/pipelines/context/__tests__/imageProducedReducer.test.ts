@@ -144,6 +144,35 @@ describe('PipelineRunsContext reducer — pipeline.step.image.produced', () => {
     expect(next[RUN_ID]!.steps['crop:1'].images![0].imageId).toBe('img_arm1');
     expect(next[RUN_ID]!.steps['crop:2'].images![0].imageId).toBe('img_arm2');
   });
+
+  test('deduplicates re-delivered image events by imageId (reconnect guard)', () => {
+    // Simulate the same event arriving twice (gateway reconnect re-delivery).
+    const firstDelivery = reduceEvent(baseState(), 'pipeline.step.image.produced', {
+      runId: RUN_ID,
+      stepId: STEP_ID,
+      imageId: 'img_dedup',
+      width: 100,
+      height: 80,
+      mimeType: 'image/png',
+      at: NOW,
+    });
+    // Deliver the exact same event again.
+    const secondDelivery = reduceEvent(firstDelivery, 'pipeline.step.image.produced', {
+      runId: RUN_ID,
+      stepId: STEP_ID,
+      imageId: 'img_dedup',
+      width: 100,
+      height: 80,
+      mimeType: 'image/png',
+      at: NOW,
+    });
+    // The images array must contain exactly one entry, not two.
+    const images = secondDelivery[RUN_ID]!.steps[STEP_ID].images!;
+    expect(images).toHaveLength(1);
+    expect(images[0].imageId).toBe('img_dedup');
+    // The state reference should be unchanged on the second delivery (pure no-op).
+    expect(secondDelivery).toBe(firstDelivery);
+  });
 });
 
 describe('PipelineRunsContext reducer — pipeline.step.fanout', () => {

@@ -692,6 +692,13 @@ export function reduceEvent(
         mimeType: ev.mimeType,
         ...(ev.bbox ? { bbox: ev.bbox } : {}),
       };
+      // Guard against re-delivery on gateway reconnect: if this imageId is
+      // already in the step's images array, skip the append to avoid
+      // duplicate thumbnail rows in the node body.
+      const existingStep = ensureStep(run, ev.stepId);
+      if ((existingStep.images ?? []).some((p) => p.imageId === ev.imageId)) {
+        return state;
+      }
       const next = withStep(run, ev.stepId, (prev) => ({
         ...prev,
         images: [...(prev.images ?? []), preview],

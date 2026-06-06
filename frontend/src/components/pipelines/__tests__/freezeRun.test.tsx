@@ -344,6 +344,117 @@ describe('freezeRunIntoDefinition', () => {
     expect(frozenVision?.data.type).toBe('image:vision-analyze');
   });
 
+  it('skips arms whose crop step is missing and collects a warning (Fix 3)', () => {
+    // 3-arm run where arm 2's crop step is absent. The frozen definition
+    // should contain exactly 2 CropNodes (arms 1 and 3), and a warning
+    // should be pushed to the warnings array.
+    const trigger = makeNode({
+      id: 'trig',
+      type: 'trigger',
+      data: { type: 'trigger', triggerType: 'manual' },
+    });
+    const scatter = makeNode({
+      id: 'scatter1',
+      type: 'scatter',
+      data: { type: 'scatter', itemsPath: '$.steps.vision.output.regions' },
+    });
+    const crop = makeNode({
+      id: 'crop1',
+      type: 'image:crop',
+      data: { type: 'image:crop', bboxPath: '$.scatter.item.bbox' },
+    });
+
+    const def = makeDef(
+      [trigger, scatter, crop],
+      [
+        makeEdge('e1', 'trig', 'out', 'scatter1', 'in'),
+        makeEdge('e2', 'scatter1', 'out', 'crop1', 'in'),
+      ],
+    );
+
+    const bbox1 = { x: 0, y: 0, width: 10, height: 10 };
+    const bbox3 = { x: 20, y: 20, width: 10, height: 10 };
+
+    // arm 2 step is intentionally absent — the run only recorded arms 1 and 3.
+    const run = makeRun({
+      'crop1:1': {
+        nodeId: 'crop1:1',
+        status: 'completed',
+        images: [{ imageId: 'img-1', width: 10, height: 10, mimeType: 'image/png', bbox: bbox1 }],
+      },
+      // arm 2 missing entirely
+      'crop1:3': {
+        nodeId: 'crop1:3',
+        status: 'completed',
+        images: [{ imageId: 'img-3', width: 10, height: 10, mimeType: 'image/png', bbox: bbox3 }],
+      },
+    });
+
+    const warnings: string[] = [];
+    const frozen = freezeRunIntoDefinition(def, run, warnings);
+
+    const cropNodes = frozen.nodes.filter((n) => n.type === 'image:crop');
+    // arm 2 had no step record → should be skipped; only arms 1 and 3 survive.
+    expect(cropNodes).toHaveLength(2);
+    // A warning must have been collected for the missing arm.
+    expect(warnings.length).toBeGreaterThan(0);
+    expect(warnings[0]).toContain('arm 2');
+  });
+
+  it('excludes nested-scatter dotted arm suffixes from direct arm count (Fix 4)', () => {
+    // Mixed step keys: crop:1, crop:2 are direct arms; crop:1.1, crop:1.2
+    // are inner arms of a nested scatter and must NOT be counted as direct
+    // arms of this scatter. The frozen def should have 2 CropNodes, not 4.
+    const trigger = makeNode({
+      id: 'trig',
+      type: 'trigger',
+      data: { type: 'trigger', triggerType: 'manual' },
+    });
+    const scatter = makeNode({
+      id: 'scatter1',
+      type: 'scatter',
+      data: { type: 'scatter', itemsPath: '$.regions' },
+    });
+    const crop = makeNode({
+      id: 'crop1',
+      type: 'image:crop',
+      data: { type: 'image:crop', bboxPath: '$.scatter.item.bbox' },
+    });
+
+    const def = makeDef(
+      [trigger, scatter, crop],
+      [
+        makeEdge('e1', 'trig', 'out', 'scatter1', 'in'),
+        makeEdge('e2', 'scatter1', 'out', 'crop1', 'in'),
+      ],
+    );
+
+    const bboxA = { x: 0, y: 0, width: 10, height: 10 };
+    const bboxB = { x: 50, y: 50, width: 10, height: 10 };
+
+    const run = makeRun({
+      'crop1:1': {
+        nodeId: 'crop1:1',
+        status: 'completed',
+        images: [{ imageId: 'img-a', width: 10, height: 10, mimeType: 'image/png', bbox: bboxA }],
+      },
+      'crop1:2': {
+        nodeId: 'crop1:2',
+        status: 'completed',
+        images: [{ imageId: 'img-b', width: 10, height: 10, mimeType: 'image/png', bbox: bboxB }],
+      },
+      // Nested-scatter inner arms — must NOT be counted as direct arms.
+      'crop1:1.1': { nodeId: 'crop1:1.1', status: 'completed' },
+      'crop1:1.2': { nodeId: 'crop1:1.2', status: 'completed' },
+    });
+
+    const frozen = freezeRunIntoDefinition(def, run);
+
+    const cropNodes = frozen.nodes.filter((n) => n.type === 'image:crop');
+    // Only direct arms (1 and 2) should produce CropNodes — dotted suffixes excluded.
+    expect(cropNodes).toHaveLength(2);
+  });
+
   it('bbox extraction falls back to step output.bbox when images array is absent', () => {
     const trigger = makeNode({
       id: 'trig',

@@ -267,6 +267,45 @@ export function deriveEventsFromRun(
       }
     }
 
+    // Synthesize image-produced events from step.images[] (DC d0639fe5+).
+    // Emit each at stepEndMs-1 so they sort strictly before step.completed
+    // even when both share the same ms.
+    if (step.images && step.images.length > 0) {
+      const imageTs = stepEndMs - 1;
+      const imageIso = new Date(imageTs).toISOString();
+      for (const img of step.images) {
+        raw.push({
+          eventType: 'pipeline.step.image.produced',
+          payload: {
+            runId: run.id,
+            stepId: step.nodeId,
+            imageId: img.imageId,
+            width: img.width,
+            height: img.height,
+            mimeType: img.mimeType,
+            ...(img.bbox ? { bbox: img.bbox } : {}),
+            at: imageIso,
+          },
+          emittedAt: imageTs,
+        });
+      }
+    }
+
+    // Synthesize fanout event for scatter sources (output carries fanoutCount).
+    const outputRec = step.output as Record<string, unknown> | undefined;
+    if (typeof outputRec?.fanoutCount === 'number' && outputRec.fanoutCount > 0) {
+      raw.push({
+        eventType: 'pipeline.step.fanout',
+        payload: {
+          runId: run.id,
+          stepId: step.nodeId,
+          count: outputRec.fanoutCount as number,
+          at: startedAtIso,
+        },
+        emittedAt: stepStartMs,
+      });
+    }
+
     // Terminal step event
     const terminalType = stepTerminalEventType(step);
     if (terminalType === 'pipeline.step.completed') {

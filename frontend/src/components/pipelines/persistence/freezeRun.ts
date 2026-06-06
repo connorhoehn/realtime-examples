@@ -104,7 +104,12 @@ function countScatterArms(
   for (const key of Object.keys(run.steps)) {
     const match = /^(.+):(\d+)$/.exec(key);
     if (match && candidateIds.has(match[1])) {
-      count = Math.max(count, parseInt(match[2], 10));
+      const suffix = match[2];
+      // Fix 4 (nested-scatter): reject dotted arm suffixes (e.g. "2.1") —
+      // those belong to a nested scatter's own freeze pass, not this one.
+      // Counting them here would inflate armCount and cause double-counting.
+      if (suffix.includes('.')) continue;
+      count = Math.max(count, parseInt(suffix, 10));
     }
   }
   return count;
@@ -176,6 +181,7 @@ function collectTemplateSubgraph(
 export function freezeRunIntoDefinition(
   currentDef: PipelineDefinition,
   latestRun: PipelineRun,
+  warnings?: string[],
 ): PipelineDefinition {
   const scatterNodes = currentDef.nodes.filter((n) => n.type === 'scatter');
 
@@ -250,6 +256,26 @@ export function freezeRunIntoDefinition(
     const armSpacingY = 200;
 
     for (let armIdx = 1; armIdx <= armCount; armIdx++) {
+      // Fix 3 (missing-arm guard): pre-check all crop nodes in this arm.
+      // If any image:crop template node is missing its step record or has a
+      // malformed bbox, skip the entire arm — emitting a CropNode without
+      // bbox/bboxPath would cause ImageCropStepHandler to fail at runtime.
+      let armHasMissingBbox = false;
+      for (const n of templateNodes) {
+        if (n.type === 'image:crop') {
+          const armBbox = extractArmBbox(latestRun, n.id, armIdx);
+          if (armBbox === null) {
+            const msg = `[freezeRun] arm ${armIdx} skipped — bbox missing for node "${n.id}:${armIdx}"`;
+            // eslint-disable-next-line no-console
+            console.warn(msg);
+            if (warnings) warnings.push(msg);
+            armHasMissingBbox = true;
+            break;
+          }
+        }
+      }
+      if (armHasMissingBbox) continue;
+
       // Build an idMap for this arm: old node id → new node id.
       const idMap = new Map<string, string>();
       for (const n of templateNodes) {
