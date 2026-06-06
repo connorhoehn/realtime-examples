@@ -31,57 +31,70 @@ interface PaletteCategory {
 // Per §18.4.2 — fixed grouping. Single source of truth for emoji + copy.
 const CATEGORIES: PaletteCategory[] = [
   {
-    name: 'Sources',
+    name: 'Triggers',
     items: [
       { type: 'trigger', icon: '⚡', name: 'Trigger', description: 'Starts the pipeline' },
     ],
   },
   {
-    name: 'Language',
+    name: 'Flow',
+    items: [
+      { type: 'condition', icon: '🔀', name: 'Condition', description: 'Branch on an expression' },
+      { type: 'fork', icon: '🍴', name: 'Fork', description: 'Split into parallel branches' },
+      { type: 'join', icon: '🔗', name: 'Join', description: 'Combine parallel branches' },
+      { type: 'scatter', icon: '⑂', name: 'Scatter', description: 'Fan out over an array — one arm per item' },
+      { type: 'approval', icon: '✅', name: 'Approval', description: 'Wait for a human decision' },
+    ],
+  },
+  {
+    name: 'LLM',
     items: [
       { type: 'llm', icon: '🧠', name: 'LLM', description: 'Call an LLM model' },
+      { type: 'image:vision-analyze', icon: '📷', name: 'Vision', description: 'Analyze an image with a multimodal LLM' },
+      { type: 'image:vision-classify', icon: '🏷', name: 'Vision Classify', description: 'Classify image into a label set' },
+      { type: 'image:vision-describe', icon: '💬', name: 'Vision Describe', description: 'Generate a natural-language caption of an image' },
+      { type: 'image:vision-tag', icon: '🔖', name: 'Vision Tag', description: 'Extract ranked tags from an image' },
+      { type: 'image:vision-extract-text', icon: '📝', name: 'Vision Extract Text', description: 'OCR / text extraction from an image' },
+    ],
+  },
+  {
+    name: 'Image Transforms',
+    items: [
+      { type: 'image:crop', icon: '✂', name: 'Crop', description: 'Crop a region from an image using a bbox' },
+      { type: 'image:resize', icon: '⤢', name: 'Resize', description: 'Resize an image to target dimensions' },
+      { type: 'image:transform', icon: '↻', name: 'Transform', description: 'Rotate, flip or flop an image' },
+      { type: 'image:format-convert', icon: '⇌', name: 'Format Convert', description: 'Convert image to JPEG, PNG, WebP or AVIF' },
+      { type: 'image:sharpen', icon: '◈', name: 'Sharpen', description: 'Apply unsharp-mask sharpening' },
+      { type: 'image:watermark', icon: '⊕', name: 'Watermark', description: 'Composite an overlay image onto the source' },
+      { type: 'image:adjust-bw', icon: '◐', name: 'Adjust B/W', description: 'Convert image to black and white' },
+      { type: 'image:adjust-layer', icon: '𝍩', name: 'Adjust Layers', description: 'Apply stacked colour/filter adjustments' },
+    ],
+  },
+  {
+    name: 'Image Generation',
+    items: [
+      { type: 'image:generate', icon: '✦', name: 'Generate', description: 'Generate an image from a text prompt via Bedrock' },
+      { type: 'image:variation', icon: '⊞', name: 'Variation', description: 'Generate variations of a source image via Nova Canvas' },
+      { type: 'image:edit-prompt', icon: '✎', name: 'Edit Prompt', description: 'Inpaint or outpaint a region via Nova Canvas' },
+    ],
+  },
+  {
+    name: 'Outputs',
+    items: [
+      { type: 'image:save', icon: '⬇', name: 'Save Image', description: 'Write produced image to artifact store' },
+      { type: 'action', icon: '🎯', name: 'Action', description: 'Produce a side effect' },
     ],
   },
   {
     name: 'Data',
     items: [
       { type: 'transform', icon: '🔧', name: 'Transform', description: 'Reshape the context' },
-      { type: 'condition', icon: '🔀', name: 'Condition', description: 'Branch on an expression' },
     ],
   },
   {
-    name: 'Flow',
+    name: 'Sources',
     items: [
-      { type: 'fork', icon: '🍴', name: 'Fork', description: 'Split into parallel branches' },
-      { type: 'join', icon: '🔗', name: 'Join', description: 'Combine parallel branches' },
-    ],
-  },
-  {
-    name: 'Outputs',
-    items: [
-      { type: 'action', icon: '🎯', name: 'Action', description: 'Produce a side effect' },
-    ],
-  },
-  {
-    name: 'Vision',
-    items: [
-      { type: 'image:vision-analyze', icon: '📷', name: 'Vision', description: 'Analyze an image with a multimodal LLM' },
-      { type: 'scatter', icon: '⑂', name: 'Scatter', description: 'Fan out over an array — one arm per item' },
-      { type: 'image:crop', icon: '✂', name: 'Crop', description: 'Crop a region from an image using a bbox' },
-    ],
-  },
-  {
-    name: 'Image Transforms',
-    items: [
-      { type: 'image:adjust-bw', icon: '◐', name: 'Adjust B/W', description: 'Convert image to black and white' },
-      { type: 'image:adjust-layer', icon: '𝍩', name: 'Adjust Layers', description: 'Apply stacked colour/filter adjustments' },
-      { type: 'image:save', icon: '⬇', name: 'Save Image', description: 'Write produced image to artifact store' },
-    ],
-  },
-  {
-    name: 'Human',
-    items: [
-      { type: 'approval', icon: '✅', name: 'Approval', description: 'Wait for a human decision' },
+      { type: 'image-source', icon: '🖼', name: 'Image Source', description: 'Inject an image into the pipeline context' },
     ],
   },
 ];

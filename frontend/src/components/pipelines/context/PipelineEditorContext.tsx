@@ -163,6 +163,98 @@ function defaultNodeData(type: NodeType): NodeData {
         type: 'image:save',
         filenameTemplate: 'crop-{{scatter.index}}.png',
       };
+    // Sharp transforms
+    case 'image:resize':
+      return {
+        type: 'image:resize',
+        fit: 'cover',
+        withoutEnlargement: false,
+      };
+    case 'image:transform':
+      return {
+        type: 'image:transform',
+        operations: [{ op: 'rotate', degrees: 90 }],
+      };
+    case 'image:format-convert':
+      return {
+        type: 'image:format-convert',
+        format: 'jpeg',
+        quality: 80,
+        stripMetadata: false,
+      };
+    case 'image:sharpen':
+      return {
+        type: 'image:sharpen',
+        sigma: 1,
+      };
+    case 'image:watermark':
+      return {
+        type: 'image:watermark',
+        overlayImageId: '',
+        gravity: 'southeast',
+        opacity: 1,
+      };
+    // Generative AI
+    case 'image:generate':
+      return {
+        type: 'image:generate',
+        prompt: '',
+        model: 'amazon.titan-image-generator-v2:0',
+        width: 512,
+        height: 512,
+        numImages: 1,
+      };
+    case 'image:variation':
+      return {
+        type: 'image:variation',
+        model: 'amazon.nova-canvas-v1:0',
+        numVariations: 1,
+        similarity: 0.7,
+      };
+    case 'image:edit-prompt':
+      return {
+        type: 'image:edit-prompt',
+        prompt: '',
+        model: 'amazon.nova-canvas-v1:0',
+      };
+    // Chained vision
+    case 'image:vision-classify':
+      return {
+        type: 'image:vision-classify',
+        model: 'claude-haiku-4-5',
+        imageRefPath: '$.trigger.imageRef',
+        labels: [],
+        maxOutputTokens: 256,
+      };
+    case 'image:vision-describe':
+      return {
+        type: 'image:vision-describe',
+        model: 'claude-haiku-4-5',
+        imageRefPath: '$.trigger.imageRef',
+        userPrompt: 'Describe what you see in this image.',
+        maxOutputTokens: 512,
+      };
+    case 'image:vision-tag':
+      return {
+        type: 'image:vision-tag',
+        model: 'claude-haiku-4-5',
+        imageRefPath: '$.trigger.imageRef',
+        maxTags: 10,
+        maxOutputTokens: 256,
+      };
+    case 'image:vision-extract-text':
+      return {
+        type: 'image:vision-extract-text',
+        model: 'claude-sonnet-4-6',
+        imageRefPath: '$.trigger.imageRef',
+        maxOutputTokens: 1024,
+      };
+    case 'image-source':
+      return {
+        type: 'image-source',
+        imageId: undefined,
+        outputKey: 'imageRef',
+      };
   }
 }
 

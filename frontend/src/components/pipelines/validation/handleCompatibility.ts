@@ -26,6 +26,23 @@ const OUTPUT_HANDLES: Record<NodeType, readonly string[] | 'fork'> = {
   'image:adjust-bw': ['out', 'error'],
   'image:adjust-layer': ['out', 'error'],
   'image:save': ['out', 'error'],
+  // Sharp transforms
+  'image:resize':         ['out', 'error'],
+  'image:transform':      ['out', 'error'],
+  'image:format-convert': ['out', 'error'],
+  'image:sharpen':        ['out', 'error'],
+  'image:watermark':      ['out', 'error'],
+  // Generative AI
+  'image:generate':       ['out', 'error'],
+  'image:variation':      ['out', 'error'],
+  'image:edit-prompt':    ['out', 'error'],
+  // Chained vision
+  'image:vision-classify':     ['out', 'error'],
+  'image:vision-describe':     ['out', 'error'],
+  'image:vision-tag':          ['out', 'error'],
+  'image:vision-extract-text': ['out', 'error'],
+  // Source
+  'image-source': ['out'],
 };
 
 /** Valid input handle ids for each node type. `null` means the type has no input. */
@@ -44,6 +61,23 @@ const INPUT_HANDLES: Record<NodeType, readonly string[] | 'join' | null> = {
   'image:adjust-bw': ['in'],
   'image:adjust-layer': ['in'],
   'image:save': ['in'],
+  // Sharp transforms
+  'image:resize':         ['in'],
+  'image:transform':      ['in'],
+  'image:format-convert': ['in'],
+  'image:sharpen':        ['in'],
+  'image:watermark':      ['in'],
+  // Generative AI
+  'image:generate':       ['in'],
+  'image:variation':      ['in'],
+  'image:edit-prompt':    ['in'],
+  // Chained vision
+  'image:vision-classify':     ['in'],
+  'image:vision-describe':     ['in'],
+  'image:vision-tag':          ['in'],
+  'image:vision-extract-text': ['in'],
+  // Source
+  'image-source': null, // no inputs — it's a source node
 };
 
 // ---------------------------------------------------------------------------

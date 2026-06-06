@@ -25,7 +25,24 @@ export type NodeType =
   | 'image:crop'
   | 'image:adjust-bw'
   | 'image:adjust-layer'
-  | 'image:save';
+  | 'image:save'
+  // Sharp transforms
+  | 'image:resize'
+  | 'image:transform'
+  | 'image:format-convert'
+  | 'image:sharpen'
+  | 'image:watermark'
+  // Generative AI
+  | 'image:generate'
+  | 'image:variation'
+  | 'image:edit-prompt'
+  // Chained vision
+  | 'image:vision-classify'
+  | 'image:vision-describe'
+  | 'image:vision-tag'
+  | 'image:vision-extract-text'
+  // Source
+  | 'image-source';
 
 export type TriggerType =
   | 'manual'
@@ -308,6 +325,243 @@ export interface ImageSaveNodeData {
 }
 
 // ---------------------------------------------------------------------------
+// Sharp transform node data interfaces (new — 5 types)
+// ---------------------------------------------------------------------------
+
+export type ResizeFit = 'cover' | 'contain' | 'fill' | 'inside' | 'outside';
+
+/**
+ * Resize node — calls sharp.resize(). All fields optional; server-side
+ * defaults apply when omitted.
+ */
+export interface ImageResizeNodeData {
+  type: 'image:resize';
+  /** JSONPath to the source imageId in context. */
+  sourceImagePath?: string;
+  /** Target width in pixels. */
+  width?: number;
+  /** Target height in pixels. */
+  height?: number;
+  /** How the image should be fit into the given dimensions. Default: 'cover'. */
+  fit?: ResizeFit;
+  /** Do not enlarge the image if it is already smaller than target. Default: false. */
+  withoutEnlargement?: boolean;
+  /** Background colour (hex, e.g. '#ffffff') used when fit requires padding. */
+  background?: string;
+}
+
+export type GeometricOpRotate = {
+  op: 'rotate';
+  degrees: number;
+  background?: string;
+  trimAfter?: boolean;
+};
+export type GeometricOpFlip  = { op: 'flip' };
+export type GeometricOpFlop  = { op: 'flop' };
+export type GeometricOp = GeometricOpRotate | GeometricOpFlip | GeometricOpFlop;
+
+/**
+ * Transform node — applies a chain of geometric operations.
+ */
+export interface ImageTransformNodeData {
+  type: 'image:transform';
+  /** JSONPath to the source imageId in context. */
+  sourceImagePath?: string;
+  /** Ordered list of geometric ops applied top-to-bottom. */
+  operations: GeometricOp[];
+}
+
+export type ImageFormat = 'jpeg' | 'png' | 'webp' | 'avif';
+
+/**
+ * Format-convert node — converts image to the specified format/quality.
+ */
+export interface ImageFormatConvertNodeData {
+  type: 'image:format-convert';
+  /** JSONPath to the source imageId in context. */
+  sourceImagePath?: string;
+  /** Target format. Required. */
+  format: ImageFormat;
+  /** Quality 1–100 (lossy formats). Default: 80. */
+  quality?: number;
+  /** Lossless encoding (webp/avif only). */
+  lossless?: boolean;
+  /** Strip EXIF and other metadata from the output. Default: false. */
+  stripMetadata?: boolean;
+}
+
+/**
+ * Sharpen node — applies an unsharp-mask sharpening pass via sharp.
+ */
+export interface ImageSharpenNodeData {
+  type: 'image:sharpen';
+  /** JSONPath to the source imageId in context. */
+  sourceImagePath?: string;
+  /** Sigma of the Gaussian mask. Defaults server-side to 1. */
+  sigma?: number;
+  /** Level of sharpening to apply to 'flat' areas. */
+  m1?: number;
+  /** Level of sharpening to apply to 'jagged' areas. */
+  m2?: number;
+}
+
+export type WatermarkGravity =
+  | 'northwest' | 'north' | 'northeast'
+  | 'west'      | 'center' | 'east'
+  | 'southwest' | 'south' | 'southeast';
+
+/**
+ * Watermark node — composites an overlay image atop the source image.
+ */
+export interface ImageWatermarkNodeData {
+  type: 'image:watermark';
+  /** JSONPath to the source imageId in context. */
+  sourceImagePath?: string;
+  /** imageId of the watermark/overlay image. Required. */
+  overlayImageId: string;
+  /** Gravity (placement). Default: 'southeast'. */
+  gravity?: WatermarkGravity;
+  /** Opacity 0.0–1.0 applied to the overlay before compositing. Default: 1.0. */
+  opacity?: number;
+  /** Horizontal pixel offset from the gravity anchor. */
+  offsetX?: number;
+  /** Vertical pixel offset from the gravity anchor. */
+  offsetY?: number;
+}
+
+// ---------------------------------------------------------------------------
+// Generative AI node data interfaces (new — 3 types)
+// ---------------------------------------------------------------------------
+
+/**
+ * Generate node — calls Amazon Bedrock Titan Image Generator.
+ * When numImages > 1 the step fans out, producing one imageId per image.
+ */
+export interface ImageGenerateNodeData {
+  type: 'image:generate';
+  /** Text prompt for image generation. Required. */
+  prompt: string;
+  /** Bedrock model id. Defaults server-side to amazon.titan-image-generator-v2:0. */
+  model?: string;
+  /** Width of the generated image in pixels. Default: 512. */
+  width?: number;
+  /** Height of the generated image in pixels. Default: 512. */
+  height?: number;
+  /** Random seed for reproducibility. */
+  seed?: number;
+  /** Number of images to generate (fan-out when > 1). Default: 1. */
+  numImages?: number;
+}
+
+/**
+ * Variation node — generates variations of a source image via Nova Canvas.
+ * Always fans out, producing one arm per variation.
+ */
+export interface ImageVariationNodeData {
+  type: 'image:variation';
+  /** JSONPath to the source imageId in context. If omitted, server-side resolves from scatter context. */
+  sourceImagePath?: string;
+  /** Number of variations to generate. Default: 1. */
+  numVariations?: number;
+  /** Similarity 0.0 (very different) – 1.0 (very similar). Default: 0.7. */
+  similarity?: number;
+  /** Nova Canvas model id. Defaults server-side to amazon.nova-canvas-v1:0. */
+  model?: string;
+}
+
+/**
+ * Edit-prompt node — inpaint/outpaint a region of a source image via Nova Canvas.
+ */
+export interface ImageEditPromptNodeData {
+  type: 'image:edit-prompt';
+  /** JSONPath to the source imageId in context. */
+  sourceImagePath?: string;
+  /** JSONPath to the mask imageId in context (white = edit region). */
+  maskImagePath?: string;
+  /** Text prompt describing the desired edit. Required. */
+  prompt: string;
+  /** Nova Canvas model id. Defaults server-side to amazon.nova-canvas-v1:0. */
+  model?: string;
+}
+
+// ---------------------------------------------------------------------------
+// Chained vision node data interfaces (new — 4 types)
+// ---------------------------------------------------------------------------
+
+/**
+ * Vision-classify node — classifies the image into one of the provided labels.
+ * Returns `{ label, confidence }` in `output.extracted`.
+ */
+export interface ImageVisionClassifyNodeData {
+  type: 'image:vision-classify';
+  /** Anthropic model id. Defaults server-side to claude-haiku-4-5. */
+  model?: string;
+  /** JSONPath to the imageId in context. Required. */
+  imageRefPath: string;
+  /** Candidate label strings (at least 2). Required. */
+  labels: string[];
+  /** Override the canned classify system prompt. */
+  systemPrompt?: string;
+  /** Max output tokens. Default: 256. */
+  maxOutputTokens?: number;
+}
+
+/**
+ * Vision-describe node — generates a natural-language caption of the image.
+ * Returns `{ caption }` in `output.extracted`.
+ */
+export interface ImageVisionDescribeNodeData {
+  type: 'image:vision-describe';
+  /** Anthropic model id. Defaults server-side to claude-haiku-4-5. */
+  model?: string;
+  /** JSONPath to the imageId in context. Required. */
+  imageRefPath: string;
+  /** User prompt. Required. */
+  userPrompt: string;
+  /** Override the canned describe system prompt. */
+  systemPrompt?: string;
+  /** Max output tokens. Default: 512. */
+  maxOutputTokens?: number;
+}
+
+/**
+ * Vision-tag node — extracts a ranked tag set from the image.
+ * Returns `{ tags: string[] }` in `output.extracted`.
+ */
+export interface ImageVisionTagNodeData {
+  type: 'image:vision-tag';
+  /** Anthropic model id. Defaults server-side to claude-haiku-4-5. */
+  model?: string;
+  /** JSONPath to the imageId in context. Required. */
+  imageRefPath: string;
+  /** Limit tagging to this candidate list (open-vocab if omitted). */
+  candidateTags?: string[];
+  /** Return at most N tags. Default: 10. */
+  maxTags?: number;
+  /** Override the canned tagging system prompt. */
+  systemPrompt?: string;
+  /** Max output tokens. Default: 256. */
+  maxOutputTokens?: number;
+}
+
+/**
+ * Vision-extract-text node — OCR / text extraction from the image.
+ * Returns `{ text: string, lines: string[] }` in `output.extracted`.
+ * Defaults to Sonnet (more accurate) rather than Haiku.
+ */
+export interface ImageVisionExtractTextNodeData {
+  type: 'image:vision-extract-text';
+  /** Anthropic model id. Defaults server-side to claude-sonnet-4-6. */
+  model?: string;
+  /** JSONPath to the imageId in context. Required. */
+  imageRefPath: string;
+  /** Override the canned OCR system prompt. */
+  systemPrompt?: string;
+  /** Max output tokens. Default: 1024. */
+  maxOutputTokens?: number;
+}
+
+// ---------------------------------------------------------------------------
 // Retry policy — optional per-node resilience config (Phase 50 durability)
 // ---------------------------------------------------------------------------
 
@@ -315,6 +569,18 @@ export interface RetryPolicy {
   maxAttempts: number;
   backoffMs: number;
   backoffMultiplier: number;
+}
+
+/**
+ * Image source node — injects an existing image into the pipeline context
+ * via its imageId. Simple source node; no processing.
+ */
+export interface ImageSourceNodeData {
+  type: 'image-source';
+  /** imageId to inject. */
+  imageId?: string;
+  /** Key under which the imageId is written to context. Default: 'imageRef'. */
+  outputKey?: string;
 }
 
 export type NodeData =
@@ -331,7 +597,24 @@ export type NodeData =
   | ImageCropNodeData
   | ImageAdjustBwNodeData
   | ImageAdjustLayerNodeData
-  | ImageSaveNodeData;
+  | ImageSaveNodeData
+  // Sharp transforms
+  | ImageResizeNodeData
+  | ImageTransformNodeData
+  | ImageFormatConvertNodeData
+  | ImageSharpenNodeData
+  | ImageWatermarkNodeData
+  // Generative AI
+  | ImageGenerateNodeData
+  | ImageVariationNodeData
+  | ImageEditPromptNodeData
+  // Chained vision
+  | ImageVisionClassifyNodeData
+  | ImageVisionDescribeNodeData
+  | ImageVisionTagNodeData
+  | ImageVisionExtractTextNodeData
+  // Source
+  | ImageSourceNodeData;
 
 // ---------------------------------------------------------------------------
 // Definition (template) — persisted, versioned, published

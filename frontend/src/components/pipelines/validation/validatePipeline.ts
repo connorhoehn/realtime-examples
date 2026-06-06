@@ -12,6 +12,12 @@ import type {
   ImageAdjustBwNodeData,
   ImageAdjustLayerNodeData,
   ImageCropNodeData,
+  ImageFormatConvertNodeData,
+  ImageGenerateNodeData,
+  ImageVisionClassifyNodeData,
+  ImageVisionDescribeNodeData,
+  ImageVisionTagNodeData,
+  ImageWatermarkNodeData,
   JoinNodeData,
   LLMNodeData,
   PipelineDefinition,
@@ -191,6 +197,52 @@ function checkNodeConfigs(nodes: PipelineNode[], errors: ValidationIssue[]): voi
       case 'image:save':
         // All fields are optional — server-side defaults cover missing values.
         break;
+      // Sharp transforms
+      case 'image:resize':
+        // width/height are optional together; validated at runtime.
+        break;
+      case 'image:transform':
+        checkImageTransform(node.id, node.data as { operations?: unknown[] }, errors);
+        break;
+      case 'image:format-convert':
+        checkImageFormatConvert(node.id, node.data, errors);
+        break;
+      case 'image:sharpen':
+        // all optional
+        break;
+      case 'image:watermark':
+        checkImageWatermark(node.id, node.data, errors);
+        break;
+      // Generative AI
+      case 'image:generate':
+        checkImageGenerate(node.id, node.data, errors);
+        break;
+      case 'image:variation':
+        // sourceImagePath is optional (resolved from context)
+        break;
+      case 'image:edit-prompt':
+        checkImageEditPrompt(node.id, node.data as { prompt?: string }, errors);
+        break;
+      // Chained vision
+      case 'image:vision-classify':
+        checkImageVisionClassify(node.id, node.data, errors);
+        break;
+      case 'image:vision-describe':
+        checkImageVisionDescribe(node.id, node.data, errors);
+        break;
+      case 'image:vision-tag':
+        checkImageVisionTag(node.id, node.data, errors);
+        break;
+      case 'image:vision-extract-text':
+        checkImageVisionExtractText(node.id, node.data, errors);
+        break;
+      case 'image:vision-analyze':
+        // vision-analyze is handled at the platform level; userPrompt + imageRefPath required
+        checkImageVisionAnalyze(node.id, node.data as { userPrompt?: string; imageRefPath?: string }, errors);
+        break;
+      case 'image-source':
+        // imageId can be wired at runtime — all optional at editor time
+        break;
     }
   }
 }
@@ -342,6 +394,129 @@ function checkImageAdjustLayer(
       nodeId,
       field: 'layers',
     });
+  }
+}
+
+// ---------- New node type validators ----------------------------------------
+
+function checkImageTransform(
+  nodeId: string,
+  data: { operations?: unknown[] },
+  errors: ValidationIssue[],
+): void {
+  if (!data.operations || data.operations.length === 0) {
+    errors.push({
+      code: 'MISSING_CONFIG',
+      severity: 'error',
+      message: "Transform node requires at least one operation in 'operations'.",
+      nodeId,
+      field: 'operations',
+    });
+  }
+}
+
+function checkImageFormatConvert(
+  nodeId: string,
+  data: ImageFormatConvertNodeData,
+  errors: ValidationIssue[],
+): void {
+  if (!data.format) {
+    missingConfig(errors, nodeId, 'format');
+  }
+}
+
+function checkImageWatermark(
+  nodeId: string,
+  data: ImageWatermarkNodeData,
+  errors: ValidationIssue[],
+): void {
+  if (!data.overlayImageId || !data.overlayImageId.trim()) {
+    missingConfig(errors, nodeId, 'overlayImageId');
+  }
+}
+
+function checkImageGenerate(
+  nodeId: string,
+  data: ImageGenerateNodeData,
+  errors: ValidationIssue[],
+): void {
+  if (!data.prompt || !data.prompt.trim()) {
+    missingConfig(errors, nodeId, 'prompt');
+  }
+}
+
+function checkImageEditPrompt(
+  nodeId: string,
+  data: { prompt?: string },
+  errors: ValidationIssue[],
+): void {
+  if (!data.prompt || !(data.prompt as string).trim()) {
+    missingConfig(errors, nodeId, 'prompt');
+  }
+}
+
+function checkImageVisionClassify(
+  nodeId: string,
+  data: ImageVisionClassifyNodeData,
+  errors: ValidationIssue[],
+): void {
+  if (!data.imageRefPath || !data.imageRefPath.trim()) {
+    missingConfig(errors, nodeId, 'imageRefPath');
+  }
+  if (!data.labels || data.labels.length < 2) {
+    errors.push({
+      code: 'MISSING_CONFIG',
+      severity: 'error',
+      message: "Vision Classify requires at least 2 labels.",
+      nodeId,
+      field: 'labels',
+    });
+  }
+}
+
+function checkImageVisionDescribe(
+  nodeId: string,
+  data: ImageVisionDescribeNodeData,
+  errors: ValidationIssue[],
+): void {
+  if (!data.imageRefPath || !data.imageRefPath.trim()) {
+    missingConfig(errors, nodeId, 'imageRefPath');
+  }
+  if (!data.userPrompt || !data.userPrompt.trim()) {
+    missingConfig(errors, nodeId, 'userPrompt');
+  }
+}
+
+function checkImageVisionTag(
+  nodeId: string,
+  data: ImageVisionTagNodeData,
+  errors: ValidationIssue[],
+): void {
+  if (!data.imageRefPath || !data.imageRefPath.trim()) {
+    missingConfig(errors, nodeId, 'imageRefPath');
+  }
+}
+
+function checkImageVisionExtractText(
+  nodeId: string,
+  data: { imageRefPath?: string },
+  errors: ValidationIssue[],
+): void {
+  if (!data.imageRefPath || !(data.imageRefPath as string).trim()) {
+    missingConfig(errors, nodeId, 'imageRefPath');
+  }
+}
+
+function checkImageVisionAnalyze(
+  nodeId: string,
+  data: { userPrompt?: string; imageRefPath?: string },
+  errors: ValidationIssue[],
+): void {
+  if (!data.userPrompt || !data.userPrompt.trim()) {
+    missingConfig(errors, nodeId, 'userPrompt');
+  }
+  if (!data.imageRefPath || !data.imageRefPath.trim()) {
+    missingConfig(errors, nodeId, 'imageRefPath');
   }
 }
 

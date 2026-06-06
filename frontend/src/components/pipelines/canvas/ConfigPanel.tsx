@@ -40,6 +40,23 @@ import CropConfig from '../nodes/crop/CropConfig';
 import AdjustBwConfig from '../nodes/adjust-bw/AdjustBwConfig';
 import AdjustLayerConfig from '../nodes/adjust-layer/AdjustLayerConfig';
 import SaveConfig from '../nodes/save/SaveConfig';
+// Sharp transforms
+import ResizeConfig from '../nodes/resize/ResizeConfig';
+import TransformGeoConfig from '../nodes/transform-geo/TransformGeoConfig';
+import FormatConvertConfig from '../nodes/format-convert/FormatConvertConfig';
+import SharpenConfig from '../nodes/sharpen/SharpenConfig';
+import WatermarkConfig from '../nodes/watermark/WatermarkConfig';
+// Generative AI
+import GenerateConfig from '../nodes/generate/GenerateConfig';
+import VariationConfig from '../nodes/variation/VariationConfig';
+import EditPromptConfig from '../nodes/edit-prompt/EditPromptConfig';
+// Chained vision
+import VisionClassifyConfig from '../nodes/vision-classify/VisionClassifyConfig';
+import VisionDescribeConfig from '../nodes/vision-describe/VisionDescribeConfig';
+import VisionTagConfig from '../nodes/vision-tag/VisionTagConfig';
+import VisionExtractTextConfig from '../nodes/vision-extract-text/VisionExtractTextConfig';
+// Source
+import ImageSourceConfig from '../nodes/image-source/ImageSourceConfig';
 import docsContent from '../nodes/docsContent';
 import { imageDisplayUrl } from '../../../lib/imageUpload';
 
@@ -117,6 +134,75 @@ const TYPE_META: Record<NodeType, { icon: string; name: string; docs: string }> 
     icon: '⬇',
     name: 'Save Image',
     docs: 'Write a produced image to a named file in the artifact store. The filename template supports {{scatter.item.label}}, {{scatter.index}}, and {{scatter.parentImageId}} substitutions.',
+  },
+  // Sharp transforms
+  'image:resize': {
+    icon: '⤢',
+    name: 'Resize',
+    docs: 'Resize an image to target width and height using sharp. Configurable fit mode (cover / contain / fill / inside / outside), with optional background fill and without-enlargement guard.',
+  },
+  'image:transform': {
+    icon: '↻',
+    name: 'Transform',
+    docs: 'Apply a chain of geometric operations to an image: rotate by any angle, flip top-to-bottom, or flop left-to-right. Operations are applied in order.',
+  },
+  'image:format-convert': {
+    icon: '⇌',
+    name: 'Format Convert',
+    docs: 'Convert an image to JPEG, PNG, WebP, or AVIF. Configurable quality (1–100), lossless mode (WebP/AVIF), and EXIF stripping.',
+  },
+  'image:sharpen': {
+    icon: '◈',
+    name: 'Sharpen',
+    docs: 'Apply unsharp-mask sharpening via sharp. Sigma controls the Gaussian mask width; m1/m2 tune flat vs. jagged area levels. All params are optional — defaults produce a gentle pass.',
+  },
+  'image:watermark': {
+    icon: '⊕',
+    name: 'Watermark',
+    docs: 'Composite an overlay image onto a source image using gravity-based placement. Configurable opacity and pixel offset from the gravity anchor.',
+  },
+  // Generative AI
+  'image:generate': {
+    icon: '✦',
+    name: 'Generate',
+    docs: 'Generate an image from a text prompt using Amazon Bedrock Titan Image Generator. When numImages > 1 the step fans out with one arm per image.',
+  },
+  'image:variation': {
+    icon: '⊞',
+    name: 'Variation',
+    docs: 'Generate N variations of a source image using Amazon Nova Canvas. Always fans out — each variation is a separate arm downstream. Similarity controls how close to the original the variations are.',
+  },
+  'image:edit-prompt': {
+    icon: '✎',
+    name: 'Edit Prompt',
+    docs: 'Inpaint or outpaint a region of a source image using Amazon Nova Canvas. White pixels in the mask = edit region, black = preserve. Omit the mask for outpainting.',
+  },
+  // Chained vision
+  'image:vision-classify': {
+    icon: '🏷',
+    name: 'Vision Classify',
+    docs: 'Classify an image into one of a provided label set using a multimodal LLM (default: Haiku). Returns { label, confidence } in output.extracted.',
+  },
+  'image:vision-describe': {
+    icon: '💬',
+    name: 'Vision Describe',
+    docs: 'Generate a natural-language caption of an image using a multimodal LLM (default: Haiku). Returns { caption } in output.extracted.',
+  },
+  'image:vision-tag': {
+    icon: '🔖',
+    name: 'Vision Tag',
+    docs: 'Extract a ranked tag set from an image using a multimodal LLM (default: Haiku). Optionally constrained to a candidate vocabulary. Returns { tags: string[] } in output.extracted.',
+  },
+  'image:vision-extract-text': {
+    icon: '📝',
+    name: 'Vision Extract Text',
+    docs: 'Extract text from an image (OCR) using a multimodal LLM (default: Sonnet for accuracy). Returns { text, lines } in output.extracted.',
+  },
+  // Source
+  'image-source': {
+    icon: '🖼',
+    name: 'Image Source',
+    docs: 'Inject an existing image from the blob store into the pipeline context by its imageId. Acts as a source node — no input handle.',
   },
 };
 
@@ -320,6 +406,23 @@ const CONFIGS: Record<NodeType, AnyConfig> = {
   'image:adjust-bw': AdjustBwConfig as unknown as AnyConfig,
   'image:adjust-layer': AdjustLayerConfig as unknown as AnyConfig,
   'image:save': SaveConfig as unknown as AnyConfig,
+  // Sharp transforms
+  'image:resize':         ResizeConfig as unknown as AnyConfig,
+  'image:transform':      TransformGeoConfig as unknown as AnyConfig,
+  'image:format-convert': FormatConvertConfig as unknown as AnyConfig,
+  'image:sharpen':        SharpenConfig as unknown as AnyConfig,
+  'image:watermark':      WatermarkConfig as unknown as AnyConfig,
+  // Generative AI
+  'image:generate':       GenerateConfig as unknown as AnyConfig,
+  'image:variation':      VariationConfig as unknown as AnyConfig,
+  'image:edit-prompt':    EditPromptConfig as unknown as AnyConfig,
+  // Chained vision
+  'image:vision-classify':     VisionClassifyConfig as unknown as AnyConfig,
+  'image:vision-describe':     VisionDescribeConfig as unknown as AnyConfig,
+  'image:vision-tag':          VisionTagConfig as unknown as AnyConfig,
+  'image:vision-extract-text': VisionExtractTextConfig as unknown as AnyConfig,
+  // Source
+  'image-source': ImageSourceConfig as unknown as AnyConfig,
 };
 
 function renderConfig(
