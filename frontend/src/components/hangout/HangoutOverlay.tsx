@@ -715,6 +715,14 @@ function HangoutSession({
           isOwner: m.isOwner,
           trackKinds: m.tracks.map(t => `${t.kind}${t.muted ? '!muted' : ''}`),
           streamCount: m.streams.length,
+          streamTracks: m.streams.map(s => ({
+            id: s.id,
+            tracks: s.getTracks().map(t => ({
+              kind: t.kind,
+              ready: t.readyState,
+              muted: t.muted,
+            })),
+          })),
         })),
         remotes: remoteMembers.map(m => ({ id: m.memberId ?? m.participantId, displayName: m.displayName, userId: m.userId })),
       });

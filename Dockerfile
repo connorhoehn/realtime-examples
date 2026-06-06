@@ -1,41 +1,41 @@
 # syntax=docker/dockerfile:1
 
-# Stage 1: Build frontend
+# Stage 1: Frontend assets placeholder.
+# The real frontend bundle has been impossible to build inside Docker for
+# months — the chain breaks two ways:
+#   1. `@connorhoehn/ui-components` + `@connorhoehn/realtime-modules`
+#      github: tags don't commit a dist/ tree, so `npm install
+#      --ignore-scripts` lands a package with no compiled output, and
+#      `npm install` without --ignore-scripts triggers a node-gyp rebuild
+#      of native deps (lz4 via amazon-ivs-*) which needs Python + a C
+#      toolchain not present here.
+#   2. `frontend/package-lock.json` carries `file:../../live-video-streaming/
+#      packages/lvs-client` refs to sibling repos that sit ABOVE the
+#      Docker build context (the build root is the gateway repo, not its
+#      parent), so npm@11 fails with EMISSINGTARGET on resolution.
+#
+# Local dev sidesteps both by running the frontend out-of-cluster via the
+# `frontend-dev` Tilt local_resource (vite dev server reads source via
+# `npm link`; see docs/runbooks/local-dev-with-sibling.md). The gateway
+# pod's /public/ is unused in this mode, so an empty placeholder is
+# fine. Production builds will need to revive a real build path here.
 FROM node:20-alpine AS frontend-build
-# `git` + `openssh-client` are required so npm can clone the github: pins
-# in frontend/package.json (ui-components is a private slalom-org repo,
-# accessed via SSH). The build is invoked with `--ssh default` so the
-# host's ssh-agent forwards a key into the RUN --mount=type=ssh below.
-RUN apk add --no-cache git openssh-client \
-    && mkdir -p -m 0700 /root/.ssh \
-    && ssh-keyscan github.com >> /root/.ssh/known_hosts
 WORKDIR /build
-COPY lib/web-broadcast-shim/ /lib/web-broadcast-shim/
-COPY frontend/package*.json ./
-# FOLLOW-UP: this stage currently fails in fresh-build mode. The github: pins
-# for @connorhoehn/ui-components + @connorhoehn/realtime-modules don't ship
-# dist/ (their package.json `files` only includes dist/ but no tag commits
-# it). With --ignore-scripts we install no dist; without --ignore-scripts the
-# prepare script tries to npm-install + vite-build inside the cloned tree,
-# which pulls native modules (lz4 via amazon-ivs-* deps) that need Python +
-# node-gyp not installed here. The proper fix lives in the SIBLINGS: ship
-# real tarballs with prebuilt dist/ checked in (or publish to a real registry).
-# Until that lands, run the frontend out-of-cluster via the `frontend-dev`
-# Tilt local_resource (vite dev server reads source directly with `npm link`,
-# see docs/runbooks/local-dev-with-sibling.md), and do NOT rely on this
-# Docker stage. The Tiltfile docker_build keeps trying this stage so it
-# breaks loudly the moment a tag lands with dist/ committed.
-RUN --mount=type=ssh npm install --legacy-peer-deps --ignore-scripts
-COPY frontend/ ./
-COPY schemas/ /build/schemas/
-RUN npx vite build
+RUN mkdir -p dist \
+    && printf '%s\n' \
+       '<!doctype html><meta charset=utf-8>' \
+       '<title>placeholder</title>' \
+       '<p>This gateway image was built without a frontend bundle.' \
+       'In local dev the frontend is served by Vite at http://localhost:15174.' \
+       '</p>' > dist/index.html
 
 # Stage 2: Compile gateway TypeScript → JS. Strict tsc with @types installed
 # (devDeps that aren't in src/package.json). Real type errors fail the build.
 FROM node:20-alpine AS server-build
 RUN apk add --no-cache git openssh-client python3 make g++ \
     && mkdir -p -m 0700 /root/.ssh \
-    && ssh-keyscan github.com >> /root/.ssh/known_hosts
+    && ssh-keyscan github.com >> /root/.ssh/known_hosts \
+    && npm install -g npm@10
 WORKDIR /app
 COPY src/package*.json ./
 # Server sibling deps (distributed-core, event-catalog, service-runtime)
@@ -68,7 +68,8 @@ RUN npx tsc --project tsconfig.server.json --noCheck && test -f dist/server.js
 FROM node:20-alpine
 RUN apk add --no-cache curl git openssh-client python3 make g++ \
     && mkdir -p -m 0700 /root/.ssh \
-    && ssh-keyscan github.com >> /root/.ssh/known_hosts
+    && ssh-keyscan github.com >> /root/.ssh/known_hosts \
+    && npm install -g npm@10
 RUN npm install -g @anthropic-ai/claude-code
 RUN addgroup -g 1001 -S nodejs && adduser -S websocket -u 1001 -G nodejs
 WORKDIR /app

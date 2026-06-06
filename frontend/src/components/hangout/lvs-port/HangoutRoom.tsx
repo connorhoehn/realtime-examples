@@ -252,21 +252,27 @@ function InCall({
   identityIdToken: string | null;
   onLeave: () => void;
 }) {
+  // Stable getAuthToken identity — without useCallback, each render
+  // builds a fresh closure which would churn any effect in useLVSHangout
+  // that took getAuthToken as a dep (matches the HangoutOverlay pattern
+  // hub#1287 settled on).
+  const getAuthToken = useCallback(async () => {
+    // Mid-call token refresh — re-mint a participant token for the
+    // same arn+identity. participantId is stable so subscribers don't
+    // see a phantom rejoin.
+    const r = await joinHangout(
+      arn,
+      { userId: identityUserId, displayName: identityDisplayName, role: 'publisher' },
+      identityIdToken,
+    );
+    return r.token;
+  }, [arn, identityUserId, identityDisplayName, identityIdToken]);
+
   const hangout = useLVSHangout({
     stageToken: ticket.stageToken,
     participantId: ticket.participantId,
     userId: identityUserId,
-    getAuthToken: async () => {
-      // Mid-call token refresh — re-mint a participant token for the
-      // same arn+identity. participantId is stable so subscribers don't
-      // see a phantom rejoin.
-      const r = await joinHangout(
-        arn,
-        { userId: identityUserId, displayName: identityDisplayName, role: 'publisher' },
-        identityIdToken,
-      );
-      return r.token;
-    },
+    getAuthToken,
   });
 
   const [intentApplied, setIntentApplied] = useState(false);
