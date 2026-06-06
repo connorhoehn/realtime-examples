@@ -44,6 +44,94 @@ HOST_PORT_GATEWAY = 18080
 HOST_PORT_PLATFORM_API = 13001
 HOST_PORT_REDIS = 16379
 HOST_PORT_DYNAMODB = 18000
+HOST_PORT_MNS = 18001
+
+# --- managed-nosql-store (MNS) ---
+# DynamoDB wire-compatible local store. Runs alongside dynamodb-local
+# during the incremental rollout; platform-api points at MNS via
+# LOCAL_DDB_ENDPOINT once both are confirmed stable.
+# Source lives at ~/Projects/managed-nosql-store — built independently
+# of the gateway's build context.
+docker_build(
+    'managed-nosql-store',
+    os.getenv('HOME', '/root') + '/Projects/managed-nosql-store',
+    dockerfile=os.getenv('HOME', '/root') + '/Projects/managed-nosql-store/Dockerfile',
+    ignore=[
+        'node_modules',
+        '.git',
+        'test',
+        'bench',
+        'docs',
+        'logs',
+        'test-data',
+        'scripts',
+        'ops',
+        'examples',
+    ],
+)
+
+k8s_yaml(blob('''
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: managed-nosql-store
+  namespace: ''' + NAMESPACE + '''
+  labels:
+    app: managed-nosql-store
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: managed-nosql-store
+  template:
+    metadata:
+      labels:
+        app: managed-nosql-store
+    spec:
+      containers:
+        - name: managed-nosql-store
+          image: managed-nosql-store
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8000
+          env:
+            - name: NODE_ENV
+              value: production
+          volumeMounts:
+            - name: ddb-data
+              mountPath: /var/lib/ddb
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 8000
+            initialDelaySeconds: 3
+            periodSeconds: 5
+            failureThreshold: 5
+      volumes:
+        - name: ddb-data
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: managed-nosql-store
+  namespace: ''' + NAMESPACE + '''
+  labels:
+    app: managed-nosql-store
+spec:
+  selector:
+    app: managed-nosql-store
+  ports:
+    - port: 8000
+      targetPort: 8000
+  type: ClusterIP
+'''))
+
+k8s_resource('managed-nosql-store',
+    port_forwards=[str(HOST_PORT_MNS) + ':8000'],
+    labels=['infra'],
+    resource_deps=[],
+)
 
 # --- Bedrock-mode auto-detect ---
 # Touch ~/.tilt-claude-bedrock on a Bedrock machine to opt the
@@ -189,166 +277,41 @@ k8s_yaml(helm(
     ],
 ))
 
-# --- Build LVS (live-video-streaming) SFU image ---
-# Lives at ../live-video-streaming. platform-api proxies /api/video/sessions
-# to it via VIDEO_API_URL env. Multi-stage Dockerfile builds ffmpeg + admin UI
-# + node SFU; deps (distributed-core, ui-components) rsynced above.
-docker_build(
-    'live-streaming/sfu',
-    '../live-video-streaming',
-    dockerfile='../live-video-streaming/Dockerfile',
-    ssh=['default'],
-    ignore=[
-        'node_modules',
-        '.git',
-        'coverage',
-        'test',
-    ],
-)
-
-# --- Deploy minimal SFU pod ---
-# Just enough to satisfy platform-api's POST /api/video/sessions API surface.
-# Full LVS production deployment is multi-replica StatefulSet + coturn + redis
-# + ingress (see ../live-video-streaming/k8s/); this single-pod stub serves
-# the HTTP API at :3001 so the hangout button stops 502'ing. WebRTC media
-# routing past the API call would require the full deployment.
-k8s_yaml(blob('''
-apiVersion: v1
-kind: Service
-metadata:
-  name: lvs-sfu
-  namespace: ''' + NAMESPACE + '''
-spec:
-  selector:
-    app: lvs-sfu
-  ports:
-    - name: http
-      port: 3001
-      targetPort: 3001
-    - name: rtc-tcp
-      port: 40001
-      targetPort: 40001
-      protocol: TCP
----
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: lvs-sfu
-  namespace: ''' + NAMESPACE + '''
-spec:
-  replicas: 1
-  selector:
-    matchLabels:
-      app: lvs-sfu
-  template:
-    metadata:
-      labels:
-        app: lvs-sfu
-        app.kubernetes.io/component: lvs-sfu
-    spec:
-      containers:
-        - name: sfu
-          image: live-streaming/sfu
-          imagePullPolicy: Never
-          env:
-            - name: NODE_ID
-              valueFrom: { fieldRef: { fieldPath: metadata.name } }
-            - name: POD_IP
-              valueFrom: { fieldRef: { fieldPath: status.podIP } }
-            - name: PORT
-              value: "3001"
-            - name: ADMIN_TOKEN
-              value: admin
-            # NOTE: an earlier LVS_ISSUE_ADMIN_TOKEN=true escape hatch lived
-            # here. It broke lvs-react v0.3.0 — useLVSHangout calls
-            # decodeArn(stageToken), which returns null for the literal
-            # "admin" string (not a JWT), so the connect effect bails to
-            # 'idle' before fetching ICE. Removed 2026-06-02. Real JWTs
-            # are minted again; refresh the page after an SFU pod restart
-            # to pick up a token signed by the current key.
-            # HMAC secret for outbound webhook signatures. Must match
-            # platformApi.env.LVS_WEBHOOK_SECRET (set in Helm overrides
-            # below). Dev fixed value; rotate via secrets in prod.
-            - name: WEBHOOK_HMAC_SECRET
-              value: dev-lvs-webhook-secret
-            # Single-node mode: no peer messaging, no cluster gossip.
-            - name: SEED_NODES
-              value: ""
-            - name: IS_DASHBOARD
-              value: "true"
-            # Reuse the gateway's redis (port 6379), not LVS's own redis (6377).
-            - name: REDIS_URL
-              value: redis://wsg-websocket-gateway-redis:6379
-            # mediasoup UDP RTC port — primary path for subscriber media
-            # (RTP from SFU → browser). 127.0.0.1 doesn't work under colima
-            # because macOS's `vz` virtualization framework doesn't forward
-            # UDP hostPort cleanly — packets to 127.0.0.1:40000 vanish into
-            # macOS without reaching the colima VM. Announce the colima VM
-            # IP instead (192.168.64.2) so browser sends UDP directly to
-            # the VM, where iptables NAT already DNATs to the pod IP. To
-            # change this for another colima profile: run
-            # `colima list` and use that VM's address.
-            - name: MEDIASOUP_RTC_PORT
-              value: "40000"
-            - name: MEDIASOUP_ANNOUNCED_IP
-              value: "192.168.64.2"
-            # ICE-TCP fallback also announces the VM IP for symmetry.
-            - name: MEDIASOUP_RTC_TCP_PORT
-              value: "40001"
-            - name: MEDIASOUP_ANNOUNCED_IP_TCP
-              value: "192.168.64.2"
-            # Disable per-pod TCP port staggering — single-pod Deployment
-            # has no StatefulSet ordinal, so keep TCP port fixed at 40001.
-            - name: MEDIASOUP_RTC_TCP_PORT_PER_POD
-              value: "false"
-            - name: ENABLE_UDP
-              value: "true"
-            - name: MESH_ANNOUNCED_IP
-              valueFrom: { fieldRef: { fieldPath: status.podIP } }
-            # Recording output dir — mounted from the host (colima VM) so
-            # recordings survive pod restarts. RecordingManager writes
-            # fragmented MP4s here; the DVR playlist endpoint reads them
-            # back. Default is /tmp/recordings; pinning here keeps Tilt
-            # consistent with the volume mount below.
-            - name: RECORDING_DIR
-              value: /var/recordings
-            # Disk-space floor (in GB) the recorder requires before
-            # ffmpeg starts. Below this it refuses with a 507. Local-dev
-            # hostPath shares the colima VM disk, so keep this low so
-            # tests don't fail on a fullish dev machine.
-            - name: RECORDING_MIN_FREE_GB
-              value: "0.5"
-            # Webhook envelope format LVS emits. platform-api's
-            # /hooks/lvs/recording receiver normalizes BOTH 'bare' and
-            # 'eventbridge', but we pin to 'bare' here for deterministic
-            # behavior (also matches the default 'native' shape — same
-            # { id, type, channelArn, occurredAt, data } envelope).
-            - name: WEBHOOK_FORMAT
-              value: bare
-          volumeMounts:
-            - name: recordings
-              mountPath: /var/recordings
-          ports:
-            - { containerPort: 3001,  name: http,    protocol: TCP }
-            # hostPort exposes the ICE-TCP + RTC-UDP ports directly on the
-            # colima VM, bypassing Tilt's TCP-only port_forwards. This is what
-            # makes UDP media actually reach the pod — `kubectl port-forward`
-            # doesn't forward UDP. Without UDP the browser falls back to
-            # ICE-TCP which can't sustain video bandwidth → frozen frames
-            # after the first keyframe.
-            - { containerPort: 40001, hostPort: 40001, name: rtc-tcp, protocol: TCP }
-            - { containerPort: 40000, hostPort: 40000, name: rtc-udp, protocol: UDP }
-      volumes:
-        # Persistent recordings volume — hostPath to a dir on the colima
-        # VM. DirectoryOrCreate so the first boot doesn't need a manual
-        # mkdir. Survives lvs-sfu pod restarts; cleared only when colima
-        # is reset. In prod, swap for an S3 destination via
-        # `recordingConfiguration.destination=s3` on channel-create.
-        - name: recordings
-          hostPath:
-            path: /var/lib/wsg-recordings
-            type: DirectoryOrCreate
-'''))
+# --- LVS SFU runs on the host (Tilt local_resource), not in colima ---
+# The SFU used to be a k8s Deployment inside colima with hostPort exposes
+# for the mediasoup UDP/TCP RTC ports. That arrangement had three chronic
+# pain points:
+#   1. colima's `vz` virtualization doesn't forward UDP hostPort
+#      reliably — multi-participant calls intermittently lost media
+#      (transport-not-connected → 0-byte recording).
+#   2. Every src/ change in ../live-video-streaming triggered a ~90s
+#      Docker rebuild + pod replace.
+#   3. mediasoup-worker native processes inside the pod didn't always
+#      release UDP sockets on restart; conntrack/iptables stale entries
+#      blocked the next bind.
+#
+# Running the SFU as a Tilt local_resource fixes all three: media uses
+# host loopback (no NAT path), Node restart is ~1s, and we can wire
+# `live_update`-style file watching (deps=) without Dockerfile changes.
+#
+# Reach paths after this change:
+#   - Browser  → SFU       : http://localhost:3901 (direct, no port-fwd)
+#   - platform-api (in k8s) → SFU : http://host.docker.internal:3901
+#     (colima's vz networking injects this hostname into pod /etc/hosts,
+#     resolving to host-gateway 192.168.5.2 which NATs back to the macOS
+#     host. Verified working on colima-vz; for non-colima k8s, swap for
+#     the cluster's host-gateway IP.)
+#   - SFU → platform-api (webhook) : http://localhost:13001 (Tilt's
+#     port-forward of the platform-api pod, reachable on host loopback)
+#
+# Port 3901 (not 3001): port 3001 inside the colima VM can shadow the
+# host's :3001 when a stray docker container (e.g. orgiq-middleware
+# from sibling-repo compose) binds it inside the VM. Pods hitting
+# host.docker.internal:3001 then resolve to the in-VM service instead
+# of the macOS host. 3901 avoids that collision class (the previous
+# Tilt port-forward also used 3901:3001, so this preserves the
+# host-port the frontend was already pointing at).
+LVS_RECORDINGS_DIR = os.getcwd() + '/.tilt-lvs-recordings'
 
 # --- Deploy Helm chart ---
 HELM_VALUES = []
@@ -384,14 +347,14 @@ k8s_yaml(helm(
         # Without it the gateway only polls MQ and the signal events go
         # unread → no live annotations in the pipeline UI.
         'gateway.env.PIPELINE_USE_REDIS_RELAY=true',
-        # LVS proxy — platform-api POSTs /api/video/sessions, forwards channel
-        # create/end/participant-token calls to the SFU here. Without VIDEO_API_URL
-        # set, callSfu() blows up with EHOSTUNREACH and the hangout overlay 502s.
-        'platformApi.env.VIDEO_API_URL=http://lvs-sfu:3001',
-        # Browser-reachable LVS URL. VIDEO_API_URL is the cluster-internal
-        # DNS, which the user's browser can't resolve. VIDEO_PUBLIC_URL is
-        # what platform-api hands back in any URL the FE needs to fetch
-        # (recording playlists, signed thumbnail proxies, etc).
+        # LVS proxy — platform-api (in colima k8s) POSTs /api/video/sessions
+        # to the host-side SFU. The cluster-internal DNS name `lvs-sfu` is
+        # gone (no k8s Service for the SFU anymore); use the colima VM's
+        # host-gateway address instead. See the SFU-on-host comment block
+        # above for the full rationale.
+        'platformApi.env.VIDEO_API_URL=http://host.docker.internal:3901',
+        # Browser-reachable LVS URL. Browser is on the host, so it hits
+        # the SFU at loopback:3901 directly (no Tilt port-forward needed).
         'platformApi.env.VIDEO_PUBLIC_URL=http://localhost:3901',
         'platformApi.env.VIDEO_ADMIN_TOKEN=admin',
         # LVS recording webhook — shared HMAC secret between LVS
@@ -401,8 +364,10 @@ k8s_yaml(helm(
         # Bootstrap config — on platform-api start, register a global
         # webhook subscription with LVS so recording.completed events
         # land at /hooks/lvs/recording. Idempotent (subscription IDs
-        # tracked in Redis to survive restarts).
-        'platformApi.env.LVS_WEBHOOK_BOOTSTRAP_URL=http://wsg-websocket-gateway-platform-api:3001/hooks/lvs/recording',
+        # tracked in Redis to survive restarts). The URL is the SFU's
+        # view of platform-api: SFU runs on the host, so platform-api
+        # is at host-loopback:13001 (Tilt's port-forward of the pod).
+        'platformApi.env.LVS_WEBHOOK_BOOTSTRAP_URL=http://localhost:13001/hooks/lvs/recording',
         # Expand ENABLED_SERVICES — chart default omits call/room/activity/
         # social/document-events/ingest. Without 'call' the hangout invite
         # signaling path is dropped and the callee never sees an incoming-call
@@ -428,6 +393,12 @@ k8s_yaml(helm(
         # so the prefix tracks together — having it explicit here
         # prevents silent drift if one side is changed later.
         'gateway.env.DDB_TABLE_PREFIX=',
+        # Route platform-api DynamoDB traffic to managed-nosql-store (MNS).
+        # LOCAL_DDB_ENDPOINT is checked first in lib/ddb-client.ts and
+        # lib/aws-clients.ts, ahead of DYNAMODB_ENDPOINT (dynamodb-local).
+        # dynamodb-local pod stays running in the cluster as a fallback during
+        # the rollout — aws-clients falls through to it if MNS is unavailable.
+        'platformApi.env.LOCAL_DDB_ENDPOINT=http://managed-nosql-store:8000',
     ],
 ))
 
@@ -441,7 +412,7 @@ k8s_yaml(helm(
 if SHARED_MODE:
     GATEWAY_DEPS = []
 else:
-    GATEWAY_DEPS = ['wsg-websocket-gateway-redis', 'wsg-websocket-gateway-dynamodb']
+    GATEWAY_DEPS = ['wsg-websocket-gateway-redis', 'wsg-websocket-gateway-dynamodb', 'managed-nosql-store']
 
 k8s_resource('wsg-websocket-gateway-gateway',
     port_forwards=[str(HOST_PORT_GATEWAY) + ':8080'],
@@ -463,21 +434,101 @@ k8s_resource('wsg-websocket-gateway-platform-api',
     resource_deps=GATEWAY_DEPS,
 )
 
-# --- LVS SFU port forwards ---
-# Frontend reads VITE_VIDEO_ENDPOINT=http://localhost:3901 (see frontend/.env)
-# and connects to ws://localhost:3901/api/channels/.../ws for signaling.
-# Media uses ICE-TCP on 40001 — must be 1:1 host:pod (mediasoup announced
-# port == bound port; can't remap). UDP not forwarded — host→pod UDP rarely
-# works on colima/k3d; browser publishes use the TCP candidate.
-k8s_resource('lvs-sfu',
-    port_forwards=[
-        '3901:3001',
-        '40001:40001',  # mediasoup ICE-TCP (subscriber + publisher fallback)
-        # Note: Tilt's port_forwards are TCP-only. UDP forwarding via
-        # kubectl is unreliable through colima; mediasoup falls back to
-        # TCP automatically when UDP host→pod doesn't establish.
+# --- LVS SFU as host process (replaces the old k8s_resource + port-fwds) ---
+# Runs `node src/server.js` from ../live-video-streaming directly on the
+# host. Tilt manages the lifecycle: `serve_cmd` is a long-running process
+# Tilt restarts on SIGTERM when src/ deps change. `deps=` is the file
+# watch set — Tilt does not auto-restart on those, it just shows them in
+# the resource UI, so changes here still require manually triggering a
+# restart from the Tilt sidebar.
+#
+# MEDIASOUP_WORKERS=2 caps the mediasoup-worker C++ subprocess count.
+# Default is os.cpus().length (8-12 on M-series) which is overkill for
+# dev and starves other Tilt resources of CPU when a call spins up.
+local_resource(
+    'lvs-sfu',
+    serve_cmd=' '.join([
+        'cd ../live-video-streaming',
+        '&&', 'mkdir -p', LVS_RECORDINGS_DIR,
+        '&&',
+        'PORT=3901',
+        'ADMIN_TOKEN=admin',
+        # Cognito JWT validation — SFU's /api/sessions auth middleware
+        # rejects with 500 auth_config_error when COGNITO_USER_POOL_ID is
+        # unset. Mirror the pool the frontend uses (see frontend/.env) so
+        # the same JWT that authenticates platform-api also authenticates
+        # the LVS proxy hop. Region defaults to us-east-1 in the middleware.
+        'COGNITO_USER_POOL_ID=us-east-1_1cBzDswEa',
+        'COGNITO_REGION=us-east-1',
+        # Local-dev auth bypass — the frontend's `useAuth` mints dev tokens
+        # with `alg: 'none'` (see frontend/src/hooks/useAuth.ts:mintDevIdentity)
+        # so the SFU's cognitoAuth rejects them with 401 "alg not allowed".
+        # platform-api uses SKIP_AUTH=true for the same reason. LVS ships
+        # an analogous `LVS_AUTH_BYPASS` env (see src/middleware/cognito-auth.js)
+        # that is hard-gated to non-production; setting it lets dev tokens
+        # through while preserving cognito-auth in any deployed env.
+        'LVS_AUTH_BYPASS=true',
+        'NODE_ENV=development',
+        'WEBHOOK_HMAC_SECRET=dev-lvs-webhook-secret',
+        'SEED_NODES=',
+        'IS_DASHBOARD=true',
+        'REDIS_URL=redis://localhost:' + str(HOST_PORT_REDIS),
+        # Per-worker port layout (2026-06-02 WorkerPool fix): worker N
+        # binds UDP=MEDIASOUP_RTC_PORT+N and TCP=MEDIASOUP_RTC_TCP_PORT+N.
+        # With MEDIASOUP_WORKERS=2 we MUST keep the two bases at least 2
+        # ports apart so no UDP port aliases a sibling worker's TCP port.
+        # Old layout (UDP=40000 / TCP=40001) collided at worker 1 and
+        # silently produced TCP-only answer SDPs. New gap: 10 ports.
+        'MEDIASOUP_RTC_PORT=40000',
+        'MEDIASOUP_ANNOUNCED_IP=127.0.0.1',
+        'MEDIASOUP_RTC_TCP_PORT=40010',
+        'MEDIASOUP_ANNOUNCED_IP_TCP=127.0.0.1',
+        'MEDIASOUP_RTC_TCP_PORT_PER_POD=false',
+        'MEDIASOUP_WORKERS=2',
+        'ENABLE_UDP=true',
+        # DEBUG=mediasoup:* REMOVED 2026-06-03 — Agent 3 finding: the C++
+        # worker's debug-level logging saturates the worker↔node IPC pipe
+        # (~10k log lines/sec under media flow). The same pipe carries
+        # transport-cc / REMB feedback to mediasoup's BWE estimator, so
+        # debug logging delays BWE feedback → outgoing bitrate collapses
+        # to a trickle → 18-30s buffering before video appears. Re-enable
+        # only for short diagnostic windows, not for normal dev work.
+        # ENABLE_TCP=true keeps TCP as the working transport on macOS.
+        # Empirical finding 2026-06-03: UDP loopback to mediasoup-worker
+        # is broken on this Mac (kernel accepts packets via lsof + nc,
+        # but mediasoup-worker never processes ICE binding requests —
+        # transport stays in "transport-not-connected" state for 30s+
+        # then dies). Suspect macOS pf / mDNSResponder / Chrome sandbox.
+        # The LVS /ui demo "worked" only because it also used TCP, not
+        # because UDP loopback worked. The original 20s video stall was
+        # NOT TCP HoL — it was the React-side W3C `unmute` event not
+        # being bridged to `LvsTrack._muted` (fixed in
+        # lvs-client/lvs-react 0.4.1). With that fix in place TCP-on-
+        # loopback is fast enough for real-time video.
+        # 'ENABLE_TCP=false',   # disabled — see comment above
+        'MESH_ANNOUNCED_IP=127.0.0.1',
+        'RECORDING_DIR=' + LVS_RECORDINGS_DIR,
+        'RECORDING_MIN_FREE_GB=0.5',
+        'WEBHOOK_FORMAT=bare',
+        'node src/server.js',
+    ]),
+    deps=[
+        '../live-video-streaming/src',
+        '../live-video-streaming/packages/lvs-client/src',
+        '../live-video-streaming/packages/lvs-react/src',
     ],
     labels=['app'],
+    links=[
+        'http://localhost:3901/api/health',
+    ],
+    # Depend on host-side Redis port-forward being up. Without it the
+    # SFU's redis client throws ECONNREFUSED on boot.
+    resource_deps=[] if SHARED_MODE else ['wsg-websocket-gateway-redis'],
+    readiness_probe=probe(
+        period_secs=2,
+        initial_delay_secs=1,
+        http_get=http_get_action(host='localhost', port=3901, path='/api/health'),
+    ),
 )
 
 # --- Frontend dev server (runs locally, not in K8s) ---
