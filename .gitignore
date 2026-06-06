@@ -147,6 +147,11 @@ data/
 # Claude Code OAuth creds extracted from Keychain by Tiltfile;
 # mounted into social-api pod for the `claude-code` provider.
 .tilt-claude/
+# LVS recording output dir — populated by the host-side `lvs-sfu`
+# local_resource (RECORDING_DIR env). Holds fMP4 segments + playlist
+# files written by ffmpeg; can grow large during dev sessions. Wiped
+# safely; the recorder recreates the dir on next call.
+.tilt-lvs-recordings/
 # Rsynced-sibling dirs from the old Tiltfile workflow (deleted 2026-05-28).
 # Kept in .gitignore so an accidental reintroduction can't land in git.
 # See docs/runbooks/local-dev-with-sibling.md for the replacement.
