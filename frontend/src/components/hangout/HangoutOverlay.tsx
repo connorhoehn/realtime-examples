@@ -1089,7 +1089,6 @@ function HangoutSession({
       onToggleScreenShare={handleToggleScreenShare}
       onMinimize={onToggleMinimize}
       minimized={minimized}
-      // @ts-expect-error pending ui-components 2.27.1 merge
       onExpand={onClickExpand}
       position="bottom-right"
       draggable
