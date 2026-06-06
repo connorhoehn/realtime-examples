@@ -130,6 +130,23 @@ function defaultNodeData(type: NodeType): NodeData {
         model: 'claude-sonnet-4-6',
         maxOutputTokens: 2048,
       };
+    case 'scatter':
+      return {
+        type: 'scatter',
+        // Point at the regions array commonly produced by a vision extract step.
+        itemsPath: '$.steps.visionAnalyze.output.extracted.regions',
+        itemAlias: 'item',
+        maxConcurrency: 4,
+      };
+    case 'image:crop':
+      return {
+        type: 'image:crop',
+        // Server-side defaults; leave undefined so the step handler
+        // can resolve them from the scatter context automatically.
+        sourceImagePath: undefined,
+        bboxPath: undefined,
+        materialize: true,
+      };
   }
 }
 

@@ -44,6 +44,8 @@ const NODE_TYPE_COLORS: Record<NodeType, string> = {
   join:                   '#6b7280', // gray (structural)
   approval:               '#ea580c', // orange
   'image:vision-analyze': '#0d9488', // teal
+  scatter:                '#0284c7', // sky blue (fan-out)
+  'image:crop':           '#0d9488', // teal (image processing)
 };
 
 const NODE_TYPE_COLORS_LIGHT: Record<NodeType, string> = {
@@ -56,6 +58,8 @@ const NODE_TYPE_COLORS_LIGHT: Record<NodeType, string> = {
   join:                   '#d1d5db',
   approval:               '#fdba74',
   'image:vision-analyze': '#5eead4',
+  scatter:                '#7dd3fc',
+  'image:crop':           '#5eead4',
 };
 
 // ---------------------------------------------------------------------------

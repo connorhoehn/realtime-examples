@@ -35,6 +35,8 @@ import ForkConfig from '../nodes/fork/ForkConfig';
 import JoinConfig from '../nodes/join/JoinConfig';
 import ApprovalConfig from '../nodes/approval/ApprovalConfig';
 import VisionConfig from '../nodes/vision/VisionConfig';
+import ScatterConfig from '../nodes/scatter/ScatterConfig';
+import CropConfig from '../nodes/crop/CropConfig';
 import docsContent from '../nodes/docsContent';
 import { imageDisplayUrl } from '../../../lib/imageUpload';
 
@@ -87,6 +89,16 @@ const TYPE_META: Record<NodeType, { icon: string; name: string; docs: string }> 
     icon: '📷',
     name: 'Vision',
     docs: 'Analyze an image with a multimodal LLM. Pulls bytes from the pipeline-images blob store by jsonpath, calls the Anthropic Messages API, and emits the structured result.',
+  },
+  scatter: {
+    icon: '⑂',
+    name: 'Scatter',
+    docs: 'Fan out execution over an array in context, spawning one concurrent arm per item. Per-arm step records are keyed as <nodeId>:1, <nodeId>:2, etc. Use after a Vision extract step to process each detected region.',
+  },
+  'image:crop': {
+    icon: '✂',
+    name: 'Crop',
+    docs: 'Crop a rectangular region from a source image using a bounding-box from context. Typically wired after a Scatter node. Optionally persists the cropped image to the blob store.',
   },
 };
 
@@ -285,6 +297,8 @@ const CONFIGS: Record<NodeType, AnyConfig> = {
   join: JoinConfig as unknown as AnyConfig,
   approval: ApprovalConfig as unknown as AnyConfig,
   'image:vision-analyze': VisionConfig as unknown as AnyConfig,
+  scatter: ScatterConfig as unknown as AnyConfig,
+  'image:crop': CropConfig as unknown as AnyConfig,
 };
 
 function renderConfig(

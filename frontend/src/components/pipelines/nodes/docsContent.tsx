@@ -222,6 +222,101 @@ const docsContent: Record<NodeType, ReactNode> = {
       <p>Requires the Claude Code CLI on platform-api's PATH (inherits the operator's OAuth session — no API key needed). See <code>docs/vision-PROVISIONING.md</code> for DDB provisioning + CLI auth troubleshooting.</p>
     </>
   ),
+
+  // -------------------------------------------------------------------------
+  // Scatter
+  // -------------------------------------------------------------------------
+  scatter: (
+    <>
+      <h4>What it does</h4>
+      <p>
+        Fans out execution over an array in pipeline context, spawning one
+        concurrent arm per element. Each arm carries its item at{' '}
+        <code>{'$.scatter.<itemAlias>'}</code> (default: <code>$.scatter.item</code>).
+      </p>
+
+      <h4>Fields</h4>
+      <ul>
+        <li>
+          <code>itemsPath</code> <strong>(required)</strong> — JSONPath into context
+          resolving to an array (e.g. <code>$.steps.visionAnalyze.output.extracted.regions</code>).
+        </li>
+        <li>
+          <code>itemAlias</code> — per-arm context key; defaults to <code>item</code>.
+        </li>
+        <li>
+          <code>maxConcurrency</code> — cap on simultaneous arms; defaults to 4.
+          Increase for CPU-bound work; decrease to protect downstream rate limits.
+        </li>
+      </ul>
+
+      <h4>Per-arm step records</h4>
+      <p>
+        The executor emits a <code>pipeline:step:fanout</code> event and records
+        per-arm <code>StepExecution</code> rows keyed as{' '}
+        <code>&lt;nodeId&gt;:1</code>, <code>&lt;nodeId&gt;:2</code>, etc. The
+        canvas currently surfaces only the bare <code>nodeId</code> step; Phase 2
+        will add virtual-children for arm-level visibility.
+      </p>
+
+      <h4>Wiring</h4>
+      <p>
+        One input <code>in</code>, one output <code>out</code>. The output fires
+        once per arm with the arm's item in context. Wire the output to a{' '}
+        <strong>Crop</strong> or <strong>Vision</strong> node to process each
+        region independently.
+      </p>
+    </>
+  ),
+
+  // -------------------------------------------------------------------------
+  // Image crop
+  // -------------------------------------------------------------------------
+  'image:crop': (
+    <>
+      <h4>What it does</h4>
+      <p>
+        Crops a rectangular region from a source image using a bounding box
+        pulled from context. Optionally persists the cropped output to the
+        ImageBlobStore so downstream steps can reference it by imageId.
+      </p>
+
+      <h4>Fields</h4>
+      <ul>
+        <li>
+          <code>sourceImagePath</code> — JSONPath to the source imageId.
+          Server default: <code>$.scatter.parentImageId</code>.
+        </li>
+        <li>
+          <code>bboxPath</code> — JSONPath to a{' '}
+          <code>{'{ x, y, width, height }'}</code> object in pixels.
+          Server default: <code>$.scatter.item.bbox</code>.
+        </li>
+        <li>
+          <code>materialize</code> — persist the crop (default: true). Set
+          false for ephemeral crops consumed immediately by the next step.
+        </li>
+      </ul>
+
+      <h4>Events emitted</h4>
+      <ul>
+        <li>
+          <code>pipeline:step:image:produced</code> — on success; carries{' '}
+          <code>imageId</code>, <code>width</code>, <code>height</code>,{' '}
+          <code>mimeType</code>, and the source <code>bbox</code>. The canvas
+          footer displays the bbox coordinates.
+        </li>
+      </ul>
+
+      <h4>Scatter-arm awareness</h4>
+      <p>
+        In a scatter context, per-arm executions are keyed as{' '}
+        <code>&lt;nodeId&gt;:1</code>, <code>&lt;nodeId&gt;:2</code>, etc.
+        The canvas thumbnail currently shows the first arm's output; Phase 2
+        virtual-children will expose all arms.
+      </p>
+    </>
+  ),
 };
 
 export default docsContent;

@@ -20,7 +20,9 @@ export type NodeType =
   | 'fork'
   | 'join'
   | 'approval'
-  | 'image:vision-analyze';
+  | 'image:vision-analyze'
+  | 'scatter'
+  | 'image:crop';
 
 export type TriggerType =
   | 'manual'
@@ -168,6 +170,62 @@ export interface ImageVisionAnalyzeNodeData {
   maxOutputTokens?: number;
 }
 
+/**
+ * Scatter node — fans out execution over an array pulled from context,
+ * spawning one arm per item. Phase 0 of the vision-pipeline node-editor.
+ * Dispatched server-side by platform-api's ScatterStepHandler.
+ *
+ * At runtime the executor emits `pipeline:step:fanout` and per-arm
+ * `StepExecution` records keyed as `<nodeId>:1`, `<nodeId>:2`, etc.
+ */
+export interface ScatterNodeData {
+  type: 'scatter';
+  /**
+   * JSONPath into context to find the array to scatter over.
+   * Example: '$.steps.visionAnalyze.output.extracted.regions'
+   */
+  itemsPath: string;
+  /**
+   * Per-arm key written to context that holds the current item.
+   * Defaults to 'item' on the server side.
+   */
+  itemAlias?: string;
+  /**
+   * Maximum number of arms that execute concurrently.
+   * Defaults to 4 on the server side.
+   */
+  maxConcurrency?: number;
+}
+
+/**
+ * Image crop node — crops a region from a source image using bbox coords
+ * pulled from context. Typically placed directly after a Scatter node to
+ * process each detected region. Phase 0 of the vision-pipeline node-editor.
+ *
+ * Per-arm step ids are `<nodeId>:1`, `<nodeId>:2`, etc. (see Phase 2
+ * virtual-children work for full arm-aware UI).
+ */
+export interface ImageCropNodeData {
+  type: 'image:crop';
+  /**
+   * JSONPath to the source imageId in context.
+   * Default on the server side: '$.scatter.parentImageId'
+   */
+  sourceImagePath?: string;
+  /**
+   * JSONPath to the bounding-box object in context.
+   * Default on the server side: '$.scatter.item.bbox'
+   * The bbox must be `{ x, y, width, height }` in pixels.
+   */
+  bboxPath?: string;
+  /**
+   * Whether the cropped output image is persisted to the ImageBlobStore.
+   * Defaults to true on the server side. Set false for ephemeral in-memory
+   * crops (e.g. when the result is immediately re-fed into another step).
+   */
+  materialize?: boolean;
+}
+
 // ---------------------------------------------------------------------------
 // Retry policy — optional per-node resilience config (Phase 50 durability)
 // ---------------------------------------------------------------------------
@@ -187,7 +245,9 @@ export type NodeData =
   | ForkNodeData
   | JoinNodeData
   | ApprovalNodeData
-  | ImageVisionAnalyzeNodeData;
+  | ImageVisionAnalyzeNodeData
+  | ScatterNodeData
+  | ImageCropNodeData;
 
 // ---------------------------------------------------------------------------
 // Definition (template) — persisted, versioned, published
@@ -355,6 +415,18 @@ export interface StepExecution {
     /** Set on `pipeline:image:vision:failed`. */
     failure?: { reason: string; error: string };
   };
+  /**
+   * Image previews produced by steps that emit `pipeline:step:image:produced`
+   * events (e.g. CropNode). Each entry carries an imageId that resolves
+   * through `imageDisplayUrl`. Added in DC Phase 0 (commit 6475ad3c).
+   */
+  images?: Array<{
+    imageId: string;
+    width: number;
+    height: number;
+    mimeType: string;
+    bbox?: { x: number; y: number; width: number; height: number };
+  }>;
   // Approval-specific
   approvals?: ApprovalRecord[];
   /**

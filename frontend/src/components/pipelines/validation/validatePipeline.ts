@@ -9,11 +9,13 @@ import type {
   ActionNodeData,
   ConditionNodeData,
   ForkNodeData,
+  ImageCropNodeData,
   JoinNodeData,
   LLMNodeData,
   PipelineDefinition,
   PipelineEdge,
   PipelineNode,
+  ScatterNodeData,
   TransformNodeData,
   ValidationIssue,
   ValidationResult,
@@ -172,6 +174,12 @@ function checkNodeConfigs(nodes: PipelineNode[], errors: ValidationIssue[]): voi
       case 'trigger':
         // Trigger-specific config checks are handled elsewhere (trigger binding).
         break;
+      case 'scatter':
+        checkScatter(node.id, node.data, errors);
+        break;
+      case 'image:crop':
+        checkImageCrop(node.id, node.data, errors);
+        break;
     }
   }
 }
@@ -265,6 +273,43 @@ function checkApproval(
       field: 'requiredCount',
     });
   }
+}
+
+function checkScatter(
+  nodeId: string,
+  data: ScatterNodeData,
+  errors: ValidationIssue[],
+): void {
+  if (!data.itemsPath || !data.itemsPath.trim()) {
+    missingConfig(errors, nodeId, 'itemsPath');
+  } else if (!data.itemsPath.startsWith('$.')) {
+    errors.push({
+      code: 'MISSING_CONFIG',
+      severity: 'error',
+      message: "Scatter 'itemsPath' must be a valid JSONPath starting with '$.'.",
+      nodeId,
+      field: 'itemsPath',
+    });
+  }
+  if (
+    data.maxConcurrency !== undefined &&
+    (typeof data.maxConcurrency !== 'number' || data.maxConcurrency < 1)
+  ) {
+    errors.push({
+      code: 'MISSING_CONFIG',
+      severity: 'error',
+      message: "Scatter 'maxConcurrency' must be a positive integer when set.",
+      nodeId,
+      field: 'maxConcurrency',
+    });
+  }
+}
+
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+function checkImageCrop(_nodeId: string, _data: ImageCropNodeData, _errors: ValidationIssue[]): void {
+  // All fields are optional — server-side defaults cover missing paths.
+  // The platform-api CropStepHandler validates at runtime; no required
+  // fields to enforce at the editor level for v1.
 }
 
 function checkJoinInputs(

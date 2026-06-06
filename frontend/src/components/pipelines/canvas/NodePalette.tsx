@@ -66,6 +66,8 @@ const CATEGORIES: PaletteCategory[] = [
     name: 'Vision',
     items: [
       { type: 'image:vision-analyze', icon: '📷', name: 'Vision', description: 'Analyze an image with a multimodal LLM' },
+      { type: 'scatter', icon: '⑂', name: 'Scatter', description: 'Fan out over an array — one arm per item' },
+      { type: 'image:crop', icon: '✂', name: 'Crop', description: 'Crop a region from an image using a bbox' },
     ],
   },
   {

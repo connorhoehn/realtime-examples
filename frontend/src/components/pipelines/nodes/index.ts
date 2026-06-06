@@ -12,6 +12,8 @@ import ForkNode from './fork/ForkNode';
 import JoinNode from './join/JoinNode';
 import ApprovalNode from './approval/ApprovalNode';
 import VisionNode from './vision/VisionNode';
+import ScatterNode from './scatter/ScatterNode';
+import CropNode from './crop/CropNode';
 
 export {
   TriggerNode,
@@ -23,6 +25,8 @@ export {
   JoinNode,
   ApprovalNode,
   VisionNode,
+  ScatterNode,
+  CropNode,
 };
 
 export { default as BaseNode, type NodeExecutionState } from './BaseNode';
@@ -37,4 +41,6 @@ export const nodeTypes = {
   join:                     JoinNode,
   approval:                 ApprovalNode,
   'image:vision-analyze':   VisionNode,
+  scatter:                  ScatterNode,
+  'image:crop':             CropNode,
 } as const;
