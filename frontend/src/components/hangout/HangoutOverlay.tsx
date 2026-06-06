@@ -1142,6 +1142,22 @@ function HangoutSession({
               show={isTargeted && remoteMembers.length === 0 && !calleeAccepted}
               label={ringingLabel || 'user'}
             />
+            {/* Expand button — top-right of the video grid. Swaps the
+                mini CallWidget chrome for ExpandableCallWidget's
+                docked window. Hidden while in expanded modes (that
+                widget builds its own mode buttons into its header). */}
+            <button
+              type="button"
+              onClick={onClickExpand}
+              aria-label="Expand to window"
+              title="Expand"
+              data-testid="hangout-expand-button"
+              className="absolute top-2 right-2 z-10 w-7 h-7 grid place-items-center rounded bg-black/50 text-white/80 hover:text-white hover:bg-black/70 transition-colors"
+            >
+              <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden>
+                <path d="M2 5V2h3M12 5V2H9M2 9v3h3M12 9v3H9" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+              </svg>
+            </button>
             {/* Room mode — empty-room placeholder. Persistent rooms have
                 no inherent "calling" state (nobody is being rung), so
                 a solo occupant gets a copy-the-invite-link affordance
