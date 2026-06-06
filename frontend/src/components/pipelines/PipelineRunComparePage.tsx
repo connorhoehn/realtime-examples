@@ -174,6 +174,39 @@ interface CompareRow {
   /** "true" / "false" routed branch, derived from output.result for condition nodes. */
   branchA?: string;
   branchB?: string;
+  /**
+   * Base nodeId with any arm-suffix stripped (e.g. nodeId='crop:2' → baseNodeId='crop').
+   * Equal to nodeId for normal (non-fan-out) steps.
+   */
+  baseNodeId: string;
+  /**
+   * 1-based arm index for scatter-arm rows (e.g. nodeId='crop:2' → armIndex=2).
+   * Undefined for non-arm rows. Dotted (nested-scatter) suffixes excluded — those
+   * belong to a nested scatter's own enumeration.
+   */
+  armIndex?: number;
+  /** Count of produced image artifacts on each side (length of step.images[]). */
+  imageCountA: number;
+  imageCountB: number;
+}
+
+/**
+ * Split a synthesized stepId into its base nodeId and arm index. The
+ * executor mints arm stepIds as `${nodeId}:${armIndex}` (1-based). Nested
+ * scatters produce dotted suffixes (`crop:2.1` — outer arm 2, inner arm 1);
+ * those rows are NOT treated as direct arms here — they belong to the
+ * inner scatter's own row enumeration.
+ */
+export function parseStepIdArm(stepId: string): { baseNodeId: string; armIndex?: number } {
+  const colon = stepId.indexOf(':');
+  if (colon === -1) return { baseNodeId: stepId };
+  const suffix = stepId.slice(colon + 1);
+  if (suffix.includes('.')) return { baseNodeId: stepId };
+  const n = Number.parseInt(suffix, 10);
+  if (!Number.isFinite(n) || n <= 0 || String(n) !== suffix) {
+    return { baseNodeId: stepId };
+  }
+  return { baseNodeId: stepId.slice(0, colon), armIndex: n };
 }
 
 function isConditionNode(def: PipelineDefinition | null, nodeId: string): boolean {
@@ -229,7 +262,12 @@ function buildRows(
       durationLarge = ratio > 0.5;
     }
 
-    const isCondition = isConditionNode(def, nodeId);
+    // Scatter-arm grouping: nodeId may be 'crop:2' (arm 2 of the crop node).
+    // Use the base nodeId to look up the canonical name and to identify
+    // the underlying node type via the definition. The arm index renders
+    // as a chip in the row label.
+    const { baseNodeId, armIndex } = parseStepIdArm(nodeId);
+    const isCondition = isConditionNode(def, baseNodeId);
     const branchA = isCondition ? conditionBranch(a) : undefined;
     const branchB = isCondition ? conditionBranch(b) : undefined;
     const branchDiffers = isCondition
@@ -239,7 +277,7 @@ function buildRows(
 
     return {
       nodeId,
-      name: lookupNodeName(def, nodeId),
+      name: lookupNodeName(def, baseNodeId),
       a, b,
       durationDelta,
       statusDiffers,
@@ -248,6 +286,10 @@ function buildRows(
       isLlm: !!(a?.llm || b?.llm),
       isCondition,
       branchA, branchB,
+      baseNodeId,
+      ...(armIndex !== undefined ? { armIndex } : {}),
+      imageCountA: a?.images?.length ?? 0,
+      imageCountB: b?.images?.length ?? 0,
     };
   });
 }
@@ -599,7 +641,43 @@ function CompareTableRow({ row }: { row: CompareRow }) {
     <>
       <tr data-testid={`run-compare-row-${row.nodeId}`} style={highlight}>
         <td style={baseTd}>
-          <div style={{ fontWeight: 600, color: colors.textPrimary }}>{row.name}</div>
+          <div style={{ fontWeight: 600, color: colors.textPrimary, display: 'flex', alignItems: 'center', gap: 6 }}>
+            {row.name}
+            {row.armIndex !== undefined && (
+              <span
+                data-testid={`arm-chip-${row.nodeId}`}
+                style={{
+                  fontFamily: 'monospace',
+                  fontSize: 10,
+                  fontWeight: 500,
+                  padding: '1px 6px',
+                  borderRadius: 9999,
+                  background: '#eef2ff',
+                  color: '#4338ca',
+                  border: '1px solid #c7d2fe',
+                }}
+              >
+                arm {row.armIndex}
+              </span>
+            )}
+            {(row.imageCountA > 0 || row.imageCountB > 0) && (
+              <span
+                data-testid={`image-count-${row.nodeId}`}
+                title={`${row.imageCountA} image(s) in A · ${row.imageCountB} image(s) in B`}
+                style={{
+                  fontSize: 10,
+                  fontWeight: 500,
+                  padding: '1px 6px',
+                  borderRadius: 9999,
+                  background: row.imageCountA !== row.imageCountB ? '#fef3c7' : '#ecfdf5',
+                  color: row.imageCountA !== row.imageCountB ? '#92400e' : '#065f46',
+                  border: row.imageCountA !== row.imageCountB ? '1px solid #fde68a' : '1px solid #a7f3d0',
+                }}
+              >
+                🖼 {row.imageCountA} / {row.imageCountB}
+              </span>
+            )}
+          </div>
           <div
             style={{
               fontFamily: 'monospace',
