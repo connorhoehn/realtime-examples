@@ -3,6 +3,9 @@
 // Config panel for the image:save node. Configures sourceImagePath and
 // filenameTemplate. Follows the raw input pattern used throughout
 // wsg-frontend config panels. Quick-fill pills for common template vars.
+//
+// TODO: delete after ui-components SDK swap stabilises.
+// The ported version lives at @connorhoehn/ui-components/pipelines.
 
 import type { CSSProperties } from 'react';
 import type { ImageSaveNodeData } from '../../../../types/pipeline';

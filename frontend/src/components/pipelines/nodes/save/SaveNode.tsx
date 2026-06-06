@@ -3,6 +3,10 @@
 // Image save node — writes a produced image to a named file in the artifact
 // store. Dispatched server-side by platform-api's SaveStepHandler.
 //
+// TODO: delete after ui-components SDK swap stabilises.
+// The registry (nodes/index.ts) now imports SaveNode from
+// @connorhoehn/ui-components/pipelines. This local copy is the backup.
+//
 // Body: produced thumbnail + filename badge when resolved. Falls back to
 // placeholder.
 // Footer: filename template summary.

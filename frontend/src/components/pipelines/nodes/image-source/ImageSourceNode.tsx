@@ -2,6 +2,10 @@
 //
 // image-source node — injects an existing image into the pipeline context.
 // Body shows a placeholder; no processing, just a source.
+//
+// TODO: delete after ui-components SDK swap stabilises.
+// The registry (nodes/index.ts) now imports ImageSourceNode from
+// @connorhoehn/ui-components/pipelines. This local copy is the backup.
 
 import { type CSSProperties } from 'react';
 import { Handle, Position, type NodeProps, type Node } from '@xyflow/react';

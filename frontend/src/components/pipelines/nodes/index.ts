@@ -16,7 +16,6 @@ import ScatterNode from './scatter/ScatterNode';
 import CropNode from './crop/CropNode';
 import AdjustBwNode from './adjust-bw/AdjustBwNode';
 import AdjustLayerNode from './adjust-layer/AdjustLayerNode';
-import SaveNode from './save/SaveNode';
 // Sharp transforms
 import ResizeNode from './resize/ResizeNode';
 import TransformGeoNode from './transform-geo/TransformGeoNode';
@@ -32,8 +31,14 @@ import VisionClassifyNode from './vision-classify/VisionClassifyNode';
 import VisionDescribeNode from './vision-describe/VisionDescribeNode';
 import VisionTagNode from './vision-tag/VisionTagNode';
 import VisionExtractTextNode from './vision-extract-text/VisionExtractTextNode';
-// Source
-import ImageSourceNode from './image-source/ImageSourceNode';
+
+// image-source and image:save are ported to ui-components (Phase 1 migration).
+// Re-import them from there so this registry stays in sync with the SDK.
+// TODO: delete local nodes/image-source/ and nodes/save/ after ui-components SDK swap stabilises.
+import {
+  ImageSourceNode,
+  SaveNode,
+} from '@connorhoehn/ui-components/pipelines';
 
 export {
   TriggerNode,

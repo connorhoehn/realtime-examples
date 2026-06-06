@@ -57,6 +57,8 @@ import PipelineRunsPanel from './PipelineRunsPanel';
 import ContextInspector from './ContextInspector';
 import ImagePickerInput from './ImagePickerInput';
 import type { UploadedImage } from '../../lib/imageUpload';
+import { imageDisplayUrl } from '../../lib/imageUpload';
+import { PipelineEditorServicesProvider } from '@connorhoehn/ui-components/pipelines';
 import {
   applyPatch,
   revertPatch,
@@ -413,9 +415,13 @@ export default function PipelineEditorPage() {
   }
 
   return (
-    <PipelineEditorProvider pipelineId={pipelineId}>
-      <EditorFrame pipelineId={pipelineId} />
-    </PipelineEditorProvider>
+    <PipelineEditorServicesProvider
+      services={{ getImageUrl: imageDisplayUrl }}
+    >
+      <PipelineEditorProvider pipelineId={pipelineId}>
+        <EditorFrame pipelineId={pipelineId} />
+      </PipelineEditorProvider>
+    </PipelineEditorServicesProvider>
   );
 }
 

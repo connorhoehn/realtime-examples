@@ -1,6 +1,9 @@
 // frontend/src/components/pipelines/nodes/image-source/ImageSourceConfig.tsx
 //
 // Config panel for image-source node.
+//
+// TODO: delete after ui-components SDK swap stabilises.
+// The ported version lives at @connorhoehn/ui-components/pipelines.
 
 import type { CSSProperties } from 'react';
 import type { ImageSourceNodeData } from '../../../../types/pipeline';
