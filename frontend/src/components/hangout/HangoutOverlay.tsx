@@ -16,9 +16,12 @@
 import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import {
   CallWidget,
+  ExpandableCallWidget,
   HangoutLayout,
+  MediaControlsBar,
   type CallWidgetState,
   type CallWidgetParticipant,
+  type CallWidgetMode,
   type HangoutLayoutParticipant,
 } from '@connorhoehn/ui-components/video';
 import { Avatar, Banner, Button, EmptyState, IconButton } from '@connorhoehn/ui-components';
@@ -994,6 +997,95 @@ function HangoutSession({
   // The phase machine collapses sessionError + connectionState + isJoined
   // into one enum; the helper maps that to the widget's chrome state.
   const widgetState: CallWidgetState = callWidgetStateForPhase(phase);
+
+  // Three-mode widget: false → legacy CallWidget (mini-style pill at
+  // bottom-right). true → ExpandableCallWidget owning its own
+  // mini/docked/fullscreen mode-machine. Swap is one-way per user
+  // gesture: the expand button below sets this to true; the
+  // ExpandableCallWidget's "mini" button fires onModeChange('mini')
+  // which sets this back to false (returns to the legacy pill).
+  //
+  // The HangoutLayout subtree is the SAME element across both
+  // branches; the rt-modules WHEP PCs are not torn down on swap
+  // (they live in remoteSubscribersRef, decoupled from the React tree).
+  // AutoplayGate/StreamVideo rebind to the same MediaStream objects
+  // on remount — brief render flicker, no WebRTC renegotiation.
+  const [widgetExpanded, setWidgetExpanded] = useState(false);
+  const onExpandableModeChange = useCallback((m: CallWidgetMode) => {
+    if (m === 'mini') setWidgetExpanded(false);
+  }, []);
+  const onClickExpand = useCallback(() => setWidgetExpanded(true), []);
+
+  // Shared inner layout — rendered identically by both CallWidget and
+  // ExpandableCallWidget so swapping modes doesn't change the visual
+  // composition of the participant tiles.
+  const innerLayout = (
+    <ErrorBoundary name="HangoutOverlay.layout">
+      <div className="relative flex h-full w-full">
+        <div className="relative min-w-0 flex-1">
+          <HangoutLayout
+            participants={layoutRemotes}
+            localParticipant={layoutLocal}
+            mode="auto"
+            activeSpeakerId={activeSpeakerId}
+            spotlightContent={spotlightContent}
+            fillParent={widgetExpanded}
+            pipWidth={widgetExpanded ? 128 : 96}
+            filmstripTileWidth={widgetExpanded ? 160 : 128}
+          />
+          <CallingStatusPill
+            show={isTargeted && remoteMembers.length === 0 && !calleeAccepted}
+            label={ringingLabel || 'user'}
+          />
+          {/* Expand button — top-right of the video grid. Only shown
+              when in mini (CallWidget) mode; ExpandableCallWidget
+              builds its own mode buttons into its header chrome. */}
+          {!widgetExpanded && callState === 'active' && (
+            <button
+              type="button"
+              onClick={onClickExpand}
+              aria-label="Expand to window"
+              title="Expand"
+              data-testid="hangout-expand-button"
+              className="absolute top-2 right-2 z-10 w-7 h-7 grid place-items-center rounded bg-black/50 text-white/80 hover:text-white hover:bg-black/70 transition-colors"
+            >
+              <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden>
+                <path d="M2 5V2h3M12 5V2H9M2 9v3h3M12 9v3H9" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+              </svg>
+            </button>
+          )}
+        </div>
+      </div>
+    </ErrorBoundary>
+  );
+
+  // When expanded, render ExpandableCallWidget — it owns its own chrome
+  // (header w/ mode buttons + controls strip + drag/resize handles +
+  // Fullscreen API). Bypass the CallWidget chrome entirely.
+  if (widgetExpanded && callState === 'active') {
+    return (
+      <ExpandableCallWidget
+        title={isRoom ? roomSlug : ringingLabel}
+        subtitle={`${duration} • ${remoteMembers.length + 1} in call`}
+        persistKey={`lvs:widget:${lobbyName}`}
+        defaultMode="docked"
+        onModeChange={onExpandableModeChange}
+        controls={
+          <MediaControlsBar
+            audioOn={!isMuted}
+            videoOn={isCameraOn}
+            screenSharing={isScreenSharing}
+            onToggleAudio={handleToggleMute}
+            onToggleVideo={handleToggleCamera}
+            onToggleScreenShare={handleToggleScreenShare}
+            onLeave={handleEnd}
+          />
+        }
+      >
+        {innerLayout}
+      </ExpandableCallWidget>
+    );
+  }
 
   // No outer wrapper — CallWidget receives the same data-* attrs via
   // `dataAttrs` below, and an extra wrapping <div> made `.first()` resolve
