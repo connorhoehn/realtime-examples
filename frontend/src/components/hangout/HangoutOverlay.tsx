@@ -1040,7 +1040,7 @@ function HangoutSession({
           {/* Expand button — top-right of the video grid. Only shown
               when in mini (CallWidget) mode; ExpandableCallWidget
               builds its own mode buttons into its header chrome. */}
-          {!widgetExpanded && callState === 'active' && (
+          {!widgetExpanded && (
             <button
               type="button"
               onClick={onClickExpand}
@@ -1062,7 +1062,7 @@ function HangoutSession({
   // When expanded, render ExpandableCallWidget — it owns its own chrome
   // (header w/ mode buttons + controls strip + drag/resize handles +
   // Fullscreen API). Bypass the CallWidget chrome entirely.
-  if (widgetExpanded && callState === 'active') {
+  if (widgetExpanded) {
     return (
       <ExpandableCallWidget
         title={isRoom ? roomSlug : ringingLabel}
