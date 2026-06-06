@@ -259,12 +259,12 @@ export function RecordingsPage() {
               />
               <div className="rounded-lg border border-[var(--color-border)] bg-black/20 px-4 py-3 text-sm flex flex-col gap-2">
                 <div className="flex items-center gap-2 flex-wrap">
-                  {selected.lobbyName.startsWith('dm:') && (
+                  {selected.lobbyName?.startsWith('dm:') && (
                     <Chip tone="purple" size="sm" data-testid="recording-dm-badge">
                       DM
                     </Chip>
                   )}
-                  {selected.lobbyName.startsWith('room:') && (
+                  {selected.lobbyName?.startsWith('room:') && (
                     <Chip tone="info" size="sm">Room</Chip>
                   )}
                   {selected.composedUrl && (
