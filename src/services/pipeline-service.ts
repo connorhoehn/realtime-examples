@@ -654,7 +654,16 @@ class PipelineService {
     const nodeType = stepNode?.data?.type || 'transform';
     setTimeout(() => {
       const at = new Date().toISOString();
-      this._emitMock(runId, 'pipeline.step.started', { runId, stepId, nodeType, at });
+      const systemPrompt = (stepNode?.data as { systemPrompt?: unknown })?.systemPrompt;
+      this._emitMock(runId, 'pipeline.step.started', {
+        runId,
+        stepId,
+        nodeType,
+        at,
+        ...(typeof systemPrompt === 'string' && systemPrompt.length > 0
+          ? { systemPrompt }
+          : {}),
+      });
     }, 25);
     setTimeout(() => {
       const at = new Date().toISOString();
