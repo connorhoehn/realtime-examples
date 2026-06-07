@@ -339,6 +339,11 @@ function HangoutSession({
   // ahead of everything else).
   const mountedRef = useRef(true);
   const leftRef = useRef(false);
+  // layoutRemotes log signature — gates the [layoutRemotes] render debug log
+  // (line ~711) on actual shape change. Without this, the log fires every
+  // nowTick (1Hz) cascade + every whepHealthTick bump from cleanupPc /
+  // connectionstatechange, which can spam 5+ lines/peer-churn.
+  const lastLayoutRemotesSigRef = useRef<string>('');
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -708,27 +713,49 @@ function HangoutSession({
       // single console line. The filter dropping a remote because
       // `tracks.length === 0` or `isOwner === false` shows up as a
       // member appearing in `members` but missing from `remotes`.
-      console.debug('[layoutRemotes] render', {
-        localPid: participantId,
-        localUserId: identityUserId,
-        members: members.map(m => ({
-          id: m.memberId ?? m.participantId,
-          userId: m.userId,
-          isSelf: m.isSelf,
-          isOwner: m.isOwner,
-          trackKinds: m.tracks.map(t => `${t.kind}${t.muted ? '!muted' : ''}`),
-          streamCount: m.streams.length,
-          streamTracks: m.streams.map(s => ({
-            id: s.id,
-            tracks: s.getTracks().map(t => ({
-              kind: t.kind,
-              ready: t.readyState,
-              muted: t.muted,
+      //
+      // Gated on a content-shape signature: realtime-modules' `participants`
+      // memo recomputes every nowTick (1Hz) and every whepHealthTick bump
+      // from cleanupPc / connectionstatechange, which spammed 5+ identical
+      // lines/peer-churn. The signature captures the same dimensions the
+      // log payload reports so any meaningful transition still surfaces.
+      const sig = JSON.stringify({
+        p: participantId,
+        u: identityUserId,
+        m: members.map(m => [
+          m.memberId ?? m.participantId,
+          m.userId,
+          m.isSelf,
+          m.isOwner,
+          m.tracks.map(t => `${t.kind}${t.muted ? '!' : ''}`).join(','),
+          m.streams.length,
+        ]),
+        r: remoteMembers.map(m => [m.memberId ?? m.participantId, m.displayName, m.userId]),
+      });
+      if (sig !== lastLayoutRemotesSigRef.current) {
+        lastLayoutRemotesSigRef.current = sig;
+        console.debug('[layoutRemotes] render', {
+          localPid: participantId,
+          localUserId: identityUserId,
+          members: members.map(m => ({
+            id: m.memberId ?? m.participantId,
+            userId: m.userId,
+            isSelf: m.isSelf,
+            isOwner: m.isOwner,
+            trackKinds: m.tracks.map(t => `${t.kind}${t.muted ? '!muted' : ''}`),
+            streamCount: m.streams.length,
+            streamTracks: m.streams.map(s => ({
+              id: s.id,
+              tracks: s.getTracks().map(t => ({
+                kind: t.kind,
+                ready: t.readyState,
+                muted: t.muted,
+              })),
             })),
           })),
-        })),
-        remotes: remoteMembers.map(m => ({ id: m.memberId ?? m.participantId, displayName: m.displayName, userId: m.userId })),
-      });
+          remotes: remoteMembers.map(m => ({ id: m.memberId ?? m.participantId, displayName: m.displayName, userId: m.userId })),
+        });
+      }
       return remoteMembers.map(m => {
         const audioTrack = m.tracks.find(t => t.kind === 'audio');
         const stream = m.streams[0];
