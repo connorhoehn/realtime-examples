@@ -108,6 +108,12 @@ const { DocumentEventsService } = require('@connorhoehn/realtime-modules/typed-d
 // Edge-gateway domain services (remain in src/services/)
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const SessionService = require('./services/session-service') as any;
+// PR-W2.4 wire-up (hub#1393, ex-blocker #65) — leader-election gate factory
+// for cross-node sweeper coordination. CallService.inviteSweep and
+// PresenceService.cleanupStaleClients both consult these so that only the
+// elected leader fires the tick in a multi-replica deploy. At N=1 the helper
+// returns true unconditionally, so behaviour is preserved bit-for-bit.
+import { createSweeperLeader, SWEEPER_SENTINELS, SweeperLeader } from './services/sweeper-leader';
 // SocialService: WS-side subscription fan-out. The CRUD + Redis-side
 // BroadcastService stay in platform-api.
 import { SocialService } from '@connorhoehn/realtime-modules/social';
@@ -201,6 +207,15 @@ class DistributedWebSocketServer {
     // "fail-OPEN — write proceeds" which matches the single-node /
     // pre-bootstrap contract.
     _roomOwnershipSvcRef: { current: any | null };
+    // PR-W2.4 wire-up (hub#1393, ex-blocker #65) — late-bound sweeper-leader
+    // handles. Same lifecycle shape as `_roomOwnershipSvcRef`: stay null until
+    // `_attachPeerMessagingWhenReady` resolves the RoomOwnershipService, then
+    // get populated and `.claim()`-ed fire-and-forget. CallService /
+    // PresenceService capture closures over these refs at construction time
+    // (`() => this._sweeperLeaders.call?.isLeader() ?? true`), so the gate
+    // self-arms once the ownership service is up without any setter on either
+    // service. Null ref = "this node sweeps" = pre-PR / N=1 behaviour.
+    _sweeperLeaders: { call: SweeperLeader | null; presence: SweeperLeader | null };
     // wave20-d2: AdmissionGate backpressure — limits concurrent in-flight
     // WS upgrade + auth operations so a thundering-herd storm of new
     // connections cannot saturate the server before it can respond.
@@ -216,6 +231,11 @@ class DistributedWebSocketServer {
         // CRDTService is wired below) can read the singleton lazily once the
         // ownership service finishes bootstrapping in the background.
         this._roomOwnershipSvcRef = { current: null };
+        // PR-W2.4 wire-up (hub#1393): late-bound sweeper-leader refs. Same
+        // pattern — closures captured at service-construction time consult
+        // these on every sweeper tick, and `_attachPeerMessagingWhenReady`
+        // populates them once the RoomOwnershipService resolves.
+        this._sweeperLeaders = { call: null, presence: null };
 
         // Validate required environment variables for authentication
         if (!process.env.COGNITO_REGION || !process.env.COGNITO_USER_POOL_ID) {
@@ -651,7 +671,24 @@ class DistributedWebSocketServer {
         }
 
         if (config.server.enabledServices.includes('presence')) {
-            const presenceService = new PresenceService(this.messageRouter, this.nodeManager, this.logger, this.metricsCollector);
+            // PR-W2.4 wire-up (hub#1393): inject the sweeper-leader gate as
+            // a late-bound closure. The presence cleanup paths
+            // (presence-service.ts:763, 809) call this on every tick; we
+            // default to true when the leader ref isn't populated yet so
+            // pre-bootstrap ticks behave like N=1 (this node sweeps).
+            // Presence calls `recordCleanupSkipped('presence_stale_clients',
+            // 'not_leader')` inline at the gate — no separate skip hook needed.
+            const presenceService = new PresenceService(
+                this.messageRouter,
+                this.nodeManager,
+                this.logger,
+                this.metricsCollector,
+                {
+                    sweeperIsLeader: () => this._sweeperLeaders.presence
+                        ? this._sweeperLeaders.presence.isLeader()
+                        : true,
+                },
+            );
             this.services.set('presence', presenceService);
             this.logger.info('✅ Presence service initialized');
         }
@@ -915,6 +952,21 @@ class DistributedWebSocketServer {
             logger: this.logger,
             crossNodePubSub: callPubSubBridge,
             stateStore: callStateStore,
+            // PR-W2.4 wire-up (hub#1393): inject the sweeper-leader gate +
+            // skip metric hook as late-bound closures. CallService's
+            // inviteSweep tick (CallService.ts:189-194) consults these on
+            // every tick; we default to true when the leader ref isn't
+            // populated yet so pre-bootstrap ticks behave like N=1 (this
+            // node sweeps). On non-leader replicas the tick is skipped AND
+            // `cleanup_skipped_total{sweeper=call_invite, reason=not_leader}`
+            // is incremented so operators see how often the gate fires.
+            sweeperIsLeader: () => this._sweeperLeaders.call
+                ? this._sweeperLeaders.call.isLeader()
+                : true,
+            onSweepSkipped: (reason: 'not_leader') => {
+                try { promMetrics.recordCleanupSkipped('call_invite', reason); }
+                catch { /* metric hook must not crash the tick */ }
+            },
             config: {
                 // Prevent callerId-spoofing: the caller in the envelope
                 // must match the authenticated userContext.userId of the
@@ -2687,6 +2739,42 @@ class DistributedWebSocketServer {
                 // gate checks are unblocked at the earliest possible moment.
                 if (this._roomOwnershipSvcRef) {
                     this._roomOwnershipSvcRef.current = svc || null;
+                }
+
+                // PR-W2.4 wire-up (hub#1393): now that ownership has resolved,
+                // construct the per-sweeper leader instances and arm them via
+                // fire-and-forget `.claim()`. CallService and PresenceService
+                // already captured closures over `this._sweeperLeaders` at
+                // construction time, so the gate self-arms the moment we
+                // populate these refs — no setter / re-attach needed. When
+                // the ownership flag is OFF the helper's `isOwnershipActive`
+                // is false and `isLeader()` returns true unconditionally, so
+                // populating the refs at N=1 is a no-op for behaviour.
+                if (svc) {
+                    try {
+                        this._sweeperLeaders.call = createSweeperLeader({
+                            ownershipService: svc,
+                            sentinel: SWEEPER_SENTINELS.CALL_INVITE,
+                            logger: this.logger,
+                        });
+                        this._sweeperLeaders.presence = createSweeperLeader({
+                            ownershipService: svc,
+                            sentinel: SWEEPER_SENTINELS.PRESENCE_STALE,
+                            logger: this.logger,
+                        });
+                        // Fire-and-forget claim — the helper logs claim
+                        // failures and the next tick will re-evaluate
+                        // ownership anyway, so a transient claim error
+                        // doesn't need to block boot.
+                        this._sweeperLeaders.call.claim().catch(() => { /* logged in helper */ });
+                        this._sweeperLeaders.presence.claim().catch(() => { /* logged in helper */ });
+                        this.logger.info('✅ Sweeper-leader gates armed (call-sweep + presence-sweep)');
+                    } catch (err: any) {
+                        this.logger.warn(
+                            '[sweeper-leader] failed to arm sweeper-leader gates',
+                            { error: err && err.message },
+                        );
+                    }
                 }
 
                 if (svc && this.messageRouter
