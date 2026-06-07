@@ -57,7 +57,6 @@ docker_build(
     os.getenv('HOME', '/root') + '/Projects/managed-nosql-store',
     dockerfile=os.getenv('HOME', '/root') + '/Projects/managed-nosql-store/Dockerfile',
     ignore=[
-        'node_modules',
         '.git',
         'test',
         'bench',
@@ -97,12 +96,15 @@ spec:
           env:
             - name: NODE_ENV
               value: production
+            - name: DATA_DIR
+              value: /var/lib/ddb/raft
+            - name: BACKUP_DIR
+              value: /var/lib/ddb/backups
           volumeMounts:
             - name: ddb-data
               mountPath: /var/lib/ddb
           readinessProbe:
-            httpGet:
-              path: /
+            tcpSocket:
               port: 8000
             initialDelaySeconds: 3
             periodSeconds: 5
