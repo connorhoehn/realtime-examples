@@ -34,29 +34,31 @@ import ActionConfig from '../nodes/action/ActionConfig';
 import ForkConfig from '../nodes/fork/ForkConfig';
 import JoinConfig from '../nodes/join/JoinConfig';
 import ApprovalConfig from '../nodes/approval/ApprovalConfig';
-import VisionConfig from '../nodes/vision/VisionConfig';
-import ScatterConfig from '../nodes/scatter/ScatterConfig';
-import CropConfig from '../nodes/crop/CropConfig';
-import AdjustBwConfig from '../nodes/adjust-bw/AdjustBwConfig';
-import AdjustLayerConfig from '../nodes/adjust-layer/AdjustLayerConfig';
-import SaveConfig from '../nodes/save/SaveConfig';
-// Sharp transforms
-import ResizeConfig from '../nodes/resize/ResizeConfig';
-import TransformGeoConfig from '../nodes/transform-geo/TransformGeoConfig';
-import FormatConvertConfig from '../nodes/format-convert/FormatConvertConfig';
-import SharpenConfig from '../nodes/sharpen/SharpenConfig';
-import WatermarkConfig from '../nodes/watermark/WatermarkConfig';
-// Generative AI
-import GenerateConfig from '../nodes/generate/GenerateConfig';
-import VariationConfig from '../nodes/variation/VariationConfig';
-import EditPromptConfig from '../nodes/edit-prompt/EditPromptConfig';
-// Chained vision
-import VisionClassifyConfig from '../nodes/vision-classify/VisionClassifyConfig';
-import VisionDescribeConfig from '../nodes/vision-describe/VisionDescribeConfig';
-import VisionTagConfig from '../nodes/vision-tag/VisionTagConfig';
-import VisionExtractTextConfig from '../nodes/vision-extract-text/VisionExtractTextConfig';
-// Source
-import ImageSourceConfig from '../nodes/image-source/ImageSourceConfig';
+import {
+  VisionConfig,
+  ScatterConfig,
+  CropConfig,
+  AdjustBwConfig,
+  AdjustLayerConfig,
+  SaveConfig,
+  // Sharp transforms
+  ResizeConfig,
+  TransformGeoConfig,
+  FormatConvertConfig,
+  SharpenConfig,
+  WatermarkConfig,
+  // Generative AI
+  GenerateConfig,
+  VariationConfig,
+  EditPromptConfig,
+  // Chained vision
+  VisionClassifyConfig,
+  VisionDescribeConfig,
+  VisionTagConfig,
+  VisionExtractTextConfig,
+  // Source
+  ImageSourceConfig,
+} from '@connorhoehn/ui-components/pipelines';
 import docsContent from '../nodes/docsContent';
 import { imageDisplayUrl } from '../../../lib/imageUpload';
 
