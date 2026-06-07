@@ -42,6 +42,9 @@ const EVENT_TYPES = [
   'pipeline.step.skipped',
   'pipeline.step.cancelled',
   'pipeline.step.breakpoint',
+  // Scatter / per-arm image production
+  'pipeline.step.fanout',
+  'pipeline.step.image.produced',
   // Step context mutations
   'pipeline.step.context.patched',
   'pipeline.step.context.patched-unvalidated',
@@ -181,6 +184,19 @@ function skeletonFor(eventType: EventKey): Record<string, unknown> {
       return { runId: 'run-sim-1', stepId: 'step-1', reason: 'condition false', at: isoNow() };
     case 'pipeline.step.cancelled':
       return { runId: 'run-sim-1', stepId: 'step-1', at: isoNow() };
+    case 'pipeline.step.fanout':
+      return { runId: 'run-sim-1', stepId: 'scatter-1', count: 3, at: isoNow() };
+    case 'pipeline.step.image.produced':
+      return {
+        runId: 'run-sim-1',
+        stepId: 'crop-1',
+        imageId: 'img_sim_1',
+        width: 256,
+        height: 256,
+        mimeType: 'image/png',
+        bbox: { x: 0, y: 0, width: 256, height: 256 },
+        at: isoNow(),
+      };
     case 'pipeline.llm.prompt':
       return { runId: 'run-sim-1', stepId: 'step-1', model: 'claude-opus-4', prompt: 'Hello', at: isoNow() };
     case 'pipeline.llm.token':

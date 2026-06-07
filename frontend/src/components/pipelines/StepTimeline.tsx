@@ -34,18 +34,51 @@ export interface StepTimelineProps {
 // Color mapping: node type -> bar color
 // ---------------------------------------------------------------------------
 
+// Per-family neutrals for the image:* node coverage. Picked muted tones so
+// the waterfall reads at a glance — image processing is gray, vision steps
+// are purple, generative steps are sky-blue. Kept explicit per type so the
+// exhaustive Record<NodeType, …> check stays load-bearing.
+const IMAGE_PROCESS_COLOR = '#6b7280';   // gray   — sharp transforms, crop, adjust, save
+const IMAGE_VISION_COLOR  = '#7c3aed';   // purple — vision analyze / classify / describe / tag / extract-text
+const IMAGE_GEN_COLOR     = '#0ea5e9';   // sky    — generate / variation / edit-prompt
+
+const IMAGE_PROCESS_LIGHT = '#d1d5db';
+const IMAGE_VISION_LIGHT  = '#c4b5fd';
+const IMAGE_GEN_LIGHT     = '#7dd3fc';
+
 const NODE_TYPE_COLORS: Record<NodeType, string> = {
   trigger:                '#6b7280', // gray
   llm:                    '#2563eb', // blue
   transform:              '#16a34a', // green
   condition:              '#ca8a04', // yellow
   action:                 '#7c3aed', // purple
+  'mcp-tool':             '#7c3aed', // purple (action-family)
   fork:                   '#6b7280', // gray (structural)
   join:                   '#6b7280', // gray (structural)
   approval:               '#ea580c', // orange
-  'image:vision-analyze': '#0d9488', // teal
   scatter:                '#0284c7', // sky blue (fan-out)
-  'image:crop':           '#0d9488', // teal (image processing)
+  // Image processing family
+  'image:crop':           IMAGE_PROCESS_COLOR,
+  'image:adjust-bw':      IMAGE_PROCESS_COLOR,
+  'image:adjust-layer':   IMAGE_PROCESS_COLOR,
+  'image:save':           IMAGE_PROCESS_COLOR,
+  'image:resize':         IMAGE_PROCESS_COLOR,
+  'image:transform':      IMAGE_PROCESS_COLOR,
+  'image:format-convert': IMAGE_PROCESS_COLOR,
+  'image:sharpen':        IMAGE_PROCESS_COLOR,
+  'image:watermark':      IMAGE_PROCESS_COLOR,
+  // Vision family
+  'image:vision-analyze':      IMAGE_VISION_COLOR,
+  'image:vision-classify':     IMAGE_VISION_COLOR,
+  'image:vision-describe':     IMAGE_VISION_COLOR,
+  'image:vision-tag':          IMAGE_VISION_COLOR,
+  'image:vision-extract-text': IMAGE_VISION_COLOR,
+  // Generative family
+  'image:generate':       IMAGE_GEN_COLOR,
+  'image:variation':      IMAGE_GEN_COLOR,
+  'image:edit-prompt':    IMAGE_GEN_COLOR,
+  // Source
+  'image-source':         IMAGE_PROCESS_COLOR,
 };
 
 const NODE_TYPE_COLORS_LIGHT: Record<NodeType, string> = {
@@ -54,12 +87,33 @@ const NODE_TYPE_COLORS_LIGHT: Record<NodeType, string> = {
   transform:              '#86efac',
   condition:              '#fde047',
   action:                 '#c4b5fd',
+  'mcp-tool':             '#c4b5fd',
   fork:                   '#d1d5db',
   join:                   '#d1d5db',
   approval:               '#fdba74',
-  'image:vision-analyze': '#5eead4',
   scatter:                '#7dd3fc',
-  'image:crop':           '#5eead4',
+  // Image processing family
+  'image:crop':           IMAGE_PROCESS_LIGHT,
+  'image:adjust-bw':      IMAGE_PROCESS_LIGHT,
+  'image:adjust-layer':   IMAGE_PROCESS_LIGHT,
+  'image:save':           IMAGE_PROCESS_LIGHT,
+  'image:resize':         IMAGE_PROCESS_LIGHT,
+  'image:transform':      IMAGE_PROCESS_LIGHT,
+  'image:format-convert': IMAGE_PROCESS_LIGHT,
+  'image:sharpen':        IMAGE_PROCESS_LIGHT,
+  'image:watermark':      IMAGE_PROCESS_LIGHT,
+  // Vision family
+  'image:vision-analyze':      IMAGE_VISION_LIGHT,
+  'image:vision-classify':     IMAGE_VISION_LIGHT,
+  'image:vision-describe':     IMAGE_VISION_LIGHT,
+  'image:vision-tag':          IMAGE_VISION_LIGHT,
+  'image:vision-extract-text': IMAGE_VISION_LIGHT,
+  // Generative family
+  'image:generate':       IMAGE_GEN_LIGHT,
+  'image:variation':      IMAGE_GEN_LIGHT,
+  'image:edit-prompt':    IMAGE_GEN_LIGHT,
+  // Source
+  'image-source':         IMAGE_PROCESS_LIGHT,
 };
 
 // ---------------------------------------------------------------------------

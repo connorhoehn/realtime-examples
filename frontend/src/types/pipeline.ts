@@ -20,6 +20,10 @@ export type NodeType =
   | 'fork'
   | 'join'
   | 'approval'
+  // MCP tool — emitted as a standalone palette type by ui-components even
+  // though the local `action` node also has an `mcp-tool` subtype. Kept in
+  // the union so palette/quick-insert paths typecheck end-to-end.
+  | 'mcp-tool'
   | 'image:vision-analyze'
   | 'scatter'
   | 'image:crop'

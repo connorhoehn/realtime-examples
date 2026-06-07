@@ -110,6 +110,11 @@ function defaultNodeData(type: NodeType): NodeData {
       return { type: 'condition', expression: '' };
     case 'action':
       return { type: 'action', actionType: 'notify', config: {} };
+    case 'mcp-tool':
+      // Palette shortcut for an Action node pre-configured with the
+      // `mcp-tool` actionType — same runtime path as Action, just one click
+      // less to wire up.
+      return { type: 'action', actionType: 'mcp-tool', config: {} };
     case 'fork':
       return { type: 'fork', branchCount: 2 };
     case 'join':

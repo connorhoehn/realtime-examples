@@ -130,8 +130,6 @@ function collectTemplateSubgraph(
   nodes: PipelineNode[],
   edges: PipelineEdge[],
 ): { templateNodes: PipelineNode[]; templateEdges: PipelineEdge[] } {
-  const nodeById = new Map(nodes.map((n) => [n.id, n]));
-
   // BFS from scatter output.
   const visited = new Set<string>();
   const queue: string[] = [];

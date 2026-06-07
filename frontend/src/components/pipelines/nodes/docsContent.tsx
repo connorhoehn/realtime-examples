@@ -432,6 +432,111 @@ const docsContent: Record<NodeType, ReactNode> = {
       </p>
     </>
   ),
+
+  // -------------------------------------------------------------------------
+  // MCP tool — palette-level shortcut for the `action.actionType = mcp-tool`
+  // subtype. Kept brief; the Action node docs above cover the field shape.
+  // -------------------------------------------------------------------------
+  'mcp-tool': (
+    <>
+      <h4>What it does</h4>
+      <p>Invokes a registered MCP (Model Context Protocol) tool by name. Same execution path as an Action node with <code>actionType: 'mcp-tool'</code>; surfaced as a standalone palette entry for discoverability.</p>
+    </>
+  ),
+
+  // -------------------------------------------------------------------------
+  // Sharp transforms (one-liner family — full details on the node config panel)
+  // -------------------------------------------------------------------------
+  'image:resize': (
+    <>
+      <h4>What it does</h4>
+      <p>Resize an image to a target width and height via <code>sharp.resize()</code>. Configurable fit mode (cover / contain / fill / inside / outside), optional background fill, and a without-enlargement guard.</p>
+    </>
+  ),
+  'image:transform': (
+    <>
+      <h4>What it does</h4>
+      <p>Apply a chain of geometric operations to an image: rotate by any angle, flip (vertical), or flop (horizontal). Operations run top-to-bottom in the order configured.</p>
+    </>
+  ),
+  'image:format-convert': (
+    <>
+      <h4>What it does</h4>
+      <p>Convert an image to JPEG, PNG, WebP, or AVIF. Configurable quality (1–100), lossless mode (WebP/AVIF), and EXIF stripping.</p>
+    </>
+  ),
+  'image:sharpen': (
+    <>
+      <h4>What it does</h4>
+      <p>Apply unsharp-mask sharpening via <code>sharp</code>. Sigma controls the Gaussian mask width; <code>m1</code>/<code>m2</code> tune flat vs. jagged area levels. All params optional — defaults produce a gentle pass.</p>
+    </>
+  ),
+  'image:watermark': (
+    <>
+      <h4>What it does</h4>
+      <p>Composite an overlay image atop a source image using gravity-based placement. Configurable opacity and pixel offset from the gravity anchor.</p>
+    </>
+  ),
+
+  // -------------------------------------------------------------------------
+  // Generative AI
+  // -------------------------------------------------------------------------
+  'image:generate': (
+    <>
+      <h4>What it does</h4>
+      <p>Generate an image from a text prompt via Amazon Bedrock Titan Image Generator. When <code>numImages &gt; 1</code> the step fans out, producing one imageId per generated image.</p>
+    </>
+  ),
+  'image:variation': (
+    <>
+      <h4>What it does</h4>
+      <p>Generate N variations of a source image via Amazon Nova Canvas. Always fans out — one arm per variation. <code>similarity</code> controls how close to the original each variation lands.</p>
+    </>
+  ),
+  'image:edit-prompt': (
+    <>
+      <h4>What it does</h4>
+      <p>Inpaint or outpaint a region of a source image via Amazon Nova Canvas. White pixels in the mask mark the edit region; omit the mask for outpainting.</p>
+    </>
+  ),
+
+  // -------------------------------------------------------------------------
+  // Chained vision (Haiku-by-default classify / describe / tag, Sonnet for OCR)
+  // -------------------------------------------------------------------------
+  'image:vision-classify': (
+    <>
+      <h4>What it does</h4>
+      <p>Classify an image into one of a provided label set via a multimodal LLM (default: Haiku). Returns <code>{'{ label, confidence }'}</code> in <code>output.extracted</code>.</p>
+    </>
+  ),
+  'image:vision-describe': (
+    <>
+      <h4>What it does</h4>
+      <p>Generate a natural-language caption of an image via a multimodal LLM (default: Haiku). Returns <code>{'{ caption }'}</code> in <code>output.extracted</code>.</p>
+    </>
+  ),
+  'image:vision-tag': (
+    <>
+      <h4>What it does</h4>
+      <p>Extract a ranked tag set from an image via a multimodal LLM (default: Haiku). Optionally constrained to a candidate vocabulary. Returns <code>{'{ tags: string[] }'}</code> in <code>output.extracted</code>.</p>
+    </>
+  ),
+  'image:vision-extract-text': (
+    <>
+      <h4>What it does</h4>
+      <p>Extract text from an image (OCR) via a multimodal LLM (default: Sonnet for accuracy). Returns <code>{'{ text, lines }'}</code> in <code>output.extracted</code>.</p>
+    </>
+  ),
+
+  // -------------------------------------------------------------------------
+  // Source
+  // -------------------------------------------------------------------------
+  'image-source': (
+    <>
+      <h4>What it does</h4>
+      <p>Inject an existing image from the blob store into pipeline context by its <code>imageId</code>. Acts as a source node — no input handle. The <code>outputKey</code> controls where the id lands (default <code>imageRef</code>).</p>
+    </>
+  ),
 };
 
 export default docsContent;

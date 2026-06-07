@@ -92,6 +92,11 @@ const TYPE_META: Record<NodeType, { icon: string; name: string; docs: string }> 
     name: 'Action',
     docs: 'Produce a side effect — update a document, post a comment, notify a user, hit a webhook, or invoke an MCP tool.',
   },
+  'mcp-tool': {
+    icon: '🛠',
+    name: 'MCP Tool',
+    docs: 'Invoke a registered MCP (Model Context Protocol) tool by name. Same execution path as an Action with actionType: mcp-tool; surfaced as a palette shortcut.',
+  },
   fork: {
     icon: '🍴',
     name: 'Fork',
@@ -399,6 +404,10 @@ const CONFIGS: Record<NodeType, AnyConfig> = {
   transform: TransformConfig as unknown as AnyConfig,
   condition: ConditionConfig as unknown as AnyConfig,
   action: ActionConfig as unknown as AnyConfig,
+  // MCP-tool palette entry rides the Action config — same node shape, just a
+  // discoverability shortcut. Until ui-components ships a dedicated McpToolConfig
+  // the Action panel covers its `actionType: mcp-tool` subtype.
+  'mcp-tool': ActionConfig as unknown as AnyConfig,
   fork: ForkConfig as unknown as AnyConfig,
   join: JoinConfig as unknown as AnyConfig,
   approval: ApprovalConfig as unknown as AnyConfig,
