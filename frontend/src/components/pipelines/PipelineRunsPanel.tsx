@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { useNavigate } from 'react-router';
 import {
+  ImageLineageGraph,
   JudgmentResultViewer,
   VisionResultViewer,
   type JudgmentResult,
@@ -513,7 +514,7 @@ export default function PipelineRunsPanel({ pipelineId, onClose }: PipelineRunsP
                     No image artifacts for this run.
                   </div>
                 ) : (
-                  <RunLineagePanel entries={lineageEntries} />
+                  <ImageLineageGraph entries={lineageEntries} />
                 )}
               </div>
             )}

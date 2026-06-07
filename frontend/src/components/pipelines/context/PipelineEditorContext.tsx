@@ -34,6 +34,7 @@ import {
   publishPipeline as publishPipelineStorage,
   savePipeline,
 } from '../persistence/pipelineStorageRemote';
+import { recordRecentType } from '@connorhoehn/ui-components/pipelines';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -389,6 +390,11 @@ export function PipelineEditorProvider({
           { id, type, position, data: defaultNodeData(type) },
         ],
       }));
+      // Populate the palette's "Recently used" ring buffer so the next
+      // session surfaces this node type at the top of the rail. The SDK
+      // persists to localStorage and broadcasts via the `storage` event
+      // so multi-tab usage stays consistent.
+      recordRecentType(type);
       return id;
     },
     [commit],
