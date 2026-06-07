@@ -7,7 +7,7 @@
 // Do not add new behaviour here. File a task against ui-components instead.
 
 export {
-  default,
+  NodePalette as default,
   PALETTE_ITEMS,
   recordRecentType,
 } from '@connorhoehn/ui-components/pipelines';
