@@ -204,12 +204,14 @@ class PresenceService extends LibraryPresenceService {
         this.metricsCollector = metricsCollector;
 
         // Registry shadow-write — always active when a registry is provided.
-        // Phase 59-lite removed the `WSG_PRESENCE_REGISTRY_ENABLED` gate at
-        // bootstrap; PR-W2.3 (2026-05-28) confirms the wrapper-side default
-        // matches: writes ALWAYS dual-write when a registry is wired.  Set
-        // `WSG_PRESENCE_REGISTRY_ENABLED=false` at bootstrap time to skip
-        // wiring the registry entirely (kill-switch, see
-        // `src/cluster/cluster-bootstrap.ts`).
+        // Phase 59-lite Wave 9 (`912f6b9`) removed the
+        // `WSG_PRESENCE_REGISTRY_ENABLED` env-var gate from both
+        // `cluster-bootstrap.ts` paths; PR-W2.3 (2026-05-28) confirmed the
+        // wrapper-side default matches — writes ALWAYS dual-write when a
+        // registry is wired.  There is no bootstrap-time kill-switch
+        // env var; the only path to `presenceRegistry === null` here is a
+        // failed `registry.start()` during bootstrap (the catch in
+        // `cluster-bootstrap.ts` swallows the error and passes null through).
         this.presenceRegistry = opts.presenceRegistry || null;
 
         // Authoritative-read flag: when true, reads consult the registry first
