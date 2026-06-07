@@ -37,6 +37,7 @@ import PipelineCanvas from './canvas/PipelineCanvas';
 import ErrorOverlay from './canvas/ErrorOverlay';
 import { NodePalette } from '@connorhoehn/ui-components/pipelines';
 import ConfigPanel from './canvas/ConfigPanel';
+import { useEditorKeybindings } from './canvas/useEditorKeybindings';
 import { validatePipeline } from './validation/validatePipeline';
 import {
   deletePipeline,
@@ -149,14 +150,6 @@ function extractTriggerInputKeys(definition: PipelineDefinition | null): Trigger
     }
   }
   return Array.from(kinds.entries()).map(([key, kind]) => ({ key, kind }));
-}
-
-function isEditableTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  const tag = target.tagName;
-  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
-  if (target.isContentEditable) return true;
-  return false;
 }
 
 // Human-readable name for a node — prefer `data.label` (Condition) when set,
@@ -1033,57 +1026,27 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
   useClickOutside(validationRef, () => setValidationOpen(false), validationOpen);
 
   // ── Keyboard shortcuts ────────────────────────────────────────────────
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      // Ignore when the user is typing in an input/textarea/contentEditable.
-      if (isEditableTarget(e.target)) return;
-
-      const mod = e.metaKey || e.ctrlKey;
-
-      if (mod && e.key.toLowerCase() === 's') {
-        e.preventDefault();
-        save();
-        toast('Saved', { type: 'success', durationMs: 1200 });
-        return;
-      }
-      if (mod && e.key === 'Enter') {
-        e.preventDefault();
-        void handleRunClick();
-        return;
-      }
-      if (mod && e.key === '.') {
-        e.preventDefault();
-        if (isRunActive && currentRunId) runs.cancelRun(currentRunId);
-        return;
-      }
-      if (mod && e.shiftKey && e.key.toLowerCase() === 'z') {
-        e.preventDefault();
-        redo();
-        return;
-      }
-      if (mod && e.key.toLowerCase() === 'z') {
-        e.preventDefault();
-        undo();
-        return;
-      }
-      if (e.key === 'Escape') {
-        setSelectedNodeId(null);
-        return;
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [
+  // Page-level shortcuts live in `useEditorKeybindings` so they're testable
+  // in isolation; xyflow's own Backspace/Delete/copy/paste defaults remain
+  // owned by the canvas.
+  const cancelActiveRun = useCallback(() => {
+    if (isRunActive && currentRunId) runs.cancelRun(currentRunId);
+  }, [isRunActive, currentRunId, runs]);
+  const deselectActiveNode = useCallback(() => {
+    setSelectedNodeId(null);
+  }, [setSelectedNodeId]);
+  const announceSaved = useCallback(() => {
+    toast('Saved', { type: 'success', durationMs: 1200 });
+  }, [toast]);
+  useEditorKeybindings({
     save,
-    toast,
-    handleRunClick,
-    isRunActive,
-    currentRunId,
-    runs,
+    runPipeline: handleRunClick,
+    cancelRun: cancelActiveRun,
+    deselectNode: deselectActiveNode,
     undo,
     redo,
-    setSelectedNodeId,
-  ]);
+    onAfterSave: announceSaved,
+  });
 
   // ── Overflow-menu handlers ────────────────────────────────────────────
   const handleDuplicate = () => {
