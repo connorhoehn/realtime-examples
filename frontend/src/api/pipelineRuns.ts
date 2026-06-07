@@ -59,6 +59,44 @@ export async function listPipelineRuns(
   }
 }
 
+// ---------------------------------------------------------------------------
+// Image lineage
+// ---------------------------------------------------------------------------
+
+export interface ImageLineageEntry {
+  imageId: string;
+  producedByStepId: string;
+  producedByNodeKind: string;
+  parentImageId?: string;
+  width: number;
+  height: number;
+  mimeType: string;
+  bbox?: { x: number; y: number; width: number; height: number };
+  at: string;
+}
+
+/**
+ * Fetch the image artifact DAG for a single run.
+ * Returns [] on error or when the run has no image-producing steps.
+ */
+export async function getRunImageLineage(
+  pipelineId: string,
+  runId: string,
+): Promise<ImageLineageEntry[]> {
+  const url = `/api/pipeline/runs/${encodeURIComponent(runId)}/image-lineage?pipelineId=${encodeURIComponent(pipelineId)}`;
+  try {
+    const res = await fetch(url, {
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+    });
+    if (!res.ok) return [];
+    const data = (await res.json()) as { entries: ImageLineageEntry[] };
+    return Array.isArray(data.entries) ? data.entries : [];
+  } catch {
+    return [];
+  }
+}
+
 /**
  * Fetch a single pipeline run by runId from the dedicated v2 endpoint.
  * The v2 handler does live-then-stored fallback so historical runs (no

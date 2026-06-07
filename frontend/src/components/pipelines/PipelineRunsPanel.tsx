@@ -13,7 +13,7 @@ import {
   type JudgmentResult,
   type VisionResult,
 } from '@connorhoehn/ui-components/pipelines';
-import { listPipelineRuns } from '../../api/pipelineRuns';
+import { listPipelineRuns, getRunImageLineage, type ImageLineageEntry } from '../../api/pipelineRuns';
 import { useEventStream } from './context/EventStreamContext';
 import type { WildcardEvent } from './context/EventStreamContext';
 import type { PipelineRun, RunStatus } from '../../types/pipeline';
@@ -149,6 +149,9 @@ export default function PipelineRunsPanel({ pipelineId, onClose }: PipelineRunsP
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
+  const [detailTab, setDetailTab] = useState<'details' | 'lineage'>('details');
+  const [lineageEntries, setLineageEntries] = useState<ImageLineageEntry[]>([]);
+  const [lineageLoading, setLineageLoading] = useState(false);
   const [compareMode, setCompareMode] = useState(false);
   const [comparePair, setComparePair] = useState<string[]>([]);
   const fetchedRef = useRef<string | null>(null);
@@ -274,6 +277,35 @@ export default function PipelineRunsPanel({ pipelineId, onClose }: PipelineRunsP
     () => runs.find((r) => r.id === selectedRunId) ?? null,
     [runs, selectedRunId],
   );
+
+  // Detect whether the selected run has any image-producing steps.
+  // Steps with an images[] array or a single imageId output qualify.
+  const selectedRunHasImages = useMemo(() => {
+    if (!selectedRun) return false;
+    return Object.values(selectedRun.steps).some((step) => {
+      const output = step.output as Record<string, unknown> | undefined;
+      if (!output) return false;
+      if (Array.isArray(output['images']) && (output['images'] as unknown[]).length > 0) return true;
+      if (typeof output['imageId'] === 'string' && output['imageId']) return true;
+      return false;
+    });
+  }, [selectedRun]);
+
+  // Fetch lineage when the lineage tab is activated for a run.
+  useEffect(() => {
+    if (detailTab !== 'lineage' || !selectedRunId) return;
+    setLineageLoading(true);
+    void getRunImageLineage(pipelineId, selectedRunId).then((entries) => {
+      setLineageEntries(entries);
+      setLineageLoading(false);
+    });
+  }, [detailTab, selectedRunId, pipelineId]);
+
+  // Reset tab to 'details' when a different run is selected.
+  useEffect(() => {
+    setDetailTab('details');
+    setLineageEntries([]);
+  }, [selectedRunId]);
 
   // Compare selection helpers
   const toggleCompareSelection = useCallback((runId: string) => {
@@ -412,6 +444,80 @@ export default function PipelineRunsPanel({ pipelineId, onClose }: PipelineRunsP
                 {selectedRun.id.slice(0, 12)}
               </span>
             </div>
+            {/* Tab bar — Lineage tab only shown when the run has image-producing steps */}
+            <div
+              style={{
+                display: 'flex',
+                borderBottom: `1px solid ${colors.border}`,
+                flexShrink: 0,
+              }}
+              role="tablist"
+              aria-label="Run detail tabs"
+            >
+              {(['details', ...(selectedRunHasImages ? ['lineage'] as const : [])] as Array<'details' | 'lineage'>).map((tab) => (
+                <button
+                  key={tab}
+                  type="button"
+                  role="tab"
+                  aria-selected={detailTab === tab}
+                  data-testid={`runs-panel-tab-${tab}`}
+                  onClick={() => setDetailTab(tab)}
+                  style={{
+                    padding: '6px 14px',
+                    fontSize: 11,
+                    fontWeight: detailTab === tab ? 700 : 500,
+                    color: detailTab === tab ? colors.primary : colors.textSecondary,
+                    background: 'none',
+                    border: 'none',
+                    borderBottom: detailTab === tab ? `2px solid ${colors.primary}` : '2px solid transparent',
+                    cursor: 'pointer',
+                    fontFamily: 'inherit',
+                    textTransform: 'capitalize',
+                    marginBottom: -1,
+                  }}
+                >
+                  {tab}
+                </button>
+              ))}
+            </div>
+            {/* Lineage tab content */}
+            {detailTab === 'lineage' && (
+              <div
+                style={{ flex: 1, minHeight: 0, position: 'relative' }}
+                data-testid="runs-panel-lineage-tab"
+              >
+                {lineageLoading ? (
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      height: '100%',
+                      fontSize: 12,
+                      color: colors.textTertiary,
+                    }}
+                  >
+                    Loading lineage...
+                  </div>
+                ) : lineageEntries.length === 0 ? (
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      height: '100%',
+                      fontSize: 12,
+                      color: colors.textTertiary,
+                    }}
+                  >
+                    No image artifacts for this run.
+                  </div>
+                ) : (
+                  <RunLineagePanel entries={lineageEntries} />
+                )}
+              </div>
+            )}
+            {detailTab !== 'lineage' && (
             <div style={{ flex: 1, overflowY: 'auto', padding: 16 }}>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                 <DetailRow label="Status">
@@ -783,6 +889,7 @@ export default function PipelineRunsPanel({ pipelineId, onClose }: PipelineRunsP
                 </div>
               </div>
             </div>
+            )}
           </div>
         )}
 
@@ -1012,6 +1119,135 @@ function DetailRow({ label, children }: { label: string; children: React.ReactNo
         {label}
       </span>
       <span style={{ fontSize: 13, color: colors.textPrimary }}>{children}</span>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// RunLineagePanel — compact DAG list for the Lineage tab
+//
+// Renders the image lineage as a scrollable list of artifact rows with
+// parent-chain arrows. A full xyflow graph is available in
+// ui-components/pipelines (ImageLineageGraph) once the package SHA is
+// updated; this list view ships now so the feature is usable immediately.
+// ---------------------------------------------------------------------------
+
+interface RunLineagePanelProps {
+  entries: ImageLineageEntry[];
+}
+
+function RunLineagePanel({ entries }: RunLineagePanelProps) {
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+
+  // Build ancestry set for the selected entry.
+  const ancestors = useMemo(() => {
+    if (!selectedId) return new Set<string>();
+    const idMap = new Map(entries.map((e) => [e.imageId, e]));
+    const visited = new Set<string>();
+    const queue = [selectedId];
+    while (queue.length) {
+      const cur = queue.shift()!;
+      if (visited.has(cur)) continue;
+      visited.add(cur);
+      const e = idMap.get(cur);
+      if (e?.parentImageId) queue.push(e.parentImageId);
+    }
+    return visited;
+  }, [selectedId, entries]);
+
+  return (
+    <div
+      style={{
+        padding: '8px 12px',
+        overflowY: 'auto',
+        height: '100%',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 6,
+      }}
+      data-testid="lineage-list"
+    >
+      <div
+        style={{
+          fontSize: 10,
+          fontWeight: 600,
+          color: colors.textTertiary,
+          textTransform: 'uppercase',
+          marginBottom: 4,
+        }}
+      >
+        {entries.length} artifact{entries.length !== 1 ? 's' : ''} — click to trace ancestry
+      </div>
+      {entries.map((entry) => {
+        const isSelected = entry.imageId === selectedId;
+        const isAncestor = ancestors.has(entry.imageId) && !isSelected;
+        const dimText = entry.width && entry.height ? ` ${entry.width}x${entry.height}` : '';
+        return (
+          <button
+            key={entry.imageId}
+            type="button"
+            onClick={() => setSelectedId(isSelected ? null : entry.imageId)}
+            data-testid={`lineage-entry-${entry.imageId}`}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              padding: '6px 8px',
+              background: isSelected
+                ? '#eff6ff'
+                : isAncestor
+                  ? '#f0fdf4'
+                  : colors.surface,
+              border: `1px solid ${isSelected ? colors.primary : isAncestor ? '#86efac' : colors.border}`,
+              borderRadius: 6,
+              cursor: 'pointer',
+              textAlign: 'left',
+              fontFamily: 'inherit',
+              width: '100%',
+            }}
+          >
+            {/* Thumbnail */}
+            <img
+              src={imageDisplayUrl(entry.imageId)}
+              alt={`Artifact ${entry.imageId.slice(0, 8)}`}
+              loading="lazy"
+              style={{
+                width: 48,
+                height: 36,
+                objectFit: 'cover',
+                borderRadius: 3,
+                border: `1px solid ${colors.border}`,
+                flexShrink: 0,
+                background: colors.surfaceInset,
+              }}
+            />
+            <div style={{ flex: 1, minWidth: 0 }}>
+              {/* Parent arrow */}
+              {entry.parentImageId && (
+                <div style={{ fontSize: 9, color: colors.textTertiary, marginBottom: 1 }}>
+                  &#8627; from {entry.parentImageId.slice(0, 8)}
+                </div>
+              )}
+              <div
+                style={{
+                  fontSize: 10,
+                  fontFamily: 'monospace',
+                  color: isSelected ? colors.primary : colors.textSecondary,
+                  fontWeight: isSelected ? 700 : 400,
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {entry.imageId.slice(0, 16)}
+              </div>
+              <div style={{ fontSize: 9, color: colors.textTertiary }}>
+                {entry.producedByNodeKind}{dimText}
+              </div>
+            </div>
+          </button>
+        );
+      })}
     </div>
   );
 }
