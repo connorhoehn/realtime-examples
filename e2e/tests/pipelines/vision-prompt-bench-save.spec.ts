@@ -41,14 +41,6 @@
 // http://localhost:15174). Platform-api need NOT be reachable — every
 // fetch this spec touches is stubbed via page.route(). The dev backend's
 // AWS credentials are irrelevant since vision preview is intercepted.
-//
-// Skip condition: PipelineEditorPage currently mounts
-// PipelineEditorServicesProvider WITHOUT a wired `uploadImage` callback
-// (frontend/src/components/pipelines/PipelineEditorPage.tsx ~L418). When
-// that's the case, ImageUploader renders a "not wired" placeholder and
-// the bench cannot complete the Try → Save flow. The spec detects this
-// state and emits a skip with the actionable wiring hint so the test
-// signal stays meaningful instead of silently green-failing.
 
 import { expect, test, type Page, type Request, type Route } from '@playwright/test';
 import * as path from 'node:path';
@@ -263,25 +255,6 @@ function runSaveToNodeRoundTrip(nodeType: VisionNodeType): void {
     await expect(bench, 'VisionPromptBench should mount inside the Bench tab').toBeVisible({
       timeout: 5_000,
     });
-
-    // Host-wiring gate: PipelineEditorPage currently mounts
-    // PipelineEditorServicesProvider WITHOUT `uploadImage`. ImageUploader
-    // detects the missing service and renders a "not wired" placeholder
-    // instead of the file-drop UI. Without uploadImage, the Try button
-    // can never produce a VisionResult, so the "Save to node" affordance
-    // never renders. Detect that state and skip with an actionable hint
-    // rather than green-fail.
-    const notWiredHint = bench.getByText(/has not wired uploadImage/i);
-    if (await notWiredHint.count()) {
-      test.skip(
-        true,
-        'PipelineEditorPage does not wire `uploadImage` into ' +
-          'PipelineEditorServicesProvider. Add `uploadImage` alongside ' +
-          'getImageUrl in frontend/src/components/pipelines/PipelineEditorPage.tsx ' +
-          'so the bench upload UI renders.',
-      );
-      return;
-    }
 
     // ---- 1. Upload the fixture image via the hidden file input. -----
     // ImageUploader composes FileUploadDrop, which owns a hidden
