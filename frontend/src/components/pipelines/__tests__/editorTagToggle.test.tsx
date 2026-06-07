@@ -52,9 +52,15 @@ vi.mock('../../../contexts/WebSocketContext', () => ({
 vi.mock('../canvas/PipelineCanvas', () => ({
   default: () => <div data-testid="canvas-stub" />,
 }));
-vi.mock('../canvas/NodePalette', () => ({
-  default: () => <div data-testid="palette-stub" />,
-}));
+vi.mock('@connorhoehn/ui-components/pipelines', async () => {
+  const actual = await vi.importActual<typeof import('@connorhoehn/ui-components/pipelines')>(
+    '@connorhoehn/ui-components/pipelines',
+  );
+  return {
+    ...actual,
+    NodePalette: () => <div data-testid="palette-stub" />,
+  };
+});
 vi.mock('../canvas/ConfigPanel', () => ({
   default: () => <div data-testid="config-stub" />,
 }));

@@ -35,7 +35,7 @@ import {
 import type { WildcardEvent } from './context/EventStreamContext';
 import PipelineCanvas from './canvas/PipelineCanvas';
 import ErrorOverlay from './canvas/ErrorOverlay';
-import NodePalette from './canvas/NodePalette';
+import { NodePalette } from '@connorhoehn/ui-components/pipelines';
 import ConfigPanel from './canvas/ConfigPanel';
 import { validatePipeline } from './validation/validatePipeline';
 import {

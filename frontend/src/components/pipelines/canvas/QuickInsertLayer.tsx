@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import type { MutableRefObject } from 'react';
 import type { NodeType, PipelineDefinition } from '../../../types/pipeline';
 import { isEditableTarget } from './PipelineCanvas';
-import { PALETTE_ITEMS } from './NodePalette';
+import { PALETTE_ITEMS } from '@connorhoehn/ui-components/pipelines';
 
 export interface QuickInsertLayerProps {
   definition: PipelineDefinition | null;
