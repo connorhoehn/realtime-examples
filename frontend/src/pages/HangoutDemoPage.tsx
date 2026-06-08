@@ -15,9 +15,7 @@
 // affordances (toggle handlers + screen-share extraction for
 // spotlightContent). WrappedLVSHangoutLayout subscribes internally for
 // the tile grid — two subscriptions but the SDK dedups producers via
-// _producerIndex so it's functionally one source of truth. Future:
-// useLVSHangoutShared() context provider variant (LVS Phase 4 queue)
-// will collapse this to one WS connection.
+// _producerIndex so it's functionally one source of truth.
 //
 // Two-browser test:
 //   Open /hangout-demo in two tabs → click "Start hangout" in each →
@@ -25,7 +23,7 @@
 
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useVideoCall } from '../hooks/useVideoCall';
-import { useLVSHangout } from '@connorhoehn/lvs-react';
+import { useLVSHangout } from '@connorhoehn/realtime-modules/client/video';
 import { StreamVideo } from '@connorhoehn/ui-components/video';
 import {
   HangoutRoomHeader,
@@ -76,7 +74,7 @@ function ActiveHangout({
   // affordances + screen-share extraction. The tile grid below uses its
   // own subscription via WrappedLVSHangoutLayout.
   const {
-    members,
+    participants,
     isJoined,
     isScreenSharing,
     toggleMute,
@@ -128,17 +126,19 @@ function ActiveHangout({
 
   // Screen-share extraction — fed into WrappedLVSHangoutLayout's
   // spotlightContent slot per the locked contract.
-  const screenSharer = members.find((m) => m.screenStream);
+  const screenSharer = participants.find((p) => p.screenStream);
   const spotlightContent = useMemo(
     () =>
       screenSharer?.screenStream ? (
-        <StreamVideo stream={screenSharer.screenStream} muted={screenSharer.isSelf} />
+        <StreamVideo stream={screenSharer.screenStream} muted={screenSharer.isLocal} />
       ) : undefined,
-    [screenSharer?.screenStream, screenSharer?.isSelf],
+    [screenSharer?.screenStream, screenSharer?.isLocal],
   );
 
-  // Roster sizing for the header subtitle.
-  const callerCount = members.filter((m) => m.isOwner || m.isSelf).length;
+  // Roster sizing for the header subtitle. realtime-modules' HangoutParticipant
+  // has no `isOwner` field (lvs-react's legacy concept); every entry is an
+  // in-call participant, so the total count is the caller count.
+  const callerCount = participants.length;
 
   // Phase mapping for HangoutRoomHeader. Failure is surfaced via the
   // overlay render-prop instead of the phase, so we only flip to

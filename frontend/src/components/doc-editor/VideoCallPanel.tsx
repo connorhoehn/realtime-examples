@@ -1,13 +1,16 @@
 // frontend/src/components/doc-editor/VideoCallPanel.tsx
 //
 // Side panel for video calling within the document editor.
-// Backend: live-video-streaming (via @local-ivs/web-broadcast shim).
+// Backend: live-video-streaming via @connorhoehn/realtime-modules WHIP/WHEP hooks.
 // UI: VideoGrid + useActiveSpeaker from @connorhoehn/ui-components/video.
 
 import { useState, useMemo, useRef, useEffect } from 'react';
 import type { DocumentMeta } from '../../types/document';
 import { useVideoCall } from '../../hooks/useVideoCall';
-import { useLVSHangout, type SessionMember } from '@connorhoehn/lvs-react';
+import {
+  useLVSHangout,
+  type HangoutParticipant,
+} from '@connorhoehn/realtime-modules/client/video';
 import {
   VideoGrid,
   CallControls,
@@ -46,7 +49,7 @@ const headerStyle: React.CSSProperties = {
   flexShrink: 0,
 };
 
-function ParticipantVideo({ stream, isSelf }: { stream: MediaStream; isSelf: boolean }) {
+function ParticipantVideo({ stream, isLocal }: { stream: MediaStream; isLocal: boolean }) {
   const ref = useRef<HTMLVideoElement>(null);
   useEffect(() => {
     const el = ref.current;
@@ -57,17 +60,17 @@ function ParticipantVideo({ stream, isSelf }: { stream: MediaStream; isSelf: boo
       ref={ref}
       autoPlay
       playsInline
-      muted={isSelf}
+      muted={isLocal}
       style={{ width: '100%', height: '100%', objectFit: 'cover' }}
     />
   );
 }
 
-function ScreenShareTile({ stream, userId, cameraStream, isSelf }: {
+function ScreenShareTile({ stream, userId, cameraStream, isLocal }: {
   stream: MediaStream;
   userId: string;
   cameraStream?: MediaStream;
-  isSelf: boolean;
+  isLocal: boolean;
 }) {
   const screenRef = useRef<HTMLVideoElement>(null);
   const pipRef = useRef<HTMLVideoElement>(null);
@@ -93,7 +96,7 @@ function ScreenShareTile({ stream, userId, cameraStream, isSelf }: {
     }}>
       <video ref={screenRef} autoPlay playsInline muted
         style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
-      {isSelf && cameraStream && (
+      {isLocal && cameraStream && (
         <video ref={pipRef} autoPlay playsInline muted style={{
           position: 'absolute', bottom: 8, right: 8, width: 144,
           aspectRatio: '16 / 9', objectFit: 'cover', borderRadius: 8,
@@ -112,16 +115,16 @@ function ScreenShareTile({ stream, userId, cameraStream, isSelf }: {
 }
 
 function toGridParticipants(
-  members: SessionMember[],
+  participants: HangoutParticipant[],
   activeSpeakerId: string | null,
 ): VideoGridParticipant[] {
-  return members.map(m => ({
-    id: m.participantId,
-    displayName: m.displayName || m.userId || m.participantId,
-    isLocal: m.isSelf,
-    isSpeaking: m.participantId === activeSpeakerId,
-    videoElement: m.streams[0] ? (
-      <ParticipantVideo stream={m.streams[0]} isSelf={m.isSelf} />
+  return participants.map(p => ({
+    id: p.participantId,
+    displayName: p.displayName || p.userId || p.participantId,
+    isLocal: p.isLocal,
+    isSpeaking: p.participantId === activeSpeakerId,
+    videoElement: p.streams[0] ? (
+      <ParticipantVideo stream={p.streams[0]} isLocal={p.isLocal} />
     ) : undefined,
   }));
 }
@@ -133,22 +136,22 @@ function ActiveCallView({ stageToken, participantId, userId, onEndCall }: {
   onEndCall: () => void;
 }) {
   const {
-    members, isJoined, isScreenSharing, error,
+    participants, isJoined, isScreenSharing, error,
     toggleMute, toggleCamera, startScreenShare, stopScreenShare, leave,
   } = useLVSHangout({ stageToken, userId, participantId });
 
-  const { activeSpeakerId } = useActiveSpeaker({ participants: members });
+  const { activeSpeakerId } = useActiveSpeaker({ participants });
 
   const [isMuted, setIsMuted] = useState(false);
   const [isCameraOff, setIsCameraOff] = useState(false);
   const [showControls, setShowControls] = useState(false);
 
   const gridParticipants = useMemo(
-    () => toGridParticipants(members, activeSpeakerId),
-    [members, activeSpeakerId],
+    () => toGridParticipants(participants, activeSpeakerId),
+    [participants, activeSpeakerId],
   );
 
-  const screenSharer = members.find(m => Boolean(m.screenStream));
+  const screenSharer = participants.find(p => Boolean(p.screenStream));
 
   const handleEndCall = () => {
     leave();
@@ -185,7 +188,7 @@ function ActiveCallView({ stageToken, participantId, userId, onEndCall }: {
             stream={screenSharer.screenStream}
             userId={screenSharer.displayName || screenSharer.userId || screenSharer.participantId}
             cameraStream={screenSharer.streams[0]}
-            isSelf={screenSharer.isSelf}
+            isLocal={screenSharer.isLocal}
           />
         </div>
       )}
@@ -213,7 +216,7 @@ function ActiveCallView({ stageToken, participantId, userId, onEndCall }: {
       </div>
 
       <div style={{ textAlign: 'center', fontSize: 10, color: '#6b7280', padding: '2px 0 4px' }}>
-        {members.length} in call
+        {participants.length} in call
       </div>
     </div>
   );
