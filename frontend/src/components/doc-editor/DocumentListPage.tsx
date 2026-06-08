@@ -11,6 +11,7 @@ import {
 } from '@connorhoehn/ui-components/shared';
 import NewDocumentModal from './NewDocumentModal';
 import { colors } from '../../constants/styles';
+import { identityToColor } from '../../utils/identity';
 
 // ---------------------------------------------------------------------------
 // Exported types
@@ -122,10 +123,13 @@ function StatusBadge({ status }: { status: string }) {
 function toPresenceUser(u: PresenceInfo): PresenceUser {
   const allowed: PresenceMode[] = ['editor', 'reviewer', 'reader'];
   const mode = allowed.includes(u.mode as PresenceMode) ? (u.mode as PresenceMode) : 'editor';
+  // Server color wins; fall back to a deterministic local hash so the avatar
+  // never renders without a swatch when the wire frame omits color.
+  const color = u.color || identityToColor(u.userId);
   return {
     id: u.userId,
     name: u.displayName,
-    color: u.color,
+    color,
     idle: u.idle,
     mode,
   };
