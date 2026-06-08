@@ -151,11 +151,11 @@ k8s_resource('managed-nosql-store',
 # consumer.
 #
 # Source: ~/Projects/live-video-streaming/services/transcription-worker/
-# Image pre-bakes the faster-whisper large-v3-turbo model (~2.5GB on disk)
+# Image pre-bakes the faster-whisper distil-large-v3 model (~2.5GB on disk)
 # so cold-start is seconds rather than the ~30s HuggingFace fetch.
 #
 # CPU-only — colima/k3d has no GPU passthrough on macOS. Expect ~3-5x
-# real-time on a 4-vCPU pod for large-v3-turbo. Resource limits sized
+# real-time on a 4-vCPU pod for distil-large-v3. Resource limits sized
 # for the int8 model footprint plus ffmpeg headroom.
 docker_build(
     'transcription-worker',
@@ -207,9 +207,9 @@ spec:
             - name: MQ_URL
               value: http://mq-message-queue:3000
             - name: MQ_JOBS_QUEUE
-              value: transcription-jobs
+              value: transcription-job-queued
             - name: MQ_SUMMARIES_QUEUE
-              value: transcription-summaries
+              value: transcription-transcript-ready
             - name: MQ_VISIBILITY_TIMEOUT
               value: "3600"
             - name: RECORDING_DESTINATION
@@ -225,7 +225,7 @@ spec:
             - name: LVS_ADMIN_TOKEN
               value: admin
             - name: WHISPER_MODEL
-              value: large-v3-turbo
+              value: distil-large-v3
             - name: WHISPER_COMPUTE_TYPE
               value: int8
             - name: LOG_LEVEL
