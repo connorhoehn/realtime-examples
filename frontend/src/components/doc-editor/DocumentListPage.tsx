@@ -4,6 +4,11 @@
 // Shows document metadata, presence avatars, and actions.
 
 import { useState, useCallback, useMemo } from 'react';
+import {
+  PresenceAvatars,
+  type PresenceUser,
+  type PresenceMode,
+} from '@connorhoehn/ui-components/shared';
 import NewDocumentModal from './NewDocumentModal';
 import { colors } from '../../constants/styles';
 
@@ -107,126 +112,23 @@ function StatusBadge({ status }: { status: string }) {
   );
 }
 
-const MODE_ICONS: Record<string, { icon: string; label: string }> = {
-  editor: { icon: '\u270F', label: 'Editing' },    // pencil
-  reviewer: { icon: '\u2714', label: 'Reviewing' }, // check
-  reader: { icon: '\uD83D\uDC41', label: 'Viewing' },    // eye
-};
-
-function PresenceAvatars({
-  users,
-  onClickUser,
-}: {
-  users: PresenceInfo[];
-  onClickUser: (userId: string) => void;
-}) {
-  const MAX_SHOWN = 5;
-  const shown = users.slice(0, MAX_SHOWN);
-  const overflow = users.length - MAX_SHOWN;
-
-  return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-      {shown.map((u, i) => {
-        const modeInfo = MODE_ICONS[u.mode ?? 'editor'] ?? MODE_ICONS.editor;
-        const isIdle = u.idle === true;
-        const statusColor = isIdle ? '#f59e0b' : '#10b981';
-
-        return (
-          <div
-            key={u.userId}
-            title={`${u.displayName} — ${isIdle ? 'Away' : modeInfo.label}`}
-            onClick={(e) => {
-              e.stopPropagation();
-              onClickUser(u.userId);
-            }}
-            style={{
-              position: 'relative',
-              marginLeft: i > 0 ? -6 : 0,
-              zIndex: MAX_SHOWN - i,
-              cursor: 'pointer',
-            }}
-          >
-            {/* Avatar circle */}
-            <div
-              style={{
-                width: 32,
-                height: 32,
-                borderRadius: '50%',
-                background: isIdle ? `${u.color}99` : u.color,
-                color: '#ffffff',
-                fontSize: 11,
-                fontWeight: 700,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                border: '2px solid #ffffff',
-              }}
-            >
-              {u.displayName
-                .split(' ')
-                .map((w) => w[0])
-                .join('')
-                .slice(0, 2)
-                .toUpperCase()}
-            </div>
-            {/* Status dot (green=active, yellow=idle) */}
-            <div
-              style={{
-                position: 'absolute',
-                bottom: -1,
-                right: -1,
-                width: 10,
-                height: 10,
-                borderRadius: '50%',
-                background: statusColor,
-                border: '2px solid #ffffff',
-              }}
-            />
-            {/* Mode icon badge */}
-            <div
-              style={{
-                position: 'absolute',
-                top: -4,
-                right: -4,
-                width: 14,
-                height: 14,
-                borderRadius: '50%',
-                background: '#ffffff',
-                border: '1px solid #e2e8f0',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                fontSize: 8,
-                lineHeight: 1,
-              }}
-            >
-              {modeInfo.icon}
-            </div>
-          </div>
-        );
-      })}
-      {overflow > 0 && (
-        <div
-          style={{
-            width: 32,
-            height: 32,
-            borderRadius: '50%',
-            background: '#94a3b8',
-            color: '#ffffff',
-            fontSize: 10,
-            fontWeight: 700,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            border: '2px solid #ffffff',
-            marginLeft: -6,
-          }}
-        >
-          +{overflow}
-        </div>
-      )}
-    </div>
-  );
+/**
+ * Project the local `PresenceInfo` shape onto the
+ * `@connorhoehn/ui-components` `PresenceUser` shape. Defaults
+ * unknown/missing `mode` to `'editor'` so the pencil badge keeps
+ * showing for users without an explicit mode set \u2014 preserves the
+ * pre-2.31.0 hand-rolled behaviour.
+ */
+function toPresenceUser(u: PresenceInfo): PresenceUser {
+  const allowed: PresenceMode[] = ['editor', 'reviewer', 'reader'];
+  const mode = allowed.includes(u.mode as PresenceMode) ? (u.mode as PresenceMode) : 'editor';
+  return {
+    id: u.userId,
+    name: u.displayName,
+    color: u.color,
+    idle: u.idle,
+    mode,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -418,8 +320,9 @@ export default function DocumentListPage({
                 {users.length > 0 && (
                   <div style={{ flexShrink: 0 }}>
                     <PresenceAvatars
-                      users={users}
-                      onClickUser={(uid) => onJumpToUser(doc.id, uid)}
+                      users={users.map(toPresenceUser)}
+                      size={32}
+                      onUserClick={(uid) => onJumpToUser(doc.id, uid)}
                     />
                   </div>
                 )}
