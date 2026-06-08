@@ -11,10 +11,13 @@ import { useParams, useNavigate, useSearchParams, Link } from 'react-router';
 import {
   RecordingList,
   RecordingPlayer,
+  SummaryPanel,
+  TranscriptPanel,
   type RecordingListItem,
 } from '@connorhoehn/ui-components/video';
 import { Avatar, Chip, PageHeader } from '@connorhoehn/ui-components';
 import { useIdentityContext } from '../contexts/IdentityContext';
+import { useTranscript } from '../hooks/useTranscript';
 
 interface RecordingSummary {
   callId: string;
@@ -73,6 +76,7 @@ export function RecordingsPage() {
   const [listError, setListError] = useState<string | null>(null);
   const [playback, setPlayback] = useState<PlaybackResponse | null>(null);
   const [playbackError, setPlaybackError] = useState<string | null>(null);
+  const [currentTimeMs, setCurrentTimeMs] = useState<number | null>(null);
 
   // List fetch
   useEffect(() => {
@@ -109,6 +113,8 @@ export function RecordingsPage() {
     if (routeRecordingId) return routeRecordingId;
     return items[0]?.recordingId ?? null;
   }, [routeRecordingId, items]);
+
+  const transcript = useTranscript(selectedId, idToken);
 
   const selected = useMemo(
     () => items.find((r) => r.recordingId === selectedId) ?? null,
@@ -208,6 +214,22 @@ export function RecordingsPage() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [items]);
 
+  // Sticky user preference for transcribing future calls. Read+write
+  // through localStorage so the toggle survives reloads without a new
+  // platform-api endpoint. Refactor to a real user-prefs surface when
+  // we have one.
+  const [transcribePref, setTranscribePref] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return window.localStorage?.getItem('lvs:transcribe') === '1';
+  });
+  const onToggleTranscribe = useCallback((next: boolean) => {
+    setTranscribePref(next);
+    try {
+      if (next) window.localStorage.setItem('lvs:transcribe', '1');
+      else window.localStorage.removeItem('lvs:transcribe');
+    } catch { /* private-mode storage refusal — fall through */ }
+  }, []);
+
   return (
     <div className="flex flex-col h-full bg-[var(--color-surface)] text-[var(--color-text-primary)]">
       <div className="px-6 py-4 border-b border-[var(--color-border)]">
@@ -219,14 +241,25 @@ export function RecordingsPage() {
               : 'Recordings of calls you participated in. Click one to play it back.'
           }
           actions={
-            roomSlug ? (
-              <Link
-                to="/recordings"
-                className="text-sm text-[var(--color-accent)] hover:underline"
-              >
-                Clear filter
-              </Link>
-            ) : undefined
+            <div className="flex items-center gap-4">
+              <label className="flex items-center gap-2 text-sm text-[var(--color-text-secondary)] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={transcribePref}
+                  onChange={(e) => onToggleTranscribe(e.target.checked)}
+                  className="h-4 w-4 rounded border-[var(--color-border)]"
+                />
+                <span>Transcribe future calls</span>
+              </label>
+              {roomSlug && (
+                <Link
+                  to="/recordings"
+                  className="text-sm text-[var(--color-accent)] hover:underline"
+                >
+                  Clear filter
+                </Link>
+              )}
+            </div>
           }
         />
       </div>
@@ -256,6 +289,7 @@ export function RecordingsPage() {
                 // playlist for legacy single-producer recordings.
                 playlistUrl={selected.composedUrl ?? playback?.playlistUrl ?? null}
                 autoPlay
+                onTimeUpdate={(t) => setCurrentTimeMs(t * 1000)}
               />
               <div className="rounded-lg border border-[var(--color-border)] bg-black/20 px-4 py-3 text-sm flex flex-col gap-2">
                 <div className="flex items-center gap-2 flex-wrap">
@@ -328,6 +362,17 @@ export function RecordingsPage() {
                   <div className="mt-1 text-red-400 text-xs">{playbackError}</div>
                 )}
               </div>
+              <SummaryPanel
+                status={transcript.status}
+                markdown={transcript.summaryMarkdown}
+                errorMessage={transcript.errorMessage ?? undefined}
+              />
+              <TranscriptPanel
+                status={transcript.status}
+                segments={transcript.segments ?? undefined}
+                currentTimeMs={currentTimeMs}
+                errorMessage={transcript.errorMessage ?? undefined}
+              />
             </>
           ) : (
             <div className="flex-1 flex items-center justify-center text-[var(--color-text-secondary)] text-sm">

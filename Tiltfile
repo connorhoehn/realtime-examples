@@ -135,6 +135,116 @@ k8s_resource('managed-nosql-store',
     resource_deps=[],
 )
 
+# --- transcription-worker (hangout-recording transcription pipeline) ---
+# Python service that consumes MQ `transcription-jobs`, fetches per-peer
+# mp4s from lvs-sfu, demuxes audio via ffmpeg, runs faster-whisper, merges
+# segments by speaker (per-peer recording mode gives ground-truth speaker
+# identity — no ML diarization needed), writes transcript.json, then
+# publishes `transcription:transcript.ready` for the platform-api summary
+# consumer.
+#
+# Source: ~/Projects/live-video-streaming/services/transcription-worker/
+# Image pre-bakes the faster-whisper large-v3-turbo model (~2.5GB on disk)
+# so cold-start is seconds rather than the ~30s HuggingFace fetch.
+#
+# CPU-only — colima/k3d has no GPU passthrough on macOS. Expect ~3-5x
+# real-time on a 4-vCPU pod for large-v3-turbo. Resource limits sized
+# for the int8 model footprint plus ffmpeg headroom.
+docker_build(
+    'transcription-worker',
+    os.getenv('HOME', '/root') + '/Projects/live-video-streaming/services/transcription-worker',
+    dockerfile=os.getenv('HOME', '/root') + '/Projects/live-video-streaming/services/transcription-worker/Dockerfile',
+    ignore=[
+        '.git',
+        '__pycache__',
+        '*.pyc',
+        '*.pyo',
+        '.pytest_cache',
+        '.mypy_cache',
+        'models',   # the model cache is volume-mounted in-cluster, not in the image context
+        '.venv',
+        'venv',
+    ],
+)
+
+k8s_yaml(blob('''
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: transcription-worker
+  namespace: ''' + NAMESPACE + '''
+  labels:
+    app: transcription-worker
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: transcription-worker
+  template:
+    metadata:
+      labels:
+        app: transcription-worker
+    spec:
+      containers:
+        - name: transcription-worker
+          image: transcription-worker
+          imagePullPolicy: IfNotPresent
+          resources:
+            requests:
+              cpu: "500m"
+              memory: 1Gi
+            limits:
+              cpu: "2000m"
+              memory: 4Gi
+          env:
+            - name: MQ_URL
+              value: http://mq-message-queue:3000
+            - name: MQ_JOBS_QUEUE
+              value: transcription-jobs
+            - name: MQ_SUMMARIES_QUEUE
+              value: transcription-summaries
+            - name: MQ_VISIBILITY_TIMEOUT
+              value: "3600"
+            - name: RECORDING_DESTINATION
+              value: local
+            - name: RECORDING_DIR
+              value: /recordings
+            # lvs-sfu is a local_resource (Node process on host), not a k8s
+            # pod. Workers inside the cluster reach it via
+            # host.docker.internal:3901 — k3d/colima forwards that to the
+            # macOS host loopback.
+            - name: LVS_BASE_URL
+              value: http://host.docker.internal:3901
+            - name: LVS_ADMIN_TOKEN
+              value: admin
+            - name: WHISPER_MODEL
+              value: large-v3-turbo
+            - name: WHISPER_COMPUTE_TYPE
+              value: int8
+            - name: LOG_LEVEL
+              value: INFO
+          volumeMounts:
+            # Share lvs-sfu's recording dir so the worker can write
+            # transcript.json next to the per-peer mp4s, and so future
+            # local-path reads (if we move off HTTP-fetch) work too.
+            - name: recordings
+              mountPath: /recordings
+      volumes:
+        - name: recordings
+          hostPath:
+            path: ''' + LVS_RECORDINGS_DIR + '''
+            type: DirectoryOrCreate
+'''))
+
+k8s_resource('transcription-worker',
+    labels=['app'],
+    # mq must be up before we long-poll receive; managed-nosql-store
+    # isn't strictly required (worker doesn't read DDB) but we sequence
+    # it for clean startup ordering after the dependency cascade fix
+    # for managed-nosql-store landed.
+    resource_deps=['mq-message-queue'],
+)
+
 # --- Bedrock-mode auto-detect ---
 # Touch ~/.tilt-claude-bedrock on a Bedrock machine to opt the
 # claude-code provider into Bedrock auth (CLAUDE_CODE_USE_BEDROCK=1 +

@@ -47,8 +47,9 @@ export interface UseVideoCallReturn {
   error: string | null;
   /** Whether another user started a call (detected via Y.js meta). */
   hasActiveCall: boolean;
-  /** Start a new call (creates session + joins). */
-  startCall: () => Promise<void>;
+  /** Start a new call (creates session + joins). Options: `transcribe`
+   *  opts the recording into post-call transcription + summary. */
+  startCall: (options?: { transcribe?: boolean }) => Promise<void>;
   /** Join an existing call by sessionId. */
   joinCall: (sessionId: string) => Promise<void>;
   /** End/leave the call. */
@@ -149,7 +150,7 @@ export function useVideoCall(options: UseVideoCallOptions): UseVideoCallReturn {
     }
   }, [documentId, displayName, getAuthHeaders, updateMeta, sendMessage]);
 
-  const startCall = useCallback(async () => {
+  const startCall = useCallback(async (options?: { transcribe?: boolean }) => {
     setCallState('creating');
     setError(null);
     try {
@@ -167,6 +168,15 @@ export function useVideoCall(options: UseVideoCallOptions): UseVideoCallReturn {
             documentId, // back-compat
             displayName,
             ...(findOrCreate ? { findOrCreate: true } : {}),
+            // Transcription opt-in. Defaults to off (omitted) when the
+            // caller doesn't pass it; platform-api treats absence as
+            // false. When true, recordingConfiguration.transcribe=true
+            // flows through to LVS, which echoes the flag on the
+            // recording.completed webhook so lvsWebhooks publishes the
+            // transcription:job.queued event.
+            ...(options?.transcribe
+              ? { recordingConfiguration: { enabled: true, transcribe: true } }
+              : {}),
           }),
         },
       );

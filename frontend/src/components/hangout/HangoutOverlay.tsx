@@ -1495,9 +1495,18 @@ export function HangoutOverlay({
   // by Rejoin (explicit user intent) and on overlay close.
   const failedRef = useRef(false);
 
+  // Transcription opt-in. Sticky user preference stored in localStorage
+  // — when set, the recordingConfiguration.transcribe flag flows through
+  // platform-api → LVS → recording.completed webhook → MQ job for the
+  // transcription-worker. Reading at startCall time (not at mount) so a
+  // toggle flipped between calls applies to the next call without a
+  // full overlay remount.
   useEffect(() => {
     if (open && outerPhase === 'idle' && !failedRef.current) {
-      void startCall();
+      const wantTranscribe =
+        typeof window !== 'undefined' &&
+        window.localStorage?.getItem('lvs:transcribe') === '1';
+      void startCall({ transcribe: wantTranscribe });
     }
   }, [open, outerPhase, startCall]);
 
