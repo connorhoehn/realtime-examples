@@ -59,7 +59,16 @@ export function useIncomingCalls({
       const data = m.data ?? {};
       const callId = typeof data.callId === 'string' ? data.callId : null;
       const callerId = typeof data.callerId === 'string' ? data.callerId : null;
-      console.info('[useIncomingCalls] inbound', { action: m.action, callId, callerId, localUserId, targetUserIds: data.targetUserIds, lobbyName: data.lobbyName });
+      // Only log frames that are actually about incoming-call lifecycle.
+      // The gateway routes room-join 'user-status' / 'participant-state'
+      // frames over the SAME `type:'call'` service (rooms ARE just lobbies
+      // under the hood — see CallService.ts L735 RoomService bridge), so
+      // logging every inbound frame here floods the console any time
+      // someone joins a room. The hook still bails at the `action !== 'invite'`
+      // guard below; this just keeps the console focused on real call events.
+      if (m.action === 'invite' || m.action === 'ended' || m.action === 'cancelled' || m.action === 'accepted') {
+        console.info('[useIncomingCalls] inbound', { action: m.action, callId, callerId, localUserId, targetUserIds: data.targetUserIds, lobbyName: data.lobbyName });
+      }
       if (!callId || !callerId) return;
 
       // Cancellation / end / accept-by-someone-else — drop matching invite

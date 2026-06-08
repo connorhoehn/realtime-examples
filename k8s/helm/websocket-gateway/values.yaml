@@ -154,6 +154,10 @@ platformApi:
     - name: claude-creds
       mountPath: /root/.claude
       readOnly: false
+    - name: claude-creds
+      mountPath: /root/.claude.json
+      subPath: .claude.json
+      readOnly: false
     - name: aws-creds
       mountPath: /root/.aws
       readOnly: true
