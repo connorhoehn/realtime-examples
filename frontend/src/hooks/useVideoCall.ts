@@ -38,6 +38,16 @@ export interface UseVideoCallOptions {
 
 export type CallState = 'idle' | 'creating' | 'joining' | 'active' | 'error';
 
+/**
+ * Wave 3 / ADR-002 — channel recording profile identifier.
+ *
+ * Canonical source of truth lives in @connorhoehn/event-catalog
+ * (`RECORDING_PROFILES`); inlined here as a literal union so the
+ * frontend bundle doesn't depend on the package directly. Keep this
+ * list in sync with the registry on the next SHA bump.
+ */
+export type RecordingProfile = 'hangout' | 'broadcast' | 'dm' | 'none';
+
 export interface UseVideoCallReturn {
   callState: CallState;
   sessionId: string | null;
@@ -47,9 +57,18 @@ export interface UseVideoCallReturn {
   error: string | null;
   /** Whether another user started a call (detected via Y.js meta). */
   hasActiveCall: boolean;
-  /** Start a new call (creates session + joins). Options: `transcribe`
-   *  opts the recording into post-call transcription + summary. */
-  startCall: (options?: { transcribe?: boolean }) => Promise<void>;
+  /** Start a new call (creates session + joins).
+   *
+   *  Wave 3 / ADR-002 — preferred shape is `recordingProfile` (one of
+   *  'hangout' | 'broadcast' | 'dm' | 'none'); the registry in
+   *  @connorhoehn/event-catalog resolves it to {composePerPeer,
+   *  transcribe, retention, destination}.
+   *
+   *  Legacy `transcribe: boolean` is accepted for one back-compat
+   *  release window; platform-api maps `transcribe:true` →
+   *  `recordingProfile: 'hangout'`. New callers should pass
+   *  `recordingProfile` directly. */
+  startCall: (options?: { recordingProfile?: RecordingProfile; transcribe?: boolean }) => Promise<void>;
   /** Join an existing call by sessionId. */
   joinCall: (sessionId: string) => Promise<void>;
   /** End/leave the call. */
@@ -150,7 +169,7 @@ export function useVideoCall(options: UseVideoCallOptions): UseVideoCallReturn {
     }
   }, [documentId, displayName, getAuthHeaders, updateMeta, sendMessage]);
 
-  const startCall = useCallback(async (options?: { transcribe?: boolean }) => {
+  const startCall = useCallback(async (options?: { recordingProfile?: RecordingProfile; transcribe?: boolean }) => {
     setCallState('creating');
     setError(null);
     try {
@@ -168,15 +187,24 @@ export function useVideoCall(options: UseVideoCallOptions): UseVideoCallReturn {
             documentId, // back-compat
             displayName,
             ...(findOrCreate ? { findOrCreate: true } : {}),
-            // Transcription opt-in. Defaults to off (omitted) when the
-            // caller doesn't pass it; platform-api treats absence as
-            // false. When true, recordingConfiguration.transcribe=true
-            // flows through to LVS, which echoes the flag on the
-            // recording.completed webhook so lvsWebhooks publishes the
-            // transcription:job.queued event.
-            ...(options?.transcribe
-              ? { recordingConfiguration: { enabled: true, transcribe: true } }
-              : {}),
+            // Wave 3 / ADR-002 — preferred path: send recordingProfile.
+            // platform-api validates the string against the registry,
+            // LVS resolves to {composePerPeer, transcribe, …} via the
+            // shared event-catalog helper.
+            //
+            // Legacy `transcribe: true` is still honored: platform-api
+            // maps it to recordingProfile='hangout'. New callers should
+            // skip the boolean and pass recordingProfile directly.
+            //
+            // When neither is provided, the recordingConfiguration key
+            // is omitted entirely and platform-api falls back to the
+            // legacy default ({enabled:true, transcribe:false}, no
+            // profile field).
+            ...(options?.recordingProfile
+              ? { recordingConfiguration: { enabled: true, recordingProfile: options.recordingProfile } }
+              : options?.transcribe
+                ? { recordingConfiguration: { enabled: true, transcribe: true } }
+                : {}),
           }),
         },
       );

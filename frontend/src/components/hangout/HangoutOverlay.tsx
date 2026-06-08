@@ -1495,18 +1495,27 @@ export function HangoutOverlay({
   // by Rejoin (explicit user intent) and on overlay close.
   const failedRef = useRef(false);
 
-  // Transcription opt-in. Sticky user preference stored in localStorage
-  // — when set, the recordingConfiguration.transcribe flag flows through
-  // platform-api → LVS → recording.completed webhook → MQ job for the
-  // transcription-worker. Reading at startCall time (not at mount) so a
-  // toggle flipped between calls applies to the next call without a
-  // full overlay remount.
+  // Recording-profile selection for the next call.
+  //
+  // Wave 3 / ADR-002 — the recording shape is identified by
+  // `recordingProfile` (one of 'hangout' | 'broadcast' | 'dm' | 'none').
+  // localStorage 'lvs:transcribe' = '1' opts into the 'hangout' profile
+  // (composePerPeer + transcribe). Absent → no profile is sent and
+  // platform-api falls through to its legacy default (recording on,
+  // transcription off, single-stream — synthesized as 'broadcast' by
+  // the registry's back-compat path).
+  //
+  // The localStorage key is preserved for one release window so existing
+  // opt-ins don't silently lose transcription. ADR-002 deletes it once
+  // a room-settings UI carries the profile per hangout. Reading at
+  // startCall time (not at mount) so a toggle flipped between calls
+  // applies to the next call without a full overlay remount.
   useEffect(() => {
     if (open && outerPhase === 'idle' && !failedRef.current) {
       const wantTranscribe =
         typeof window !== 'undefined' &&
         window.localStorage?.getItem('lvs:transcribe') === '1';
-      void startCall({ transcribe: wantTranscribe });
+      void startCall(wantTranscribe ? { recordingProfile: 'hangout' } : {});
     }
   }, [open, outerPhase, startCall]);
 
