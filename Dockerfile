@@ -41,7 +41,13 @@ COPY src/package*.json ./
 # Server sibling deps (distributed-core, event-catalog, service-runtime)
 # install from github: pins in src/package.json. distributed-core is a
 # private repo, so SSH agent forwarding (--mount=type=ssh) is required.
-RUN --mount=type=ssh npm install --ignore-scripts
+# --no-package-lock works around an npm 10.x bug that fires on certain
+# transitive-dep shapes pulled in by realtime-modules: 'Cannot destructure
+# property package of node.target as it is null'. Per npm's own warning
+# the workaround is a fresh install with no lockfile. node_modules
+# resolves correctly without the lockfile write. 2026-06-08 workaround;
+# safe to remove if/when the Docker image bumps to npm 11+.
+RUN --mount=type=ssh npm install --ignore-scripts --no-package-lock
 # Compile-only devDeps — not added to src/package.json so they don't bloat
 # the runtime install. Pinned to root package.json versions. Includes the
 # transitive deps that src/ imports but doesn't declare (pino, opentelemetry)
@@ -76,7 +82,8 @@ WORKDIR /app
 COPY src/package*.json ./
 # Runtime install — same github: pins, prod-only. SSH agent forwarding
 # required (distributed-core is a private repo).
-RUN --mount=type=ssh npm install --only=production --ignore-scripts && npm cache clean --force
+# --no-package-lock: same npm 10.x bug as the server-build stage.
+RUN --mount=type=ssh npm install --only=production --ignore-scripts --no-package-lock && npm cache clean --force
 # Flatten compiled dist/ into /app so server.js lives at /app/server.js
 # (matches src/package.json "main" and the CMD below).
 COPY --from=server-build /app/dist/ ./
