@@ -46,6 +46,13 @@ HOST_PORT_REDIS = 16379
 HOST_PORT_DYNAMODB = 18000
 HOST_PORT_MNS = 18001
 
+# Hostpath that LVS RecordingManager writes per-peer mp4 + transcript.json
+# files to. Referenced both by the lvs-sfu local_resource (further down)
+# AND by the transcription-worker k8s Deployment block. Define here so
+# both consumers see the same value — Starlark is single-pass top-down,
+# so this MUST be hoisted above the first reference.
+LVS_RECORDINGS_DIR = os.getcwd() + '/.tilt-lvs-recordings'
+
 # --- managed-nosql-store (MNS) ---
 # DynamoDB wire-compatible local store. Runs alongside dynamodb-local
 # during the incremental rollout; platform-api points at MNS via
@@ -423,7 +430,8 @@ k8s_yaml(helm(
 # of the macOS host. 3901 avoids that collision class (the previous
 # Tilt port-forward also used 3901:3001, so this preserves the
 # host-port the frontend was already pointing at).
-LVS_RECORDINGS_DIR = os.getcwd() + '/.tilt-lvs-recordings'
+# LVS_RECORDINGS_DIR hoisted to the top of the file (next to HOST_PORT_*
+# constants) so the transcription-worker Deployment block can reference it.
 
 # --- Deploy Helm chart ---
 HELM_VALUES = []
