@@ -26,28 +26,25 @@ const timeout = setTimeout(() => {
 }, TIMEOUT_MS);
 
 ws.on('open', () => {
-  // Wait for session:connected before sending service messages.
+  // Send the snapshot request right on open — the gateway doesn't
+  // require a session:connected ack before service messages.
+  ws.send(JSON.stringify({ service: 'crdt', action: 'getDocumentPresence' }));
 });
 
 ws.on('message', (raw) => {
   let msg;
   try { msg = JSON.parse(raw.toString()); } catch { return; }
-  if (msg.type === 'session:connected' && !connectedSent) {
-    connectedSent = true;
-    ws.send(JSON.stringify({ service: 'crdt', action: 'getDocumentPresence' }));
-    return;
-  }
   // documents:presence push OR crdt:documentPresence response.
-  const documents = msg.documents || msg.presence;
-  if (!documents) return;
-  // Normalize: documents could be array of {documentId, users} OR
-  // object keyed by channel.
-  if (Array.isArray(documents)) {
-    for (const d of documents) presenceByChannel.set(d.documentId, d.users || []);
-  } else {
-    for (const [chanId, users] of Object.entries(documents)) {
-      presenceByChannel.set(chanId, users || []);
+  // Push shape:   msg.documents = [{ documentId, users: [{userId,...}] }]
+  // Snapshot shape: msg.presence = { 'doc:<id>': [{userId,...}] }
+  if (msg.type === 'documents:presence' && Array.isArray(msg.documents)) {
+    for (const d of msg.documents) presenceByChannel.set(d.documentId, d.users || []);
+  } else if (msg.action === 'documentPresence' && msg.presence && typeof msg.presence === 'object') {
+    for (const [chanId, users] of Object.entries(msg.presence)) {
+      presenceByChannel.set(chanId, Array.isArray(users) ? users : []);
     }
+  } else {
+    return; // unrelated frame
   }
   // Print + exit once we have any presence data.
   clearTimeout(timeout);
@@ -66,7 +63,8 @@ ws.on('message', (raw) => {
       const block = Number.isFinite(r)
         ? `\x1b[48;2;${r};${g};${b}m   \x1b[0m`
         : '   ';
-      out.push(`  ${block} ${color}  ${u.userId.padEnd(20)} ${u.displayName ?? ''}${mode}${idle}`);
+      const uid = (u.userId || u.id || '(unknown)').toString().padEnd(20);
+      out.push(`  ${block} ${color}  ${uid} ${u.displayName ?? ''}${mode}${idle}`);
     }
   }
   if (out.length === 0) {
