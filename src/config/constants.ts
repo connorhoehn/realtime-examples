@@ -185,6 +185,20 @@ export const BROADCAST_BATCH_SIZE = 50;
  */
 export const FANOUT_COALESCE_WINDOW_MS = 75;
 
+/**
+ * B2 (WAVE-PLAN-2026-06-10) — defaults for the flag-gated owner-routed
+ * peer-send hinted-handoff queue (src/core/owner-send-handoff.ts). Only
+ * active when WSG_HINTED_HANDOFF=true; override per-knob via
+ * WSG_HINTED_HANDOFF_MAX_PER_PEER / WSG_HINTED_HANDOFF_MAX_AGE_MS /
+ * WSG_HINTED_HANDOFF_RETRY_MS.
+ */
+/** Max queued frames per unreachable peer; the oldest overflows to broadcast. */
+export const HINTED_HANDOFF_MAX_PER_PEER = 500;
+/** Max age of a queued frame before it expires to broadcast (ms). */
+export const HINTED_HANDOFF_MAX_AGE_MS = 10_000;
+/** Replay-probe interval — how often peers with queued frames are retried (ms). */
+export const HINTED_HANDOFF_RETRY_INTERVAL_MS = 1_000;
+
 // ---------------------------------------------------------------------------
 // Node Manager — Redis cache
 // ---------------------------------------------------------------------------

@@ -999,6 +999,70 @@ function recordFanoutCoalesceFlush(frameType: any, batchSize: number): void {
     if (h) h.observe(batchSize);
 }
 
+// B2 (WSG_HINTED_HANDOFF) — owner-routed peer-send hinted-handoff telemetry.
+// Bounded cardinality: NO per-peer labels (peer ids are pod names — an
+// unbounded set under autoscaling); the queue-depth gauge is the AGGREGATE
+// across all peers for the same reason.
+//   gateway_hinted_handoff_enqueued_total           — frames queued for an
+//       unreachable owner peer instead of degrading to broadcast.
+//   gateway_hinted_handoff_replayed_total           — queued frames replayed
+//       to a recovered owner peer, in order.
+//   gateway_hinted_handoff_broadcast_fallback_total — frames flushed to the
+//       Redis broadcast worst case, per bounded reason:
+//         expired         — frame sat queued longer than the entry TTL
+//         overflow        — per-peer cap hit; the oldest frame flushed
+//         ownership_moved — room owner changed while the frame was queued
+//   gateway_hinted_handoff_queue_depth              — frames currently
+//       queued across all peers (aggregate gauge).
+const ALLOWED_HINTED_HANDOFF_FALLBACK_REASONS: readonly string[] = Object.freeze([
+    'expired', 'overflow', 'ownership_moved',
+]);
+const hintedHandoffEnqueuedTotal = registry.counter(
+    'gateway_hinted_handoff_enqueued_total',
+    BASE_LABELS,
+    'Owner-routed frames queued for an unreachable peer instead of broadcast.',
+);
+const hintedHandoffReplayedTotal = registry.counter(
+    'gateway_hinted_handoff_replayed_total',
+    BASE_LABELS,
+    'Queued owner-routed frames successfully replayed to a recovered peer.',
+);
+const hintedHandoffFallbackCounters = new Map<string, any>();
+for (const reason of ALLOWED_HINTED_HANDOFF_FALLBACK_REASONS) {
+    hintedHandoffFallbackCounters.set(
+        reason,
+        registry.counter(
+            'gateway_hinted_handoff_broadcast_fallback_total',
+            { ...BASE_LABELS, reason },
+            'Queued owner-routed frames flushed to Redis broadcast (worst case, never dropped).',
+        ),
+    );
+}
+const hintedHandoffQueueDepth = registry.gauge(
+    'gateway_hinted_handoff_queue_depth',
+    BASE_LABELS,
+    'Frames currently queued across all peers in the owner-send hinted-handoff queue.',
+);
+
+function recordHintedHandoffEnqueued(): void {
+    hintedHandoffEnqueuedTotal.inc();
+}
+
+function recordHintedHandoffReplayed(): void {
+    hintedHandoffReplayedTotal.inc();
+}
+
+function recordHintedHandoffBroadcastFallback(reason: any): void {
+    if (typeof reason !== 'string') return;
+    const counter = hintedHandoffFallbackCounters.get(reason);
+    if (counter) counter.inc();
+}
+
+function setHintedHandoffQueueDepth(depth: number): void {
+    if (typeof depth !== 'number' || !Number.isFinite(depth) || depth < 0) return;
+    hintedHandoffQueueDepth.set(depth);
+}
+
 // HTTP request duration histogram. Pre-registered for bounded cardinality:
 //   route        ∈ ALLOWED_HTTP_ROUTES (normalized from raw URL path)
 //   method       ∈ { 'GET', 'POST' }
@@ -1131,6 +1195,11 @@ export {
     ALLOWED_MESSAGE_DROP_REASONS,
     recordFanoutCoalesceFlush,
     ALLOWED_COALESCE_FRAME_TYPES,
+    recordHintedHandoffEnqueued,
+    recordHintedHandoffReplayed,
+    recordHintedHandoffBroadcastFallback,
+    setHintedHandoffQueueDepth,
+    ALLOWED_HINTED_HANDOFF_FALLBACK_REASONS,
     recordSplitBrainDetected,
     ALLOWED_SPLIT_BRAIN_SOURCES,
 };

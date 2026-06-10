@@ -4,6 +4,7 @@ import { ValidationError, MessageValidator } from '../validators/message-validat
 import RateLimiter from '../middleware/rate-limiter';
 import { BROADCAST_BATCH_SIZE } from '../config/constants';
 import { FanoutCoalescer } from './fanout-coalescer';
+import { OwnerSendHandoff, HandoffFrame } from './owner-send-handoff';
 import {
   createInboundMessageValidator,
   resolveInboundValidationMode,
@@ -247,6 +248,10 @@ class MessageRouter {
   // coalescer. Always constructed; offer() returns false (passthrough)
   // when the flag is off or the frame type is not coalescible.
   _fanoutCoalescer: FanoutCoalescer;
+  // B2 (WSG_HINTED_HANDOFF): flag-gated queue-and-replay for owner-routed
+  // peer-send failures. Always constructed; with the flag off every
+  // method short-circuits and the failure path stays immediate broadcast.
+  _ownerSendHandoff: OwnerSendHandoff;
 
   constructor(
     nodeManager: any,
@@ -388,6 +393,45 @@ class MessageRouter {
     this._fanoutCoalescer = new FanoutCoalescer({
       dispatch: (channel: string, message: any, excludeClientId: string | null) =>
         this.sendToChannel(channel, message, excludeClientId, { skipCoalesce: true }),
+      logger,
+    });
+
+    // ---- B2: owner-send hinted handoff (WSG_HINTED_HANDOFF) ----------
+    // Failed owner-routed peer-sends queue here instead of degrading to
+    // full-cluster broadcast. Callbacks resolve the ownership service /
+    // PeerMessaging at replay time (not construction) because both are
+    // attached post-bootstrap.
+    this._ownerSendHandoff = new OwnerSendHandoff({
+      resolveOwner: (channel: string) => {
+        const svc: any = this._roomOwnershipService || this._roomOwnershipServiceCached;
+        if (!svc || !svc.isEnabled || !svc.isEnabled()) return null;
+        const ownership = svc.getOwner(channel);
+        return ownership && ownership.ownerId ? ownership.ownerId : null;
+      },
+      replaySend: async (peerId: string, frame: HandoffFrame) => {
+        const svc: any = this._roomOwnershipService || this._roomOwnershipServiceCached;
+        const pm = svc && svc.getPeerMessaging && svc.getPeerMessaging();
+        if (!pm || typeof pm.sendToPeer !== 'function') {
+          throw new Error('peer messaging unavailable');
+        }
+        // Rebuild the envelope with the ORIGINAL seq so the receiver's
+        // per-(channel, fromNode) gap detection sees publish order.
+        const peerPayload = buildChannelMessageEnvelope({
+          channel: frame.channel,
+          message: frame.message,
+          fromNode: this.nodeManager.nodeId,
+          seq: frame.seq,
+          excludeClientId: frame.excludeClientId,
+        });
+        await pm.sendToPeer(
+          peerId,
+          `wsg.channel.${frame.channel}`,
+          peerPayload,
+          { deliverySemantics: 'at-least-once' },
+        );
+      },
+      broadcastFallback: (frame: HandoffFrame, reason: string) =>
+        this._broadcastHandoffFrame(frame, reason),
       logger,
     });
 
@@ -1122,6 +1166,22 @@ class MessageRouter {
                   // audit #15: cluster-wide INCR (Redis-backed at N>1,
                   // in-memory fast path at N=1 / Redis-degraded).
                   const ownerRoutedSeq = await this.getNextSequenceAsync(channel);
+                  // ---- B2 (WSG_HINTED_HANDOFF): FIFO discipline ----------
+                  // While frames are already queued for this owner, new
+                  // frames go straight to the back of the queue — a direct
+                  // send here could overtake them on a just-recovered link
+                  // and break per-channel ordering on the owner. No-op when
+                  // the flag is off (hasPending short-circuits to false).
+                  if (this._ownerSendHandoff.hasPending(ownership.ownerId)
+                      && await this._ownerSendHandoff.enqueue(ownership.ownerId, {
+                        channel, message, excludeClientId, seq: ownerRoutedSeq,
+                      })) {
+                    // Local subscribers still get the frame immediately —
+                    // same as the successful peer-send path below.
+                    this.broadcastToLocalChannel(channel, message, excludeClientId);
+                    span.setAttribute('channel.peer.handoff_queued', true);
+                    return;
+                  }
                   const peerPayload = buildChannelMessageEnvelope({
                     channel,
                     message,
@@ -1179,6 +1239,19 @@ class MessageRouter {
                         m.recordPeerPublishFailure('wsg_channel', reason);
                       }
                     } catch (_metricsErr) { /* metrics optional */ }
+                    // ---- B2 (WSG_HINTED_HANDOFF): queue-and-replay -------
+                    // Flag on → the frame waits in a bounded per-peer queue
+                    // for the replay probe instead of degrading to full-
+                    // cluster broadcast. Flag off (default) OR enqueue
+                    // failure → fall through to Redis fan-out, byte-for-
+                    // byte today's behavior.
+                    if (await this._ownerSendHandoff.enqueue(ownership.ownerId, {
+                      channel, message, excludeClientId, seq: ownerRoutedSeq,
+                    })) {
+                      this.broadcastToLocalChannel(channel, message, excludeClientId);
+                      span.setAttribute('channel.peer.handoff_queued', true);
+                      return;
+                    }
                     // Fall through to Redis fan-out below.
                   }
                 } else {
@@ -1292,6 +1365,52 @@ class MessageRouter {
         span.setAttribute('channel.peer.routed', _peerRouted);
       },
       { tracerName: 'gateway' },
+    );
+  }
+
+  /**
+   * B2 (WSG_HINTED_HANDOFF) — worst-case flush for a queued owner-routed
+   * frame (entry expired, per-peer queue overflowed, or room ownership
+   * moved while queued). Publishes the frame to the standard channel
+   * fan-out topic with the ORIGINAL seq, targeting every node with
+   * subscribers EXCEPT this one: local subscribers were already served
+   * at enqueue time (parity with the successful peer-send path), and
+   * handleChannelMessage delivers locally whenever this node is in
+   * targetNodes — excluding self prevents the double delivery.
+   */
+  private async _broadcastHandoffFrame(frame: HandoffFrame, reason: string): Promise<void> {
+    if (!this.redisPublisher || !this.redisAvailable) {
+      // No remote leg available. Local delivery already happened at
+      // enqueue time, so this is a warn (not a silent drop) — same
+      // local-only degradation today's path has when Redis is down.
+      this.logger.warn(
+        '[owner-send-handoff] flush-to-broadcast has no Redis; remote leg skipped (local delivery already done)',
+        { channel: frame.channel, reason },
+      );
+      return;
+    }
+    const targetNodes = (await this.nodeManager.getNodesForChannel(frame.channel))
+      .filter((nodeId: string) => nodeId !== this.nodeManager.nodeId);
+    if (targetNodes.length === 0) return;
+    const routedMessage = buildChannelMessageEnvelope({
+      channel: frame.channel,
+      message: frame.message,
+      fromNode: this.nodeManager.nodeId,
+      seq: frame.seq,
+      excludeClientId: frame.excludeClientId,
+      targetNodes,
+    });
+    const payload = JSON.stringify(routedMessage);
+    const topic = channelMessageRedisChannel(frame.channel);
+    await withOperationTimeout(
+      this.pubSub
+        ? () => this.pubSub.publish(topic, payload)
+        : () => this.redisPublisher.publish(topic, payload),
+      REDIS_PUBLISH_TIMEOUT_MS,
+    );
+    this.logger.debug && this.logger.debug(
+      '[owner-send-handoff] queued frame flushed to broadcast',
+      { channel: frame.channel, reason, targetNodeCount: targetNodes.length },
     );
   }
 
@@ -2600,6 +2719,11 @@ class MessageRouter {
     // dispatching — they're ephemeral, and flushing through a torn-down
     // Redis client would only error. Also cancels the unref'd timers.
     this._fanoutCoalescer.shutdown();
+
+    // B2: stop the hinted-handoff replay probe + expiration sweep. Queued
+    // frames are dropped for the same reason the coalescer drops — the
+    // Redis client backing the broadcast worst case is going away too.
+    this._ownerSendHandoff.shutdown();
 
     // Lane 2: unsubscribe from the user-client mirror feed + drop the
     // local mirror so a hot-reloaded router doesn't accumulate stale
