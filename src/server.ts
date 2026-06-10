@@ -59,6 +59,11 @@ import {
     CHAT_JOIN_HISTORY_LIMIT,
     CHAT_MAX_MESSAGE_LENGTH,
 } from './config/constants';
+// hub#1496 — boot-bounded Redis reconnect strategy (see initializeRedis).
+import {
+    createBootBoundedReconnectStrategy,
+    resolveBootConnectAttempts,
+} from './utils/redis-boot-strategy';
 
 // Realtime-fanout domain services
 import { ChatService } from '@connorhoehn/realtime-modules/chat';
@@ -499,18 +504,42 @@ class DistributedWebSocketServer {
     async initializeRedis(retries: number = 3): Promise<boolean> {
         this.logger.info('Attempting to connect to Redis', { redisUrl: config.redis.url, attempt: 4 - retries });
 
+        // hub#1496 — bound INITIAL connect attempts. node-redis consults
+        // reconnectStrategy on first-connect failures too; an
+        // always-return-a-number strategy made connect() retry forever, so
+        // this method never threw and the standalone-mode fallback below was
+        // unreachable (~70s+ boot hang when Redis was down). The bounded
+        // strategy returns an Error after REDIS_BOOT_CONNECT_ATTEMPTS
+        // (default 3) socket attempts UNTIL the first successful connect
+        // (markConnected below), then reverts to the pre-existing infinite
+        // capped backoff — a transient Redis blip post-boot keeps
+        // reconnecting forever and never kills the process.
+        const bootAttempts = resolveBootConnectAttempts();
+        const publisherBootStrategy = createBootBoundedReconnectStrategy({
+            bootAttempts,
+            baseMs: REDIS_RECONNECT_BASE_MS,
+            maxMs: REDIS_RECONNECT_MAX_MS,
+            label: 'publisher',
+        });
+        const subscriberBootStrategy = createBootBoundedReconnectStrategy({
+            bootAttempts,
+            baseMs: REDIS_RECONNECT_BASE_MS,
+            maxMs: REDIS_RECONNECT_MAX_MS,
+            label: 'subscriber',
+        });
+
         try {
             this.redisPublisher = redis.createClient({
                 url: config.redis.url,
                 socket: {
-                    reconnectStrategy: (r: number) => Math.min(r * REDIS_RECONNECT_BASE_MS, REDIS_RECONNECT_MAX_MS),
+                    reconnectStrategy: publisherBootStrategy.reconnectStrategy,
                 },
             });
 
             this.redisSubscriber = redis.createClient({
                 url: config.redis.url,
                 socket: {
-                    reconnectStrategy: (r: number) => Math.min(r * REDIS_RECONNECT_BASE_MS, REDIS_RECONNECT_MAX_MS),
+                    reconnectStrategy: subscriberBootStrategy.reconnectStrategy,
                 },
             });
 
@@ -535,7 +564,9 @@ class DistributedWebSocketServer {
             });
 
             await this.redisPublisher.connect();
+            publisherBootStrategy.markConnected();
             await this.redisSubscriber.connect();
+            subscriberBootStrategy.markConnected();
 
             this.logger.info('Connected to Redis', { redisUrl: config.redis.url });
             this.redisConnected = true;
@@ -545,6 +576,15 @@ class DistributedWebSocketServer {
             return true;
         } catch (error: any) {
             this.logger.error('❌ Redis connection error:', error.message);
+
+            // hub#1496 — connect() can now actually reject (bounded boot
+            // strategy), leaving abandoned client objects behind. Tear them
+            // down defensively so retries don't leak sockets/handles.
+            for (const client of [this.redisPublisher, this.redisSubscriber]) {
+                try {
+                    if (client && typeof client.destroy === 'function') client.destroy();
+                } catch (_destroyErr) { /* already closed */ }
+            }
 
             if (retries > 0) {
                 this.logger.info('Retrying Redis connection in 2 seconds', { retriesRemaining: retries });
