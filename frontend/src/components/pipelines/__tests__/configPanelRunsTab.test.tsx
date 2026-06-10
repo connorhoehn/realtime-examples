@@ -3,9 +3,11 @@
 // Unit coverage for the per-node Runs tab inside ConfigPanel. Verifies that:
 //   - Only runs touching the selected node (run.steps[nodeId] exists) are
 //     listed; runs that never reached the node are filtered out.
-//   - When no run has touched the node, the empty-state copy reads
-//     "No runs touched this node yet." (the previous "No runs yet." was
-//     misleading — the pipeline often had runs, just not for this node).
+//   - When no run has touched the node, the empty-state copy is the
+//     publish-aware guidance shipped in 3b9ac729 (Wave 11 UX polish):
+//     draft pipelines say "Publish this pipeline first, then run it to see
+//     results here." while published ones say "Click ▶ Run in the toolbar
+//     to see results here."
 //
 // Renders ConfigPanel directly with stubbed PipelineEditorContext +
 // PipelineRunsContext provider values so the test exercises the filter
@@ -220,7 +222,8 @@ describe('ConfigPanel — Runs tab', () => {
       }),
     };
 
-    renderPanel({
+    // Draft pipeline → publish-first guidance (3b9ac729 publish-aware copy).
+    const { unmount } = renderPanel({
       editor: makeEditorValue(def, 'node-A'),
       runs: makeRunsValue(runs),
     });
@@ -228,10 +231,23 @@ describe('ConfigPanel — Runs tab', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Runs' }));
 
     expect(
-      screen.getByText(/No runs touched this node yet\./i),
+      screen.getByText(/Publish this pipeline first, then run it to see results here\./i),
     ).toBeInTheDocument();
     // The previous misleading copy must be gone.
     expect(screen.queryByText(/^No runs yet\.$/)).toBeNull();
+    // No run rows render either way.
+    expect(screen.queryByTestId('config-panel-run-row-run-other-node')).toBeNull();
+
+    // Published pipeline → run-it guidance instead.
+    unmount();
+    renderPanel({
+      editor: makeEditorValue({ ...def, status: 'published' }, 'node-A'),
+      runs: makeRunsValue(runs),
+    });
+    fireEvent.click(screen.getByRole('tab', { name: 'Runs' }));
+    expect(
+      screen.getByText(/Click ▶ Run in the toolbar to see results here\./i),
+    ).toBeInTheDocument();
   });
 
   test('filters by run.pipelineId so cross-pipeline runs do not leak in', () => {

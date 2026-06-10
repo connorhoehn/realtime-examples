@@ -1,8 +1,11 @@
 // frontend/src/components/pipelines/__tests__/nodeComponents.test.tsx
 //
 // Unit coverage for all 8 pipeline node visual components (trigger, llm,
-// transform, condition, action, fork, join, approval). For each node we
-// exercise:
+// transform, condition, action, fork, join, approval). Phase 3 migration
+// (2026-06-10): the components come from @connorhoehn/ui-components via the
+// gateway registry (../nodes) — these tests now pin the registry wiring AND
+// the imported components' behavior. Live-state-through-the-bridge coverage
+// lives in nodeRuntimeBridge.test.tsx. For each node we exercise:
 //   - Renders with its default (minimal) data
 //   - Correct icon in the header (§19.12 mapping)
 //   - Correct handle count (input + output)
@@ -17,15 +20,20 @@ import React from 'react';
 import { describe, test, expect } from 'vitest';
 import { render, type RenderResult } from '@testing-library/react';
 import { ReactFlowProvider, type NodeProps } from '@xyflow/react';
-import TriggerNode from '../nodes/trigger/TriggerNode';
-import LLMNode from '../nodes/llm/LLMNode';
-import TransformNode from '../nodes/transform/TransformNode';
-import ConditionNode from '../nodes/condition/ConditionNode';
-import ActionNode from '../nodes/action/ActionNode';
-import ForkNode from '../nodes/fork/ForkNode';
-import JoinNode from '../nodes/join/JoinNode';
-import ApprovalNode from '../nodes/approval/ApprovalNode';
+import { nodeTypes } from '../nodes';
 import type { NodeExecutionState } from '@connorhoehn/ui-components/pipelines';
+
+// Resolve every node through the registry — the same path the canvas uses
+// (<ReactFlow nodeTypes={nodeTypes} />) — so a registration regression
+// (wrong component bound to a type key) fails here, not just visually.
+const TriggerNode = nodeTypes.trigger;
+const LLMNode = nodeTypes.llm;
+const TransformNode = nodeTypes.transform;
+const ConditionNode = nodeTypes.condition;
+const ActionNode = nodeTypes.action;
+const ForkNode = nodeTypes.fork;
+const JoinNode = nodeTypes.join;
+const ApprovalNode = nodeTypes.approval;
 import { renderNodeInFlow } from '../nodes/__tests__/reactFlowTestHarness';
 
 // ---------------------------------------------------------------------------

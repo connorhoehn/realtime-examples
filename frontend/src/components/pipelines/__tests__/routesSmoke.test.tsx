@@ -159,14 +159,19 @@ describe('Route smoke tests', () => {
   });
 
   test('EventsPage mounts under ObservabilityLayout', () => {
+    // EventsPage reads useEventStreamContext directly (its self-wrapping
+    // provider was removed in 929b6a7e) — mount it the way the app does,
+    // under the pipelines domain providers.
     render(
-      <MemoryRouter>
-        <Routes>
-          <Route path="/" element={<ObservabilityLayout />}>
-            <Route index element={<EventsPage />} />
-          </Route>
-        </Routes>
-      </MemoryRouter>,
+      <Providers>
+        <MemoryRouter>
+          <Routes>
+            <Route path="/" element={<ObservabilityLayout />}>
+              <Route index element={<EventsPage />} />
+            </Route>
+          </Routes>
+        </MemoryRouter>
+      </Providers>,
     );
     // Filter rail "FILTERS" heading is always present
     expect(screen.getAllByText(/filter/i).length).toBeGreaterThan(0);

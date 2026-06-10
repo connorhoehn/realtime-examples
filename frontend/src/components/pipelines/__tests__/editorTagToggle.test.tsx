@@ -90,6 +90,12 @@ vi.mock('../persistence/pipelineStorageRemote', async () => {
 import PipelineEditorPage from '../PipelineEditorPage';
 import { ToastProvider } from '../../shared/ToastProvider';
 import { createPipeline } from '../persistence/pipelineStorage';
+// Since the C3 per-domain-provider refactor (18c47e20), PipelineEditorPage
+// expects the gateway EventStream + PipelineRuns providers above it (the app
+// mounts them via <PipelinesDomainProvider>; see
+// src/providers/PipelinesDomainProvider.tsx). Mirror that stack here.
+import { EventStreamProvider } from '../context/EventStreamContext';
+import { PipelineRunsProvider } from '../context/PipelineRunsContext';
 
 const STORAGE_KEY = 'ws_pipelines_v1_show_tags';
 
@@ -99,9 +105,13 @@ async function renderEditorAt(pipelineId: string) {
     result = render(
       <MemoryRouter initialEntries={[`/pipelines/${pipelineId}`]}>
         <ToastProvider>
-          <Routes>
-            <Route path="/pipelines/:pipelineId" element={<PipelineEditorPage />} />
-          </Routes>
+          <EventStreamProvider>
+            <PipelineRunsProvider>
+              <Routes>
+                <Route path="/pipelines/:pipelineId" element={<PipelineEditorPage />} />
+              </Routes>
+            </PipelineRunsProvider>
+          </EventStreamProvider>
         </ToastProvider>
       </MemoryRouter>,
     );

@@ -99,8 +99,8 @@ describe('QuickInsertPopover', () => {
     const input = screen.getByTestId('quick-insert-search') as HTMLInputElement;
     fireEvent.keyDown(input, { key: 'ArrowUp' });
     fireEvent.keyDown(input, { key: 'Enter' });
-    // Last row in the catalog is 'approval'.
-    expect(onInsert).toHaveBeenCalledWith('approval', FLOW_POS);
+    // Last row in the catalog is 'image:vision-analyze' (added in 64d57bd8).
+    expect(onInsert).toHaveBeenCalledWith('image:vision-analyze', FLOW_POS);
   });
 
   test('Escape closes without inserting', () => {

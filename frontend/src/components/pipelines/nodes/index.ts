@@ -7,27 +7,30 @@
 // re-imported from @connorhoehn/ui-components. Local copies are deprecated —
 // see the DEPRECATED comment at the top of each local file.
 
-import TriggerNode from './trigger/TriggerNode';
-import LLMNode from './llm/LLMNode';
-import TransformNode from './transform/TransformNode';
-import ConditionNode from './condition/ConditionNode';
-import ActionNode from './action/ActionNode';
-import ForkNode from './fork/ForkNode';
-import JoinNode from './join/JoinNode';
-import ApprovalNode from './approval/ApprovalNode';
-
 // Phase 1 migration — image-source, image:save, scatter re-imported from ui-components.
 // Phase 2b+2c migration — all remaining image pipeline nodes re-imported from ui-components.
-// Node-visuals (2026-06-10, ui-components v2.33.0): BaseNode + categoryFor +
-// portCls now come from ui-components. The 8 canonical node components
-// (trigger/llm/transform/condition/action/fork/join/approval) stay LOCAL on
-// purpose: they read live execution state from the gateway's own
-// PipelineRunsContext (./context/PipelineRunsContext). The ui-components
-// copies subscribe to ui-components' bundled PipelineRunsContext, which has
-// no provider mounted in this app — importing them would freeze node faces
-// at 'idle' during live runs. They consume the shared visual system
-// (BaseNode category prop + portCls handles) instead.
+// Phase 3 (2026-06-10, ui-components v2.34.0+): the 8 canonical node
+// components (trigger/llm/transform/condition/action/fork/join/approval)
+// are now ALSO imported from ui-components. The earlier blocker — imported
+// nodes read ui-components' bundled PipelineRunsContext, which has no
+// provider here, freezing faces at 'idle' — is resolved by the
+// PipelineNodeRuntimeProvider host seam: gateway mounts
+// ../context/NodeRuntimeBridge.tsx (inside PipelineEditorPage), which feeds
+// the gateway runs store + retryFromStep into ui-components'
+// useLatestStepForNode / useRetryFromStep. Live state, replay `_state`
+// stamping, `_pausedAtBreakpoint`, retry pills, and fork/join dynamic
+// handles all behave identically (verified against the pinned source,
+// 034de2b). Local Config panels remain in ./<type>/ — only the Node faces
+// migrated.
 import {
+  TriggerNode,
+  LLMNode,
+  TransformNode,
+  ConditionNode,
+  ActionNode,
+  ForkNode,
+  JoinNode,
+  ApprovalNode,
   ImageSourceNode,
   SaveNode,
   ScatterNode,

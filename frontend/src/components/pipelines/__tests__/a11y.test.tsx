@@ -225,14 +225,18 @@ describe('Accessibility audit', () => {
   });
 
   test('EventsPage (observability) has no critical violations', async () => {
+    // EventsPage reads useEventStreamContext directly (self-wrapping
+    // provider removed in 929b6a7e) — mount under the domain providers.
     const { container } = render(
-      <MemoryRouter>
-        <Routes>
-          <Route path="/" element={<ObservabilityLayout />}>
-            <Route index element={<EventsPage />} />
-          </Route>
-        </Routes>
-      </MemoryRouter>,
+      <Providers>
+        <MemoryRouter>
+          <Routes>
+            <Route path="/" element={<ObservabilityLayout />}>
+              <Route index element={<EventsPage />} />
+            </Route>
+          </Routes>
+        </MemoryRouter>
+      </Providers>,
     );
     await audit(container);
   });
