@@ -3,6 +3,7 @@
 import { ValidationError, MessageValidator } from '../validators/message-validator';
 import RateLimiter from '../middleware/rate-limiter';
 import { BROADCAST_BATCH_SIZE } from '../config/constants';
+import { FanoutCoalescer } from './fanout-coalescer';
 import {
   createInboundMessageValidator,
   resolveInboundValidationMode,
@@ -242,6 +243,10 @@ class MessageRouter {
   // for the why; see _publishUserClientChange + handleUserClientEvent
   // for the wiring.
   _userIdMirror: Map<string, string>;
+  // B1 (WSG_COALESCE_FANOUT): flag-gated presence/cursor outbound
+  // coalescer. Always constructed; offer() returns false (passthrough)
+  // when the flag is off or the frame type is not coalescible.
+  _fanoutCoalescer: FanoutCoalescer;
 
   constructor(
     nodeManager: any,
@@ -376,6 +381,15 @@ class MessageRouter {
     // (`USER_CLIENT_TOPIC`) so every node has a fast in-memory view of
     // every authenticated {clientId → userId} in the cluster.
     this._userIdMirror = new Map();
+
+    // ---- B1: presence/cursor fan-out coalescer (WSG_COALESCE_FANOUT) -
+    // Dispatch re-enters sendToChannel with skipCoalesce so the flushed
+    // frame takes the normal authz/owner-routing/Redis path exactly once.
+    this._fanoutCoalescer = new FanoutCoalescer({
+      dispatch: (channel: string, message: any, excludeClientId: string | null) =>
+        this.sendToChannel(channel, message, excludeClientId, { skipCoalesce: true }),
+      logger,
+    });
 
     this.setupRedisHealthMonitoring();
     this.setupNodeMessageHandlers();
@@ -981,7 +995,23 @@ class MessageRouter {
    * tracing. Hot enough to be useful but coarse enough not to explode span
    * volume (called once per publish, not per local-frame fanout).
    */
-  async sendToChannel(channel: string, message: any, excludeClientId: string | null = null): Promise<void> {
+  async sendToChannel(
+    channel: string,
+    message: any,
+    excludeClientId: string | null = null,
+    opts: { skipCoalesce?: boolean } = {},
+  ): Promise<void> {
+    // ---- B1: presence/cursor coalescing (WSG_COALESCE_FANOUT) ------------
+    // Sits BEFORE every fan-out path (local broadcast + Redis publish +
+    // owner routing) so one flushed frame replaces N. offer() is a no-op
+    // passthrough when the flag is off or the frame isn't presence/cursor.
+    // skipCoalesce marks the coalescer's own flush dispatch (re-entry guard).
+    if (opts.skipCoalesce !== true
+        && this._fanoutCoalescer.offer(channel, message, excludeClientId)) {
+      return;
+    }
+    // -----------------------------------------------------------------------
+
     // Snapshot local subscriber count + payload size BEFORE span body runs so
     // the attributes reflect the inputs that drove this call, not whatever the
     // method mutated mid-flight.
@@ -2565,6 +2595,11 @@ class MessageRouter {
       await this._channelSequencesSweepTimer.stop();
       this._channelSequencesSweepTimer = null;
     }
+
+    // B1: drop any pending coalesced presence/cursor frames without
+    // dispatching — they're ephemeral, and flushing through a torn-down
+    // Redis client would only error. Also cancels the unref'd timers.
+    this._fanoutCoalescer.shutdown();
 
     // Lane 2: unsubscribe from the user-client mirror feed + drop the
     // local mirror so a hot-reloaded router doesn't accumulate stale

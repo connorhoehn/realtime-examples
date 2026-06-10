@@ -177,6 +177,14 @@ export const MAX_CHANNEL_NAME_LENGTH = 50;
 /** Number of recipients before switching to batched (setImmediate) broadcast. */
 export const BROADCAST_BATCH_SIZE = 50;
 
+/**
+ * B1 (WAVE-PLAN-2026-06-10) — default flush window for the flag-gated
+ * presence/cursor fan-out coalescer (src/core/fanout-coalescer.ts).
+ * Only active when WSG_COALESCE_FANOUT=true; override the window via
+ * WSG_COALESCE_FANOUT_WINDOW_MS.
+ */
+export const FANOUT_COALESCE_WINDOW_MS = 75;
+
 // ---------------------------------------------------------------------------
 // Node Manager — Redis cache
 // ---------------------------------------------------------------------------

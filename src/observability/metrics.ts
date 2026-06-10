@@ -945,6 +945,60 @@ function getQueueMetrics(queueName: string): any {
     return metrics;
 }
 
+// B1 (WSG_COALESCE_FANOUT) — presence/cursor fan-out coalescing telemetry.
+// One counter/histogram per frame_type; cardinality bounded by the
+// allow-list (only presence + cursor frames are ever coalescible).
+//   gateway_fanout_coalesce_flushes_total  — coalesce windows flushed.
+//   gateway_fanout_coalesce_absorbed_total — frames absorbed (coalesced
+//       away): batchSize - 1 per flush, i.e. publishes that did NOT hit
+//       the local/Redis fan-out paths because a newer frame replaced them.
+//   gateway_fanout_coalesce_batch_size     — frames per flushed window
+//       (p50/p95/p99 via /internal/metrics); 1 == window saved nothing.
+const ALLOWED_COALESCE_FRAME_TYPES: readonly string[] = Object.freeze(['presence', 'cursor']);
+const fanoutCoalesceFlushCounters = new Map<string, any>();
+const fanoutCoalesceAbsorbedCounters = new Map<string, any>();
+const fanoutCoalesceBatchHistograms = new Map<string, any>();
+for (const frameType of ALLOWED_COALESCE_FRAME_TYPES) {
+    fanoutCoalesceFlushCounters.set(
+        frameType,
+        registry.counter(
+            'gateway_fanout_coalesce_flushes_total',
+            { ...BASE_LABELS, frame_type: frameType },
+            'Coalesce windows flushed by the presence/cursor fan-out coalescer.',
+        ),
+    );
+    fanoutCoalesceAbsorbedCounters.set(
+        frameType,
+        registry.counter(
+            'gateway_fanout_coalesce_absorbed_total',
+            { ...BASE_LABELS, frame_type: frameType },
+            'Frames coalesced away (absorbed by a newer frame) before fan-out.',
+        ),
+    );
+    fanoutCoalesceBatchHistograms.set(
+        frameType,
+        registry.histogram(
+            'gateway_fanout_coalesce_batch_size',
+            { ...BASE_LABELS, frame_type: frameType },
+            500,
+            'Frames per flushed coalesce window (1 == no savings).',
+        ),
+    );
+}
+
+function recordFanoutCoalesceFlush(frameType: any, batchSize: number): void {
+    if (typeof frameType !== 'string' || !ALLOWED_COALESCE_FRAME_TYPES.includes(frameType)) return;
+    if (!Number.isFinite(batchSize) || batchSize < 1) return;
+    const flushes = fanoutCoalesceFlushCounters.get(frameType);
+    if (flushes) flushes.inc();
+    if (batchSize > 1) {
+        const absorbed = fanoutCoalesceAbsorbedCounters.get(frameType);
+        if (absorbed) absorbed.inc(batchSize - 1);
+    }
+    const h = fanoutCoalesceBatchHistograms.get(frameType);
+    if (h) h.observe(batchSize);
+}
+
 // HTTP request duration histogram. Pre-registered for bounded cardinality:
 //   route        ∈ ALLOWED_HTTP_ROUTES (normalized from raw URL path)
 //   method       ∈ { 'GET', 'POST' }
@@ -1075,6 +1129,8 @@ export {
     ALLOWED_PEER_PUBLISH_FAILURE_REASONS,
     recordMessageDrop,
     ALLOWED_MESSAGE_DROP_REASONS,
+    recordFanoutCoalesceFlush,
+    ALLOWED_COALESCE_FRAME_TYPES,
     recordSplitBrainDetected,
     ALLOWED_SPLIT_BRAIN_SOURCES,
 };
