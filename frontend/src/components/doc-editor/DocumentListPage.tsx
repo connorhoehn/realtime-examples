@@ -7,14 +7,8 @@ import { useState, useCallback, useMemo } from 'react';
 import {
   PresenceAvatars,
   type PresenceAvatarUser,
+  type PresenceMode,
 } from '@connorhoehn/ui-components/shared';
-
-// ui-components 2.33.0 renamed the avatar row's user shape
-// `PresenceUser` → `PresenceAvatarUser` and stopped exporting the
-// `PresenceMode` alias from ./shared (same 'editor' | 'reviewer' |
-// 'reader' union — derive it structurally).
-type PresenceUser = PresenceAvatarUser;
-type PresenceMode = NonNullable<PresenceAvatarUser['mode']>;
 import NewDocumentModal from './NewDocumentModal';
 import { colors } from '../../constants/styles';
 import { identityToColor } from '../../utils/identity';
@@ -121,12 +115,12 @@ function StatusBadge({ status }: { status: string }) {
 
 /**
  * Project the local `PresenceInfo` shape onto the
- * `@connorhoehn/ui-components` `PresenceUser` shape. Defaults
+ * `@connorhoehn/ui-components` `PresenceAvatarUser` shape. Defaults
  * unknown/missing `mode` to `'editor'` so the pencil badge keeps
  * showing for users without an explicit mode set \u2014 preserves the
  * pre-2.31.0 hand-rolled behaviour.
  */
-function toPresenceUser(u: PresenceInfo): PresenceUser {
+function toPresenceUser(u: PresenceInfo): PresenceAvatarUser {
   const allowed: PresenceMode[] = ['editor', 'reviewer', 'reader'];
   const mode = allowed.includes(u.mode as PresenceMode) ? (u.mode as PresenceMode) : 'editor';
   // Server color wins; fall back to a deterministic local hash so the avatar
