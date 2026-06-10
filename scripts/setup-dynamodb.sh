@@ -195,6 +195,34 @@ ct --table-name "${PREFIX}pipeline-dlq" \
    --key-schema AttributeName=messageId,KeyType=HASH \
    --global-secondary-indexes '[{"IndexName":"failedAt-index","KeySchema":[{"AttributeName":"partitionKey","KeyType":"HASH"},{"AttributeName":"failedAt","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}}]'
 
+# Pipeline image blobs — DdbImageBlobStore (no-cloud-code rule: blob
+# storage is a second DDB table, not S3). TTL handled app-side locally.
+ct --table-name "${PREFIX}pipeline-images" \
+   --attribute-definitions AttributeName=imageId,AttributeType=S \
+   --key-schema AttributeName=imageId,KeyType=HASH
+
+# Vision step results — VisionResultRepository.
+ct --table-name "${PREFIX}pipeline-vision-results" \
+   --attribute-definitions AttributeName=visionId,AttributeType=S AttributeName=pipelineId,AttributeType=S AttributeName=runId,AttributeType=S AttributeName=analyzedAt,AttributeType=S \
+   --key-schema AttributeName=visionId,KeyType=HASH \
+   --global-secondary-indexes '[{"IndexName":"pipeline-time-index","KeySchema":[{"AttributeName":"pipelineId","KeyType":"HASH"},{"AttributeName":"analyzedAt","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}},{"IndexName":"run-time-index","KeySchema":[{"AttributeName":"runId","KeyType":"HASH"},{"AttributeName":"analyzedAt","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}}]'
+
+# LLM-as-judge results — JudgmentRepository (+ rawtext spillover + day
+# aggregates). Mirrors the vision tables' shape.
+ct --table-name "${PREFIX}pipeline-judgments" \
+   --attribute-definitions AttributeName=judgmentId,AttributeType=S AttributeName=pipelineId,AttributeType=S AttributeName=runId,AttributeType=S AttributeName=rubricId,AttributeType=S AttributeName=judgedAt,AttributeType=S \
+   --key-schema AttributeName=judgmentId,KeyType=HASH \
+   --global-secondary-indexes '[{"IndexName":"pipeline-time-index","KeySchema":[{"AttributeName":"pipelineId","KeyType":"HASH"},{"AttributeName":"judgedAt","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}},{"IndexName":"run-time-index","KeySchema":[{"AttributeName":"runId","KeyType":"HASH"},{"AttributeName":"judgedAt","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}},{"IndexName":"rubric-time-index","KeySchema":[{"AttributeName":"rubricId","KeyType":"HASH"},{"AttributeName":"judgedAt","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}}]'
+
+ct --table-name "${PREFIX}pipeline-judgment-rawtext" \
+   --attribute-definitions AttributeName=judgmentId,AttributeType=S \
+   --key-schema AttributeName=judgmentId,KeyType=HASH
+
+ct --table-name "${PREFIX}pipeline-judgment-aggregates" \
+   --attribute-definitions AttributeName=aggregateKey,AttributeType=S AttributeName=pipelineId,AttributeType=S AttributeName=dayBucket,AttributeType=S \
+   --key-schema AttributeName=aggregateKey,KeyType=HASH \
+   --global-secondary-indexes '[{"IndexName":"pipeline-day-index","KeySchema":[{"AttributeName":"pipelineId","KeyType":"HASH"},{"AttributeName":"dayBucket","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}}]'
+
 # Ingest subsystem
 ct --table-name "${PREFIX}ingest-sources" \
    --attribute-definitions AttributeName=sourceId,AttributeType=S \

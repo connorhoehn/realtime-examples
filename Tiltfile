@@ -461,6 +461,10 @@ k8s_yaml(helm(
         # configmaps render env keys from `.{gateway,platformApi}.env`.
         'gateway.env.MESSAGE_QUEUE_URL=http://mq-message-queue:3000',
         'platformApi.env.MESSAGE_QUEUE_URL=http://mq-message-queue:3000',
+        # Vision steps default to the Anthropic SDK transport, which needs
+        # ANTHROPIC_API_KEY. Local-dev pods have no API key — only the
+        # mounted Claude CLI creds — so pin the CLI-spawn transport.
+        'platformApi.env.VISION_CLIENT=cli',
         # Pipeline events in event-catalog are declared transport='signal'
         # (Redis pub/sub). With this flag, gateway runs the Redis-side
         # pipeline-relay alongside MQ, so the events actually reach WS clients.
