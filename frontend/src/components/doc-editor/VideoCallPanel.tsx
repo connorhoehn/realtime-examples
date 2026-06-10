@@ -316,7 +316,10 @@ export default function VideoCallPanel({
                 <div style={{ fontSize: 13, color: '#9ca3af', marginBottom: 12 }}>
                   Start a video call with collaborators on this document.
                 </div>
-                <Button variant="primary" onClick={startCall}>
+                {/* Wrap: Button's onClick passes the MouseEvent (ui-components
+                    2.33.0 typing) and startCall takes an options bag — don't
+                    let the event leak into the options position. */}
+                <Button variant="primary" onClick={() => startCall()}>
                   Start Call
                 </Button>
               </>

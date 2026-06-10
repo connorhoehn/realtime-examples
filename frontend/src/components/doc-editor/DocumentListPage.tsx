@@ -6,9 +6,15 @@
 import { useState, useCallback, useMemo } from 'react';
 import {
   PresenceAvatars,
-  type PresenceUser,
-  type PresenceMode,
+  type PresenceAvatarUser,
 } from '@connorhoehn/ui-components/shared';
+
+// ui-components 2.33.0 renamed the avatar row's user shape
+// `PresenceUser` → `PresenceAvatarUser` and stopped exporting the
+// `PresenceMode` alias from ./shared (same 'editor' | 'reviewer' |
+// 'reader' union — derive it structurally).
+type PresenceUser = PresenceAvatarUser;
+type PresenceMode = NonNullable<PresenceAvatarUser['mode']>;
 import NewDocumentModal from './NewDocumentModal';
 import { colors } from '../../constants/styles';
 import { identityToColor } from '../../utils/identity';

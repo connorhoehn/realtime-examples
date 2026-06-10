@@ -1,0 +1,490 @@
+// frontend/src/providers/HangoutDomainProvider.tsx
+//
+// Hangout / calls domain provider — extracted from AppLayout (Wave C3).
+//
+// Owns every call-domain concern that used to live inline in the AppLayout
+// orchestration hub:
+//   - The global hangout overlay state (which lobby, ring targets, mode).
+//   - The `?joinRoom=<slug>` deep-link → participant session resolution.
+//   - The gateway WS → realtime-modules rooms subscription adapter.
+//   - The persistent hangout-rooms hook (sidebar HangoutRoomsSection data).
+//   - W10 in-call user tracking (call.user-status accumulation).
+//   - W14 call Service Worker registration + Web Push subscription.
+//
+// The app shell reads a deliberately thin bridge (useHangoutDomain):
+// open/openHangout for the header buttons, callUser/callUsers +
+// inCallUserIds for the sidebar, and the rooms-section wiring. The
+// overlay surfaces themselves (<HangoutDomainOverlays/>) are mounted by
+// the shell inside its root container so DOM placement (and inherited
+// typography) is unchanged from the pre-extraction layout.
+
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { joinRoom as apiJoinRoom, RoomApiError, useHangoutRooms } from '@connorhoehn/realtime-modules/client/hangout-rooms';
+import { useWebSocketContext } from '../contexts/WebSocketContext';
+import { useIdentityContext } from '../contexts/IdentityContext';
+import { useToast } from '../components/shared/ToastProvider';
+import { useRoomsSubscription, type UseRoomsSubscriptionResult } from '../hooks/useRoomsSubscription';
+import { PLATFORM_API_URL } from '../utils/platformApi';
+import { HangoutOverlay } from '../components/hangout/HangoutOverlay';
+import { IncomingCallToast } from '../components/hangout/IncomingCallToast';
+import { ResumeCallController } from '../components/hangout/ResumeCallController';
+
+// ---------------------------------------------------------------------------
+// Types
+// ---------------------------------------------------------------------------
+
+// Global hangout overlay — independent of any document, floats over the app
+// shell. Tracks both whether it's open AND which lobby it's for + (optionally)
+// which user it's targeted at:
+//   - The header 📞 Hangout button opens it with lobbyName='global-hangout',
+//     targetUserId=null → ambient broadcast hangout.
+//   - The per-user 📞 button in the sidebar opens it with
+//     lobbyName=`dm:${sorted-ids}`, targetUserId=<that user> → 1:1 ring.
+//   - The IncomingCallToast Join button opens it with the invite's lobbyName,
+//     targetUserId=null (we're the JOINER, not the caller).
+interface HangoutState {
+  open: boolean;
+  lobbyName: string;
+  /** Empty = ambient broadcast; 1-elem = 1:1 ring; N-elem = group call. */
+  targetUserIds: string[];
+  /** Display names paired with targetUserIds — drives "Calling Alice & Bob…"
+   * composition. Empty for ambient/broadcast hangouts. */
+  targetDisplayNames: string[];
+  /** Audio-only on join (no camera). User can flip camera on mid-call. */
+  audioOnly: boolean;
+  /** True when this session is opening because the user clicked Join
+   *  on an IncomingCallToast. Suppresses the broadcast-invite-on-join
+   *  effect so the caller doesn't get re-rung. */
+  isJoiner: boolean;
+  /** 'dm' = direct/broadcast invite path (default for every existing
+   *  call site). 'room' = persistent hangout room — opened from the
+   *  sidebar HangoutRoomsSection, which mints a participant session
+   *  via REST first and then opens the overlay against that lobby. */
+  mode: 'dm' | 'room';
+  /** Server-issued participant id from apiJoinRoom (room mode only). */
+  participantId: string | null;
+}
+
+export type OpenHangout = (
+  lobbyName?: string,
+  targetUserIds?: string[],
+  targetDisplayNames?: string[],
+  audioOnly?: boolean,
+  isJoiner?: boolean,
+  mode?: 'dm' | 'room',
+  participantId?: string | null,
+) => void;
+
+export interface HangoutDomainValue {
+  /** Whether the global hangout overlay is currently open. */
+  hangoutOpen: boolean;
+  openHangout: OpenHangout;
+  /** W10 — userIds currently in a call (drives sidebar in-call indicators). */
+  inCallUserIds: Set<string>;
+  /** Persistent hangout rooms hook result — passed wholesale to the
+   * <HangoutRoomsSection> composite as the `rooms` prop. */
+  hangoutRooms: ReturnType<typeof useHangoutRooms>;
+  /** Per-row live occupancy adapter for <HangoutRoomsSection>. */
+  subscribeRoomsIndex: UseRoomsSubscriptionResult['subscribeRoomsIndex'];
+  /** Participant id to highlight in the rooms section while in a room call. */
+  roomParticipantId: string | undefined;
+  /** Sidebar HangoutRoomsSection "Join" handler. */
+  joinHangoutRoom: (room: { slug?: string }) => Promise<void>;
+  /** Sidebar per-user 📞 handler (1:1 ring or join-in-progress). */
+  callUser: (targetUserId: string, targetName: string) => void;
+  /** Sidebar multi-select group-call handler. */
+  callUsers: (targets: Array<{ userId: string; displayName: string }>) => void;
+}
+
+const HangoutDomainContext = createContext<HangoutDomainValue | null>(null);
+
+export function useHangoutDomain(): HangoutDomainValue {
+  const ctx = useContext(HangoutDomainContext);
+  if (!ctx) throw new Error('useHangoutDomain must be used within <HangoutDomainProvider>');
+  return ctx;
+}
+
+// Internal context — full state for <HangoutDomainOverlays/>. Kept separate
+// so the shell-facing bridge stays minimal.
+interface HangoutInternalValue {
+  hangout: HangoutState;
+  closeHangout: () => void;
+  openHangout: OpenHangout;
+}
+const HangoutInternalContext = createContext<HangoutInternalValue | null>(null);
+
+// ---------------------------------------------------------------------------
+// Provider
+// ---------------------------------------------------------------------------
+
+export function HangoutDomainProvider({ children }: { children: ReactNode }) {
+  const { onMessage } = useWebSocketContext();
+  const { userId, idToken } = useIdentityContext();
+  const { toast } = useToast();
+
+  const [hangout, setHangout] = useState<HangoutState>({
+    open: false,
+    lobbyName: 'global-hangout',
+    targetUserIds: [],
+    targetDisplayNames: [],
+    audioOnly: false,
+    isJoiner: false,
+    mode: 'dm',
+    participantId: null,
+  });
+
+  const openHangout = useCallback<OpenHangout>((
+    lobbyName = 'global-hangout',
+    targetUserIds = [],
+    targetDisplayNames = [],
+    audioOnly = false,
+    isJoiner = false,
+    mode = 'dm',
+    participantId = null,
+  ) => setHangout({ open: true, lobbyName, targetUserIds, targetDisplayNames, audioOnly, isJoiner, mode, participantId }), []);
+
+  // Stable so HangoutOverlay's error/auto-close useEffect doesn't re-fire
+  // on every parent re-render (B2 — hub#968).
+  const closeHangout = useCallback(
+    () => setHangout(prev => ({ ...prev, open: false })),
+    [],
+  );
+
+  // /rooms → "Join" deep-link: when the URL carries `?joinRoom=<slug>`,
+  // resolve a participant session and open the hangout overlay. The
+  // RoomsPage navigates here via `/?joinRoom=<slug>` so the user lands
+  // back in the main app shell. joinedSlugRef guards against re-entry
+  // on re-renders / token refreshes.
+  const joinedSlugRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!idToken) return;
+    const params = new URLSearchParams(window.location.search);
+    const slug = params.get('joinRoom');
+    if (!slug || joinedSlugRef.current === slug) return;
+    joinedSlugRef.current = slug;
+    // Clear the param so a refresh doesn't re-trigger the join.
+    history.replaceState(null, '', '/');
+    void apiJoinRoom(
+      { baseUrl: PLATFORM_API_URL, getAuthToken: () => idToken },
+      slug,
+    )
+      .then((result) => {
+        // NOTE: result.token + result.sessionId are intentionally dropped.
+        // HangoutOverlay re-mints via useVideoCall.startCall against the
+        // same lobby — LVS keys by lobbyName so we converge on the same
+        // channel. Threading the token through would skip a round-trip
+        // but requires extending useVideoCall to accept pre-minted
+        // creds — separate follow-up.
+        openHangout(
+          `room:${slug}`,
+          [],
+          [],
+          result.room.settings.audioOnly,
+          true /* isJoiner — no invite ring for room joins */,
+          'room',
+          result.participantId,
+        );
+      })
+      .catch((err) => {
+        // Surface the failure. Prior to 2026-06-05 this was a silent
+        // console.warn, which left users on a share URL pasted to a
+        // never-created room with no feedback at all — the hangout
+        // overlay just never opened. The 404 / 410 cases are by far
+        // the most common (room slug doesn't exist, room archived),
+        // so we split them out with actionable copy.
+        if (err instanceof RoomApiError) {
+          if (err.status === 404) {
+            toast(
+              `That room link isn't valid anymore — the host may not have created it yet, or the room has been deleted.`,
+              { type: 'error', durationMs: 8000 },
+            );
+          } else if (err.status === 410) {
+            toast(`That room has been archived — ask the host to create a new one.`, {
+              type: 'error',
+              durationMs: 8000,
+            });
+          } else if (err.status === 401 || err.status === 403) {
+            toast(`You don't have access to that room.`, { type: 'error', durationMs: 6000 });
+          } else {
+            toast(`Couldn't join the room (HTTP ${err.status}). Try again in a moment.`, {
+              type: 'error',
+              durationMs: 6000,
+            });
+          }
+        } else {
+          toast(`Couldn't reach the room service. Check your network and try again.`, {
+            type: 'error',
+            durationMs: 6000,
+          });
+        }
+        console.warn('[hangout-rooms] joinRoom (deep-link) failed', err);
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [idToken]);
+
+  // Gateway WS → realtime-modules adapter. One subscribe-index on mount;
+  // returned callbacks drive useHangoutRooms (room.created/updated/
+  // archived) and useRoomOccupancy (per-row live counts) without
+  // adding new context layers.
+  const roomsSubscription = useRoomsSubscription();
+
+  // Persistent hangout rooms (sidebar-driven, distinct from chat-room
+  // `useRooms`). Hook returns { rooms, isLoading, error, refetch,
+  // createRoom, archiveRoom, joinRoom } — passed wholesale to the
+  // <HangoutRoomsSection> composite as the `rooms` prop. `ws` wires
+  // gateway-pushed lifecycle events into the local list.
+  const hangoutRooms = useHangoutRooms({
+    baseUrl: PLATFORM_API_URL,
+    getAuthToken: () => idToken ?? '',
+    ws: roomsSubscription.subscribeRoomEvents,
+  });
+
+  // W10 — track which userIds are currently in a call. HangoutSession
+  // broadcasts call.user-status when joining/leaving; we accumulate
+  // here and pass down to the sidebar as a Set so user rows can show
+  // an in-call indicator + click-to-join the existing lobby.
+  const [inCallUserIds, setInCallUserIds] = useState<Map<string, { lobbyName: string; callId: string }>>(new Map());
+  // W10 — stable Set memo for the sidebar's has() lookups.
+  const inCallUserIdSet = useMemo(() => new Set(inCallUserIds.keys()), [inCallUserIds]);
+
+  // W14 — register the call Service Worker on mount + subscribe to
+  // Web Push when an idToken is available. No-op when SW isn't
+  // supported (older Safari) or VITE_WEB_PUSH_VAPID_PUBLIC_KEY is
+  // unset. The SW handles two paths: push notification for incoming
+  // calls (shows native banner even when tab is inactive) and
+  // tab-close end-session keepalive.
+  useEffect(() => {
+    if (!idToken) return;
+    let cancelled = false;
+    void import('../lib/call-sw').then(({ initCallSw }) => initCallSw())
+      .then((handle) => {
+        if (cancelled || !handle.active) return;
+        // Listen for SW message → user clicked "Join" on a push
+        // notification. Open the hangout against the embedded callId.
+        const onSwMessage = (ev: MessageEvent) => {
+          if (ev.data?.type === 'call-join' && ev.data.callId) {
+            // Re-use existing openHangout (broadcast lobby — receiver
+            // will join via callId match in the IncomingCallToast path).
+            // For now this is a soft routing — open the global hangout.
+            // A future iteration could include lobbyName in the push
+            // payload and call openHangout(lobbyName, ...) directly.
+            openHangout();
+          }
+        };
+        if (typeof navigator !== 'undefined' && navigator.serviceWorker) {
+          navigator.serviceWorker.addEventListener('message', onSwMessage);
+        }
+        void handle.subscribePush(idToken);
+      })
+      .catch((e) => console.warn('[call-sw] init failed', e));
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [idToken]);
+
+  useEffect(() => {
+    if (!onMessage) return;
+    const unregister = onMessage((msg) => {
+      if ((msg as unknown as { type?: string }).type !== 'call') return;
+      const m = msg as unknown as { type: string; action?: string; data?: Record<string, unknown> };
+      if (m.action !== 'user-status') return;
+      const data = m.data ?? {};
+      const targetUserId = typeof data.userId === 'string' ? data.userId : null;
+      if (!targetUserId) return;
+      setInCallUserIds((prev) => {
+        const next = new Map(prev);
+        if (data.inCall === true) {
+          next.set(targetUserId, {
+            lobbyName: typeof data.lobbyName === 'string' ? data.lobbyName : '',
+            callId: typeof data.callId === 'string' ? data.callId : '',
+          });
+        } else {
+          next.delete(targetUserId);
+        }
+        return next;
+      });
+    });
+    return unregister;
+  }, [onMessage]);
+
+  // Sidebar HangoutRoomsSection "Join" handler.
+  const joinHangoutRoom = useCallback(async (room: { slug?: string }) => {
+    // Defensive: the realtime-modules hook has emitted
+    // malformed rooms in the wild (slug undefined → 404 at
+    // /api/rooms/undefined/join). Refuse early with a toast
+    // rather than firing a doomed request.
+    if (!room?.slug) {
+      toast('Cannot join room: missing slug', { type: 'error' });
+      return;
+    }
+    try {
+      const result = await apiJoinRoom(
+        { baseUrl: PLATFORM_API_URL, getAuthToken: () => idToken ?? '' },
+        room.slug,
+      );
+      openHangout(
+        `room:${room.slug}`,
+        [],
+        [],
+        result.room.settings.audioOnly,
+        true /* isJoiner — no invite ring for room joins */,
+        'room',
+        result.participantId,
+      );
+    } catch (err) {
+      console.warn('[hangout-rooms] joinRoom failed', err);
+      toast(
+        err instanceof Error ? err.message : 'Failed to join room',
+        { type: 'error' },
+      );
+    }
+  }, [idToken, openHangout, toast]);
+
+  const callUser = useCallback((targetUserId: string, targetName: string) => {
+    // Both ends compute the same deterministic lobby name so
+    // findOrCreate puts them in the same SFU channel.
+    const me = userId;
+    if (!me) return;
+    // W10 — if the target is already in a call, jump into
+    // THEIR lobby instead of computing a fresh dm: one.
+    // Lets you "join Alice's call in progress" with one
+    // click. In this case we're the JOINER (not initiating
+    // a fresh ring), so set isJoiner=true to suppress the
+    // broadcast-invite-on-join effect — without it, every
+    // tab of the target user (including the one already in
+    // the call) gets a fresh "Incoming call" toast and the
+    // in-call tab rings for a call it's already in.
+    const inCall = inCallUserIds.get(targetUserId);
+    if (inCall) {
+      openHangout(inCall.lobbyName, [], [], false, true /* isJoiner */);
+      return;
+    }
+    const lobbyName = `dm:${[me, targetUserId].sort().join(':')}`;
+    openHangout(lobbyName, [targetUserId], [targetName]);
+  }, [userId, inCallUserIds, openHangout]);
+
+  const callUsers = useCallback((targets: Array<{ userId: string; displayName: string }>) => {
+    // Group call from the multi-select pill. Deterministic lobby
+    // name so every callee's findOrCreate hits the same channel.
+    const me = userId;
+    if (!me || targets.length === 0) return;
+    const ids = targets.map(t => t.userId);
+    const lobbyName = `dm:${[me, ...ids].sort().join(':')}`;
+    openHangout(lobbyName, ids, targets.map(t => t.displayName));
+  }, [userId, openHangout]);
+
+  const roomParticipantId =
+    hangout.open && hangout.mode === 'room' ? hangout.participantId ?? undefined : undefined;
+
+  const bridge = useMemo<HangoutDomainValue>(() => ({
+    hangoutOpen: hangout.open,
+    openHangout,
+    inCallUserIds: inCallUserIdSet,
+    hangoutRooms,
+    subscribeRoomsIndex: roomsSubscription.subscribeRoomsIndex,
+    roomParticipantId,
+    joinHangoutRoom,
+    callUser,
+    callUsers,
+  }), [
+    hangout.open,
+    openHangout,
+    inCallUserIdSet,
+    hangoutRooms,
+    roomsSubscription.subscribeRoomsIndex,
+    roomParticipantId,
+    joinHangoutRoom,
+    callUser,
+    callUsers,
+  ]);
+
+  const internal = useMemo<HangoutInternalValue>(
+    () => ({ hangout, closeHangout, openHangout }),
+    [hangout, closeHangout, openHangout],
+  );
+
+  return (
+    <HangoutDomainContext.Provider value={bridge}>
+      <HangoutInternalContext.Provider value={internal}>
+        {children}
+      </HangoutInternalContext.Provider>
+    </HangoutDomainContext.Provider>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Overlay surfaces — mounted by the shell inside its root container
+// ---------------------------------------------------------------------------
+
+/**
+ * The hangout overlay + incoming-call toast + resume-call dialog. Mounted
+ * by AppLayout inside its root container (same DOM placement as before the
+ * Wave C3 extraction) — all three are fixed-position surfaces that float
+ * over the app shell and survive route changes.
+ */
+export function HangoutDomainOverlays() {
+  const internal = useContext(HangoutInternalContext);
+  if (!internal) throw new Error('HangoutDomainOverlays must be used within <HangoutDomainProvider>');
+  const { hangout, closeHangout, openHangout } = internal;
+  const { sendMessage, onMessage } = useWebSocketContext();
+  const { userId, idToken } = useIdentityContext();
+  const { toast } = useToast();
+
+  return (
+    <>
+      {/* Free-floating hangout widget — survives route changes because it's
+          mounted at the AppLayout level. lobbyName + targetUserId vary per
+          trigger: header button = global broadcast; sidebar 📞 = direct DM;
+          banner Join = whichever lobby the inviter is in. */}
+      {/* `mode` is threaded through to switch DM ringing semantics off for
+          persistent room sessions — the other agent owns the HangoutOverlay
+          changes. We forward it via an extra-props spread so the consumer
+          contract is in place even if the outer HangoutOverlayProps hasn't
+          yet been extended (the inner HangoutSession already accepts it). */}
+      <HangoutOverlay
+        open={hangout.open}
+        onClose={closeHangout}
+        sendMessage={sendMessage}
+        onMessage={onMessage}
+        lobbyName={hangout.lobbyName}
+        targetUserIds={hangout.targetUserIds}
+        targetDisplayNames={hangout.targetDisplayNames}
+        audioOnly={hangout.audioOnly}
+        isJoiner={hangout.isJoiner}
+        onCalleeNoAnswer={(label) => toast(`${label || 'They'} didn't answer`, { type: 'info' })}
+        onCalleeDeclined={(label) => toast(`${label || 'They'} declined`, { type: 'info' })}
+        onSessionError={(msg) => {
+          // Friendlier wording for the common case.
+          const friendly = msg.includes('getUserMedia')
+            ? 'Camera or microphone access denied. Check browser permissions.'
+            : msg;
+          toast(friendly, { type: 'error' });
+        }}
+        {...({ mode: hangout.mode } as { mode?: 'dm' | 'room' })}
+      />
+
+      {/* Incoming-call banner — listens for `service:'call'` invites. Click
+          Join opens HangoutOverlay against the invite's lobby (findOrCreate
+          drops the joiner into the SAME SFU channel as the caller). */}
+      <IncomingCallToast
+        onMessage={onMessage}
+        sendMessage={sendMessage}
+        localUserId={userId}
+        onJoin={(lobbyName) => openHangout(lobbyName, [] /* we're joining, not calling */, [], false, true /* isJoiner */)}
+      />
+
+      {/* Resume-call-on-refresh dialog. Hook fetches GET /api/calls/active on
+          mount; when the gateway reports an in-flight call session the user
+          was part of (typical case: page refresh / tab crash mid-call) we
+          surface this prompt offering a one-click rejoin via the existing
+          openHangout flow. Self-dismisses if the user accepts via the
+          normal IncomingCallToast path. */}
+      <ResumeCallController
+        idToken={idToken}
+        userId={userId}
+        onMessage={onMessage}
+        openHangout={openHangout}
+        hangoutOpen={hangout.open}
+      />
+    </>
+  );
+}
