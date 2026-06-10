@@ -1110,18 +1110,31 @@ export function useRetryFromStep(): (nodeId: string) => Promise<void> {
  */
 export function useLatestStepForNode(nodeId: string): StepExecution | null {
   const ctx = useContext(PipelineRunsContext);
-  return useMemo(() => {
-    if (!ctx) return null;
-    let latest: StepExecution | null = null;
-    let latestStartedAt = '';
-    for (const run of Object.values(ctx.runs)) {
-      const step = run.steps[nodeId];
-      if (!step) continue;
-      if (run.startedAt > latestStartedAt) {
-        latest = step;
-        latestStartedAt = run.startedAt;
-      }
+  return useMemo(
+    () => (ctx ? latestStepForNode(ctx.runs, nodeId) : null),
+    [ctx, nodeId],
+  );
+}
+
+/**
+ * Pure fold behind `useLatestStepForNode` — exported so the ui-components
+ * host-injection seam (NodeRuntimeBridge) can reuse the exact same lookup
+ * without going through the hook. See the hook's doc comment for the
+ * "most recent" semantics.
+ */
+export function latestStepForNode(
+  runs: Record<string, PipelineRun>,
+  nodeId: string,
+): StepExecution | null {
+  let latest: StepExecution | null = null;
+  let latestStartedAt = '';
+  for (const run of Object.values(runs)) {
+    const step = run.steps[nodeId];
+    if (!step) continue;
+    if (run.startedAt > latestStartedAt) {
+      latest = step;
+      latestStartedAt = run.startedAt;
     }
-    return latest;
-  }, [ctx, nodeId]);
+  }
+  return latest;
 }

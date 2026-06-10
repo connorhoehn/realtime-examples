@@ -60,6 +60,7 @@ import ImagePickerInput from './ImagePickerInput';
 import type { UploadedImage } from '../../lib/imageUpload';
 import { imageDisplayUrl, uploadImage, uploadImageFromUrl } from '../../lib/imageUpload';
 import { PipelineEditorServicesProvider } from '@connorhoehn/ui-components/pipelines';
+import { NodeRuntimeBridge } from './context/NodeRuntimeBridge';
 import {
   applyPatch,
   revertPatch,
@@ -408,17 +409,19 @@ export default function PipelineEditorPage() {
   }
 
   return (
-    <PipelineEditorServicesProvider
-      services={{
-        getImageUrl: imageDisplayUrl,
-        uploadImage: (input) =>
-          input instanceof File ? uploadImage(input) : uploadImageFromUrl(input.url),
-      }}
-    >
-      <PipelineEditorProvider pipelineId={pipelineId}>
-        <EditorFrame pipelineId={pipelineId} />
-      </PipelineEditorProvider>
-    </PipelineEditorServicesProvider>
+    <NodeRuntimeBridge>
+      <PipelineEditorServicesProvider
+        services={{
+          getImageUrl: imageDisplayUrl,
+          uploadImage: (input) =>
+            input instanceof File ? uploadImage(input) : uploadImageFromUrl(input.url),
+        }}
+      >
+        <PipelineEditorProvider pipelineId={pipelineId}>
+          <EditorFrame pipelineId={pipelineId} />
+        </PipelineEditorProvider>
+      </PipelineEditorServicesProvider>
+    </NodeRuntimeBridge>
   );
 }
 
