@@ -18,8 +18,7 @@
 import { useMemo } from 'react';
 
 import type { PipelineWireEvent, PipelineEventMap } from '../../../types/pipeline';
-import type { NodeExecutionState } from '../nodes/BaseNode';
-import type { EdgeState } from '../canvas/edges/AnimatedEdge';
+import type { NodeExecutionState, EdgeState } from '@connorhoehn/ui-components/pipelines';
 import type { ReplayDriver } from './useReplayDriver';
 
 // ---------------------------------------------------------------------------

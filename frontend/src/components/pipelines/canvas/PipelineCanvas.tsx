@@ -27,7 +27,8 @@ import { usePipelineEditor } from '../context/PipelineEditorContext';
 import { isValidHandleConnection } from '../validation/handleCompatibility';
 import { nodeTypes as registeredNodeTypes } from '../nodes';
 import { colors } from '../../../constants/styles';
-import AnimatedEdge from './edges/AnimatedEdge';
+import { AnimatedEdge } from '@connorhoehn/ui-components/pipelines';
+import { payloadForEdge } from './edgePayload';
 import QuickInsertPopover from './QuickInsertPopover';
 import { useDevEditorBridge } from '../dev/useDevEditorBridge';
 import { useCanvasKeyboard } from './useCanvasKeyboard';
@@ -380,6 +381,54 @@ function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdge
     [edges, virtuals.edges],
   );
 
+  // -------------------------------------------------------------------------
+  // Edge payload/volume decoration (NODE-VISUALS-AUDIT §3.4, Wave B3).
+  //
+  // Derived at render time — NEVER persisted into the saved definition —
+  // so existing saved pipelines get typed edges for free:
+  //   - `payload` from the source node type + sourceHandle (edgePayload.ts).
+  //     Virtual scatter-arm nodes carry `data.nodeType`, so arm-internal
+  //     edges resolve their payload the same way as canonical ones.
+  //   - `volume` (×N pill + width scaling) on the canonical out-edges of
+  //     fan-out sources: the live run's arm count when known
+  //     (useScatterChildren.armCounts), else image:generate's configured
+  //     numImages. Virtual scatter→arm edges each carry ONE item, so they
+  //     never get volume.
+  // -------------------------------------------------------------------------
+  const nodeTypeById = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const n of mergedNodes) {
+      const t = (n.data as { nodeType?: string } | undefined)?.nodeType ?? n.type;
+      if (t) m.set(n.id, t);
+    }
+    return m;
+  }, [mergedNodes]);
+
+  const designFanout = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const n of definition?.nodes ?? []) {
+      if (n.type !== 'image:generate') continue;
+      const num = (n.data as { numImages?: number }).numImages;
+      if (typeof num === 'number' && num >= 2) m.set(n.id, num);
+    }
+    return m;
+  }, [definition]);
+
+  const decoratedEdges = useMemo<Edge[]>(
+    () =>
+      mergedEdges.map((e) => {
+        const data = (e.data ?? {}) as Record<string, unknown>;
+        const payload = payloadForEdge(nodeTypeById.get(e.source), e.sourceHandle);
+        const volume =
+          data.virtual === true || e.sourceHandle === 'error'
+            ? undefined
+            : virtuals.armCounts.get(e.source) ?? designFanout.get(e.source);
+        if (data.payload === payload && data.volume === volume) return e;
+        return { ...e, data: { ...data, payload, volume } };
+      }),
+    [mergedEdges, nodeTypeById, designFanout, virtuals.armCounts],
+  );
+
   const handleNodesChange = useCallback(
     (changes: NodeChange[]) => {
       // Suppress virtual-node changes BEFORE they reach RF's local state —
@@ -647,7 +696,7 @@ function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdge
       <style>{controlsStyleOverrides}</style>
       <ReactFlow
         nodes={mergedNodes}
-        edges={mergedEdges}
+        edges={decoratedEdges}
         nodeTypes={resolvedNodeTypes}
         edgeTypes={edgeTypes}
         onNodesChange={handleNodesChange}

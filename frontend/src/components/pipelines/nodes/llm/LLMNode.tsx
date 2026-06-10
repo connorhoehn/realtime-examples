@@ -7,7 +7,12 @@
 
 import { useState, type CSSProperties } from 'react';
 import { Handle, Position, type NodeProps, type Node } from '@xyflow/react';
-import BaseNode, { type NodeExecutionState } from '../BaseNode';
+import {
+  BaseNode,
+  categoryFor,
+  portCls,
+  type NodeExecutionState,
+} from '@connorhoehn/ui-components/pipelines';
 import type { LLMNodeData } from '../../../../types/pipeline';
 import { colors } from '../../../../constants/styles';
 import { useRetryFromStep, useLatestStepForNode } from '../../context/PipelineRunsContext';
@@ -173,16 +178,6 @@ export default function LLMNode(props: NodeProps<LLMFlowNode>) {
   const responseInfo = liveResponse ?? data._llmResponse;
   const footer = responseInfo ? <ResponseFooter info={responseInfo} /> : undefined;
 
-  const targetHandleStyle: CSSProperties = {
-    background: colors.borderEmphasis, width: 10, height: 10,
-  };
-  const outHandleStyle: CSSProperties = {
-    background: colors.borderEmphasis, width: 10, height: 10, top: '40%',
-  };
-  const errorHandleStyle: CSSProperties = {
-    background: colors.state.failed, width: 10, height: 10, top: '60%',
-  };
-
   // Build a descriptive aria-label for screen readers — type + model + a
   // truncated peek at the system prompt. Keep ~120 chars max so AT users
   // aren't slowed down by repeated long announcements.
@@ -197,6 +192,7 @@ export default function LLMNode(props: NodeProps<LLMFlowNode>) {
       icon="🧠"
       subtitle={data.model || data.provider}
       state={state}
+      category={categoryFor('llm')}
       body={body}
       footer={footer}
       selected={selected}
@@ -205,9 +201,9 @@ export default function LLMNode(props: NodeProps<LLMFlowNode>) {
       hasBreakpoint={data._hasBreakpoint}
       pausedAtBreakpoint={data._pausedAtBreakpoint}
     >
-      <Handle type="target" position={Position.Left}  id="in"    style={targetHandleStyle} />
-      <Handle type="source" position={Position.Right} id="out"   style={outHandleStyle} />
-      <Handle type="source" position={Position.Right} id="error" style={errorHandleStyle} />
+      <Handle type="target" position={Position.Left}  id="in"    className={portCls('data')} />
+      <Handle type="source" position={Position.Right} id="out"   className={portCls('text')}  style={{ top: '40%' }} />
+      <Handle type="source" position={Position.Right} id="error" className={portCls('error')} style={{ top: '60%' }} />
     </BaseNode>
   );
 }

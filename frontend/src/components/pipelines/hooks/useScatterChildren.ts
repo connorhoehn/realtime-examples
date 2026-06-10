@@ -56,6 +56,14 @@ export interface ScatterChildrenResult {
   virtualNodeIds: ReadonlySet<string>;
   /** Set of virtual edge ids — same filtering rationale as virtualNodeIds. */
   virtualEdgeIds: ReadonlySet<string>;
+  /**
+   * Live fan-out arm count per scatter-source node id (scatter /
+   * image:generate / image:variation), derived from the latest run touching
+   * that scatter's template. Consumed by the canvas edge decoration to set
+   * `data.volume` (×N pill + width scaling) on the canonical out-edges.
+   * Only populated when a run with ≥1 arm exists.
+   */
+  armCounts: ReadonlyMap<string, number>;
 }
 
 const EMPTY: ScatterChildrenResult = {
@@ -63,6 +71,7 @@ const EMPTY: ScatterChildrenResult = {
   edges: [],
   virtualNodeIds: new Set<string>(),
   virtualEdgeIds: new Set<string>(),
+  armCounts: new Map<string, number>(),
 };
 
 /**
@@ -271,6 +280,7 @@ export function useScatterChildren(
     const edges: Edge[] = [];
     const virtualNodeIds = new Set<string>();
     const virtualEdgeIds = new Set<string>();
+    const armCounts = new Map<string, number>();
 
     for (const scatter of definition.nodes) {
       if (!isScatterSource(scatter)) continue;
@@ -313,6 +323,7 @@ export function useScatterChildren(
 
       const arms = collectArmIndices(run, templateIds);
       if (arms.length === 0) continue;
+      armCounts.set(scatter.id, arms.length);
 
       // Compute template depth (longest path from a root) so each lane
       // can position nodes left-to-right.
@@ -387,7 +398,7 @@ export function useScatterChildren(
       }
     }
 
-    return { nodes, edges, virtualNodeIds, virtualEdgeIds };
+    return { nodes, edges, virtualNodeIds, virtualEdgeIds, armCounts };
     // The fingerprint guards re-derivation; deps include only stable refs.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fp]);

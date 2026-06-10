@@ -7,7 +7,12 @@
 
 import type { CSSProperties } from 'react';
 import { Handle, Position, type NodeProps, type Node } from '@xyflow/react';
-import BaseNode, { type NodeExecutionState } from '../BaseNode';
+import {
+  BaseNode,
+  categoryFor,
+  portCls,
+  type NodeExecutionState,
+} from '@connorhoehn/ui-components/pipelines';
 import type { ForkNodeData } from '../../../../types/pipeline';
 import { colors } from '../../../../constants/styles';
 import { useRetryFromStep, useLatestStepForNode } from '../../context/PipelineRunsContext';
@@ -19,8 +24,6 @@ type ForkData = ForkNodeData & {
 } & Record<string, unknown>;
 
 type ForkFlowNode = Node<ForkData, 'fork'>;
-
-const BRANCH_HANDLE_COLOR = '#2563eb'; // blue per §18.4.4 handles spec
 
 export default function ForkNode(props: NodeProps<ForkFlowNode>) {
   const { id, data, selected } = props;
@@ -39,10 +42,6 @@ export default function ForkNode(props: NodeProps<ForkFlowNode>) {
     return custom && custom.trim().length > 0 ? custom : `branch ${i}`;
   });
 
-  const inHandle: CSSProperties = {
-    background: colors.borderEmphasis, width: 10, height: 10,
-  };
-
   const labelListStyle: CSSProperties = {
     margin: 0, padding: 0, listStyle: 'none',
     display: 'flex', flexDirection: 'column', gap: 2,
@@ -58,6 +57,7 @@ export default function ForkNode(props: NodeProps<ForkFlowNode>) {
       icon="⑂"
       subtitle={`${count} branches`}
       state={state}
+      category={categoryFor('fork')}
       body={
         <ul style={labelListStyle}>
           {labels.map((label, i) => (
@@ -70,22 +70,18 @@ export default function ForkNode(props: NodeProps<ForkFlowNode>) {
       hasBreakpoint={data._hasBreakpoint}
       pausedAtBreakpoint={data._pausedAtBreakpoint}
     >
-      <Handle type="target" position={Position.Left} id="in" style={inHandle} />
+      <Handle type="target" position={Position.Left} id="in" className={portCls('data')} />
       {labels.map((_label, i) => {
         // Evenly spaced in the vertical axis (leave 0% and 100% as margins).
         const pct = ((i + 1) / (count + 1)) * 100;
-        const style: CSSProperties = {
-          background: BRANCH_HANDLE_COLOR,
-          width: 10, height: 10,
-          top: `${pct}%`,
-        };
         return (
           <Handle
             key={i}
             type="source"
             position={Position.Right}
             id={`branch-${i}`}
-            style={style}
+            className={portCls('control')}
+            style={{ top: `${pct}%` }}
           />
         );
       })}

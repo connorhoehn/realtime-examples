@@ -6,7 +6,12 @@
 
 import type { CSSProperties } from 'react';
 import { Handle, Position, type NodeProps, type Node } from '@xyflow/react';
-import BaseNode, { type NodeExecutionState } from '../BaseNode';
+import {
+  BaseNode,
+  categoryFor,
+  portCls,
+  type NodeExecutionState,
+} from '@connorhoehn/ui-components/pipelines';
 import type { TransformNodeData } from '../../../../types/pipeline';
 import { colors } from '../../../../constants/styles';
 import { useRetryFromStep, useLatestStepForNode } from '../../context/PipelineRunsContext';
@@ -50,23 +55,20 @@ export default function TransformNode(props: NodeProps<TransformFlowNode>) {
     whiteSpace: 'nowrap',
   };
 
-  const handleStyle: CSSProperties = {
-    background: colors.borderEmphasis, width: 10, height: 10,
-  };
-
   return (
     <BaseNode
       icon="✨"
       subtitle={data.transformType}
       state={state}
+      category={categoryFor('transform')}
       body={<span style={exprStyle}>{snippet(data.expression)}</span>}
       selected={selected}
       onRetry={onRetry}
       hasBreakpoint={data._hasBreakpoint}
       pausedAtBreakpoint={data._pausedAtBreakpoint}
     >
-      <Handle type="target" position={Position.Left}  id="in"  style={handleStyle} />
-      <Handle type="source" position={Position.Right} id="out" style={handleStyle} />
+      <Handle type="target" position={Position.Left}  id="in"  className={portCls('data')} />
+      <Handle type="source" position={Position.Right} id="out" className={portCls('data')} />
     </BaseNode>
   );
 }

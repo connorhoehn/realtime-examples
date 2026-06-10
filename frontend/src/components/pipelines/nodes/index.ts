@@ -18,6 +18,15 @@ import ApprovalNode from './approval/ApprovalNode';
 
 // Phase 1 migration — image-source, image:save, scatter re-imported from ui-components.
 // Phase 2b+2c migration — all remaining image pipeline nodes re-imported from ui-components.
+// Node-visuals (2026-06-10, ui-components v2.33.0): BaseNode + categoryFor +
+// portCls now come from ui-components. The 8 canonical node components
+// (trigger/llm/transform/condition/action/fork/join/approval) stay LOCAL on
+// purpose: they read live execution state from the gateway's own
+// PipelineRunsContext (./context/PipelineRunsContext). The ui-components
+// copies subscribe to ui-components' bundled PipelineRunsContext, which has
+// no provider mounted in this app — importing them would freeze node faces
+// at 'idle' during live runs. They consume the shared visual system
+// (BaseNode category prop + portCls handles) instead.
 import {
   ImageSourceNode,
   SaveNode,
@@ -70,7 +79,7 @@ export {
   EditPromptNode,
 };
 
-export { default as BaseNode, type NodeExecutionState } from './BaseNode';
+export { BaseNode, type NodeExecutionState } from '@connorhoehn/ui-components/pipelines';
 
 export const nodeTypes = {
   trigger:                      TriggerNode,

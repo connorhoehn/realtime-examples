@@ -4,11 +4,14 @@
 // the action type; body is a one-line description derived from config.
 // See PIPELINES_PLAN.md §5.5 / §18.4.4 / §19.12.
 
-import type { CSSProperties } from 'react';
 import { Handle, Position, type NodeProps, type Node } from '@xyflow/react';
-import BaseNode, { type NodeExecutionState } from '../BaseNode';
+import {
+  BaseNode,
+  categoryFor,
+  portCls,
+  type NodeExecutionState,
+} from '@connorhoehn/ui-components/pipelines';
 import type { ActionNodeData } from '../../../../types/pipeline';
-import { colors } from '../../../../constants/styles';
 import { useRetryFromStep, useLatestStepForNode } from '../../context/PipelineRunsContext';
 
 type ActionData = ActionNodeData & {
@@ -58,30 +61,21 @@ export default function ActionNode(props: NodeProps<ActionFlowNode>) {
   const retry = useRetryFromStep();
   const onRetry = state === 'failed' ? () => retry(id) : undefined;
 
-  const inHandle: CSSProperties = {
-    background: colors.borderEmphasis, width: 10, height: 10,
-  };
-  const outHandle: CSSProperties = {
-    background: colors.borderEmphasis, width: 10, height: 10, top: '40%',
-  };
-  const errorHandle: CSSProperties = {
-    background: colors.state.failed, width: 10, height: 10, top: '60%',
-  };
-
   return (
     <BaseNode
       icon="⚡"
       subtitle={data.actionType}
       state={state}
+      category={categoryFor('action')}
       body={<span style={{ fontStyle: 'italic' }}>{describe(data)}</span>}
       selected={selected}
       onRetry={onRetry}
       hasBreakpoint={data._hasBreakpoint}
       pausedAtBreakpoint={data._pausedAtBreakpoint}
     >
-      <Handle type="target" position={Position.Left}  id="in"    style={inHandle} />
-      <Handle type="source" position={Position.Right} id="out"   style={outHandle} />
-      <Handle type="source" position={Position.Right} id="error" style={errorHandle} />
+      <Handle type="target" position={Position.Left}  id="in"    className={portCls('data')} />
+      <Handle type="source" position={Position.Right} id="out"   className={portCls('data')}  style={{ top: '40%' }} />
+      <Handle type="source" position={Position.Right} id="error" className={portCls('error')} style={{ top: '60%' }} />
     </BaseNode>
   );
 }

@@ -6,7 +6,12 @@
 
 import type { CSSProperties } from 'react';
 import { Handle, Position, type NodeProps, type Node } from '@xyflow/react';
-import BaseNode, { type NodeExecutionState } from '../BaseNode';
+import {
+  BaseNode,
+  categoryFor,
+  portCls,
+  type NodeExecutionState,
+} from '@connorhoehn/ui-components/pipelines';
 import type { ConditionNodeData } from '../../../../types/pipeline';
 import { colors } from '../../../../constants/styles';
 import { useRetryFromStep, useLatestStepForNode } from '../../context/PipelineRunsContext';
@@ -50,30 +55,21 @@ export default function ConditionNode(props: NodeProps<ConditionFlowNode>) {
     whiteSpace: 'nowrap',
   };
 
-  const inHandle: CSSProperties = {
-    background: colors.borderEmphasis, width: 10, height: 10,
-  };
-  const trueHandle: CSSProperties = {
-    background: colors.state.completed, width: 10, height: 10, top: '40%',
-  };
-  const falseHandle: CSSProperties = {
-    background: colors.state.awaiting, width: 10, height: 10, top: '60%',
-  };
-
   return (
     <BaseNode
       icon="❓"
       subtitle={data.label || 'condition'}
       state={state}
+      category={categoryFor('condition')}
       body={<span style={exprStyle}>{snippet(data.expression)}</span>}
       selected={selected}
       onRetry={onRetry}
       hasBreakpoint={data._hasBreakpoint}
       pausedAtBreakpoint={data._pausedAtBreakpoint}
     >
-      <Handle type="target" position={Position.Left}  id="in"    style={inHandle} />
-      <Handle type="source" position={Position.Right} id="true"  style={trueHandle} />
-      <Handle type="source" position={Position.Right} id="false" style={falseHandle} />
+      <Handle type="target" position={Position.Left}  id="in"    className={portCls('data')} />
+      <Handle type="source" position={Position.Right} id="true"  className={portCls('control')} style={{ top: '40%' }} />
+      <Handle type="source" position={Position.Right} id="false" className={portCls('control')} style={{ top: '60%' }} />
     </BaseNode>
   );
 }

@@ -7,7 +7,12 @@
 
 import type { CSSProperties } from 'react';
 import { Handle, Position, type NodeProps, type Node } from '@xyflow/react';
-import BaseNode, { type NodeExecutionState } from '../BaseNode';
+import {
+  BaseNode,
+  categoryFor,
+  portCls,
+  type NodeExecutionState,
+} from '@connorhoehn/ui-components/pipelines';
 import type { ApprovalNodeData, Approver } from '../../../../types/pipeline';
 import { colors } from '../../../../constants/styles';
 import { useRetryFromStep, useLatestStepForNode } from '../../context/PipelineRunsContext';
@@ -66,16 +71,6 @@ export default function ApprovalNode(props: NodeProps<ApprovalFlowNode>) {
   const firstTwo = approvers.slice(0, 2);
   const more = Math.max(0, approvers.length - 2);
 
-  const inHandle: CSSProperties = {
-    background: colors.borderEmphasis, width: 10, height: 10,
-  };
-  const approvedHandle: CSSProperties = {
-    background: colors.state.completed, width: 10, height: 10, top: '40%',
-  };
-  const rejectedHandle: CSSProperties = {
-    background: colors.state.failed, width: 10, height: 10, top: '60%',
-  };
-
   const body = approvers.length === 0
     ? <span style={{ fontStyle: 'italic', color: colors.textTertiary }}>No approvers</span>
     : (
@@ -92,15 +87,16 @@ export default function ApprovalNode(props: NodeProps<ApprovalFlowNode>) {
       icon="✋"
       subtitle={subtitle}
       state={state}
+      category={categoryFor('approval')}
       body={body}
       selected={selected}
       onRetry={onRetry}
       hasBreakpoint={data._hasBreakpoint}
       pausedAtBreakpoint={data._pausedAtBreakpoint}
     >
-      <Handle type="target" position={Position.Left}  id="in"       style={inHandle} />
-      <Handle type="source" position={Position.Right} id="approved" style={approvedHandle} />
-      <Handle type="source" position={Position.Right} id="rejected" style={rejectedHandle} />
+      <Handle type="target" position={Position.Left}  id="in"       className={portCls('data')} />
+      <Handle type="source" position={Position.Right} id="approved" className={portCls('data')} style={{ top: '40%' }} />
+      <Handle type="source" position={Position.Right} id="rejected" className={portCls('data')} style={{ top: '60%' }} />
     </BaseNode>
   );
 }

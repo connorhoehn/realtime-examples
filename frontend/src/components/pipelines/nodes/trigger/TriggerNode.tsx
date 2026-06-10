@@ -5,9 +5,13 @@
 // See PIPELINES_PLAN.md §5.1 / §18.4.4 / §19.12.
 
 import { Handle, Position, type NodeProps, type Node } from '@xyflow/react';
-import BaseNode, { type NodeExecutionState } from '../BaseNode';
+import {
+  BaseNode,
+  categoryFor,
+  portCls,
+  type NodeExecutionState,
+} from '@connorhoehn/ui-components/pipelines';
 import type { TriggerNodeData } from '../../../../types/pipeline';
-import { colors } from '../../../../constants/styles';
 import { useRetryFromStep, useLatestStepForNode } from '../../context/PipelineRunsContext';
 
 // Some runs tag data with an ephemeral `_state` — use it if present.
@@ -61,6 +65,7 @@ export default function TriggerNode(props: NodeProps<TriggerFlowNode>) {
       icon="▶"
       subtitle={subtitleFor(data)}
       state={state}
+      category={categoryFor('trigger')}
       body={<span style={{ fontStyle: 'italic' }}>{bodyFor(data)}</span>}
       selected={selected}
       onRetry={onRetry}
@@ -72,7 +77,7 @@ export default function TriggerNode(props: NodeProps<TriggerFlowNode>) {
         type="source"
         position={Position.Right}
         id="out"
-        style={{ background: colors.borderEmphasis, width: 10, height: 10 }}
+        className={portCls('data')}
       />
     </BaseNode>
   );

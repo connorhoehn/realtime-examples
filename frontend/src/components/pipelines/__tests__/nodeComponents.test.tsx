@@ -25,7 +25,7 @@ import ActionNode from '../nodes/action/ActionNode';
 import ForkNode from '../nodes/fork/ForkNode';
 import JoinNode from '../nodes/join/JoinNode';
 import ApprovalNode from '../nodes/approval/ApprovalNode';
-import type { NodeExecutionState } from '../nodes/BaseNode';
+import type { NodeExecutionState } from '@connorhoehn/ui-components/pipelines';
 import { renderNodeInFlow } from '../nodes/__tests__/reactFlowTestHarness';
 
 // ---------------------------------------------------------------------------
