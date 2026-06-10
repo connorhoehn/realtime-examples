@@ -144,6 +144,13 @@ data/
 .agent-hub/*.db-wal
 .agent-hub/*.db-shm
 
+# Dev-session artifacts: Playwright/Tilt screenshots + a11y snapshot
+# dumps at repo root (docs images live in assets/, fixtures in e2e/).
+/*.png
+/audit-*.yml
+cdk-outputs.json
+.rescued-*/
+
 # Claude Code OAuth creds extracted from Keychain by Tiltfile;
 # mounted into social-api pod for the `claude-code` provider.
 .tilt-claude/
