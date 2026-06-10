@@ -4,9 +4,37 @@
 // Owns its own open/closed state; navigation + dev-tools toggle come in
 // via props/hooks.
 //
-// TODO(ui-components): replace this hand-rolled dropdown (inline styles,
-// moved as-is from AppLayout) with a ui-components Menu/Dropdown composite
-// once one exists — tracked as follow-up, not redesigned mid-restructure.
+// TODO(ui-components): BLOCKED on a missing primitive in the pinned
+// ui-components 2.33.0 (verified against dist/shared.d.ts + dist/index.d.ts
+// at pin 71cafde, hub#1495). No generic Menu/Dropdown composite exists, and
+// the two closest candidates cannot express this menu:
+//   - <UserMenu> is hard-coupled to a signed-in user: requires
+//     `user: { name, email, avatarUrl? }`, renders an Avatar trigger plus a
+//     user-identity header inside the dropdown — wrong semantics for an
+//     app-level hamburger menu.
+//   - <InlinePopover> only supports `placement: 'bottom-start' | 'right'`.
+//     This menu must right-align to a trigger sitting at the viewport's
+//     right edge (the old `right: 0` behavior); with 'bottom-start' the
+//     ~180px panel anchors at the trigger's LEFT edge and overflows the
+//     viewport. (The gateway frontend has no Tailwind build of its own, so
+//     an arbitrary `translate-x-[calc(-100%+32px)]` class would emit no CSS
+//     either.)
+// Either of these unblocks the migration:
+//   a) add `placement: 'bottom-end'` to InlinePopover (anchor the panel's
+//      top-RIGHT corner to the trigger's bottom-right), or
+//   b) ship a generic `<DropdownMenu>` composite — UserMenu's dropdown
+//      surface minus the identity coupling, e.g.:
+//        DropdownMenuProps {
+//          trigger: ReactNode;            // or aria-label + icon
+//          align?: 'start' | 'end';       // 'end' needed here
+//          sections: Array<{
+//            label?: string;              // uppercase section heading
+//            items: Array<{ icon?: ReactNode; label: string;
+//                           active?: boolean; onSelect: () => void }>;
+//          }>;
+//        }
+// Until then this hand-rolled dropdown (moved verbatim from AppLayout in
+// Wave C3) stays in place rather than being re-hand-rolled differently.
 
 import { useState } from 'react';
 import { useNavigate, useLocation } from 'react-router';

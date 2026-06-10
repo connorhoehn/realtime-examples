@@ -8,8 +8,7 @@
 import { useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router';
 import { useToast } from '../../shared/ToastProvider';
-import type { ToastOptions } from '../../shared/ToastProvider';
-import type { ToastType } from '../../shared/Toast';
+import type { ToastOptions, ToastType } from '../../shared/ToastProvider';
 import { useObservability } from '../context/ObservabilityContext';
 import type { ClusterDashboard } from '../context/ObservabilityContext';
 

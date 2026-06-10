@@ -1,17 +1,19 @@
 // frontend/src/components/notifications/SocialNotifications.tsx
 //
-// Social / mention notification banner controller — extracted from
-// AppLayout (Wave C3). Self-contained: subscribes to social:* +
-// activity:event frames on the gateway WS, accumulates up to 5
-// notifications, auto-dismisses after 4s, and renders the fixed
-// top-right banner stack (UXIN-04). Mention/assignment notifications
-// deep-link into the document editor section.
+// Social / mention notification controller — extracted from AppLayout
+// (Wave C3), migrated off its hand-rolled banner stack in hub#1495.
+// Self-contained: subscribes to social:* + activity:event frames on the
+// gateway WS and surfaces each notification through the app-wide
+// @connorhoehn/ui-components <ToastProvider> (mounted in App.tsx), which
+// renders the fixed top-right stack with slide-in animation, manual
+// dismiss, and auto-dismiss (UXIN-04). Mention / assignment notifications
+// carry an "Open" action that deep-links into the document editor section.
 //
-// Mounted by AppLayout inside its root container — renders nothing when
-// there are no notifications.
+// Mounted by AppLayout inside its root container — renders nothing itself.
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router';
+import { useToast } from '@connorhoehn/ui-components';
 import { useWebSocketContext } from '../../contexts/WebSocketContext';
 import { useIdentityContext } from '../../contexts/IdentityContext';
 import { useRooms } from '../../hooks/useRooms';
@@ -20,94 +22,11 @@ import { useRooms } from '../../hooks/useRooms';
 // Types
 // ---------------------------------------------------------------------------
 
-interface Notification {
-  id: string;
-  message: string;
-  type: 'follow' | 'member_joined' | 'post_created' | 'mention' | 'assignment';
-  timestamp: number;
-  /** For mention notifications: section ID to jump to */
-  sectionId?: string;
-}
+type SocialNotificationType =
+  | 'follow' | 'member_joined' | 'post_created' | 'mention' | 'assignment';
 
-// ---------------------------------------------------------------------------
-// NotificationBanner internal component (UXIN-04)
-// ---------------------------------------------------------------------------
-
-// TODO(ui-components): migrate this hand-rolled banner stack (inline styles,
-// moved verbatim from AppLayout in Wave C3) to a ui-components composite —
-// likely <NotificationCenter> / a toast-stack primitive. Non-trivial because
-// of the slideInRight animation + clickable-mention semantics; tracked as
-// follow-up rather than redesigned mid-restructure.
-function NotificationBanner({ notifications, onDismiss, onClick }: {
-  notifications: Notification[];
-  onDismiss: (id: string) => void;
-  onClick?: (notification: Notification) => void;
-}) {
-  if (notifications.length === 0) return null;
-
-  const isClickable = (n: Notification) => (n.type === 'mention' || n.type === 'assignment') && !!n.sectionId;
-
-  return (
-    <div style={{
-      position: 'fixed',
-      top: 64,
-      right: 16,
-      width: 320,
-      zIndex: 1000,
-      display: 'flex',
-      flexDirection: 'column',
-      gap: 8,
-    }}>
-      {notifications.map(n => (
-        <div key={n.id} style={{
-          background: '#ffffff',
-          border: '1px solid #e2e8f0',
-          borderLeft: `3px solid ${n.type === 'mention' ? '#3b82f6' : '#646cff'}`,
-          borderRadius: 8,
-          padding: '12px 16px',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          fontFamily: 'system-ui, -apple-system, sans-serif',
-          boxShadow: '0 4px 12px rgba(0,0,0,0.12)',
-          animation: 'slideInRight 0.3s ease-out',
-        }}>
-          <span
-            role={isClickable(n) ? 'button' : undefined}
-            tabIndex={isClickable(n) ? 0 : undefined}
-            onClick={isClickable(n) ? () => onClick?.(n) : undefined}
-            onKeyDown={isClickable(n) ? (e) => { if (e.key === 'Enter') onClick?.(n); } : undefined}
-            style={{
-              fontSize: 14,
-              color: '#374151',
-              fontWeight: 400,
-              cursor: isClickable(n) ? 'pointer' : 'default',
-              textDecoration: isClickable(n) ? 'underline' : 'none',
-              textDecorationColor: '#94a3b8',
-            }}
-          >
-            {n.message}
-          </span>
-          <button
-            onClick={() => onDismiss(n.id)}
-            aria-label="Dismiss notification"
-            style={{
-              fontSize: 16,
-              color: '#94a3b8',
-              background: 'none',
-              border: 'none',
-              cursor: 'pointer',
-              padding: '0 0 0 12px',
-              lineHeight: 1,
-            }}
-          >
-            x
-          </button>
-        </div>
-      ))}
-    </div>
-  );
-}
+// Social notifications auto-dismiss after 4 seconds (UXIN-04).
+const NOTIFICATION_DURATION_MS = 4000;
 
 // ---------------------------------------------------------------------------
 // Controller
@@ -117,13 +36,11 @@ export function SocialNotifications() {
   const { onMessage } = useWebSocketContext();
   const { userId, displayName, idToken } = useIdentityContext();
   const navigate = useNavigate();
+  const { toast } = useToast();
 
   // Rooms — used only to resolve room names in member_joined / post
   // notifications. (Pre-C3 this rode AppLayout's useRooms call.)
   const { rooms } = useRooms({ idToken: idToken!, onMessage });
-
-  // Notification state (UXIN-04)
-  const [notifications, setNotifications] = useState<Notification[]>([]);
 
   // Active room — AppLayout historically tracked this but never set it
   // (always null), so the social:post-in-active-room branch never fires.
@@ -143,12 +60,26 @@ export function SocialNotifications() {
   useEffect(() => { displayNameRef.current = displayName; }, [displayName]);
   const userIdRef = useRef(userId);
   useEffect(() => { userIdRef.current = userId; }, [userId]);
+  const toastRef = useRef(toast);
+  useEffect(() => { toastRef.current = toast; }, [toast]);
+
+  // Mention / assignment click-through: jump to the document editor and
+  // scroll the referenced section into view once it has mounted.
+  const openSection = useCallback((sectionId: string) => {
+    navigate('/documents');
+    // Allow the doc editor view to mount before scrolling
+    setTimeout(() => {
+      document.getElementById(`section-${sectionId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 300);
+  }, [navigate]);
+  const openSectionRef = useRef(openSection);
+  useEffect(() => { openSectionRef.current = openSection; }, [openSection]);
 
   // Subscribe to social events + mention notifications
   useEffect(() => {
     const unregister = onMessageRef.current((msg) => {
       let message: string | null = null;
-      let type: Notification['type'] | null = null;
+      let type: SocialNotificationType | null = null;
       let sectionId: string | undefined;
 
       if (msg.type === 'social:member_joined') {
@@ -212,48 +143,22 @@ export function SocialNotifications() {
       }
 
       if (message && type) {
-        const id = `${Date.now()}-${Math.random()}`;
-        setNotifications(prev => {
-          const next = [{ id, message: message!, type: type!, timestamp: Date.now(), ...(sectionId ? { sectionId } : {}) }, ...prev];
-          return next.slice(0, 5);
+        const targetSectionId =
+          (type === 'mention' || type === 'assignment') ? sectionId : undefined;
+        toastRef.current(message, {
+          type: 'info',
+          durationMs: NOTIFICATION_DURATION_MS,
+          ...(targetSectionId
+            ? {
+                actionLabel: 'Open',
+                onAction: () => openSectionRef.current(targetSectionId),
+              }
+            : {}),
         });
       }
     });
     return unregister;
   }, []);
 
-  // Auto-dismiss notifications after 4 seconds
-  useEffect(() => {
-    if (notifications.length === 0) return;
-    const oldest = notifications[notifications.length - 1];
-    const age = Date.now() - oldest.timestamp;
-    const delay = Math.max(0, 4000 - age);
-    const timer = setTimeout(() => {
-      setNotifications(prev => prev.slice(0, -1));
-    }, delay);
-    return () => clearTimeout(timer);
-  }, [notifications]);
-
-  const dismissNotification = useCallback((id: string) => {
-    setNotifications(prev => prev.filter(n => n.id !== id));
-  }, []);
-
-  const handleNotificationClick = useCallback((notification: Notification) => {
-    if (notification.sectionId) {
-      navigate('/documents');
-      dismissNotification(notification.id);
-      // Allow the doc editor view to mount before scrolling
-      setTimeout(() => {
-        document.getElementById(`section-${notification.sectionId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      }, 300);
-    }
-  }, [dismissNotification, navigate]);
-
-  return (
-    <NotificationBanner
-      notifications={notifications}
-      onDismiss={dismissNotification}
-      onClick={handleNotificationClick}
-    />
-  );
+  return null;
 }
