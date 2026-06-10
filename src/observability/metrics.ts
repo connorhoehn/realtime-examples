@@ -32,6 +32,39 @@ const reconnectSuccessesTotal = registry.counter('wsg_reconnect_successes_total'
 const reconnectFailuresTotal = registry.counter('wsg_reconnect_failures_total', BASE_LABELS, 'Reconnection attempts that failed (token expired, restore error, etc).');
 const connectionFailuresTotal = registry.counter('wsg_connection_failures_total', BASE_LABELS, 'WebSocket connection attempts rejected before/at handshake.');
 
+// B3 (admission hardening) — connection-admission rejection counter. Counts
+// HTTP→WS upgrade attempts refused BEFORE authentication by the admission
+// layer in server.ts. Distinct from wsg_connection_failures_total, which
+// covers auth-time failures; this counter covers capacity refusals only.
+// Bounded cardinality:
+//   reason ∈ { 'total_limit', 'ip_limit', 'admission_gate' }
+//   - total_limit    : MAX_TOTAL_CONNECTIONS reached (503 + Retry-After)
+//   - ip_limit       : MAX_CONNECTIONS_PER_IP reached (429 + Retry-After)
+//   - admission_gate : WS_MAX_CONCURRENT_HANDSHAKES in-flight handshake gate
+//                      saturated (503 + Retry-After)
+// Pre-registered so a Prometheus scrape always sees all three time-series
+// even before any refusal occurs.
+const ALLOWED_CONNECTION_REJECTION_REASONS: readonly string[] = Object.freeze([
+    'total_limit', 'ip_limit', 'admission_gate',
+]);
+const connectionRejectionCounters = new Map<string, any>();
+for (const reason of ALLOWED_CONNECTION_REJECTION_REASONS) {
+    connectionRejectionCounters.set(
+        reason,
+        registry.counter(
+            'wsg_connection_rejections_total',
+            { ...BASE_LABELS, reason },
+            'WebSocket upgrade attempts refused by the admission layer before auth (per reason).',
+        ),
+    );
+}
+
+function recordConnectionRejection(reason: string): void {
+    if (!ALLOWED_CONNECTION_REJECTION_REASONS.includes(reason)) return;
+    const counter = connectionRejectionCounters.get(reason);
+    if (counter) counter.inc();
+}
+
 // Pipeline lifecycle counters. Pre-registered so a scrape sees zero before traffic;
 // call-site wiring lands in Wave 2.
 const pipelineTriggersTotal = registry.counter('pipeline_triggers_total', BASE_LABELS, 'Pipeline runs created via trigger or webhook.');
@@ -1127,6 +1160,8 @@ export {
     recordReconnectionSuccess,
     recordReconnectionFailure,
     recordConnectionFailure,
+    recordConnectionRejection,
+    ALLOWED_CONNECTION_REJECTION_REASONS,
     recordPipelineTrigger,
     recordPipelineApproval,
     recordPipelineCancel,

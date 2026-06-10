@@ -28,6 +28,7 @@ const structuredLogger = require('./utils/structured-logger') as any;
 const MetricsCollector = require('./utils/metrics-collector') as any;
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const promMetrics = require('./observability/metrics') as any;
+import { rejectUpgrade, resolveRejectRetryAfterSeconds } from './core/upgrade-admission';
 import { handlePostmortem, _internal as postmortemInternal } from './observability/postmortem';
 import { requireServiceAuthRawHttp, createShutdownManager, drainHttpServer, runWithRequestContext } from '@connorhoehn/service-runtime';
 import { matchApiRoute, dispatchApiRoute } from './realtime-fanout/api-routes';
@@ -180,6 +181,7 @@ class DistributedWebSocketServer {
     totalConnections: number;
     MAX_CONNECTIONS_PER_IP: number;
     MAX_TOTAL_CONNECTIONS: number;
+    REJECT_RETRY_AFTER_SECONDS: number;
     allowedOrigins: string[];
     dynamoClient: any;
     pipelineEventSource: any;
@@ -296,6 +298,8 @@ class DistributedWebSocketServer {
         this.totalConnections = 0;
         this.MAX_CONNECTIONS_PER_IP = parseInt(process.env.MAX_CONNECTIONS_PER_IP || '100', 10);
         this.MAX_TOTAL_CONNECTIONS = parseInt(process.env.MAX_TOTAL_CONNECTIONS || '10000', 10);
+        // B3: Retry-After hint (seconds) sent on capacity-refused upgrades.
+        this.REJECT_RETRY_AFTER_SECONDS = resolveRejectRetryAfterSeconds();
 
         // CORS configuration
         this.allowedOrigins = process.env.ALLOWED_ORIGINS
@@ -1531,18 +1535,20 @@ class DistributedWebSocketServer {
         this.httpServer.on('upgrade', async (request: any, socket: any, head: any) => {
             const clientIp = request.socket.remoteAddress;
 
+            // B3: capacity refusals respond with a complete HTTP error
+            // (503/429 + Retry-After + JSON body), destroy the socket, and
+            // tick wsg_connection_rejections_total{reason} — see
+            // src/core/upgrade-admission.ts.
             if (this.totalConnections >= this.MAX_TOTAL_CONNECTIONS) {
                 this.logger.warn('Global connection limit reached', { totalConnections: this.totalConnections, maxConnections: this.MAX_TOTAL_CONNECTIONS });
-                socket.write('HTTP/1.1 503 Service Unavailable\r\n\r\n');
-                socket.destroy();
+                rejectUpgrade(socket, 'total_limit', { retryAfterSeconds: this.REJECT_RETRY_AFTER_SECONDS });
                 return;
             }
 
             const ipCount = this.connectionsByIp.get(clientIp) || 0;
             if (ipCount >= this.MAX_CONNECTIONS_PER_IP) {
                 this.logger.warn('Per-IP connection limit reached', { clientIp, ipCount, maxConnectionsPerIp: this.MAX_CONNECTIONS_PER_IP });
-                socket.write('HTTP/1.1 429 Too Many Requests\r\n\r\n');
-                socket.destroy();
+                rejectUpgrade(socket, 'ip_limit', { retryAfterSeconds: this.REJECT_RETRY_AFTER_SECONDS });
                 return;
             }
 
@@ -1555,8 +1561,7 @@ class DistributedWebSocketServer {
                     maxConcurrent: stats.maxConcurrent,
                     totalRejected: stats.totalRejected,
                 });
-                socket.write('HTTP/1.1 503 Service Unavailable\r\n\r\n');
-                socket.destroy();
+                rejectUpgrade(socket, 'admission_gate', { retryAfterSeconds: this.REJECT_RETRY_AFTER_SECONDS });
                 return;
             }
 
