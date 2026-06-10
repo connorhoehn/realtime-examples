@@ -43,11 +43,16 @@ describe('MessageValidator', () => {
                 .toThrow(expect.objectContaining({ code: ErrorCodes.INVALID_MESSAGE_STRUCTURE }));
         });
 
-        test('throws INVALID_MESSAGE_SERVICE for unlisted service', () => {
+        test('throws UNKNOWN_SERVICE for a service not in the contract at all', () => {
             const message = { service: 'billing', action: 'charge' };
 
             expect(() => validator.validateStructure(message))
-                .toThrow(expect.objectContaining({ code: ErrorCodes.INVALID_MESSAGE_SERVICE }));
+                .toThrow(ValidationError);
+            expect(() => validator.validateStructure(message))
+                .toThrow(expect.objectContaining({
+                    code: ErrorCodes.UNKNOWN_SERVICE,
+                    context: expect.objectContaining({ service: 'billing', reason: 'unknown' }),
+                }));
         });
 
         test('does not throw for valid messages across all allowed services', () => {
@@ -56,6 +61,70 @@ describe('MessageValidator', () => {
             allowedServices.forEach(service => {
                 expect(() => validator.validateStructure({ service, action: 'test' }))
                     .not.toThrow();
+            });
+        });
+
+        // hub#1491 — contract-aware rejection. These services are declared in
+        // the client contract (event-catalog bundles / realtime-modules client
+        // hooks) but have no server-side implementation in this gateway, so
+        // they must be rejected as SERVICE_NOT_ENABLED (not UNKNOWN_SERVICE).
+        describe('contract-aware rejection (hub#1491)', () => {
+            test.each(['fileupload', 'videohangout', 'subscribe'])(
+                "throws SERVICE_NOT_ENABLED for declared-but-unimplemented service '%s'",
+                (service) => {
+                    const message = { service, action: 'anything' };
+
+                    expect(() => validator.validateStructure(message))
+                        .toThrow(ValidationError);
+                    expect(() => validator.validateStructure(message))
+                        .toThrow(expect.objectContaining({
+                            code: ErrorCodes.SERVICE_NOT_ENABLED,
+                            context: expect.objectContaining({ service, reason: 'not_enabled' }),
+                        }));
+                },
+            );
+
+            test('SERVICE_NOT_ENABLED context includes the available services', () => {
+                let caught;
+                try {
+                    validator.validateStructure({ service: 'fileupload', action: 'request-upload' });
+                } catch (err) {
+                    caught = err;
+                }
+
+                expect(caught).toBeInstanceOf(ValidationError);
+                expect(caught.context.availableServices).toEqual(validator.allowedServices);
+            });
+
+            // FINDING (2026-06-10): useWebSocket's generic
+            // {service:'subscribe', action:'subscribe'|'unsubscribe'} frames
+            // are NOT handled anywhere pre-validator — server.handleMessage
+            // only fast-paths {type:'ping'} and the router's earlier checks
+            // (channel_message envelope, E4 catalog validation in warn mode)
+            // pass them through. They previously died as
+            // INVALID_MESSAGE_SERVICE; channel subscription is per-service
+            // (chat/presence/cursor/… subscribe actions). So 'subscribe'
+            // belongs on the known-but-unimplemented list, not the allow-list.
+            test("the useWebSocket generic 'subscribe' multiplexer frame is rejected as not-enabled, not unknown", () => {
+                const frame = { service: 'subscribe', action: 'subscribe', channel: 'room:demo' };
+
+                expect(() => validator.validateStructure(frame))
+                    .toThrow(expect.objectContaining({ code: ErrorCodes.SERVICE_NOT_ENABLED }));
+                expect(() => validator.validateStructure(frame))
+                    .not.toThrow(expect.objectContaining({ code: ErrorCodes.UNKNOWN_SERVICE }));
+            });
+
+            test('every known-unimplemented service is disjoint from the allow-list', () => {
+                validator.knownUnimplementedServices.forEach(service => {
+                    expect(validator.allowedServices).not.toContain(service);
+                });
+            });
+
+            test('gateway no longer emits INVALID_MESSAGE_SERVICE for whitelist misses', () => {
+                ['billing', 'fileupload', 'videohangout', 'subscribe'].forEach(service => {
+                    expect(() => validator.validateStructure({ service, action: 'x' }))
+                        .not.toThrow(expect.objectContaining({ code: ErrorCodes.INVALID_MESSAGE_SERVICE }));
+                });
             });
         });
     });

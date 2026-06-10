@@ -998,7 +998,21 @@ class MessageRouter {
             size: typeof rawMessage === 'string' ? rawMessage.length : Buffer.byteLength(rawMessage),
           },
         });
-        this.sendError(clientId, error.code, error.message);
+        // hub#1491 — contract-aware service-rejection counter. The validator
+        // splits whitelist misses into SERVICE_NOT_ENABLED (declared in the
+        // event-catalog contract, not implemented on this gateway) vs
+        // UNKNOWN_SERVICE (not in the contract at all). Same lazy-require
+        // pattern as recordChannelPublish above — metrics are optional.
+        if (error.code === 'SERVICE_NOT_ENABLED' || error.code === 'UNKNOWN_SERVICE') {
+          try {
+            // eslint-disable-next-line global-require
+            const m = require('../observability/metrics');
+            if (m && typeof m.recordServiceRejection === 'function') {
+              m.recordServiceRejection(error.code === 'SERVICE_NOT_ENABLED' ? 'not_enabled' : 'unknown');
+            }
+          } catch (_metricsErr) { /* metrics optional */ }
+        }
+        this.sendError(clientId, error.code, error.message, error.context || undefined);
       } else if (error instanceof SyntaxError) {
         this.logger.warn('Message validation failed', {
           clientId,
@@ -1022,12 +1036,17 @@ class MessageRouter {
    * @param clientId - Client identifier
    * @param code - Error code
    * @param message - Error message
+   * @param details - Optional structured context (e.g. ValidationError.context:
+   *                  { service, reason, availableServices } for hub#1491
+   *                  contract-aware rejections). Omitted from the frame when
+   *                  undefined to keep legacy error frames byte-identical.
    */
-  sendError(clientId: string, code: string, message: string): void {
+  sendError(clientId: string, code: string, message: string, details?: any): void {
     this.sendToClient(clientId, {
       type: 'error',
       code,
       message,
+      ...(details !== undefined && details !== null ? { details } : {}),
       timestamp: new Date().toISOString(),
     });
   }

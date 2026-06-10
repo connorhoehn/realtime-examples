@@ -65,6 +65,37 @@ function recordConnectionRejection(reason: string): void {
     if (counter) counter.inc();
 }
 
+// hub#1491 — contract-aware service rejection counter. Counts inbound WS
+// frames refused by the MessageValidator service whitelist, split by why:
+//   reason ∈ { 'not_enabled', 'unknown' }
+//   - not_enabled : service is declared in the client contract (event-catalog
+//                   bundles / realtime-modules hooks: fileupload,
+//                   videohangout, subscribe) but has no implementation on
+//                   this gateway → SERVICE_NOT_ENABLED error frame.
+//   - unknown     : service is not in the contract at all (typo, stale
+//                   client, probe) → UNKNOWN_SERVICE error frame.
+// Pre-registered so a Prometheus scrape always sees both time-series.
+const ALLOWED_SERVICE_REJECTION_REASONS: readonly string[] = Object.freeze([
+    'not_enabled', 'unknown',
+]);
+const serviceRejectionCounters = new Map<string, any>();
+for (const reason of ALLOWED_SERVICE_REJECTION_REASONS) {
+    serviceRejectionCounters.set(
+        reason,
+        registry.counter(
+            'wsg_service_rejections_total',
+            { ...BASE_LABELS, reason },
+            'Inbound WS frames rejected by the service whitelist, by rejection class (per reason).',
+        ),
+    );
+}
+
+function recordServiceRejection(reason: string): void {
+    if (!ALLOWED_SERVICE_REJECTION_REASONS.includes(reason)) return;
+    const counter = serviceRejectionCounters.get(reason);
+    if (counter) counter.inc();
+}
+
 // Pipeline lifecycle counters. Pre-registered so a scrape sees zero before traffic;
 // call-site wiring lands in Wave 2.
 const pipelineTriggersTotal = registry.counter('pipeline_triggers_total', BASE_LABELS, 'Pipeline runs created via trigger or webhook.');
@@ -1162,6 +1193,8 @@ export {
     recordConnectionFailure,
     recordConnectionRejection,
     ALLOWED_CONNECTION_REJECTION_REASONS,
+    recordServiceRejection,
+    ALLOWED_SERVICE_REJECTION_REASONS,
     recordPipelineTrigger,
     recordPipelineApproval,
     recordPipelineCancel,

@@ -23,6 +23,7 @@ export class ValidationError extends Error {
  */
 export class MessageValidator {
     allowedServices: string[];
+    knownUnimplementedServices: string[];
     maxPayloadSize: number;
     channelNamePattern: RegExp;
 
@@ -34,6 +35,44 @@ export class MessageValidator {
         // MessageValidator rejects the frame BEFORE the dispatcher sees it
         // with "INVALID_MESSAGE_SERVICE: 'room' is not in allowed services".
         this.allowedServices = ['chat', 'presence', 'cursor', 'reaction', 'social', 'activity', 'crdt', 'document-events', 'pipeline', 'call', 'room'];
+
+        // hub#1491 — contract-aware rejection. Services that ARE declared in
+        // the client contract (event-catalog bundles + realtime-modules
+        // client hooks) but have NO server-side implementation in this
+        // gateway. Frames for these get SERVICE_NOT_ENABLED (501-shaped)
+        // instead of UNKNOWN_SERVICE (400-shaped) so clients/dashboards can
+        // tell "beta hook against a gateway without the feature" apart from
+        // "typo / stale client / hostile probe".
+        //
+        //   'fileupload'   — EC file-upload bundle (ws.upload.* push frames);
+        //                    useFileUpload sends {service:'fileupload',
+        //                    action:'request-upload'|'complete'|'cancel'}.
+        //                    Upload service deferred — do not build here.
+        //   'videohangout' — EC video-hangout bundle (push frames declared as
+        //                    ws.call.*); useVideoHangout sends
+        //                    {service:'videohangout'}. LVS signaling deferred.
+        //                    NOTE: the implemented 'call' service is a
+        //                    separate invite/session surface, NOT a handler
+        //                    for these frames.
+        //   'subscribe'    — generic channel multiplexer sent by useWebSocket
+        //                    (subscribe()/unsubscribe() helpers + the
+        //                    autoResubscribe-on-reconnect loop). FINDING
+        //                    (2026-06-10): there is NO pre-validator handling
+        //                    of this frame anywhere — server.handleMessage
+        //                    only fast-paths {type:'ping'}, and the router's
+        //                    earlier checks (channel_message envelope schema,
+        //                    E4 catalog type validation in warn mode) pass it
+        //                    through. It previously died right here as
+        //                    INVALID_MESSAGE_SERVICE. Channel subscription is
+        //                    implemented per-service (chat/presence/cursor/…
+        //                    subscribe actions), not generically, so this
+        //                    stays on the unimplemented list.
+        //
+        // ('notification' is intentionally absent: useNotifications only
+        // RECEIVES push frames — the {service:'notification'} shapes in its
+        // source are comments, never sent — and EC declares no notification
+        // client frames.)
+        this.knownUnimplementedServices = ['fileupload', 'videohangout', 'subscribe'];
 
         // Payload size limit
         this.maxPayloadSize = MAX_PAYLOAD_SIZE_BYTES;
@@ -66,11 +105,19 @@ export class MessageValidator {
             );
         }
 
-        // Check service whitelist
+        // Check service whitelist — contract-aware (hub#1491).
         if (!this.allowedServices.includes(message.service)) {
+            if (this.knownUnimplementedServices.includes(message.service)) {
+                throw new ValidationError(
+                    ErrorCodes.SERVICE_NOT_ENABLED,
+                    `Service '${message.service}' is declared in the event-catalog contract but is not enabled on this gateway`,
+                    { service: message.service, reason: 'not_enabled', availableServices: this.allowedServices }
+                );
+            }
             throw new ValidationError(
-                ErrorCodes.INVALID_MESSAGE_SERVICE,
-                `Invalid service: '${message.service}' is not in allowed services [${this.allowedServices.join(', ')}]`
+                ErrorCodes.UNKNOWN_SERVICE,
+                `Unknown service: '${message.service}' is not in the contract or allowed services [${this.allowedServices.join(', ')}]`,
+                { service: message.service, reason: 'unknown', availableServices: this.allowedServices }
             );
         }
     }
