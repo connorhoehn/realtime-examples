@@ -320,15 +320,44 @@ class NodeManager {
     if (this._clusterManager) {
       try {
         let peers: any[] = [];
-        if (typeof this._clusterManager.getMembers === 'function') {
+        // distributed-core's ClusterManager exposes membership via
+        // `getMembership(): Map<id, MembershipEntry>` (and `getAliveMembers():
+        // MembershipEntry[]` / `getMemberCount(): number`). It has NO
+        // `getMembers()` method and NO `members` array property — probing for
+        // those (the prior implementation) silently left `peers = []`, so
+        // gossipPeers was pinned at 0 on EVERY refresh regardless of the real
+        // gossip view. That manufactured a permanent `gossipPeers: 0,
+        // redisPeers: N` split-brain alarm even when DC membership was healthy.
+        // Read the real DC surface first; keep the legacy probes last so test
+        // doubles that stub `getMembers`/`members` still work.
+        // NOTE on self-exclusion: NodeManager.nodeId is the gateway's
+        // pod-scoped id (generateNodeId()), which does NOT match the DC
+        // cluster's node id (sourced from the identity-file hash). Filtering DC
+        // membership by `id !== this.nodeId` therefore can't reliably drop self.
+        // DC's membership map ALWAYS contains the local node, so the correct,
+        // id-scheme-independent peer count is `size - 1`.
+        let selfInclusive = true;
+        if (typeof this._clusterManager.getMembership === 'function') {
+          const m = this._clusterManager.getMembership();
+          peers = m instanceof Map ? Array.from(m.values()) : Array.isArray(m) ? m : [];
+        } else if (typeof this._clusterManager.getAliveMembers === 'function') {
+          peers = this._clusterManager.getAliveMembers() || [];
+        } else if (typeof this._clusterManager.getMembers === 'function') {
           peers = this._clusterManager.getMembers() || [];
+          selfInclusive = false; // legacy test doubles return peers-only lists
         } else if (Array.isArray(this._clusterManager.members)) {
           peers = this._clusterManager.members;
+          selfInclusive = false;
         }
-        gossipPeers = peers.filter((m: any) => {
-          const id = m && (m.id || m.nodeId);
-          return id && id !== this.nodeId;
-        }).length;
+        if (selfInclusive) {
+          // Exclude exactly one self entry from the DC membership snapshot.
+          gossipPeers = Math.max(0, peers.length - 1);
+        } else {
+          gossipPeers = peers.filter((m: any) => {
+            const id = m && (m.id || m.nodeId);
+            return id && id !== this.nodeId;
+          }).length;
+        }
       } catch (_err) {
         gossipPeers = 0;
       }
