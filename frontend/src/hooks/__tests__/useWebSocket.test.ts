@@ -41,6 +41,26 @@ class MockWebSocket {
     this.onopen?.(new Event('open'));
   }
 
+  // realtime-modules >=0.15.0 gates the 'connected' state (and flushes
+  // queued sends / starts the heartbeat) on the gateway session handshake,
+  // not on the raw socket `open`. The real gateway always emits a
+  // `{ type: 'session', ... }` frame immediately after open, so the
+  // faithful test analogue is open-then-deliver-session. Use this wherever
+  // a test needs the socket to be fully "connected" (sends flushed,
+  // heartbeat armed). `clientId`/`sessionToken` default to throwaway values
+  // for tests that don't assert on them.
+  openWithSession(
+    session: { clientId?: string; sessionToken?: string; restored?: boolean } = {},
+  ): void {
+    this.open();
+    this.receiveMessage({
+      type: 'session',
+      clientId: session.clientId ?? 'test-client',
+      sessionToken: session.sessionToken ?? 'test-session',
+      restored: session.restored ?? false,
+    });
+  }
+
   receiveMessage(data: unknown): void {
     const event = new MessageEvent('message', { data: JSON.stringify(data) });
     this.onmessage?.(event);
@@ -76,6 +96,30 @@ const makeConfig = (overrides: Partial<GatewayConfig> = {}): GatewayConfig => ({
   defaultChannel: 'general',
   ...overrides,
 });
+
+// Drive the hook to a fully 'connected' state under realtime-modules
+// >=0.15.0 session gating. The first session frame on a fresh mount carries
+// a token the initial URL lacks, so the wrapper rebuilds the URL with
+// `?sessionToken=` and the library opens a fresh socket. That second socket
+// already has the token in its URL, so its session frame is `restored` and
+// does not churn again. This helper opens + sessions the latest socket,
+// then opens + sessions the URL-rebuild socket so the hook settles at
+// 'connected' with a stable URL — mirroring the real gateway handshake.
+const connect = (token = 'session-tok'): void => {
+  act(() => {
+    MockWebSocket.instances[MockWebSocket.instances.length - 1].openWithSession({
+      sessionToken: token,
+      restored: false,
+    });
+  });
+  // The URL rebuild spawns a fresh socket synchronously; open + session it.
+  act(() => {
+    MockWebSocket.instances[MockWebSocket.instances.length - 1].openWithSession({
+      sessionToken: token,
+      restored: true,
+    });
+  });
+};
 
 beforeEach(() => {
   MockWebSocket.reset();
@@ -115,13 +159,20 @@ describe('useWebSocket', () => {
       expect(ws.url).not.toContain('token=');
     });
 
-    it('transitions to connected when WebSocket opens', async () => {
+    it('transitions to connected once the session handshake completes', async () => {
       const { result } = renderHook(() =>
         useWebSocket({ config: makeConfig() })
       );
+      // open() alone is not enough under realtime-modules >=0.15.0 —
+      // state stays 'connecting' until the session handshake frame arrives.
       act(() => {
         MockWebSocket.instances[0].open();
       });
+      expect(result.current.connectionState).toBe('connecting');
+      // The first session frame carries a token the initial URL lacked, so
+      // the wrapper rebuilds the URL and the library re-opens a socket that
+      // now carries the token. Sessioning that socket lands at 'connected'.
+      connect('tok');
       expect(result.current.connectionState).toBe('connected');
     });
 
@@ -275,16 +326,15 @@ describe('useWebSocket', () => {
         useWebSocket({ config: makeConfig() })
       );
 
-      act(() => {
-        MockWebSocket.instances[0].open();
-      });
+      connect();
       expect(result.current.connectionState).toBe('connected');
+      const activeWs = MockWebSocket.instances[MockWebSocket.instances.length - 1];
 
       act(() => {
         result.current.disconnect();
         // Simulate the browser firing onclose for the closed socket; the
         // intentionalDisconnectRef should suppress the terminal error.
-        MockWebSocket.instances[0].triggerClose();
+        activeWs.triggerClose();
       });
 
       expect(result.current.connectionState).toBe('disconnected');
@@ -341,16 +391,21 @@ describe('useWebSocket', () => {
   });
 
   describe('sendMessage', () => {
-    it('sends JSON-stringified message when WebSocket is OPEN', () => {
+    it('sends JSON-stringified message once the session is established', () => {
       const { result } = renderHook(() =>
         useWebSocket({ config: makeConfig() })
       );
+      connect();
       act(() => {
-        MockWebSocket.instances[0].open();
         result.current.sendMessage({ service: 'chat', action: 'join', channel: 'general' });
       });
-      expect(MockWebSocket.sentMessages).toHaveLength(1);
-      expect(JSON.parse(MockWebSocket.sentMessages[0])).toEqual({
+      // Only the consumer's join frame lands on the wire — the session
+      // handshake frame is inbound, not a send.
+      const joins = MockWebSocket.sentMessages
+        .map((m) => JSON.parse(m))
+        .filter((m) => m.action === 'join');
+      expect(joins).toHaveLength(1);
+      expect(joins[0]).toEqual({
         service: 'chat',
         action: 'join',
         channel: 'general',
@@ -548,8 +603,9 @@ describe('useWebSocket', () => {
   describe('heartbeat', () => {
     it('sends a ping frame every 15s while connected', () => {
       renderHook(() => useWebSocket({ config: makeConfig() }));
-      const ws = MockWebSocket.instances[0];
-      act(() => { ws.open(); });
+      // Heartbeat arms only once the session handshake promotes the
+      // connection to 'connected' (realtime-modules >=0.15.0).
+      connect();
 
       // No ping yet immediately on open.
       const pingsBefore = MockWebSocket.sentMessages
@@ -574,7 +630,7 @@ describe('useWebSocket', () => {
 
     it('pings carry a numeric ts field', () => {
       renderHook(() => useWebSocket({ config: makeConfig() }));
-      act(() => { MockWebSocket.instances[0].open(); });
+      connect();
       act(() => { vi.advanceTimersByTime(15_001); });
       const ping = MockWebSocket.sentMessages
         .map((m) => JSON.parse(m))
@@ -587,12 +643,12 @@ describe('useWebSocket', () => {
       const { result } = renderHook(() =>
         useWebSocket({ config: makeConfig() })
       );
-      act(() => { MockWebSocket.instances[0].open(); });
+      connect();
       expect(result.current.connectionState).toBe('connected');
 
       const initialCount = MockWebSocket.instances.length;
 
-      // Advance 35s with NO inbound frames at all. Heartbeat watchdog
+      // Advance 35s with NO further inbound frames. Heartbeat watchdog
       // checks every 5s and trips at the first check past 30s.
       act(() => { vi.advanceTimersByTime(35_000); });
 
@@ -680,20 +736,24 @@ describe('useWebSocket', () => {
 
     it('resets the backoff after a successful open', () => {
       renderHook(() => useWebSocket({ config: makeConfig() }));
-      // Cycle 1: open → close → reconnect → open → close
-      act(() => {
-        MockWebSocket.instances[0].open();
-        MockWebSocket.instances[0].triggerClose();
-      });
+      // Establish a fully-connected session first (settles the URL with a
+      // token so subsequent reconnect sockets are `restored` and don't
+      // re-churn the URL). A successful open+handshake resets the backoff
+      // under realtime-modules >=0.15.0.
+      connect();
+      const established = MockWebSocket.instances[MockWebSocket.instances.length - 1];
+
+      // Drop the live socket, let it reconnect, re-establish — this success
+      // must reset the ladder back to the 1s base.
+      act(() => { established.triggerClose(); });
       act(() => { vi.advanceTimersByTime(1100); });
-      // 2nd socket exists; open it (this should reset the backoff).
-      const second = MockWebSocket.instances[1];
+      const reconnected = MockWebSocket.instances[MockWebSocket.instances.length - 1];
       act(() => {
-        second.open();
-        second.triggerClose();
+        reconnected.openWithSession({ sessionToken: 'session-tok', restored: true });
+        reconnected.triggerClose();
       });
 
-      // Backoff should be back at 1s — third socket appears within 1.1s.
+      // Backoff should be back at 1s — a fresh socket appears within 1.1s.
       const countBefore = MockWebSocket.instances.length;
       act(() => { vi.advanceTimersByTime(1100); });
       expect(MockWebSocket.instances.length).toBeGreaterThan(countBefore);
@@ -705,8 +765,8 @@ describe('useWebSocket', () => {
       const { result } = renderHook(() =>
         useWebSocket({ config: makeConfig() })
       );
-      const ws1 = MockWebSocket.instances[0];
-      act(() => { ws1.open(); });
+      connect();
+      const activeWs = MockWebSocket.instances[MockWebSocket.instances.length - 1];
 
       // Consumer registers two subscribes.
       act(() => {
@@ -725,12 +785,15 @@ describe('useWebSocket', () => {
       // Reset the captured-sent buffer so the replay assertion is clean.
       MockWebSocket.sentMessages.length = 0;
 
-      // Force a death-triggered reconnect.
-      act(() => { ws1.triggerClose(); });
+      // Force a death-triggered reconnect. The replay fires once the new
+      // socket re-establishes its session (>=0.15.0 gates the flush). The
+      // reconnect socket reuses the token-bearing URL, so a single
+      // open+session settles it (no further URL churn).
+      act(() => { activeWs.triggerClose(); });
       act(() => { vi.advanceTimersByTime(1100); });
-      const ws2 = MockWebSocket.instances[1];
+      const ws2 = MockWebSocket.instances[MockWebSocket.instances.length - 1];
       expect(ws2).toBeDefined();
-      act(() => { ws2.open(); });
+      act(() => { ws2.openWithSession({ sessionToken: 'session-tok', restored: true }); });
 
       const replayed = MockWebSocket.sentMessages
         .map((m) => JSON.parse(m))
@@ -743,8 +806,8 @@ describe('useWebSocket', () => {
       const { result } = renderHook(() =>
         useWebSocket({ config: makeConfig() })
       );
-      const ws1 = MockWebSocket.instances[0];
-      act(() => { ws1.open(); });
+      connect();
+      const activeWs = MockWebSocket.instances[MockWebSocket.instances.length - 1];
 
       act(() => {
         result.current.sendMessage({
@@ -761,10 +824,10 @@ describe('useWebSocket', () => {
 
       MockWebSocket.sentMessages.length = 0;
 
-      act(() => { ws1.triggerClose(); });
+      act(() => { activeWs.triggerClose(); });
       act(() => { vi.advanceTimersByTime(1100); });
-      const ws2 = MockWebSocket.instances[1];
-      act(() => { ws2.open(); });
+      const ws2 = MockWebSocket.instances[MockWebSocket.instances.length - 1];
+      act(() => { ws2.openWithSession({ sessionToken: 'session-tok', restored: true }); });
 
       const replayed = MockWebSocket.sentMessages
         .map((m) => JSON.parse(m))
@@ -778,8 +841,7 @@ describe('useWebSocket', () => {
       const { result } = renderHook(() =>
         useWebSocket({ config: makeConfig() })
       );
-      const ws1 = MockWebSocket.instances[0];
-      act(() => { ws1.open(); });
+      connect();
 
       const listener = vi.fn();
       window.addEventListener('websocket:resync', listener);
@@ -791,7 +853,7 @@ describe('useWebSocket', () => {
         // libReconnect should have fired; a new WS exists.
         const ws2 = MockWebSocket.instances[MockWebSocket.instances.length - 1];
         expect(ws2).toBeDefined();
-        act(() => { ws2.open(); });
+        act(() => { ws2.openWithSession({ sessionToken: 'session-tok', restored: true }); });
 
         expect(result.current.connectionState).toBe('connected');
         expect(listener).toHaveBeenCalled();

@@ -1,33 +1,109 @@
 # syntax=docker/dockerfile:1
 
-# Stage 1: Frontend assets placeholder.
-# The real frontend bundle has been impossible to build inside Docker for
-# months — the chain breaks two ways:
-#   1. `@connorhoehn/ui-components` + `@connorhoehn/realtime-modules`
-#      github: tags don't commit a dist/ tree, so `npm install
-#      --ignore-scripts` lands a package with no compiled output, and
-#      `npm install` without --ignore-scripts triggers a node-gyp rebuild
-#      of native deps (lz4 via amazon-ivs-*) which needs Python + a C
-#      toolchain not present here.
-#   2. `frontend/package-lock.json` carries `file:../../live-video-streaming/
-#      packages/lvs-client` refs to sibling repos that sit ABOVE the
-#      Docker build context (the build root is the gateway repo, not its
-#      parent), so npm@11 fails with EMISSINGTARGET on resolution.
+# Stage 1: Build the REAL frontend bundle (Vite → dist/).
 #
-# Local dev sidesteps both by running the frontend out-of-cluster via the
-# `frontend-dev` Tilt local_resource (vite dev server reads source via
-# `npm link`; see docs/runbooks/local-dev-with-sibling.md). The gateway
-# pod's /public/ is unused in this mode, so an empty placeholder is
-# fine. Production builds will need to revive a real build path here.
+# For months this stage shipped a placeholder index.html because the build
+# broke two ways. BOTH root causes were fixed upstream on 2026-06-10 by
+# publishing the sibling libraries to GitHub Packages (npm.pkg.github.com)
+# WITH a compiled dist/ tree. This stage now produces the production SPA.
+#
+# Historical breakages and how they're resolved:
+#   1. `@connorhoehn/ui-components` + `@connorhoehn/realtime-modules`
+#      github: *tags* didn't commit a dist/ tree.
+#        - realtime-modules is now a registry pin (`0.15.0`) in
+#          frontend/package.json — its npm.pkg.github.com tarball ships
+#          dist/, resolved via the @connorhoehn scope mapping below + a
+#          secret-mounted auth token (no node-gyp, no native rebuild).
+#        - ui-components stays on its `github:#<sha>` pin, but that SHA
+#          (2.37.0) DOES commit dist/, so `npm pack`/install lands compiled
+#          output. The private repo is fetched via SSH agent forwarding
+#          (`--mount=type=ssh`), same as the server stages.
+#   2. `frontend/package-lock.json` carries `file:../../live-video-streaming/
+#      packages/lvs-{client,react}` refs to sibling repos that sit ABOVE the
+#      Docker build context. Those pins MUST stay in the working tree for the
+#      Tilt dev loop (npm link), so we don't touch package.json on disk.
+#      Instead, INSIDE this stage we rewrite the two lvs `file:` pins to
+#      their published registry versions (`npm pkg set`) — lvs-client@0.4.2
+#      and lvs-react@0.5.0 are on npm.pkg.github.com now — then regenerate
+#      the lockfile with `npm install` (NOT `npm ci`: the committed lockfile
+#      still encodes the file: refs, so it won't match the rewritten
+#      package.json). The `@local-ivs/web-broadcast` shim and the
+#      `@schemas/*` JSON live inside the gateway repo (lib/, schemas/) and
+#      are COPYed into the context at the relative paths the file:/alias
+#      refs expect.
+#
+# AUTH / SECRET REQUIREMENT (BuildKit only):
+#   The @connorhoehn scoped registry needs a token. Pass the user-level
+#   npmrc as a build secret — NEVER bake it into a layer:
+#       --secret id=npmrc,src=$HOME/.npmrc
+#   and SSH agent forwarding for the ui-components github: pin:
+#       --ssh default
+#   Full local (colima/arm64) validation build — select the local docker
+#   builder explicitly if the default is the in-cluster eks-builder:
+#       docker buildx build --builder colima --platform linux/arm64 \
+#         --secret id=npmrc,src=$HOME/.npmrc --ssh default \
+#         -t wsg-frontend-test --load .
+#   In-cluster amd64 (eks-builder, the default builder) — orchestrator
+#   pushes to ECR:
+#       docker buildx build --platform linux/amd64 \
+#         --secret id=npmrc,src=$HOME/.npmrc --ssh default \
+#         -t <ecr-repo>:<tag> --push .
 FROM node:20-alpine AS frontend-build
+RUN apk add --no-cache git openssh-client \
+    && mkdir -p -m 0700 /root/.ssh \
+    && ssh-keyscan github.com >> /root/.ssh/known_hosts
 WORKDIR /build
-RUN mkdir -p dist \
-    && printf '%s\n' \
-       '<!doctype html><meta charset=utf-8>' \
-       '<title>placeholder</title>' \
-       '<p>This gateway image was built without a frontend bundle.' \
-       'In local dev the frontend is served by Vite at http://localhost:15174.' \
-       '</p>' > dist/index.html
+# In-repo deps that sit ABOVE frontend/ but inside the build context:
+#   - lib/web-broadcast-shim  ← `file:../lib/web-broadcast-shim` pin
+#   - schemas/                ← `@schemas` Vite alias (../schemas)
+COPY lib/web-broadcast-shim/ ./lib/web-broadcast-shim/
+COPY schemas/ ./schemas/
+# Frontend source. .dockerignore keeps node_modules/dist/test-results out.
+COPY frontend/ ./frontend/
+WORKDIR /build/frontend
+# Scope mapping: route @connorhoehn/* registry deps (realtime-modules, the
+# rewritten lvs-* pins) to GitHub Packages. The auth token is injected from
+# the secret-mounted npmrc into a build-only npmrc at install time (below)
+# — it is never written to a persisted layer.
+RUN printf '%s\n' '@connorhoehn:registry=https://npm.pkg.github.com' > .npmrc
+# Rewrite the two lvs file: pins (above-context sibling repos) to their
+# published registry versions. Leaves the working tree's package.json
+# untouched; only mutates the copy inside this image layer. Then DELETE the
+# lockfile: the committed package-lock.json still resolves both lvs deps to
+# `file:` symlinks (it wins over the package.json version specs on install),
+# which point at sibling paths that don't exist in-image — npm would link a
+# dangling symlink and tsc fails with "Cannot find module
+# '@connorhoehn/lvs-react'". Removing it forces a clean re-resolution of the
+# rewritten pins against the registry (`npm install`, not `npm ci`).
+RUN npm pkg set \
+      'dependencies.@connorhoehn/lvs-client'=0.4.2 \
+      'dependencies.@connorhoehn/lvs-react'=0.5.0 \
+    && rm -f package-lock.json
+# The committed lockfile still encodes the file: lvs refs, so it no longer
+# matches the rewritten package.json — `npm ci` would fail. Regenerate with
+# a fresh install. --legacy-peer-deps matches the project's resolution mode
+# (pre-existing @tiptap/extension-mention peer skew). --ignore-scripts is
+# REQUIRED: the ui-components github: pin commits a built dist/, so npm must
+# NOT run its `prepare` script (that walks the whole dep tree and triggers a
+# node-gyp rebuild of native `lz4` via amazon-ivs — Python/C-toolchain that
+# isn't here, the original Stage-1 breakage). esbuild/vite ship their
+# platform binaries via optionalDependencies (no postinstall build), so the
+# bundler still works. Token via secret npmrc; SSH for the github: pin.
+# Auth handling: BuildKit mounts the user npmrc as a read-only secret. Both
+# the scope→registry mapping (cwd .npmrc) and the `_authToken` line must live
+# in ONE npmrc that npm reads for THIS scope — splitting them across cwd +
+# userconfig left scoped *metadata* requests unauthenticated (401). So we
+# concatenate the secret token into a build-only userconfig under /tmp,
+# combine it with the scope line, and point npm at it. The merged file is
+# written inside the RUN's ephemeral layer and deleted before the layer is
+# committed, so the token never persists in the image.
+RUN --mount=type=secret,id=npmrc,target=/run/secrets/npmrc \
+    --mount=type=ssh \
+    cat /run/secrets/npmrc .npmrc > /tmp/build.npmrc \
+    && { npm_config_userconfig=/tmp/build.npmrc \
+         npm install --legacy-peer-deps --ignore-scripts; \
+         status=$?; rm -f /tmp/build.npmrc; exit $status; }
+RUN npm run build && test -f dist/index.html
 
 # Stage 2: Compile gateway TypeScript → JS. Strict tsc with @types installed
 # (devDeps that aren't in src/package.json). Real type errors fail the build.
@@ -87,7 +163,7 @@ RUN --mount=type=ssh npm install --only=production --ignore-scripts --no-package
 # Flatten compiled dist/ into /app so server.js lives at /app/server.js
 # (matches src/package.json "main" and the CMD below).
 COPY --from=server-build /app/dist/ ./
-COPY --from=frontend-build /build/dist ./public/
+COPY --from=frontend-build /build/frontend/dist ./public/
 RUN chown -R websocket:nodejs /app
 USER websocket
 EXPOSE 8080

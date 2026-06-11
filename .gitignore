@@ -99,7 +99,8 @@ container-definitions.json
 latest-task-def-arn.tmp
 
 # Docker
-.dockerignore
+#   NOTE: .dockerignore IS tracked — the Stage-1 frontend build depends on it
+#   to keep node_modules/dist out of the build context. Do not re-ignore it.
 
 # AWS specific
 .aws-sam/
