@@ -1094,8 +1094,28 @@ class MessageRouter {
     channel: string,
     message: any,
     excludeClientId: string | null = null,
-    opts: { skipCoalesce?: boolean } = {},
+    opts: { skipCoalesce?: boolean; publisherClientId?: string | null } = {},
   ): Promise<void> {
+    // ---- M3 gap #9: decouple publisher AUTHZ from ECHO semantics ----------
+    // The publisher-authz gate further down (control-plane CRD publisher role
+    // restrictions → AUTHZ_CHANNEL_DENIED) historically keyed off
+    // `excludeClientId`, conflating two unrelated concerns:
+    //   - excludeClientId = ECHO control ("don't deliver back to this socket")
+    //   - publisher identity = AUTHZ subject ("is this client allowed to publish?")
+    // ChatService.handleSendMessage deliberately calls sendToChannel WITHOUT
+    // excludeClientId so the sender receives their own message (sender-echo —
+    // the swarm chat verification depends on it; see scripts/ws-swarm-lossless.js).
+    // That meant ChatRoom CRD publisher restrictions were NOT enforced for chat
+    // at all. The fix: an explicit `publisherClientId` option that names the
+    // authz subject independently of echo. When present it drives the publish-
+    // path role check AND any AUTHZ_CHANNEL_DENIED error frame; echo behaviour
+    // (excludeClientId) is untouched. Falls back to excludeClientId so legacy
+    // WS-handler callers (which pass the publisher as excludeClientId, also the
+    // exclude target) keep enforcing authz exactly as before.
+    const publisherClientId: string | null =
+      opts.publisherClientId != null ? opts.publisherClientId : excludeClientId;
+    // -----------------------------------------------------------------------
+
     // ---- B1: presence/cursor coalescing (WSG_COALESCE_FANOUT) ------------
     // Sits BEFORE every fan-out path (local broadcast + Redis publish +
     // owner routing) so one flushed frame replaces N. offer() is a no-op
@@ -1138,24 +1158,27 @@ class MessageRouter {
         let _peerRouted = false;
 
         // ---- DC v0.36.0: enforce operator-pushed channel config (publish path)
-        // excludeClientId is the publishing client when called from a WS handler.
-        // When called from a server-to-server REST path excludeClientId is null
-        // and we skip the per-client role check (REST path has its own auth gate).
+        // `publisherClientId` (resolved above) is the AUTHZ subject — the client
+        // attempting to publish. For WS-handler callers that pass the publisher
+        // as excludeClientId it equals excludeClientId; for chat (which omits
+        // excludeClientId to keep sender-echo) it comes from opts.publisherClientId.
+        // When null (server-to-server REST path) we skip the per-client role
+        // check — that path has its own auth gate.
         {
           const channelCfg = this.getChannelConfig(channel);
           if (channelCfg !== null) {
             if (channelCfg.enabled === false) {
               this.logger.warn('[message-router] sendToChannel rejected — channel disabled', { channel });
-              if (excludeClientId) {
-                this.sendError(excludeClientId, 'AUTHZ_CHANNEL_DENIED', `Channel '${channel}' is currently disabled`);
+              if (publisherClientId) {
+                this.sendError(publisherClientId, 'AUTHZ_CHANNEL_DENIED', `Channel '${channel}' is currently disabled`);
               }
               return;
             }
-            if (excludeClientId) {
-              const roles = this._getClientRoles(excludeClientId);
+            if (publisherClientId) {
+              const roles = this._getClientRoles(publisherClientId);
               if (!this._rolesPermitted(roles, channelCfg.permissions?.publishers)) {
-                this.logger.warn('[message-router] sendToChannel rejected — role not permitted to publish', { channel, clientId: excludeClientId, roles });
-                this.sendError(excludeClientId, 'AUTHZ_CHANNEL_DENIED', `Not permitted to publish to channel '${channel}'`);
+                this.logger.warn('[message-router] sendToChannel rejected — role not permitted to publish', { channel, clientId: publisherClientId, roles });
+                this.sendError(publisherClientId, 'AUTHZ_CHANNEL_DENIED', `Not permitted to publish to channel '${channel}'`);
                 return;
               }
             }
