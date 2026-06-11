@@ -65,10 +65,27 @@ if [[ ! -f "$CRD_SCHEMA" ]]; then
   exit 1
 fi
 
-# Check dc-k8s-operator is built (dist/operator.js must exist).
-if [[ ! -f "$DC_OPERATOR_ROOT/dist/operator.js" ]]; then
+# Check dc-k8s-operator is built. The compiled entry point lives at
+# dist/controlplane/operator/cmd/operator.js (the build mirrors the src/ tree;
+# there is no flat dist/operator.js).
+OPERATOR_ENTRY="$DC_OPERATOR_ROOT/dist/controlplane/operator/cmd/operator.js"
+if [[ ! -f "$OPERATOR_ENTRY" ]]; then
   echo "Building dc-k8s-operator..." >&2
   (cd "$DC_OPERATOR_ROOT" && npm run build)
+fi
+if [[ ! -f "$OPERATOR_ENTRY" ]]; then
+  echo "ERROR: operator entry not found after build: $OPERATOR_ENTRY" >&2
+  exit 1
+fi
+
+# Ensure the gateway is compiled. `npm run build` (tsc --project
+# tsconfig.server.json, outDir=dist) emits dist/server.js, which the Jest layer
+# spawns as `node dist/server.js`. Always rebuild so the binary matches HEAD.
+echo "Building websocket-gateway (tsc → dist/)..." >&2
+(cd "$PROJECT_ROOT" && npm run build)
+if [[ ! -f "$PROJECT_ROOT/dist/server.js" ]]; then
+  echo "ERROR: gateway entry not found after build: $PROJECT_ROOT/dist/server.js" >&2
+  exit 1
 fi
 
 # ── Cluster lifecycle ─────────────────────────────────────────────────────────
@@ -83,17 +100,65 @@ teardown() {
     echo "Deleting kind cluster '$CLUSTER'..."
     kind delete cluster --name "$CLUSTER" 2>/dev/null || true
   fi
+  [[ -n "${KUBECONFIG_FILE:-}" ]] && rm -f "$KUBECONFIG_FILE" 2>/dev/null || true
 }
 trap teardown EXIT
 
 echo "Creating kind cluster '$CLUSTER' (skipping if already exists)..."
 kind create cluster --name "$CLUSTER" 2>/dev/null || true
 
-export KUBECONFIG
-KUBECONFIG="$(kind get kubeconfig --name "$CLUSTER")"
+# Materialise the kubeconfig to a real FILE and point KUBECONFIG at its path.
+# `kind get kubeconfig` writes the config YAML to STDOUT — it does NOT create a
+# file. Assigning that YAML directly to KUBECONFIG makes kubectl treat the
+# embedded base64 cert data as a filename ("file name too long"). Write it out
+# instead. The temp file is cleaned up by the teardown trap.
+KUBECONFIG_FILE="$(mktemp -t m3-kubeconfig.XXXXXX)"
+kind get kubeconfig --name "$CLUSTER" > "$KUBECONFIG_FILE"
+export KUBECONFIG="$KUBECONFIG_FILE"
 
-echo "Applying RealtimeChannel CRD..."
-kubectl apply -f "$CRD_SCHEMA"
+# Apply EVERY CRD the operator watches — not just RealtimeChannel.
+# The operator wires informers for all feature + workload CRDs at startup
+# (see createControllers() in operator.ts). A missing CRD makes its LIST/WATCH
+# return HTTP 404, which surfaces as an unhandled HttpError that crashes the
+# operator process before it can reconcile anything. Applying all of them keeps
+# every informer healthy.
+#
+# NB: crds/<kind>/schema.yaml files are *fragments* (no apiVersion/kind) except
+# realtimechannel — they're meant to be assembled by Helm. So render the full
+# set from the platform-feature-crds chart, which emits all 7 as complete CRDs.
+echo "Applying all operator CRDs..."
+
+# Feature CRDs (platform.connorhoehn.dev) via the Helm chart (all 7 enabled by
+# default). Requires `helm` in PATH.
+if command -v helm &>/dev/null && [[ -d "$DC_OPERATOR_ROOT/helm/platform-feature-crds" ]]; then
+  helm template pf "$DC_OPERATOR_ROOT/helm/platform-feature-crds" | kubectl apply -f -
+else
+  # Fallback: only RealtimeChannel is a standalone CRD. The other informers will
+  # 404 and may crash the operator — install helm to exercise the full set.
+  echo "WARN: helm not found — applying only the RealtimeChannel CRD." >&2
+  kubectl apply -f "$CRD_SCHEMA"
+fi
+
+# Workload CRDs (distributed-core.dev) — plain CRD manifests under kustomize base.
+for f in "$DC_OPERATOR_ROOT"/deploy/kustomize/base/crds/*.yaml; do
+  [[ -f "$f" ]] || continue
+  # Only apply files that are actually CustomResourceDefinitions.
+  grep -q '^kind: CustomResourceDefinition' "$f" && kubectl apply -f "$f"
+done
+
+# Wait for the RealtimeChannel CRD to be Established before the operator's
+# informer tries to list it (avoids a startup race on a fresh cluster).
+kubectl wait --for=condition=Established \
+  crd/realtimechannels.platform.connorhoehn.dev --timeout=60s
+
+# Create the operator's own namespace. The workload/application/scalingpolicy/
+# resourceclaim informers are scoped to OPERATOR_NAMESPACE (default
+# "distributed-core"). Listing CRs in a namespace that does not exist makes the
+# apiserver reject the burst of watch requests (404 → retry storm → HTTP 429),
+# and the unhandled rejection crashes the operator. Creating the namespace gives
+# those informers a valid target so they stay idle instead of erroring.
+kubectl create namespace distributed-core 2>/dev/null \
+  || echo "namespace distributed-core already exists"
 
 # ── Run the test ──────────────────────────────────────────────────────────────
 
