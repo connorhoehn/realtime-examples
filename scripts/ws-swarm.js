@@ -160,8 +160,14 @@ class SwarmClient {
     const ws = new WebSocket(`${this.opts.url}${sep}userId=${this.userId}`);
     this.ws = ws;
     return new Promise((resolve, reject) => {
-      const to = setTimeout(() => reject(new Error(`client ${this.index}: connect timeout`)), 10000);
-      ws.on('open', () => {
+      const to = setTimeout(() => reject(new Error(`client ${this.index}: connect/session timeout`)), 10000);
+      // EKS finding #8 (2026-06-11): the gateway silently DROPS frames that
+      // arrive before its session bootstrap completes. Locally open≈session so
+      // subscribe-at-open works; on a real network open wins the race and the
+      // subscribes vanish (scenario A delivered 0/14,846 frames this way).
+      // Correct client behavior: wait for {type:'session'} before sending.
+      const onSession = (msg) => {
+        if (!msg || msg.type !== 'session') return false;
         clearTimeout(to);
         // Subscribe to both feeds for our channel, then announce presence.
         this.send({ service: 'presence', action: 'subscribe', channel: this.channel });
@@ -171,9 +177,18 @@ class SwarmClient {
           channels: [this.channel], metadata: { t: Date.now(), seq: 0 },
         });
         resolve();
-      });
+        return true;
+      };
+      let sessionSeen = false;
       ws.on('error', (err) => { clearTimeout(to); this.stats.errors++; reject(err); });
-      ws.on('message', (raw) => this.onMessage(raw));
+      ws.on('message', (raw) => {
+        if (!sessionSeen) {
+          let msg = null;
+          try { msg = JSON.parse(raw.toString()); } catch { /* fall through */ }
+          if (onSession(msg)) { sessionSeen = true; return; }
+        }
+        this.onMessage(raw);
+      });
       ws.on('close', () => { this.stopSending(); });
     });
   }
