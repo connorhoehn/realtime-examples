@@ -28,17 +28,21 @@ const IMAGE_OUT_TYPES: ReadonlySet<string> = new Set([
   'image:generate',
   'image:variation',
   'image:edit-prompt',
+  // Upscale — image in, higher-res image out.
+  'image:upscale',
   // Save passes the (persisted) image through.
   'image:save',
 ]);
 
-/** Vision analysis nodes — image in, structured data out. */
+/** Nodes that take an image and emit structured data (not a new image). */
 const VISION_TYPES: ReadonlySet<string> = new Set([
   'image:vision-analyze',
   'image:vision-classify',
   'image:vision-describe',
   'image:vision-tag',
   'image:vision-extract-text',
+  // Dimensions — image in, dimensions (data) out.
+  'image:dimensions',
 ]);
 
 /**

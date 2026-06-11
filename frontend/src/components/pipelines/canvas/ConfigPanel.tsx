@@ -51,6 +51,8 @@ import {
   GenerateConfig,
   VariationConfig,
   EditPromptConfig,
+  UpscaleConfig,
+  DimensionsConfig,
   // Chained vision
   VisionClassifyConfig,
   VisionDescribeConfig,
@@ -183,6 +185,17 @@ const TYPE_META: Record<NodeType, { icon: string; name: string; docs: string }> 
     icon: '✎',
     name: 'Edit Prompt',
     docs: 'Inpaint or outpaint a region of a source image using Amazon Nova Canvas. White pixels in the mask = edit region, black = preserve. Omit the mask for outpainting.',
+  },
+  'image:upscale': {
+    icon: '⤢',
+    name: 'Upscale',
+    docs: 'Produce a higher-resolution image from a source image, optionally guided by a text prompt. Image in, image out. maxEdge bounds the longest edge of the output.',
+  },
+  // Dimensions inspection
+  'image:dimensions': {
+    icon: '⛶',
+    name: 'Dimensions',
+    docs: 'Inspect a source image and emit its dimensions (width / height / aspect) as structured data. Outputs data, not an image. maxEdge hints how the image is bounded.',
   },
   // Chained vision
   'image:vision-classify': {
@@ -427,6 +440,9 @@ const CONFIGS: Record<NodeType, AnyConfig> = {
   'image:generate':       GenerateConfig as unknown as AnyConfig,
   'image:variation':      VariationConfig as unknown as AnyConfig,
   'image:edit-prompt':    EditPromptConfig as unknown as AnyConfig,
+  'image:upscale':        UpscaleConfig as unknown as AnyConfig,
+  // Dimensions inspection
+  'image:dimensions':     DimensionsConfig as unknown as AnyConfig,
   // Chained vision
   'image:vision-classify':     VisionClassifyConfig as unknown as AnyConfig,
   'image:vision-describe':     VisionDescribeConfig as unknown as AnyConfig,

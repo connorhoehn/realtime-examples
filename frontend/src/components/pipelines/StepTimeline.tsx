@@ -77,6 +77,9 @@ const NODE_TYPE_COLORS: Record<NodeType, string> = {
   'image:generate':       IMAGE_GEN_COLOR,
   'image:variation':      IMAGE_GEN_COLOR,
   'image:edit-prompt':    IMAGE_GEN_COLOR,
+  'image:upscale':        IMAGE_GEN_COLOR,
+  // Dimensions inspection (data out — vision family colour)
+  'image:dimensions':     IMAGE_VISION_COLOR,
   // Source
   'image-source':         IMAGE_PROCESS_COLOR,
 };
@@ -112,6 +115,9 @@ const NODE_TYPE_COLORS_LIGHT: Record<NodeType, string> = {
   'image:generate':       IMAGE_GEN_LIGHT,
   'image:variation':      IMAGE_GEN_LIGHT,
   'image:edit-prompt':    IMAGE_GEN_LIGHT,
+  'image:upscale':        IMAGE_GEN_LIGHT,
+  // Dimensions inspection (data out — vision family colour)
+  'image:dimensions':     IMAGE_VISION_LIGHT,
   // Source
   'image-source':         IMAGE_PROCESS_LIGHT,
 };

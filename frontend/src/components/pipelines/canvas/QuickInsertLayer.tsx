@@ -33,6 +33,8 @@ const SUPPORTED_QUICK_INSERT_TYPES = new Set<NodeType>([
   'image:generate',
   'image:variation',
   'image:edit-prompt',
+  'image:upscale',
+  'image:dimensions',
   'image:vision-classify',
   'image:vision-describe',
   'image:vision-tag',

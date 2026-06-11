@@ -40,6 +40,9 @@ export type NodeType =
   | 'image:generate'
   | 'image:variation'
   | 'image:edit-prompt'
+  | 'image:upscale'
+  // Dimensions inspection (transform — data out, not image)
+  | 'image:dimensions'
   // Chained vision
   | 'image:vision-classify'
   | 'image:vision-describe'
@@ -488,6 +491,33 @@ export interface ImageEditPromptNodeData {
   model?: string;
 }
 
+/**
+ * Dimensions node — inspects a source image and outputs its dimensions
+ * (width/height/aspect) as structured DATA rather than a new image.
+ * Optional `maxEdge` hints downstream how the image was/should be bounded.
+ */
+export interface ImageDimensionsNodeData {
+  type: 'image:dimensions';
+  /** JSONPath to the source imageId in context. */
+  sourceImagePath?: string;
+  /** Longest-edge bound used when reporting/normalising dimensions. */
+  maxEdge?: number;
+}
+
+/**
+ * Upscale node — produces a higher-resolution image from a source image,
+ * optionally guided by a text prompt. Image in, image out.
+ */
+export interface ImageUpscaleNodeData {
+  type: 'image:upscale';
+  /** JSONPath to the source imageId in context. */
+  sourceImagePath?: string;
+  /** Optional text prompt guiding the upscale. */
+  prompt?: string;
+  /** Target longest-edge in pixels for the upscaled output. */
+  maxEdge?: number;
+}
+
 // ---------------------------------------------------------------------------
 // Chained vision node data interfaces (new — 4 types)
 // ---------------------------------------------------------------------------
@@ -612,6 +642,8 @@ export type NodeData =
   | ImageGenerateNodeData
   | ImageVariationNodeData
   | ImageEditPromptNodeData
+  | ImageUpscaleNodeData
+  | ImageDimensionsNodeData
   // Chained vision
   | ImageVisionClassifyNodeData
   | ImageVisionDescribeNodeData

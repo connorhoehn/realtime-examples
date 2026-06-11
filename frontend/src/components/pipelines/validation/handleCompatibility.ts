@@ -39,6 +39,9 @@ const OUTPUT_HANDLES: Record<NodeType, readonly string[] | 'fork'> = {
   'image:generate':       ['out', 'error'],
   'image:variation':      ['out', 'error'],
   'image:edit-prompt':    ['out', 'error'],
+  'image:upscale':        ['out', 'error'],
+  // Dimensions (data out)
+  'image:dimensions':     ['out', 'error'],
   // Chained vision
   'image:vision-classify':     ['out', 'error'],
   'image:vision-describe':     ['out', 'error'],
@@ -75,6 +78,9 @@ const INPUT_HANDLES: Record<NodeType, readonly string[] | 'join' | null> = {
   'image:generate':       ['in'],
   'image:variation':      ['in'],
   'image:edit-prompt':    ['in'],
+  'image:upscale':        ['in'],
+  // Dimensions (image in)
+  'image:dimensions':     ['in'],
   // Chained vision
   'image:vision-classify':     ['in'],
   'image:vision-describe':     ['in'],

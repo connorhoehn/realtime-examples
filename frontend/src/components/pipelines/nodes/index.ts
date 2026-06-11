@@ -50,6 +50,8 @@ import {
   GenerateNode,
   VariationNode,
   EditPromptNode,
+  DimensionsNode,
+  UpscaleNode,
 } from '@connorhoehn/ui-components/pipelines';
 
 export {
@@ -80,6 +82,8 @@ export {
   GenerateNode,
   VariationNode,
   EditPromptNode,
+  DimensionsNode,
+  UpscaleNode,
 };
 
 export { BaseNode, type NodeExecutionState } from '@connorhoehn/ui-components/pipelines';
@@ -116,4 +120,6 @@ export const nodeTypes = {
   'image:generate':             GenerateNode,
   'image:variation':            VariationNode,
   'image:edit-prompt':          EditPromptNode,
+  'image:dimensions':           DimensionsNode,
+  'image:upscale':              UpscaleNode,
 } as const;

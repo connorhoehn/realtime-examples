@@ -230,6 +230,17 @@ function defaultNodeData(type: NodeType): NodeData {
         prompt: '',
         model: 'amazon.nova-canvas-v1:0',
       };
+    case 'image:upscale':
+      return {
+        type: 'image:upscale',
+        maxEdge: 1024,
+      };
+    // Dimensions inspection (data out)
+    case 'image:dimensions':
+      return {
+        type: 'image:dimensions',
+        maxEdge: 1024,
+      };
     // Chained vision
     case 'image:vision-classify':
       return {

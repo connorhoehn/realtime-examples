@@ -499,6 +499,18 @@ const docsContent: Record<NodeType, ReactNode> = {
       <p>Inpaint or outpaint a region of a source image via Amazon Nova Canvas. White pixels in the mask mark the edit region; omit the mask for outpainting.</p>
     </>
   ),
+  'image:upscale': (
+    <>
+      <h4>What it does</h4>
+      <p>Produce a higher-resolution image from a source image, optionally guided by a text prompt. Image in, image out. <code>maxEdge</code> bounds the longest edge of the upscaled output.</p>
+    </>
+  ),
+  'image:dimensions': (
+    <>
+      <h4>What it does</h4>
+      <p>Inspect a source image and emit its dimensions (width / height / aspect) as structured <em>data</em> rather than a new image. <code>maxEdge</code> hints how the image is bounded.</p>
+    </>
+  ),
 
   // -------------------------------------------------------------------------
   // Chained vision (Haiku-by-default classify / describe / tag, Sonnet for OCR)

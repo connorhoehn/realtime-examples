@@ -223,6 +223,12 @@ function checkNodeConfigs(nodes: PipelineNode[], errors: ValidationIssue[]): voi
       case 'image:edit-prompt':
         checkImageEditPrompt(node.id, node.data as { prompt?: string }, errors);
         break;
+      case 'image:upscale':
+        // sourceImagePath/prompt/maxEdge all optional — resolved at runtime.
+        break;
+      case 'image:dimensions':
+        // sourceImagePath/maxEdge optional — resolved at runtime.
+        break;
       // Chained vision
       case 'image:vision-classify':
         checkImageVisionClassify(node.id, node.data, errors);
