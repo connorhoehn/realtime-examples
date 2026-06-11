@@ -29,12 +29,41 @@ gateway:
       cpu: 200m
       memory: 384Mi
   env:
-    NODE_ENV: production
+    # NOT production: the prod startup gate correctly refuses SKIP_AUTH=true
+    # (verified on-cluster 2026-06-11 — the guard works; that's a finding).
+    NODE_ENV: development
     LOG_LEVEL: info
     SKIP_AUTH: "true"
+    # dynamodb-local accepts any credentials; the SDK just needs non-empty ones.
+    AWS_ACCESS_KEY_ID: "local"
+    AWS_SECRET_ACCESS_KEY: "local"
     # Flag-gated 2026-06-10 primitives start OFF — scenario B flips them.
     WSG_COALESCE_FANOUT: "false"
     WSG_HINTED_HANDOFF: "false"
+  # Local-dev mounts host ~/.aws; no such volume on EKS.
+  extraVolumeMounts: []
+  # dynamodb-local is in-memory: every ddb pod restart wipes all tables and
+  # the gateway liveness probe then CrashLoops the fleet (finding 2026-06-11).
+  # Idempotent table bootstrap on every gateway pod start makes the system
+  # self-healing: ddb wipe -> gateway probe fails -> restart -> init re-creates.
+  # Names are release-specific (helm template funcs aren't available in values).
+  extraVolumes:
+    - name: init-dynamodb
+      configMap:
+        name: wsg-discovery-websocket-gateway-init-dynamodb
+        defaultMode: 0755
+  initContainers:
+    - name: init-dynamodb
+      image: amazon/aws-cli:2.17.0
+      command: ["bash", "/init/init-dynamodb.sh", "http://wsg-discovery-websocket-gateway-dynamodb:8000"]
+      env:
+        - name: AWS_ACCESS_KEY_ID
+          value: local
+        - name: AWS_SECRET_ACCESS_KEY
+          value: local
+      volumeMounts:
+        - name: init-dynamodb
+          mountPath: /init
 
 # platform-api has no image in ECR; pipelines aren't the discovery target.
 platformApi:

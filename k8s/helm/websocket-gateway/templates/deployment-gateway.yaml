@@ -10,4 +10,5 @@
   "probes" (dict "livenessPath" "/health" "readinessPath" "/health")
   "extraVolumes" .Values.gateway.extraVolumes
   "extraVolumeMounts" .Values.gateway.extraVolumeMounts
+  "initContainers" .Values.gateway.initContainers
 ) }}

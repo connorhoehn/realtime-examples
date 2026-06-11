@@ -16,6 +16,7 @@ Expected dict keys:
   preStopSleepSeconds - optional int (default 10; set to 0 to omit lifecycle)
   extraVolumes - optional list, rendered into spec.template.spec.volumes
   extraVolumeMounts - optional list, rendered into the container's volumeMounts
+  initContainers - optional list, rendered into spec.template.spec.initContainers
   podSecurityContext - optional dict, rendered into spec.template.spec.securityContext
 */}}
 {{- define "websocket-gateway.deployment" -}}
@@ -50,6 +51,10 @@ spec:
       {{- end }}
       {{- with .extraVolumes }}
       volumes:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .initContainers }}
+      initContainers:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       containers:

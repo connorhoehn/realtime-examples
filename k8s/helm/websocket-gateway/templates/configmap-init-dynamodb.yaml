@@ -1,0 +1,19 @@
+{{- if .Values.dynamodb.enabled }}
+# Table bootstrap script for chart-managed dynamodb-local. dynamodb-local is
+# in-memory (-sharedDb, no -dbPath): every pod restart wipes all tables.
+# Locally Tilt re-runs init; on a real cluster nothing does — discovered
+# 2026-06-11 on sfu-dev (gateway health 503 -> liveness CrashLoop). Mount this
+# into an idempotent gateway initContainer (see values-eks-discovery.yaml) so
+# any gateway restart re-ensures tables. Source of truth:
+# k8s/scripts/init-dynamodb.sh (copied into files/ — keep in sync).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "websocket-gateway.fullname" . }}-init-dynamodb
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "websocket-gateway.labels" . | nindent 4 }}
+data:
+  init-dynamodb.sh: |
+{{ .Files.Get "files/init-dynamodb.sh" | indent 4 }}
+{{- end }}
