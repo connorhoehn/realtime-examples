@@ -37,8 +37,11 @@ gateway:
     # dynamodb-local accepts any credentials; the SDK just needs non-empty ones.
     AWS_ACCESS_KEY_ID: "local"
     AWS_SECRET_ACCESS_KEY: "local"
-    # Flag-gated 2026-06-10 primitives start OFF — scenario B flips them.
-    WSG_COALESCE_FANOUT: "false"
+    # Flag-gated 2026-06-10 primitives. Scenario B: coalescer ON.
+    # NOTE: set via this file, NOT --set with escaped quotes — helm --set
+    # gateway.env.X=\"true\" injects LITERAL quotes and the flag reads '"true"'
+    # which is not 'true' (cost one wasted scenario-B run on 2026-06-11).
+    WSG_COALESCE_FANOUT: "true"
     WSG_HINTED_HANDOFF: "false"
   # Local-dev mounts host ~/.aws; no such volume on EKS.
   extraVolumeMounts: []
