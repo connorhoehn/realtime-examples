@@ -14,6 +14,9 @@ import type {
   ApprovalNodeData,
   ConditionNodeData,
   ForkNodeData,
+  ImageGenerateNodeData,
+  ImageSourceNodeData,
+  ImageUpscaleNodeData,
   ImageVisionAnalyzeNodeData,
   JoinNodeData,
   LLMNodeData,
@@ -1510,6 +1513,124 @@ function buildBusinessCardExtractor(createdBy: string): PipelineDefinition {
 }
 
 // ---------------------------------------------------------------------------
+// 18. Generate → Upscale — Manual trigger → image:generate(512px) →
+//     image:upscale(1024px). End-to-end generative image quality improvement.
+// ---------------------------------------------------------------------------
+
+function buildGenerateUpscale(createdBy: string): PipelineDefinition {
+  const now = new Date().toISOString();
+
+  const triggerId = crypto.randomUUID();
+  const genId = crypto.randomUUID();
+  const upscaleId = crypto.randomUUID();
+
+  const triggerData: TriggerNodeData = {
+    type: 'trigger',
+    triggerType: 'manual',
+  };
+
+  const genData: ImageGenerateNodeData = {
+    type: 'image:generate',
+    prompt: 'A serene mountain lake at golden hour, photorealistic, cinematic lighting',
+    numImages: 1,
+    width: 512,
+    height: 512,
+  };
+
+  const upscaleData: ImageUpscaleNodeData = {
+    type: 'image:upscale',
+    sourceImagePath: `$.steps.${genId}.imageId`,
+    maxEdge: 1024,
+  };
+
+  const nodes: PipelineNode[] = [
+    { id: triggerId, type: 'trigger',        position: { x: col(0), y: row(0) }, data: triggerData },
+    { id: genId,     type: 'image:generate', position: { x: col(1), y: row(0) }, data: genData },
+    { id: upscaleId, type: 'image:upscale',  position: { x: col(2), y: row(0) }, data: upscaleData },
+  ];
+
+  const edges: PipelineEdge[] = [
+    edge(triggerId, 'out', genId),
+    edge(genId, 'out', upscaleId),
+  ];
+
+  return {
+    id: crypto.randomUUID(),
+    name: 'Generate → Upscale',
+    description: 'Generate a 512px image from a text prompt, then upscale to 1024px for a crisp final result.',
+    icon: '🎨',
+    version: 1,
+    status: 'published',
+    publishedVersion: 1,
+    triggerBinding: { event: 'manual' },
+    nodes,
+    edges,
+    createdAt: now,
+    updatedAt: now,
+    createdBy,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 19. Upscale an image — Manual trigger → image-source (run-modal supplies the
+//     image) → image:upscale(1024px). One-click quality boost for any image.
+// ---------------------------------------------------------------------------
+
+function buildUpscaleImage(createdBy: string): PipelineDefinition {
+  const now = new Date().toISOString();
+
+  const triggerId = crypto.randomUUID();
+  const sourceId = crypto.randomUUID();
+  const upscaleId = crypto.randomUUID();
+
+  const triggerData: TriggerNodeData = {
+    type: 'trigger',
+    triggerType: 'manual',
+  };
+
+  // imageId is left unset — the run modal supplies the image at runtime via
+  // the pipeline trigger payload, which the executor merges into context.
+  // The image-source node passes it downstream so image:upscale can reach it.
+  const sourceData: ImageSourceNodeData = {
+    type: 'image-source',
+    outputKey: 'imageRef',
+  };
+
+  const upscaleData: ImageUpscaleNodeData = {
+    type: 'image:upscale',
+    sourceImagePath: `$.steps.${sourceId}.imageId`,
+    maxEdge: 1024,
+  };
+
+  const nodes: PipelineNode[] = [
+    { id: triggerId, type: 'trigger',      position: { x: col(0), y: row(0) }, data: triggerData },
+    { id: sourceId,  type: 'image-source', position: { x: col(1), y: row(0) }, data: sourceData },
+    { id: upscaleId, type: 'image:upscale', position: { x: col(2), y: row(0) }, data: upscaleData },
+  ];
+
+  const edges: PipelineEdge[] = [
+    edge(triggerId, 'out', sourceId),
+    edge(sourceId, 'out', upscaleId),
+  ];
+
+  return {
+    id: crypto.randomUUID(),
+    name: 'Upscale an image',
+    description: 'Supply any image from the run modal and upscale it to 1024px on the longest edge.',
+    icon: '🔍',
+    version: 1,
+    status: 'published',
+    publishedVersion: 1,
+    triggerBinding: { event: 'manual' },
+    nodes,
+    edges,
+    createdAt: now,
+    updatedAt: now,
+    createdBy,
+  };
+}
+
+// ---------------------------------------------------------------------------
 // Registry
 // ---------------------------------------------------------------------------
 
@@ -1686,6 +1807,22 @@ export const pipelineTemplates: PipelineTemplate[] = [
     icon: '🗂️',
     tags: ['vision', 'scatter', 'classify', 'condition', 'router', 'image', 'manual'],
     build: buildDocumentClassifierRouter,
+  },
+  {
+    id: 'generate-upscale',
+    name: 'Generate → Upscale',
+    description: 'Generate a 512px image from a text prompt, then upscale to 1024px for a crisp final result.',
+    icon: '🎨',
+    tags: ['image', 'generate', 'upscale', 'manual', 'generative-ai'],
+    build: buildGenerateUpscale,
+  },
+  {
+    id: 'upscale-image',
+    name: 'Upscale an image',
+    description: 'Supply any image from the run modal and upscale it to 1024px on the longest edge.',
+    icon: '🔍',
+    tags: ['image', 'upscale', 'manual', 'generative-ai'],
+    build: buildUpscaleImage,
   },
 ];
 

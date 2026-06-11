@@ -148,6 +148,16 @@ export function savePipelinePositionsOnly(def: PipelineDefinition): void {
   safeWrite(pipelineKey(def.id), JSON.stringify(def));
 }
 
+/**
+ * Write a pipeline definition to the local cache without bumping the version.
+ * Use this when the version has already been set by the caller (e.g. from a
+ * server response) so the local cache stays in sync without double-incrementing.
+ */
+export function cachePipelineLocally(def: PipelineDefinition): void {
+  safeWrite(pipelineKey(def.id), JSON.stringify(def));
+  upsertIndexEntry(def);
+}
+
 export function deletePipeline(id: string): void {
   try {
     localStorage.removeItem(pipelineKey(id));

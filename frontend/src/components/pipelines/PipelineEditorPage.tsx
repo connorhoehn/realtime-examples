@@ -416,10 +416,40 @@ export default function PipelineEditorPage() {
   // before hydration could finish, which made fresh deep links and
   // post-publish remounts bounce to the list (or to whatever pipeline
   // the list redirected onward to). null = still checking remotely.
+  //
+  // `checkedId` tracks which pipelineId the `exists` value was computed
+  // for. React Router v6+ re-uses the same component instance when only
+  // the URL param changes (no unmount/remount), so the useState lazy
+  // initializer only runs once. Without this pairing, navigating from
+  // Pipeline A (exists=true) to Pipeline B leaves `exists=true` for B
+  // with no remote verification — the existence guard is permanently
+  // bypassed for every subsequent pipeline in the same session, which
+  // means a non-existent pipeline never redirects and (worse) a stale
+  // `exists=true` can suppress the null-hydration wait on the next id,
+  // causing the provider to mount before the definition is ready and
+  // producing a transient null→redirect race on the next pipelineId.
+  const [checkedId, setCheckedId] = useState<string | undefined>(pipelineId);
   const [exists, setExists] = useState<boolean | null>(() => {
     if (!pipelineId) return false;
     return loadPipeline(pipelineId) !== null ? true : null;
   });
+
+  // When pipelineId changes within the same component instance (React
+  // Router same-route param swap), reset exists so the existence check
+  // runs fresh for the new id.
+  useEffect(() => {
+    if (pipelineId === checkedId) return;
+    setCheckedId(pipelineId);
+    if (!pipelineId) {
+      setExists(false);
+      return;
+    }
+    // Sync fast-path: if localStorage already has the new pipeline,
+    // allow the editor to render immediately (avoids a blank flash).
+    const localHit = loadPipeline(pipelineId) !== null;
+    setExists(localHit ? true : null);
+  }, [pipelineId, checkedId]);
+
   useEffect(() => {
     if (!pipelineId || exists !== null) return;
     let alive = true;

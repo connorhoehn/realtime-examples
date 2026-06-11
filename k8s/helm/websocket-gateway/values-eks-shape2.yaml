@@ -1,0 +1,123 @@
+# EKS shape-2 overlay — TRUE cross-pod TCP gossip cluster.
+#
+# sfu-dev cluster, namespace wsg-discovery. Stacks on top of values.yaml the
+# same way values-eks-discovery.yaml (shape-1) does, but flips the gateway from
+# "3 independent single nodes coordinated via Redis pub/sub" (shape-1) to "3
+# pods federated into ONE distributed-core TCP gossip cluster" (shape-2).
+#
+# Shape-2 is the ONLY mode where the multi-node substrate actually engages:
+# ownership routing (cross-node sendToPeer), PeerMessaging, and hinted handoff
+# only fire when DC sees real peers over the wire. Shape-1 never converged a
+# DC cluster — every pod's `isLocal` resolved true.
+#
+# -----------------------------------------------------------------------------
+# Why WSG_CLUSTER_SIZE is "1", not "3"
+# -----------------------------------------------------------------------------
+# `WSG_CLUSTER_SIZE` is the PER-PROCESS distributed-core node count, not the
+# fleet size. With size>1 the bootstrap's `createCluster()` path spins up N
+# nodes *inside a single process* (the multi-node test harness) — 3 pods × 3
+# in-proc nodes = 9 unrelated nodes, NOT a federated cluster.
+#
+# For true cross-pod federation each pod must run exactly ONE DC node (the
+# size===1 `Cluster.create` facade path) that binds POD_IP:WSG_CLUSTER_PORT and
+# seeds off its sibling pods via the Redis peer register. So:
+#   - WSG_CLUSTER_SIZE          "1"  → one DC node per pod (facade path)
+#   - WSG_EXPECTED_CLUSTER_SIZE "3"  → the readiness gate waits for the full
+#                                      3-pod fleet to converge over TCP before
+#                                      the Service routes traffic to a pod.
+# The fleet size lives in replicaCount (3) + WSG_EXPECTED_CLUSTER_SIZE (3).
+#
+# -----------------------------------------------------------------------------
+# Usage
+# -----------------------------------------------------------------------------
+#   helm upgrade --install wsg-discovery k8s/helm/websocket-gateway \
+#     --kube-context arn:aws:eks:us-east-1:123456789012:cluster/sfu-dev \
+#     -n wsg-discovery --create-namespace \
+#     -f k8s/helm/websocket-gateway/values.yaml \
+#     -f k8s/helm/websocket-gateway/values-eks-shape2.yaml \
+#     --set gateway.image.tag=<git-sha>
+
+gateway:
+  replicaCount: 3
+  image:
+    repository: 123456789012.dkr.ecr.us-east-1.amazonaws.com/websocket-gateway
+    tag: REPLACED_AT_INSTALL
+    pullPolicy: IfNotPresent
+  # Modest on purpose — shared cluster with the LVS/SFU test stack.
+  resources:
+    limits:
+      cpu: 500m
+      memory: 768Mi
+    requests:
+      cpu: 200m
+      memory: 384Mi
+  env:
+    # NOT production: the prod startup gate correctly refuses SKIP_AUTH=true
+    # (verified on-cluster 2026-06-11 — the guard works; that's a finding).
+    NODE_ENV: development
+    LOG_LEVEL: info
+    SKIP_AUTH: "true"
+    # dynamodb-local accepts any credentials; the SDK just needs non-empty ones.
+    AWS_ACCESS_KEY_ID: "local"
+    AWS_SECRET_ACCESS_KEY: "local"
+    # ---- shape-2 cluster substrate ----
+    # One DC node per pod (facade path). See header for why this is "1" not "3".
+    WSG_CLUSTER_SIZE: "1"
+    # Readiness gate waits for the whole 3-pod fleet to converge over gossip.
+    WSG_EXPECTED_CLUSTER_SIZE: "3"
+    # Real TCP gossip transport (not the in-memory default).
+    WSG_CLUSTER_TRANSPORT: "tcp"
+    # Dedicated gossip listener port — MUST NOT collide with the WS/HTTP port
+    # (8080). 7946 is the conventional SWIM/gossip port.
+    WSG_CLUSTER_PORT: "7946"
+    # Cross-node primitives that only engage at N>1 over a real transport.
+    WSG_HINTED_HANDOFF: "true"
+    WSG_COALESCE_FANOUT: "true"
+    # NOTE: set flags via this file, NOT --set with escaped quotes — helm --set
+    # gateway.env.X=\"true\" injects LITERAL quotes and the flag reads '"true"'
+    # which is not 'true' (cost a wasted scenario-B run on 2026-06-11).
+  # extraEnv carries entries a ConfigMap can't express. POD_IP must come from
+  # the downward API (status.podIP) — there is no static value to put in a
+  # configmap, and the bootstrap needs it for both the cluster announce host
+  # (transport.announceAddress) and the Redis peer-register advertised addr
+  # (POD_IP:WSG_CLUSTER_PORT). Rendered into the container's `env:` block.
+  extraEnv:
+    - name: POD_IP
+      valueFrom:
+        fieldRef:
+          fieldPath: status.podIP
+  # Informational only — k8s does not gate pod-IP reachability on declared
+  # containerPorts, so pod-to-pod gossip on 7946 works without this. Declared
+  # to document the listener + feed tooling/observability that reads ports.
+  extraPorts:
+    - name: cluster
+      containerPort: 7946
+      protocol: TCP
+  # Local-dev mounts host ~/.aws; no such volume on EKS.
+  extraVolumeMounts: []
+  # dynamodb-local is in-memory: every ddb pod restart wipes all tables and
+  # the gateway readiness probe then marks pods unready (finding 2026-06-11).
+  # Idempotent table bootstrap on every gateway pod start makes the system
+  # self-healing. Names are release-specific (helm template funcs aren't
+  # available in values files).
+  extraVolumes:
+    - name: init-dynamodb
+      configMap:
+        name: wsg-discovery-websocket-gateway-init-dynamodb
+        defaultMode: 0755
+  initContainers:
+    - name: init-dynamodb
+      image: amazon/aws-cli:2.17.0
+      command: ["bash", "/init/init-dynamodb.sh", "http://wsg-discovery-websocket-gateway-dynamodb:8000"]
+      env:
+        - name: AWS_ACCESS_KEY_ID
+          value: local
+        - name: AWS_SECRET_ACCESS_KEY
+          value: local
+      volumeMounts:
+        - name: init-dynamodb
+          mountPath: /init
+
+# platform-api has no image in ECR; pipelines aren't the discovery target.
+platformApi:
+  enabled: false

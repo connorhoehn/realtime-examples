@@ -15,9 +15,18 @@ Expected dict keys:
                 (optional; omitted if nil)
   terminationGracePeriodSeconds - optional int (default 30)
   preStopSleepSeconds - optional int (default 10; set to 0 to omit lifecycle)
+  extraPorts - optional list of additional containerPort entries (raw). In k8s
+               a containerPort is purely informational (it does NOT gate which
+               ports are reachable on the pod IP — pod-to-pod traffic on any
+               port works regardless), but declaring the cluster gossip port
+               documents intent and feeds tooling. Default: omitted.
   extraVolumes - optional list, rendered into spec.template.spec.volumes
   extraVolumeMounts - optional list, rendered into the container's volumeMounts
   initContainers - optional list, rendered into spec.template.spec.initContainers
+  extraEnv - optional list, rendered into the container's `env:` (raw EnvVar
+             objects). Unlike the configmap-sourced `envFrom`, this carries
+             entries a ConfigMap can't express — notably `valueFrom.fieldRef`
+             (e.g. POD_IP from status.podIP for shape-2 cluster gossip).
   podSecurityContext - optional dict, rendered into spec.template.spec.securityContext
 */}}
 {{- define "websocket-gateway.deployment" -}}
@@ -66,9 +75,16 @@ spec:
             - name: {{ $portName }}
               containerPort: {{ .port }}
               protocol: TCP
+            {{- with .extraPorts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
           envFrom:
             - configMapRef:
                 name: {{ include "websocket-gateway.fullname" $root }}-{{ .envFromConfigMap }}
+          {{- with .extraEnv }}
+          env:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           {{- with .extraVolumeMounts }}
           volumeMounts:
             {{- toYaml . | nindent 12 }}

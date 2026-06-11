@@ -13,10 +13,10 @@
 
 import type { PipelineDefinition } from '../../../types/pipeline';
 import {
+  cachePipelineLocally,
   deletePipeline as deletePipelineLocal,
   listPipelines as listPipelinesLocal,
   loadPipeline as loadPipelineLocal,
-  savePipeline as savePipelineLocal,
   type PipelineIndexEntry,
 } from './pipelineStorage';
 
@@ -124,7 +124,8 @@ export async function loadPipeline(id: string): Promise<PipelineDefinition | nul
   try {
     const remote = await loadPipelineRemote(id);
     if (remote) {
-      savePipelineLocal(remote);
+      // Cache the server's version locally (without bumping version again).
+      cachePipelineLocally(remote);
     }
     return remote ?? loadPipelineLocal(id);
   } catch (err) {
@@ -134,13 +135,23 @@ export async function loadPipeline(id: string): Promise<PipelineDefinition | nul
 }
 
 export async function savePipeline(def: PipelineDefinition): Promise<PipelineDefinition> {
-  def.version = (def.version ?? 0) + 1;
-  def.updatedAt = new Date().toISOString();
-  savePipelineLocal(def);
+  // Bump version + timestamp without mutating the caller's object — React
+  // state objects must not be mutated in place (pipelineStorage.savePipeline
+  // mutates its argument; we avoid that here by working on a copy).
+  const toSave: PipelineDefinition = {
+    ...def,
+    version: (def.version ?? 0) + 1,
+    updatedAt: new Date().toISOString(),
+  };
+  // Write to the local cache first (fast-path for the next page load).
+  // Use cachePipelineLocally so the version isn't incremented a second time
+  // (pipelineStorage.savePipeline also bumps version — calling it here
+  // would result in a double-increment in every editor save cycle).
+  cachePipelineLocally(toSave);
   try {
-    return await savePipelineRemote(def);
+    return await savePipelineRemote(toSave);
   } catch (err) {
-    if (isNetworkError(err)) return def;
+    if (isNetworkError(err)) return toSave;
     throw err;
   }
 }
@@ -159,7 +170,8 @@ export async function publishPipeline(id: string): Promise<PipelineDefinition | 
   try {
     const published = await publishPipelineRemote(id);
     if (published) {
-      savePipelineLocal(published);
+      // Cache the server's published version without bumping version.
+      cachePipelineLocally(published);
     }
     return published;
   } catch (err) {
@@ -179,7 +191,9 @@ export async function publishPipeline(id: string): Promise<PipelineDefinition | 
 export async function saveFrozenPipeline(
   def: PipelineDefinition & Record<string, unknown>,
 ): Promise<PipelineDefinition> {
-  savePipelineLocal(def);
+  // The caller (freezeRunIntoDefinition) owns the version field — write to
+  // the local cache without bumping it again.
+  cachePipelineLocally(def);
   try {
     return await savePipelineRemote(def);
   } catch (err) {
@@ -216,7 +230,7 @@ export async function createPipeline(
     createdBy: partial.createdBy,
   };
 
-  savePipelineLocal(def);
+  cachePipelineLocally(def);
   try {
     await savePipelineRemote(def);
   } catch (err) {

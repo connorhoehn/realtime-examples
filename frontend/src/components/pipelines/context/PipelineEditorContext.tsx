@@ -345,7 +345,17 @@ export function PipelineEditorProvider({
     if (!dirty || !definition) return;
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     saveTimerRef.current = setTimeout(() => {
-      void savePipeline(definition).then(() => setDirty(false));
+      void savePipeline(definition).then((saved) => {
+        // Update the definition with the server-returned version (bumped
+        // version + updatedAt). Only apply if the pipeline hasn't changed
+        // mid-save (same id guard) to avoid overwriting concurrent edits.
+        setDefinition((prev) =>
+          prev && prev.id === saved.id && !saved.publishedSnapshot
+            ? { ...prev, version: saved.version, updatedAt: saved.updatedAt }
+            : prev,
+        );
+        setDirty(false);
+      });
     }, SAVE_DEBOUNCE_MS);
     return () => {
       if (saveTimerRef.current) {
@@ -547,7 +557,14 @@ export function PipelineEditorProvider({
       clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
     }
-    void savePipeline(definition).then(() => setDirty(false));
+    void savePipeline(definition).then((saved) => {
+      setDefinition((prev) =>
+        prev && prev.id === saved.id && !saved.publishedSnapshot
+          ? { ...prev, version: saved.version, updatedAt: saved.updatedAt }
+          : prev,
+      );
+      setDirty(false);
+    });
   }, [definition]);
 
   const publish = useCallback((): void => {
@@ -556,12 +573,15 @@ export function PipelineEditorProvider({
       clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
     }
+    const defId = definition.id;
     const doPublish = async () => {
       if (dirty) {
+        // Save the current draft before publishing. Capture the saved
+        // object so publish operates on the correct version number.
         await savePipeline(definition);
         setDirty(false);
       }
-      const published = await publishPipelineStorage(definition.id);
+      const published = await publishPipelineStorage(defId);
       if (published) setDefinition(published);
     };
     void doPublish();

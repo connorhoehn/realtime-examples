@@ -53,6 +53,13 @@ HOST_PORT_MNS = 18001
 # so this MUST be hoisted above the first reference.
 LVS_RECORDINGS_DIR = os.getcwd() + '/.tilt-lvs-recordings'
 
+# Hostpath for full-resolution pipeline image blobs written by the
+# VolumeImageBlobStore in platform-api. Mirrors the LVS_RECORDINGS_DIR
+# precedent above: host dir is auto-created (DirectoryOrCreate), mounted
+# into the platform-api pod, and selected via IMAGE_BLOB_STORE=fs below.
+# Avoids DDB's 350 KB item-size cap and requires no cloud SDK (no S3).
+PIPELINE_IMAGES_DIR = os.getcwd() + '/.tilt-pipeline-images'
+
 # --- managed-nosql-store (MNS) ---
 # DynamoDB wire-compatible local store. Runs alongside dynamodb-local
 # during the incremental rollout; platform-api points at MNS via
@@ -452,6 +459,13 @@ k8s_yaml(helm(
         'platformApi.extraVolumes[1].name=aws-creds',
         'platformApi.extraVolumes[1].hostPath.path=' + os.getenv('HOME', '/root') + '/.aws',
         'platformApi.extraVolumes[1].hostPath.type=DirectoryOrCreate',
+        # pipeline-images hostPath — mirrors the LVS_RECORDINGS_DIR / transcription-worker
+        # pattern: DirectoryOrCreate on the host, mounted read-write into the pod.
+        # VolumeImageBlobStore writes full-res image files here (no DDB 350 KB cap,
+        # no cloud SDK). Selected by IMAGE_BLOB_STORE=fs + IMAGE_BLOB_DIR below.
+        'platformApi.extraVolumes[2].name=pipeline-images',
+        'platformApi.extraVolumes[2].hostPath.path=' + PIPELINE_IMAGES_DIR,
+        'platformApi.extraVolumes[2].hostPath.type=DirectoryOrCreate',
         'gateway.extraVolumes[0].name=aws-creds',
         'gateway.extraVolumes[0].hostPath.path=' + os.getenv('HOME', '/root') + '/.aws',
         'gateway.extraVolumes[0].hostPath.type=DirectoryOrCreate',
@@ -537,6 +551,13 @@ k8s_yaml(helm(
         # dynamodb-local pod stays running in the cluster as a fallback during
         # the rollout — aws-clients falls through to it if MNS is unavailable.
         'platformApi.env.LOCAL_DDB_ENDPOINT=http://managed-nosql-store:8000',
+        # Image blob storage — selects VolumeImageBlobStore (fs-backed) so
+        # full-resolution pipeline images are written to the hostPath volume
+        # mounted at /var/lib/pipeline-images (see extraVolumes[2] above).
+        # Bypasses DDB's 350 KB item-size cap with no cloud SDK dependency.
+        # Mirrors the LVS_RECORDINGS_DIR / transcription-worker precedent.
+        'platformApi.env.IMAGE_BLOB_STORE=fs',
+        'platformApi.env.IMAGE_BLOB_DIR=/var/lib/pipeline-images',
     ],
 ))
 

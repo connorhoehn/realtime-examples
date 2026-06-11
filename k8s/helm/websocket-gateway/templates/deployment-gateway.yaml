@@ -17,4 +17,6 @@ probes stay on /health (see deployment-platform-api.yaml).
   "extraVolumes" .Values.gateway.extraVolumes
   "extraVolumeMounts" .Values.gateway.extraVolumeMounts
   "initContainers" .Values.gateway.initContainers
+  "extraEnv" .Values.gateway.extraEnv
+  "extraPorts" .Values.gateway.extraPorts
 ) }}
