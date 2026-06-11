@@ -8,6 +8,14 @@
 // exact sendToChannel → FanoutCoalescer → broadcastToLocalChannel path that
 // B1 (WSG_COALESCE_FANOUT, commit 789be14) instruments.
 //
+// EKS lossless-class extension (2026-06-11): also wires the SAME
+// ChatService + CRDTService the production server.ts instantiates (server.ts
+// lines 668 / 913), with the persistence adapters swapped for the library's
+// in-memory stores (InMemoryChatStore + Memory{Snapshot,Metadata,HotCache}) so
+// no DDB/Redis is required. This makes the lossless (chat, crdt) wire paths —
+// join/history persistence + crdt:update relay — exercisable locally before a
+// run is fired at a real EKS gateway. See scripts/ws-swarm-lossless.js.
+//
 // Why not the full DistributedWebSocketServer? Same reason as
 // test/multi-node/two-node-harness.ts: the server constructor hard-requires
 // a live Redis (node-redis connect() with a reconnectStrategy retries
@@ -53,6 +61,19 @@ const MessageRouter = require(path.join(ROOT, 'dist/core/message-router'));
 const promMetrics = require(path.join(ROOT, 'dist/observability/metrics'));
 const { PresenceService } = require('@connorhoehn/realtime-modules/presence');
 const { CursorService } = require('@connorhoehn/realtime-modules/cursor');
+// Lossless classes (chat, crdt). The chat store is the library's
+// InMemoryChatStore (no DDB needed); the CRDT orchestrator runs on the
+// library's Memory{Snapshot,Metadata,HotCache} stores (no DDB/Redis). This is
+// the SAME ChatService/CRDTService the production server.ts wires (lines
+// 668 / 913) — only the persistence adapters are swapped for in-memory ones,
+// so the join→history persistence path and the crdt:update relay path are real.
+const { ChatService, InMemoryChatStore } = require('@connorhoehn/realtime-modules/chat');
+const {
+  CRDTService,
+  MemorySnapshotStore,
+  MemoryMetadataStore,
+  MemoryHotCache,
+} = require('@connorhoehn/realtime-modules/server');
 
 const PORT = Number(process.env.PORT) || 18080;
 const CURSOR_THROTTLE_MS = Number(process.env.WSG_SWARM_CURSOR_THROTTLE_MS) || 250;
@@ -80,6 +101,30 @@ async function main() {
     messageRouter,
     logger,
     config: { throttleInterval: CURSOR_THROTTLE_MS },
+  }));
+
+  // --- lossless classes: chat + crdt ----------------------------------------
+  // ChatService with an in-memory store. Default authz pass-through ( () => true ).
+  // join → joined + auto-history; send → broadcast {type:'chat',action:'message'}
+  // to ALL channel subscribers (sender included) + a {action:'sent'} ack;
+  // history → {type:'chat',action:'history',messages:[...]} read back from the
+  // in-memory store (persistence verification target).
+  services.set('chat', new ChatService({
+    messageRouter,
+    logger,
+    chatStore: new InMemoryChatStore(),
+  }));
+
+  // CRDTService on memory adapters. subscribe → {type:'crdt',action:'subscribed'}
+  // (+ optional crdt:snapshot when the doc is non-empty); update applies the
+  // base64 Y.js update to the per-channel Y.Doc then relays {type:'crdt:update',
+  // channel, update} to subscribers via the DC UpdateCoalescer (window-merged).
+  services.set('crdt', new CRDTService({
+    messageRouter,
+    logger,
+    snapshotStore: new MemorySnapshotStore(),
+    metadataStore: new MemoryMetadataStore(),
+    hotCache: new MemoryHotCache(),
   }));
 
   const httpServer = http.createServer((req, res) => {
@@ -110,6 +155,12 @@ async function main() {
     const clientId = `swarm_${Date.now()}_${(clientSeq++).toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
     messageRouter.registerLocalClient(clientId, ws, { userContext: { userId } });
     ws.send(JSON.stringify({ type: 'connection', clientId, userId }));
+    // Emit the session-bootstrap frame the real gateway sends once its
+    // per-connection session is ready. ws-swarm.js gates all subscribe/send
+    // frames on {type:'session'} (EKS finding #8: the gateway drops frames
+    // sent before session bootstrap), so the harness must send it to exercise
+    // the same client code path.
+    ws.send(JSON.stringify({ type: 'session', clientId, userId }));
 
     ws.on('message', (raw) => {
       let msg;
