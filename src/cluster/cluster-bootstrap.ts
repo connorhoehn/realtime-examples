@@ -66,6 +66,68 @@ function resolveTransport(opts: any = {}): string {
     return opts.transport || process.env.WSG_CLUSTER_TRANSPORT || 'in-memory';
 }
 
+// ---------------------------------------------------------------------------
+// shape-2 (true cross-pod tcp gossip) — listen/announce wiring
+// ---------------------------------------------------------------------------
+//
+// On k8s each pod runs ONE distributed-core node (the size===1 facade path)
+// and the pods federate into a single TCP gossip cluster. Two addresses
+// matter and must NOT be conflated:
+//
+//   - the BIND address/port the local listener opens on. In a container the
+//     bind host is '0.0.0.0' (the loopback default '127.0.0.1' would make the
+//     listener unreachable from sibling pods). The bind PORT must NOT collide
+//     with the WS/HTTP port (8080) — hence the dedicated WSG_CLUSTER_PORT
+//     (default 7946, the conventional SWIM/gossip port).
+//   - the ANNOUNCE address advertised to peers for inbound dials. On k8s this
+//     is the pod IP (POD_IP, injected via a fieldRef). DC's createTransport()
+//     splits these two (`address` = bind, `announceAddress` = advertised).
+//
+// The in-memory default path is untouched: when transport === 'in-memory'
+// none of these resolvers feed the cluster config, so the size===1 facade
+// stays byte-identical to its pre-shape-2 behaviour.
+
+function resolveClusterPort(opts: any = {}): number {
+    const v = opts.clusterPort != null ? opts.clusterPort : process.env.WSG_CLUSTER_PORT;
+    const n = v != null ? Number(v) : NaN;
+    if (Number.isFinite(n) && n > 0 && n < 65536) return Math.floor(n);
+    return 7946;
+}
+
+// Bind host for the cluster listener. Defaults to '0.0.0.0' for a real
+// network transport (so sibling pods can reach it) and to DC's loopback
+// default for in-memory (irrelevant there — no socket is opened).
+function resolveClusterBindHost(opts: any = {}): string {
+    if (opts.clusterBindHost) return String(opts.clusterBindHost);
+    if (process.env.WSG_CLUSTER_BIND_HOST) return process.env.WSG_CLUSTER_BIND_HOST;
+    return '0.0.0.0';
+}
+
+// Address advertised to peers for inbound gossip connections. Mirrors
+// resolveAdvertisedAddr() (which carries the host:port form for the Redis
+// peer register) but returns the bare HOST so it can be handed to DC's
+// `announceAddress` (DC pairs it with the configured port internally).
+function resolveClusterAnnounceHost(opts: any = {}): string | null {
+    if (opts.clusterAnnounceHost) return String(opts.clusterAnnounceHost);
+    if (process.env.WSG_CLUSTER_ANNOUNCE_HOST) return process.env.WSG_CLUSTER_ANNOUNCE_HOST;
+    if (process.env.POD_IP) return process.env.POD_IP;
+    return null;
+}
+
+// Expected fleet size for the readiness gate. Decoupled from the per-process
+// node count (`resolveSize`) so a pod can run a single local node (size===1
+// facade) while the probe still waits for the full N-pod fleet to converge.
+// Defaults to resolveSize() for backward compatibility (callers that never
+// set WSG_EXPECTED_CLUSTER_SIZE keep the old expected===configured semantics).
+function resolveExpectedClusterSize(opts: any = {}): number {
+    const v = opts.expectedClusterSize != null
+        ? opts.expectedClusterSize
+        : process.env.WSG_EXPECTED_CLUSTER_SIZE;
+    const n = v != null ? Number(v) : NaN;
+    if (Number.isFinite(n) && n >= 1) return Math.floor(n);
+    return resolveSize(opts);
+}
+
 function resolveSize(opts: any = {}): number {
     const v = opts.size != null ? opts.size : process.env.WSG_CLUSTER_SIZE;
     const n = v != null ? Number(v) : NaN;
@@ -174,6 +236,17 @@ function resolvePeerRegisterTtl(opts: any = {}): number | undefined {
 function resolveAdvertisedAddr(opts: any = {}): string | null {
     if (opts.advertisedAddr) return String(opts.advertisedAddr);
     if (process.env.WSG_ADVERTISED_ADDR) return process.env.WSG_ADVERTISED_ADDR;
+    // shape-2 fix: the peer register's advertised addr is a SEED for the
+    // cluster gossip transport, so it must point at the CLUSTER listener
+    // (POD_IP:WSG_CLUSTER_PORT) — NOT the WS/HTTP port (8080). The previous
+    // `POD_IP:WSG_PORT` form advertised the wrong port: a peer dialling it
+    // would hit the WebSocket server instead of the TCP gossip listener and
+    // the JOIN handshake would never complete. WSG_PORT remains the fallback
+    // for legacy single-transport deployments that overload one port.
+    const announceHost = resolveClusterAnnounceHost(opts);
+    if (announceHost) {
+        return `${announceHost}:${resolveClusterPort(opts)}`;
+    }
     if (process.env.POD_IP && process.env.WSG_PORT) {
         return `${process.env.POD_IP}:${process.env.WSG_PORT}`;
     }
@@ -297,9 +370,52 @@ async function bootstrapViaFacade({
     }
     const nodeId: string = resolvedNodeId || `wsg-${Math.random().toString(36).slice(2, 10)}-${Date.now()}`;
 
-    const transportConfig = transport === 'in-memory'
+    // shape-2: for a real network transport, gather the seed snapshot from the
+    // Redis peer register BEFORE Cluster.create so DC can dial existing pods on
+    // join. The register is constructed early (instead of post-converge as in
+    // the diagnostic-only N=1 path) precisely so its listPeers() snapshot can
+    // seed transport.seedNodes — the wiring the PR-W2.6 comment flagged as a
+    // gap is now real on this path.
+    let earlyPeerRegister: RedisPeerRegister | null = null;
+    let seedNodes: string[] = [];
+    if (transport !== 'in-memory') {
+        earlyPeerRegister = await tryCreatePeerRegister(opts, nodeId, logger);
+        if (earlyPeerRegister) {
+            try {
+                const peers = await earlyPeerRegister.listPeers();
+                const selfAddr = resolveAdvertisedAddr(opts);
+                // Filter out our own advertised addr — DC must not seed to self.
+                seedNodes = peers
+                    .map((p: any) => p.addr)
+                    .filter((addr: string) => addr && addr !== selfAddr);
+                logger.info && logger.info('shape-2 seed snapshot from Redis peer register', {
+                    env: resolvePeerRegisterEnv(opts),
+                    seedCount: seedNodes.length,
+                    selfAddr,
+                });
+            } catch (err: any) {
+                logger.warn && logger.warn('shape-2 seed snapshot failed (continuing seedless)', {
+                    error: err && err.message,
+                });
+            }
+        }
+    }
+
+    // The in-memory default stays byte-identical: `{ type: 'in-memory' }`,
+    // no bind/announce/seeds. A network transport adds the listen interface
+    // (bind 0.0.0.0:WSG_CLUSTER_PORT), the advertised host (POD_IP), and the
+    // Redis-sourced seed list so sibling pods federate into one gossip cluster.
+    const transportConfig: any = transport === 'in-memory'
         ? { type: 'in-memory' }
-        : { type: transport };
+        : {
+            type: transport,
+            address: resolveClusterBindHost(opts),
+            port: resolveClusterPort(opts),
+            ...(resolveClusterAnnounceHost(opts)
+                ? { announceAddress: resolveClusterAnnounceHost(opts) }
+                : {}),
+            ...(seedNodes.length > 0 ? { seedNodes } : {}),
+        };
 
     const clusterConfig: any = {
         nodeId,
@@ -366,15 +482,29 @@ async function bootstrapViaFacade({
 
     await rebalanceManager.start({ seedOwnership: true });
 
-    // PR-W2.6 — best-effort Redis peer register. At N=1 this is purely
-    // diagnostic (operators can see "yes this node is alive" via Redis);
-    // the cluster never reads the set in this path.
-    const peerRegister = await tryCreatePeerRegister(opts, nodeId, logger);
+    // Redis peer register. For a network transport (shape-2) the register
+    // was already constructed above to source the seed snapshot — reuse it so
+    // we don't double-register / start two heartbeat timers. For the in-memory
+    // path (no earlyPeerRegister) construct it here: at N=1 it's purely
+    // diagnostic (operators can see "this node is alive" via Redis); the
+    // cluster never reads the set in that path.
+    const peerRegister = earlyPeerRegister || await tryCreatePeerRegister(opts, nodeId, logger);
+
+    // shape-2: the readiness gate's expected fleet size is decoupled from the
+    // per-process node count (always 1 on this facade path). On k8s every pod
+    // runs one node here but the probe must wait for the full N-pod fleet to
+    // converge before the Service routes traffic — so surface the expected
+    // size (WSG_EXPECTED_CLUSTER_SIZE, default 1) rather than a hardcoded 1.
+    const expectedClusterSize = resolveExpectedClusterSize(opts);
 
     logger.info && logger.info('Gateway cluster bootstrap complete (Cluster.create facade)', {
         nodeId,
         transport,
         size: 1,
+        expectedClusterSize,
+        clusterPort: transport === 'in-memory' ? undefined : resolveClusterPort(opts),
+        announceHost: transport === 'in-memory' ? undefined : resolveClusterAnnounceHost(opts),
+        seedCount: seedNodes.length,
         tombstoneTTLMs,
         identityFile: identityFile || '(ephemeral)',
         peerMessaging: peerMessaging ? 'enabled' : 'disabled',
@@ -440,9 +570,11 @@ async function bootstrapViaFacade({
         // the readiness probe gate. The Cluster facade in size===1 path
         // exposes it as `cluster.clusterManager`.
         clusterManager,
-        // Configured size, surfaced so the readiness probe can know
-        // whether the peer-count gate applies (size > 1).
-        expectedClusterSize: 1,
+        // Expected fleet size, surfaced so the readiness probe knows whether
+        // the peer-count gate applies (> 1). On the facade path the local node
+        // count is always 1, but shape-2 sets WSG_EXPECTED_CLUSTER_SIZE so the
+        // probe waits for the whole pod fleet to converge over TCP gossip.
+        expectedClusterSize,
         // PR-W2.6 — surface for operator diagnostics + future DC seedProvider.
         peerRegister,
         shutdown,
@@ -651,6 +783,11 @@ const _internal = {
     resolveTeardownDelay,
     resolveTransport,
     resolveSize,
+    resolveClusterPort,
+    resolveClusterBindHost,
+    resolveClusterAnnounceHost,
+    resolveExpectedClusterSize,
+    resolveAdvertisedAddr,
     isTestEnv,
     isFastTestModeEnabled,
     fastTimerNodeDefaults,
