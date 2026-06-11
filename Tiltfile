@@ -465,12 +465,20 @@ k8s_yaml(helm(
         # ANTHROPIC_API_KEY. Local-dev pods have no API key — only the
         # mounted Claude CLI creds — so pin the CLI-spawn transport.
         'platformApi.env.VISION_CLIENT=cli',
-        # image:generate → self-hosted FLUX server (Bedrock has no active
-        # image-output model). The SSM port-forward lands on the host's
-        # loopback:22002; the pod reaches the host via host.docker.internal
-        # (same hop as the SFU above). Setting this auto-selects the FLUX
-        # provider in ImageGenClientFactory. Inert until the tunnel is up.
+        # image:generate → self-hosted FLUX.2-klein server (Bedrock has no
+        # active image-output model). The SSM port-forward lands on the
+        # host's loopback:22002; the pod reaches the host via
+        # host.docker.internal (same hop as the SFU above). Setting this
+        # auto-selects the FLUX provider in ImageGenClientFactory. Inert
+        # when the tunnel is down (the EC2 box auto-terminates on a timer).
+        # Port follows whatever local port the SSM forward binds for the
+        # current FLUX box (22002 for the klein-9b box i-07de7689a5acc85c4).
         'platformApi.env.FLUX_ENDPOINT_URL=http://host.docker.internal:22002',
+        # image:upscale → self-hosted stable-diffusion-x4-upscaler box,
+        # reached over its own SSM forward (local 22004 → box remote 22002).
+        # Setting this makes ImageUpscaleStepHandler use the self-hosted
+        # client. Inert when the tunnel/box is down.
+        'platformApi.env.UPSCALE_ENDPOINT_URL=http://host.docker.internal:22004',
         # Pipeline events in event-catalog are declared transport='signal'
         # (Redis pub/sub). With this flag, gateway runs the Redis-side
         # pipeline-relay alongside MQ, so the events actually reach WS clients.
