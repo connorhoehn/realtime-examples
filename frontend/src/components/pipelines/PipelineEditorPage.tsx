@@ -174,11 +174,17 @@ function lookupStepName(
 const pageStyle: CSSProperties = {
   display: 'flex',
   flexDirection: 'column',
-  // The AppLayout body scrolls; we use a min-height (not height: 100%) so the
-  // editor always has room for the canvas while still fitting inside the
-  // surrounding chrome. 200px approximates the AppLayout header + primary
-  // tabs + sub-nav + outer padding above this page.
-  minHeight: 'calc(100vh - 200px)',
+  // Hard height (not just min-height): every flex child below (palette,
+  // canvas, right sidebar) relies on a bounded ancestor for its internal
+  // overflow-y to engage. With only a min-height, the page grows to the
+  // palette's full content height (~2200px with 35 node types), the canvas
+  // pane inherits that, and the whole editor scrolls with the AppLayout
+  // body instead of panels scrolling internally. 200px approximates the
+  // AppLayout header + primary tabs + sub-nav + outer padding above this
+  // page; the min-height floor keeps the editor usable in short windows
+  // (the body scrolls again below that floor).
+  height: 'calc(100vh - 200px)',
+  minHeight: 520,
   background: colors.surfaceInset,
   fontFamily: 'inherit',
   color: colors.textPrimary,
@@ -214,10 +220,11 @@ const workspaceStyle: CSSProperties = {
 const canvasAreaStyle: CSSProperties = {
   flex: 1,
   minWidth: 0,
-  // Explicit min-height — without it, the flex container can collapse to 0px
-  // when the page's height is undefined, leaving React Flow with nothing to
-  // render (nodes invisible after import).
-  minHeight: 600,
+  // pageStyle now sets a hard height, so the flex chain defines this
+  // pane's height; the old 600px floor would re-inflate the workspace
+  // past the viewport on shorter windows (pageStyle's 520px min-height
+  // is the usability floor instead).
+  minHeight: 0,
   position: 'relative',
   display: 'flex',
   flexDirection: 'column',
