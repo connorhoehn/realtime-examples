@@ -1340,7 +1340,17 @@ class MessageRouter {
               // eslint-disable-next-line global-require
               const { getRoomOwnershipService } = require('../services/room-ownership-service');
               Promise.resolve()
-                .then(() => getRoomOwnershipService({ logger: this.logger }))
+                // Shape-2 race fix: this lazy sentinel can WIN the singleton
+                // bootstrap against server.ts's redis-bearing call sites. A
+                // bootstrap without redisClient silently disables the
+                // RedisPeerRegister (no seeds -> no gossip -> split-brain on
+                // every pod, observed on-cluster 2026-06-11). Always carry the
+                // router's own redis client so whichever caller wins, the
+                // peer register can form.
+                .then(() => getRoomOwnershipService({
+                  logger: this.logger,
+                  bootstrapOptions: { redisClient: this.redisPublisher },
+                }))
                 .then((resolved: any) => { this._roomOwnershipServiceCached = resolved; })
                 .catch(() => { this._roomOwnershipServiceCached = null; });
             }

@@ -579,6 +579,21 @@ class DistributedWebSocketServer {
             // Build the idempotency cache backed by the live Redis publisher.
             // Falls back to InMemoryIdempotencyCache when publisher is null.
             this._idempotencyCache = createIdempotencyCache(this.redisPublisher);
+            // Shape-2 race fix (2026-06-11): prime the room-ownership singleton
+            // the moment Redis is live so its one-shot cluster bootstrap is
+            // GUARANTEED to carry a redisClient. Lazy call sites (message-router
+            // sentinel, cleanup-coordinator fallback) could previously win the
+            // race without one, silently disabling the RedisPeerRegister —
+            // zero seeds, zero gossip, split-brain on every pod. Fire-and-forget:
+            // bootstrapGatewayCluster itself no-ops when the feature is off.
+            try {
+                // eslint-disable-next-line global-require
+                const { getRoomOwnershipService } = require('./services/room-ownership-service');
+                void getRoomOwnershipService({
+                    logger: this.logger,
+                    bootstrapOptions: { redisClient: this.redisPublisher },
+                });
+            } catch (_e) { /* never block redis init on ownership scaffolding */ }
             return true;
         } catch (error: any) {
             this.logger.error('❌ Redis connection error:', error.message);
