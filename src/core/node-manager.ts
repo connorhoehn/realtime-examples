@@ -172,9 +172,6 @@ class NodeManager {
     }
 
     try {
-      // Add node to the active nodes set
-      await this.redis.sAdd(this.keys.nodes, this.nodeId);
-
       // Store detailed node information - serialize complex objects to JSON strings
       const serializedNodeInfo: Record<string, string> = {};
       for (const [key, value] of Object.entries(this.nodeInfo)) {
@@ -186,8 +183,14 @@ class NodeManager {
       }
       await this.redis.hSet(this.keys.nodeInfo(this.nodeId), serializedNodeInfo);
 
-      // Set initial heartbeat
+      // Set initial heartbeat BEFORE joining the nodes set. EKS finding #7:
+      // peers lazily reap set members whose heartbeat key is missing, so a
+      // node that appeared in the set before its heartbeat existed could be
+      // reaped mid-registration. Heartbeat-first closes that window.
       await this.updateHeartbeat();
+
+      // Add node to the active nodes set
+      await this.redis.sAdd(this.keys.nodes, this.nodeId);
 
       // Start heartbeat interval
       this.startHeartbeat();
@@ -491,7 +494,10 @@ class NodeManager {
 
   /**
    * Best-effort: read the cluster member count and surface it via the
-   * shadow prom gauge.
+   * shadow prom gauge. EKS finding #7: only LIVE nodes (heartbeat key
+   * present) are counted — crash-exited nodes leak `websocket:nodes`
+   * entries forever (observed: 29 entries for 3 live pods on sfu-dev),
+   * which made this gauge and the observability nodes page lie.
    */
   async _updateClusterMemberGauge(): Promise<void> {
     try {
@@ -500,9 +506,83 @@ class NodeManager {
         return;
       }
       const nodeIds = await this.redis.sMembers(this.keys.nodes);
-      recordClusterMemberCount(Array.isArray(nodeIds) ? nodeIds.length : 0);
+      const live = await this._filterLiveNodes(Array.isArray(nodeIds) ? nodeIds : []);
+      recordClusterMemberCount(live.length);
     } catch (error: any) {
       // Don't escalate — heartbeat catches everything else.
+    }
+  }
+
+  // ─── EKS finding #7: lazy ghost reaping ────────────────────────────────────
+  //
+  // `websocket:nodes` is only sRem'd on graceful shutdown; a crash exit
+  // (SIGKILL, OOM, spot reclaim) leaks the entry forever. Every member,
+  // however, maintains a TTL'd heartbeat hash at
+  // `websocket:node:<id>:heartbeat` (HEARTBEAT_EXPIRE_SEC). A set member
+  // with no heartbeat key is therefore dead — filter it out of reads AND
+  // opportunistically delete it plus its per-node companion keys. No
+  // sweeper, no leadership: every reader reaps lazily, and concurrent
+  // reaps are idempotent (SREM/DEL of already-gone keys are no-ops).
+
+  /**
+   * Partition raw `websocket:nodes` members into live and dead by heartbeat
+   * presence; fire-and-forget reap of the dead ones. Returns live members.
+   *
+   * Fail-open: if the heartbeat EXISTS check itself errors, the node is
+   * treated as live — a Redis blip must never trigger mass reaping. Self is
+   * always treated as live: our own heartbeat sweep rewrites the key on the
+   * next tick, and self-reaping during a heartbeat gap would fight it.
+   */
+  async _filterLiveNodes(nodeIds: string[]): Promise<string[]> {
+    if (!this.redis || nodeIds.length === 0) return nodeIds;
+
+    const live: string[] = [];
+    const dead: string[] = [];
+    await Promise.all(nodeIds.map(async (nodeId) => {
+      if (nodeId === this.nodeId) {
+        live.push(nodeId);
+        return;
+      }
+      let alive = true;
+      try {
+        const exists = await this.redis.exists(this.keys.nodeHeartbeat(nodeId));
+        alive = Number(exists) > 0;
+      } catch (_err) {
+        alive = true; // fail open on read error
+      }
+      (alive ? live : dead).push(nodeId);
+    }));
+
+    for (const nodeId of dead) {
+      // Best-effort, deliberately not awaited by callers' hot path beyond
+      // this method — but awaited here so unit tests can observe the reap
+      // deterministically. Errors are swallowed inside _reapDeadNode.
+      await this._reapDeadNode(nodeId);
+    }
+    return live;
+  }
+
+  /**
+   * Remove a dead node from `websocket:nodes` and delete ONLY the keys
+   * namespaced to that nodeId (info/clients/channels/heartbeat — the same
+   * set graceful shutdown deletes for self). Channel mappings and client
+   * keys are NOT touched here: they are owned by other cleanup paths
+   * (handleCrossNodeDeparted, sweepers) and are not nodeId-namespaced.
+   */
+  async _reapDeadNode(nodeId: string): Promise<void> {
+    if (!this.redis || !nodeId || nodeId === this.nodeId) return;
+    try {
+      await this.redis.sRem(this.keys.nodes, nodeId);
+      await this.redis.del(this.keys.nodeInfo(nodeId));
+      await this.redis.del(this.keys.nodeClients(nodeId));
+      await this.redis.del(this.keys.nodeChannels(nodeId));
+      await this.redis.del(this.keys.nodeHeartbeat(nodeId));
+      this.logger.info('Reaped ghost cluster node (heartbeat missing)', { nodeId });
+    } catch (error: any) {
+      this.logger.debug?.('Ghost-node reap failed (will retry on next read)', {
+        nodeId,
+        errorMessage: error && error.message,
+      });
     }
   }
 
@@ -847,7 +927,11 @@ class NodeManager {
     }
 
     try {
-      const nodeIds = await this.redis.sMembers(this.keys.nodes);
+      const rawNodeIds = await this.redis.sMembers(this.keys.nodes);
+      // EKS finding #7: skip + lazily reap ghost members (crash exits never
+      // sRem themselves) so stats stop paying O(dead) Redis calls and the
+      // nodes page reports only live nodes.
+      const nodeIds = await this._filterLiveNodes(Array.isArray(rawNodeIds) ? rawNodeIds : []);
       const nodes: any[] = [];
       let totalConnections = 0;
 
