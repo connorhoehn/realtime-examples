@@ -61,18 +61,27 @@ async function makeNode(opts: {
   nodeId: string;
   port: number;
   seedNodes: string[];
+  // shape-2 k8s asymmetry: optional explicit bind host (defaults to the
+  // announce host, the localhost-symmetric case). Pass '0.0.0.0' to mirror
+  // the container shape where the listener binds all interfaces but advertises
+  // a distinct routable address.
+  bindHost?: string;
+  announceHost?: string;
 }): Promise<any> {
+  const announceHost = opts.announceHost ?? '127.0.0.1';
   const cluster = await Cluster.create({
     nodeId: opts.nodeId,
     topic: `wsg-shape2-test-${opts.nodeId}`,
     pubsub: { type: 'memory' },
     transport: {
       type: 'tcp',
-      address: '127.0.0.1',
+      // bindHost defaults to the announce host (localhost-symmetric). The
+      // asymmetric test passes '0.0.0.0' to mirror the k8s container shape.
+      address: opts.bindHost ?? announceHost,
       port: opts.port,
       // announceAddress mirrors the bootstrap's POD_IP wiring; on localhost
       // the announce host IS the bind host, so peers dial 127.0.0.1:<port>.
-      announceAddress: '127.0.0.1',
+      announceAddress: announceHost,
       seedNodes: opts.seedNodes,
     },
     registry: { type: 'crdt', crdtOptions: { tombstoneTTLMs: 60_000 } },
@@ -163,6 +172,65 @@ async function waitForMembers(cluster: any, expected: number, timeoutMs = 8000):
       expect(received).toHaveLength(1);
       expect(received[0].from).toBe('node-a');
       expect(received[0].payload).toEqual({ hello: 'from-a', n: 42 });
+    });
+
+    // -------------------------------------------------------------------------
+    // shape-2 k8s bind/announce asymmetry (regression — DC v0.40.2)
+    // -------------------------------------------------------------------------
+    //
+    // The convergence test above binds AND announces 127.0.0.1 — bind ===
+    // announce, which hides the k8s defect. In production each pod binds
+    // 0.0.0.0 (so sibling pods can reach the listener) but advertises its
+    // POD_IP (a distinct routable address). If DC fails to propagate the
+    // announced identity into the membership records — or leaks the wildcard
+    // bind host `0.0.0.0` into them — peers learn `0.0.0.0:<port>` and dial
+    // THEMSELVES, producing the permanent split-brain (`gossipPeers: 0`)
+    // observed on EKS 2026-06-11.
+    //
+    // This is exactly the wiring `bootstrapViaFacade` drives:
+    // `address = resolveClusterBindHost()` (0.0.0.0) +
+    // `announceAddress = resolveClusterAnnounceHost()` (POD_IP). Here 127.0.0.1
+    // is the localhost stand-in for the POD_IP. The test asserts BOTH
+    // convergence AND that every membership record carries the announce
+    // address — never the wildcard bind host.
+    it('binds 0.0.0.0 + announces a distinct addr (k8s shape) — converges, records carry announce addr', async () => {
+      nodeA = await makeNode({
+        nodeId: 'node-a',
+        port: NODE_A_PORT,
+        seedNodes: [],
+        bindHost: '0.0.0.0',
+        announceHost: '127.0.0.1',
+      });
+
+      // Node B seeds off A's ANNOUNCED addr (what the Redis peer register holds)
+      // — never the bind host.
+      const seedSnapshot = stubbedSeedSnapshot(`127.0.0.1:${NODE_A_PORT}`);
+      const seedNodes = seedSnapshot.map((p) => p.addr);
+      nodeB = await makeNode({
+        nodeId: 'node-b',
+        port: NODE_B_PORT,
+        seedNodes,
+        bindHost: '0.0.0.0',
+        announceHost: '127.0.0.1',
+      });
+
+      const sizeB = await waitForMembers(nodeB, 2);
+      const sizeA = await waitForMembers(nodeA, 2);
+      expect(sizeB).toBeGreaterThanOrEqual(2);
+      expect(sizeA).toBeGreaterThanOrEqual(2);
+
+      // Propagation contract: NO membership record may carry the wildcard bind
+      // host `0.0.0.0` (a dial-to-self address under k8s) or an empty address.
+      // Every peer must be dial-able at its announced address.
+      for (const cluster of [nodeA, nodeB]) {
+        const members = cluster.clusterManager.getMembership();
+        for (const entry of Array.from(members.values()) as any[]) {
+          const addr = entry?.metadata?.address;
+          expect(addr).toBe('127.0.0.1');
+          expect(addr).not.toBe('0.0.0.0');
+          expect(addr).not.toBe('');
+        }
+      }
     });
   },
 );
