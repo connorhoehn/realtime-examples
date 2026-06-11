@@ -11,7 +11,8 @@ Expected dict keys:
   envFromConfigMap - configmap name suffix resolved to {fullname}-{suffix}
   replicas    - replica count
   resources   - resources dict (passed through toYaml)
-  probes      - dict: { livenessPath, readinessPath }  (optional; omitted if nil)
+  probes      - dict: { livenessPath, readinessPath, livenessTimeoutSeconds (default 3) }
+                (optional; omitted if nil)
   terminationGracePeriodSeconds - optional int (default 30)
   preStopSleepSeconds - optional int (default 10; set to 0 to omit lifecycle)
   extraVolumes - optional list, rendered into spec.template.spec.volumes
@@ -85,6 +86,10 @@ spec:
               port: {{ $portName }}
             initialDelaySeconds: 15
             periodSeconds: 15
+            # EKS finding #3 follow-up: the k8s default (1s) is too twitchy
+            # for a CPU-throttled pod — a slow-but-alive event loop must not
+            # count as a liveness failure.
+            timeoutSeconds: {{ default 3 .livenessTimeoutSeconds }}
           readinessProbe:
             httpGet:
               path: {{ .readinessPath }}

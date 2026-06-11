@@ -1,3 +1,9 @@
+{{/*
+EKS finding #3: liveness is process-only (/livez) so a Redis/DDB outage marks
+pods unready instead of SIGTERM-restarting the fleet. Readiness stays on the
+dependency-inclusive /health. platform-api has no /livez endpoint — its
+probes stay on /health (see deployment-platform-api.yaml).
+*/}}
 {{- include "websocket-gateway.deployment" (dict
   "root" .
   "name" "gateway"
@@ -7,7 +13,7 @@
   "envFromConfigMap" "config"
   "replicas" .Values.gateway.replicaCount
   "resources" .Values.gateway.resources
-  "probes" (dict "livenessPath" "/health" "readinessPath" "/health")
+  "probes" (dict "livenessPath" "/livez" "readinessPath" "/health")
   "extraVolumes" .Values.gateway.extraVolumes
   "extraVolumeMounts" .Values.gateway.extraVolumeMounts
   "initContainers" .Values.gateway.initContainers

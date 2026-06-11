@@ -36,6 +36,7 @@ import { handleActiveCallsRequest } from './realtime-fanout/call/resume-route';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const eventCatalogSetup = require('./observability/event-catalog-setup') as any;
 import { makeHealthHandler } from '@connorhoehn/service-runtime';
+import { createLivenessHandler } from './observability/liveness';
 import { AdmissionGate, verifySignature as dcVerifySignature, withSpan, PeriodicSweep, RedisPubSubManager } from 'distributed-core';
 import { attachWsHeartbeat } from 'distributed-core/transport';
 import { DescribeTableCommand } from '@aws-sdk/client-dynamodb';
@@ -199,6 +200,9 @@ class DistributedWebSocketServer {
     _eventCatalog: any;
     _eventCatalogShutdown: any;
     _healthHandler: any;
+    // EKS finding #3 — process-only /livez handler (see
+    // src/observability/liveness.ts). Lazily built like _healthHandler.
+    _livenessHandler: ((req: any, res: any) => void) | null;
     _idempotencyCache: ReturnType<typeof createIdempotencyCache> | null;
     _featureFlags: InMemoryFeatureFlagStore;
     pubSub: RedisPubSubManager | null;
@@ -262,6 +266,7 @@ class DistributedWebSocketServer {
         this.redisSubscriber = null;
         this.redisConnected = false;
         this._idempotencyCache = null; // built in connectToRedis once publisher is ready
+        this._livenessHandler = null; // built on first /livez probe
         this._featureFlags = new InMemoryFeatureFlagStore();
         // Seed initial flags from FEATURE_FLAGS_JSON env if provided.
         if (process.env.FEATURE_FLAGS_JSON) {
@@ -1402,6 +1407,16 @@ class DistributedWebSocketServer {
                 // The ALB target group polls this; /health remains the
                 // liveness-style deep-check probe.
                 this.handleReadinessProbe(req, res);
+            } else if (req.url === '/livez' && req.method === 'GET') {
+                // EKS finding #3 — process-only liveness probe. NEVER checks
+                // dependencies: a Redis/DDB outage must mark pods unready
+                // (/health 503), not get every pod SIGTERM-restarted by the
+                // kubelet. Always 200 when the event loop can run this
+                // handler. See src/observability/liveness.ts.
+                if (!this._livenessHandler) {
+                    this._livenessHandler = createLivenessHandler();
+                }
+                this._livenessHandler(req, res);
             } else if (req.url === '/cluster' && req.method === 'GET') {
                 this.handleClusterInfo(req, res);
             } else if (req.url === '/stats' && req.method === 'GET') {
