@@ -1,0 +1,41 @@
+# EKS discovery overlay — sfu-dev cluster, namespace wsg-discovery.
+# Shape 1: 3 replicas, each WSG_CLUSTER_SIZE=1, coordinated via chart Redis
+# (pub/sub fanout, call/room state stores, channel sequences, rate-limit Lua,
+# session store). This is the shipped multi-replica mode — never before run
+# on a real (non-Colima) cluster. Shape 2 (true tcp gossip cluster) needs
+# deployment-template env wiring (POD_IP fieldRef + WSG_CLUSTER_*) — see
+# .agent/EKS-DISCOVERY-2026-06-11.md.
+#
+# Usage:
+#   helm upgrade --install wsg-discovery k8s/helm/websocket-gateway \
+#     --kube-context arn:aws:eks:us-east-1:123456789012:cluster/sfu-dev \
+#     -n wsg-discovery --create-namespace \
+#     -f k8s/helm/websocket-gateway/values.yaml \
+#     -f k8s/helm/websocket-gateway/values-eks-discovery.yaml \
+#     --set gateway.image.tag=<git-sha>
+
+gateway:
+  replicaCount: 3
+  image:
+    repository: 123456789012.dkr.ecr.us-east-1.amazonaws.com/websocket-gateway
+    tag: REPLACED_AT_INSTALL
+    pullPolicy: IfNotPresent
+  # Modest on purpose — shared cluster with the LVS/SFU test stack.
+  resources:
+    limits:
+      cpu: 500m
+      memory: 768Mi
+    requests:
+      cpu: 200m
+      memory: 384Mi
+  env:
+    NODE_ENV: production
+    LOG_LEVEL: info
+    SKIP_AUTH: "true"
+    # Flag-gated 2026-06-10 primitives start OFF — scenario B flips them.
+    WSG_COALESCE_FANOUT: "false"
+    WSG_HINTED_HANDOFF: "false"
+
+# platform-api has no image in ECR; pipelines aren't the discovery target.
+platformApi:
+  enabled: false
