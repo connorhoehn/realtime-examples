@@ -1097,6 +1097,39 @@ function recordFanoutCoalesceFlush(frameType: any, batchSize: number): void {
     if (h) h.observe(batchSize);
 }
 
+// EKS finding #12 — egress load shedding (WSG_EGRESS_SHEDDING). Frames dropped
+// at the per-client socket funnel because ws.bufferedAmount was already over
+// the watermark: the consumer can't keep up and a late latest-wins frame is
+// worse than a dropped one.
+//
+// Bounded cardinality:
+//   frame_type ∈ ALLOWED_SHED_FRAME_TYPES — only latest-wins, self-healing
+//                frame types are ever shed (presence/cursor). Same closed set
+//                as the coalescer; no per-client or per-channel labels.
+//
+// Unknown frame types are silently skipped (defensive posture matching the
+// other allow-listed counters in this module). A non-zero rate here is the
+// operator's signal that pods are at the egress wall — pair with the
+// per-pod CPU throttle metric.
+const ALLOWED_SHED_FRAME_TYPES: readonly string[] = Object.freeze(['presence', 'cursor']);
+const framesShedCounters = new Map<string, any>();
+for (const frameType of ALLOWED_SHED_FRAME_TYPES) {
+    framesShedCounters.set(
+        frameType,
+        registry.counter(
+            'wsg_frames_shed_total',
+            { ...BASE_LABELS, frame_type: frameType },
+            'Latest-wins frames dropped at the client socket egress funnel because ws.bufferedAmount exceeded the shed watermark (WSG_EGRESS_SHEDDING).',
+        ),
+    );
+}
+
+function recordFrameShed(frameType: any): void {
+    if (typeof frameType !== 'string' || !ALLOWED_SHED_FRAME_TYPES.includes(frameType)) return;
+    const counter = framesShedCounters.get(frameType);
+    if (counter) counter.inc();
+}
+
 // B2 (WSG_HINTED_HANDOFF) — owner-routed peer-send hinted-handoff telemetry.
 // Bounded cardinality: NO per-peer labels (peer ids are pod names — an
 // unbounded set under autoscaling); the queue-depth gauge is the AGGREGATE
@@ -1299,6 +1332,8 @@ export {
     ALLOWED_MESSAGE_DROP_REASONS,
     recordFanoutCoalesceFlush,
     ALLOWED_COALESCE_FRAME_TYPES,
+    recordFrameShed,
+    ALLOWED_SHED_FRAME_TYPES,
     recordHintedHandoffEnqueued,
     recordHintedHandoffReplayed,
     recordHintedHandoffBroadcastFallback,

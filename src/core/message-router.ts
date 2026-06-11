@@ -2,7 +2,11 @@
 
 import { ValidationError, MessageValidator } from '../validators/message-validator';
 import RateLimiter from '../middleware/rate-limiter';
-import { BROADCAST_BATCH_SIZE } from '../config/constants';
+import {
+  BROADCAST_BATCH_SIZE,
+  EGRESS_SHED_WATERMARK_BYTES,
+  EGRESS_SHEDDABLE_FRAME_TYPES,
+} from '../config/constants';
 import { FanoutCoalescer } from './fanout-coalescer';
 import { OwnerSendHandoff, HandoffFrame } from './owner-send-handoff';
 import {
@@ -252,6 +256,17 @@ class MessageRouter {
   // peer-send failures. Always constructed; with the flag off every
   // method short-circuits and the failure path stays immediate broadcast.
   _ownerSendHandoff: OwnerSendHandoff;
+  // EKS finding #12 (WSG_EGRESS_SHEDDING): flag-gated latest-wins frame
+  // shedding at the per-client socket egress funnel. Resolved ONCE at
+  // construction (like B1/B2) so the hot send path reads a plain boolean,
+  // never process.env. When false, sendToLocalClient is byte-identical to
+  // its pre-flag behaviour.
+  _egressSheddingEnabled: boolean;
+  // Per-client socket send-buffer watermark (bytes). A sheddable frame whose
+  // target socket already has more than this queued in ws.bufferedAmount is
+  // dropped instead of written. Resolved at construction from
+  // WSG_EGRESS_SHED_WATERMARK_BYTES, default EGRESS_SHED_WATERMARK_BYTES.
+  _egressShedWatermarkBytes: number;
 
   constructor(
     nodeManager: any,
@@ -434,6 +449,23 @@ class MessageRouter {
         this._broadcastHandoffFrame(frame, reason),
       logger,
     });
+
+    // ---- EKS finding #12: egress load shedding (WSG_EGRESS_SHEDDING) ----
+    // Resolve-at-construction like B1/B2: read env ONCE so the hot send path
+    // (sendToLocalClient, called once per recipient per frame) never touches
+    // process.env. Default OFF — flag off ⇒ byte-identical send behaviour.
+    this._egressSheddingEnabled = process.env.WSG_EGRESS_SHEDDING === 'true';
+    const _watermarkRaw = Number(process.env.WSG_EGRESS_SHED_WATERMARK_BYTES);
+    this._egressShedWatermarkBytes =
+      Number.isFinite(_watermarkRaw) && _watermarkRaw > 0
+        ? Math.floor(_watermarkRaw)
+        : EGRESS_SHED_WATERMARK_BYTES;
+    if (this._egressSheddingEnabled && logger && typeof logger.info === 'function') {
+      logger.info('Egress load shedding ENABLED', {
+        watermarkBytes: this._egressShedWatermarkBytes,
+        sheddableTypes: Array.from(EGRESS_SHEDDABLE_FRAME_TYPES),
+      });
+    }
 
     this.setupRedisHealthMonitoring();
     this.setupNodeMessageHandlers();
@@ -2353,6 +2385,51 @@ class MessageRouter {
         });
       }
       return false;
+    }
+    // ---- EKS finding #12: latest-wins egress shedding (WSG_EGRESS_SHEDDING) -
+    // Single funnel: every broadcast/direct/peer-fanout path lands here once
+    // per recipient. For SHEDDABLE frame types ONLY (presence/cursor — never
+    // chat/crdt/call/session/error), if this client's socket send buffer is
+    // already backed up past the watermark, DROP rather than pile on. A
+    // backed-up bufferedAmount means the consumer can't drain at line rate;
+    // queuing a presence/cursor frame behind 256 KiB of already-stale frames
+    // makes delivery arbitrarily late (EKS scenario H: p95 39s) which is
+    // strictly worse than dropping for a latest-wins stream.
+    //
+    // SELF-HEALING BY DESIGN — no replay path needed: presence and cursor are
+    // latest-wins streams. The very next frame for the same (client, sender)
+    // fully supersedes the dropped one, so the client converges to correct
+    // state on the next update with no gap-fill, ack, or resend. This is the
+    // same self-healing property the B1 coalescer relies on (it drops absorbed
+    // frames within a window); shedding just applies it under egress pressure
+    // instead of under a coalesce window. Sheddable ⊇ nothing durable.
+    //
+    // Resolve-at-construction (_egressSheddingEnabled) keeps the flag-off path
+    // byte-identical: the short-circuit below is the FIRST condition, so with
+    // the flag off we never read .type, .bufferedAmount, or touch metrics.
+    if (
+      this._egressSheddingEnabled &&
+      message !== null &&
+      typeof message === 'object' &&
+      EGRESS_SHEDDABLE_FRAME_TYPES.has((message as any).type)
+    ) {
+      const buffered = (client.ws as any).bufferedAmount;
+      if (typeof buffered === 'number' && buffered > this._egressShedWatermarkBytes) {
+        try {
+          // eslint-disable-next-line global-require
+          const m = require('../observability/metrics');
+          if (m && typeof m.recordFrameShed === 'function') {
+            m.recordFrameShed((message as any).type);
+          }
+        } catch (_metricsErr) { /* metrics optional */ }
+        if (this.logger && typeof this.logger.debug === 'function') {
+          this.logger.debug('sendToLocalClient shed latest-wins frame — socket over watermark', {
+            clientId, frameType: (message as any).type, buffered,
+            watermark: this._egressShedWatermarkBytes,
+          });
+        }
+        return false;
+      }
     }
     let messageStr: string;
     try {

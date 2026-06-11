@@ -200,6 +200,45 @@ export const HINTED_HANDOFF_MAX_AGE_MS = 10_000;
 export const HINTED_HANDOFF_RETRY_INTERVAL_MS = 1_000;
 
 // ---------------------------------------------------------------------------
+// Egress load shedding (EKS finding #12)
+// ---------------------------------------------------------------------------
+
+/**
+ * Flag-gated latest-wins frame shedding at the per-client socket egress
+ * funnel (src/core/message-router.ts → sendToLocalClient). Only active when
+ * WSG_EGRESS_SHEDDING=true; resolved at MessageRouter construction.
+ *
+ * Rationale (EKS-DISCOVERY-2026-06-11 finding #12): at 200 clients / ~4k
+ * frames/s the gateway pinned at the 500m CPU limit and queued egress
+ * UNBOUNDEDLY in per-socket send buffers — delivery collapsed to p50 6.4s /
+ * p95 39s with ZERO rejections. The B1 coalescer (WSG_COALESCE_FANOUT) bounds
+ * SOURCE rate per (channel,sender) but per-CLIENT egress still multiplies by
+ * group size and piles into ws.bufferedAmount. For latest-wins frame types a
+ * 39s-late frame is strictly worse than a dropped one.
+ *
+ * When a sheddable frame is about to be written to a client whose
+ * ws.bufferedAmount already exceeds WSG_EGRESS_SHED_WATERMARK_BYTES, we DROP
+ * it instead of writing. SHEDDABLE = presence/cursor ONLY — both are
+ * self-healing latest-wins streams (the next frame fully supersedes the
+ * dropped one), so no replay is needed by design. Chat / crdt / call /
+ * session / error frames are NEVER shed.
+ */
+
+/** Per-client socket send-buffer watermark (bytes). Above this, sheddable
+ *  (presence/cursor) frames are dropped instead of written. Override via
+ *  WSG_EGRESS_SHED_WATERMARK_BYTES. 256 KiB — a backed-up socket well past
+ *  any single coalesced frame, indicating the consumer cannot keep up. */
+export const EGRESS_SHED_WATERMARK_BYTES = 262144;
+
+/** Frame types eligible for egress shedding — latest-wins, self-healing
+ *  streams only. Mirrors the coalescer's COALESCIBLE_FRAME_TYPES by design:
+ *  if a frame can be coalesced (next supersedes prev), it can be shed. */
+export const EGRESS_SHEDDABLE_FRAME_TYPES: ReadonlySet<string> = new Set([
+    'presence',
+    'cursor',
+]);
+
+// ---------------------------------------------------------------------------
 // Node Manager — Redis cache
 // ---------------------------------------------------------------------------
 
