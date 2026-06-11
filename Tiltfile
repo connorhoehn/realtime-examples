@@ -465,6 +465,12 @@ k8s_yaml(helm(
         # ANTHROPIC_API_KEY. Local-dev pods have no API key — only the
         # mounted Claude CLI creds — so pin the CLI-spawn transport.
         'platformApi.env.VISION_CLIENT=cli',
+        # image:generate → self-hosted FLUX server (Bedrock has no active
+        # image-output model). The SSM port-forward lands on the host's
+        # loopback:22002; the pod reaches the host via host.docker.internal
+        # (same hop as the SFU above). Setting this auto-selects the FLUX
+        # provider in ImageGenClientFactory. Inert until the tunnel is up.
+        'platformApi.env.FLUX_ENDPOINT_URL=http://host.docker.internal:22002',
         # Pipeline events in event-catalog are declared transport='signal'
         # (Redis pub/sub). With this flag, gateway runs the Redis-side
         # pipeline-relay alongside MQ, so the events actually reach WS clients.
