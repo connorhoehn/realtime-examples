@@ -33,6 +33,7 @@ import {
   loadPipeline,
   publishPipeline as publishPipelineStorage,
   savePipeline,
+  VersionConflictError,
 } from '../persistence/pipelineStorageRemote';
 import { recordRecentType } from '@connorhoehn/ui-components/pipelines';
 
@@ -345,17 +346,28 @@ export function PipelineEditorProvider({
     if (!dirty || !definition) return;
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     saveTimerRef.current = setTimeout(() => {
-      void savePipeline(definition).then((saved) => {
-        // Update the definition with the server-returned version (bumped
-        // version + updatedAt). Only apply if the pipeline hasn't changed
-        // mid-save (same id guard) to avoid overwriting concurrent edits.
-        setDefinition((prev) =>
-          prev && prev.id === saved.id && !saved.publishedSnapshot
-            ? { ...prev, version: saved.version, updatedAt: saved.updatedAt }
-            : prev,
-        );
-        setDirty(false);
-      });
+      void savePipeline(definition)
+        .then((saved) => {
+          // Apply the server-returned authoritative version. Same-id guard
+          // avoids overwriting a pipeline the user navigated to mid-save.
+          setDefinition((prev) =>
+            prev && prev.id === saved.id && !saved.publishedSnapshot
+              ? { ...prev, version: saved.version, updatedAt: saved.updatedAt }
+              : prev,
+          );
+          setDirty(false);
+        })
+        .catch((err) => {
+          // Optimistic-lock conflict: another writer saved since we loaded.
+          // Reload the authoritative def rather than clobbering them.
+          if (err instanceof VersionConflictError) {
+            void loadPipeline(pipelineId).then((latest) => {
+              if (latest) setDefinition(latest);
+              setDirty(false);
+            });
+          }
+          // Other errors: leave dirty so the next edit retries.
+        });
     }, SAVE_DEBOUNCE_MS);
     return () => {
       if (saveTimerRef.current) {
@@ -557,15 +569,24 @@ export function PipelineEditorProvider({
       clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
     }
-    void savePipeline(definition).then((saved) => {
-      setDefinition((prev) =>
-        prev && prev.id === saved.id && !saved.publishedSnapshot
-          ? { ...prev, version: saved.version, updatedAt: saved.updatedAt }
-          : prev,
-      );
-      setDirty(false);
-    });
-  }, [definition]);
+    void savePipeline(definition)
+      .then((saved) => {
+        setDefinition((prev) =>
+          prev && prev.id === saved.id && !saved.publishedSnapshot
+            ? { ...prev, version: saved.version, updatedAt: saved.updatedAt }
+            : prev,
+        );
+        setDirty(false);
+      })
+      .catch((err) => {
+        if (err instanceof VersionConflictError) {
+          void loadPipeline(pipelineId).then((latest) => {
+            if (latest) setDefinition(latest);
+            setDirty(false);
+          });
+        }
+      });
+  }, [definition, pipelineId]);
 
   const publish = useCallback((): void => {
     if (!definition) return;
@@ -576,16 +597,27 @@ export function PipelineEditorProvider({
     const defId = definition.id;
     const doPublish = async () => {
       if (dirty) {
-        // Save the current draft before publishing. Capture the saved
-        // object so publish operates on the correct version number.
-        await savePipeline(definition);
-        setDirty(false);
+        try {
+          // Flush the current draft before publishing.
+          await savePipeline(definition);
+          setDirty(false);
+        } catch (err) {
+          if (err instanceof VersionConflictError) {
+            // Don't publish a stale draft over another writer's save —
+            // reload the latest and let the operator re-publish.
+            const latest = await loadPipeline(pipelineId);
+            if (latest) setDefinition(latest);
+            setDirty(false);
+            return;
+          }
+          throw err;
+        }
       }
       const published = await publishPipelineStorage(defId);
       if (published) setDefinition(published);
     };
     void doPublish();
-  }, [definition, dirty]);
+  }, [definition, dirty, pipelineId]);
 
   const revert = useCallback((): void => {
     void loadPipeline(pipelineId).then((loaded) => {

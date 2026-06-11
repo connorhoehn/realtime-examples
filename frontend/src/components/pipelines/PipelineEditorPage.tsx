@@ -1510,7 +1510,14 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
 
         <button
           type="button"
-          onClick={() => setPublishConfirmOpen(true)}
+          onClick={() => {
+            // One-click publish — no confirmation dialog. Publish is just a
+            // monotonic version bump that marks the current draft live/runnable.
+            // (Tagging + deploying a specific version is a separate, future flow.)
+            if (hasErrors) return;
+            publish();
+            toast('Pipeline published', { type: 'success' });
+          }}
           title={isPublished ? 'Already published at this version' : 'Publish pipeline to enable runs'}
           disabled={isPublished}
           style={{

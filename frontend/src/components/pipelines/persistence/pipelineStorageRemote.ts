@@ -58,6 +58,20 @@ export async function loadPipelineRemote(id: string): Promise<PipelineDefinition
   return (await res.json()) as PipelineDefinition;
 }
 
+/**
+ * Thrown when a save is rejected because the stored version moved on since
+ * the client loaded it (optimistic-lock conflict — HTTP 409). Callers should
+ * reload the latest definition rather than clobbering the other writer.
+ */
+export class VersionConflictError extends Error {
+  readonly currentVersion: number;
+  constructor(currentVersion: number) {
+    super(`pipeline modified by another writer (current version ${currentVersion})`);
+    this.name = 'VersionConflictError';
+    this.currentVersion = currentVersion;
+  }
+}
+
 export async function savePipelineRemote(def: PipelineDefinition): Promise<PipelineDefinition> {
   const res = await fetch(defsUrl(`/${encodeURIComponent(def.id)}`), {
     method: 'PUT',
@@ -65,6 +79,10 @@ export async function savePipelineRemote(def: PipelineDefinition): Promise<Pipel
     credentials: 'include',
     body: JSON.stringify(def),
   });
+  if (res.status === 409) {
+    const body = (await res.json().catch(() => ({}))) as { currentVersion?: number };
+    throw new VersionConflictError(body.currentVersion ?? 0);
+  }
   if (!res.ok) throw new Error(`savePipelineRemote failed (${res.status})`);
   return (await res.json()) as PipelineDefinition;
 }
@@ -135,24 +153,33 @@ export async function loadPipeline(id: string): Promise<PipelineDefinition | nul
 }
 
 export async function savePipeline(def: PipelineDefinition): Promise<PipelineDefinition> {
-  // Bump version + timestamp without mutating the caller's object — React
-  // state objects must not be mutated in place (pipelineStorage.savePipeline
-  // mutates its argument; we avoid that here by working on a copy).
-  const toSave: PipelineDefinition = {
+  // The SERVER now owns the version (monotonic bump on PUT). We send the
+  // loaded version as `expectedVersion` for optimistic locking and apply the
+  // server's authoritative version back. Never mutate the caller's object
+  // (it may be React state).
+  const expectedVersion = def.version;
+  const toSend = {
+    ...def,
+    expectedVersion,
+    updatedAt: new Date().toISOString(),
+  } as PipelineDefinition & { expectedVersion: number };
+
+  // Optimistic local cache (offline fallback): bump locally; the server's
+  // returned version overwrites this on success.
+  const localGuess: PipelineDefinition = {
     ...def,
     version: (def.version ?? 0) + 1,
-    updatedAt: new Date().toISOString(),
+    updatedAt: toSend.updatedAt,
   };
-  // Write to the local cache first (fast-path for the next page load).
-  // Use cachePipelineLocally so the version isn't incremented a second time
-  // (pipelineStorage.savePipeline also bumps version — calling it here
-  // would result in a double-increment in every editor save cycle).
-  cachePipelineLocally(toSave);
+  cachePipelineLocally(localGuess);
+
   try {
-    return await savePipelineRemote(toSave);
+    const saved = await savePipelineRemote(toSend);
+    cachePipelineLocally(saved); // server is the version authority — trust it
+    return saved;
   } catch (err) {
-    if (isNetworkError(err)) return toSave;
-    throw err;
+    if (isNetworkError(err)) return localGuess;
+    throw err; // includes VersionConflictError (409) for the caller to handle
   }
 }
 
