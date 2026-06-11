@@ -45,7 +45,10 @@ import {
   exportPipelineJSON,
   loadPipeline,
 } from './persistence/pipelineStorage';
-import { saveFrozenPipeline } from './persistence/pipelineStorageRemote';
+import {
+  saveFrozenPipeline,
+  loadPipeline as loadPipelineHybrid,
+} from './persistence/pipelineStorageRemote';
 import { freezeRunIntoDefinition } from './persistence/freezeRun';
 import { clearRuns } from './persistence/runHistory';
 import { toMermaid } from './export/toMermaid';
@@ -405,14 +408,38 @@ const spinnerStyle: CSSProperties = {
 export default function PipelineEditorPage() {
   const { pipelineId } = useParams<{ pipelineId: string }>();
 
-  // Validate existence eagerly so we can redirect when the URL is stale.
-  const exists = useMemo(() => {
+  // Validate existence before redirecting on a stale URL. The sync
+  // localStorage read is the fast path, but localStorage is only a
+  // cache of the remote store — a pipeline created in another session
+  // (or pruned locally) won't be there until the hybrid loader
+  // hydrates it. The old sync-only check redirected to /pipelines
+  // before hydration could finish, which made fresh deep links and
+  // post-publish remounts bounce to the list (or to whatever pipeline
+  // the list redirected onward to). null = still checking remotely.
+  const [exists, setExists] = useState<boolean | null>(() => {
     if (!pipelineId) return false;
-    return loadPipeline(pipelineId) !== null;
-  }, [pipelineId]);
+    return loadPipeline(pipelineId) !== null ? true : null;
+  });
+  useEffect(() => {
+    if (!pipelineId || exists !== null) return;
+    let alive = true;
+    loadPipelineHybrid(pipelineId)
+      .then((def) => {
+        if (alive) setExists(def !== null);
+      })
+      .catch(() => {
+        if (alive) setExists(loadPipeline(pipelineId) !== null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [pipelineId, exists]);
 
-  if (!pipelineId || !exists) {
+  if (!pipelineId || exists === false) {
     return <Navigate to="/pipelines" replace />;
+  }
+  if (exists === null) {
+    return null; // hydrating from the remote store — avoid a false redirect
   }
 
   return (
