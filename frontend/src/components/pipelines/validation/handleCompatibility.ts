@@ -86,8 +86,10 @@ const INPUT_HANDLES: Record<NodeType, readonly string[] | 'join' | null> = {
   'image:vision-describe':     ['in'],
   'image:vision-tag':          ['in'],
   'image:vision-extract-text': ['in'],
-  // Source
-  'image-source': null, // no inputs — it's a source node
+  // image-source runs downstream of the trigger (default mode reads the
+  // trigger payload), so it accepts an inbound 'in' edge: trigger →
+  // image-source → … . Matches the backend contract + VisionPipelineE2E.
+  'image-source': ['in'],
 };
 
 // ---------------------------------------------------------------------------
