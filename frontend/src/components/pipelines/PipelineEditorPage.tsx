@@ -915,6 +915,17 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
   const hasErrors = (validation?.errors.length ?? 0) > 0;
   const runDisabled = !isRunActive && (!isPublished || hasErrors);
 
+  // Publish is a pure monotonic version bump: it's available whenever the
+  // working version is ahead of the last published version (or there are
+  // unsaved edits). Once the current version is live, there's nothing to
+  // publish, so the button rests in a disabled "Published" state.
+  const publishedVersion =
+    typeof definition?.publishedVersion === 'number' ? definition.publishedVersion : 0;
+  const currentVersion = definition?.version ?? 0;
+  const hasUnpublishedChanges =
+    !!definition && (dirty || currentVersion > publishedVersion);
+  const canPublish = hasUnpublishedChanges && !hasErrors;
+
   const runTitle = isRunActive
     ? 'Cancel the active run'
     : !isPublished
@@ -1004,7 +1015,6 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
   // ── Overflow menu + popovers ─────────────────────────────────────────
   const [menuOpen, setMenuOpen] = useState(false);
   const [validationOpen, setValidationOpen] = useState(false);
-  const [publishConfirmOpen, setPublishConfirmOpen] = useState(false);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [clearRunsConfirmOpen, setClearRunsConfirmOpen] = useState(false);
   const [versionDiffOpen, setVersionDiffOpen] = useState(false);
@@ -1188,12 +1198,6 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
     return definition.publishedSnapshot as PipelineDefinition;
   }, [definition]);
 
-  const handlePublishConfirm = () => {
-    setPublishConfirmOpen(false);
-    if (hasErrors) return;
-    publish();
-    toast('Pipeline published', { type: 'success' });
-  };
 
   const handleDeleteConfirm = () => {
     if (!definition) return;
@@ -1514,28 +1518,34 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
             // One-click publish — no confirmation dialog. Publish is just a
             // monotonic version bump that marks the current draft live/runnable.
             // (Tagging + deploying a specific version is a separate, future flow.)
-            if (hasErrors) return;
+            if (!canPublish) return;
             publish();
             toast('Pipeline published', { type: 'success' });
           }}
-          title={isPublished ? 'Already published at this version' : 'Publish pipeline to enable runs'}
-          disabled={isPublished}
+          title={
+            !hasUnpublishedChanges
+              ? `v${currentVersion} is already published`
+              : hasErrors
+                ? 'Fix validation errors to publish'
+                : `Publish v${currentVersion}`
+          }
+          disabled={!canPublish}
           style={{
             padding: '6px 12px',
             fontSize: 13,
             fontWeight: 600,
-            background: isPublished ? colors.surfaceHover : '#16a34a',
-            color: isPublished ? colors.textTertiary : '#ffffff',
+            background: canPublish ? '#16a34a' : colors.surfaceHover,
+            color: canPublish ? '#ffffff' : colors.textTertiary,
             border: 'none',
             borderRadius: 6,
-            cursor: isPublished ? 'default' : 'pointer',
-            opacity: isPublished ? 0.7 : 1,
+            cursor: canPublish ? 'pointer' : 'default',
+            opacity: canPublish ? 1 : 0.7,
             fontFamily: 'inherit',
             flexShrink: 0,
           }}
           data-testid="publish-button"
         >
-          {isPublished ? 'Published' : 'Publish'}
+          {hasUnpublishedChanges ? 'Publish' : 'Published'}
         </button>
 
         <button
@@ -2165,13 +2175,7 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
 
 
       <EditorModals
-        publishConfirmOpen={publishConfirmOpen}
-        onPublishClose={() => setPublishConfirmOpen(false)}
-        onPublishConfirm={handlePublishConfirm}
-        hasErrors={hasErrors}
-        validationErrorCount={validation?.errors.length ?? 0}
         definitionName={definition.name}
-        definitionVersion={definition.version}
         deleteConfirmOpen={deleteConfirmOpen}
         onDeleteClose={() => setDeleteConfirmOpen(false)}
         onDeleteConfirm={handleDeleteConfirm}

@@ -5,13 +5,7 @@ import { colors } from '../../constants/styles';
 import type { PipelineDefinition } from '../../types/pipeline';
 
 export interface EditorModalsProps {
-  publishConfirmOpen: boolean;
-  onPublishClose: () => void;
-  onPublishConfirm: () => void;
-  hasErrors: boolean;
-  validationErrorCount: number;
   definitionName: string;
-  definitionVersion: number;
 
   deleteConfirmOpen: boolean;
   onDeleteClose: () => void;
@@ -33,13 +27,7 @@ export interface EditorModalsProps {
 
 export default function EditorModals(props: EditorModalsProps) {
   const {
-    publishConfirmOpen,
-    onPublishClose,
-    onPublishConfirm,
-    hasErrors,
-    validationErrorCount,
     definitionName,
-    definitionVersion,
     deleteConfirmOpen,
     onDeleteClose,
     onDeleteConfirm,
@@ -57,65 +45,6 @@ export default function EditorModals(props: EditorModalsProps) {
 
   return (
     <>
-      <Modal
-        open={publishConfirmOpen}
-        onClose={onPublishClose}
-        title="Publish pipeline?"
-        maxWidth={420}
-        footer={
-          <>
-            <button
-              onClick={onPublishClose}
-              style={{
-                padding: '6px 12px',
-                fontSize: 13,
-                background: 'none',
-                border: 'none',
-                color: colors.textSecondary,
-                cursor: 'pointer',
-                fontFamily: 'inherit',
-              }}
-            >
-              Cancel
-            </button>
-            <button
-              onClick={onPublishConfirm}
-              disabled={hasErrors}
-              style={{
-                padding: '7px 16px',
-                fontSize: 13,
-                fontWeight: 600,
-                background: hasErrors ? colors.textDisabled : colors.primary,
-                color: '#fff',
-                border: 'none',
-                borderRadius: 7,
-                cursor: hasErrors ? 'not-allowed' : 'pointer',
-                fontFamily: 'inherit',
-              }}
-            >
-              Publish
-            </button>
-          </>
-        }
-      >
-        <p style={{ margin: 0 }}>
-          Publishing will make <strong>"{definitionName}"</strong> available
-          for runs and set the published version to
-          <strong> v{definitionVersion + 1}</strong>.
-          {hasErrors ? (
-            <>
-              <br />
-              <br />
-              <span style={{ color: '#dc2626' }}>
-                Pipeline has {validationErrorCount} validation error
-                {validationErrorCount === 1 ? '' : 's'}. Fix them before
-                publishing.
-              </span>
-            </>
-          ) : null}
-        </p>
-      </Modal>
-
       <Modal
         open={deleteConfirmOpen}
         onClose={onDeleteClose}
