@@ -582,13 +582,16 @@ export default function PipelinesPage() {
       return true;
     });
 
+    // Null-safe comparisons: a single malformed/legacy index entry (e.g. a
+    // pipeline created out-of-band without name/createdAt) must not crash the
+    // entire list with "Cannot read properties of undefined (localeCompare)".
     const sorted = [...filtered];
     if (sortKey === 'name') {
-      sorted.sort((a, b) => a.name.localeCompare(b.name));
+      sorted.sort((a, b) => (a.name ?? '').localeCompare(b.name ?? ''));
     } else if (sortKey === 'created') {
-      sorted.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      sorted.sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''));
     } else {
-      sorted.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      sorted.sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''));
     }
     return sorted;
   }, [rows, search, statusFilter, statusExplicit, triggerFilter, sortKey]);
