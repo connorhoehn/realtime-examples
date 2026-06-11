@@ -7,12 +7,27 @@ REGION="${2:-us-east-1}"
 
 AWS="aws dynamodb --endpoint-url $ENDPOINT --region $REGION"
 
+# EKS finding #5: the old `2>/dev/null || echo "(already exists)"` masked
+# EVERY failure as "already exists" — including the port-forward warm-up
+# race that silently dropped the first two creates on sfu-dev. Capture
+# stderr, treat ResourceInUseException as the only benign case, surface
+# everything else and exit nonzero at the end so the initContainer restarts
+# instead of letting the gateway boot against missing tables.
+FAILURES=0
+
 create_table() {
   local name="$1"
   shift
-  $AWS create-table --table-name "$name" --billing-mode PAY_PER_REQUEST "$@" 2>/dev/null \
-    && echo "✅  $name" \
-    || echo "ℹ️   $name (already exists)"
+  local err
+  if err=$($AWS create-table --table-name "$name" --billing-mode PAY_PER_REQUEST "$@" 2>&1 >/dev/null); then
+    echo "✅  $name"
+  elif printf '%s' "$err" | grep -q "ResourceInUseException"; then
+    echo "ℹ️   $name (already exists)"
+  else
+    FAILURES=$((FAILURES + 1))
+    echo "❌  $name — create-table FAILED:" >&2
+    printf '%s\n' "$err" | sed 's/^/      /' >&2
+  fi
 }
 
 echo "Initializing DynamoDB tables at $ENDPOINT..."
@@ -290,4 +305,8 @@ echo ""
 echo "Tables in DynamoDB Local:"
 $AWS list-tables --output text
 echo ""
+if [ "$FAILURES" -gt 0 ]; then
+  echo "❌ DynamoDB initialization FAILED: $FAILURES create-table error(s) — see stderr above" >&2
+  exit 1
+fi
 echo "✅ DynamoDB initialization complete"

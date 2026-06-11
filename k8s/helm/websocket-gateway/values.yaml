@@ -33,7 +33,12 @@ gateway:
     DYNAMODB_CRDT_TABLE: crdt-snapshots
     SNAPSHOT_INTERVAL_MS: "30000"
     AWS_REGION: us-east-1
-    AWS_PROFILE: bedrock
+    # NOTE: AWS_PROFILE was removed from the gateway env (EKS finding #4):
+    # gateway code never spawns the claude CLI or reads AWS_PROFILE, so the
+    # value dangled once the ~/.aws mount became optional. platform-api
+    # keeps its copy below — its claude-CLI Bedrock mode
+    # (CLAUDE_CODE_USE_BEDROCK=1) resolves creds via AWS_PROFILE + the
+    # aws-creds mount at /root/.aws.
     PIPELINE_LLM_PROVIDER: claude-code
     PIPELINE_LLM_AWS_REGION: us-west-2
     PIPELINE_PUBSUB_MODE: redis
