@@ -96,6 +96,40 @@ function recordServiceRejection(reason: string): void {
     if (counter) counter.inc();
 }
 
+// EKS finding #8 — pre-session inbound frame accounting. On a real network
+// the WS `open` event races ahead of the gateway's session bootstrap
+// (resolveReconnection → createSession → service onClientConnect), and
+// frames sent in that window used to be dropped silently — scenario A on
+// sfu-dev delivered 0/14,846 frames until the swarm client waited for
+// {type:'session'}. Frames are now queued per-connection (bounded) and
+// replayed in order once the session frame is sent. Bounded cardinality:
+//   outcome ∈ { 'queued', 'replayed', 'dropped' }
+//   - queued   : frame arrived before session bootstrap finished; buffered.
+//   - replayed : buffered frame dispatched in order after {type:'session'}.
+//   - dropped  : queue bound exceeded, or the connection died before the
+//                session was established (buffered frames abandoned).
+// Pre-registered so a Prometheus scrape always sees all three time-series.
+const ALLOWED_PRE_SESSION_FRAME_OUTCOMES: readonly string[] = Object.freeze([
+    'queued', 'replayed', 'dropped',
+]);
+const preSessionFrameCounters = new Map<string, any>();
+for (const outcome of ALLOWED_PRE_SESSION_FRAME_OUTCOMES) {
+    preSessionFrameCounters.set(
+        outcome,
+        registry.counter(
+            'wsg_pre_session_frames_total',
+            { ...BASE_LABELS, outcome },
+            'Inbound WS frames that arrived before session bootstrap completed (per outcome).',
+        ),
+    );
+}
+
+function recordPreSessionFrame(outcome: string): void {
+    if (!ALLOWED_PRE_SESSION_FRAME_OUTCOMES.includes(outcome)) return;
+    const counter = preSessionFrameCounters.get(outcome);
+    if (counter) counter.inc();
+}
+
 // Pipeline lifecycle counters. Pre-registered so a scrape sees zero before traffic;
 // call-site wiring lands in Wave 2.
 const pipelineTriggersTotal = registry.counter('pipeline_triggers_total', BASE_LABELS, 'Pipeline runs created via trigger or webhook.');
@@ -1195,6 +1229,8 @@ export {
     ALLOWED_CONNECTION_REJECTION_REASONS,
     recordServiceRejection,
     ALLOWED_SERVICE_REJECTION_REASONS,
+    recordPreSessionFrame,
+    ALLOWED_PRE_SESSION_FRAME_OUTCOMES,
     recordPipelineTrigger,
     recordPipelineApproval,
     recordPipelineCancel,

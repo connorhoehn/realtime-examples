@@ -37,6 +37,7 @@ import { handleActiveCallsRequest } from './realtime-fanout/call/resume-route';
 const eventCatalogSetup = require('./observability/event-catalog-setup') as any;
 import { makeHealthHandler } from '@connorhoehn/service-runtime';
 import { createLivenessHandler } from './observability/liveness';
+import { PreSessionFrameQueue, PRE_SESSION_QUEUE_MAX } from './core/pre-session-queue';
 import { AdmissionGate, verifySignature as dcVerifySignature, withSpan, PeriodicSweep, RedisPubSubManager } from 'distributed-core';
 import { attachWsHeartbeat } from 'distributed-core/transport';
 import { DescribeTableCommand } from '@aws-sdk/client-dynamodb';
@@ -1675,6 +1676,20 @@ class DistributedWebSocketServer {
         this.wss.on('connection', async (ws: any, req: any, userContext: any) => {
             const clientIP = req.socket.remoteAddress;
 
+            // EKS finding #8 — attach the message listener SYNCHRONOUSLY,
+            // before the first await of session bootstrap. Frames that race
+            // ahead of the {type:'session'} welcome (real-network clients,
+            // raw WS consumers) are buffered (bounded) and replayed in order
+            // once the session is established, instead of being dropped
+            // silently because no listener existed yet. See
+            // src/core/pre-session-queue.ts for the full contract.
+            const preSessionFrames = new PreSessionFrameQueue({
+                record: (outcome: string) => {
+                    try { promMetrics.recordPreSessionFrame(outcome); } catch (_) { /* fail open */ }
+                },
+            });
+            ws.on('message', (message: any) => preSessionFrames.offer(message));
+
             try {
                 const resolved = await resolveReconnection(
                     req,
@@ -1769,7 +1784,11 @@ class DistributedWebSocketServer {
 
                 const cleanupHeartbeat = attachWsHeartbeat(ws, KEEPALIVE_INTERVAL_MS);
 
-                ws.on('message', async (message: any) => {
+                // EKS finding #8 — inbound frames now flow through the
+                // pre-session queue's listener (attached synchronously at
+                // connection time, above). This is the dispatch target the
+                // queue replays into once the session frame has been sent.
+                const dispatchInboundFrame = async (message: any) => {
                     try {
                         const rawMessage = Buffer.isBuffer(message) ? message.toString('utf8') : message;
                         await this.handleMessage(clientId, rawMessage);
@@ -1786,7 +1805,7 @@ class DistributedWebSocketServer {
                             timestamp: new Date().toISOString(),
                         });
                     }
-                });
+                };
 
                 ws.on('close', (code: number, reason: any) => {
                     cleanupHeartbeat();
@@ -1829,6 +1848,23 @@ class DistributedWebSocketServer {
 
                 metadata.log.info({ restored }, 'Session welcome dispatched');
 
+                // EKS finding #8 — session established: replay any frames
+                // that arrived during bootstrap in order, then flip the
+                // queue to direct dispatch.
+                if (preSessionFrames.queuedCount > 0) {
+                    metadata.log.info(
+                        { queuedFrames: preSessionFrames.queuedCount },
+                        'Replaying pre-session frames',
+                    );
+                }
+                await preSessionFrames.establish(dispatchInboundFrame);
+                if (preSessionFrames.droppedCount > 0) {
+                    metadata.log.warn(
+                        { dropped: preSessionFrames.droppedCount, bound: PRE_SESSION_QUEUE_MAX },
+                        'Pre-session frame queue overflowed; frames beyond the bound were dropped',
+                    );
+                }
+
                 try {
                     const callService = this.services.get('call');
                     const replayUserId = userContextForClient?.userId;
@@ -1843,6 +1879,9 @@ class DistributedWebSocketServer {
                     metadata.log.warn({ err: error?.message ?? error }, 'replayActiveInvitesForUser failed');
                 }
             } catch (error: any) {
+                // EKS finding #8 — the session never got established; count
+                // any buffered frames as dropped (they die with the socket).
+                preSessionFrames.abandon();
                 this.logger.error('Unhandled error in connection handler', {
                     ip: clientIP,
                     error: error.message,
