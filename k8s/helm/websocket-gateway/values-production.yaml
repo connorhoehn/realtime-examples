@@ -1,8 +1,34 @@
 # Production values — used by EKS CDK stack and manual production deploys
+#
+# Capacity settings below are derived from the 2026-06-11 EKS discovery run
+# (.agent/EKS-DISCOVERY-2026-06-11.md, scenarios A/B/G/H on 3× m5.large).
 gateway:
-  replicaCount: 2
+  # EKS scenario D: force-killing 1 of 3 pods degraded linearly with
+  # survivors unaffected — 3 replicas tolerate a single pod/spot loss
+  # without a cliff. 2 replicas leave no headroom during a rollout.
+  replicaCount: 3
   image:
     pullPolicy: Always
+  resources:
+    requests:
+      # Finding #10/#12: at the test mix the wall is CPU, not memory —
+      # request a guaranteed half-core per pod (the measured knee is
+      # ~100 clients per half-core; see MAX_TOTAL_CONNECTIONS below).
+      cpu: 500m
+      # Finding: memory never exceeded ~240Mi of 768Mi across all
+      # scenarios incl. the 200-client collapse — 512Mi request is ample.
+      memory: 512Mi
+    limits:
+      # NO CPU limit — burstable on purpose. Findings #10/#12: the 500m
+      # CFS quota was the dominant latency driver (p95 3.4s at trivial
+      # load; total collapse — p95 39s, 0.72x delivery, zero errors — at
+      # ~4k frames/s/cluster with all pods pinned at exactly 500m).
+      # Throttling converts load into silent multi-second tail latency;
+      # let the scheduler arbitrate via requests instead.
+      cpu: null
+      # Hard memory ceiling stays: usage never approached 240Mi, so 1Gi
+      # is a generous leak backstop, not a tuning knob.
+      memory: 1Gi
   env:
     NODE_ENV: production
     LOG_LEVEL: info
@@ -11,6 +37,24 @@ gateway:
     # is removed from the ALB target group).
     WSG_PRESENCE_REGISTRY_ENABLED: "true"
     SKIP_AUTH: "false"
+    # EKS scenario B: coalescer ON cut p95 94% (3,416ms → 191ms) on real
+    # infra — under CPU contention, frame volume IS latency. Unambiguous
+    # win at N>1 replicas; default-ON in production.
+    WSG_COALESCE_FANOUT: "true"
+    # EKS finding #12: without shedding the system fails silently-slow
+    # (38s-late frames, zero rejections). Egress shedding drops
+    # latest-wins frames once a socket's bufferedAmount passes the
+    # watermark. Watermark left at the code default
+    # (WSG_EGRESS_SHED_WATERMARK_BYTES = 256 KiB) — only override after
+    # a capacity rerun says otherwise.
+    WSG_EGRESS_SHEDDING: "true"
+    # EKS finding #12: knee ≈ 100 clients per half-core pod at the test
+    # mix (collapse at 200). With 500m requested + burstable CPU, cap
+    # each pod conservatively at 2000 connections — most prod sockets
+    # are far quieter than the swarm mix, but raise this only after a
+    # burstable-capacity rerun confirms headroom. Admission returns
+    # 503 + Retry-After at the cap instead of degrading everyone.
+    MAX_TOTAL_CONNECTIONS: "2000"
     # These are overridden by CDK when deploying via EksGatewayStack:
     # COGNITO_USER_POOL_ID, COGNITO_REGION, DYNAMODB_CRDT_TABLE, AWS_REGION
 
