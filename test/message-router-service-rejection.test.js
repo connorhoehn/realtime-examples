@@ -135,9 +135,10 @@ describe('validateAndRateLimit — contract-aware service rejection (hub#1491)',
         expect(rejectionCount('unknown')).toBe(before + 1);
     });
 
-    test("useWebSocket's generic subscribe frame reaches the validator (no pre-validator handling) and is rejected as SERVICE_NOT_ENABLED", async () => {
-        const { router, logger, sentErrors } = makeRouter();
-        const before = rejectionCount('not_enabled');
+    test("useWebSocket's generic subscribe frame is ADMITTED by the validator (SubscribeService implemented 83de34a9; was SERVICE_NOT_ENABLED until then)", async () => {
+        const { router, sentErrors } = makeRouter();
+        const beforeNotEnabled = rejectionCount('not_enabled');
+        const beforeUnknown = rejectionCount('unknown');
 
         // Exact frame shape sent by realtime-modules useWebSocket.subscribe().
         const result = await router.validateAndRateLimit(
@@ -145,19 +146,11 @@ describe('validateAndRateLimit — contract-aware service rejection (hub#1491)',
             JSON.stringify({ service: 'subscribe', action: 'subscribe', channel: 'room:demo' }),
         );
 
-        expect(result).toBeNull();
-        expect(sentErrors).toHaveLength(1);
-        expect(sentErrors[0].code).toBe('SERVICE_NOT_ENABLED');
-        expect(sentErrors[0].code).not.toBe('UNKNOWN_SERVICE');
-        expect(sentErrors[0].code).not.toBe('INVALID_MESSAGE_SERVICE');
-        expect(rejectionCount('not_enabled')).toBe(before + 1);
-
-        // The rejection is logged as a validation failure (warn), proving it
-        // travelled the validator path, not some earlier subscribe handler.
-        expect(logger.warn).toHaveBeenCalledWith(
-            'Message validation failed',
-            expect.objectContaining({ code: 'SERVICE_NOT_ENABLED' }),
-        );
+        expect(result).not.toBeNull();
+        expect(result.service).toBe('subscribe');
+        expect(sentErrors).toHaveLength(0);
+        expect(rejectionCount('not_enabled')).toBe(beforeNotEnabled);
+        expect(rejectionCount('unknown')).toBe(beforeUnknown);
     });
 
     test('implemented services do not tick the rejection counters', async () => {

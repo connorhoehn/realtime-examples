@@ -157,7 +157,24 @@ interface ApiRoutesDeps {
     rateLimiter?: RateLimiterLike | null;
     idempotency?: IdempotencyCacheLike | null;
     // Feature flag store — optional; absent = all flags implicitly disabled.
+    // May additionally expose `list()` (InMemoryFeatureFlagStore does) which
+    // powers GET /api/feature-flags. Duck-typed at the call site so non-listable
+    // stores degrade to an empty snapshot.
     featureFlags?: FeatureFlagStore | null;
+    // Statically-enabled services (from ENABLED_SERVICES). Used by
+    // handleCapabilityQuery as the baseline capability set when a CRD channel
+    // config isn't registered for the queried name. Optional — absent falls
+    // back to the legacy CRD-only behaviour.
+    enabledServices?: string[] | null;
+}
+
+/** A feature-flag store that can enumerate its full flag set. */
+interface ListableFeatureFlagStore {
+    list(): Array<{ name: string; enabled: boolean; variant?: string; metadata?: Record<string, unknown> }>;
+}
+
+function isListableStore(store: unknown): store is ListableFeatureFlagStore {
+    return !!store && typeof (store as ListableFeatureFlagStore).list === 'function';
 }
 
 const DEFAULT_HISTORY_LIMIT = 50;
@@ -380,6 +397,7 @@ export function matchApiRoute(method: string, urlPathOnly: string):
     | { kind: 'activity-history'; channel: string }
     | { kind: 'activity-dlq' }
     | { kind: 'capability-query' }
+    | { kind: 'feature-flags-list' }
     | { kind: 'feature-flag-query'; name: string }
     | { kind: 'malformed' }
     | null {
@@ -419,6 +437,13 @@ export function matchApiRoute(method: string, urlPathOnly: string):
     // routes to avoid prefix collisions (the path is exact).
     if (method === 'GET' && urlPathOnly === '/api/capabilities') {
         return { kind: 'capability-query' };
+    }
+
+    // GET /api/feature-flags — full-store snapshot (no :name). Checked BEFORE
+    // the `/api/feature-flags/` prefix so the bare path doesn't get treated as
+    // a malformed per-flag lookup. Exact-match only.
+    if (method === 'GET' && urlPathOnly === '/api/feature-flags') {
+        return { kind: 'feature-flags-list' };
     }
 
     // GET /api/feature-flags/:name — powers realtime-modules' useFeatureFlag hook.
@@ -891,6 +916,21 @@ export async function handleCapabilityQuery(
         : null;
 
     if (!config) {
+        // No CRD channel config registered for this name+channel. Fall back to
+        // the static-service baseline: a capability whose name matches an
+        // ENABLED_SERVICES entry (e.g. 'chat', 'presence', 'cursor') is
+        // considered provisioned at the gateway level. This is the
+        // "static services minimum" the useCapability hook relies on — without
+        // it, every capability query before a CRD lands would report disabled.
+        if (Array.isArray(deps.enabledServices) && deps.enabledServices.includes(name)) {
+            writeJson(res, 200, {
+                enabled: true,
+                name,
+                channel: channel ?? null,
+                source: 'enabled-services',
+            });
+            return;
+        }
         writeJson(res, 200, {
             enabled: false,
             name,
@@ -913,6 +953,45 @@ export async function handleCapabilityQuery(
         bundle: config.eventBundle ?? null,
         metadata: { permissions: config.permissions ?? {} },
     });
+}
+
+// ─── Feature-flag snapshot: GET /api/feature-flags ───────────────────
+//
+// Full-store snapshot for admin/discovery callers. The per-flag hook
+// (useFeatureFlag) reads /api/feature-flags/:name; this list route lets a
+// console enumerate everything currently configured. Always 200; an absent
+// or non-listable store yields `{ flags: [] }`.
+//
+// Response shape: { flags: Array<{ name, enabled, variant?, metadata? }> }
+//
+// Auth: gated behind requireServiceAuthRawHttp (same as all /api/* routes).
+
+export async function handleFeatureFlagsList(
+    _req: http.IncomingMessage,
+    res: http.ServerResponse,
+    deps: ApiRoutesDeps,
+): Promise<void> {
+    const store = deps.featureFlags ?? null;
+    if (!isListableStore(store)) {
+        writeJson(res, 200, { flags: [] });
+        return;
+    }
+
+    let flags;
+    try {
+        flags = store.list().map((f) => ({
+            name: f.name,
+            enabled: f.enabled,
+            ...(f.variant !== undefined ? { variant: f.variant } : {}),
+            ...(f.metadata !== undefined ? { metadata: f.metadata } : {}),
+        }));
+    } catch (err: any) {
+        deps.logger.error?.('[api-routes] feature-flags-list failed', { error: err && err.message });
+        writeError(res, 500, 'INTERNAL_ERROR', 'failed to list feature flags');
+        return;
+    }
+
+    writeJson(res, 200, { flags });
 }
 
 // ─── Feature-flag query: GET /api/feature-flags/:name ────────────────
@@ -1074,6 +1153,8 @@ async function _dispatchApiRouteInner(
                 return handleActivityDlq(authedReq, authedRes, deps);
             case 'capability-query':
                 return handleCapabilityQuery(authedReq, authedRes, deps);
+            case 'feature-flags-list':
+                return handleFeatureFlagsList(authedReq, authedRes, deps);
             case 'feature-flag-query':
                 return handleFeatureFlagQuery(authedReq, authedRes, match.name, deps);
             default: {
