@@ -1,0 +1,286 @@
+// test/cluster/cluster-health-readiness-tiering.test.js
+//
+// EKS findings #13 + #14 — tiered readiness, formation grace, and the
+// grace-aware / rate-limited split-brain warn loop.
+//
+// Context (.agent/EKS-DISCOVERY-2026-06-11.md "Phase-2 live findings"):
+//
+//   #14 — "partitioned" cluster-health used to 503 the /health readiness
+//         gate, zeroing out every Service endpoint and causing a total
+//         traffic outage from a gossip-layer problem, even though
+//         Redis-coordinated serving works fine.
+//   #13 — a fresh shape-2 pod expecting N peers reports partitioned during
+//         formation → never Ready → rolling deploys deadlock.
+//
+// This file pins:
+//   1. readinessVerdict(): partitioned is INFORMATIONAL by default
+//      (ok stays true); strict mode (WSG_READINESS_REQUIRE_CLUSTER)
+//      restores the old 503; grace suppresses even the strict 503.
+//   2. Traffic-serving tier: HTTP up + (Redis when required).
+//   3. Formation grace window helpers + env parsing.
+//   4. splitBrainWarnDecision() / SplitBrainWarnLimiter: info during
+//      grace, warn-burst-then-once-per-minute after grace.
+
+'use strict';
+
+const {
+    readinessVerdict,
+    readinessRequiresCluster,
+    formationGraceMs,
+    inFormationGrace,
+    splitBrainWarnDecision,
+    SplitBrainWarnLimiter,
+    DEFAULT_FORMATION_GRACE_MS,
+} = require('../../src/cluster/cluster-health');
+
+const base = {
+    httpReady: true,
+    redisRequired: false,
+    redisConnected: true,
+    clusterStatus: 'healthy',
+    strictCluster: false,
+    inGrace: false,
+};
+
+describe('readinessVerdict() — traffic-serving tier', () => {
+    test('HTTP up + healthy → ok:true (serving)', () => {
+        const v = readinessVerdict({ ...base });
+        expect(v.ok).toBe(true);
+        expect(v.reason).toBe('serving');
+    });
+
+    test('HTTP NOT ready → ok:false (http-not-ready) even if everything else fine', () => {
+        const v = readinessVerdict({ ...base, httpReady: false });
+        expect(v.ok).toBe(false);
+        expect(v.reason).toBe('http-not-ready');
+    });
+
+    test('Redis required + disconnected → ok:false (redis-required-unavailable)', () => {
+        const v = readinessVerdict({ ...base, redisRequired: true, redisConnected: false });
+        expect(v.ok).toBe(false);
+        expect(v.reason).toBe('redis-required-unavailable');
+    });
+
+    test('Redis NOT required + disconnected → ok:true (serve through Redis outage)', () => {
+        const v = readinessVerdict({ ...base, redisRequired: false, redisConnected: false });
+        expect(v.ok).toBe(true);
+        expect(v.reason).toBe('serving');
+    });
+});
+
+describe('readinessVerdict() — finding #14: partitioned is informational by default', () => {
+    test('DEFAULT mode: partitioned → ok STAYS true (serves via Redis coordination)', () => {
+        const v = readinessVerdict({ ...base, clusterStatus: 'partitioned', strictCluster: false });
+        expect(v.ok).toBe(true);
+        expect(v.reason).toBe('serving');
+    });
+
+    test('DEFAULT mode: degraded → ok true', () => {
+        const v = readinessVerdict({ ...base, clusterStatus: 'degraded', strictCluster: false });
+        expect(v.ok).toBe(true);
+    });
+
+    test('DEFAULT mode: partitioned + Redis required & connected → still ok (Redis is the serving substrate)', () => {
+        const v = readinessVerdict({
+            ...base,
+            clusterStatus: 'partitioned',
+            strictCluster: false,
+            redisRequired: true,
+            redisConnected: true,
+        });
+        expect(v.ok).toBe(true);
+    });
+});
+
+describe('readinessVerdict() — strict mode restores old behavior', () => {
+    test('STRICT mode: partitioned (not in grace) → ok:false (cluster-partitioned-strict)', () => {
+        const v = readinessVerdict({
+            ...base,
+            clusterStatus: 'partitioned',
+            strictCluster: true,
+            inGrace: false,
+        });
+        expect(v.ok).toBe(false);
+        expect(v.reason).toBe('cluster-partitioned-strict');
+    });
+
+    test('STRICT mode: healthy → ok:true', () => {
+        const v = readinessVerdict({ ...base, clusterStatus: 'healthy', strictCluster: true });
+        expect(v.ok).toBe(true);
+    });
+
+    test('STRICT mode: degraded → ok:true (only partitioned trips strict)', () => {
+        const v = readinessVerdict({ ...base, clusterStatus: 'degraded', strictCluster: true });
+        expect(v.ok).toBe(true);
+    });
+});
+
+describe('readinessVerdict() — finding #13: formation grace suppresses strict 503', () => {
+    test('STRICT mode + partitioned + IN grace → ok:true (forming pod must not deadlock rollout)', () => {
+        const v = readinessVerdict({
+            ...base,
+            clusterStatus: 'partitioned',
+            strictCluster: true,
+            inGrace: true,
+        });
+        expect(v.ok).toBe(true);
+        expect(v.reason).toBe('serving');
+    });
+
+    test('grace never overrides the HTTP / Redis tiers', () => {
+        // Even in grace, no HTTP listener = not serving.
+        const v1 = readinessVerdict({ ...base, httpReady: false, inGrace: true });
+        expect(v1.ok).toBe(false);
+        expect(v1.reason).toBe('http-not-ready');
+
+        // Even in grace, a required-but-down Redis = not serving.
+        const v2 = readinessVerdict({
+            ...base,
+            redisRequired: true,
+            redisConnected: false,
+            inGrace: true,
+        });
+        expect(v2.ok).toBe(false);
+        expect(v2.reason).toBe('redis-required-unavailable');
+    });
+});
+
+describe('formation grace — env parsing + window', () => {
+    const ORIG = process.env.WSG_CLUSTER_FORMATION_GRACE_MS;
+    const ORIG_STRICT = process.env.WSG_READINESS_REQUIRE_CLUSTER;
+    afterEach(() => {
+        if (ORIG === undefined) delete process.env.WSG_CLUSTER_FORMATION_GRACE_MS;
+        else process.env.WSG_CLUSTER_FORMATION_GRACE_MS = ORIG;
+        if (ORIG_STRICT === undefined) delete process.env.WSG_READINESS_REQUIRE_CLUSTER;
+        else process.env.WSG_READINESS_REQUIRE_CLUSTER = ORIG_STRICT;
+    });
+
+    test('default grace is 180000ms', () => {
+        delete process.env.WSG_CLUSTER_FORMATION_GRACE_MS;
+        expect(formationGraceMs()).toBe(180_000);
+        expect(DEFAULT_FORMATION_GRACE_MS).toBe(180_000);
+    });
+
+    test('env override is honored', () => {
+        process.env.WSG_CLUSTER_FORMATION_GRACE_MS = '30000';
+        expect(formationGraceMs()).toBe(30_000);
+    });
+
+    test('grace=0 disables the window; invalid falls back to default', () => {
+        process.env.WSG_CLUSTER_FORMATION_GRACE_MS = '0';
+        expect(formationGraceMs()).toBe(0);
+        process.env.WSG_CLUSTER_FORMATION_GRACE_MS = 'banana';
+        expect(formationGraceMs()).toBe(180_000);
+    });
+
+    test('inFormationGrace: before window end true, after false; grace=0 never in grace', () => {
+        expect(inFormationGrace(5_000, 180_000)).toBe(true);
+        expect(inFormationGrace(180_001, 180_000)).toBe(false);
+        expect(inFormationGrace(5_000, 0)).toBe(false);
+        // negative / NaN uptime clamps to 0 → in grace if window > 0
+        expect(inFormationGrace(-1, 180_000)).toBe(true);
+        expect(inFormationGrace(NaN, 180_000)).toBe(true);
+    });
+
+    test('readinessRequiresCluster reads the strict flag', () => {
+        delete process.env.WSG_READINESS_REQUIRE_CLUSTER;
+        expect(readinessRequiresCluster()).toBe(false);
+        process.env.WSG_READINESS_REQUIRE_CLUSTER = 'true';
+        expect(readinessRequiresCluster()).toBe(true);
+        process.env.WSG_READINESS_REQUIRE_CLUSTER = 'TRUE';
+        expect(readinessRequiresCluster()).toBe(true);
+        process.env.WSG_READINESS_REQUIRE_CLUSTER = 'false';
+        expect(readinessRequiresCluster()).toBe(false);
+    });
+});
+
+describe('splitBrainWarnDecision() — grace downgrade + rate limit', () => {
+    test('in grace → info, never warn, does not consume warn budget', () => {
+        const d = splitBrainWarnDecision({ inGrace: true, priorWarnCount: 0, msSinceLastWarn: null });
+        expect(d.shouldLog).toBe(true);
+        expect(d.level).toBe('info');
+        expect(d.countsAsWarn).toBe(false);
+    });
+
+    test('out of grace, first N (burst=3) → warn', () => {
+        for (let prior = 0; prior < 3; prior++) {
+            const d = splitBrainWarnDecision({ inGrace: false, priorWarnCount: prior, msSinceLastWarn: 0, burst: 3 });
+            expect(d.level).toBe('warn');
+            expect(d.shouldLog).toBe(true);
+            expect(d.countsAsWarn).toBe(true);
+        }
+    });
+
+    test('out of grace, past burst, within interval → suppressed', () => {
+        const d = splitBrainWarnDecision({
+            inGrace: false,
+            priorWarnCount: 3,
+            msSinceLastWarn: 5_000, // < 60s
+            burst: 3,
+            minIntervalMs: 60_000,
+        });
+        expect(d.shouldLog).toBe(false);
+        expect(d.level).toBe('suppress');
+    });
+
+    test('out of grace, past burst, interval elapsed → warn again', () => {
+        const d = splitBrainWarnDecision({
+            inGrace: false,
+            priorWarnCount: 10,
+            msSinceLastWarn: 61_000,
+            burst: 3,
+            minIntervalMs: 60_000,
+        });
+        expect(d.shouldLog).toBe(true);
+        expect(d.level).toBe('warn');
+    });
+});
+
+describe('SplitBrainWarnLimiter — stateful drive of the warn loop', () => {
+    test('emits the burst at warn, then caps to once/min (replaces the old every-5s spam)', () => {
+        const lim = new SplitBrainWarnLimiter(3, 60_000);
+        // Simulate the refresh sweep every 5s, partitioned forever.
+        const levels = [];
+        let now = 0;
+        for (let i = 0; i < 30; i++) { // 150s of 5s ticks
+            const d = lim.evaluate({ inGrace: false, now });
+            if (d.shouldLog) levels.push({ t: now, level: d.level });
+            now += 5_000;
+        }
+        // First 3 are the burst (t=0,5s,10s), then one at >=60s after the
+        // last burst warn (t=10s → next allowed at 70s), then once/min.
+        const warnTimes = levels.filter((l) => l.level === 'warn').map((l) => l.t);
+        expect(warnTimes.slice(0, 3)).toEqual([0, 5_000, 10_000]);
+        // No warn between 10s and 70s (the old loop would have fired ~12 times).
+        const between = warnTimes.filter((t) => t > 10_000 && t < 70_000);
+        expect(between).toEqual([]);
+        // Then it resumes ~once/min.
+        expect(warnTimes).toContain(70_000);
+        // Total warns over 150s is far below the 30 ticks (rate-limited).
+        expect(warnTimes.length).toBeLessThan(6);
+    });
+
+    test('during grace all ticks log at info, none consume the burst', () => {
+        const lim = new SplitBrainWarnLimiter(3, 60_000);
+        let now = 0;
+        for (let i = 0; i < 5; i++) {
+            const d = lim.evaluate({ inGrace: true, now });
+            expect(d.level).toBe('info');
+            now += 5_000;
+        }
+        // After grace ends the full burst is still available (budget untouched).
+        const d = lim.evaluate({ inGrace: false, now });
+        expect(d.level).toBe('warn');
+        expect(d.countsAsWarn).toBe(true);
+    });
+
+    test('reset() restores a fresh burst after recovery', () => {
+        const lim = new SplitBrainWarnLimiter(2, 60_000);
+        lim.evaluate({ inGrace: false, now: 0 });
+        lim.evaluate({ inGrace: false, now: 5_000 });
+        // Budget spent; within interval → suppressed.
+        expect(lim.evaluate({ inGrace: false, now: 6_000 }).shouldLog).toBe(false);
+        lim.reset();
+        expect(lim.evaluate({ inGrace: false, now: 7_000 }).level).toBe('warn');
+    });
+});

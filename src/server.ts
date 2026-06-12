@@ -37,6 +37,12 @@ import { handleActiveCallsRequest } from './realtime-fanout/call/resume-route';
 const eventCatalogSetup = require('./observability/event-catalog-setup') as any;
 import { makeHealthHandler } from '@connorhoehn/service-runtime';
 import { createLivenessHandler } from './observability/liveness';
+import {
+    readinessVerdict,
+    readinessRequiresCluster,
+    formationGraceMs,
+    inFormationGrace,
+} from './cluster/cluster-health';
 import { PreSessionFrameQueue, PRE_SESSION_QUEUE_MAX } from './core/pre-session-queue';
 import { AdmissionGate, verifySignature as dcVerifySignature, withSpan, PeriodicSweep, RedisPubSubManager } from 'distributed-core';
 import { attachWsHeartbeat } from 'distributed-core/transport';
@@ -134,6 +140,7 @@ const { CallService } = require('./realtime-fanout/call/CallService') as { CallS
 // membership-ingress hook called from CallService for `room:*` lobbies
 // (see comment at the wiring site below for the bridge contract).
 import { RoomService, RedisRoomStateStore } from './realtime-fanout/room';
+import { SubscribeService } from './realtime-fanout/subscribe-service';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const PipelineService = require('./services/pipeline-service') as any;
 import { PipelineBridge } from './pipeline-bridge/pipeline-bridge';
@@ -164,7 +171,7 @@ const config = {
     },
     server: {
         port: process.env.PORT || 8080,
-        enabledServices: (process.env.ENABLED_SERVICES || 'chat,presence,cursor,reaction,crdt').split(','),
+        enabledServices: (process.env.ENABLED_SERVICES || 'chat,presence,cursor,reaction,crdt,subscribe').split(','),
     },
 };
 
@@ -1192,6 +1199,26 @@ class DistributedWebSocketServer {
         }
         this.logger.info('✅ Room service initialized');
 
+        // Generic channel-subscribe multiplexer. Handles the
+        // {service:'subscribe', action:'subscribe'|'unsubscribe', channel}
+        // frames emitted by realtime-modules useWebSocket (subscribe()/
+        // unsubscribe() helpers + autoResubscribe-on-reconnect). Routes raw
+        // channel subscriptions through MessageRouter.subscribeToChannel /
+        // unsubscribeFromChannel behind the SAME enforceChannelPermission
+        // authz interceptor every feature service uses. Closes the
+        // contract-ahead-of-server gap (previously SERVICE_NOT_ENABLED).
+        // Gated like the feature services so operators can drop it via
+        // ENABLED_SERVICES; 'subscribe' is in the in-code default list.
+        if (config.server.enabledServices.includes('subscribe')) {
+            const subscribeService = new SubscribeService({
+                messageRouter: this.messageRouter,
+                logger: this.logger,
+                metricsCollector: this.metricsCollector,
+            });
+            this.services.set('subscribe', subscribeService);
+            this.logger.info('✅ Subscribe (channel multiplexer) service initialized');
+        }
+
         // Activity service — gateway wires the Redis history-store adapter
         // (preserves `activity:history:<channelId>` key shape + LPUSH/LTRIM/EXPIRE
         // TTL behaviour) and registers the EC durable-publish path via
@@ -2142,31 +2169,49 @@ class DistributedWebSocketServer {
                 version: process.env.SERVICE_VERSION || '0.1.0',
                 checks: [
                     {
-                        // PR-W1.5 follow-up: gate the deep health probe on the
-                        // O(1) readiness predicate. When the node hasn't yet
-                        // joined the cluster (or N>1 + no peers visible) we
-                        // surface a 503 — same as the new /ready route — so
-                        // existing /health consumers (ALB, K8s) keep the pod
-                        // out of rotation during boot/drain. Steady-state
-                        // returns ok in <1µs.
+                        // EKS findings #13 + #14 — TIERED readiness.
+                        //
+                        // Traffic-serving readiness = HTTP up AND (Redis
+                        // reachable when Redis is required). Cluster gossip
+                        // state is INFORMATIONAL: a `partitioned` status (a
+                        // gossip-layer problem) no longer zeroes out Service
+                        // endpoints, because split-brained pods serve fine via
+                        // Redis coordination (#14), and a fresh pod still
+                        // forming the mesh must not deadlock the rollout (#13).
+                        //
+                        // Strict mode (WSG_READINESS_REQUIRE_CLUSTER=true)
+                        // restores the pre-fix behavior — `partitioned` flips
+                        // ok:false — EXCEPT during the formation grace window,
+                        // where partitioned is expected.
+                        //
+                        // Deliberately does NOT call the partition-gating
+                        // readiness predicate on the node manager: that
+                        // predicate hard-503s on `partitioned` and on a
+                        // fresh N>1 pod with no peers yet, which is exactly the
+                        // outage/deadlock these findings fix. The cluster-join
+                        // signal stays observable in details.clusterHealth.
                         name: 'readiness-probe',
                         check: async () => {
                             const nm = this.nodeManager;
-                            const ready = nm && typeof nm.readinessProbeReady === 'function'
-                                ? Boolean(nm.readinessProbeReady())
-                                : false;
+                            const httpReady = nm ? Boolean(nm._httpReady) : false;
+                            const redisRequired = process.env.NODE_ENV === 'production'
+                                || String(process.env.REDIS_REQUIRED || '').toLowerCase() === 'true';
                             const details: Record<string, any> = {
-                                httpReady: nm ? Boolean(nm._httpReady) : false,
+                                httpReady,
                                 clusterManagerWired: nm ? nm._clusterManager !== null : false,
                                 expectedClusterSize: nm ? nm._expectedClusterSize : null,
+                                redisRequired,
+                                redisConnected: this.redisConnected === true,
                             };
-                            // PR-W3.4 — surface the combined cluster-health
-                            // snapshot in /health so an operator inspecting
-                            // a degraded or partitioned cluster can see
-                            // which substrate is missing without grepping
-                            // logs.
+
+                            // Cluster gossip status — informational, surfaced
+                            // so an operator inspecting a degraded/partitioned
+                            // cluster sees which substrate is missing without
+                            // grepping logs.
+                            let clusterStatus: 'healthy' | 'degraded' | 'partitioned' = 'healthy';
                             if (nm && typeof nm.getClusterHealth === 'function') {
                                 const snap = nm.getClusterHealth();
+                                clusterStatus = snap.status;
                                 details.clusterHealth = {
                                     status: snap.status,
                                     gossipPeers: snap.gossipPeers,
@@ -2175,8 +2220,25 @@ class DistributedWebSocketServer {
                                 };
                                 if (snap.from) details.clusterHealth.from = snap.from;
                             }
+
+                            const strictCluster = readinessRequiresCluster();
+                            const graceMs = formationGraceMs();
+                            const inGrace = inFormationGrace(process.uptime() * 1000, graceMs);
+                            details.readinessMode = strictCluster ? 'strict-cluster' : 'serve-traffic';
+                            if (inGrace) details.formationGrace = true;
+
+                            const verdict = readinessVerdict({
+                                httpReady,
+                                redisRequired,
+                                redisConnected: this.redisConnected === true,
+                                clusterStatus,
+                                strictCluster,
+                                inGrace,
+                            });
+                            details.readinessReason = verdict.reason;
+
                             return {
-                                ok: ready,
+                                ok: verdict.ok,
                                 details,
                             };
                         },

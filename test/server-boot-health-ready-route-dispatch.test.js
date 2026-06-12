@@ -216,14 +216,23 @@ describe('handleHealthCheck source-shape: makeHealthHandler wireup + readiness-p
         expect(HEALTH_BODY).toMatch(/name\s*:\s*['"]readiness-probe['"]/);
     });
 
-    test('"readiness-probe" check body consults nm.readinessProbeReady()', () => {
-        // The named check must actually call the O(1) gate. If a
-        // refactor renamed the check to 'readiness-probe' but left
-        // its body returning `{ ok: true }`, the /health contract
-        // would silently break. Pin the actual predicate call.
-        // We match anywhere inside the health body — the inner check
-        // closure is the only callsite of readinessProbeReady inside
-        // handleHealthCheck.
-        expect(HEALTH_BODY).toMatch(/readinessProbeReady\s*\(\s*\)/);
+    test('"readiness-probe" check body computes a TIERED verdict (EKS #13/#14), not the partition-gating readinessProbeReady()', () => {
+        // EKS findings #13 + #14 retired the old contract where /health
+        // mirrored nm.readinessProbeReady() — that predicate hard-503s on
+        // a `partitioned` gossip status and on a fresh N>1 pod with no
+        // peers yet, which caused (a) a total Service-endpoint outage from
+        // a gossip-layer problem even though Redis-coordinated serving was
+        // fine (#14), and (b) rolling-deploy deadlock during cluster
+        // formation (#13).
+        //
+        // The check now derives traffic-serving readiness from the tiered
+        // `readinessVerdict()` helper: HTTP up + (Redis when required),
+        // with cluster gossip state INFORMATIONAL unless strict mode is on.
+        expect(HEALTH_BODY).toMatch(/readinessVerdict\s*\(\s*\{/);
+        // Still gated on HTTP readiness so /health 503s during boot/drain.
+        expect(HEALTH_BODY).toMatch(/_httpReady/);
+        // The named check must NOT route its ok through the old
+        // partition-gating predicate.
+        expect(HEALTH_BODY).not.toMatch(/readinessProbeReady\s*\(\s*\)/);
     });
 });

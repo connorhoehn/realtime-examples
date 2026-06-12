@@ -80,6 +80,239 @@ const { recordSplitBrainDetected } = require('../observability/metrics') as {
 export type ClusterHealthStatus = 'healthy' | 'degraded' | 'partitioned';
 export type SplitBrainSource = 'gossip' | 'redis' | 'both';
 
+/**
+ * Default formation grace window (ms). For the first
+ * WSG_CLUSTER_FORMATION_GRACE_MS after boot a fresh pod legitimately
+ * sees 0 peers (gossip JOIN not yet complete) and reports
+ * `partitioned`. During this window that status is EXPECTED and must
+ * not flip the readiness gate (EKS finding #13) nor log at warn level
+ * (EKS finding #3 spam reduction). 3 minutes covers a cold JIT pod +
+ * gossip convergence on a shared m5.large node.
+ */
+export const DEFAULT_FORMATION_GRACE_MS = 180_000;
+
+/**
+ * Read the operator strict-readiness flag. When
+ * `WSG_READINESS_REQUIRE_CLUSTER=true`, a `partitioned` cluster status
+ * once again flips the readiness check to ok:false — the pre-finding-#14
+ * behavior, retained for operators who would rather drop a split-brained
+ * pod from rotation than serve through it.
+ */
+export function readinessRequiresCluster(
+    env: NodeJS.ProcessEnv = process.env,
+): boolean {
+    return String(env.WSG_READINESS_REQUIRE_CLUSTER || '').toLowerCase() === 'true';
+}
+
+/**
+ * Resolve the formation grace window from the environment, falling back
+ * to {@link DEFAULT_FORMATION_GRACE_MS}. Non-positive / non-finite values
+ * clamp to 0 (grace disabled) so an operator can opt out explicitly.
+ */
+export function formationGraceMs(
+    env: NodeJS.ProcessEnv = process.env,
+): number {
+    const raw = Number(env.WSG_CLUSTER_FORMATION_GRACE_MS);
+    if (Number.isFinite(raw) && raw >= 0) return Math.floor(raw);
+    return DEFAULT_FORMATION_GRACE_MS;
+}
+
+/**
+ * True while the pod is still inside its formation grace window.
+ * `uptimeMs` is the milliseconds elapsed since process boot (e.g.
+ * `process.uptime() * 1000`). A grace of 0 means "never in grace".
+ */
+export function inFormationGrace(
+    uptimeMs: number,
+    graceMs: number = formationGraceMs(),
+): boolean {
+    if (!(graceMs > 0)) return false;
+    const up = Number.isFinite(uptimeMs) && uptimeMs >= 0 ? uptimeMs : 0;
+    return up < graceMs;
+}
+
+export interface ReadinessVerdictInput {
+    /** HTTP listener is accepting connections. */
+    httpReady: boolean;
+    /**
+     * Whether Redis must be reachable to serve traffic (NODE_ENV=production
+     * or REDIS_REQUIRED=true). When false, a Redis outage does NOT block
+     * readiness — the gateway falls back to in-memory/gossip routing.
+     */
+    redisRequired: boolean;
+    /** Current Redis connection state. */
+    redisConnected: boolean;
+    /** Combined cluster-health status (informational unless strict). */
+    clusterStatus: ClusterHealthStatus;
+    /**
+     * Operator strict mode. When true, `partitioned` flips ok:false
+     * (restores the pre-finding-#14 gate). Defaults from
+     * WSG_READINESS_REQUIRE_CLUSTER.
+     */
+    strictCluster: boolean;
+    /** True while inside the formation grace window (suppresses strict-mode 503 during boot). */
+    inGrace: boolean;
+}
+
+export interface ReadinessVerdict {
+    /** Whether the readiness gate should report ok (200) for this pod. */
+    ok: boolean;
+    /** Machine-readable reason — surfaced in /health details for operators. */
+    reason:
+        | 'serving'
+        | 'http-not-ready'
+        | 'redis-required-unavailable'
+        | 'cluster-partitioned-strict';
+}
+
+/**
+ * Tiered readiness verdict (EKS findings #13 + #14).
+ *
+ * Traffic-serving readiness is decoupled from cluster-gossip optimality:
+ *
+ *   1. HTTP must be up (process can accept WS upgrades).
+ *   2. When Redis is REQUIRED (prod / REDIS_REQUIRED), it must be
+ *      connected — that's the authoritative coordination substrate a
+ *      split-brained pod still serves fine through (finding #14).
+ *   3. Cluster gossip `partitioned` is INFORMATIONAL by default — it
+ *      does NOT flip ok:false. A gossip-layer problem must not zero out
+ *      Service endpoints when Redis-coordinated serving works (#14), and
+ *      a fresh pod still forming the mesh must not deadlock the rollout
+ *      (#13).
+ *   4. UNLESS strict mode is on (WSG_READINESS_REQUIRE_CLUSTER=true):
+ *      then `partitioned` flips ok:false again — BUT not during the
+ *      formation grace window, where partitioned is expected (#13).
+ */
+export function readinessVerdict(input: ReadinessVerdictInput): ReadinessVerdict {
+    if (!input.httpReady) {
+        return { ok: false, reason: 'http-not-ready' };
+    }
+    if (input.redisRequired && !input.redisConnected) {
+        return { ok: false, reason: 'redis-required-unavailable' };
+    }
+    // Cluster gossip state is informational by default. Only strict mode
+    // re-couples `partitioned` to the gate — and even then we hold the
+    // pod IN rotation during formation grace so rolling deploys proceed.
+    if (
+        input.strictCluster
+        && input.clusterStatus === 'partitioned'
+        && !input.inGrace
+    ) {
+        return { ok: false, reason: 'cluster-partitioned-strict' };
+    }
+    return { ok: true, reason: 'serving' };
+}
+
+export interface SplitBrainWarnDecisionInput {
+    /** True while inside the formation grace window. */
+    inGrace: boolean;
+    /** Count of partitioned ticks already observed (this run). */
+    priorWarnCount: number;
+    /** ms since the last warn-level emission, or null if none yet. */
+    msSinceLastWarn: number | null;
+    /** How many warn-level lines to allow before rate-limiting kicks in. Default 3. */
+    burst?: number;
+    /** Minimum spacing between warn-level lines once past the burst. Default 60s. */
+    minIntervalMs?: number;
+}
+
+export type SplitBrainLogLevel = 'warn' | 'info' | 'suppress';
+
+export interface SplitBrainWarnDecision {
+    /** Whether to emit a log line at all. */
+    shouldLog: boolean;
+    /** The level to log at. */
+    level: SplitBrainLogLevel;
+    /** Whether this emission counts toward the warn burst budget. */
+    countsAsWarn: boolean;
+}
+
+/**
+ * Decide how a `partitioned` tick should be logged (EKS findings #3/#13).
+ *
+ * - During formation grace: DOWNGRADE to info — a forming pod is
+ *   expected to be partitioned; warn-level spam here is noise that masks
+ *   real incidents.
+ * - Outside grace: warn, but RATE-LIMIT. The pre-fix loop warned every
+ *   refresh tick (~5s) forever; this allows a short burst (default 3)
+ *   then caps to once/minute so a genuinely-stuck split brain still
+ *   surfaces without flooding the log.
+ */
+export function splitBrainWarnDecision(
+    input: SplitBrainWarnDecisionInput,
+): SplitBrainWarnDecision {
+    const burst = Number.isFinite(input.burst as number) && (input.burst as number) >= 0
+        ? Math.floor(input.burst as number)
+        : 3;
+    const minIntervalMs = Number.isFinite(input.minIntervalMs as number)
+        && (input.minIntervalMs as number) >= 0
+        ? Math.floor(input.minIntervalMs as number)
+        : 60_000;
+
+    if (input.inGrace) {
+        // Expected-during-formation: info, never warn. Does not consume
+        // the warn burst budget so the first real post-grace partition
+        // still gets the full burst.
+        return { shouldLog: true, level: 'info', countsAsWarn: false };
+    }
+
+    const prior = Number.isFinite(input.priorWarnCount) && input.priorWarnCount >= 0
+        ? Math.floor(input.priorWarnCount)
+        : 0;
+
+    // Allow the opening burst unconditionally.
+    if (prior < burst) {
+        return { shouldLog: true, level: 'warn', countsAsWarn: true };
+    }
+
+    // Past the burst: only warn once per minIntervalMs.
+    const since = input.msSinceLastWarn;
+    if (since === null || !(Number.isFinite(since)) || since >= minIntervalMs) {
+        return { shouldLog: true, level: 'warn', countsAsWarn: true };
+    }
+    return { shouldLog: false, level: 'suppress', countsAsWarn: false };
+}
+
+/**
+ * Stateful helper that node-manager's cluster-health sweep can own to
+ * drive grace-aware, rate-limited split-brain warnings off
+ * {@link splitBrainWarnDecision}. Kept here (not in core/) so the policy
+ * and its tests live next to the verdict logic. The sweep calls
+ * `evaluate()` once per partitioned tick and logs only when the returned
+ * decision says to.
+ */
+export class SplitBrainWarnLimiter {
+    private warnCount = 0;
+    private lastWarnAt: number | null = null;
+
+    constructor(
+        private readonly burst: number = 3,
+        private readonly minIntervalMs: number = 60_000,
+    ) {}
+
+    evaluate(opts: { inGrace: boolean; now?: number }): SplitBrainWarnDecision {
+        const now = Number.isFinite(opts.now as number) ? (opts.now as number) : Date.now();
+        const decision = splitBrainWarnDecision({
+            inGrace: opts.inGrace,
+            priorWarnCount: this.warnCount,
+            msSinceLastWarn: this.lastWarnAt === null ? null : now - this.lastWarnAt,
+            burst: this.burst,
+            minIntervalMs: this.minIntervalMs,
+        });
+        if (decision.countsAsWarn) {
+            this.warnCount += 1;
+            this.lastWarnAt = now;
+        }
+        return decision;
+    }
+
+    /** Reset on recovery (status leaves 'partitioned') so the next event gets a fresh burst. */
+    reset(): void {
+        this.warnCount = 0;
+        this.lastWarnAt = null;
+    }
+}
+
 export interface ClusterHealthInput {
     /** Count of OTHER peers (self excluded) the gossip layer can see. */
     gossipPeers: number;
