@@ -1,16 +1,46 @@
 // frontend/src/hooks/usePresence.ts
 //
-// Presence hook — subscribes to the gateway presence service, maintains a
-// live user list for the current channel, and provides a setTyping helper.
+// Presence ADAPTER — rides @connorhoehn/realtime-modules' library usePresence
+// for the wire protocol (subscribe / set / update / offline parsing), and
+// layers the gateway-specific extras the in-tree hook historically carried:
 //
-// Composes on top of useWebSocket: accepts sendMessage / onMessage from that
-// hook and handles the presence protocol independently.
+//   1. setTyping(isTyping)        — gateway typing-status via presence:set
+//                                   (status 'typing'|'online' + metadata.isTyping
+//                                   + a 2s auto-clear). NOT part of the library
+//                                   hook (its statuses are online|away|busy|
+//                                   offline). Preserved verbatim.
+//   2. presence heartbeat (30s)   — refreshes the server's lastHeartbeat so an
+//                                   idle long-lived client is not swept as stale
+//                                   (PRESENCE_TIMEOUT_MS). The library client
+//                                   sends no heartbeats.
+//   3. periodic re-subscribe (60s)— defensive snapshot refresh if an update
+//                                   broadcast was ever lost.
+//   4. REST snapshot (mount/focus)— GET /api/presence/channel/:channel merged
+//                                   into the roster to kill the "open tab →
+//                                   empty sidebar for a few seconds" UX.
+//   5. optimistic self-seed       — adds the local clientId immediately so the
+//                                   user sees themselves before the snapshot.
+//   6. initial presence:set       — announces displayName/userId metadata on
+//                                   connect (the library only sets on demand).
+//
+// The library hook supplies the protocol-correct roster (verified wire-shape-
+// compatible against this gateway in realtime-modules 0.15.1: subscribed/set/
+// update carry full PresenceEntry under `presence`, offline carries top-level
+// clientId). This adapter maps PresenceEntry[] → the in-tree PresenceUser[]
+// surface and overlays the extras, so call sites keep { users, setTyping }.
+//
+// Library coupling: usePresence(channel) reads send/onMessage from
+// GatewayContext (GatewaySocketProvider / a GatewayContext.Provider bridge).
+// App.tsx mounts that bridge from its existing WS connection — see
+// <GatewayBridge> in app/App.tsx.
 
-import { useState, useEffect, useRef, useCallback } from 'react';
-import type { ConnectionState, GatewayMessage } from '../types/gateway';
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { usePresence as useLibraryPresence } from '@connorhoehn/realtime-modules/client';
+import type { PresenceEntry } from '@connorhoehn/realtime-modules/client';
 
 // ---------------------------------------------------------------------------
-// Public types
+// Public types — unchanged surface so PresenceContext / call sites / tests are
+// untouched.
 // ---------------------------------------------------------------------------
 
 export interface PresenceUser {
@@ -26,48 +56,32 @@ export interface UsePresenceReturn {
 
 export interface UsePresenceOptions {
   sendMessage: (msg: Record<string, unknown>) => void;
-  onMessage: (handler: (msg: GatewayMessage) => void) => () => void;
+  onMessage: (handler: (msg: import('../types/gateway').GatewayMessage) => void) => () => void;
   currentChannel: string;
-  connectionState: ConnectionState;
+  connectionState: import('../types/gateway').ConnectionState;
   displayName: string;
   /** Local user's stable id (Cognito sub). Included in presence metadata so
    * other clients can target this user — required by the per-user call
    * button in CollapsibleSidebar. */
   userId?: string | null;
   /** Per-tab WebSocket clientId. When provided, the local user is
-   *  optimistically added to the users map right after we send our
-   *  `presence:set` — without it, the server's snapshot reply to
-   *  `subscribe` races our own `set` and the user never sees themselves
-   *  in the list until a refresh forces a fresh snapshot. */
+   *  optimistically added to the roster right after we send our
+   *  `presence:set` so the user sees themselves before the server snapshot. */
   clientId?: string | null;
-  /** Cognito ID token for the REST snapshot GET. Optional — when absent
-   *  the hook falls back to localStorage `auth_id_token` (matches
-   *  useAuth's storage key). When SKIP_AUTH=true on the gateway the
-   *  fetch succeeds even without a token. */
+  /** Cognito ID token for the REST snapshot GET. Optional — falls back to
+   *  localStorage `auth_id_token`. */
   idToken?: string | null;
 }
 
 // Heartbeat interval in milliseconds
 const HEARTBEAT_INTERVAL_MS = 30_000;
-// Periodic re-subscribe to force a fresh server snapshot. Without
-// this, if a `presence:update` broadcast is ever lost (network blip,
-// transient gateway state, multi-pod race), the missing user STAYS
-// missing until the next manual reconnect. 60s caps that to a one-
-// minute UX window.
+// Periodic re-subscribe to force a fresh server snapshot.
 const RESUBSCRIBE_INTERVAL_MS = 60_000;
 
 // ---------------------------------------------------------------------------
 // REST snapshot helpers
 // ---------------------------------------------------------------------------
 
-/**
- * Derive the gateway HTTP base URL from VITE_WS_URL.
- *   ws://host:port  → http://host:port
- *   wss://host:port → https://host:port
- *
- * Returns null when the env var is absent or unparseable so callers can
- * silently skip the REST snapshot (the WS subscribe reply still works).
- */
 function getGatewayHttpBase(): string | null {
   try {
     const wsUrl = (import.meta as { env?: { VITE_WS_URL?: string } }).env?.VITE_WS_URL;
@@ -90,111 +104,56 @@ function readPersistedIdToken(): string | null {
   }
 }
 
+function toPresenceUser(e: PresenceEntry): PresenceUser {
+  return { clientId: e.clientId, status: e.status, metadata: e.metadata ?? {} };
+}
+
 // ---------------------------------------------------------------------------
 // Hook
 // ---------------------------------------------------------------------------
 
 export function usePresence(options: UsePresenceOptions): UsePresenceReturn {
-  const { sendMessage, onMessage, currentChannel, connectionState, displayName, userId, clientId, idToken } = options;
+  const { sendMessage, currentChannel, connectionState, displayName, userId, clientId, idToken } = options;
 
-  // ---- State ---------------------------------------------------------------
-  const [users, setUsers] = useState<Map<string, PresenceUser>>(new Map());
+  // ---- Library hook: protocol-correct roster + subscribe/set ---------------
+  // Drives the WS subscribe/unsubscribe + parses subscribed/set/update/offline
+  // off the GatewayContext. Channel-less => skip (library subscribe requires a
+  // channel and would emit a rejected frame).
+  const { roster } = useLibraryPresence(currentChannel || '__presence_noop__');
 
-  // ---- Refs ----------------------------------------------------------------
-  const heartbeatRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const resubscribeRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const typingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // ---- Extras state: REST-snapshot + optimistic-self overlay ---------------
+  // The library owns the live roster; these are users we learned about out-of-
+  // band (REST snapshot, optimistic self-seed) and merge on top until/unless
+  // the library roster supersedes them.
+  const [overlay, setOverlay] = useState<Map<string, PresenceUser>>(new Map());
 
-  // Keep stable references for use inside effects without stale closures
+  // ---- Refs for stale-closure-free access inside intervals -----------------
   const sendMessageRef = useRef(sendMessage);
-  useEffect(() => {
-    sendMessageRef.current = sendMessage;
-  }, [sendMessage]);
+  useEffect(() => { sendMessageRef.current = sendMessage; }, [sendMessage]);
 
   const currentChannelRef = useRef(currentChannel);
-  useEffect(() => {
-    currentChannelRef.current = currentChannel;
-  }, [currentChannel]);
+  useEffect(() => { currentChannelRef.current = currentChannel; }, [currentChannel]);
 
   const displayNameRef = useRef(displayName);
-  useEffect(() => {
-    displayNameRef.current = displayName;
-  }, [displayName]);
+  useEffect(() => { displayNameRef.current = displayName; }, [displayName]);
 
   const userIdRef = useRef(userId);
-  useEffect(() => {
-    userIdRef.current = userId;
-  }, [userId]);
+  useEffect(() => { userIdRef.current = userId; }, [userId]);
 
   const idTokenRef = useRef(idToken);
+  useEffect(() => { idTokenRef.current = idToken; }, [idToken]);
+
+  const typingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // ---- Initial set + optimistic self-seed + heartbeat + re-subscribe -------
   useEffect(() => {
-    idTokenRef.current = idToken;
-  }, [idToken]);
-
-  // ---- Message handler -----------------------------------------------------
-  useEffect(() => {
-    const unregister = onMessage((msg: GatewayMessage) => {
-      if (msg.type !== 'presence') return;
-
-      if (msg.action === 'subscribed') {
-        // Server sends { presence: [...] } with the current channel users.
-        // MERGE (don't clobber) — the snapshot may race the optimistic
-        // self-seed below, and the server may have transient gaps. Start
-        // from prev and overlay incoming users by clientId; don't drop
-        // anyone in prev who isn't in this snapshot.
-        const incoming = (msg.presence as PresenceUser[] | undefined)
-          ?? (msg.users as PresenceUser[] | undefined)
-          ?? [];
-        setUsers((prev) => {
-          const next = new Map(prev);
-          for (const user of incoming) {
-            next.set(user.clientId, user);
-          }
-          return next;
-        });
-        return;
-      }
-
-      if (msg.action === 'update') {
-        // Server sends { presence: { clientId, status, metadata, ... } }
-        const presence = msg.presence as { clientId: string; status: string; metadata: Record<string, unknown> } | undefined;
-        const clientId = presence?.clientId ?? (msg.clientId as string);
-        if (!clientId) return;
-        const status = presence?.status ?? 'online';
-        const metadata = presence?.metadata ?? {};
-        setUsers((prev) => {
-          const next = new Map(prev);
-          next.set(clientId, { clientId, status, metadata });
-          return next;
-        });
-        return;
-      }
-
-      if (msg.action === 'offline') {
-        const clientId = msg.clientId as string;
-        setUsers((prev) => {
-          const next = new Map(prev);
-          next.delete(clientId);
-          return next;
-        });
-      }
-    });
-
-    return unregister;
-  }, [onMessage]);
-
-  // ---- Subscribe / heartbeat on connect / channel change ------------------
-  useEffect(() => {
-    // Guard: only subscribe when connected and channel is set
     if (connectionState !== 'connected' || !currentChannel) {
       return;
     }
 
-    // Announce ourselves FIRST so the server's channel-presence Map is
-    // populated before any peer's `subscribe` reads from it. Then subscribe
-    // to receive the snapshot. (Reversed in this order to fix a race where
-    // peers' fresh `subscribe` reads landed before our `set` was applied,
-    // hiding us from their roster until the next snapshot interval.)
+    // Announce ourselves so the server channel-presence Map is populated for
+    // peers (the library hook only sends `set` via setStatus on demand). This
+    // mirrors the historical in-tree `set` on subscribe.
     sendMessage({
       service: 'presence',
       action: 'set',
@@ -203,23 +162,15 @@ export function usePresence(options: UsePresenceOptions): UsePresenceReturn {
       channels: [currentChannel],
     });
 
-    // Subscribe to the channel.
-    sendMessage({ service: 'presence', action: 'subscribe', channel: currentChannel });
-
-    // Optimistic self-add. The server's snapshot reply to `subscribe`
-    // races our `set` above — without this the user wouldn't see
-    // themselves in the channel list until a manual refresh. The
-    // server's eventual broadcast also doesn't go back to the sender,
-    // so we'd never get a real `presence:update` for ourselves
-    // either. Seed locally on the assumption that `set` will succeed;
-    // if it doesn't, the next snapshot (next subscribe or refresh)
-    // would have us anyway.
+    // Optimistic self-add into the overlay so the user sees themselves before
+    // the server snapshot reply (which races our set and excludes the sender).
     if (clientId) {
-      setUsers((prev) => {
-        if (prev.has(clientId)) return prev;
+      const seedId = clientId;
+      setOverlay((prev) => {
+        if (prev.has(seedId)) return prev;
         const next = new Map(prev);
-        next.set(clientId, {
-          clientId,
+        next.set(seedId, {
+          clientId: seedId,
           status: 'online',
           metadata: {
             displayName: displayNameRef.current,
@@ -230,8 +181,7 @@ export function usePresence(options: UsePresenceOptions): UsePresenceReturn {
       });
     }
 
-    // Start heartbeat interval
-    heartbeatRef.current = setInterval(() => {
+    const heartbeat = setInterval(() => {
       sendMessageRef.current({
         service: 'presence',
         action: 'heartbeat',
@@ -240,12 +190,7 @@ export function usePresence(options: UsePresenceOptions): UsePresenceReturn {
       });
     }, HEARTBEAT_INTERVAL_MS);
 
-    // Periodic re-subscribe — defensive snapshot refresh. The server's
-    // reply (`presence:subscribed`) replaces the local users map with
-    // the authoritative current set for the channel, so any user we
-    // missed (broadcast dropped, joined before our subscribe completed)
-    // shows up within RESUBSCRIBE_INTERVAL_MS.
-    resubscribeRef.current = setInterval(() => {
+    const resubscribe = setInterval(() => {
       sendMessageRef.current({
         service: 'presence',
         action: 'subscribe',
@@ -253,44 +198,21 @@ export function usePresence(options: UsePresenceOptions): UsePresenceReturn {
       });
     }, RESUBSCRIBE_INTERVAL_MS);
 
-    // Cleanup: unsubscribe and clear interval when channel changes or unmounts
     return () => {
-      if (heartbeatRef.current !== null) {
-        clearInterval(heartbeatRef.current);
-        heartbeatRef.current = null;
-      }
-      if (resubscribeRef.current !== null) {
-        clearInterval(resubscribeRef.current);
-        resubscribeRef.current = null;
-      }
-      // Only unsubscribe if we were actually connected when this effect ran
-      sendMessageRef.current({
-        service: 'presence',
-        action: 'unsubscribe',
-        channel: currentChannel,
-      });
-      // Clear user list on channel exit
-      setUsers(new Map());
+      clearInterval(heartbeat);
+      clearInterval(resubscribe);
+      // Clear the overlay on channel exit — the library clears its own roster.
+      setOverlay(new Map());
     };
   }, [currentChannel, connectionState]); // eslint-disable-line react-hooks/exhaustive-deps
-  // sendMessage intentionally excluded — we use sendMessageRef for stable access.
+  // sendMessage/displayName/userId/clientId accessed via refs for stability.
 
   // ---- REST snapshot refresh (mount / reconnect / focus) -------------------
-  //
-  // The WS `presence:subscribed` reply is the canonical roster source, but
-  // its sequencing is fragile: the reply races our own `presence:set`, can
-  // be delayed by reconnect backoff, and a backgrounded tab returning to
-  // focus won't see fresh peers until the next 60s re-subscribe tick. This
-  // effect fires `GET /api/presence/channel/:channel` in PARALLEL with the
-  // WS subscribe and merges the response into `users` — whichever arrives
-  // first wins; whichever arrives second is a no-op overlay (same merge
-  // semantics as `subscribed`). Eliminates the "open tab → empty sidebar
-  // for a few seconds → refresh" UX.
   useEffect(() => {
     if (connectionState !== 'connected' || !currentChannel) return;
 
     const base = getGatewayHttpBase();
-    if (!base) return; // VITE_WS_URL missing — silently skip; WS path still works.
+    if (!base) return;
 
     let cancelled = false;
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
@@ -307,15 +229,13 @@ export function usePresence(options: UsePresenceOptions): UsePresenceReturn {
           ...(controller ? { signal: controller.signal } : {}),
         });
         if (cancelled) return;
-        if (!res.ok) return; // 401 in prod w/o token → fall back to WS reply.
+        if (!res.ok) return;
         const body = (await res.json().catch(() => null)) as
           | { channel?: string; presence?: PresenceUser[] }
           | null;
         if (cancelled || !body || !Array.isArray(body.presence)) return;
-        // Channel may have changed while the fetch was in flight — drop
-        // the response if the user navigated away.
         if (body.channel && body.channel !== currentChannelRef.current) return;
-        setUsers((prev) => {
+        setOverlay((prev) => {
           const next = new Map(prev);
           for (const user of body.presence as PresenceUser[]) {
             if (user && typeof user.clientId === 'string') {
@@ -329,18 +249,13 @@ export function usePresence(options: UsePresenceOptions): UsePresenceReturn {
           return next;
         });
       } catch {
-        // Aborts + network errors are non-fatal — WS subscribe is the
+        // Aborts + network errors are non-fatal — the library WS roster is the
         // authoritative source; this is a UX-latency optimisation.
       }
     };
 
-    // Mount fire-and-forget.
     void fetchSnapshot();
 
-    // Tab returns from background → refresh now. Without this, a user who
-    // backgrounded for >60s and returns sees stale roster until the next
-    // re-subscribe interval. focus is the broadest event that captures
-    // both window-level focus AND tab-visibility-resume in modern browsers.
     const onFocus = () => { void fetchSnapshot(); };
     if (typeof window !== 'undefined') {
       window.addEventListener('focus', onFocus);
@@ -353,12 +268,9 @@ export function usePresence(options: UsePresenceOptions): UsePresenceReturn {
         window.removeEventListener('focus', onFocus);
       }
     };
-    // currentChannel + connectionState together capture the
-    // "reconnect → re-fire" requirement: when connectionState flips from
-    // disconnected → connected this effect re-runs and re-issues the GET.
   }, [currentChannel, connectionState]);
 
-  // ---- setTyping -----------------------------------------------------------
+  // ---- setTyping (gateway typing-status, not in the library hook) ----------
   const setTyping = useCallback(
     (isTyping: boolean) => {
       sendMessageRef.current({
@@ -370,10 +282,7 @@ export function usePresence(options: UsePresenceOptions): UsePresenceReturn {
       });
 
       if (isTyping) {
-        // Auto-clear: reset the timer so repeated calls extend the window
-        if (typingTimerRef.current !== null) {
-          clearTimeout(typingTimerRef.current);
-        }
+        if (typingTimerRef.current !== null) clearTimeout(typingTimerRef.current);
         typingTimerRef.current = setTimeout(() => {
           sendMessageRef.current({
             service: 'presence',
@@ -384,20 +293,24 @@ export function usePresence(options: UsePresenceOptions): UsePresenceReturn {
           });
           typingTimerRef.current = null;
         }, 2_000);
-      } else {
-        // Explicit stop: cancel any pending auto-clear
-        if (typingTimerRef.current !== null) {
-          clearTimeout(typingTimerRef.current);
-          typingTimerRef.current = null;
-        }
+      } else if (typingTimerRef.current !== null) {
+        clearTimeout(typingTimerRef.current);
+        typingTimerRef.current = null;
       }
     },
-    []  
-    // All deps are accessed via refs — stable callback that never causes re-renders
+    [],
   );
 
-  // ---- Derive array from map for consumers ---------------------------------
-  const usersArray = Array.from(users.values());
+  // ---- Merge library roster (authoritative) over the overlay ---------------
+  // The library roster wins per-clientId; overlay fills gaps (self-seed before
+  // first snapshot, REST-only peers the WS broadcast hasn't delivered yet).
+  const users = useMemo<PresenceUser[]>(() => {
+    const merged = new Map(overlay);
+    for (const e of roster) {
+      merged.set(e.clientId, toPresenceUser(e));
+    }
+    return Array.from(merged.values());
+  }, [roster, overlay]);
 
-  return { users: usersArray, setTyping };
+  return { users, setTyping };
 }

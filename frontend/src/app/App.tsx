@@ -4,7 +4,6 @@ import { Routes, Route, Navigate, useParams, useNavigate, useOutletContext, useS
 import type { DockVideoContext } from '../components/AppLayout';
 import { useAuth } from '../hooks/useAuth';
 import { useWebSocket } from '../hooks/useWebSocket';
-import { usePresence } from '../hooks/usePresence';
 import { useCursors } from '../hooks/useCursors';
 import { useCRDT } from '@connorhoehn/realtime-modules/client';
 import { useChat } from '../hooks/useChat';
@@ -16,7 +15,8 @@ import { SignupForm } from '../components/SignupForm';
 import { AppLayout } from '../components/AppLayout';
 import { WebSocketProvider } from '../contexts/WebSocketContext';
 import { IdentityProvider } from '../contexts/IdentityContext';
-import { PresenceProvider } from '../contexts/PresenceContext';
+import { PresenceBridge } from '../contexts/PresenceContext';
+import { GatewayBridgeProvider } from '../contexts/GatewayBridgeContext';
 import { LVSProvider } from '@connorhoehn/realtime-modules/client/video';
 import { ToastProvider } from '../components/shared/ToastProvider';
 import { ThemeProvider } from '../contexts/ThemeContext';
@@ -304,17 +304,26 @@ function GatewayDemo({
     } catch { return null; }
   }, [auth.idToken]);
 
-  const { users: presenceUsers, setTyping } = usePresence({
-    sendMessage: loggedSendMessage,
-    onMessage,
-    currentChannel,
-    connectionState,
-    displayName,
-    userId: cognitoSub,
-    // Seed self into the local users map so #general doesn't appear
-    // empty on first connect (server's snapshot reply races our `set`).
-    clientId,
-  });
+  // Presence now rides the library usePresence via <PresenceBridge> mounted
+  // inside <GatewayBridgeProvider> below (the library hook needs GatewayContext;
+  // App's prop-drilled connection is bridged onto it). Call sites read presence
+  // from usePresenceContext(); the options carry the gateway-specific extras
+  // (heartbeat, REST snapshot, optimistic self-seed, typing) the adapter layers.
+  const presenceOptions = useMemo(
+    () => ({
+      sendMessage: loggedSendMessage,
+      onMessage,
+      currentChannel,
+      connectionState,
+      displayName,
+      userId: cognitoSub,
+      // Seed self into the roster so #general doesn't appear empty on first
+      // connect (server's snapshot reply races our `set`).
+      clientId,
+      idToken: auth.idToken,
+    }),
+    [loggedSendMessage, onMessage, currentChannel, connectionState, displayName, cognitoSub, clientId, auth.idToken],
+  );
 
   const {
     cursors,
@@ -403,11 +412,12 @@ function GatewayDemo({
         idToken: auth.idToken,
         onSignOut: auth.signOut,
       }}>
-        <PresenceProvider value={{
-          presenceUsers,
-          currentClientId: clientId,
-          setTyping,
-        }}>
+        <GatewayBridgeProvider
+          sendMessage={loggedSendMessage}
+          onMessage={onMessage}
+          ws={wsReturn}
+        >
+        <PresenceBridge options={presenceOptions}>
           {/*
             LVSProvider configures realtime-modules' WHIP/WHEP hooks.
             useLVSHangout (consumed by HangoutOverlay/HangoutDemoPage/VideoCallPanel)
@@ -443,10 +453,6 @@ function GatewayDemo({
                     applyLocalEdit={applyLocalEdit}
                     hasConflict={hasConflict}
                     onDismissConflict={dismissConflict}
-                    onTyping={setTyping}
-                    typingUsers={presenceUsers
-                      .filter(u => u.metadata.isTyping === true && u.clientId !== clientId)
-                      .map(u => (u.metadata.displayName as string | undefined) ?? u.clientId.slice(0, 8))}
                     idToken={auth.idToken}
                     sendMessage={loggedSendMessage}
                     onMessage={onMessage}
@@ -471,7 +477,6 @@ function GatewayDemo({
               <Route path="/dashboard" element={
                 <BigBrotherPanel
                   rooms={[]}
-                  presenceUsers={presenceUsers}
                   activityEvents={activityBus.events}
                   activityIsLive={activityBus.isLive}
                 />
@@ -694,7 +699,8 @@ function GatewayDemo({
           </ToastProvider>
           </ThemeProvider>
           </LVSProvider>
-        </PresenceProvider>
+        </PresenceBridge>
+        </GatewayBridgeProvider>
       </IdentityProvider>
     </WebSocketProvider>
   );

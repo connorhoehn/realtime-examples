@@ -17,6 +17,7 @@ import { SharedTextEditor } from '@connorhoehn/realtime-modules/client';
 import { ReactionButtons } from './ReactionButtons';
 import { ActivityPanel } from './ActivityPanel';
 import { ErrorBoundary } from './ErrorBoundary';
+import { usePresenceContext } from '../contexts/PresenceContext';
 
 const sectionCardStyle: React.CSSProperties = {
   background: '#ffffff',
@@ -51,8 +52,6 @@ export interface PanelsViewProps {
   applyLocalEdit: (newText: string) => void;
   hasConflict?: boolean;
   onDismissConflict?: () => void;
-  onTyping: (isTyping: boolean) => void;
-  typingUsers: string[];
   idToken: string | null;
   sendMessage: (msg: Record<string, unknown>) => void;
   onMessage: (handler: (msg: GatewayMessage) => void) => () => void;
@@ -75,12 +74,16 @@ export default function PanelsView({
   applyLocalEdit,
   hasConflict,
   onDismissConflict,
-  onTyping,
-  typingUsers,
   idToken,
   sendMessage,
   onMessage,
 }: PanelsViewProps) {
+  // Presence (typing indicator + setTyping) rides the library usePresence via
+  // PresenceBridge; read it from context instead of prop-drilling from App.
+  const { presenceUsers, currentClientId, setTyping } = usePresenceContext();
+  const typingUsers = presenceUsers
+    .filter((u) => u.metadata.isTyping === true && u.clientId !== currentClientId)
+    .map((u) => (u.metadata.displayName as string | undefined) ?? u.clientId.slice(0, 8));
   return (
     <>
       {/* Chat section */}
@@ -90,7 +93,7 @@ export default function PanelsView({
           messages={chatMessages}
           onSend={onChatSend}
           disabled={connectionState !== 'connected'}
-          onTyping={onTyping}
+          onTyping={setTyping}
           typingUsers={typingUsers}
         />
       </div>

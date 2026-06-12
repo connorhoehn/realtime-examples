@@ -4,7 +4,8 @@
 
 import { createContext, useContext } from 'react';
 import type { ReactNode } from 'react';
-import type { PresenceUser } from '../hooks/usePresence';
+import { usePresence } from '../hooks/usePresence';
+import type { PresenceUser, UsePresenceOptions } from '../hooks/usePresence';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -35,6 +36,33 @@ export function PresenceProvider({
 }) {
   return (
     <PresenceContext.Provider value={value}>
+      {children}
+    </PresenceContext.Provider>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Bridge — runs the presence adapter (which rides the library usePresence via
+// GatewayContext) and provides its { users, setTyping } down the tree. Mount
+// inside a <GatewayBridgeProvider> so the adapter's library hook has context.
+// ---------------------------------------------------------------------------
+
+export function PresenceBridge({
+  options,
+  children,
+}: {
+  options: UsePresenceOptions;
+  children: ReactNode;
+}) {
+  const { users, setTyping } = usePresence(options);
+  return (
+    <PresenceContext.Provider
+      value={{
+        presenceUsers: users,
+        currentClientId: options.clientId ?? null,
+        setTyping,
+      }}
+    >
       {children}
     </PresenceContext.Provider>
   );

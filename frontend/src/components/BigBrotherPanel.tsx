@@ -4,13 +4,12 @@
 // and a real-time scrolling event feed for monitoring simulation runs.
 // Wired as a switchable tab in AppLayout alongside existing panels.
 
-import type { PresenceUser } from '../hooks/usePresence';
 import type { RoomItem } from '../hooks/useRooms';
 import type { ActivityEvent } from '../hooks/useActivityBus';
+import { usePresenceContext } from '../contexts/PresenceContext';
 
 export interface BigBrotherPanelProps {
   rooms: RoomItem[];
-  presenceUsers: PresenceUser[];
   activityEvents: ActivityEvent[];
   activityIsLive: boolean;
 }
@@ -145,10 +144,10 @@ const typeBadgeStyle: React.CSSProperties = {
 
 export function BigBrotherPanel({
   rooms,
-  presenceUsers,
   activityEvents,
   activityIsLive: isLive,
 }: BigBrotherPanelProps) {
+  const { presenceUsers } = usePresenceContext();
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
