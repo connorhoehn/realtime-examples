@@ -90,6 +90,8 @@ function parseArgs(argv) {
   }
   if (!Number.isFinite(opts.channels) || opts.channels < 1) die('--channels must be >= 1');
   opts.mixWeights = parseMix(opts.mix);
+  // Short run id for channel-name uniqueness (see SwarmClient constructor).
+  opts.runId = Date.now().toString(36).slice(-5);
   return opts;
 }
 
@@ -178,7 +180,10 @@ class SwarmClient {
     this.index = index;
     this.opts = opts;
     this.stats = stats;
-    this.channel = `swarm-ch-${index % opts.channels}`;
+    // Run-unique channel names: chat history persists in DDB across runs, so
+    // reusing channel names makes earlier runs' messages read back as
+    // "phantom" rows in this run's history verification (observed 2026-06-11).
+    this.channel = `swarm-${opts.runId}-ch-${index % opts.channels}`;
     this.userId = `swarm-u${index}`;
     this.ws = null;
     this.timer = null;
