@@ -239,6 +239,44 @@ export const EGRESS_SHEDDABLE_FRAME_TYPES: ReadonlySet<string> = new Set([
 ]);
 
 // ---------------------------------------------------------------------------
+// Aggregate send-admission for lossless classes (EKS finding #15)
+// ---------------------------------------------------------------------------
+
+/**
+ * Flag-gated node-wide aggregate send-admission for LOSSLESS inbound publish
+ * frames (src/core/send-admission.ts → MessageRouter.validateAndRateLimit).
+ * Only active when WSG_SEND_ADMISSION=true; resolved at MessageRouter
+ * construction.
+ *
+ * Rationale (EKS-DISCOVERY-2026-06-11 finding #15): chat is lossless — it
+ * CANNOT shed (every message must arrive) and CANNOT coalesce (merging two
+ * sends is data loss), so neither the B1 coalescer (WSG_COALESCE_FANOUT) nor
+ * the EKS#12 egress shedder (WSG_EGRESS_SHEDDING) can protect it. Under
+ * aggregate overload (60 clients × 8/s ≈ 480 msgs/s in, ×10 fanout ≈ 4.8k
+ * deliveries/s on a 1.5 vCPU share) chat queued into p50 9.1s / p95 29s with
+ * 58% effective loss and ZERO client-visible pushback. The per-CLIENT rate
+ * limits all passed (8/s each); the wall was the AGGREGATE node-wide inbound
+ * publish rate, which nothing bounded.
+ *
+ * A node-wide token bucket admits lossless publishes (chat send + crdt
+ * update — NOT subscribes/history/presence/cursor) at WSG_SEND_ADMISSION_RATE
+ * frames/s with a WSG_SEND_ADMISSION_BURST ceiling. Over-rate sends are
+ * rejected with a structured SEND_REJECTED_OVERLOAD error frame carrying a
+ * bounded retryAfterMs, BEFORE the frame is persisted or fanned out — so the
+ * client backs off instead of piling into the overload.
+ */
+
+/** Node-wide refill rate (frames/s) for lossless send-admission. Override via
+ *  WSG_SEND_ADMISSION_RATE. 300/s/node sits comfortably under the ~480/s wall
+ *  observed in EKS finding #15 while leaving headroom for legitimate bursts. */
+export const SEND_ADMISSION_RATE_FRAMES_PER_SEC = 300;
+
+/** Burst ceiling (frames) for the node-wide lossless send-admission bucket.
+ *  Override via WSG_SEND_ADMISSION_BURST. 600 == 2s of rate, absorbing a
+ *  short legitimate burst before steady-state admission kicks in. */
+export const SEND_ADMISSION_BURST_FRAMES = 600;
+
+// ---------------------------------------------------------------------------
 // Node Manager — Redis cache
 // ---------------------------------------------------------------------------
 

@@ -1130,6 +1130,41 @@ function recordFrameShed(frameType: any): void {
     if (counter) counter.inc();
 }
 
+// EKS finding #15 — aggregate send-admission for lossless classes
+// (WSG_SEND_ADMISSION). Lossless inbound publishes (chat send / crdt update)
+// admitted or rejected by the node-wide token bucket. Chat can't shed or
+// coalesce, so admission is its only backpressure; this counter is the
+// operator's signal that the pod hit the aggregate publish wall.
+//
+// Bounded cardinality:
+//   outcome     ∈ ALLOWED_SEND_ADMISSION_OUTCOMES { admitted, rejected }
+//   frame_class ∈ ALLOWED_SEND_ADMISSION_FRAME_CLASSES { chat, crdt }
+// = 4 time-series. Pre-registered so a Prometheus scrape always sees all four
+// even before traffic. Unknown values are silently skipped — defensive
+// posture matching the other allow-listed counters in this module.
+const ALLOWED_SEND_ADMISSION_OUTCOMES: readonly string[] = Object.freeze(['admitted', 'rejected']);
+const ALLOWED_SEND_ADMISSION_FRAME_CLASSES: readonly string[] = Object.freeze(['chat', 'crdt']);
+const sendAdmissionCounters = new Map<string, any>();
+for (const outcome of ALLOWED_SEND_ADMISSION_OUTCOMES) {
+    for (const frameClass of ALLOWED_SEND_ADMISSION_FRAME_CLASSES) {
+        sendAdmissionCounters.set(
+            `${outcome}|${frameClass}`,
+            registry.counter(
+                'wsg_send_admission_total',
+                { ...BASE_LABELS, outcome, frame_class: frameClass },
+                'Lossless inbound publishes (chat send / crdt update) admitted or rejected by the node-wide aggregate send-admission bucket (WSG_SEND_ADMISSION).',
+            ),
+        );
+    }
+}
+
+function recordSendAdmission(outcome: string, frameClass: string): void {
+    if (!ALLOWED_SEND_ADMISSION_OUTCOMES.includes(outcome)) return;
+    if (!ALLOWED_SEND_ADMISSION_FRAME_CLASSES.includes(frameClass)) return;
+    const counter = sendAdmissionCounters.get(`${outcome}|${frameClass}`);
+    if (counter) counter.inc();
+}
+
 // B2 (WSG_HINTED_HANDOFF) — owner-routed peer-send hinted-handoff telemetry.
 // Bounded cardinality: NO per-peer labels (peer ids are pod names — an
 // unbounded set under autoscaling); the queue-depth gauge is the AGGREGATE
@@ -1334,6 +1369,9 @@ export {
     ALLOWED_COALESCE_FRAME_TYPES,
     recordFrameShed,
     ALLOWED_SHED_FRAME_TYPES,
+    recordSendAdmission,
+    ALLOWED_SEND_ADMISSION_OUTCOMES,
+    ALLOWED_SEND_ADMISSION_FRAME_CLASSES,
     recordHintedHandoffEnqueued,
     recordHintedHandoffReplayed,
     recordHintedHandoffBroadcastFallback,

@@ -10,6 +10,10 @@ import {
 import { FanoutCoalescer } from './fanout-coalescer';
 import { OwnerSendHandoff, HandoffFrame } from './owner-send-handoff';
 import {
+  SendAdmissionController,
+  classifyAdmissionFrame,
+} from './send-admission';
+import {
   createInboundMessageValidator,
   resolveInboundValidationMode,
 } from '../observability/inbound-message-validator';
@@ -267,6 +271,12 @@ class MessageRouter {
   // dropped instead of written. Resolved at construction from
   // WSG_EGRESS_SHED_WATERMARK_BYTES, default EGRESS_SHED_WATERMARK_BYTES.
   _egressShedWatermarkBytes: number;
+  // EKS finding #15 (WSG_SEND_ADMISSION): node-wide aggregate send-admission
+  // for LOSSLESS inbound publishes (chat send + crdt update). Always
+  // constructed; resolves the flag ONCE at construction (like B1/B2/egress).
+  // When the flag is off, shouldAdmit() returns an admit verdict with zero
+  // state mutation so validateAndRateLimit is byte-identical to pre-flag.
+  _sendAdmission: SendAdmissionController;
 
   constructor(
     nodeManager: any,
@@ -466,6 +476,13 @@ class MessageRouter {
         sheddableTypes: Array.from(EGRESS_SHEDDABLE_FRAME_TYPES),
       });
     }
+
+    // ---- EKS finding #15: aggregate send-admission (WSG_SEND_ADMISSION) ----
+    // Node-wide token bucket over LOSSLESS inbound publishes (chat send +
+    // crdt update). Always constructed; resolves the flag + rate + burst ONCE
+    // at construction. When the flag is off the controller's shouldAdmit() is
+    // a zero-mutation admit, so validateAndRateLimit is byte-identical.
+    this._sendAdmission = new SendAdmissionController({ logger });
 
     this.setupRedisHealthMonitoring();
     this.setupNodeMessageHandlers();
@@ -1012,6 +1029,42 @@ class MessageRouter {
         } catch (_metricsErr) { /* metrics optional */ }
         return null;
       }
+
+      // ---- EKS finding #15: aggregate send-admission (WSG_SEND_ADMISSION) ----
+      // LAST gate before the frame is returned to handleMessage for
+      // service.handleAction dispatch. Bounds the NODE-WIDE aggregate rate of
+      // LOSSLESS publishes (chat send + crdt update) — the wall the per-client
+      // rate limiter above could not see (each client passed at 8/s; the pod
+      // still drowned at ~480/s aggregate). Subscribes/history/presence/cursor/
+      // awareness/call are NOT admission frames (classifyAdmissionFrame → null)
+      // and pass through untouched. Flag off ⇒ shouldAdmit() is a zero-mutation
+      // admit, so this whole block is a no-op and the path is byte-identical.
+      const admissionClass = classifyAdmissionFrame(message.service, message.action);
+      if (admissionClass !== null) {
+        const verdict = this._sendAdmission.shouldAdmit(admissionClass);
+        try {
+          // eslint-disable-next-line global-require
+          const m = require('../observability/metrics');
+          if (m && typeof m.recordSendAdmission === 'function') {
+            m.recordSendAdmission(verdict.admitted ? 'admitted' : 'rejected', admissionClass);
+          }
+        } catch (_metricsErr) { /* metrics optional */ }
+        if (!verdict.admitted) {
+          // Structured overload-rejection frame. Must NOT be persisted or
+          // fanned out — returning null here short-circuits handleMessage
+          // before any service.handleAction dispatch (chat putMessage /
+          // crdt apply + broadcast). The retryAfterMs is the bounded
+          // back-off hint clients use to reduce send pressure.
+          this.sendError(
+            clientId,
+            'SEND_REJECTED_OVERLOAD',
+            'Send rejected: node is over aggregate capacity for lossless frames. Retry after backoff.',
+            { retryAfterMs: verdict.retryAfterMs, frameClass: admissionClass },
+          );
+          return null;
+        }
+      }
+      // -----------------------------------------------------------------------
 
       return message;
     } catch (error: any) {
