@@ -1,0 +1,198 @@
+// src/realtime-fanout/fileupload/upload-routes.ts
+//
+// Browser-facing HTTP surface for the gateway-native file-upload service:
+//
+//   PUT /api/uploads/:uploadId   — stream the file body into the blob dir,
+//                                  size-capped (FILEUPLOAD_MAX_BYTES, default
+//                                  25 MiB; 413 over). Flips the DDB row to
+//                                  'uploaded'. 200 → { uploadId, size }.
+//   GET /api/uploads/:uploadId   — stream the stored blob back with the
+//                                  stored content-type + filename.
+//
+// Auth: Cognito ID token via `Authorization: Bearer <token>` — the SAME
+// browser-session model the WS upgrade + /api/presence/channel/:c +
+// /api/calls/active routes use (NOT the HMAC service-auth that gates the
+// proxy-client /api/channels|presence|chat|activity routes — those are
+// server-to-server). server.ts does the bearer→validateToken step (so the
+// SKIP_AUTH dev bypass + JWKS verify path stay in one place) and passes the
+// resolved `authedUserId` into these handlers, mirroring resume-route.ts.
+//
+// These handlers are extracted as standalone functions taking explicit deps
+// so test/server/fileupload-routes.test.js can drive them with stub
+// req/res + an in-memory metadata repo + a tmpdir blob store — the same
+// hermetic pattern as resume-route.ts + api-routes.ts.
+
+import * as http from 'http';
+
+import type { FileBlobStore } from './FileBlobStore';
+import type { FileUploadMetadataRepository } from './FileUploadMetadataRepository';
+
+export interface UploadRouteDeps {
+    blobStore: FileBlobStore;
+    metadataRepo: FileUploadMetadataRepository;
+    maxBytes: number;
+    logger: {
+        debug?: (...args: unknown[]) => void;
+        info?: (...args: unknown[]) => void;
+        warn?: (...args: unknown[]) => void;
+        error?: (...args: unknown[]) => void;
+    };
+}
+
+const UPLOAD_PREFIX = '/api/uploads/';
+
+/** Returns the (decoded) uploadId for an /api/uploads/:id path, or null. */
+export function matchUploadRoute(urlPathOnly: string): string | null {
+    if (!urlPathOnly.startsWith(UPLOAD_PREFIX)) return null;
+    const rest = urlPathOnly.slice(UPLOAD_PREFIX.length).split('?')[0]?.replace(/\/+$/, '') ?? '';
+    if (!rest || rest.includes('/')) return null; // single path segment only
+    try {
+        return decodeURIComponent(rest);
+    } catch {
+        return null;
+    }
+}
+
+function writeJson(
+    res: http.ServerResponse,
+    status: number,
+    body: unknown,
+    corsHeaders: Record<string, string>,
+): void {
+    res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...corsHeaders });
+    res.end(JSON.stringify(body));
+}
+
+/**
+ * PUT /api/uploads/:uploadId — stream the request body into the blob dir.
+ * Assumes bearer-token validation already populated `authedUserId`.
+ *
+ *   200 → { uploadId, size }
+ *   404 → no pending metadata row for this uploadId
+ *   403 → row exists but belongs to a different uploader
+ *   409 → row is in a terminal state (cancelled/failed)
+ *   413 → body exceeded FILEUPLOAD_MAX_BYTES (partial blob unlinked)
+ *   500 → blob write / metadata error
+ */
+export async function handleUploadPut(
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    uploadId: string,
+    authedUserId: string,
+    deps: UploadRouteDeps,
+    corsHeaders: Record<string, string> = {},
+): Promise<void> {
+    let row;
+    try {
+        row = await deps.metadataRepo.get(uploadId);
+    } catch (err: unknown) {
+        deps.logger.error?.('[upload-routes] metadata get failed', { uploadId, error: err instanceof Error ? err.message : String(err) });
+        writeJson(res, 500, { error: { code: 'INTERNAL_ERROR', message: 'metadata read failed' } }, corsHeaders);
+        return;
+    }
+    if (!row) {
+        writeJson(res, 404, { error: { code: 'UPLOAD_NOT_FOUND', message: 'no upload was requested for this id' } }, corsHeaders);
+        return;
+    }
+    // Ownership: an upload may only be PUT by the user who requested it.
+    // Under SKIP_AUTH the uploader is 'anonymous' and authedUserId is
+    // 'anonymous' too (dev), so the check is a no-op in that mode.
+    if (row.uploader !== authedUserId && row.uploader !== 'anonymous') {
+        writeJson(res, 403, { error: { code: 'FORBIDDEN', message: 'upload belongs to another user' } }, corsHeaders);
+        return;
+    }
+    if (row.status === 'cancelled' || row.status === 'failed') {
+        writeJson(res, 409, { error: { code: 'UPLOAD_TERMINAL', message: `upload is ${row.status}` } }, corsHeaders);
+        return;
+    }
+
+    const contentType = (req.headers['content-type'] as string | undefined) || 'application/octet-stream';
+
+    let bytesWritten: number;
+    try {
+        bytesWritten = await deps.blobStore.putStream(uploadId, req, deps.maxBytes);
+    } catch (err: unknown) {
+        const code = (err as { code?: string }).code;
+        if (code === 'TOO_LARGE') {
+            // Best-effort flip to failed so a later `complete` is rejected.
+            await deps.metadataRepo.updateStatus(uploadId, 'failed').catch(() => { /* */ });
+            writeJson(res, 413, { error: { code: 'PAYLOAD_TOO_LARGE', message: `upload exceeds ${deps.maxBytes} byte cap` } }, corsHeaders);
+            return;
+        }
+        if (code === 'BAD_ID') {
+            writeJson(res, 400, { error: { code: 'BAD_REQUEST', message: 'invalid upload id' } }, corsHeaders);
+            return;
+        }
+        deps.logger.error?.('[upload-routes] blob write failed', { uploadId, error: err instanceof Error ? err.message : String(err) });
+        writeJson(res, 500, { error: { code: 'INTERNAL_ERROR', message: 'blob write failed' } }, corsHeaders);
+        return;
+    }
+
+    try {
+        await deps.metadataRepo.updateStatus(uploadId, 'uploaded', { size: bytesWritten, contentType });
+    } catch (err: unknown) {
+        deps.logger.error?.('[upload-routes] metadata update failed', { uploadId, error: err instanceof Error ? err.message : String(err) });
+        // Bytes are on disk but metadata didn't flip — surface 500 so the
+        // client retries / fails rather than posting `complete` against a
+        // still-'pending' row.
+        writeJson(res, 500, { error: { code: 'INTERNAL_ERROR', message: 'metadata update failed' } }, corsHeaders);
+        return;
+    }
+
+    writeJson(res, 200, { uploadId, size: bytesWritten }, corsHeaders);
+}
+
+/**
+ * GET /api/uploads/:uploadId — stream the stored blob back.
+ * Assumes bearer-token validation already passed (any authed user in the
+ * channel may download; this is the channel-shared-asset model — the
+ * downloadUrl is broadcast to the whole channel on complete).
+ *
+ *   200 → blob bytes with stored Content-Type + Content-Disposition
+ *   404 → no metadata row, or blob missing on disk
+ */
+export async function handleUploadGet(
+    _req: http.IncomingMessage,
+    res: http.ServerResponse,
+    uploadId: string,
+    deps: UploadRouteDeps,
+    corsHeaders: Record<string, string> = {},
+): Promise<void> {
+    let row;
+    try {
+        row = await deps.metadataRepo.get(uploadId);
+    } catch (err: unknown) {
+        deps.logger.error?.('[upload-routes] metadata get failed', { uploadId, error: err instanceof Error ? err.message : String(err) });
+        writeJson(res, 500, { error: { code: 'INTERNAL_ERROR', message: 'metadata read failed' } }, corsHeaders);
+        return;
+    }
+    if (!row || (row.status !== 'uploaded' && row.status !== 'completed')) {
+        writeJson(res, 404, { error: { code: 'UPLOAD_NOT_FOUND', message: 'no downloadable upload for this id' } }, corsHeaders);
+        return;
+    }
+
+    const stream = deps.blobStore.createReadStream(uploadId);
+    if (!stream) {
+        writeJson(res, 404, { error: { code: 'BLOB_NOT_FOUND', message: 'upload bytes are missing' } }, corsHeaders);
+        return;
+    }
+
+    // Sanitize the filename for the Content-Disposition header (strip quotes
+    // / control chars / CR-LF so a hostile filename can't inject headers).
+    const safeName = (row.filename || 'download').replace(/[^A-Za-z0-9._ -]/g, '_').slice(0, 200);
+
+    res.writeHead(200, {
+        'Content-Type': row.contentType || 'application/octet-stream',
+        'Content-Length': String(row.size),
+        'Content-Disposition': `attachment; filename="${safeName}"`,
+        'Cache-Control': 'private, max-age=300',
+        ...corsHeaders,
+    });
+
+    stream.on('error', (err: NodeJS.ErrnoException) => {
+        deps.logger.error?.('[upload-routes] blob read stream error', { uploadId, error: err && err.message });
+        // Headers are already sent — just destroy the response.
+        res.destroy();
+    });
+    stream.pipe(res);
+}

@@ -166,6 +166,17 @@ create_table typed-documents \
   --key-schema \
     AttributeName=documentId,KeyType=HASH
 
+# ── gateway: file-upload metadata ─────────────────────────────────────────────
+# Gateway-native file-upload service (src/realtime-fanout/fileupload/). One
+# row per upload keyed by client-generated uploadId; the bytes live on a
+# filesystem blob dir (FILEUPLOAD_BLOB_DIR), NOT in DDB (no-cloud rule).
+
+create_table file-uploads \
+  --attribute-definitions \
+    AttributeName=uploadId,AttributeType=S \
+  --key-schema \
+    AttributeName=uploadId,KeyType=HASH
+
 # ── platform-api: social graph & profiles ─────────────────────────────────────
 
 create_table social-profiles \

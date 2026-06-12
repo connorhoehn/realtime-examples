@@ -1,0 +1,152 @@
+// src/realtime-fanout/fileupload/FileUploadMetadataRepository.ts
+//
+// DDB metadata table for the gateway-native file-upload service.
+//
+// Table: file-uploads
+//   PK: uploadId (S)
+//
+// One row per upload. The row is created on `request-upload` (status
+// 'pending'), flipped to 'uploaded' when the HTTP PUT lands the bytes,
+// 'completed' when the client posts `complete` and the channel broadcast
+// goes out, or 'cancelled'/'failed' on the respective lifecycle events.
+// The GET /api/uploads/:id download route reads this row for the stored
+// content-type + filename so the blob streams back with correct headers.
+//
+// HARD RULE (operator): DDB-local is the substrate; @aws-sdk/client-dynamodb
+// is allowed here (it's the local-dev NoSQL store, NOT a cloud blob SDK).
+// The bytes live on the filesystem (see FileBlobStore) — never in DDB.
+//
+// TTL: rows carry a `ttl` epoch-seconds attribute (30 days) so abandoned
+// 'pending' rows and old completed metadata self-expire. The blob GC for
+// the filesystem side is a future concern (noted in the service).
+
+import {
+    PutItemCommand,
+    GetItemCommand,
+    UpdateItemCommand,
+    DynamoDBClient,
+    AttributeValue,
+} from '@aws-sdk/client-dynamodb';
+import { createDynamoClient } from '../../utils/dynamo-client';
+import { tableName } from '../../lib/ddb-table-name';
+
+const TABLE = (): string => tableName(process.env.FILEUPLOAD_TABLE || 'file-uploads');
+
+/** 30 days — abandoned uploads + stale metadata self-expire. */
+const TTL_SECONDS = 30 * 24 * 60 * 60;
+
+export type FileUploadStatus =
+    | 'pending'    // request-upload received, URL issued, bytes not yet PUT
+    | 'uploaded'   // HTTP PUT landed the bytes
+    | 'completed'  // client posted complete; channel broadcast emitted
+    | 'cancelled'  // client cancelled
+    | 'failed';    // server-side failure
+
+export interface FileUploadRow {
+    uploadId: string;
+    channel: string;
+    uploader: string;       // authed userId (or 'anonymous' under SKIP_AUTH)
+    filename: string;
+    size: number;           // declared size on request; actual byte count after PUT
+    status: FileUploadStatus;
+    contentType?: string;
+    createdAt: string;      // ISO-8601
+    updatedAt?: string;     // ISO-8601
+    metadata?: Record<string, unknown>;
+}
+
+function s(v: string): AttributeValue { return { S: v }; }
+function n(v: number): AttributeValue { return { N: String(v) }; }
+
+export class FileUploadMetadataRepository {
+    private client: DynamoDBClient;
+
+    constructor(client?: DynamoDBClient) {
+        this.client = client ?? createDynamoClient();
+    }
+
+    /** Create the initial 'pending' row on request-upload. */
+    async create(row: Omit<FileUploadRow, 'createdAt'> & { createdAt?: string }): Promise<void> {
+        const createdAt = row.createdAt || new Date().toISOString();
+        const ttl = Math.floor(Date.now() / 1000) + TTL_SECONDS;
+        const item: Record<string, AttributeValue> = {
+            uploadId: s(row.uploadId),
+            channel: s(row.channel),
+            uploader: s(row.uploader),
+            filename: s(row.filename),
+            size: n(row.size),
+            status: s(row.status),
+            createdAt: s(createdAt),
+            ttl: n(ttl),
+        };
+        if (row.contentType) item.contentType = s(row.contentType);
+        if (row.metadata && Object.keys(row.metadata).length > 0) {
+            item.metadata = s(JSON.stringify(row.metadata));
+        }
+        await this.client.send(new PutItemCommand({ TableName: TABLE(), Item: item }));
+    }
+
+    /** Read a row by uploadId, or null if absent. */
+    async get(uploadId: string): Promise<FileUploadRow | null> {
+        const out = await this.client.send(new GetItemCommand({
+            TableName: TABLE(),
+            Key: { uploadId: s(uploadId) },
+        }));
+        if (!out.Item) return null;
+        return this.unmarshal(out.Item);
+    }
+
+    /**
+     * Flip status (+ optional actual size / contentType) on an existing row.
+     * Used for the uploaded → completed/cancelled/failed transitions.
+     */
+    async updateStatus(
+        uploadId: string,
+        status: FileUploadStatus,
+        patch: { size?: number; contentType?: string } = {},
+    ): Promise<void> {
+        const names: Record<string, string> = { '#s': 'status', '#u': 'updatedAt' };
+        const values: Record<string, AttributeValue> = {
+            ':s': s(status),
+            ':u': s(new Date().toISOString()),
+        };
+        let expr = 'SET #s = :s, #u = :u';
+        if (typeof patch.size === 'number') {
+            names['#sz'] = 'size';
+            values[':sz'] = n(patch.size);
+            expr += ', #sz = :sz';
+        }
+        if (patch.contentType) {
+            names['#ct'] = 'contentType';
+            values[':ct'] = s(patch.contentType);
+            expr += ', #ct = :ct';
+        }
+        await this.client.send(new UpdateItemCommand({
+            TableName: TABLE(),
+            Key: { uploadId: s(uploadId) },
+            UpdateExpression: expr,
+            ExpressionAttributeNames: names,
+            ExpressionAttributeValues: values,
+        }));
+    }
+
+    private unmarshal(item: Record<string, AttributeValue>): FileUploadRow {
+        let metadata: Record<string, unknown> | undefined;
+        const rawMeta = item.metadata?.S;
+        if (rawMeta) {
+            try { metadata = JSON.parse(rawMeta); } catch { metadata = undefined; }
+        }
+        return {
+            uploadId: item.uploadId?.S ?? '',
+            channel: item.channel?.S ?? '',
+            uploader: item.uploader?.S ?? '',
+            filename: item.filename?.S ?? '',
+            size: item.size?.N ? Number(item.size.N) : 0,
+            status: (item.status?.S as FileUploadStatus) ?? 'pending',
+            ...(item.contentType?.S ? { contentType: item.contentType.S } : {}),
+            createdAt: item.createdAt?.S ?? '',
+            ...(item.updatedAt?.S ? { updatedAt: item.updatedAt.S } : {}),
+            ...(metadata ? { metadata } : {}),
+        };
+    }
+}

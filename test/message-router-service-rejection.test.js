@@ -89,7 +89,11 @@ describe('validateAndRateLimit — contract-aware service rejection (hub#1491)',
         expect(text).toMatch(/wsg_service_rejections_total\{[^}]*reason="unknown"/);
     });
 
-    test.each(['fileupload', 'videohangout'])(
+    // NOTE (2026-06-12): 'fileupload' dropped from this list — the
+    // gateway-native file-upload service is now IMPLEMENTED
+    // (src/realtime-fanout/fileupload/), so its frames are admitted, not
+    // rejected as SERVICE_NOT_ENABLED. 'videohangout' remains unimplemented.
+    test.each(['videohangout'])(
         "declared-but-unimplemented '%s' → SERVICE_NOT_ENABLED frame + not_enabled metric",
         async (service) => {
             const { router, sentErrors } = makeRouter();

@@ -69,7 +69,7 @@ describe('MessageValidator', () => {
         // hooks) but have no server-side implementation in this gateway, so
         // they must be rejected as SERVICE_NOT_ENABLED (not UNKNOWN_SERVICE).
         describe('contract-aware rejection (hub#1491)', () => {
-            test.each(['fileupload', 'videohangout'])(
+            test.each(['videohangout'])(
                 "throws SERVICE_NOT_ENABLED for declared-but-unimplemented service '%s'",
                 (service) => {
                     const message = { service, action: 'anything' };
@@ -87,13 +87,29 @@ describe('MessageValidator', () => {
             test('SERVICE_NOT_ENABLED context includes the available services', () => {
                 let caught;
                 try {
-                    validator.validateStructure({ service: 'fileupload', action: 'request-upload' });
+                    validator.validateStructure({ service: 'videohangout', action: 'start' });
                 } catch (err) {
                     caught = err;
                 }
 
                 expect(caught).toBeInstanceOf(ValidationError);
                 expect(caught.context.availableServices).toEqual(validator.allowedServices);
+            });
+
+            // UPDATE (2026-06-12): the gateway-native file-upload service is
+            // now IMPLEMENTED (src/realtime-fanout/fileupload/). useFileUpload's
+            // {service:'fileupload', action:'request-upload'|'complete'|'cancel'}
+            // frames must reach the dispatcher, so 'fileupload' moved to the
+            // allow-list and the validator ADMITS the frame (no throw).
+            test("the useFileUpload 'fileupload' frames are now admitted", () => {
+                expect(validator.allowedServices).toContain('fileupload');
+                expect(validator.knownUnimplementedServices).not.toContain('fileupload');
+                expect(() => validator.validateStructure({ service: 'fileupload', action: 'request-upload', channel: 'room-1' }))
+                    .not.toThrow();
+                expect(() => validator.validateStructure({ service: 'fileupload', action: 'complete', channel: 'room-1' }))
+                    .not.toThrow();
+                expect(() => validator.validateStructure({ service: 'fileupload', action: 'cancel', channel: 'room-1' }))
+                    .not.toThrow();
             });
 
             // UPDATE (2026-06-12): useWebSocket's generic
