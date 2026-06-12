@@ -69,7 +69,7 @@ describe('MessageValidator', () => {
         // hooks) but have no server-side implementation in this gateway, so
         // they must be rejected as SERVICE_NOT_ENABLED (not UNKNOWN_SERVICE).
         describe('contract-aware rejection (hub#1491)', () => {
-            test.each(['fileupload', 'videohangout', 'subscribe'])(
+            test.each(['fileupload', 'videohangout'])(
                 "throws SERVICE_NOT_ENABLED for declared-but-unimplemented service '%s'",
                 (service) => {
                     const message = { service, action: 'anything' };
@@ -96,22 +96,21 @@ describe('MessageValidator', () => {
                 expect(caught.context.availableServices).toEqual(validator.allowedServices);
             });
 
-            // FINDING (2026-06-10): useWebSocket's generic
-            // {service:'subscribe', action:'subscribe'|'unsubscribe'} frames
-            // are NOT handled anywhere pre-validator — server.handleMessage
-            // only fast-paths {type:'ping'} and the router's earlier checks
-            // (channel_message envelope, E4 catalog validation in warn mode)
-            // pass them through. They previously died as
-            // INVALID_MESSAGE_SERVICE; channel subscription is per-service
-            // (chat/presence/cursor/… subscribe actions). So 'subscribe'
-            // belongs on the known-but-unimplemented list, not the allow-list.
-            test("the useWebSocket generic 'subscribe' multiplexer frame is rejected as not-enabled, not unknown", () => {
+            // UPDATE (2026-06-12): useWebSocket's generic
+            // {service:'subscribe', action:'subscribe'|'unsubscribe', channel}
+            // frames are now IMPLEMENTED by the gateway's generic channel
+            // multiplexer (src/realtime-fanout/subscribe-service.ts), closing
+            // the contract-ahead-of-server gap that previously rejected them as
+            // SERVICE_NOT_ENABLED. 'subscribe' moved to the allow-list, so the
+            // validator must ADMIT the frame (no throw at all).
+            test("the useWebSocket generic 'subscribe' multiplexer frame is now admitted", () => {
                 const frame = { service: 'subscribe', action: 'subscribe', channel: 'room:demo' };
 
-                expect(() => validator.validateStructure(frame))
-                    .toThrow(expect.objectContaining({ code: ErrorCodes.SERVICE_NOT_ENABLED }));
-                expect(() => validator.validateStructure(frame))
-                    .not.toThrow(expect.objectContaining({ code: ErrorCodes.UNKNOWN_SERVICE }));
+                expect(validator.allowedServices).toContain('subscribe');
+                expect(validator.knownUnimplementedServices).not.toContain('subscribe');
+                expect(() => validator.validateStructure(frame)).not.toThrow();
+                expect(() => validator.validateStructure({ service: 'subscribe', action: 'unsubscribe', channel: 'room:demo' }))
+                    .not.toThrow();
             });
 
             test('every known-unimplemented service is disjoint from the allow-list', () => {
@@ -121,7 +120,7 @@ describe('MessageValidator', () => {
             });
 
             test('gateway no longer emits INVALID_MESSAGE_SERVICE for whitelist misses', () => {
-                ['billing', 'fileupload', 'videohangout', 'subscribe'].forEach(service => {
+                ['billing', 'fileupload', 'videohangout'].forEach(service => {
                     expect(() => validator.validateStructure({ service, action: 'x' }))
                         .not.toThrow(expect.objectContaining({ code: ErrorCodes.INVALID_MESSAGE_SERVICE }));
                 });

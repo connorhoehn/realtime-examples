@@ -150,6 +150,18 @@ import { wirePlatformApiPipelineClient } from './pipeline-bridge/platform-api-pi
 // + ingest-relay below stay gateway-side (event-bus → emitEvent plumbing).
 import { IngestService } from '@connorhoehn/realtime-modules/ingest';
 import { IngestBridge } from './ingest-bridge/ingest-bridge';
+// FileUploadService: gateway-native file-upload lifecycle (closes the
+// long-beta useFileUpload hook gap). WS verbs + a browser-facing
+// PUT/GET /api/uploads/:id HTTP surface streaming to a filesystem blob
+// dir (no cloud SDK) with DDB `file-uploads` metadata. See
+// src/realtime-fanout/fileupload/.
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const {
+    FileUploadService,
+    matchUploadRoute,
+    handleUploadPut,
+    handleUploadGet,
+} = require('./realtime-fanout/fileupload') as typeof import('./realtime-fanout/fileupload');
 
 // Utilities
 import { createDynamoClient } from './utils/dynamo-client';
@@ -212,6 +224,10 @@ class DistributedWebSocketServer {
     // src/observability/liveness.ts). Lazily built like _healthHandler.
     _livenessHandler: ((req: any, res: any) => void) | null;
     _idempotencyCache: ReturnType<typeof createIdempotencyCache> | null;
+    // File-upload HTTP-route deps (blob store + DDB metadata repo + cap),
+    // populated in initializeServices() so setupHttpServer's PUT/GET
+    // /api/uploads/:id handlers share the same backends as the WS service.
+    _fileUploadRouteDeps: import('./realtime-fanout/fileupload').UploadRouteDeps | null;
     _featureFlags: InMemoryFeatureFlagStore;
     pubSub: RedisPubSubManager | null;
     // DC v0.36.0: operator-to-fleet config push subscriber.
@@ -1246,6 +1262,30 @@ class DistributedWebSocketServer {
         });
         this.services.set('document-events', docEventsService);
         this.logger.info('✅ Document events service initialized');
+
+        // File-upload service — gateway-native upload lifecycle. Closes the
+        // long-standing gap where useFileUpload was a beta hook with no
+        // server (MessageValidator rejected `fileupload` frames as
+        // SERVICE_NOT_ENABLED). WS verbs request-upload/complete/cancel; the
+        // byte transfer rides PUT/GET /api/uploads/:id (browser bearer auth,
+        // wired in setupHttpServer). Blob bytes live on a filesystem dir
+        // (FILEUPLOAD_BLOB_DIR) — NO cloud SDK, mirroring platform-api's
+        // IMAGE_BLOB_STORE=fs precedent — with DDB `file-uploads` metadata.
+        const fileUploadService = new FileUploadService({
+            messageRouter: this.messageRouter,
+            logger: this.logger,
+            metricsCollector: this.metricsCollector,
+        });
+        this.services.set('fileupload', fileUploadService);
+        // Stash the HTTP-route deps so setupHttpServer's PUT/GET handlers
+        // share the SAME blob store + metadata repo + cap as the WS service.
+        this._fileUploadRouteDeps = {
+            blobStore: fileUploadService.blobStore,
+            metadataRepo: fileUploadService.metadataRepo,
+            maxBytes: fileUploadService.maxBytes,
+            logger: this.logger,
+        };
+        this.logger.info('✅ File-upload service initialized');
 
         // Phase 1: a local EventEmitter acts as the pipeline event source.
         this.pipelineEventSource = new EventEmitter();

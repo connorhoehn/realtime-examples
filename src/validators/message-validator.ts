@@ -34,7 +34,14 @@ export class MessageValidator {
         // even though server.ts registers it in this.services, the
         // MessageValidator rejects the frame BEFORE the dispatcher sees it
         // with "INVALID_MESSAGE_SERVICE: 'room' is not in allowed services".
-        this.allowedServices = ['chat', 'presence', 'cursor', 'reaction', 'social', 'activity', 'crdt', 'document-events', 'pipeline', 'call', 'room'];
+        // 'subscribe' is the generic channel multiplexer — see
+        // src/realtime-fanout/subscribe-service.ts. It used to live on
+        // knownUnimplementedServices (SERVICE_NOT_ENABLED); the gateway now
+        // implements it, so it moved here. Frames are
+        // {service:'subscribe', action:'subscribe'|'unsubscribe', channel}
+        // emitted by realtime-modules useWebSocket (subscribe()/unsubscribe()
+        // helpers + autoResubscribe-on-reconnect loop).
+        this.allowedServices = ['chat', 'presence', 'cursor', 'reaction', 'social', 'activity', 'crdt', 'document-events', 'pipeline', 'call', 'room', 'subscribe'];
 
         // hub#1491 — contract-aware rejection. Services that ARE declared in
         // the client contract (event-catalog bundles + realtime-modules
@@ -54,25 +61,20 @@ export class MessageValidator {
         //                    NOTE: the implemented 'call' service is a
         //                    separate invite/session surface, NOT a handler
         //                    for these frames.
-        //   'subscribe'    — generic channel multiplexer sent by useWebSocket
-        //                    (subscribe()/unsubscribe() helpers + the
-        //                    autoResubscribe-on-reconnect loop). FINDING
-        //                    (2026-06-10): there is NO pre-validator handling
-        //                    of this frame anywhere — server.handleMessage
-        //                    only fast-paths {type:'ping'}, and the router's
-        //                    earlier checks (channel_message envelope schema,
-        //                    E4 catalog type validation in warn mode) pass it
-        //                    through. It previously died right here as
-        //                    INVALID_MESSAGE_SERVICE. Channel subscription is
-        //                    implemented per-service (chat/presence/cursor/…
-        //                    subscribe actions), not generically, so this
-        //                    stays on the unimplemented list.
+        //
+        // ('subscribe' WAS here but is now IMPLEMENTED — the generic channel
+        //  multiplexer ({service:'subscribe', action:'subscribe'|'unsubscribe',
+        //  channel}) sent by useWebSocket's subscribe()/unsubscribe() helpers +
+        //  the autoResubscribe-on-reconnect loop. It moved to allowedServices
+        //  above; handler lives in src/realtime-fanout/subscribe-service.ts.
+        //  Closes the contract-ahead-of-server gap that previously rejected
+        //  these frames as SERVICE_NOT_ENABLED.)
         //
         // ('notification' is intentionally absent: useNotifications only
         // RECEIVES push frames — the {service:'notification'} shapes in its
         // source are comments, never sent — and EC declares no notification
         // client frames.)
-        this.knownUnimplementedServices = ['fileupload', 'videohangout', 'subscribe'];
+        this.knownUnimplementedServices = ['fileupload', 'videohangout'];
 
         // Payload size limit
         this.maxPayloadSize = MAX_PAYLOAD_SIZE_BYTES;
