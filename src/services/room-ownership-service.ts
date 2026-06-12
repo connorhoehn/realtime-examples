@@ -515,6 +515,34 @@ class NullRoomOwnershipService extends EventEmitter {
 let _singleton: RoomOwnershipService | NullRoomOwnershipService | null = null;
 let _bootstrapPromise: Promise<RoomOwnershipService | NullRoomOwnershipService> | null = null;
 
+// Shape-2 race fix, round 2 (2026-06-12): lazy callers (router owner-route
+// sentinel, cleanup-coordinator fallback) must never INITIATE the one-shot
+// bootstrap — a sentinel firing on an internal publish before redis connects
+// carries a null redisClient and would permanently disable the
+// RedisPeerRegister (observed live: 1 of 3 pods isolated, seedCount 0).
+// Callers without a redisClient wait here for the primed bootstrap that
+// server.ts fires at redis-connect. The waiters poll rather than queue so a
+// process that never primes (tests, standalone tools) still resolves to the
+// null service after the deadline instead of hanging forever.
+const PRIMED_BOOTSTRAP_WAIT_MS = 30000;
+const PRIMED_BOOTSTRAP_POLL_MS = 250;
+async function waitForPrimedBootstrap(): Promise<RoomOwnershipService | NullRoomOwnershipService> {
+    // Test runs never prime (and may use fake timers) — resolve immediately to
+    // the same NullRoomOwnershipService a flag-off bootstrap would yield.
+    if (process.env.JEST_WORKER_ID || process.env.NODE_ENV === 'test') {
+        return _singleton || _bootstrapPromise || new NullRoomOwnershipService();
+    }
+    const deadline = Date.now() + PRIMED_BOOTSTRAP_WAIT_MS;
+    while (Date.now() < deadline) {
+        if (_singleton) return _singleton;
+        if (_bootstrapPromise) return _bootstrapPromise;
+        await new Promise((r) => setTimeout(r, PRIMED_BOOTSTRAP_POLL_MS));
+    }
+    if (_singleton) return _singleton;
+    if (_bootstrapPromise) return _bootstrapPromise;
+    return new NullRoomOwnershipService();
+}
+
 /**
  * Get (or lazily create) the process-wide RoomOwnershipService singleton.
  *
@@ -530,6 +558,11 @@ let _bootstrapPromise: Promise<RoomOwnershipService | NullRoomOwnershipService> 
 async function getRoomOwnershipService(opts: { logger?: any; bootstrapOptions?: any } = {}): Promise<RoomOwnershipService | NullRoomOwnershipService> {
     if (_singleton) return _singleton;
     if (_bootstrapPromise) return _bootstrapPromise;
+
+    // Only redisClient-bearing callers may initiate (see waitForPrimedBootstrap).
+    if (!opts.bootstrapOptions || !opts.bootstrapOptions.redisClient) {
+        return waitForPrimedBootstrap();
+    }
 
     _bootstrapPromise = (async () => {
         const logger = opts.logger || new (Logger as any)('room-ownership-service');
