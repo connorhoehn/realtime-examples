@@ -1,17 +1,40 @@
 // frontend/src/hooks/useChat.ts
 //
-// Chat hook — subscribes to the gateway chat service, loads the last 100
-// history messages on join, sends messages to the current channel, and
-// delivers real-time incoming messages to callers.
+// Chat ADAPTER — rides @connorhoehn/realtime-modules' library useChat for the
+// wire protocol (join / leave / send + history/message parsing), and layers
+// the gateway-specific extras the in-tree hook historically carried:
 //
-// Composes on top of useWebSocket: accepts sendMessage / onMessage from that
-// hook and handles the chat protocol independently.
+//   1. ChatMessage shape   — maps the library's { id, clientId, channel,
+//                            message, metadata, timestamp } to the in-tree
+//                            { id?, clientId, content, timestamp, displayName?,
+//                            avatarUrl? } surface ui-components ChatPanel reads
+//                            (wire `message` → `content`; metadata flattened).
+//   2. outbound metadata   — attaches { displayName, avatarUrl? } to send so
+//                            peers can render sender name + avatar (the library
+//                            send sends no metadata).
+//   3. dedup by id         — collapses duplicate server message ids (defensive
+//                            against any double-delivery; the library appends
+//                            without dedup).
+//   4. reconnect re-join   — the library joins once on mount/channel-change and
+//                            has no reconnect awareness; the app's useWebSocket
+//                            wrapper only replays `subscribe`/`unsubscribe`
+//                            frames, NOT chat `join`. So after a socket drop +
+//                            reopen, re-issue join (and the gateway auto-pushes
+//                            history). Initial connect is skipped (the library's
+//                            own mount-join covers it) to avoid a double-join.
+//
+// Library coupling: useChat(channel) reads send/onMessage from GatewayContext
+// (a <GatewayBridgeProvider> bridges App's existing socket — see ChatBridge in
+// contexts/ChatContext).
 
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useEffect, useRef, useCallback, useMemo } from 'react';
+import { useChat as useLibraryChat } from '@connorhoehn/realtime-modules/client';
+import type { ChatMessage as LibraryChatMessage } from '@connorhoehn/realtime-modules/client';
 import type { ConnectionState, GatewayMessage } from '../types/gateway';
 
 // ---------------------------------------------------------------------------
-// Public types
+// Public types — unchanged surface so ChatPanel / PanelsView / call sites are
+// untouched.
 // ---------------------------------------------------------------------------
 
 export interface ChatMessage {
@@ -31,9 +54,8 @@ export interface UseChatOptions {
   displayName: string;
   /**
    * Optional avatar URL for outbound messages. When set, attached as
-   * metadata.avatarUrl so other clients can render a profile image
-   * alongside this sender's messages (ui-components ChatPanel / Avatar
-   * fall back to initials when absent).
+   * metadata.avatarUrl so other clients can render a profile image alongside
+   * this sender's messages.
    */
   avatarUrl?: string;
 }
@@ -44,136 +66,106 @@ export interface UseChatReturn {
 }
 
 // ---------------------------------------------------------------------------
+// Mapping
+// ---------------------------------------------------------------------------
+
+function toChatMessage(m: LibraryChatMessage): ChatMessage {
+  const meta = (m.metadata ?? {}) as { displayName?: unknown; avatarUrl?: unknown };
+  return {
+    id: m.id,
+    clientId: m.clientId,
+    content: m.message,
+    timestamp: m.timestamp,
+    displayName: typeof meta.displayName === 'string' ? meta.displayName : undefined,
+    avatarUrl: typeof meta.avatarUrl === 'string' ? meta.avatarUrl : undefined,
+  };
+}
+
+// ---------------------------------------------------------------------------
 // Hook
 // ---------------------------------------------------------------------------
 
 export function useChat(options: UseChatOptions): UseChatReturn {
-  const { sendMessage, onMessage, currentChannel, connectionState, displayName, avatarUrl } = options;
+  const { sendMessage, currentChannel, connectionState, displayName, avatarUrl } = options;
 
-  // ---- State ---------------------------------------------------------------
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  // ---- Library hook: protocol-correct messages + join/leave ---------------
+  // Channel-less => noop sentinel (the library join requires a channel and the
+  // gateway rejects channel-less join frames). We drive the library hook for
+  // its join/leave/parse lifecycle and roster, but send our own `send` frame
+  // (below) so it can carry sender metadata, which the library send omits.
+  const { messages: libMessages } = useLibraryChat(currentChannel || '__chat_noop__');
 
-  // ---- Refs ----------------------------------------------------------------
-  // Keep stable references for use inside effects without stale closures
+  // ---- Stable refs for the outbound metadata + reconnect re-join ----------
   const sendMessageRef = useRef(sendMessage);
-  useEffect(() => {
-    sendMessageRef.current = sendMessage;
-  }, [sendMessage]);
+  useEffect(() => { sendMessageRef.current = sendMessage; }, [sendMessage]);
 
   const currentChannelRef = useRef(currentChannel);
-  useEffect(() => {
-    currentChannelRef.current = currentChannel;
-  }, [currentChannel]);
+  useEffect(() => { currentChannelRef.current = currentChannel; }, [currentChannel]);
 
   const displayNameRef = useRef(displayName);
-  useEffect(() => {
-    displayNameRef.current = displayName;
-  }, [displayName]);
+  useEffect(() => { displayNameRef.current = displayName; }, [displayName]);
 
   const avatarUrlRef = useRef(avatarUrl);
-  useEffect(() => {
-    avatarUrlRef.current = avatarUrl;
-  }, [avatarUrl]);
+  useEffect(() => { avatarUrlRef.current = avatarUrl; }, [avatarUrl]);
 
-  // ---- Message handler -----------------------------------------------------
-  // Separate effect from subscribe so the handler survives channel changes
-  // without being torn down. Channel filtering is done inside the handler
-  // using currentChannelRef so closures always see the latest channel.
+  // ---- Reconnect re-join (gateway extra) ----------------------------------
+  // The library joins on mount/channel-change but is reconnect-unaware, and the
+  // useWebSocket wrapper does not replay chat `join`. Re-issue join when the
+  // connection transitions back to 'connected' (skip the first connect — the
+  // library's mount-join already covered it). The gateway auto-pushes history
+  // on join, so messages refill atomically.
+  // hasConnectedRef: have we connected at least once? droppedRef: did we leave
+  // the connected state since? A reconnect = currently connected AND we'd
+  // previously connected AND dropped in between. The first-ever connect is
+  // skipped (library mount-join covers it).
+  const hasConnectedRef = useRef(false);
+  const droppedRef = useRef(false);
   useEffect(() => {
-    const unregister = onMessage((msg: GatewayMessage) => {
-      if (msg.type === 'chat' && msg.action === 'history') {
-        // Only process history for the current channel
-        if (msg.channel !== currentChannelRef.current) return;
-        const incoming = (msg.messages as Array<{ clientId: string; message: string; timestamp: string; metadata?: { displayName?: string; avatarUrl?: string } }> | undefined) ?? [];
-        setMessages(incoming.map((m) => ({
-          clientId: m.clientId,
-          content: m.message,
-          timestamp: m.timestamp,
-          displayName: m.metadata?.displayName,
-          avatarUrl: m.metadata?.avatarUrl,
-        })));
-        return;
+    if (connectionState === 'connected') {
+      if (hasConnectedRef.current && droppedRef.current && currentChannel) {
+        sendMessageRef.current({ service: 'chat', action: 'join', channel: currentChannel });
       }
-
-      if (msg.type === 'chat' && msg.action === 'message') {
-        // Only process messages for the current channel
-        if (msg.channel !== currentChannelRef.current) return;
-        const messageData = msg.message as { id?: string; clientId: string; message: string; timestamp: string; channel: string; metadata?: { displayName?: string; avatarUrl?: string } } | undefined;
-        if (!messageData) return;
-        const incoming: ChatMessage = {
-          id: messageData.id,
-          clientId: messageData.clientId,
-          content: messageData.message,
-          timestamp: messageData.timestamp,
-          displayName: messageData.metadata?.displayName,
-          avatarUrl: messageData.metadata?.avatarUrl,
-        };
-        setMessages((prev) => {
-          // Deduplicate by server message ID
-          if (incoming.id && prev.some((m) => m.id === incoming.id)) return prev;
-          return [...prev, incoming];
-        });
-        return;
-      }
-    });
-
-    return unregister;
-  }, [onMessage]);
-
-  // ---- Subscribe / unsubscribe on connect / channel change -----------------
-  // Tracks the channel we most recently issued a join for so we can tell a
-  // channel switch apart from a connectionState flip. Reconnects to the
-  // SAME channel must NOT clear messages — the incoming history frame
-  // would race with the clear and the user would see an empty pane.
-  const lastJoinedChannelRef = useRef<string | null>(null);
-
-  useEffect(() => {
-    // Guard: only subscribe when connected and channel is set
-    if (connectionState !== 'connected' || !currentChannel) {
-      return;
+      hasConnectedRef.current = true;
+      droppedRef.current = false;
+    } else if (hasConnectedRef.current) {
+      droppedRef.current = true;
     }
+  }, [connectionState, currentChannel]);
 
-    // Clear messages only when the channel itself changed. On a pure
-    // connectionState flip (disconnect → reconnect to the same channel),
-    // leave the existing messages in place and let the server-sent
-    // history frame replace them atomically.
-    if (lastJoinedChannelRef.current !== currentChannel) {
-      setMessages([]);
-      lastJoinedChannelRef.current = currentChannel;
-    }
-
-    // Join the channel
-    sendMessage({ service: 'chat', action: 'join', channel: currentChannel });
-
-    // Cleanup: leave channel when channel changes or unmounts. Do NOT
-    // clear messages here — that would race with the next history frame
-    // when the cleanup is caused by a connectionState flip.
-    return () => {
+  // ---- send() — library send + outbound metadata --------------------------
+  const send = useCallback(
+    (content: string) => {
+      const metadata: { displayName: string; avatarUrl?: string } = {
+        displayName: displayNameRef.current,
+      };
+      if (avatarUrlRef.current) metadata.avatarUrl = avatarUrlRef.current;
+      // The library send omits metadata, so send the frame directly through the
+      // bridged socket to carry sender display name + avatar (same wire frame
+      // the library would emit, plus metadata).
       sendMessageRef.current({
         service: 'chat',
-        action: 'leave',
-        channel: currentChannel,
+        action: 'send',
+        channel: currentChannelRef.current,
+        message: content,
+        metadata,
       });
-    };
-  }, [currentChannel, connectionState]); // eslint-disable-line react-hooks/exhaustive-deps
-  // sendMessage intentionally excluded — we use sendMessageRef for stable access.
+    },
+    [],
+  );
 
-  // ---- send() ---------------------------------------------------------------
-  // Stable callback — accesses current channel and sendMessage via refs
-  const send = useCallback((content: string) => {
-    const metadata: { displayName: string; avatarUrl?: string } = {
-      displayName: displayNameRef.current,
-    };
-    if (avatarUrlRef.current) metadata.avatarUrl = avatarUrlRef.current;
-    sendMessageRef.current({
-      service: 'chat',
-      action: 'send',
-      channel: currentChannelRef.current,
-      message: content,
-      metadata,
-    });
-  }, []);
-  // All deps accessed via refs — stable callback that never causes re-renders
+  // ---- Map + dedup library messages onto the in-tree surface --------------
+  const messages = useMemo<ChatMessage[]>(() => {
+    const seen = new Set<string>();
+    const out: ChatMessage[] = [];
+    for (const m of libMessages) {
+      if (m.id) {
+        if (seen.has(m.id)) continue;
+        seen.add(m.id);
+      }
+      out.push(toChatMessage(m));
+    }
+    return out;
+  }, [libMessages]);
 
   return { messages, send };
 }

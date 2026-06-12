@@ -6,7 +6,6 @@ import { useAuth } from '../hooks/useAuth';
 import { useWebSocket } from '../hooks/useWebSocket';
 import { useCursors } from '../hooks/useCursors';
 import { useCRDT } from '@connorhoehn/realtime-modules/client';
-import { useChat } from '../hooks/useChat';
 import { useReactions } from '../hooks/useReactions';
 import { useActivityBus } from '../hooks/useActivityBus';
 import { getGatewayConfig } from '../config/gateway';
@@ -16,6 +15,7 @@ import { AppLayout } from '../components/AppLayout';
 import { WebSocketProvider } from '../contexts/WebSocketContext';
 import { IdentityProvider } from '../contexts/IdentityContext';
 import { PresenceBridge } from '../contexts/PresenceContext';
+import { ChatBridge } from '../contexts/ChatContext';
 import { GatewayBridgeProvider } from '../contexts/GatewayBridgeContext';
 import { LVSProvider } from '@connorhoehn/realtime-modules/client/video';
 import { ToastProvider } from '../components/shared/ToastProvider';
@@ -350,14 +350,19 @@ function GatewayDemo({
     connectionState,
   });
 
-  const { messages: chatMessages, send: sendChat } = useChat({
-    sendMessage: loggedSendMessage,
-    onMessage,
-    currentChannel,
-    connectionState,
-    displayName,
-    avatarUrl,
-  });
+  // Chat now rides the library useChat via <ChatBridge> mounted inside
+  // <GatewayBridgeProvider> below; call sites read it from useChatContext().
+  const chatOptions = useMemo(
+    () => ({
+      sendMessage: loggedSendMessage,
+      onMessage,
+      currentChannel,
+      connectionState,
+      displayName,
+      avatarUrl,
+    }),
+    [loggedSendMessage, onMessage, currentChannel, connectionState, displayName, avatarUrl],
+  );
 
   const { activeReactions, react } = useReactions({
     sendMessage: loggedSendMessage,
@@ -418,6 +423,7 @@ function GatewayDemo({
           ws={wsReturn}
         >
         <PresenceBridge options={presenceOptions}>
+        <ChatBridge options={chatOptions}>
           {/*
             LVSProvider configures realtime-modules' WHIP/WHEP hooks.
             useLVSHangout (consumed by HangoutOverlay/HangoutDemoPage/VideoCallPanel)
@@ -439,8 +445,6 @@ function GatewayDemo({
                   <PanelsView
                     connectionState={connectionState}
                     onReact={react}
-                    chatMessages={chatMessages}
-                    onChatSend={sendChat}
                     cursors={cursors}
                     localCursor={localCursor}
                     activeMode={activeMode}
@@ -699,6 +703,7 @@ function GatewayDemo({
           </ToastProvider>
           </ThemeProvider>
           </LVSProvider>
+        </ChatBridge>
         </PresenceBridge>
         </GatewayBridgeProvider>
       </IdentityProvider>

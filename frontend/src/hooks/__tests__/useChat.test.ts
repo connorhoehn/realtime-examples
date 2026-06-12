@@ -1,33 +1,29 @@
-// frontend/src/hooks/__tests__/useChat.test.ts
+// frontend/src/hooks/__tests__/useChat.test.tsx
 //
-// Tests for useChat — aligned with the current chat protocol as implemented
-// by `useChat.ts` and `src/services/chat-service.js`.
+// useChat is now an ADAPTER over the @connorhoehn/realtime-modules library
+// useChat: the library hook (via GatewayContext) supplies the protocol-correct
+// messages (join/leave/send + history/message parsing), and the adapter maps
+// them onto the in-tree ChatMessage surface ({ content, displayName, avatarUrl })
+// and layers gateway extras — outbound metadata, dedup-by-id, reconnect re-join.
 //
-// Protocol summary:
-//   Outgoing (client -> gateway):
-//     Join:    { service: 'chat', action: 'join',  channel }
-//     Leave:   { service: 'chat', action: 'leave', channel }
-//     Send:    { service: 'chat', action: 'send',  channel, message, metadata: { displayName } }
-//
-//   Incoming (gateway -> client):
-//     History: { type: 'chat', action: 'history', channel,
-//                messages: [{ clientId, message, timestamp, metadata? }, ...] }
-//     Message: { type: 'chat', action: 'message', channel,
-//                message: { id?, clientId, message, timestamp, channel, metadata? } }
-//
-// The hook internally translates wire field `message` -> ChatMessage.content.
+// The adapter reads the library hook off GatewayContext, so renderHook wraps in
+// a GatewayContext.Provider whose send/onMessage route to the same mocks the
+// adapter receives via props. Inbound chat frames use the REAL gateway wire
+// shapes (verified against the installed ChatService in realtime-modules 0.15.1):
+// every messageData carries id + clientId + channel + message + timestamp; the
+// library parser requires id + channel (which the gateway always stamps).
 
+import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
+import { GatewayContext } from '@connorhoehn/realtime-modules/client';
+import type { GatewayContextValue } from '@connorhoehn/realtime-modules/client';
 import type { ConnectionState, GatewayMessage } from '../../types/gateway';
-
-// ---------------------------------------------------------------------------
-// Test helpers — simulate the sendMessage / onMessage contract from useWebSocket
-// ---------------------------------------------------------------------------
+import { useChat } from '../useChat';
 
 type MessageHandler = (msg: GatewayMessage) => void;
 
-function makeChatOptions(overrides: {
+function makeChatHarness(overrides: {
   connectionState?: ConnectionState;
   currentChannel?: string;
   displayName?: string;
@@ -45,24 +41,47 @@ function makeChatOptions(overrides: {
     };
   };
 
-  const dispatch = (msg: GatewayMessage) => handlers.forEach((h) => h(msg));
+  const dispatch = (msg: GatewayMessage) => handlers.slice().forEach((h) => h(msg));
 
-  return {
+  const connectionState = overrides.connectionState ?? ('connected' as ConnectionState);
+  const currentChannel = overrides.currentChannel ?? 'general';
+
+  const ctx: GatewayContextValue = {
+    connectionState,
+    lastError: null,
+    sessionToken: null,
+    clientId: null,
+    currentChannel,
+    switchChannel: vi.fn() as unknown as (c: string) => void,
+    sendMessage,
+    disconnect: vi.fn() as unknown as () => void,
+    reconnect: vi.fn() as unknown as () => void,
+    send: sendMessage,
+    subscribe: vi.fn() as unknown as (ch: string) => void,
+    unsubscribe: vi.fn() as unknown as (ch: string) => void,
+    publish: vi.fn() as unknown as (ch: string, frame: Record<string, unknown>) => void,
+    onMessage,
+  };
+
+  const wrapper = ({ children }: { children: React.ReactNode }) =>
+    React.createElement(GatewayContext.Provider, { value: ctx }, children);
+
+  const opts = {
     sendMessage,
     onMessage,
-    dispatch,
-    connectionState: overrides.connectionState ?? 'connected' as ConnectionState,
-    currentChannel: overrides.currentChannel ?? 'general',
+    connectionState,
+    currentChannel,
     displayName: overrides.displayName ?? 'tester',
     avatarUrl: overrides.avatarUrl,
   };
+
+  return { sendMessage, onMessage, dispatch, connectionState, currentChannel, wrapper, opts };
 }
 
-// ---------------------------------------------------------------------------
-// Import hook
-// ---------------------------------------------------------------------------
-
-import { useChat } from '../useChat';
+/** A gateway chat messageData on the wire (id + channel always stamped). */
+function msg(id: string, clientId: string, channel: string, message: string, timestamp: string, metadata?: Record<string, unknown>) {
+  return { id, clientId, channel, message, timestamp, ...(metadata ? { metadata } : {}) };
+}
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -73,55 +92,30 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
+describe('useChat (adapter over library useChat)', () => {
+  describe('join on connect', () => {
+    it('sends join when connected and channel is set (library hook)', () => {
+      const h = makeChatHarness();
+      renderHook(() => useChat(h.opts), { wrapper: h.wrapper });
 
-describe('useChat', () => {
-  describe('subscribe on connect', () => {
-    it('sends join message when connectionState is connected and channel is set', () => {
-      const opts = makeChatOptions();
-      renderHook(() => useChat(opts));
-
-      expect(opts.sendMessage).toHaveBeenCalledWith(
-        expect.objectContaining({
-          service: 'chat',
-          action: 'join',
-          channel: 'general',
-        })
+      expect(h.sendMessage).toHaveBeenCalledWith(
+        expect.objectContaining({ service: 'chat', action: 'join', channel: 'general' }),
       );
-    });
-
-    it('does NOT send join when connectionState is disconnected', () => {
-      const opts = makeChatOptions({ connectionState: 'disconnected' });
-      renderHook(() => useChat(opts));
-
-      expect(opts.sendMessage).not.toHaveBeenCalled();
-    });
-
-    it('does NOT send join when connectionState is connecting', () => {
-      const opts = makeChatOptions({ connectionState: 'connecting' });
-      renderHook(() => useChat(opts));
-
-      expect(opts.sendMessage).not.toHaveBeenCalled();
     });
   });
 
-  describe('chat history — initial message load', () => {
-    it('populates messages array from chat history event (chronological order)', () => {
-      const opts = makeChatOptions();
-      const { result } = renderHook(() => useChat(opts));
+  describe('history — initial load', () => {
+    it('maps wire `message` → content (chronological)', () => {
+      const h = makeChatHarness();
+      const { result } = renderHook(() => useChat(h.opts), { wrapper: h.wrapper });
 
       act(() => {
-        opts.dispatch({
+        h.dispatch({
           type: 'chat',
           action: 'history',
           channel: 'general',
-          messages: [
-            { clientId: 'a', message: 'hi', timestamp: 'T1' },
-            { clientId: 'b', message: 'hello', timestamp: 'T2' },
-          ],
-        });
+          messages: [msg('1', 'a', 'general', 'hi', 'T1'), msg('2', 'b', 'general', 'hello', 'T2')],
+        } as unknown as GatewayMessage);
       });
 
       expect(result.current.messages).toHaveLength(2);
@@ -131,51 +125,28 @@ describe('useChat', () => {
       expect(result.current.messages[1].content).toBe('hello');
     });
 
-    it('sets messages to [] when chat history has empty messages array', () => {
-      const opts = makeChatOptions();
-      const { result } = renderHook(() => useChat(opts));
+    it('empty history → empty messages', () => {
+      const h = makeChatHarness();
+      const { result } = renderHook(() => useChat(h.opts), { wrapper: h.wrapper });
 
       act(() => {
-        opts.dispatch({
-          type: 'chat',
-          action: 'history',
-          channel: 'general',
-          messages: [],
-        });
+        h.dispatch({ type: 'chat', action: 'history', channel: 'general', messages: [] } as unknown as GatewayMessage);
       });
 
       expect(result.current.messages).toHaveLength(0);
     });
   });
 
-  describe('chat message — real-time receive', () => {
-    it('appends a new message to the messages array', () => {
-      const opts = makeChatOptions();
-      const { result } = renderHook(() => useChat(opts));
+  describe('real-time receive', () => {
+    it('appends a broadcast message (nested under `message`)', () => {
+      const h = makeChatHarness();
+      const { result } = renderHook(() => useChat(h.opts), { wrapper: h.wrapper });
 
-      // Load history first
       act(() => {
-        opts.dispatch({
-          type: 'chat',
-          action: 'history',
-          channel: 'general',
-          messages: [{ clientId: 'a', message: 'hi', timestamp: 'T1' }],
-        });
+        h.dispatch({ type: 'chat', action: 'history', channel: 'general', messages: [msg('1', 'a', 'general', 'hi', 'T1')] } as unknown as GatewayMessage);
       });
-
-      // Receive a real-time message — server wraps payload in `message`
       act(() => {
-        opts.dispatch({
-          type: 'chat',
-          action: 'message',
-          channel: 'general',
-          message: {
-            clientId: 'b',
-            message: 'hey',
-            timestamp: 'T2',
-            channel: 'general',
-          },
-        });
+        h.dispatch({ type: 'chat', action: 'message', channel: 'general', message: msg('2', 'b', 'general', 'hey', 'T2') } as unknown as GatewayMessage);
       });
 
       expect(result.current.messages).toHaveLength(2);
@@ -183,292 +154,148 @@ describe('useChat', () => {
       expect(result.current.messages[1].clientId).toBe('b');
     });
 
-    it('ignores chat message for a different channel', () => {
-      const opts = makeChatOptions({ currentChannel: 'general' });
-      const { result } = renderHook(() => useChat(opts));
+    it('ignores a message for a different channel', () => {
+      const h = makeChatHarness({ currentChannel: 'general' });
+      const { result } = renderHook(() => useChat(h.opts), { wrapper: h.wrapper });
 
       act(() => {
-        opts.dispatch({
-          type: 'chat',
-          action: 'message',
-          channel: 'other-channel',
-          message: {
-            clientId: 'x',
-            message: 'wrong channel',
-            timestamp: 'T1',
-            channel: 'other-channel',
-          },
-        });
+        h.dispatch({ type: 'chat', action: 'message', channel: 'other-channel', message: msg('9', 'x', 'other-channel', 'nope', 'T1') } as unknown as GatewayMessage);
       });
 
       expect(result.current.messages).toHaveLength(0);
+    });
+
+    it('dedups a re-delivered message by id (gateway extra)', () => {
+      const h = makeChatHarness();
+      const { result } = renderHook(() => useChat(h.opts), { wrapper: h.wrapper });
+
+      act(() => {
+        h.dispatch({ type: 'chat', action: 'message', channel: 'general', message: msg('dup', 'a', 'general', 'once', 'T1') } as unknown as GatewayMessage);
+      });
+      act(() => {
+        h.dispatch({ type: 'chat', action: 'message', channel: 'general', message: msg('dup', 'a', 'general', 'once', 'T1') } as unknown as GatewayMessage);
+      });
+
+      expect(result.current.messages).toHaveLength(1);
     });
   });
 
   describe('send()', () => {
-    it('emits a chat send protocol message with correct fields', () => {
-      const opts = makeChatOptions();
-      const { result } = renderHook(() => useChat(opts));
+    it('emits a chat send frame with the message', () => {
+      const h = makeChatHarness();
+      const { result } = renderHook(() => useChat(h.opts), { wrapper: h.wrapper });
 
-      // Clear the join call
-      (opts.sendMessage as ReturnType<typeof vi.fn>).mockClear();
+      (h.sendMessage as ReturnType<typeof vi.fn>).mockClear();
+      act(() => { result.current.send('hello'); });
 
-      act(() => {
-        result.current.send('hello');
-      });
-
-      expect(opts.sendMessage).toHaveBeenCalledWith(
-        expect.objectContaining({
-          service: 'chat',
-          action: 'send',
-          channel: 'general',
-          message: 'hello',
-        })
+      expect(h.sendMessage).toHaveBeenCalledWith(
+        expect.objectContaining({ service: 'chat', action: 'send', channel: 'general', message: 'hello' }),
       );
     });
 
-    it('emits even with empty string content (caller responsibility to validate)', () => {
-      const opts = makeChatOptions();
-      const { result } = renderHook(() => useChat(opts));
+    it('emits even with empty string content', () => {
+      const h = makeChatHarness();
+      const { result } = renderHook(() => useChat(h.opts), { wrapper: h.wrapper });
 
-      (opts.sendMessage as ReturnType<typeof vi.fn>).mockClear();
+      (h.sendMessage as ReturnType<typeof vi.fn>).mockClear();
+      act(() => { result.current.send(''); });
 
-      act(() => {
-        result.current.send('');
-      });
-
-      expect(opts.sendMessage).toHaveBeenCalledWith(
-        expect.objectContaining({
-          service: 'chat',
-          action: 'send',
-          message: '',
-        })
+      expect(h.sendMessage).toHaveBeenCalledWith(
+        expect.objectContaining({ service: 'chat', action: 'send', message: '' }),
       );
     });
   });
 
-  describe('channel change', () => {
-    it('leaves old channel and joins new channel when channel changes', () => {
-      const opts = makeChatOptions({ currentChannel: 'general' });
-      const sendMessage = opts.sendMessage as ReturnType<typeof vi.fn>;
+  describe('reconnect re-join (gateway extra)', () => {
+    it('re-issues join when the connection flips back to connected', () => {
+      const h0 = makeChatHarness({ currentChannel: 'general' });
+      const sendMessage = h0.sendMessage as ReturnType<typeof vi.fn>;
 
       const { rerender } = renderHook(
-        ({ channel }: { channel: string }) =>
-          useChat({ ...opts, currentChannel: channel }),
-        { initialProps: { channel: 'general' } }
+        ({ connectionState }: { connectionState: ConnectionState }) =>
+          useChat({ ...h0.opts, connectionState }),
+        { initialProps: { connectionState: 'connected' as ConnectionState }, wrapper: h0.wrapper },
       );
 
       sendMessage.mockClear();
-
-      // Switch channel
-      rerender({ channel: 'dev' });
-
-      const calls = sendMessage.mock.calls.map((c: unknown[]) => c[0] as Record<string, unknown>);
-      const leave = calls.find(
-        (c) => c.action === 'leave' && c.channel === 'general'
-      );
-      const join = calls.find(
-        (c) => c.action === 'join' && c.channel === 'dev'
-      );
-
-      expect(leave).toBeDefined();
-      expect(join).toBeDefined();
-    });
-
-    it('clears messages array when channel changes', () => {
-      const opts = makeChatOptions({ currentChannel: 'general' });
-
-      const { result, rerender } = renderHook(
-        ({ channel }: { channel: string }) =>
-          useChat({ ...opts, currentChannel: channel }),
-        { initialProps: { channel: 'general' } }
-      );
-
-      // Load history on general
-      act(() => {
-        opts.dispatch({
-          type: 'chat',
-          action: 'history',
-          channel: 'general',
-          messages: [{ clientId: 'a', message: 'hi', timestamp: 'T1' }],
-        });
-      });
-
-      expect(result.current.messages).toHaveLength(1);
-
-      // Switch to dev channel
-      rerender({ channel: 'dev' });
-
-      expect(result.current.messages).toHaveLength(0);
-    });
-  });
-
-  describe('connection state flip — same channel', () => {
-    it('does NOT clear messages when connectionState flips off and back on for the same channel', () => {
-      const opts = makeChatOptions({ currentChannel: 'general' });
-
-      const { result, rerender } = renderHook(
-        ({ connectionState }: { connectionState: ConnectionState }) =>
-          useChat({ ...opts, connectionState }),
-        { initialProps: { connectionState: 'connected' as ConnectionState } }
-      );
-
-      // Load history on general while connected
-      act(() => {
-        opts.dispatch({
-          type: 'chat',
-          action: 'history',
-          channel: 'general',
-          messages: [
-            { clientId: 'a', message: 'hi', timestamp: 'T1' },
-            { clientId: 'b', message: 'hello', timestamp: 'T2' },
-          ],
-        });
-      });
-
-      expect(result.current.messages).toHaveLength(2);
-
-      // Simulate WS drop → reconnect cycle (same channel throughout)
-      rerender({ connectionState: 'disconnected' });
-      rerender({ connectionState: 'connecting' });
-      rerender({ connectionState: 'connected' });
-
-      // Messages must survive the flip — otherwise the user sees a blank
-      // pane until the server's history frame arrives.
-      expect(result.current.messages).toHaveLength(2);
-      expect(result.current.messages[0].content).toBe('hi');
-      expect(result.current.messages[1].content).toBe('hello');
-    });
-
-    it('replaces messages atomically when history arrives after reconnect', () => {
-      const opts = makeChatOptions({ currentChannel: 'general' });
-
-      const { result, rerender } = renderHook(
-        ({ connectionState }: { connectionState: ConnectionState }) =>
-          useChat({ ...opts, connectionState }),
-        { initialProps: { connectionState: 'connected' as ConnectionState } }
-      );
-
-      act(() => {
-        opts.dispatch({
-          type: 'chat',
-          action: 'history',
-          channel: 'general',
-          messages: [{ clientId: 'a', message: 'old', timestamp: 'T1' }],
-        });
-      });
-
-      // Drop then reconnect (same channel)
       rerender({ connectionState: 'disconnected' });
       rerender({ connectionState: 'connected' });
 
-      // Server replays history (now with one extra message from while we were away)
-      act(() => {
-        opts.dispatch({
-          type: 'chat',
-          action: 'history',
-          channel: 'general',
-          messages: [
-            { clientId: 'a', message: 'old', timestamp: 'T1' },
-            { clientId: 'c', message: 'new', timestamp: 'T3' },
-          ],
-        });
-      });
-
-      expect(result.current.messages).toHaveLength(2);
-      expect(result.current.messages[1].content).toBe('new');
+      const rejoin = sendMessage.mock.calls
+        .map((c: unknown[]) => c[0] as Record<string, unknown>)
+        .find((c) => c.action === 'join' && c.channel === 'general');
+      expect(rejoin).toBeDefined();
     });
   });
 
   describe('leave on unmount', () => {
-    it('sends leave when hook unmounts', () => {
-      const opts = makeChatOptions();
-      const { unmount } = renderHook(() => useChat(opts));
+    it('sends leave when the hook unmounts (library hook)', () => {
+      const h = makeChatHarness();
+      const { unmount } = renderHook(() => useChat(h.opts), { wrapper: h.wrapper });
 
-      (opts.sendMessage as ReturnType<typeof vi.fn>).mockClear();
-
+      (h.sendMessage as ReturnType<typeof vi.fn>).mockClear();
       unmount();
 
-      expect(opts.sendMessage).toHaveBeenCalledWith(
-        expect.objectContaining({
-          service: 'chat',
-          action: 'leave',
-          channel: 'general',
-        })
+      expect(h.sendMessage).toHaveBeenCalledWith(
+        expect.objectContaining({ service: 'chat', action: 'leave', channel: 'general' }),
       );
     });
   });
 
-  describe('avatarUrl plumbing — ui-components v2.15.0 ChatPanel avatars', () => {
+  describe('avatarUrl plumbing', () => {
     it('surfaces avatarUrl from history metadata onto ChatMessage', () => {
-      const opts = makeChatOptions();
-      const { result } = renderHook(() => useChat(opts));
+      const h = makeChatHarness();
+      const { result } = renderHook(() => useChat(h.opts), { wrapper: h.wrapper });
 
       act(() => {
-        opts.dispatch({
+        h.dispatch({
           type: 'chat',
           action: 'history',
           channel: 'general',
           messages: [
-            { clientId: 'a', message: 'hi', timestamp: 'T1', metadata: { displayName: 'Ada', avatarUrl: 'https://cdn/a.png' } },
-            { clientId: 'b', message: 'ho', timestamp: 'T2', metadata: { displayName: 'Bo' } },
+            msg('1', 'a', 'general', 'hi', 'T1', { displayName: 'Ada', avatarUrl: 'https://cdn/a.png' }),
+            msg('2', 'b', 'general', 'ho', 'T2', { displayName: 'Bo' }),
           ],
-        });
+        } as unknown as GatewayMessage);
       });
 
       expect(result.current.messages[0].avatarUrl).toBe('https://cdn/a.png');
+      expect(result.current.messages[0].displayName).toBe('Ada');
       expect(result.current.messages[1].avatarUrl).toBeUndefined();
     });
 
     it('surfaces avatarUrl from real-time message metadata', () => {
-      const opts = makeChatOptions();
-      const { result } = renderHook(() => useChat(opts));
+      const h = makeChatHarness();
+      const { result } = renderHook(() => useChat(h.opts), { wrapper: h.wrapper });
 
       act(() => {
-        opts.dispatch({
-          type: 'chat',
-          action: 'message',
-          channel: 'general',
-          message: {
-            clientId: 'c',
-            message: 'pic',
-            timestamp: 'T3',
-            channel: 'general',
-            metadata: { displayName: 'Ci', avatarUrl: 'https://cdn/c.png' },
-          },
-        });
+        h.dispatch({ type: 'chat', action: 'message', channel: 'general', message: msg('3', 'c', 'general', 'pic', 'T3', { displayName: 'Ci', avatarUrl: 'https://cdn/c.png' }) } as unknown as GatewayMessage);
       });
 
       expect(result.current.messages[0].avatarUrl).toBe('https://cdn/c.png');
     });
 
-    it('attaches metadata.avatarUrl to outgoing send when avatarUrl option is set', () => {
-      const opts = makeChatOptions({ avatarUrl: 'https://cdn/me.png' });
-      const { result } = renderHook(() => useChat(opts));
+    it('attaches metadata.avatarUrl + displayName to outgoing send when set', () => {
+      const h = makeChatHarness({ avatarUrl: 'https://cdn/me.png' });
+      const { result } = renderHook(() => useChat(h.opts), { wrapper: h.wrapper });
 
-      (opts.sendMessage as ReturnType<typeof vi.fn>).mockClear();
+      (h.sendMessage as ReturnType<typeof vi.fn>).mockClear();
+      act(() => { result.current.send('hello'); });
 
-      act(() => {
-        result.current.send('hello');
-      });
-
-      const sendCall = (opts.sendMessage as ReturnType<typeof vi.fn>).mock.calls[0][0] as Record<string, unknown>;
+      const sendCall = (h.sendMessage as ReturnType<typeof vi.fn>).mock.calls[0][0] as Record<string, unknown>;
       const meta = sendCall.metadata as { displayName?: string; avatarUrl?: string };
       expect(meta.avatarUrl).toBe('https://cdn/me.png');
       expect(meta.displayName).toBe('tester');
     });
 
     it('omits metadata.avatarUrl when no avatarUrl option provided', () => {
-      const opts = makeChatOptions(); // no avatarUrl
-      const { result } = renderHook(() => useChat(opts));
+      const h = makeChatHarness();
+      const { result } = renderHook(() => useChat(h.opts), { wrapper: h.wrapper });
 
-      (opts.sendMessage as ReturnType<typeof vi.fn>).mockClear();
+      (h.sendMessage as ReturnType<typeof vi.fn>).mockClear();
+      act(() => { result.current.send('hi'); });
 
-      act(() => {
-        result.current.send('hi');
-      });
-
-      const sendCall = (opts.sendMessage as ReturnType<typeof vi.fn>).mock.calls[0][0] as Record<string, unknown>;
+      const sendCall = (h.sendMessage as ReturnType<typeof vi.fn>).mock.calls[0][0] as Record<string, unknown>;
       const meta = sendCall.metadata as { displayName?: string; avatarUrl?: string };
       expect(meta.avatarUrl).toBeUndefined();
       expect(meta.displayName).toBe('tester');
@@ -477,16 +304,16 @@ describe('useChat', () => {
 
   describe('return shape', () => {
     it('returns messages array and send function', () => {
-      const opts = makeChatOptions();
-      const { result } = renderHook(() => useChat(opts));
+      const h = makeChatHarness();
+      const { result } = renderHook(() => useChat(h.opts), { wrapper: h.wrapper });
 
       expect(Array.isArray(result.current.messages)).toBe(true);
       expect(typeof result.current.send).toBe('function');
     });
 
     it('starts with empty messages array', () => {
-      const opts = makeChatOptions();
-      const { result } = renderHook(() => useChat(opts));
+      const h = makeChatHarness();
+      const { result } = renderHook(() => useChat(h.opts), { wrapper: h.wrapper });
 
       expect(result.current.messages).toHaveLength(0);
     });

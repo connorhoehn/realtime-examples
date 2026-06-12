@@ -3,7 +3,6 @@
 // Lazy-loadable view for the "Previews" tab — Chat, Cursors, Reactions,
 // Shared Document, and Activity panels.
 
-import type { ChatMessage } from '../hooks/useChat';
 import type { CursorMode, RemoteCursor, TextSelectionData } from '../hooks/useCursors';
 import type { GatewayMessage } from '../types/gateway';
 
@@ -18,6 +17,7 @@ import { ReactionButtons } from './ReactionButtons';
 import { ActivityPanel } from './ActivityPanel';
 import { ErrorBoundary } from './ErrorBoundary';
 import { usePresenceContext } from '../contexts/PresenceContext';
+import { useChatContext } from '../contexts/ChatContext';
 
 const sectionCardStyle: React.CSSProperties = {
   background: '#ffffff',
@@ -38,8 +38,6 @@ const sectionHeaderStyle: React.CSSProperties = {
 export interface PanelsViewProps {
   connectionState: string;
   onReact: (emoji: string) => void;
-  chatMessages: ChatMessage[];
-  onChatSend: (content: string) => void;
   cursors: Map<string, RemoteCursor>;
   localCursor: RemoteCursor | null;
   activeMode: CursorMode;
@@ -60,8 +58,6 @@ export interface PanelsViewProps {
 export default function PanelsView({
   connectionState,
   onReact,
-  chatMessages,
-  onChatSend,
   cursors,
   localCursor,
   activeMode,
@@ -78,9 +74,10 @@ export default function PanelsView({
   sendMessage,
   onMessage,
 }: PanelsViewProps) {
-  // Presence (typing indicator + setTyping) rides the library usePresence via
-  // PresenceBridge; read it from context instead of prop-drilling from App.
+  // Presence + chat ride the library hooks via PresenceBridge / ChatBridge;
+  // read them from context instead of prop-drilling from App.
   const { presenceUsers, currentClientId, setTyping } = usePresenceContext();
+  const { messages: chatMessages, send: onChatSend } = useChatContext();
   const typingUsers = presenceUsers
     .filter((u) => u.metadata.isTyping === true && u.clientId !== currentClientId)
     .map((u) => (u.metadata.displayName as string | undefined) ?? u.clientId.slice(0, 8));
