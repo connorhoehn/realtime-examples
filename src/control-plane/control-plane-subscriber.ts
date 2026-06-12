@@ -38,6 +38,22 @@ export interface GatewayControlPlaneOptions {
     registerChannelTable(channel: string, tableName: string): void;
     unregisterChannel(channel: string): void;
   };
+  /**
+   * Capability-change hook. Invoked after a CRD config is applied to the
+   * MessageRouter so the gateway can broadcast a `capability:updated` frame to
+   * connected clients (powers realtime-modules' useCapability hook). Wired to
+   * CapabilityService.emitCapabilityChange in server.ts.
+   *
+   * Optional + best-effort: invoked via void so a slow/failing broadcast never
+   * blocks or rejects the control-plane apply path.
+   */
+  onCapabilityChange?: (change: {
+    name: string;
+    enabled: boolean;
+    channel?: string;
+    version?: string;
+    metadata?: Record<string, unknown>;
+  }) => void | Promise<void>;
 }
 
 /** Parse `feature.<kind>.<namespace>.<name>` → { kind, namespace, name } */
@@ -228,6 +244,37 @@ export class GatewayControlPlane {
   }
 
   /**
+   * Notify the capability-change hook (best-effort, never throws). Called after
+   * a CRD config is applied so the gateway broadcasts `capability:updated`.
+   *
+   * `name` is the capability/bundle name the useCapability hook keys on; for
+   * CRD-registered channels we use the resolved channel name so a query for
+   * `name=<channel>&channel=<channel>` resolves enabled.
+   */
+  private emitCapability(name: string, channel: string, version?: string, metadata?: Record<string, unknown>): void {
+    if (!this.opts.onCapabilityChange) return;
+    try {
+      void Promise.resolve(
+        this.opts.onCapabilityChange({
+          name,
+          enabled: true,
+          channel,
+          ...(version !== undefined ? { version } : {}),
+          ...(metadata !== undefined ? { metadata } : {}),
+        }),
+      ).catch((e: unknown) => {
+        this.opts.logger.warn('[control-plane] onCapabilityChange rejected', {
+          error: e instanceof Error ? e.message : String(e),
+        });
+      });
+    } catch (e: unknown) {
+      this.opts.logger.warn('[control-plane] onCapabilityChange threw', {
+        error: e instanceof Error ? e.message : String(e),
+      });
+    }
+  }
+
+  /**
    * Apply a received RealtimeChannel config to the MessageRouter.
    *
    * `config` is a FeatureManifest: { kind, namespace, name, spec, schemaFingerprint }.
@@ -248,6 +295,10 @@ export class GatewayControlPlane {
         : {}),
     };
     this.opts.messageRouter.registerChannelConfig(channelConfig);
+    this.emitCapability(channelConfig.name, channelConfig.name, config?.version, {
+        kind: 'realtime-channel',
+        permissions: channelConfig.permissions ?? {},
+    });
 
     // Per-channel ChatStore routing: if the spec carries a DDB table name, register it
     // so chat messages for this channel are written to the correct table.
@@ -278,6 +329,10 @@ export class GatewayControlPlane {
         : {}),
     };
     this.opts.messageRouter.registerChannelConfig(channelConfig);
+    this.emitCapability(channelConfig.name, channelConfig.name, config?.version, {
+        kind: 'chat-room',
+        permissions: channelConfig.permissions ?? {},
+    });
 
     // Wire per-channel ChatStore DDB routing if tableName is provided.
     if (this.opts.chatStore && channelConfig.name && spec?.persistence?.tableName) {
@@ -305,5 +360,9 @@ export class GatewayControlPlane {
       persistence: 'none',
     };
     this.opts.messageRouter.registerChannelConfig(channelConfig);
+    this.emitCapability(channelConfig.name, channelConfig.name, config?.version, {
+        kind: 'presence-group',
+        permissions: channelConfig.permissions ?? {},
+    });
   }
 }
