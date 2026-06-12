@@ -5,14 +5,13 @@
 
 const jwt = require('jsonwebtoken');
 
-// Stub jwks-rsa so we don't need a real JWKS endpoint
+// Stub jwks-rsa so we don't need a real JWKS endpoint. Tests that need a
+// signing key override `mw.jwksClient` per-instance (see JWKS errors block).
 jest.mock('jwks-rsa', () =>
     jest.fn(() => ({
         getSigningKey: jest.fn(),
     })),
 );
-
-const jwksRsa = require('jwks-rsa');
 
 // Set required env vars before requiring the module
 process.env.COGNITO_REGION = 'us-east-1';
@@ -90,6 +89,116 @@ describe('AuthMiddleware — SKIP_AUTH=true', () => {
     });
 });
 
+// ─── SKIP_AUTH ?roles= parsing (M3 gap #11) ────────────────────────────────
+
+describe('AuthMiddleware — SKIP_AUTH ?roles= parsing', () => {
+    beforeEach(() => { process.env.SKIP_AUTH = 'true'; });
+    afterEach(() => { delete process.env.SKIP_AUTH; });
+
+    test('parses valid comma-separated roles into userContext.roles', async () => {
+        const mw = new AuthMiddleware(makeLogger());
+        const ctx = await mw.validateToken(
+            makeReq({ url: 'ws://localhost/?userId=dev-alice&roles=admin,editor,room_owner-1' }),
+        );
+        expect(ctx.roles).toEqual(['admin', 'editor', 'room_owner-1']);
+    });
+
+    test('trims whitespace around roles and drops empty segments', async () => {
+        const mw = new AuthMiddleware(makeLogger());
+        const ctx = await mw.validateToken(
+            makeReq({ url: 'ws://localhost/?roles=admin,%20editor,' }),
+        );
+        expect(ctx.roles).toEqual(['admin', 'editor']);
+    });
+
+    test('omits roles entirely when no ?roles= param present', async () => {
+        const mw = new AuthMiddleware(makeLogger());
+        const ctx = await mw.validateToken(makeReq({ url: 'ws://localhost/?userId=dev-alice' }));
+        expect(ctx.roles).toBeUndefined();
+    });
+
+    test('ignores the whole param when any role has invalid characters (debug log)', async () => {
+        const logger = makeLogger();
+        const mw = new AuthMiddleware(logger);
+        const ctx = await mw.validateToken(
+            makeReq({ url: 'ws://localhost/?roles=admin,bad%21role' }),
+        );
+        expect(ctx.roles).toBeUndefined();
+        expect(logger.debug).toHaveBeenCalledWith(expect.stringContaining('Ignoring invalid ?roles='));
+    });
+
+    test('ignores the whole param when a role exceeds 32 chars', async () => {
+        const logger = makeLogger();
+        const mw = new AuthMiddleware(logger);
+        const longRole = 'a'.repeat(33);
+        const ctx = await mw.validateToken(
+            makeReq({ url: `ws://localhost/?roles=admin,${longRole}` }),
+        );
+        expect(ctx.roles).toBeUndefined();
+        expect(logger.debug).toHaveBeenCalledWith(expect.stringContaining('Ignoring invalid ?roles='));
+    });
+
+    test('ignores the whole param when more than 10 roles supplied', async () => {
+        const logger = makeLogger();
+        const mw = new AuthMiddleware(logger);
+        const eleven = Array.from({ length: 11 }, (_, i) => `role${i}`).join(',');
+        const ctx = await mw.validateToken(makeReq({ url: `ws://localhost/?roles=${eleven}` }));
+        expect(ctx.roles).toBeUndefined();
+        expect(logger.debug).toHaveBeenCalledWith(expect.stringContaining('Ignoring invalid ?roles='));
+    });
+
+    test('accepts exactly 10 roles (boundary)', async () => {
+        const mw = new AuthMiddleware(makeLogger());
+        const ten = Array.from({ length: 10 }, (_, i) => `role${i}`).join(',');
+        const ctx = await mw.validateToken(makeReq({ url: `ws://localhost/?roles=${ten}` }));
+        expect(ctx.roles).toHaveLength(10);
+    });
+
+    test('ignores an empty ?roles= param', async () => {
+        const logger = makeLogger();
+        const mw = new AuthMiddleware(logger);
+        const ctx = await mw.validateToken(makeReq({ url: 'ws://localhost/?roles=' }));
+        expect(ctx.roles).toBeUndefined();
+        expect(logger.debug).toHaveBeenCalledWith(expect.stringContaining('Ignoring invalid ?roles='));
+    });
+
+    test('role pattern is case-insensitive', async () => {
+        const mw = new AuthMiddleware(makeLogger());
+        const ctx = await mw.validateToken(makeReq({ url: 'ws://localhost/?roles=Admin,EDITOR' }));
+        expect(ctx.roles).toEqual(['Admin', 'EDITOR']);
+    });
+});
+
+describe('AuthMiddleware — ?roles= is ignored outside SKIP_AUTH (production path)', () => {
+    beforeEach(() => { delete process.env.SKIP_AUTH; });
+
+    test('verified-JWT path never sets roles from the query param', async () => {
+        const { privateKey, publicKey } = require('crypto').generateKeyPairSync('rsa', { modulusLength: 2048 });
+
+        const token = jwt.sign({ sub: 'u1', email: 'u@test.com' }, privateKey, {
+            algorithm: 'RS256',
+            issuer: 'https://cognito-idp.us-east-1.amazonaws.com/us-east-1_TestPool',
+            header: { kid: 'key-1' },
+        });
+
+        const mw = new AuthMiddleware(makeLogger());
+        // Override the instance's JWKS client directly — the module-level
+        // jest.mock('jwks-rsa') does NOT intercept the middleware's import
+        // while a stray src/node_modules/ shadows the root install.
+        mw.jwksClient = {
+            getSigningKey: jest.fn().mockResolvedValue({
+                getPublicKey: () => publicKey.export({ type: 'spki', format: 'pem' }),
+            }),
+        };
+
+        const ctx = await mw.validateToken(
+            makeReq({ url: `ws://localhost/?token=${token}&roles=admin,editor` }),
+        );
+        expect(ctx.userId).toBe('u1');
+        expect(ctx.roles).toBeUndefined();
+    });
+});
+
 // ─── validateToken — token extraction ─────────────────────────────────────
 
 describe('AuthMiddleware — token extraction', () => {
@@ -133,13 +242,20 @@ describe('AuthMiddleware — token extraction', () => {
 describe('AuthMiddleware — JWKS errors', () => {
     let mockGetSigningKey;
 
-    beforeEach(() => {
-        // Each AuthMiddleware instantiation calls jwksRsa() to get a client
+    // NOTE: the module-level jest.mock('jwks-rsa') stopped intercepting the
+    // middleware's import once a stray src/node_modules/ appeared (the
+    // middleware resolves src/node_modules/jwks-rsa; the test mocks the root
+    // copy). Override the instance's jwksClient directly instead — that is
+    // resolution-proof and still exercises getSigningKey()'s wrapping logic.
+    function makeMw(logger = makeLogger()) {
+        const mw = new AuthMiddleware(logger);
         mockGetSigningKey = jest.fn();
-        jwksRsa.mockReturnValue({ getSigningKey: mockGetSigningKey });
-    });
+        mw.jwksClient = { getSigningKey: mockGetSigningKey };
+        return mw;
+    }
 
     test('throws AUTH_FAILED when JWKS fetch fails', async () => {
+        const mw = makeMw();
         mockGetSigningKey.mockRejectedValue(new Error('network error'));
 
         // Build an RS256 token with a kid so it passes decode
@@ -149,13 +265,13 @@ describe('AuthMiddleware — JWKS errors', () => {
             header: { kid: 'key-1' },
         });
 
-        const mw = new AuthMiddleware(makeLogger());
         await expect(
             mw.validateToken(makeReq({ url: `ws://localhost/?token=${token}` })),
         ).rejects.toMatchObject({ statusCode: 401 });
     });
 
     test('throws AUTH_TOKEN_EXPIRED when token is expired', async () => {
+        const mw = makeMw();
         const { privateKey, publicKey } = require('crypto').generateKeyPairSync('rsa', { modulusLength: 2048 });
         // Mock JWKS to return the public key
         mockGetSigningKey.mockResolvedValue({
@@ -168,7 +284,6 @@ describe('AuthMiddleware — JWKS errors', () => {
             header: { kid: 'key-1' },
         });
 
-        const mw = new AuthMiddleware(makeLogger());
         await expect(
             mw.validateToken(makeReq({ url: `ws://localhost/?token=${token}` })),
         ).rejects.toMatchObject({ code: 'AUTH_TOKEN_EXPIRED', statusCode: 401 });

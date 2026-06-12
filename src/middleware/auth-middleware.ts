@@ -27,7 +27,13 @@ interface UserContext {
     displayName: string | null;
     channels: string[];
     isAdmin: boolean;
+    /** Dev-only (SKIP_AUTH): roles parsed from `?roles=` for authz testing. */
+    roles?: string[];
 }
+
+/** Dev-only `?roles=` validation (SKIP_AUTH path): each role 1-32 chars of [a-z0-9_-], case-insensitive. */
+const SKIP_AUTH_ROLE_PATTERN = /^[a-z0-9_-]{1,32}$/i;
+const SKIP_AUTH_MAX_ROLES = 10;
 
 /**
  * Authentication middleware for WebSocket connections
@@ -115,11 +121,37 @@ class AuthMiddleware {
                 }
             }
 
+            const url = new URL(req.url!, 'http://localhost');
+
             if (!userId) {
-                const url = new URL(req.url!, 'http://localhost');
                 userId =
                     url.searchParams.get('userId')
                     || `dev-user-${Math.random().toString(36).slice(2, 8)}`;
+            }
+
+            // M3 gap #11: honor `?roles=a,b,c` in SKIP_AUTH mode ONLY so
+            // role-based authz paths (allow + deny) are testable locally.
+            // Validation: ≤10 roles, each matching /^[a-z0-9_-]{1,32}$/i —
+            // anything invalid drops the whole param with a debug log.
+            // The production (verified-JWT) path below is untouched.
+            let roles: string[] | undefined;
+            const rolesParam = url.searchParams.get('roles');
+            if (rolesParam !== null) {
+                const parsed = rolesParam
+                    .split(',')
+                    .map((r) => r.trim())
+                    .filter(Boolean);
+                if (
+                    parsed.length === 0
+                    || parsed.length > SKIP_AUTH_MAX_ROLES
+                    || parsed.some((r) => !SKIP_AUTH_ROLE_PATTERN.test(r))
+                ) {
+                    this.logger.debug(
+                        `[SKIP_AUTH] Ignoring invalid ?roles= param (max ${SKIP_AUTH_MAX_ROLES} roles, each 1-32 chars of [a-z0-9_-]): ${rolesParam}`
+                    );
+                } else {
+                    roles = parsed;
+                }
             }
 
             this.logger.info(`[SKIP_AUTH] Accepting connection for user: ${userId}`);
@@ -129,6 +161,7 @@ class AuthMiddleware {
                 displayName,
                 channels: [],
                 isAdmin: true,
+                ...(roles ? { roles } : {}),
             };
         }
 
