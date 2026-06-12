@@ -41,7 +41,22 @@ export class MessageValidator {
         // {service:'subscribe', action:'subscribe'|'unsubscribe', channel}
         // emitted by realtime-modules useWebSocket (subscribe()/unsubscribe()
         // helpers + autoResubscribe-on-reconnect loop).
-        this.allowedServices = ['chat', 'presence', 'cursor', 'reaction', 'social', 'activity', 'crdt', 'document-events', 'pipeline', 'call', 'room', 'subscribe'];
+        // 'notification' is the user-scoped app-level inbox — see
+        // src/realtime-fanout/notification/. The useNotifications hook is
+        // primarily RECEIVE-only, BUT the gateway now implements inbound
+        // actions ({service:'notification', action:'markRead'|'markAllRead'|
+        // 'getHistory'}) so the read-state syncs across a user's tabs. That
+        // makes 'notification' an ENABLED service (frames must reach the
+        // dispatcher), so it lives here — not on knownUnimplementedServices.
+        // 'fileupload' is the gateway-native file-upload service — see
+        // src/realtime-fanout/fileupload/. It used to live on
+        // knownUnimplementedServices (SERVICE_NOT_ENABLED); the gateway now
+        // implements the request-upload/complete/cancel verbs + a
+        // browser-facing PUT/GET /api/uploads/:id HTTP surface streaming to
+        // a filesystem blob dir with DDB metadata, so it moved here. Frames:
+        // {service:'fileupload', action:'request-upload'|'complete'|'cancel',
+        // channel, id, ...} emitted by realtime-modules useFileUpload.
+        this.allowedServices = ['chat', 'presence', 'cursor', 'reaction', 'social', 'activity', 'crdt', 'document-events', 'pipeline', 'call', 'room', 'subscribe', 'notification', 'fileupload'];
 
         // hub#1491 — contract-aware rejection. Services that ARE declared in
         // the client contract (event-catalog bundles + realtime-modules
@@ -51,10 +66,6 @@ export class MessageValidator {
         // tell "beta hook against a gateway without the feature" apart from
         // "typo / stale client / hostile probe".
         //
-        //   'fileupload'   — EC file-upload bundle (ws.upload.* push frames);
-        //                    useFileUpload sends {service:'fileupload',
-        //                    action:'request-upload'|'complete'|'cancel'}.
-        //                    Upload service deferred — do not build here.
         //   'videohangout' — EC video-hangout bundle (push frames declared as
         //                    ws.call.*); useVideoHangout sends
         //                    {service:'videohangout'}. LVS signaling deferred.
@@ -70,11 +81,14 @@ export class MessageValidator {
         //  Closes the contract-ahead-of-server gap that previously rejected
         //  these frames as SERVICE_NOT_ENABLED.)
         //
-        // ('notification' is intentionally absent: useNotifications only
-        // RECEIVES push frames — the {service:'notification'} shapes in its
-        // source are comments, never sent — and EC declares no notification
-        // client frames.)
-        this.knownUnimplementedServices = ['fileupload', 'videohangout'];
+        // ('notification' is NO LONGER on this list: the gateway implements
+        // the notification service with inbound markRead/markAllRead/getHistory
+        // actions, so it moved to allowedServices above. See the note there.)
+        //
+        // ('fileupload' is NO LONGER on this list: the gateway now ships the
+        // file-upload service — see src/realtime-fanout/fileupload/ and the
+        // note in allowedServices above.)
+        this.knownUnimplementedServices = ['videohangout'];
 
         // Payload size limit
         this.maxPayloadSize = MAX_PAYLOAD_SIZE_BYTES;

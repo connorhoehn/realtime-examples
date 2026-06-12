@@ -140,6 +140,7 @@ const { CallService } = require('./realtime-fanout/call/CallService') as { CallS
 // membership-ingress hook called from CallService for `room:*` lobbies
 // (see comment at the wiring site below for the bridge contract).
 import { RoomService, RedisRoomStateStore } from './realtime-fanout/room';
+import { NotificationService, isNotifyRoute, handleNotifyRoute } from './realtime-fanout/notification';
 import { SubscribeService } from './realtime-fanout/subscribe-service';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const PipelineService = require('./services/pipeline-service') as any;
@@ -169,6 +170,7 @@ import { assertRequiredInProd } from 'distributed-core';
 import { createIdempotencyCache } from './services/idempotency-cache';
 import { GatewayControlPlane } from './control-plane/control-plane-subscriber';
 import { InMemoryFeatureFlagStore } from './feature-flags/InMemoryFeatureFlagStore';
+import { CapabilityService } from './realtime-fanout/capability-service';
 
 // Middleware
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -229,6 +231,9 @@ class DistributedWebSocketServer {
     // /api/uploads/:id handlers share the same backends as the WS service.
     _fileUploadRouteDeps: import('./realtime-fanout/fileupload').UploadRouteDeps | null;
     _featureFlags: InMemoryFeatureFlagStore;
+    // Live-update push wiring for useCapability / useFeatureFlag — broadcasts
+    // capability:updated + feature-flag:updated frames to all connected clients.
+    _capabilityService: CapabilityService | null;
     pubSub: RedisPubSubManager | null;
     // DC v0.36.0: operator-to-fleet config push subscriber.
     _controlPlane: GatewayControlPlane | null;
@@ -308,6 +313,7 @@ class DistributedWebSocketServer {
             }
         }
         this.pubSub = null;
+        this._capabilityService = null; // wired in initialize() once messageRouter is ready
         this._controlPlane = null; // DC v0.36.0: started in initialize() after pubSub is ready
         this._channelAwareChatStore = null; // initialized in _initializeServices when chat is enabled
 
@@ -449,6 +455,18 @@ class DistributedWebSocketServer {
 
         this.logger.info('✅ Session service initialized');
 
+        // Live-update push wiring for useCapability / useFeatureFlag. Created
+        // unconditionally (independent of Redis) so feature-flag:updated frames
+        // broadcast even in Redis-free dev mode. capability:updated frames are
+        // emitted via the control-plane subscriber's onCapabilityChange hook
+        // wired below.
+        this._capabilityService = new CapabilityService({
+            messageRouter: this.messageRouter,
+            featureFlags: this._featureFlags,
+            logger: this.logger,
+        });
+        this._capabilityService.start();
+
         // DC v0.36.0: start ControlPlaneChannel subscriber after pubSub + messageRouter are ready.
         // Non-fatal if pubSub is unavailable (Redis-free dev mode).
         if (this.pubSub) {
@@ -472,6 +490,9 @@ class DistributedWebSocketServer {
                     messageRouter: this.messageRouter,
                     logger: this.logger,
                     chatStore: chatStoreProxy,
+                    // Broadcast capability:updated to all clients when a CRD
+                    // registers/updates a channel capability.
+                    onCapabilityChange: (change) => self._capabilityService?.emitCapabilityChange(change),
                 });
                 await this._controlPlane.start();
                 this.logger.info('✅ GatewayControlPlane started');
@@ -1215,6 +1236,20 @@ class DistributedWebSocketServer {
         }
         this.logger.info('✅ Room service initialized');
 
+        // Notification service — user-scoped app-level inbox (the server half
+        // of realtime-modules useNotifications). Redis-backed (sorted set per
+        // user, capped + 30-day TTL — the activity-feed recent-window
+        // precedent); degrades to live-delivery-only when Redis is absent.
+        // Registered unconditionally like call/room so the validator's
+        // 'notification' allow-list entry always has a handler.
+        const notificationService = new NotificationService({
+            messageRouter: this.messageRouter,
+            logger: this.logger,
+            redisClient: this.redisPublisher,
+        });
+        this.services.set('notification', notificationService);
+        this.logger.info('✅ Notification service initialized');
+
         // Generic channel-subscribe multiplexer. Handles the
         // {service:'subscribe', action:'subscribe'|'unsubscribe', channel}
         // frames emitted by realtime-modules useWebSocket (subscribe()/
@@ -1538,6 +1573,33 @@ class DistributedWebSocketServer {
                     },
                 );
                 guarded(req, res);
+            } else if (isNotifyRoute(req.method, urlPathOnly)) {
+                // POST /api/notify — authed producer surface for the
+                // notification service. Service-to-service auth (X-Service-Auth
+                // HMAC envelope), same posture as /internal/postmortem: in dev
+                // with no secret the request is allowed through; in prod an
+                // unset secret 503s before the handler. platform-api /
+                // operators push notifications here; in-process producers
+                // should call NotificationService.notifyUser directly.
+                const allowedRaw = process.env.SERVICE_AUTH_ALLOWED_SERVICES?.trim();
+                const allowedServices = allowedRaw
+                    ? allowedRaw.split(',').map((s) => s.trim()).filter(Boolean)
+                    : ['orchestrator', 'oncall-cli', 'orgiq-middleware', 'platform-api'];
+                const notificationService = this.services && this.services.get
+                    ? this.services.get('notification')
+                    : null;
+                const guarded = requireServiceAuthRawHttp(
+                    (gReq, gRes) => handleNotifyRoute(gReq, gRes, {
+                        service: notificationService as any,
+                        logger: this.logger,
+                    }),
+                    {
+                        ...(process.env.SERVICE_AUTH_SECRET ? { secret: process.env.SERVICE_AUTH_SECRET } : {}),
+                        allowedServices,
+                        logger: this.logger,
+                    },
+                );
+                guarded(req, res);
             } else if (req.method === 'POST' && urlPathOnly.startsWith('/hooks/pipeline/')) {
                 this.handlePipelineWebhook(req, res, urlPathOnly);
             } else if ((req.method === 'GET' || req.method === 'OPTIONS') && urlPathOnly.startsWith('/api/presence/channel/')) {
@@ -1557,6 +1619,18 @@ class DistributedWebSocketServer {
                 // see resume-route.ts for the wire contract + filter
                 // semantics.
                 this.handleActiveCallsResume(req, res);
+            } else if (
+                (req.method === 'PUT' || req.method === 'GET' || req.method === 'OPTIONS') &&
+                urlPathOnly.startsWith('/api/uploads/')
+            ) {
+                // Gateway-native file-upload byte transfer. Browser-facing
+                // (bearer JWT, same session model as the WS upgrade — NOT the
+                // HMAC service-auth that gates the proxy-client /api/* routes).
+                //   PUT /api/uploads/:id — stream body to blob dir (413 over cap)
+                //   GET /api/uploads/:id — stream blob back
+                // Mounted ahead of the generic /api/ dispatcher so the prefix
+                // doesn't fall through to matchApiRoute (which 404s it).
+                this.handleUploadRoute(req, res, urlPathOnly);
             } else if (urlPathOnly.startsWith('/api/')) {
                 // realtime-modules proxy-client HTTP surface (v0.2.0):
                 //   POST /api/channels/:id/messages
@@ -1580,6 +1654,11 @@ class DistributedWebSocketServer {
                             : null,
                         logger: this.logger,
                         featureFlags: this._featureFlags,
+                        // Static-service baseline for capability discovery —
+                        // GET /api/capabilities reports enabled:true for a name
+                        // matching an ENABLED_SERVICES entry when no CRD config
+                        // is registered.
+                        enabledServices: config.server.enabledServices,
                         // Redis-backed idempotency cache (built in initializeRedis);
                         // falls back to in-memory when Redis is unavailable.
                         idempotency: this._idempotencyCache ?? createIdempotencyCache(null),
@@ -1959,6 +2038,24 @@ class DistributedWebSocketServer {
                     }
                 } catch (error: any) {
                     metadata.log.warn({ err: error?.message ?? error }, 'replayActiveInvitesForUser failed');
+                }
+
+                // Notification replay-on-connect — hand the freshly-connected
+                // tab its UNREAD notification set as a single bulk-update so
+                // the inbox is populated without a round-trip (the hook
+                // expects this). Scoped to THIS clientId, not fanned out.
+                try {
+                    const notificationService = this.services.get('notification');
+                    const notifUserId = userContextForClient?.userId;
+                    if (
+                        notificationService &&
+                        typeof (notificationService as any).replayUnreadForUser === 'function' &&
+                        notifUserId
+                    ) {
+                        await (notificationService as any).replayUnreadForUser(clientId, notifUserId);
+                    }
+                } catch (error: any) {
+                    metadata.log.warn({ err: error?.message ?? error }, 'notification replayUnreadForUser failed');
                 }
             } catch (error: any) {
                 // EKS finding #8 — the session never got established; count
@@ -2901,6 +2998,92 @@ class DistributedWebSocketServer {
         }
     }
 
+    /**
+     * PUT/GET /api/uploads/:uploadId — gateway-native file-upload byte
+     * transfer for the useFileUpload hook.
+     *
+     * Auth: Cognito ID token via `Authorization: Bearer <token>` — the same
+     * bearer-on-fake-ws-protocol trick as handlePresenceChannelSnapshot /
+     * handleActiveCallsResume, so the SKIP_AUTH dev bypass + JWKS verify
+     * path stay in one place. This is a BROWSER client with a session
+     * token, NOT a server caller — so it deliberately does NOT use the
+     * dispatcher's HMAC service-auth.
+     *
+     * The streaming logic lives in upload-routes.ts (the unit-testable
+     * surface); this hook does CORS + bearer extraction + dispatch only.
+     */
+    async handleUploadRoute(req: any, res: any, urlPathOnly: string): Promise<void> {
+        const origin = (req.headers && (req.headers.origin || req.headers.Origin)) as string | undefined;
+        const corsHeaders: Record<string, string> = {
+            'Access-Control-Allow-Origin': origin || '*',
+            'Access-Control-Allow-Methods': 'PUT, GET, OPTIONS',
+            'Access-Control-Allow-Headers': 'Authorization, Content-Type',
+            'Access-Control-Allow-Credentials': 'true',
+            'Vary': 'Origin',
+        };
+        if (req.method === 'OPTIONS') {
+            res.writeHead(204, corsHeaders);
+            res.end();
+            return;
+        }
+
+        const uploadId = matchUploadRoute(urlPathOnly);
+        if (!uploadId) {
+            res.writeHead(400, { 'Content-Type': 'application/json', ...corsHeaders });
+            res.end(JSON.stringify({ error: { code: 'BAD_REQUEST', message: 'invalid upload id' } }));
+            return;
+        }
+
+        const deps = this._fileUploadRouteDeps;
+        if (!deps) {
+            res.writeHead(503, { 'Content-Type': 'application/json', ...corsHeaders });
+            res.end(JSON.stringify({ error: { code: 'SERVICE_UNAVAILABLE', message: 'file-upload service not available' } }));
+            return;
+        }
+
+        // Bearer extraction + validation (same model as the other
+        // browser-facing routes). Both PUT and GET require auth.
+        const authHeader = (req.headers && (req.headers['authorization'] || req.headers['Authorization'])) as string | undefined;
+        const bearerMatch = typeof authHeader === 'string' ? authHeader.match(/^Bearer\s+(.+)$/i) : null;
+        const bearer = bearerMatch ? bearerMatch[1] : null;
+        if (!bearer && process.env.SKIP_AUTH !== 'true') {
+            res.writeHead(401, { 'Content-Type': 'application/json', ...corsHeaders });
+            res.end(JSON.stringify({ error: { code: 'AUTH_TOKEN_MISSING', message: 'Bearer token required' } }));
+            return;
+        }
+
+        let authedUserId = 'anonymous';
+        try {
+            const fakeReq: any = {
+                headers: { 'sec-websocket-protocol': bearer ? `bearer-token-v1, ${bearer}` : '' },
+                url: req.url,
+            };
+            const userContext = await this.authMiddleware.validateToken(fakeReq);
+            authedUserId = (userContext && userContext.userId) || 'anonymous';
+        } catch (err: any) {
+            const status = (err && err.statusCode) || 401;
+            const code = (err && err.code) || 'AUTH_FAILED';
+            const message = (err && err.message) || 'Authentication failed';
+            res.writeHead(status, { 'Content-Type': 'application/json', ...corsHeaders });
+            res.end(JSON.stringify({ error: { code, message } }));
+            return;
+        }
+
+        try {
+            if (req.method === 'PUT') {
+                await handleUploadPut(req, res, uploadId, authedUserId, deps, corsHeaders);
+            } else {
+                await handleUploadGet(req, res, uploadId, deps, corsHeaders);
+            }
+        } catch (err: any) {
+            this.logger.error('[upload-route] handler threw', { uploadId, method: req.method, error: err && err.message });
+            if (!res.headersSent) {
+                res.writeHead(500, { 'Content-Type': 'application/json', ...corsHeaders });
+                res.end(JSON.stringify({ error: { code: 'INTERNAL_ERROR', message: 'upload route failed' } }));
+            }
+        }
+    }
+
     _attachPresenceRegistryWhenReady(): void {
         // eslint-disable-next-line global-require
         const { getRoomOwnershipService } = require('./services/room-ownership-service');
@@ -3245,6 +3428,15 @@ class DistributedWebSocketServer {
                     this._controlPlane = null;
                 } catch (err: any) {
                     this.logger.warn('Error stopping GatewayControlPlane during shutdown:', err.message);
+                }
+            }
+
+            if (this._capabilityService) {
+                try {
+                    this._capabilityService.stop();
+                    this._capabilityService = null;
+                } catch (err: any) {
+                    this.logger.warn('Error stopping CapabilityService during shutdown:', err && err.message);
                 }
             }
 
