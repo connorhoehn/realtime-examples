@@ -2,8 +2,23 @@
 //
 // Room list section card — all sub-components co-located as unexported internals.
 // Only RoomList is exported. Rooms state is owned by AppLayout (single useRooms instance).
+//
+// Migrated to @connorhoehn/ui-components composites (Card / Button / Input /
+// Select / FormField / Chip / EmptyState / Spinner) + bundled Tailwind tokens.
+// Zero inline styles (load-bearing frontend rule).
 
 import { useState } from 'react';
+import {
+  Button,
+  Card,
+  Chip,
+  EmptyState,
+  FormField,
+  Input,
+  Select,
+  Spinner,
+  type ChipTone,
+} from '@connorhoehn/ui-components';
 import type { RoomItem } from '../hooks/useRooms';
 import { useFriends } from '../hooks/useFriends';
 import type { PublicProfile } from '../hooks/useFriends';
@@ -25,6 +40,12 @@ interface RoomListProps {
   activeRoomId?: string | null;
   compact?: boolean;
 }
+
+const ROOM_TYPE_TONE: Record<RoomItem['type'], ChipTone> = {
+  standalone: 'purple',
+  group: 'info',
+  dm: 'success',
+};
 
 // ---------------------------------------------------------------------------
 // CreateRoomForm (internal)
@@ -53,54 +74,32 @@ function CreateRoomForm({ onCreate, onDiscard, loading }: CreateRoomFormProps) {
   };
 
   return (
-    <form onSubmit={(e) => { void handleSubmit(e); }} style={{ margin: '4px 0 8px', padding: '8px', background: '#f8fafc', borderRadius: 6, border: '1px solid #e2e8f0' }}>
-      <input
-        value={name}
-        onChange={e => setName(e.target.value.slice(0, 50))}
-        placeholder="Room name"
-        maxLength={50}
-        required
-        autoFocus
-        style={{
-          width: '100%', boxSizing: 'border-box',
-          border: '1px solid #d1d5db',
-          borderRadius: 5,
-          padding: '5px 8px',
-          fontSize: 13,
-          fontFamily: 'system-ui, -apple-system, sans-serif',
-          background: '#fff',
-          color: '#0f172a',
-          marginBottom: 6,
-        }}
-      />
-      <div style={{ display: 'flex', gap: 6 }}>
-        <button
-          type="submit"
-          disabled={!name.trim() || loading}
-          style={{
-            flex: 1, height: 28, border: 'none', borderRadius: 5,
-            background: !name.trim() || loading ? '#e2e8f0' : '#646cff',
-            color: !name.trim() || loading ? '#9ca3af' : '#fff',
-            fontSize: 12, fontWeight: 600,
-            cursor: !name.trim() || loading ? 'default' : 'pointer',
-            fontFamily: 'inherit',
-          }}
-        >
+    <form
+      onSubmit={(e) => { void handleSubmit(e); }}
+      className="my-2 rounded-md border border-slate-200 bg-slate-50 p-2"
+    >
+      <FormField label="Room name" error={formError ?? undefined}>
+        {(wiring) => (
+          <Input
+            {...wiring}
+            value={name}
+            onChange={e => setName(e.target.value.slice(0, 50))}
+            placeholder="Room name"
+            maxLength={50}
+            required
+            autoFocus
+            size="sm"
+          />
+        )}
+      </FormField>
+      <div className="mt-2 flex gap-2">
+        <Button type="submit" size="sm" fullWidth disabled={!name.trim() || loading}>
           {loading ? 'Creating…' : 'Create'}
-        </button>
-        <button
-          type="button"
-          onClick={onDiscard}
-          style={{ height: 28, padding: '0 8px', border: '1px solid #e2e8f0', borderRadius: 5, background: '#fff', color: '#64748b', fontSize: 12, cursor: 'pointer', fontFamily: 'inherit' }}
-        >
+        </Button>
+        <Button type="button" size="sm" variant="secondary" onClick={onDiscard}>
           Cancel
-        </button>
+        </Button>
       </div>
-      {formError && (
-        <div style={{ color: '#dc2626', fontSize: 11, marginTop: 4 }}>
-          {formError}
-        </div>
-      )}
     </form>
   );
 }
@@ -135,72 +134,49 @@ function DMRoomButton({ onCreateDM, loading, friends }: DMRoomButtonProps) {
 
   if (!showForm) {
     return (
-      <button
+      <Button
+        variant="ghost"
+        size="sm"
+        fullWidth
+        className="mb-1 justify-start text-indigo-600"
         onClick={() => setShowForm(true)}
-        style={{
-          width: '100%', textAlign: 'left', padding: '5px 8px',
-          background: 'none', border: 'none', cursor: 'pointer',
-          fontSize: 12, color: '#646cff', fontWeight: 600,
-          fontFamily: 'system-ui, -apple-system, sans-serif',
-          borderRadius: 4, marginBottom: 4,
-        }}
       >
         + New DM
-      </button>
+      </Button>
     );
   }
 
   return (
-    <form onSubmit={(e) => { void handleSubmit(e); }} style={{ margin: '4px 0 8px', padding: '8px', background: '#f8fafc', borderRadius: 6, border: '1px solid #e2e8f0' }}>
-      <select
-        value={peerId}
-        onChange={e => setPeerId(e.target.value)}
-        disabled={friends.length === 0}
-        style={{
-          width: '100%', boxSizing: 'border-box',
-          border: '1px solid #d1d5db',
-          borderRadius: 5,
-          padding: '5px 8px',
-          fontSize: 13,
-          fontFamily: 'system-ui, -apple-system, sans-serif',
-          background: '#fff',
-          color: '#0f172a',
-          marginBottom: 6,
-        }}
-      >
-        <option value="">{friends.length === 0 ? 'No mutual friends yet' : 'Select a friend\u2026'}</option>
-        {friends.map(f => (
-          <option key={f.userId} value={f.userId}>{f.displayName}</option>
-        ))}
-      </select>
-      <div style={{ display: 'flex', gap: 6 }}>
-        <button
+    <form
+      onSubmit={(e) => { void handleSubmit(e); }}
+      className="my-2 rounded-md border border-slate-200 bg-slate-50 p-2"
+    >
+      <FormField label="Friend" error={formError ?? undefined}>
+        {(wiring) => (
+          <Select
+            {...wiring}
+            value={peerId}
+            onChange={e => setPeerId(e.target.value)}
+            disabled={friends.length === 0}
+            size="sm"
+            placeholder={friends.length === 0 ? 'No mutual friends yet' : 'Select a friend…'}
+            options={friends.map(f => ({ value: f.userId, label: f.displayName }))}
+          />
+        )}
+      </FormField>
+      <div className="mt-2 flex gap-2">
+        <Button
           type="submit"
+          size="sm"
+          fullWidth
           disabled={!peerId.trim() || loading || friends.length === 0}
-          style={{
-            flex: 1, height: 28, border: 'none', borderRadius: 5,
-            background: !peerId.trim() || loading ? '#e2e8f0' : '#646cff',
-            color: !peerId.trim() || loading ? '#9ca3af' : '#fff',
-            fontSize: 12, fontWeight: 600,
-            cursor: !peerId.trim() || loading ? 'default' : 'pointer',
-            fontFamily: 'inherit',
-          }}
         >
           Open DM
-        </button>
-        <button
-          type="button"
-          onClick={() => setShowForm(false)}
-          style={{ height: 28, padding: '0 8px', border: '1px solid #e2e8f0', borderRadius: 5, background: '#fff', color: '#64748b', fontSize: 12, cursor: 'pointer', fontFamily: 'inherit' }}
-        >
+        </Button>
+        <Button type="button" size="sm" variant="secondary" onClick={() => setShowForm(false)}>
           Cancel
-        </button>
+        </Button>
       </div>
-      {formError && (
-        <div style={{ color: '#dc2626', fontSize: 11, marginTop: 4 }}>
-          {formError}
-        </div>
-      )}
     </form>
   );
 }
@@ -216,31 +192,17 @@ interface RoomRowProps {
 }
 
 function RoomRow({ room, isActive, onClick }: RoomRowProps) {
-  const typeBadgeStyle = (type: RoomItem['type']): React.CSSProperties => {
-    if (type === 'standalone') return { background: '#ede9fe', color: '#646cff', fontSize: 12, padding: '2px 8px', borderRadius: 4 };
-    if (type === 'group') return { background: '#eff6ff', color: '#3b82f6', fontSize: 12, padding: '2px 8px', borderRadius: 4 };
-    return { background: '#f0fdf4', color: '#16a34a', fontSize: 12, padding: '2px 8px', borderRadius: 4 };
-  };
-
   return (
     <div
       onClick={onClick}
-      style={{
-        display: 'flex',
-        alignItems: 'center',
-        height: 56,
-        borderBottom: '1px solid #f1f5f9',
-        cursor: 'pointer',
-        paddingLeft: isActive ? 13 : 0,
-        paddingRight: 8,
-        background: isActive ? '#f1f5f9' : 'transparent',
-        borderLeft: isActive ? '3px solid #646cff' : '3px solid transparent',
-      }}
+      className={`flex h-14 cursor-pointer items-center border-b border-slate-100 border-l-2 pr-2 ${
+        isActive ? 'border-l-indigo-500 bg-slate-100 pl-3' : 'border-l-transparent'
+      }`}
     >
-      <div style={{ flex: 1, fontSize: 16, color: '#0f172a', fontWeight: isActive ? 600 : 400 }}>
+      <div className={`flex-1 text-base text-slate-900 ${isActive ? 'font-semibold' : 'font-normal'}`}>
         {room.name}
       </div>
-      <span style={typeBadgeStyle(room.type)}>{room.type}</span>
+      <Chip tone={ROOM_TYPE_TONE[room.type]} size="sm">{room.type}</Chip>
     </div>
   );
 }
@@ -253,23 +215,14 @@ function CompactRoomRow({ room, isActive, onClick }: RoomRowProps) {
   return (
     <button
       onClick={onClick}
-      style={{
-        display: 'flex', alignItems: 'center', gap: 6,
-        width: '100%', border: 'none', borderRadius: 5,
-        padding: '6px 8px', cursor: 'pointer',
-        background: isActive ? '#ede9fe' : 'transparent',
-        color: isActive ? '#4c1d95' : '#374151',
-        fontWeight: isActive ? 600 : 400,
-        fontSize: 13, textAlign: 'left',
-        fontFamily: 'system-ui, -apple-system, sans-serif',
-      }}
+      className={`flex w-full cursor-pointer items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-sm ${
+        isActive ? 'bg-indigo-50 font-semibold text-indigo-700' : 'font-normal text-slate-700'
+      }`}
     >
-      <span style={{ color: isActive ? '#646cff' : '#94a3b8', fontSize: 13, flexShrink: 0 }}>
+      <span className={`shrink-0 text-sm ${isActive ? 'text-indigo-600' : 'text-slate-400'}`}>
         {room.type === 'dm' ? '●' : '#'}
       </span>
-      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}>
-        {room.name}
-      </span>
+      <span className="flex-1 truncate">{room.name}</span>
     </button>
   );
 }
@@ -286,41 +239,13 @@ interface RoomsErrorStateProps {
 
 function RoomsErrorState({ message, onRetry, compact }: RoomsErrorStateProps) {
   return (
-    <div
-      role="alert"
-      style={{
-        padding: compact ? '12px 8px' : '24px 16px',
-        textAlign: 'center',
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        gap: 6,
-      }}
-    >
-      <div style={{ fontSize: compact ? 12 : 14, fontWeight: 600, color: '#b91c1c' }}>
-        Couldn't load rooms
-      </div>
-      <div style={{ fontSize: compact ? 11 : 12, color: '#64748b' }}>{message}</div>
-      {onRetry && (
-        <button
-          type="button"
-          onClick={onRetry}
-          style={{
-            marginTop: 4,
-            padding: compact ? '3px 10px' : '4px 14px',
-            fontSize: compact ? 11 : 12,
-            fontWeight: 500,
-            color: '#1d4ed8',
-            background: '#eff6ff',
-            border: '1px solid #bfdbfe',
-            borderRadius: 4,
-            cursor: 'pointer',
-            fontFamily: 'system-ui, -apple-system, sans-serif',
-          }}
-        >
-          Retry
-        </button>
-      )}
+    <div role="alert" className={compact ? 'px-2 py-3' : 'px-4 py-6'}>
+      <EmptyState
+        title="Couldn't load rooms"
+        description={message}
+        actionLabel={onRetry ? 'Retry' : undefined}
+        onAction={onRetry}
+      />
     </div>
   );
 }
@@ -341,20 +266,16 @@ export function RoomList({ idToken, rooms, createRoom, createDM, loading, error,
 
   if (compact) {
     return (
-      <div style={{ padding: '8px 8px 0' }}>
-        {/* Compact "+ New Room" link */}
-        <button
+      <div className="px-2 pt-2">
+        <Button
+          variant="ghost"
+          size="sm"
+          fullWidth
+          className="justify-start text-indigo-600"
           onClick={() => setShowCreateForm(prev => !prev)}
-          style={{
-            width: '100%', textAlign: 'left', padding: '5px 8px',
-            background: 'none', border: 'none', cursor: 'pointer',
-            fontSize: 12, color: '#646cff', fontWeight: 600,
-            fontFamily: 'system-ui, -apple-system, sans-serif',
-            borderRadius: 4,
-          }}
         >
           + New Room
-        </button>
+        </Button>
         {showCreateForm && (
           <CreateRoomForm
             onCreate={handleCreateRoom}
@@ -365,11 +286,13 @@ export function RoomList({ idToken, rooms, createRoom, createDM, loading, error,
         <DMRoomButton onCreateDM={createDM} loading={loading} friends={friends} />
         <div>
           {loading && rooms.length === 0 ? (
-            <div style={{ padding: '8px', color: '#94a3b8', fontSize: 12, textAlign: 'center' }}>Loading…</div>
+            <div className="flex items-center justify-center gap-2 p-2 text-xs text-slate-400">
+              <Spinner size="sm" /> Loading…
+            </div>
           ) : error && rooms.length === 0 ? (
             <RoomsErrorState message={error} onRetry={onRetry} compact />
           ) : rooms.length === 0 ? (
-            <div style={{ padding: '12px 8px', color: '#94a3b8', fontSize: 12 }}>No rooms yet</div>
+            <div className="px-2 py-3 text-xs text-slate-400">No rooms yet</div>
           ) : (
             rooms.map(room => (
               <CompactRoomRow
@@ -385,43 +308,12 @@ export function RoomList({ idToken, rooms, createRoom, createDM, loading, error,
     );
   }
 
-  const sectionCardStyle: React.CSSProperties = {
-    background: '#ffffff',
-    border: '1px solid #e2e8f0',
-    borderRadius: 8,
-    padding: '1.25rem',
-  };
-
-  const sectionHeaderStyle: React.CSSProperties = {
-    fontSize: '0.75rem',
-    fontWeight: 600,
-    textTransform: 'uppercase',
-    letterSpacing: '0.05em',
-    color: '#64748b',
-    margin: '0 0 0.75rem 0',
-  };
-
   return (
-    <div style={sectionCardStyle}>
-      <h2 style={sectionHeaderStyle}>Rooms</h2>
-      <button
-        onClick={() => setShowCreateForm(prev => !prev)}
-        style={{
-          width: '100%',
-          height: 36,
-          marginBottom: 8,
-          background: '#646cff',
-          color: '#ffffff',
-          border: 'none',
-          borderRadius: 8,
-          fontSize: 14,
-          fontWeight: 600,
-          cursor: 'pointer',
-          fontFamily: 'system-ui, -apple-system, sans-serif',
-        }}
-      >
+    <Card padding="lg">
+      <h2 className="mb-3 text-xs font-semibold uppercase tracking-wide text-slate-500">Rooms</h2>
+      <Button fullWidth className="mb-2" onClick={() => setShowCreateForm(prev => !prev)}>
         Create Room
-      </button>
+      </Button>
       {showCreateForm && (
         <CreateRoomForm
           onCreate={handleCreateRoom}
@@ -430,23 +322,18 @@ export function RoomList({ idToken, rooms, createRoom, createDM, loading, error,
         />
       )}
       <DMRoomButton onCreateDM={createDM} loading={loading} friends={friends} />
-      <div style={{ maxHeight: 320, overflowY: 'auto' }}>
+      <div className="max-h-80 overflow-y-auto">
         {loading && rooms.length === 0 ? (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '1rem', justifyContent: 'center', color: '#64748b' }}>
-            <span style={{ display: 'inline-block', width: 16, height: 16, border: '2px solid #e2e8f0', borderTopColor: '#646cff', borderRadius: '50%', animation: 'spin 0.8s linear infinite' }} />
-            Loading...
+          <div className="flex items-center justify-center gap-2 p-4 text-slate-500">
+            <Spinner size="sm" /> Loading...
           </div>
         ) : error && rooms.length === 0 ? (
           <RoomsErrorState message={error} onRetry={onRetry} />
         ) : rooms.length === 0 ? (
-          <div style={{ padding: '24px 0', textAlign: 'center' }}>
-            <div style={{ fontSize: 14, fontWeight: 600, color: '#374151', marginBottom: 4 }}>
-              No rooms yet
-            </div>
-            <div style={{ fontSize: 14, color: '#9ca3af' }}>
-              Create a room or ask to be added.
-            </div>
-          </div>
+          <EmptyState
+            title="No rooms yet"
+            description="Create a room or ask to be added."
+          />
         ) : (
           rooms.map(room => (
             <RoomRow
@@ -458,6 +345,6 @@ export function RoomList({ idToken, rooms, createRoom, createDM, loading, error,
           ))
         )}
       </div>
-    </div>
+    </Card>
   );
 }

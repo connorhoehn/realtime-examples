@@ -2,8 +2,26 @@
 //
 // Social Profile section card — all sub-components co-located as unexported internals.
 // Only SocialPanel is exported. Connected to live social API hooks.
+//
+// Migrated to @connorhoehn/ui-components composites (Card / Button / Avatar /
+// Chip / FormField / Input / Textarea / SegmentedControl / Tabs / TabPanel /
+// EmptyState) + bundled Tailwind tokens. Zero inline styles (load-bearing rule).
 
 import { useState, useEffect } from 'react';
+import {
+  Avatar,
+  Button,
+  Card,
+  Chip,
+  EmptyState,
+  FormField,
+  Input,
+  SegmentedControl,
+  TabPanel,
+  Tabs,
+  Textarea,
+  type TabItem,
+} from '@connorhoehn/ui-components';
 import { useSocialProfile } from '../hooks/useSocialProfile';
 import { useFriends } from '../hooks/useFriends';
 import type { ProfileItem, OnMessageFn } from '../hooks/useSocialProfile';
@@ -51,44 +69,6 @@ function profileItemToUserProfile(p: ProfileItem): UserProfile {
 }
 
 // ---------------------------------------------------------------------------
-// Avatar (internal)
-// ---------------------------------------------------------------------------
-
-function Avatar({ user, size }: { user: UserProfile; size: 32 | 48 }) {
-  const initials = user.displayName.slice(0, 2).toUpperCase();
-  const style: React.CSSProperties = {
-    width: size,
-    height: size,
-    borderRadius: '50%',
-    background: '#e2e8f0',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    fontSize: size === 48 ? 16 : 12,
-    fontWeight: 600,
-    color: '#374151',
-    flexShrink: 0,
-    overflow: 'hidden',
-  };
-  if (user.avatarUrl) {
-    return (
-      <div style={style}>
-        <img
-          src={user.avatarUrl}
-          alt={`${user.displayName}'s avatar`}
-          style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-        />
-      </div>
-    );
-  }
-  return (
-    <div style={style} aria-label={`Avatar placeholder for ${user.displayName}`}>
-      {initials}
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
 // FollowButton (internal)
 // ---------------------------------------------------------------------------
 
@@ -101,23 +81,7 @@ interface FollowButtonProps {
 
 function FollowButton({ targetUser, followState, compact = false, onFollowChange }: FollowButtonProps) {
   const [showConfirm, setShowConfirm] = useState(false);
-  const height = compact ? 28 : 36;
-
-  const buttonStyle = (state: FollowState): React.CSSProperties => {
-    const base: React.CSSProperties = {
-      height,
-      borderRadius: 8,
-      fontSize: 14,
-      cursor: 'pointer',
-      minWidth: 88,
-      padding: '0 16px',
-      border: 'none',
-      fontFamily: 'system-ui, -apple-system, sans-serif',
-    };
-    if (state === 'not-following') return { ...base, background: '#646cff', color: '#ffffff', fontWeight: 600 };
-    if (state === 'following') return { ...base, background: '#ffffff', color: '#374151', fontWeight: 400, border: '1px solid #e2e8f0' };
-    return { ...base, background: '#f1f5f9', color: '#64748b', fontWeight: 400, border: '1px solid #e2e8f0' };
-  };
+  const size = compact ? 'sm' : 'md';
 
   const handleFollow = () => {
     void onFollowChange(targetUser.id, 'pending');
@@ -132,51 +96,48 @@ function FollowButton({ targetUser, followState, compact = false, onFollowChange
 
   if (followState === 'not-following') {
     return (
-      <button
-        style={buttonStyle('not-following')}
+      <Button
+        size={size}
+        className="min-w-[88px]"
         onClick={handleFollow}
         aria-label={`Follow ${targetUser.displayName}`}
       >
         Follow
-      </button>
+      </Button>
     );
   }
 
   if (followState === 'pending') {
     return (
-      <button style={buttonStyle('pending')} disabled aria-label={`Follow ${targetUser.displayName}`}>
-        Following\u2026
-      </button>
+      <Button size={size} variant="secondary" className="min-w-[88px]" disabled aria-label={`Follow ${targetUser.displayName}`}>
+        Following…
+      </Button>
     );
   }
 
   // following state
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-      <button
-        style={buttonStyle('following')}
+    <div className="flex flex-col gap-1">
+      <Button
+        size={size}
+        variant="secondary"
+        className="min-w-[88px]"
         onClick={handleUnfollowClick}
         aria-label={`Unfollow ${targetUser.displayName}`}
       >
         Following
-      </button>
+      </Button>
       {showConfirm && (
-        <div role="group" aria-label="Confirm unfollow" style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-          <span style={{ fontSize: 14, color: '#374151', marginRight: 4 }}>
+        <div role="group" aria-label="Confirm unfollow" className="flex items-center gap-2">
+          <span className="mr-1 text-sm text-slate-700">
             Unfollow {targetUser.displayName}?
           </span>
-          <button
-            onClick={handleKeepFollowing}
-            style={{ height: 36, borderRadius: 8, fontSize: 14, padding: '0 12px', background: '#ffffff', color: '#374151', border: '1px solid #e2e8f0', cursor: 'pointer', fontFamily: 'system-ui, -apple-system, sans-serif' }}
-          >
+          <Button size="sm" variant="secondary" onClick={handleKeepFollowing}>
             Keep Following
-          </button>
-          <button
-            onClick={handleConfirmUnfollow}
-            style={{ height: 36, borderRadius: 8, fontSize: 14, padding: '0 12px', background: '#dc2626', color: '#ffffff', border: 'none', cursor: 'pointer', fontFamily: 'system-ui, -apple-system, sans-serif' }}
-          >
+          </Button>
+          <Button size="sm" variant="danger-solid" onClick={handleConfirmUnfollow}>
             Unfollow
-          </button>
+          </Button>
         </div>
       )}
     </div>
@@ -209,10 +170,6 @@ function ProfileCard({ user, isOwnProfile, onSave }: ProfileCardProps) {
     setVisibility(user.visibility);
   }, [user]);
 
-  const privacyBadgeStyle = (v: Visibility): React.CSSProperties => v === 'public'
-    ? { background: '#f0fdf4', color: '#16a34a', fontSize: 12, padding: '2px 8px', borderRadius: 4 }
-    : { background: '#f1f5f9', color: '#64748b', fontSize: 12, padding: '2px 8px', borderRadius: 4 };
-
   const handleSave = async () => {
     setSaving(true);
     try {
@@ -224,98 +181,59 @@ function ProfileCard({ user, isOwnProfile, onSave }: ProfileCardProps) {
   };
 
   if (editing) {
-    const inputStyle: React.CSSProperties = {
-      width: '100%',
-      boxSizing: 'border-box',
-      border: '1px solid #d1d5db',
-      borderRadius: 6,
-      padding: '6px 10px',
-      fontSize: 14,
-      fontFamily: 'system-ui, -apple-system, sans-serif',
-      background: '#f9fafb',
-      color: '#0f172a',
-    };
     return (
       <div>
-        <div style={{ marginBottom: 12 }}>
-          <label style={{ fontSize: 14, color: '#374151', display: 'block', marginBottom: 4 }}>Display name</label>
-          <input
-            value={displayName}
-            onChange={e => setDisplayName(e.target.value.slice(0, 50))}
-            placeholder="Your name"
-            maxLength={50}
-            style={inputStyle}
+        <FormField label="Display name" className="mb-3">
+          {(wiring) => (
+            <Input
+              {...wiring}
+              value={displayName}
+              onChange={e => setDisplayName(e.target.value.slice(0, 50))}
+              placeholder="Your name"
+              maxLength={50}
+            />
+          )}
+        </FormField>
+        <FormField label="Bio" className="mb-3">
+          {(wiring) => (
+            <Textarea
+              {...wiring}
+              value={bio}
+              onChange={e => setBio(e.target.value.slice(0, 160))}
+              placeholder="Tell people a bit about yourself (max 160 characters)"
+              maxLength={160}
+              rows={3}
+            />
+          )}
+        </FormField>
+        <FormField label="Avatar URL" className="mb-4">
+          {(wiring) => (
+            <Input
+              {...wiring}
+              type="url"
+              value={avatarUrl}
+              onChange={e => setAvatarUrl(e.target.value)}
+              placeholder="https://example.com/avatar.png"
+            />
+          )}
+        </FormField>
+        <div className="mb-4">
+          <SegmentedControl
+            value={visibility}
+            onChange={v => setVisibility(v as Visibility)}
+            options={[
+              { value: 'public', label: 'Public' },
+              { value: 'private', label: 'Private' },
+            ]}
           />
         </div>
-        <div style={{ marginBottom: 12 }}>
-          <label style={{ fontSize: 14, color: '#374151', display: 'block', marginBottom: 4 }}>Bio</label>
-          <textarea
-            value={bio}
-            onChange={e => setBio(e.target.value.slice(0, 160))}
-            placeholder="Tell people a bit about yourself (max 160 characters)"
-            maxLength={160}
-            rows={3}
-            style={{ ...inputStyle, resize: 'vertical' }}
-          />
-        </div>
-        <div style={{ marginBottom: 16 }}>
-          <label style={{ fontSize: 14, color: '#374151', display: 'block', marginBottom: 4 }}>Avatar URL</label>
-          <input
-            value={avatarUrl}
-            onChange={e => setAvatarUrl(e.target.value)}
-            placeholder="https://example.com/avatar.png"
-            style={inputStyle}
-          />
-        </div>
-        <div style={{ marginBottom: 16 }}>
-          <div role="radiogroup" aria-label="Profile visibility" style={{ display: 'flex', gap: 8 }}>
-            {(['public', 'private'] as Visibility[]).map(v => (
-              <button
-                key={v}
-                role="radio"
-                aria-checked={visibility === v}
-                onClick={() => setVisibility(v)}
-                style={{
-                  padding: '4px 16px',
-                  borderRadius: 20,
-                  fontSize: 14,
-                  cursor: 'pointer',
-                  border: '1px solid #e2e8f0',
-                  background: visibility === v ? '#646cff' : '#ffffff',
-                  color: visibility === v ? '#ffffff' : '#374151',
-                  fontFamily: 'system-ui, -apple-system, sans-serif',
-                }}
-              >
-                {v.charAt(0).toUpperCase() + v.slice(1)}
-              </button>
-            ))}
-          </div>
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          <button
-            onClick={() => { void handleSave(); }}
-            disabled={saving}
-            style={{
-              flex: 1,
-              height: 36,
-              background: '#646cff',
-              color: '#ffffff',
-              border: 'none',
-              borderRadius: 8,
-              fontSize: 14,
-              fontWeight: 600,
-              cursor: saving ? 'default' : 'pointer',
-              fontFamily: 'system-ui, -apple-system, sans-serif',
-            }}
-          >
-            {saving ? 'Saving\u2026' : 'Save Changes'}
-          </button>
-          <button
-            onClick={() => setEditing(false)}
-            style={{ fontSize: 14, color: '#64748b', background: 'none', border: 'none', cursor: 'pointer', fontFamily: 'system-ui, -apple-system, sans-serif' }}
-          >
+        <div className="flex items-center gap-3">
+          <Button fullWidth onClick={() => { void handleSave(); }} disabled={saving}>
+            {saving ? 'Saving…' : 'Save Changes'}
+          </Button>
+          <Button variant="ghost" onClick={() => setEditing(false)}>
             Discard Changes
-          </button>
+          </Button>
         </div>
       </div>
     );
@@ -323,32 +241,29 @@ function ProfileCard({ user, isOwnProfile, onSave }: ProfileCardProps) {
 
   return (
     <div>
-      <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, marginBottom: 12 }}>
-        <Avatar user={user} size={48} />
-        <div style={{ flex: 1 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
-            <span style={{ fontSize: 20, fontWeight: 600, color: '#0f172a' }}>{user.displayName}</span>
-            <span style={privacyBadgeStyle(user.visibility)}>
+      <div className="mb-3 flex items-start gap-3">
+        <Avatar name={user.displayName} src={user.avatarUrl ?? undefined} size={48} />
+        <div className="flex-1">
+          <div className="mb-1 flex items-center gap-2">
+            <span className="text-xl font-semibold text-slate-900">{user.displayName}</span>
+            <Chip tone={user.visibility === 'public' ? 'success' : 'neutral'} size="sm">
               {user.visibility === 'public' ? 'Public' : 'Private'}
-            </span>
+            </Chip>
           </div>
-          <p style={{ fontSize: 16, color: '#374151', margin: 0, overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical' }}>
+          <p className="m-0 line-clamp-3 text-base text-slate-700">
             {user.bio}
           </p>
         </div>
       </div>
-      <div style={{ display: 'flex', gap: 16, fontSize: 14, color: '#64748b', marginBottom: 12 }}>
-        <span><strong style={{ color: '#0f172a' }}>{user.followersCount ?? 0}</strong> Followers</span>
-        <span><strong style={{ color: '#0f172a' }}>{user.followingCount ?? 0}</strong> Following</span>
-        <span><strong style={{ color: '#0f172a' }}>{user.friendsCount ?? 0}</strong> Friends</span>
+      <div className="mb-3 flex gap-4 text-sm text-slate-500">
+        <span><strong className="text-slate-900">{user.followersCount ?? 0}</strong> Followers</span>
+        <span><strong className="text-slate-900">{user.followingCount ?? 0}</strong> Following</span>
+        <span><strong className="text-slate-900">{user.friendsCount ?? 0}</strong> Friends</span>
       </div>
       {isOwnProfile && (
-        <button
-          onClick={() => setEditing(true)}
-          style={{ fontSize: 14, color: '#646cff', background: 'none', border: 'none', cursor: 'pointer', padding: 0, fontFamily: 'system-ui, -apple-system, sans-serif' }}
-        >
+        <Button variant="ghost" size="sm" className="px-0 text-indigo-600" onClick={() => setEditing(true)}>
           Edit profile
-        </button>
+        </Button>
       )}
     </div>
   );
@@ -371,10 +286,12 @@ interface SocialGraphPanelProps {
 function SocialGraphPanel({ followers, following, friends, followStates, onFollowChange }: SocialGraphPanelProps) {
   const [activeTab, setActiveTab] = useState<TabKey>('followers');
 
-  const tabs: { key: TabKey; label: string; users: UserProfile[] }[] = [
-    { key: 'followers', label: `Followers (${followers.length})`, users: followers },
-    { key: 'following', label: `Following (${following.length})`, users: following },
-    { key: 'friends', label: `Friends (${friends.length})`, users: friends },
+  const usersByTab: Record<TabKey, UserProfile[]> = { followers, following, friends };
+
+  const tabItems: TabItem[] = [
+    { id: 'followers', label: `Followers (${followers.length})` },
+    { id: 'following', label: `Following (${following.length})` },
+    { id: 'friends', label: `Friends (${friends.length})` },
   ];
 
   const emptyStates: Record<TabKey, { heading: string; body: string }> = {
@@ -383,83 +300,49 @@ function SocialGraphPanel({ followers, following, friends, followStates, onFollo
     friends: { heading: 'No mutual friends yet', body: 'Mutual follows become friends. Start by following someone.' },
   };
 
-  const activeUsers = tabs.find(t => t.key === activeTab)?.users ?? [];
-
-  return (
-    <div style={{ marginTop: 16 }}>
-      {/* Tab bar */}
-      <div role="tablist" style={{ display: 'flex', borderBottom: '1px solid #e2e8f0', marginBottom: 12 }}>
-        {tabs.map(tab => (
-          <button
-            key={tab.key}
-            role="tab"
-            aria-selected={activeTab === tab.key}
-            onClick={() => setActiveTab(tab.key)}
-            style={{
-              padding: '8px 16px',
-              fontSize: 14,
-              fontWeight: 400,
-              color: activeTab === tab.key ? '#0f172a' : '#64748b',
-              background: 'none',
-              border: 'none',
-              borderBottom: activeTab === tab.key ? '2px solid #646cff' : '2px solid transparent',
-              cursor: 'pointer',
-              fontFamily: 'system-ui, -apple-system, sans-serif',
-              marginBottom: -1,
-            }}
-          >
-            {tab.label}
-          </button>
+  const renderUsers = (users: UserProfile[], tab: TabKey) => (
+    users.length === 0 ? (
+      <EmptyState title={emptyStates[tab].heading} description={emptyStates[tab].body} />
+    ) : (
+      <div>
+        {users.map(user => (
+          <div key={user.id} className="flex h-14 items-center gap-2 border-b border-slate-100">
+            <Avatar name={user.displayName} src={user.avatarUrl ?? undefined} size={32} />
+            <div className="flex-1 min-w-0">
+              <div className="text-base text-slate-900">{user.displayName}</div>
+              <div className="max-w-[240px] truncate text-sm text-slate-500">
+                {user.visibility === 'private' ? (
+                  <em className="text-slate-400">This profile is private.</em>
+                ) : user.bio}
+              </div>
+            </div>
+            <FollowButton
+              targetUser={user}
+              followState={followStates[user.id] ?? 'not-following'}
+              compact
+              onFollowChange={onFollowChange}
+            />
+          </div>
         ))}
       </div>
+    )
+  );
 
-      {/* Tab content */}
-      <div
-        role="tabpanel"
-        aria-label={activeTab}
-        style={{ minHeight: 120 }}
-      >
-        {activeUsers.length === 0 ? (
-          <div style={{ padding: '24px 0', textAlign: 'center' }}>
-            <div style={{ fontSize: 14, fontWeight: 600, color: '#374151', marginBottom: 4 }}>
-              {emptyStates[activeTab].heading}
-            </div>
-            <div style={{ fontSize: 14, color: '#9ca3af' }}>
-              {emptyStates[activeTab].body}
-            </div>
-          </div>
-        ) : (
-          <div>
-            {activeUsers.map(user => (
-              <div
-                key={user.id}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 8,
-                  height: 56,
-                  borderBottom: '1px solid #f1f5f9',
-                }}
-              >
-                <Avatar user={user} size={32} />
-                <div style={{ flex: 1 }}>
-                  <div style={{ fontSize: 16, color: '#0f172a' }}>{user.displayName}</div>
-                  <div style={{ fontSize: 14, color: '#64748b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 240 }}>
-                    {user.visibility === 'private' ? (
-                      <em style={{ color: '#9ca3af' }}>This profile is private.</em>
-                    ) : user.bio}
-                  </div>
-                </div>
-                <FollowButton
-                  targetUser={user}
-                  followState={followStates[user.id] ?? 'not-following'}
-                  compact
-                  onFollowChange={onFollowChange}
-                />
-              </div>
-            ))}
-          </div>
-        )}
+  return (
+    <div className="mt-4">
+      <Tabs
+        items={tabItems}
+        value={activeTab}
+        onValueChange={id => setActiveTab(id as TabKey)}
+        idPrefix="social-graph"
+        className="mb-3"
+      />
+      <div className="min-h-[120px]">
+        {(['followers', 'following', 'friends'] as TabKey[]).map(tab => (
+          <TabPanel key={tab} id={tab} when={activeTab} idPrefix="social-graph">
+            {renderUsers(usersByTab[tab], tab)}
+          </TabPanel>
+        ))}
       </div>
     </div>
   );
@@ -506,31 +389,15 @@ export function SocialPanel({ idToken, onMessage }: { idToken: string | null; on
     friendsCount: friends.length,
   } : null;
 
-  const sectionCardStyle: React.CSSProperties = {
-    background: '#ffffff',
-    border: '1px solid #e2e8f0',
-    borderRadius: 8,
-    padding: '1.25rem',
-  };
-
-  const sectionHeaderStyle: React.CSSProperties = {
-    fontSize: '0.75rem',
-    fontWeight: 600,
-    textTransform: 'uppercase',
-    letterSpacing: '0.05em',
-    color: '#64748b',
-    margin: '0 0 0.75rem 0',
-  };
-
   // Suppress unused warning for onMessage — it's accepted as a prop for symmetry
   // with GroupPanel / RoomList but SocialPanel itself does not subscribe to WS events.
   void onMessage;
 
   return (
-    <div style={sectionCardStyle}>
-      <h2 style={sectionHeaderStyle}>Social Profile</h2>
+    <Card padding="lg">
+      <h2 className="mb-3 text-xs font-semibold uppercase tracking-wide text-slate-500">Social Profile</h2>
       {profileLoading && !currentUserProfile ? (
-        <div style={{ padding: 40, textAlign: 'center', color: '#9ca3af', fontSize: 14 }}>
+        <div className="p-10 text-center text-sm text-slate-400">
           Loading profile…
         </div>
       ) : currentUserProfile ? (
@@ -550,10 +417,10 @@ export function SocialPanel({ idToken, onMessage }: { idToken: string | null; on
         </>
       ) : null}
       {formError && (
-        <div style={{ color: '#dc2626', fontSize: 13, marginTop: 6, fontFamily: 'system-ui, -apple-system, sans-serif' }}>
+        <div className="mt-1.5 text-sm text-red-600">
           {formError}
         </div>
       )}
-    </div>
+    </Card>
   );
 }

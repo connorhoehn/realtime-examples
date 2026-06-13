@@ -1,8 +1,24 @@
 // frontend/src/components/GroupPanel.tsx
 //
 // Group management panel. Supports compact mode for narrow sidebar rendering.
+//
+// Migrated to @connorhoehn/ui-components composites (Card / Button / Input /
+// FormField / Chip / Avatar / AvatarGroup / Switch / EmptyState) + bundled
+// Tailwind tokens. Zero inline styles (load-bearing frontend rule).
 
 import { useState } from 'react';
+import {
+  Avatar,
+  AvatarGroup,
+  Button,
+  Card,
+  Chip,
+  EmptyState,
+  FormField,
+  Input,
+  Switch,
+  type ChipTone,
+} from '@connorhoehn/ui-components';
 import { useGroups } from '../hooks/useGroups';
 import type { GroupItem, MemberItem } from '../hooks/useGroups';
 import type { RoomItem } from '../hooks/useRooms';
@@ -20,6 +36,12 @@ interface GroupPanelProps {
   compact?: boolean;
 }
 
+const ROLE_TONE: Record<'owner' | 'admin' | 'member', ChipTone> = {
+  owner: 'success',
+  admin: 'info',
+  member: 'neutral',
+};
+
 // ---------------------------------------------------------------------------
 // CompactGroupRow (sidebar-friendly)
 // ---------------------------------------------------------------------------
@@ -32,23 +54,14 @@ function CompactGroupRow({ group, isSelected, onClick }: {
   return (
     <button
       onClick={onClick}
-      style={{
-        display: 'flex', alignItems: 'center', gap: 6,
-        width: '100%', border: 'none', borderRadius: 5,
-        padding: '6px 8px', cursor: 'pointer',
-        background: isSelected ? '#ede9fe' : 'transparent',
-        color: isSelected ? '#4c1d95' : '#374151',
-        fontWeight: isSelected ? 600 : 400,
-        fontSize: 13, textAlign: 'left',
-        fontFamily: 'system-ui, -apple-system, sans-serif',
-      }}
+      className={`flex w-full cursor-pointer items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-sm ${
+        isSelected ? 'bg-indigo-50 font-semibold text-indigo-700' : 'font-normal text-slate-700'
+      }`}
     >
-      <span style={{ color: isSelected ? '#646cff' : '#94a3b8', fontSize: 12, flexShrink: 0 }}>
+      <span className={`shrink-0 text-xs ${isSelected ? 'text-indigo-600' : 'text-slate-400'}`}>
         {group.visibility === 'private' ? '🔒' : '👥'}
       </span>
-      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}>
-        {group.name}
-      </span>
+      <span className="flex-1 truncate">{group.name}</span>
     </button>
   );
 }
@@ -78,42 +91,32 @@ function CompactCreateGroupForm({ onCreate, onDiscard, loading }: {
   };
 
   return (
-    <form onSubmit={(e) => { void handleSubmit(e); }} style={{ padding: '8px', background: '#f8fafc', borderRadius: 6, border: '1px solid #e2e8f0', margin: '4px 0 8px' }}>
-      <input
-        value={name}
-        onChange={e => setName(e.target.value.slice(0, 50))}
-        placeholder="Group name"
-        maxLength={50}
-        required
-        autoFocus
-        style={{
-          width: '100%', boxSizing: 'border-box',
-          border: '1px solid #d1d5db', borderRadius: 5,
-          padding: '5px 8px', fontSize: 13,
-          fontFamily: 'system-ui, -apple-system, sans-serif',
-          background: '#fff', color: '#0f172a', marginBottom: 6,
-        }}
-      />
-      <div style={{ display: 'flex', gap: 6 }}>
-        <button type="submit" disabled={!name.trim() || loading} style={{
-          flex: 1, height: 28, border: 'none', borderRadius: 5,
-          background: !name.trim() || loading ? '#e2e8f0' : '#646cff',
-          color: !name.trim() || loading ? '#9ca3af' : '#fff',
-          fontSize: 12, fontWeight: 600, cursor: !name.trim() || loading ? 'default' : 'pointer',
-          fontFamily: 'inherit',
-        }}>
+    <form
+      onSubmit={(e) => { void handleSubmit(e); }}
+      className="my-2 rounded-md border border-slate-200 bg-slate-50 p-2"
+    >
+      <FormField label="Group name" error={formError ?? undefined}>
+        {(wiring) => (
+          <Input
+            {...wiring}
+            value={name}
+            onChange={e => setName(e.target.value.slice(0, 50))}
+            placeholder="Group name"
+            maxLength={50}
+            required
+            autoFocus
+            size="sm"
+          />
+        )}
+      </FormField>
+      <div className="mt-2 flex gap-2">
+        <Button type="submit" size="sm" fullWidth disabled={!name.trim() || loading}>
           {loading ? 'Creating…' : 'Create'}
-        </button>
-        <button type="button" onClick={onDiscard} style={{
-          height: 28, padding: '0 8px', border: '1px solid #e2e8f0', borderRadius: 5,
-          background: '#fff', color: '#64748b', fontSize: 12, cursor: 'pointer', fontFamily: 'inherit',
-        }}>
+        </Button>
+        <Button type="button" size="sm" variant="secondary" onClick={onDiscard}>
           Cancel
-        </button>
+        </Button>
       </div>
-      {formError && (
-        <div style={{ color: '#dc2626', fontSize: 11, marginTop: 4 }}>{formError}</div>
-      )}
     </form>
   );
 }
@@ -158,94 +161,69 @@ function CompactGroupDetail({ group, members, rooms, groupId, currentUserId, cre
   };
 
   return (
-    <div style={{ padding: '4px 8px 8px', borderTop: '1px solid #e2e8f0', marginTop: 4 }}>
+    <div className="mt-1 border-t border-slate-200 px-2 pb-2 pt-1">
       {/* Members count + invite */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
-        <span style={{ fontSize: 11, color: '#64748b', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+      <div className="mb-1 flex items-center justify-between">
+        <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">
           Members ({members.length})
         </span>
         {isOwner && (
-          <button onClick={() => setShowInvite(v => !v)} style={{
-            fontSize: 11, color: '#646cff', background: 'none', border: 'none', cursor: 'pointer', fontFamily: 'inherit',
-          }}>
+          <Button variant="ghost" size="sm" className="px-0 text-indigo-600" onClick={() => setShowInvite(v => !v)}>
             + Invite
-          </button>
+          </Button>
         )}
       </div>
 
       {showInvite && (
-        <form onSubmit={(e) => { void handleInvite(e); }} style={{ display: 'flex', gap: 4, marginBottom: 6 }}>
-          <input
+        <form onSubmit={(e) => { void handleInvite(e); }} className="mb-1.5 flex gap-1">
+          <Input
             value={inviteId}
             onChange={e => setInviteId(e.target.value)}
             placeholder="User ID"
-            style={{
-              flex: 1, border: '1px solid #d1d5db', borderRadius: 4,
-              padding: '3px 6px', fontSize: 12, fontFamily: 'inherit',
-              background: '#fff', color: '#0f172a',
-            }}
+            size="sm"
+            className="flex-1"
           />
-          <button type="submit" disabled={!inviteId.trim()} style={{
-            height: 24, padding: '0 8px', border: 'none', borderRadius: 4,
-            background: !inviteId.trim() ? '#e2e8f0' : '#646cff',
-            color: !inviteId.trim() ? '#9ca3af' : '#fff',
-            fontSize: 11, cursor: !inviteId.trim() ? 'default' : 'pointer', fontFamily: 'inherit',
-          }}>
+          <Button type="submit" size="sm" disabled={!inviteId.trim()}>
             Invite
-          </button>
+          </Button>
         </form>
       )}
 
       {/* Member avatars row */}
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginBottom: 8 }}>
-        {members.slice(0, 8).map(m => (
-          <div key={m.userId} title={m.displayName ?? m.userId} style={{
-            width: 24, height: 24, borderRadius: '50%',
-            background: '#e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'center',
-            fontSize: 10, fontWeight: 600, color: '#374151',
-          }}>
-            {(m.displayName ?? m.userId).slice(0, 2).toUpperCase()}
-          </div>
-        ))}
-        {members.length > 8 && (
-          <span style={{ fontSize: 11, color: '#94a3b8', alignSelf: 'center' }}>+{members.length - 8}</span>
+      <div className="mb-2">
+        {members.length > 0 && (
+          <AvatarGroup
+            names={members.map(m => m.displayName ?? m.userId)}
+            maxVisible={8}
+            size={24}
+          />
         )}
       </div>
 
       {/* Group rooms */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
-        <span style={{ fontSize: 11, color: '#64748b', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+      <div className="mb-1 flex items-center justify-between">
+        <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">
           Rooms ({groupRooms.length})
         </span>
         {isOwner && (
-          <button onClick={() => setShowCreateRoom(v => !v)} style={{
-            fontSize: 11, color: '#646cff', background: 'none', border: 'none', cursor: 'pointer', fontFamily: 'inherit',
-          }}>
+          <Button variant="ghost" size="sm" className="px-0 text-indigo-600" onClick={() => setShowCreateRoom(v => !v)}>
             + Room
-          </button>
+          </Button>
         )}
       </div>
 
       {showCreateRoom && (
-        <form onSubmit={(e) => { void handleCreateRoom(e); }} style={{ display: 'flex', gap: 4, marginBottom: 6 }}>
-          <input
+        <form onSubmit={(e) => { void handleCreateRoom(e); }} className="mb-1.5 flex gap-1">
+          <Input
             value={roomName}
             onChange={e => setRoomName(e.target.value.slice(0, 50))}
             placeholder="Room name"
-            style={{
-              flex: 1, border: '1px solid #d1d5db', borderRadius: 4,
-              padding: '3px 6px', fontSize: 12, fontFamily: 'inherit',
-              background: '#fff', color: '#0f172a',
-            }}
+            size="sm"
+            className="flex-1"
           />
-          <button type="submit" disabled={!roomName.trim() || loading} style={{
-            height: 24, padding: '0 8px', border: 'none', borderRadius: 4,
-            background: !roomName.trim() || loading ? '#e2e8f0' : '#646cff',
-            color: !roomName.trim() || loading ? '#9ca3af' : '#fff',
-            fontSize: 11, cursor: !roomName.trim() || loading ? 'default' : 'pointer', fontFamily: 'inherit',
-          }}>
+          <Button type="submit" size="sm" disabled={!roomName.trim() || loading}>
             Create
-          </button>
+          </Button>
         </form>
       )}
 
@@ -253,16 +231,10 @@ function CompactGroupDetail({ group, members, rooms, groupId, currentUserId, cre
         <button
           key={room.roomId}
           onClick={() => onRoomSelect?.(room)}
-          style={{
-            display: 'flex', alignItems: 'center', gap: 6,
-            width: '100%', border: 'none', borderRadius: 5,
-            padding: '5px 8px', cursor: 'pointer',
-            background: 'transparent', color: '#374151',
-            fontSize: 13, textAlign: 'left', fontFamily: 'inherit',
-          }}
+          className="flex w-full cursor-pointer items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-sm text-slate-700"
         >
-          <span style={{ color: '#94a3b8', fontSize: 12 }}>#</span>
-          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{room.name}</span>
+          <span className="text-xs text-slate-400">#</span>
+          <span className="truncate">{room.name}</span>
         </button>
       ))}
     </div>
@@ -270,7 +242,7 @@ function CompactGroupDetail({ group, members, rooms, groupId, currentUserId, cre
 }
 
 // ---------------------------------------------------------------------------
-// Full-size components (unchanged, for non-compact usage)
+// Full-size components (for non-compact usage)
 // ---------------------------------------------------------------------------
 
 function CreateGroupForm({ onCreate, onDiscard, loading }: {
@@ -281,14 +253,6 @@ function CreateGroupForm({ onCreate, onDiscard, loading }: {
   const [name, setName] = useState('');
   const [visibility, setVisibility] = useState<'public' | 'private'>('public');
   const [formError, setFormError] = useState<string | null>(null);
-
-  const inputStyle: React.CSSProperties = {
-    width: '100%', boxSizing: 'border-box',
-    border: '1px solid #d1d5db', borderRadius: 6,
-    padding: '6px 10px', fontSize: 14,
-    fontFamily: 'system-ui, -apple-system, sans-serif',
-    background: '#f9fafb', color: '#0f172a',
-  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -302,44 +266,39 @@ function CreateGroupForm({ onCreate, onDiscard, loading }: {
   };
 
   return (
-    <form onSubmit={(e) => { void handleSubmit(e); }} style={{ marginBottom: 12, padding: '12px', background: '#f8fafc', borderRadius: 8, border: '1px solid #e2e8f0' }}>
-      <div style={{ marginBottom: 12 }}>
-        <label style={{ fontSize: 14, color: '#374151', display: 'block', marginBottom: 4 }}>Group name</label>
-        <input value={name} onChange={e => setName(e.target.value.slice(0, 50))} placeholder="Group name" maxLength={50} required style={inputStyle} />
+    <form
+      onSubmit={(e) => { void handleSubmit(e); }}
+      className="mb-3 rounded-lg border border-slate-200 bg-slate-50 p-3"
+    >
+      <FormField label="Group name" error={formError ?? undefined} className="mb-3">
+        {(wiring) => (
+          <Input
+            {...wiring}
+            value={name}
+            onChange={e => setName(e.target.value.slice(0, 50))}
+            placeholder="Group name"
+            maxLength={50}
+            required
+          />
+        )}
+      </FormField>
+      <div className="mb-4 flex items-center gap-3">
+        <span className="min-w-[42px] text-sm text-slate-700">{visibility === 'public' ? 'Public' : 'Private'}</span>
+        <Switch
+          checked={visibility === 'private'}
+          onChange={checked => setVisibility(checked ? 'private' : 'public')}
+          aria-label="Group visibility"
+        />
+        <span className="text-xs text-slate-400">{visibility === 'public' ? 'Visible to everyone' : 'Invite only'}</span>
       </div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 14 }}>
-        <span style={{ fontSize: 13, color: '#374151', minWidth: 42 }}>{visibility === 'public' ? 'Public' : 'Private'}</span>
-        <button type="button" role="switch" aria-checked={visibility === 'private'}
-          onClick={() => setVisibility(v => v === 'public' ? 'private' : 'public')}
-          style={{
-            position: 'relative', width: 44, height: 24, borderRadius: 12,
-            background: visibility === 'private' ? '#646cff' : '#d1d5db',
-            border: 'none', cursor: 'pointer', padding: 0, transition: 'background 200ms ease', flexShrink: 0,
-          }}>
-          <span style={{
-            position: 'absolute', top: 3, left: visibility === 'private' ? 23 : 3,
-            width: 18, height: 18, borderRadius: '50%', background: '#fff',
-            transition: 'left 200ms ease', boxShadow: '0 1px 3px rgba(0,0,0,0.2)',
-          }} />
-        </button>
-        <span style={{ fontSize: 12, color: '#94a3b8' }}>{visibility === 'public' ? 'Visible to everyone' : 'Invite only'}</span>
-      </div>
-      <div style={{ display: 'flex', gap: 8 }}>
-        <button type="submit" disabled={!name.trim() || loading} style={{
-          flex: 1, height: 36,
-          background: !name.trim() || loading ? '#f1f5f9' : '#646cff',
-          color: !name.trim() || loading ? '#9ca3af' : '#ffffff',
-          border: !name.trim() || loading ? '1px solid #e2e8f0' : 'none',
-          borderRadius: 8, fontSize: 14, fontWeight: 600,
-          cursor: !name.trim() || loading ? 'default' : 'pointer', fontFamily: 'system-ui, -apple-system, sans-serif',
-        }}>
+      <div className="flex gap-2">
+        <Button type="submit" fullWidth disabled={!name.trim() || loading}>
           {loading ? 'Creating…' : 'Create Group'}
-        </button>
-        <button type="button" onClick={onDiscard} style={{ fontSize: 14, color: '#64748b', background: 'none', border: 'none', cursor: 'pointer', fontFamily: 'system-ui, -apple-system, sans-serif' }}>
+        </Button>
+        <Button type="button" variant="ghost" onClick={onDiscard}>
           Cancel
-        </button>
+        </Button>
       </div>
-      {formError && <div style={{ color: '#dc2626', fontSize: 13, marginTop: 6 }}>{formError}</div>}
     </form>
   );
 }
@@ -352,23 +311,40 @@ function GroupCard({ group, currentUserId, isSelected, onSelect, onDelete }: {
   const isOwner = group.ownerId === currentUserId;
 
   return (
-    <div style={{ display: 'flex', alignItems: 'center', height: 56, borderBottom: '1px solid #f1f5f9', cursor: 'pointer' }} onClick={() => onSelect(group.groupId)}>
-      <div style={{ flex: 1, minWidth: 0, paddingRight: 8 }}>
-        <div style={{ fontSize: 16, color: '#0f172a', fontWeight: isSelected ? 600 : 400 }}>{group.name}</div>
-        {group.description && <div style={{ fontSize: 14, color: '#64748b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{group.description}</div>}
+    <div
+      className="flex h-14 cursor-pointer items-center border-b border-slate-100"
+      onClick={() => onSelect(group.groupId)}
+    >
+      <div className="min-w-0 flex-1 pr-2">
+        <div className={`text-base text-slate-900 ${isSelected ? 'font-semibold' : 'font-normal'}`}>{group.name}</div>
+        {group.description && <div className="truncate text-sm text-slate-500">{group.description}</div>}
       </div>
-      <span style={{ fontSize: 12, padding: '2px 8px', borderRadius: 4, background: group.visibility === 'public' ? '#f0fdf4' : '#f1f5f9', color: group.visibility === 'public' ? '#16a34a' : '#64748b', flexShrink: 0, marginRight: 8 }}>
+      <Chip tone={group.visibility === 'public' ? 'success' : 'neutral'} size="sm" className="mr-2 shrink-0">
         {group.visibility}
-      </span>
+      </Chip>
       {isOwner && (
-        <div style={{ flexShrink: 0 }} onClick={e => e.stopPropagation()}>
+        <div className="shrink-0" onClick={e => e.stopPropagation()}>
           {confirmDeleteId === group.groupId ? (
-            <div role="group" aria-label="Confirm delete group" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-              <button onClick={() => setConfirmDeleteId(null)} style={{ fontSize: 12, color: '#64748b', background: 'none', border: '1px solid #e2e8f0', borderRadius: 6, padding: '2px 8px', cursor: 'pointer', fontFamily: 'system-ui, -apple-system, sans-serif' }}>Cancel</button>
-              <button onClick={() => { void onDelete(group.groupId); setConfirmDeleteId(null); }} style={{ fontSize: 12, color: '#ffffff', background: '#dc2626', border: 'none', borderRadius: 6, padding: '2px 8px', cursor: 'pointer', fontFamily: 'system-ui, -apple-system, sans-serif' }}>Delete</button>
+            <div role="group" aria-label="Confirm delete group" className="flex items-center gap-1">
+              <Button size="sm" variant="secondary" onClick={() => setConfirmDeleteId(null)}>Cancel</Button>
+              <Button
+                size="sm"
+                variant="danger-solid"
+                onClick={() => { void onDelete(group.groupId); setConfirmDeleteId(null); }}
+              >
+                Delete
+              </Button>
             </div>
           ) : (
-            <button onClick={() => setConfirmDeleteId(group.groupId)} style={{ fontSize: 12, color: '#dc2626', background: 'none', border: 'none', cursor: 'pointer', padding: '4px 8px', fontFamily: 'system-ui, -apple-system, sans-serif' }} aria-label={`Delete group ${group.name}`}>Delete</button>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="text-red-600"
+              onClick={() => setConfirmDeleteId(group.groupId)}
+              aria-label={`Delete group ${group.name}`}
+            >
+              Delete
+            </Button>
           )}
         </div>
       )}
@@ -381,29 +357,26 @@ function InviteForm({ groupId, onInvite }: { groupId: string; onInvite: (groupId
   const handleSubmit = (e: React.FormEvent) => { e.preventDefault(); if (!userId.trim()) return; void onInvite(groupId, userId.trim()); setUserId(''); };
 
   return (
-    <form onSubmit={handleSubmit} style={{ display: 'flex', gap: 8, marginTop: 8 }}>
-      <input value={userId} onChange={e => setUserId(e.target.value)} placeholder="User ID to invite" style={{ flex: 1, border: '1px solid #d1d5db', borderRadius: 6, padding: '6px 10px', fontSize: 14, fontFamily: 'system-ui, -apple-system, sans-serif', background: '#f9fafb', color: '#0f172a' }} />
-      <button type="submit" disabled={!userId.trim()} style={{ height: 36, padding: '0 12px', background: !userId.trim() ? '#f1f5f9' : '#646cff', color: !userId.trim() ? '#9ca3af' : '#ffffff', border: !userId.trim() ? '1px solid #e2e8f0' : 'none', borderRadius: 8, fontSize: 14, fontWeight: 600, cursor: !userId.trim() ? 'default' : 'pointer', fontFamily: 'system-ui, -apple-system, sans-serif' }}>Invite</button>
+    <form onSubmit={handleSubmit} className="mt-2 flex gap-2">
+      <Input
+        value={userId}
+        onChange={e => setUserId(e.target.value)}
+        placeholder="User ID to invite"
+        className="flex-1"
+      />
+      <Button type="submit" disabled={!userId.trim()}>Invite</Button>
     </form>
   );
 }
 
 function MemberList({ members }: { members: MemberItem[] }) {
-  const roleBadgeStyle = (role: 'owner' | 'admin' | 'member'): React.CSSProperties => {
-    if (role === 'owner') return { background: '#f0fdf4', color: '#16a34a', fontSize: 12, padding: '2px 8px', borderRadius: 4 };
-    if (role === 'admin') return { background: '#eff6ff', color: '#3b82f6', fontSize: 12, padding: '2px 8px', borderRadius: 4 };
-    return { background: '#f1f5f9', color: '#64748b', fontSize: 12, padding: '2px 8px', borderRadius: 4 };
-  };
-
   return (
-    <div style={{ maxHeight: 200, overflowY: 'auto', marginTop: 8, borderTop: '1px solid #e2e8f0' }}>
+    <div className="mt-2 max-h-52 overflow-y-auto border-t border-slate-200">
       {members.map(member => (
-        <div key={member.userId} style={{ display: 'flex', alignItems: 'center', gap: 8, height: 48, borderBottom: '1px solid #f1f5f9' }}>
-          <div style={{ width: 32, height: 32, borderRadius: '50%', background: '#e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 600, color: '#374151', flexShrink: 0 }}>
-            {(member.displayName ?? member.userId).slice(0, 2).toUpperCase()}
-          </div>
-          <div style={{ flex: 1, fontSize: 16, color: '#0f172a' }}>{member.displayName ?? member.userId}</div>
-          <span style={roleBadgeStyle(member.role)}>{member.role}</span>
+        <div key={member.userId} className="flex h-12 items-center gap-2 border-b border-slate-100">
+          <Avatar name={member.displayName ?? member.userId} size={32} />
+          <div className="flex-1 text-base text-slate-900">{member.displayName ?? member.userId}</div>
+          <Chip tone={ROLE_TONE[member.role]} size="sm">{member.role}</Chip>
         </div>
       ))}
     </div>
@@ -427,31 +400,44 @@ function GroupRoomList({ rooms, groupId, selectedGroupRole, createGroupRoom, onR
     setShowCreateForm(false);
   };
 
+  const canManage = selectedGroupRole === 'owner' || selectedGroupRole === 'admin';
+
   return (
-    <div style={{ marginTop: 12 }}>
-      <h3 style={{ fontSize: '0.75rem', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#64748b', margin: '0 0 8px 0' }}>GROUP ROOMS</h3>
-      {(selectedGroupRole === 'owner' || selectedGroupRole === 'admin') && (
+    <div className="mt-3">
+      <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Group Rooms</h3>
+      {canManage && (
         showCreateForm ? (
-          <form onSubmit={handleCreateRoom} style={{ marginBottom: 8, padding: '12px', background: '#f8fafc', borderRadius: 8, border: '1px solid #e2e8f0' }}>
-            <div style={{ display: 'flex', gap: 8 }}>
-              <input value={roomName} onChange={e => setRoomName(e.target.value.slice(0, 50))} placeholder="Room name" maxLength={50} required style={{ flex: 1, border: '1px solid #d1d5db', borderRadius: 6, padding: '6px 10px', fontSize: 14, fontFamily: 'system-ui, -apple-system, sans-serif', background: '#f9fafb', color: '#0f172a' }} />
-              <button type="submit" disabled={!roomName.trim() || loading} style={{ height: 36, padding: '0 12px', background: !roomName.trim() || loading ? '#f1f5f9' : '#646cff', color: !roomName.trim() || loading ? '#9ca3af' : '#ffffff', border: !roomName.trim() || loading ? '1px solid #e2e8f0' : 'none', borderRadius: 8, fontSize: 14, fontWeight: 600, cursor: !roomName.trim() || loading ? 'default' : 'pointer', fontFamily: 'system-ui, -apple-system, sans-serif' }}>
+          <form onSubmit={handleCreateRoom} className="mb-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
+            <div className="flex gap-2">
+              <Input
+                value={roomName}
+                onChange={e => setRoomName(e.target.value.slice(0, 50))}
+                placeholder="Room name"
+                maxLength={50}
+                required
+                className="flex-1"
+              />
+              <Button type="submit" disabled={!roomName.trim() || loading}>
                 {loading ? 'Creating…' : 'Create Room'}
-              </button>
-              <button type="button" onClick={() => setShowCreateForm(false)} style={{ fontSize: 14, color: '#64748b', background: 'none', border: 'none', cursor: 'pointer', fontFamily: 'system-ui, -apple-system, sans-serif' }}>Cancel</button>
+              </Button>
+              <Button type="button" variant="ghost" onClick={() => setShowCreateForm(false)}>Cancel</Button>
             </div>
           </form>
         ) : (
-          <button onClick={() => setShowCreateForm(true)} style={{ width: '100%', height: 36, marginBottom: 8, background: '#646cff', color: '#ffffff', border: 'none', borderRadius: 8, fontSize: 14, fontWeight: 600, cursor: 'pointer', fontFamily: 'system-ui, -apple-system, sans-serif' }}>Create Room</button>
+          <Button fullWidth className="mb-2" onClick={() => setShowCreateForm(true)}>Create Room</Button>
         )
       )}
       {groupRooms.length === 0 ? (
-        <div style={{ fontSize: 14, color: '#9ca3af', padding: '8px 0' }}>No rooms in this group yet.</div>
+        <div className="py-2 text-sm text-slate-400">No rooms in this group yet.</div>
       ) : (
         groupRooms.map(room => (
-          <div key={room.roomId} onClick={() => onRoomSelect?.(room)} style={{ display: 'flex', alignItems: 'center', height: 48, borderBottom: '1px solid #f1f5f9', cursor: 'pointer', paddingRight: 8 }}>
-            <div style={{ flex: 1, fontSize: 16, color: '#0f172a' }}>{room.name}</div>
-            <span style={{ background: '#eff6ff', color: '#3b82f6', fontSize: 12, padding: '2px 8px', borderRadius: 4 }}>group</span>
+          <div
+            key={room.roomId}
+            onClick={() => onRoomSelect?.(room)}
+            className="flex h-12 cursor-pointer items-center border-b border-slate-100 pr-2"
+          >
+            <div className="flex-1 text-base text-slate-900">{room.name}</div>
+            <Chip tone="info" size="sm">group</Chip>
           </div>
         ))
       )}
@@ -500,18 +486,16 @@ export function GroupPanel({ idToken, rooms, createGroupRoom, onRoomSelect, room
     const selectedGroup = selectedGroupId ? groups.find(g => g.groupId === selectedGroupId) : null;
 
     return (
-      <div style={{ padding: '8px 8px 0' }}>
-        <button
+      <div className="px-2 pt-2">
+        <Button
+          variant="ghost"
+          size="sm"
+          fullWidth
+          className="justify-start text-indigo-600"
           onClick={() => setShowCreateForm(prev => !prev)}
-          style={{
-            width: '100%', textAlign: 'left', padding: '5px 8px',
-            background: 'none', border: 'none', cursor: 'pointer',
-            fontSize: 12, color: '#646cff', fontWeight: 600,
-            fontFamily: 'system-ui, -apple-system, sans-serif', borderRadius: 4,
-          }}
         >
           + New Group
-        </button>
+        </Button>
         {showCreateForm && (
           <CompactCreateGroupForm
             onCreate={handleCreateGroup}
@@ -521,9 +505,9 @@ export function GroupPanel({ idToken, rooms, createGroupRoom, onRoomSelect, room
         )}
         <div>
           {loading && groups.length === 0 ? (
-            <div style={{ padding: '8px', color: '#94a3b8', fontSize: 12, textAlign: 'center' }}>Loading…</div>
+            <div className="p-2 text-center text-xs text-slate-400">Loading…</div>
           ) : groups.length === 0 ? (
-            <div style={{ padding: '12px 8px', color: '#94a3b8', fontSize: 12 }}>No groups yet</div>
+            <div className="px-2 py-3 text-xs text-slate-400">No groups yet</div>
           ) : (
             groups.map(group => (
               <CompactGroupRow
@@ -559,15 +543,15 @@ export function GroupPanel({ idToken, rooms, createGroupRoom, onRoomSelect, room
     : 'member';
 
   return (
-    <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 8, padding: '1.25rem' }}>
-      <h2 style={{ fontSize: '0.75rem', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#64748b', margin: '0 0 0.75rem 0' }}>Groups</h2>
+    <Card padding="lg">
+      <h2 className="mb-3 text-xs font-semibold uppercase tracking-wide text-slate-500">Groups</h2>
 
-      <div style={{ maxHeight: 320, overflowY: 'auto', marginBottom: 12 }}>
+      <div className="mb-3 max-h-80 overflow-y-auto">
         {groups.length === 0 ? (
-          <div style={{ padding: '16px 0', textAlign: 'center' }}>
-            <div style={{ fontSize: 14, fontWeight: 600, color: '#374151', marginBottom: 4 }}>No groups yet</div>
-            <div style={{ fontSize: 14, color: '#9ca3af' }}>Create a group or join a public one.</div>
-          </div>
+          <EmptyState
+            title="No groups yet"
+            description="Create a group or join a public one."
+          />
         ) : (
           groups.map(group => (
             <GroupCard key={group.groupId} group={group} currentUserId={currentUserId} isSelected={selectedGroupId === group.groupId} onSelect={handleSelectGroup} onDelete={deleteGroup} />
@@ -576,7 +560,7 @@ export function GroupPanel({ idToken, rooms, createGroupRoom, onRoomSelect, room
       </div>
 
       {selectedGroupId && (
-        <div style={{ marginBottom: 12 }}>
+        <div className="mb-3">
           <MemberList members={members} />
           {(selectedGroupRole === 'owner' || selectedGroupRole === 'admin') && (
             <InviteForm groupId={selectedGroupId} onInvite={inviteUser} />
@@ -585,13 +569,10 @@ export function GroupPanel({ idToken, rooms, createGroupRoom, onRoomSelect, room
         </div>
       )}
 
-      <button
-        onClick={() => setShowCreateForm(prev => !prev)}
-        style={{ width: '100%', height: 36, marginBottom: showCreateForm ? 8 : 0, background: '#646cff', color: '#ffffff', border: 'none', borderRadius: 8, fontSize: 14, fontWeight: 600, cursor: 'pointer', fontFamily: 'system-ui, -apple-system, sans-serif' }}
-      >
+      <Button fullWidth className={showCreateForm ? 'mb-2' : ''} onClick={() => setShowCreateForm(prev => !prev)}>
         {showCreateForm ? 'Cancel' : 'Create Group'}
-      </button>
+      </Button>
       {showCreateForm && <CreateGroupForm onCreate={handleCreateGroup} onDiscard={() => setShowCreateForm(false)} loading={loading} />}
-    </div>
+    </Card>
   );
 }
