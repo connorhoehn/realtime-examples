@@ -57,4 +57,18 @@ describe('getGatewayConfig', () => {
     vi.stubEnv('VITE_WS_URL', '');
     expect(() => getGatewayConfig()).toThrow(/VITE_WS_URL/);
   });
+
+  // Cell phase-2 client-side discovery: VITE_CELL_RESOLVER_URL is optional and
+  // MUST default to undefined (back-compat — unset behaves exactly like today).
+  it('cellResolverUrl is undefined when VITE_CELL_RESOLVER_URL is unset/empty', () => {
+    vi.stubEnv('VITE_WS_URL', 'ws://localhost:9090');
+    vi.stubEnv('VITE_CELL_RESOLVER_URL', '');
+    expect(getGatewayConfig().cellResolverUrl).toBeUndefined();
+  });
+
+  it('returns cellResolverUrl (trimmed) when VITE_CELL_RESOLVER_URL is set', () => {
+    vi.stubEnv('VITE_WS_URL', 'ws://localhost:9090');
+    vi.stubEnv('VITE_CELL_RESOLVER_URL', '  http://cell-router:8088  ');
+    expect(getGatewayConfig().cellResolverUrl).toBe('http://cell-router:8088');
+  });
 });

@@ -16,11 +16,20 @@ export function getGatewayConfig(): GatewayConfig {
   const cognitoToken = (import.meta.env.VITE_COGNITO_TOKEN as string | undefined) ?? '';
   const defaultChannel = (import.meta.env.VITE_DEFAULT_CHANNEL as string | undefined) ?? 'general';
 
+  // Optional cell-router base URL. When set, the client resolves its owning
+  // cell via the cell-router before connecting (cell phase-2 discovery). When
+  // unset/empty, behaviour is byte-identical to today: the static VITE_WS_URL
+  // is used directly. An empty string is normalised to undefined so a blank
+  // env entry is treated as "unset" (back-compat is mandatory).
+  const rawResolver = import.meta.env.VITE_CELL_RESOLVER_URL as string | undefined;
+  const cellResolverUrl =
+    rawResolver && rawResolver.trim() !== '' ? rawResolver.trim() : undefined;
+
   if (!wsUrl) {
     throw new Error(
       'Missing VITE_WS_URL. Copy frontend/.env.example to frontend/.env and fill in the WebSocket URL.'
     );
   }
 
-  return { wsUrl, cognitoToken, defaultChannel };
+  return { wsUrl, cognitoToken, defaultChannel, cellResolverUrl };
 }

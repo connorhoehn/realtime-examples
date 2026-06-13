@@ -8,6 +8,7 @@ import { useCursors } from '../hooks/useCursors';
 import { useCRDT } from '@connorhoehn/realtime-modules/client';
 import { useReactions } from '../hooks/useReactions';
 import { useActivityBus } from '../hooks/useActivityBus';
+import { useCellDiscovery } from '../hooks/useCellDiscovery';
 import { getGatewayConfig } from '../config/gateway';
 import { LoginForm } from '../components/LoginForm';
 import { SignupForm } from '../components/SignupForm';
@@ -189,7 +190,45 @@ export function App() {
   // auth.idToken is guaranteed non-null here (status === 'authenticated').
   const authenticatedConfig = { ...config, cognitoToken: auth.idToken! };
 
-  return <GatewayDemo config={authenticatedConfig} auth={auth} />;
+  // Cell phase-2 GATE #1: resolve the owning cell BEFORE connecting. When
+  // VITE_CELL_RESOLVER_URL is set, <CellResolvedGatewayDemo> asks the
+  // cell-router which cell owns this user's org and connects directly to it;
+  // when unset, it is a transparent pass-through (static VITE_WS_URL).
+  return <CellResolvedGatewayDemo config={authenticatedConfig} auth={auth} />;
+}
+
+/**
+ * Resolves the owning cell's WebSocket url via the cell-router (using the
+ * existing socket-provider `url` channel — config.wsUrl), then renders the
+ * gateway with that resolved url. Shows a brief connecting state while the
+ * router answers. Back-compat: with no resolver configured this resolves
+ * synchronously to the static url and renders <GatewayDemo> immediately.
+ */
+function CellResolvedGatewayDemo({
+  config,
+  auth,
+}: {
+  config: ReturnType<typeof getGatewayConfig>;
+  auth: UseAuthReturn;
+}) {
+  const discovery = useCellDiscovery({
+    cellResolverUrl: config.cellResolverUrl,
+    staticWsUrl: config.wsUrl,
+    idToken: auth.idToken,
+  });
+
+  if (discovery.status === 'resolving') {
+    return (
+      <div style={{ fontFamily: 'monospace', padding: '2rem', color: '#6b7280' }}>
+        Connecting to your cell...
+      </div>
+    );
+  }
+
+  // Hand the resolved cell url to the socket layer via the EXISTING wsUrl
+  // channel (useWebSocket reads config.wsUrl → library `url` prop).
+  const resolvedConfig = { ...config, wsUrl: discovery.wsUrl };
+  return <GatewayDemo config={resolvedConfig} auth={auth} />;
 }
 
 function GatewayDemo({

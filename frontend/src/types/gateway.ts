@@ -66,7 +66,21 @@ export interface PipelineEventFrame extends GatewayMessage {
 
 /** Runtime configuration read from env vars */
 export interface GatewayConfig {
+  /**
+   * The WebSocket endpoint the client connects to. In single-cell (Phase-0)
+   * deployments this is the static `VITE_WS_URL`. In Phase-2 cell deployments
+   * this is the cell-router-resolved `wsUrl` for the owning cell (see
+   * {@link resolveCell}); callers spread the resolved url over this config
+   * before mounting the socket provider.
+   */
   wsUrl: string;
   cognitoToken: string;
   defaultChannel: string;
+  /**
+   * Optional cell-router base URL (from `VITE_CELL_RESOLVER_URL`). When set,
+   * the client resolves its owning cell via `GET ${cellResolverUrl}/cell`
+   * before connecting (cell phase-2 client-side discovery). When UNSET,
+   * behaviour is byte-identical to single-cell: connect straight to `wsUrl`.
+   */
+  cellResolverUrl?: string;
 }
