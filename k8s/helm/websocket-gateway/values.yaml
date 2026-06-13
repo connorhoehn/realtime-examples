@@ -184,6 +184,29 @@ dynamodb:
   image: amazon/dynamodb-local:latest
   port: 8000
 
+# ── Cell architecture (Phase 1 — bulkhead stamping) ──────────────────
+# See .agent/CELL-ARCHITECTURE-DESIGN-2026-06-13.md. A "cell" is one full
+# shape-2 deployment (this chart) owning a shard of orgs, with its OWN
+# release-scoped redis + dynamodb (the bulkhead — cells share nothing).
+#
+# When cellId is set (non-empty):
+#   - every rendered resource gets a `cell: <cellId>` label (via the common
+#     labels helper in _helpers.tpl), and
+#   - the gateway container gets a `CELL_ID=<cellId>` env var (so
+#     observability/metrics can slice per cell; the gateway code reads it
+#     later — see "code-side follow-up" in the cell design doc).
+#
+# Empty cellId (the default) = today's behaviour, byte-identical render:
+# NO cell label, NO CELL_ID env. Existing single-cell deploys are unchanged.
+#
+# To stamp N cells: deploy N separate releases in N namespaces, each with a
+# distinct cellId overlay (values-cell-a.yaml / values-cell-b.yaml). Because
+# the chart names all resources off `websocket-gateway.fullname` (release-name
+# based), each release gets its own fullname-prefixed redis + dynamodb — the
+# isolation is automatic. See the cell overlays for exact deploy commands.
+cell:
+  cellId: ""
+
 # Shared local-services mode (see .planning/SHARED-SERVICES-MIGRATION.md).
 # When enabled, the chart skips deploying its own redis + dynamodb pods
 # and instead renders ExternalName Service objects with the same names,

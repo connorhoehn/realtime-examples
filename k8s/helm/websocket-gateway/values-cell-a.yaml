@@ -1,0 +1,92 @@
+# =============================================================================
+# Cell A — example cell overlay (cell-architecture Phase 1, 2026-06-13)
+# =============================================================================
+# A "cell" is ONE full shape-2 deployment owning a shard of orgs, with its own
+# release-scoped redis + dynamodb (the bulkhead — cells share nothing). See
+# .agent/CELL-ARCHITECTURE-DESIGN-2026-06-13.md (Phase 1 + "a cell = one
+# shape-2 deployment").
+#
+# This overlay STACKS ON TOP OF the proven cell internals:
+#   values.yaml            (base)  -> values-eks-shape2.yaml (cell internals)
+#   -> values-cell-a.yaml  (this)  : distinct cellId + #18 capacity settings
+#
+# -----------------------------------------------------------------------------
+# 2-cell deploy (two separate releases, two separate namespaces)
+# -----------------------------------------------------------------------------
+# Each cell is its OWN helm release in its OWN namespace. Because the chart
+# names every resource off `websocket-gateway.fullname` (= release-name based),
+# cell-a's redis/dynamodb/services/deployments are all prefixed `cell-a-...`
+# and cell-b's are prefixed `cell-b-...` — they CANNOT collide and share no
+# backing store. That release-scoping IS the bulkhead.
+#
+#   # --- Cell A ---
+#   helm upgrade --install cell-a k8s/helm/websocket-gateway \
+#     --kube-context arn:aws:eks:us-east-1:123456789012:cluster/sfu-dev \
+#     -n cell-a --create-namespace \
+#     -f k8s/helm/websocket-gateway/values.yaml \
+#     -f k8s/helm/websocket-gateway/values-eks-shape2.yaml \
+#     -f k8s/helm/websocket-gateway/values-cell-a.yaml \
+#     --set gateway.image.tag=<git-sha-or-ECR-tag>
+#
+#   # --- Cell B ---
+#   helm upgrade --install cell-b k8s/helm/websocket-gateway \
+#     --kube-context arn:aws:eks:us-east-1:123456789012:cluster/sfu-dev \
+#     -n cell-b --create-namespace \
+#     -f k8s/helm/websocket-gateway/values.yaml \
+#     -f k8s/helm/websocket-gateway/values-eks-shape2.yaml \
+#     -f k8s/helm/websocket-gateway/values-cell-b.yaml \
+#     --set gateway.image.tag=<git-sha-or-ECR-tag>
+#
+# Per-cell ECR image tag: pass `--set gateway.image.tag=<tag>` per release.
+# Cells can run DIFFERENT tags (e.g. canary one cell first) precisely because
+# they are independent releases — that independence is the point.
+#
+# NOTE: values-eks-shape2.yaml hardcodes the init-dynamodb configmap name and
+# the dynamodb endpoint as `wsg-discovery-websocket-gateway-...` (helm template
+# funcs aren't available in values files). For a real multi-cell deploy those
+# two literals must be re-pointed per release (`cell-a-websocket-gateway-...` /
+# `cell-b-websocket-gateway-...`). Tracked as a follow-up below; for the
+# `helm template` isolation proof (which doesn't run the init container) the
+# release-scoped Deployment/Service/Redis/DDB names already prove the bulkhead.
+# =============================================================================
+
+# Cell identity — stamps `cell: cell-a` onto every resource + CELL_ID=cell-a
+# on the gateway container (observability slices per cell; code reads it later).
+cell:
+  cellId: cell-a
+
+gateway:
+  # ---- #18 capacity settings (retied defaults) ----
+  resources:
+    limits:
+      # Finding #10/#12/#18: NO CPU limit — burstable on purpose. The 500m CFS
+      # quota was the dominant latency driver and removing it raises (does not
+      # eliminate) the saturation threshold. Let the scheduler arbitrate via
+      # requests. Overrides the shape-2 overlay's 500m limit.
+      cpu: null
+      memory: 1Gi
+    requests:
+      cpu: 500m
+      memory: 512Mi
+  env:
+    # ---- capacity / overload protection (EKS findings #12/#15/#18) ----
+    # Coalescer ON: cut p95 94% under CPU contention at N>1 replicas.
+    WSG_COALESCE_FANOUT: "true"
+    # Egress shedding ON: drops latest-wins frames once a socket's
+    # bufferedAmount passes the 256 KiB code-default watermark (finding #12).
+    WSG_EGRESS_SHEDDING: "true"
+    # Send-admission ON: node-wide token bucket on lossless publishes
+    # (chat/crdt) — returns structured SEND_REJECTED_OVERLOAD before fanout.
+    WSG_SEND_ADMISSION: "true"
+    # Admission rate retied to 200/s/node (finding #18: 300/s/node still
+    # over-admitted into a liveness-starvation cascade; 200 keeps admitted
+    # work below the loop-starvation threshold). Matches the code default
+    # SEND_ADMISSION_RATE_FRAMES_PER_SEC=200 — set explicitly for clarity.
+    WSG_SEND_ADMISSION_RATE: "200"
+    # MAX_TOTAL_CONNECTIONS retied to the MEASURED wall region (finding
+    # #18(b): 2000 was ~30x too high vs the measured ~60-70-clients/half-core
+    # knee). 200 is generous headroom over the wall while keeping the
+    # connection-saturation readiness tier (85%/70% watermarks) meaningful —
+    # it marks the pod NotReady well before the cascade, which is the #18(a)
+    # cascade-breaker (per-pod readiness, not per-frame admission).
+    MAX_TOTAL_CONNECTIONS: "200"

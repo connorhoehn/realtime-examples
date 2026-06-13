@@ -1,0 +1,54 @@
+# =============================================================================
+# Cell B — example cell overlay (cell-architecture Phase 1, 2026-06-13)
+# =============================================================================
+# Identical cell internals to cell-a; the ONLY differences are the cellId and
+# the release/namespace it is deployed under. See values-cell-a.yaml for the
+# full 2-cell deploy commands + per-cell ECR image tag arg, and
+# .agent/CELL-ARCHITECTURE-DESIGN-2026-06-13.md for the cell model.
+#
+# Stack order:
+#   values.yaml -> values-eks-shape2.yaml -> values-cell-b.yaml
+#
+# Deploy as its OWN release in its OWN namespace (bulkhead): resources are
+# named off `websocket-gateway.fullname` (release-name based), so cell-b's
+# redis/dynamodb/services/deployments are all `cell-b-...` prefixed and cannot
+# collide with cell-a's `cell-a-...` resources — separate backing stores,
+# nothing shared cross-cell.
+#
+#   helm upgrade --install cell-b k8s/helm/websocket-gateway \
+#     --kube-context arn:aws:eks:us-east-1:123456789012:cluster/sfu-dev \
+#     -n cell-b --create-namespace \
+#     -f k8s/helm/websocket-gateway/values.yaml \
+#     -f k8s/helm/websocket-gateway/values-eks-shape2.yaml \
+#     -f k8s/helm/websocket-gateway/values-cell-b.yaml \
+#     --set gateway.image.tag=<git-sha-or-ECR-tag>
+# =============================================================================
+
+# Cell identity — stamps `cell: cell-b` onto every resource + CELL_ID=cell-b
+# on the gateway container.
+cell:
+  cellId: cell-b
+
+gateway:
+  # ---- #18 capacity settings (retied defaults) — identical to cell-a ----
+  resources:
+    limits:
+      # NO CPU limit — burstable (finding #10/#12/#18). Overrides shape-2's 500m.
+      cpu: null
+      memory: 1Gi
+    requests:
+      cpu: 500m
+      memory: 512Mi
+  env:
+    # Coalescer ON (finding #12): p95 -94% under CPU contention at N>1.
+    WSG_COALESCE_FANOUT: "true"
+    # Egress shedding ON (finding #12): latest-wins drop past 256 KiB watermark.
+    WSG_EGRESS_SHEDDING: "true"
+    # Send-admission ON (finding #15): structured backpressure on lossless sends.
+    WSG_SEND_ADMISSION: "true"
+    # Admission rate retied to 200/s/node (finding #18 cascade fix).
+    WSG_SEND_ADMISSION_RATE: "200"
+    # MAX_TOTAL_CONNECTIONS retied to the measured wall region (finding #18(b);
+    # 2000 was ~30x too high). Keeps the 85%/70% readiness saturation tier
+    # meaningful as the #18(a) cascade-breaker.
+    MAX_TOTAL_CONNECTIONS: "200"

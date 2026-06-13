@@ -14,3 +14,12 @@ data:
   # PIPELINE_PUBSUB_MODE=redis (matches configmap-platform-api.yaml).
   REDIS_URL: redis://{{ include "websocket-gateway.fullname" . }}-redis:{{ .Values.redis.port }}
   DYNAMODB_ENDPOINT: http://{{ include "websocket-gateway.fullname" . }}-dynamodb:{{ .Values.dynamodb.port }}
+  {{- with .Values.cell }}
+  {{- if .cellId }}
+  # Cell-architecture Phase 1: identifies which cell this gateway belongs to.
+  # Consumed by observability/metrics to slice per cell (code side reads it
+  # later — see .agent/CELL-ARCHITECTURE-DESIGN-2026-06-13.md). Emitted only
+  # when cell.cellId is set, so non-cell deploys render byte-identically.
+  CELL_ID: {{ .cellId | quote }}
+  {{- end }}
+  {{- end }}
