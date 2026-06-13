@@ -43,7 +43,15 @@ export type FileUploadStatus =
     | 'failed';    // server-side failure
 
 export interface FileUploadRow {
-    uploadId: string;
+    uploadId: string;       // SERVER-minted unguessable token (storage key)
+    /**
+     * Client-supplied correlation id from the request-upload frame. The
+     * useFileUpload hook keys its in-flight upload state (urlWaiters / patch)
+     * by THIS id, so every push frame back to the hook must echo it as `id`.
+     * Decoupled from `uploadId` (the storage key) by the server-mint fix:
+     * the client no longer controls the storage key, only this correlation id.
+     */
+    correlationId?: string;
     channel: string;
     uploader: string;       // authed userId (or 'anonymous' under SKIP_AUTH)
     filename: string;
@@ -79,6 +87,7 @@ export class FileUploadMetadataRepository {
             createdAt: s(createdAt),
             ttl: n(ttl),
         };
+        if (row.correlationId) item.correlationId = s(row.correlationId);
         if (row.contentType) item.contentType = s(row.contentType);
         if (row.metadata && Object.keys(row.metadata).length > 0) {
             item.metadata = s(JSON.stringify(row.metadata));
@@ -138,6 +147,7 @@ export class FileUploadMetadataRepository {
         }
         return {
             uploadId: item.uploadId?.S ?? '',
+            ...(item.correlationId?.S ? { correlationId: item.correlationId.S } : {}),
             channel: item.channel?.S ?? '',
             uploader: item.uploader?.S ?? '',
             filename: item.filename?.S ?? '',

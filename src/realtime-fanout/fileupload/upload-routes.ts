@@ -37,6 +37,14 @@ export interface UploadRouteDeps {
         warn?: (...args: unknown[]) => void;
         error?: (...args: unknown[]) => void;
     };
+    /**
+     * Channel-membership predicate for the GET download authz check. Returns
+     * true when `userId` is currently a member of `channel` (any live local
+     * client of that user is subscribed). Optional: when omitted, GET falls
+     * back to uploader-only access (fail-closed for non-owners). server.ts
+     * wires this off the message-router's channel subscriber set.
+     */
+    isChannelMember?: (userId: string, channel: string) => boolean | Promise<boolean>;
 }
 
 const UPLOAD_PREFIX = '/api/uploads/';
@@ -144,17 +152,25 @@ export async function handleUploadPut(
 
 /**
  * GET /api/uploads/:uploadId — stream the stored blob back.
- * Assumes bearer-token validation already passed (any authed user in the
- * channel may download; this is the channel-shared-asset model — the
- * downloadUrl is broadcast to the whole channel on complete).
+ * Assumes bearer-token validation already populated `authedUserId`.
+ *
+ * AUTHZ: the caller must be EITHER the uploader OR a current member of the
+ * upload's channel (the channel-shared-asset model — the downloadUrl is
+ * broadcast to the whole channel on complete, so members are entitled). Any
+ * other authed user is denied. Before this check the route returned the blob
+ * to ANY authed user who knew/guessed the id — combined with the old
+ * client-chosen id that was a trivial IDOR. Under SKIP_AUTH the uploader is
+ * 'anonymous' and authedUserId is 'anonymous' too, so the check is a no-op.
  *
  *   200 → blob bytes with stored Content-Type + Content-Disposition
+ *   403 → authed but neither uploader nor channel member
  *   404 → no metadata row, or blob missing on disk
  */
 export async function handleUploadGet(
     _req: http.IncomingMessage,
     res: http.ServerResponse,
     uploadId: string,
+    authedUserId: string,
     deps: UploadRouteDeps,
     corsHeaders: Record<string, string> = {},
 ): Promise<void> {
@@ -169,6 +185,23 @@ export async function handleUploadGet(
     if (!row || (row.status !== 'uploaded' && row.status !== 'completed')) {
         writeJson(res, 404, { error: { code: 'UPLOAD_NOT_FOUND', message: 'no downloadable upload for this id' } }, corsHeaders);
         return;
+    }
+
+    // Authz: uploader OR channel member. 'anonymous' (SKIP_AUTH dev) bypasses.
+    if (authedUserId !== 'anonymous' && row.uploader !== authedUserId) {
+        let isMember = false;
+        if (deps.isChannelMember) {
+            try {
+                isMember = await Promise.resolve(deps.isChannelMember(authedUserId, row.channel));
+            } catch (err: unknown) {
+                deps.logger.warn?.('[upload-routes] isChannelMember check failed', { uploadId, error: err instanceof Error ? err.message : String(err) });
+                isMember = false;
+            }
+        }
+        if (!isMember) {
+            writeJson(res, 403, { error: { code: 'FORBIDDEN', message: 'not permitted to download this upload' } }, corsHeaders);
+            return;
+        }
     }
 
     const stream = deps.blobStore.createReadStream(uploadId);

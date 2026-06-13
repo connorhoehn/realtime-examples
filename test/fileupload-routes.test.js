@@ -130,9 +130,9 @@ describe('PUT → GET roundtrip', () => {
         expect(row.size).toBe(11);
         expect(row.contentType).toBe('text/plain');
 
-        // GET
+        // GET — as the uploader (alice).
         const getRes = makeRes();
-        await handleUploadGet({ headers: {} }, getRes, 'up-1', deps);
+        await handleUploadGet({ headers: {} }, getRes, 'up-1', 'alice', deps);
         await waitFinish(getRes);
 
         expect(getRes.statusCode).toBe(200);
@@ -197,20 +197,70 @@ describe('GET guards', () => {
     test('unknown id → 404', async () => {
         const deps = makeDeps({});
         const res = makeRes();
-        await handleUploadGet({ headers: {} }, res, 'ghost', deps);
+        await handleUploadGet({ headers: {} }, res, 'ghost', 'alice', deps);
         await waitFinish(res);
         expect(res.statusCode).toBe(404);
     });
 
-    test('row exists but blob missing on disk → 404', async () => {
+    test('row exists but blob missing on disk → 404 (for the uploader)', async () => {
         const deps = makeDeps({
             'up-m': { uploadId: 'up-m', channel: 'room-1', uploader: 'alice', filename: 'f', size: 3, status: 'uploaded' },
         });
         const res = makeRes();
-        await handleUploadGet({ headers: {} }, res, 'up-m', deps);
+        await handleUploadGet({ headers: {} }, res, 'up-m', 'alice', deps);
         await waitFinish(res);
         expect(res.statusCode).toBe(404);
         expect(res.json().error.code).toBe('BLOB_NOT_FOUND');
+    });
+});
+
+describe('GET authorization (IDOR closure)', () => {
+    // Seed an uploaded row + a real blob so a permitted caller would get 200.
+    async function seededDeps(extra = {}) {
+        const deps = makeDeps({
+            'up-z': { uploadId: 'up-z', channel: 'room-1', uploader: 'alice', filename: 'doc.txt', size: 5, status: 'uploaded', contentType: 'text/plain' },
+        });
+        Object.assign(deps, extra);
+        await deps.blobStore.putStream('up-z', Readable.from([Buffer.from('hello')]), 1024);
+        await deps.metadataRepo.updateStatus('up-z', 'uploaded', { size: 5, contentType: 'text/plain' });
+        return deps;
+    }
+
+    test('a non-uploader who is NOT a channel member is denied (403)', async () => {
+        // No isChannelMember predicate wired → fail-closed for non-owners.
+        const deps = await seededDeps();
+        const res = makeRes();
+        await handleUploadGet({ headers: {} }, res, 'up-z', 'mallory', deps);
+        await waitFinish(res);
+        expect(res.statusCode).toBe(403);
+        expect(res.json().error.code).toBe('FORBIDDEN');
+    });
+
+    test('a non-uploader who IS a channel member may download (200)', async () => {
+        const deps = await seededDeps({
+            isChannelMember: (userId, channel) => userId === 'bob' && channel === 'room-1',
+        });
+        const res = makeRes();
+        await handleUploadGet({ headers: {} }, res, 'up-z', 'bob', deps);
+        await waitFinish(res);
+        expect(res.statusCode).toBe(200);
+        expect(res.body().toString('utf8')).toBe('hello');
+    });
+
+    test('the uploader may always download even without the membership predicate (200)', async () => {
+        const deps = await seededDeps();
+        const res = makeRes();
+        await handleUploadGet({ headers: {} }, res, 'up-z', 'alice', deps);
+        await waitFinish(res);
+        expect(res.statusCode).toBe(200);
+    });
+
+    test('anonymous (SKIP_AUTH dev) bypasses the check (200)', async () => {
+        const deps = await seededDeps();
+        const res = makeRes();
+        await handleUploadGet({ headers: {} }, res, 'up-z', 'anonymous', deps);
+        await waitFinish(res);
+        expect(res.statusCode).toBe(200);
     });
 });
 

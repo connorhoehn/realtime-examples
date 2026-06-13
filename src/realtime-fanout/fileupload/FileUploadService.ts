@@ -35,6 +35,7 @@
 // slot a `fileupload:scanning` ack on `complete`, run the scan async, then
 // emit `fileupload:clean` (with downloadUrl) or `fileupload:infected`.
 
+import { randomUUID } from 'crypto';
 import { FileBlobStore, resolveMaxBytes } from './FileBlobStore';
 import { FileUploadMetadataRepository } from './FileUploadMetadataRepository';
 import { sanitizeUploadId } from './FileBlobStore';
@@ -101,6 +102,18 @@ export class FileUploadService {
     private publicBaseUrl: string;
     readonly maxBytes: number;
 
+    /**
+     * Correlation index: maps a client's request-upload `id` (the hook's
+     * in-flight key) to the SERVER-minted storage uploadId. The hook sends the
+     * SAME correlation `id` on `complete`/`cancel`; we resolve it here to the
+     * minted id that actually keys the row + blob. Keyed by
+     * `${clientId}::${channel}::${correlationId}` so two clients (or two
+     * channels) can't collide on the same correlation string. Entries are
+     * dropped on terminal transitions + onClientDisconnect; the persisted
+     * row.correlationId is the durable fallback (cross-node / post-restart).
+     */
+    private correlationToUploadId = new Map<string, string>();
+
     constructor(opts: FileUploadServiceOptions) {
         this.messageRouter = opts.messageRouter;
         this.logger = opts.logger;
@@ -119,6 +132,33 @@ export class FileUploadService {
     private uploaderFor(clientId: string): string {
         const uid = this.messageRouter.getUserIdForClient?.(clientId);
         return typeof uid === 'string' && uid.length > 0 ? uid : 'anonymous';
+    }
+
+    private correlationKey(clientId: string, channel: string, correlationId: string): string {
+        return `${clientId}::${channel}::${correlationId}`;
+    }
+
+    /**
+     * Resolve a client's request-upload correlation id to the server-minted
+     * storage uploadId + its persisted row. Fast path: the in-memory
+     * correlation map. Fallback: scan-free direct read is impossible (the row
+     * is keyed by minted id, not correlation), so when the map misses (cross-
+     * node / post-restart) the caller treats it as unknown — the hook will
+     * surface a failure and the row self-expires via TTL. Returns null when
+     * unresolvable.
+     */
+    private async resolveByCorrelation(
+        clientId: string,
+        channel: string,
+        correlationId: string,
+    ): Promise<{ uploadId: string; row: import('./FileUploadMetadataRepository').FileUploadRow } | null> {
+        const mintedId = this.correlationToUploadId.get(
+            this.correlationKey(clientId, channel, correlationId),
+        );
+        if (!mintedId) return null;
+        const row = await this.metadataRepo.get(mintedId);
+        if (!row) return null;
+        return { uploadId: mintedId, row };
     }
 
     private emitFailed(clientId: string, channel: string, id: string, error: string): void {
@@ -252,11 +292,24 @@ export class FileUploadService {
 
         const uploader = this.uploaderFor(clientId);
 
+        // ---- server-minted storage id (security) ----------------------------
+        // `id` here is the CLIENT's correlation id (the hook's in-flight key).
+        // It is attacker-controlled and NOT an unguessable token, so we MUST
+        // NOT use it as the storage key — doing so lets a client pick a known
+        // id, or collide with / overwrite another upload's blob. The storage
+        // key is server-minted (randomUUID). The correlation id is preserved
+        // for the wire (the hook keys urlWaiters/patch by it) via the
+        // correlation map + the persisted row.correlationId.
+        const correlationId = id;
+        const uploadId = randomUUID();
+        // ---------------------------------------------------------------------
+
         // Persist the pending row BEFORE issuing the URL so the HTTP PUT
         // handler can authorize against it. If the DDB write fails we fail
         // the upload rather than issue a URL with no backing row.
         await this.metadataRepo.create({
-            uploadId: id,
+            uploadId,
+            correlationId,
             channel,
             uploader,
             filename,
@@ -265,23 +318,48 @@ export class FileUploadService {
             ...(metadata ? { metadata } : {}),
         });
 
+        this.correlationToUploadId.set(
+            this.correlationKey(clientId, channel, correlationId),
+            uploadId,
+        );
+
         this.metricsCollector?.recordMetric?.('FileUpload.requested', 1);
 
+        // The reply echoes the CLIENT correlation id as `id` (so the hook's
+        // url-waiter resolves) but the uploadUrl carries the SERVER-minted
+        // storage id — the browser PUTs/GETs against the minted path.
         void this.messageRouter.sendToClient(clientId, {
             type: 'fileupload:url',
             channel,
-            id,
-            uploadUrl: this.uploadUrlFor(id),
+            id: correlationId,
+            uploadUrl: this.uploadUrlFor(uploadId),
             timestamp: new Date().toISOString(),
         });
     }
 
     private async handleComplete(clientId: string, channel: string, id: string): Promise<void> {
-        const row = await this.metadataRepo.get(id);
-        if (!row) {
+        // `id` is the client correlation id — resolve it to the server-minted
+        // storage id + row. (Unknown correlation = no row we issued for this
+        // client/channel; treat as unknown upload.)
+        const resolved = await this.resolveByCorrelation(clientId, channel, id);
+        if (!resolved) {
             this.emitFailed(clientId, channel, id, 'unknown upload');
             return;
         }
+        const { uploadId, row } = resolved;
+
+        // Ownership: only the user who requested the upload may complete it.
+        // Without this an authorized channel member could complete (and
+        // broadcast a download URL for) another member's in-flight upload.
+        const callerUserId = this.uploaderFor(clientId);
+        if (row.uploader !== callerUserId && row.uploader !== 'anonymous') {
+            this.logger.warn?.('[FileUploadService] complete denied — not uploader', {
+                clientId, channel, uploadId, owner: row.uploader, caller: callerUserId,
+            });
+            this.emitFailed(clientId, channel, id, 'not the uploader');
+            return;
+        }
+
         // The bytes must have actually landed (HTTP PUT flipped status to
         // 'uploaded'). A `complete` before the PUT lands is a client bug or
         // a race — fail it rather than broadcast a download URL for an
@@ -292,7 +370,7 @@ export class FileUploadService {
         }
 
         if (row.status !== 'completed') {
-            await this.metadataRepo.updateStatus(id, 'completed');
+            await this.metadataRepo.updateStatus(uploadId, 'completed');
         }
 
         this.metricsCollector?.recordMetric?.('FileUpload.completed', 1);
@@ -307,14 +385,16 @@ export class FileUploadService {
         // and this ensures the operator-pushed channel-config publisher
         // restriction is ALSO enforced at the fan-out boundary. excludeClientId
         // stays null so the uploader receives their own completion frame
-        // (sender-echo — the hook patches its own upload row off it).
+        // (sender-echo — the hook patches its own upload row off it). The wire
+        // `id` is the client correlation id (what the hook patches by); the
+        // downloadUrl carries the server-minted storage id.
         void this.messageRouter.sendToChannel(
             channel,
             {
                 type: 'fileupload:complete',
                 channel,
                 id,
-                downloadUrl: this.uploadUrlFor(id),
+                downloadUrl: this.uploadUrlFor(uploadId),
                 filename: row.filename,
                 size: row.size,
                 timestamp: new Date().toISOString(),
@@ -325,21 +405,51 @@ export class FileUploadService {
     }
 
     private async handleCancel(clientId: string, channel: string, id: string): Promise<void> {
-        const row = await this.metadataRepo.get(id);
-        // Idempotent: cancelling an unknown / already-terminal upload still
-        // acks so the client's pending state resolves.
-        if (row && row.status !== 'completed') {
-            await this.metadataRepo.updateStatus(id, 'cancelled').catch(() => { /* best-effort */ });
-            await this.blobStore.delete(id);
+        const resolved = await this.resolveByCorrelation(clientId, channel, id);
+
+        if (resolved) {
+            const { uploadId, row } = resolved;
+            // Ownership: only the requesting user may cancel (which deletes the
+            // blob). Without this an authorized channel member could delete
+            // another member's in-flight upload.
+            const callerUserId = this.uploaderFor(clientId);
+            if (row.uploader !== callerUserId && row.uploader !== 'anonymous') {
+                this.logger.warn?.('[FileUploadService] cancel denied — not uploader', {
+                    clientId, channel, uploadId, owner: row.uploader, caller: callerUserId,
+                });
+                this.emitFailed(clientId, channel, id, 'not the uploader');
+                return;
+            }
+            // Idempotent: cancelling an already-terminal upload still acks.
+            if (row.status !== 'completed') {
+                await this.metadataRepo.updateStatus(uploadId, 'cancelled').catch(() => { /* best-effort */ });
+                await this.blobStore.delete(uploadId);
+            }
+            this.correlationToUploadId.delete(this.correlationKey(clientId, channel, id));
         }
 
         this.metricsCollector?.recordMetric?.('FileUpload.cancelled', 1);
 
+        // Idempotent ack even for an unknown correlation so the hook's pending
+        // state resolves (matches the prior best-effort cancel contract).
         void this.messageRouter.sendToClient(clientId, {
             type: 'fileupload:cancelled',
             channel,
             id,
             timestamp: new Date().toISOString(),
         });
+    }
+
+    /**
+     * Drop a disconnected client's correlation entries so the map doesn't grow
+     * unbounded. The persisted row.correlationId + TTL handle durability; this
+     * is purely in-memory cleanup. Named onClientDisconnect so the server's
+     * disconnect loop picks it up (same as SubscribeService).
+     */
+    onClientDisconnect(clientId: string): void {
+        const prefix = `${clientId}::`;
+        for (const key of Array.from(this.correlationToUploadId.keys())) {
+            if (key.startsWith(prefix)) this.correlationToUploadId.delete(key);
+        }
     }
 }

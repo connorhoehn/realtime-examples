@@ -1339,6 +1339,21 @@ class DistributedWebSocketServer {
             metadataRepo: fileUploadService.metadataRepo,
             maxBytes: fileUploadService.maxBytes,
             logger: this.logger,
+            // Channel-membership predicate for the GET download authz check:
+            // a caller who isn't the uploader may still download a
+            // channel-shared asset IF they're a current member of that
+            // channel. Resolve local subscribers → userIds. (Local-node scope:
+            // a download from a node where the user has no live subscriber
+            // falls back to uploader-only — acceptable, the asset is also
+            // re-broadcast on complete so members generally hold a live socket.)
+            isChannelMember: (userId: string, channel: string): boolean => {
+                if (!userId || !channel) return false;
+                const clientIds = this.messageRouter.getChannelClients(channel);
+                for (const cid of clientIds) {
+                    if (this.messageRouter.getUserIdForClient(cid) === userId) return true;
+                }
+                return false;
+            },
         };
         this.logger.info('✅ File-upload service initialized');
 
@@ -3137,7 +3152,7 @@ class DistributedWebSocketServer {
             if (req.method === 'PUT') {
                 await handleUploadPut(req, res, uploadId, authedUserId, deps, corsHeaders);
             } else {
-                await handleUploadGet(req, res, uploadId, deps, corsHeaders);
+                await handleUploadGet(req, res, uploadId, authedUserId, deps, corsHeaders);
             }
         } catch (err: any) {
             this.logger.error('[upload-route] handler threw', { uploadId, method: req.method, error: err && err.message });
