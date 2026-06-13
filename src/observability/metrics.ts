@@ -17,7 +17,20 @@ import { MetricsRegistry, formatPrometheus } from 'distributed-core';
 
 const SERVICE = process.env.WSG_SERVICE_NAME || 'gateway';
 const NODE_ID = process.env.WSG_NODE_ID || os.hostname();
-const BASE_LABELS: Record<string, string> = { service: SERVICE, node_id: NODE_ID };
+
+// Cell-architecture Phase 1 — CELL_ID is set by the helm chart only when
+// `cell.cellId` is configured (per-cell overlay; see
+// .agent/CELL-ARCHITECTURE-DESIGN-2026-06-13.md and
+// k8s/helm/.../templates/configmap.yaml). When present, it is attached as a
+// CONSTANT `cell` label on EVERY gateway metric — exactly like `node_id` /
+// `service` above — so a multi-cell Prometheus scrape can slice the fleet per
+// cell. When CELL_ID is empty/unset (single-cell deploys, today's default) the
+// label is OMITTED entirely so the metric output stays byte-identical to the
+// pre-cell shape. Read once at module init, mirroring NODE_ID.
+const CELL_ID = (process.env.CELL_ID || '').trim();
+const BASE_LABELS: Record<string, string> = CELL_ID
+    ? { service: SERVICE, node_id: NODE_ID, cell: CELL_ID }
+    : { service: SERVICE, node_id: NODE_ID };
 
 const registry = new MetricsRegistry(NODE_ID);
 
@@ -1415,4 +1428,9 @@ export {
     ALLOWED_SPLIT_BRAIN_SOURCES,
     setLiveConnections,
     recordReadinessSheddingEntered,
+    // Cell-architecture Phase 1 — the resolved cell id (empty string when
+    // CELL_ID is unset) + the constant base labels stamped on every metric.
+    // Exported so tests can assert the `cell` label is present iff CELL_ID set.
+    CELL_ID,
+    BASE_LABELS,
 };

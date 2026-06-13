@@ -2563,14 +2563,23 @@ class DistributedWebSocketServer {
             });
         }
 
+        // Cell-architecture Phase 1 — surface which cell served this request so
+        // an operator (or the cell router) can confirm cell placement straight
+        // off /health. CELL_ID is set by the helm chart only when cell.cellId is
+        // configured; null in single-cell deploys. Additive field — the
+        // makeHealthHandler body shape is otherwise unchanged.
+        const cellId = (process.env.CELL_ID || '').trim() || null;
         const adapter: any = {
             status(code: number) {
                 this._code = code;
                 return this;
             },
             json(body: any) {
+                const bodyWithCell = (body && typeof body === 'object')
+                    ? { ...body, cellId }
+                    : body;
                 res.writeHead(this._code || 200, { 'Content-Type': 'application/json' });
-                res.end(JSON.stringify(body, null, 2));
+                res.end(JSON.stringify(bodyWithCell, null, 2));
                 return this;
             },
         };
