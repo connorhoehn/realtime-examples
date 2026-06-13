@@ -38,11 +38,25 @@
 import { FileBlobStore, resolveMaxBytes } from './FileBlobStore';
 import { FileUploadMetadataRepository } from './FileUploadMetadataRepository';
 import { sanitizeUploadId } from './FileBlobStore';
+import { enforceChannelPermission } from '../authz-interceptor';
+import { ErrorCodes } from '../../utils/error-codes';
 
 interface RouterLike {
     sendToClient(clientId: string, message: unknown): Promise<unknown> | unknown;
-    sendToChannel(channel: string, message: unknown, excludeClientId?: string | null): Promise<unknown> | unknown;
+    sendToChannel(
+        channel: string,
+        message: unknown,
+        excludeClientId?: string | null,
+        opts?: { skipCoalesce?: boolean; publisherClientId?: string | null },
+    ): Promise<unknown> | unknown;
     getUserIdForClient?(clientId: string): string | null;
+    /**
+     * Resolve the client's user context — required by
+     * `enforceChannelPermission` (it reads `clientData.userContext`). Optional
+     * in the type so test doubles can omit it (the interceptor treats a
+     * missing context as "deny").
+     */
+    getClientData?(clientId: string): unknown;
 }
 
 interface LoggerLike {
@@ -75,18 +89,22 @@ const MAX_FILENAME_LEN = 255;
 const CHANNEL_PATTERN = /^[a-zA-Z0-9_:-]{1,50}$/;
 
 export class FileUploadService {
-    private router: RouterLike;
-    private logger: LoggerLike;
-    private metrics?: { recordMetric?: (name: string, value: number) => void };
+    // Public so `enforceChannelPermission` can resolve them off the service
+    // instance (it reads service.messageRouter / .logger / .metricsCollector /
+    // .sendError) — the SAME contract chat/subscribe/cursor/etc use. Renamed
+    // from the old private `router`/`metrics` fields for that reason.
+    messageRouter: RouterLike;
+    logger: LoggerLike;
+    metricsCollector?: { recordMetric?: (name: string, value: number) => void };
     readonly blobStore: FileBlobStore;
     readonly metadataRepo: FileUploadMetadataRepository;
     private publicBaseUrl: string;
     readonly maxBytes: number;
 
     constructor(opts: FileUploadServiceOptions) {
-        this.router = opts.messageRouter;
+        this.messageRouter = opts.messageRouter;
         this.logger = opts.logger;
-        this.metrics = opts.metricsCollector;
+        this.metricsCollector = opts.metricsCollector;
         this.blobStore = opts.blobStore ?? new FileBlobStore();
         this.metadataRepo = opts.metadataRepo ?? new FileUploadMetadataRepository();
         this.publicBaseUrl = (opts.publicBaseUrl ?? process.env.FILEUPLOAD_PUBLIC_BASE ?? '').replace(/\/+$/, '');
@@ -99,16 +117,44 @@ export class FileUploadService {
     }
 
     private uploaderFor(clientId: string): string {
-        const uid = this.router.getUserIdForClient?.(clientId);
+        const uid = this.messageRouter.getUserIdForClient?.(clientId);
         return typeof uid === 'string' && uid.length > 0 ? uid : 'anonymous';
     }
 
     private emitFailed(clientId: string, channel: string, id: string, error: string): void {
-        void this.router.sendToClient(clientId, {
+        void this.messageRouter.sendToClient(clientId, {
             type: 'fileupload:failed',
             channel,
             id,
             error,
+            timestamp: new Date().toISOString(),
+        });
+    }
+
+    /**
+     * Authz-denial error envelope. Signature matches what
+     * `enforceChannelPermission` expects (`sendError(clientId, message,
+     * code?)`). On denial the interceptor calls this with the AuthzError's
+     * code/message. We surface it to the hook as a `fileupload:failed` frame
+     * (the hook has no generic `error` handler for fileupload ids) so the
+     * pending upload resolves to a failed state rather than hanging.
+     *
+     * NOTE: the interceptor calls this WITHOUT a channel/id (it only knows
+     * clientId + message + code). The hook keys failures by `id`, so an authz
+     * denial reported via this path lacks an id and won't patch a specific
+     * upload row — that's acceptable for the denial case (the upload() promise
+     * is rejected by the per-verb early-return path below, which emits a
+     * properly-keyed `fileupload:failed` for request-upload). This method
+     * exists so the interceptor contract is satisfied and any denial is at
+     * least logged + surfaced.
+     */
+    sendError(clientId: string, message: string, code: string = ErrorCodes.AUTHZ_CHANNEL_DENIED): void {
+        void this.messageRouter.sendToClient(clientId, {
+            type: 'fileupload:failed',
+            service: 'fileupload',
+            code,
+            error: message,
+            message,
             timestamp: new Date().toISOString(),
         });
     }
@@ -120,7 +166,7 @@ export class FileUploadService {
      */
     async handleAction(clientId: string, action: string, data: Record<string, unknown>): Promise<void> {
         if (!ALLOWED_ACTIONS.has(action)) {
-            void this.router.sendToClient(clientId, {
+            void this.messageRouter.sendToClient(clientId, {
                 type: 'fileupload:failed',
                 channel: typeof data.channel === 'string' ? data.channel : '',
                 id: typeof data.id === 'string' ? data.id : '',
@@ -141,6 +187,24 @@ export class FileUploadService {
             this.emitFailed(clientId, channel, id, 'invalid or missing upload id');
             return;
         }
+
+        // ---- AUTHZ (M3 bug class) -------------------------------------------
+        // Every fileupload verb publishes into / reads from a channel:
+        //   - request-upload mints a pending row scoped to the channel
+        //   - complete BROADCASTS a fileupload:complete frame to the channel
+        //   - cancel deletes the blob + acks
+        // Before this gate the service called sendToChannel with NO
+        // publisherClientId, so the router's CRD publisher-role check (which
+        // only runs `if (publisherClientId)`) was skipped entirely AND there
+        // was no membership/permission check at all — the exact M3 chat bug
+        // (publisher-authz decoupled from echo) reintroduced for uploads. We
+        // run the same `enforceChannelPermission` interceptor every other
+        // service uses; on denial it has already emitted the error frame, so
+        // we early-return with NO ack / NO broadcast.
+        if (!enforceChannelPermission(this, clientId, channel)) {
+            return;
+        }
+        // --------------------------------------------------------------------
 
         try {
             switch (action) {
@@ -201,9 +265,9 @@ export class FileUploadService {
             ...(metadata ? { metadata } : {}),
         });
 
-        this.metrics?.recordMetric?.('FileUpload.requested', 1);
+        this.metricsCollector?.recordMetric?.('FileUpload.requested', 1);
 
-        void this.router.sendToClient(clientId, {
+        void this.messageRouter.sendToClient(clientId, {
             type: 'fileupload:url',
             channel,
             id,
@@ -231,20 +295,33 @@ export class FileUploadService {
             await this.metadataRepo.updateStatus(id, 'completed');
         }
 
-        this.metrics?.recordMetric?.('FileUpload.completed', 1);
+        this.metricsCollector?.recordMetric?.('FileUpload.completed', 1);
 
         // AV-SCAN deferred: emit complete directly. A scanner integration
         // would instead ack `fileupload:scanning` here and emit
         // `fileupload:clean` / `fileupload:infected` asynchronously.
-        void this.router.sendToChannel(channel, {
-            type: 'fileupload:complete',
+        //
+        // publisherClientId names the AUTHZ subject so the router's CRD
+        // publisher-role check fires on this broadcast (M3 fix): the gate
+        // further up authorized this client's permission to use the channel,
+        // and this ensures the operator-pushed channel-config publisher
+        // restriction is ALSO enforced at the fan-out boundary. excludeClientId
+        // stays null so the uploader receives their own completion frame
+        // (sender-echo — the hook patches its own upload row off it).
+        void this.messageRouter.sendToChannel(
             channel,
-            id,
-            downloadUrl: this.uploadUrlFor(id),
-            filename: row.filename,
-            size: row.size,
-            timestamp: new Date().toISOString(),
-        });
+            {
+                type: 'fileupload:complete',
+                channel,
+                id,
+                downloadUrl: this.uploadUrlFor(id),
+                filename: row.filename,
+                size: row.size,
+                timestamp: new Date().toISOString(),
+            },
+            null,
+            { publisherClientId: clientId },
+        );
     }
 
     private async handleCancel(clientId: string, channel: string, id: string): Promise<void> {
@@ -256,9 +333,9 @@ export class FileUploadService {
             await this.blobStore.delete(id);
         }
 
-        this.metrics?.recordMetric?.('FileUpload.cancelled', 1);
+        this.metricsCollector?.recordMetric?.('FileUpload.cancelled', 1);
 
-        void this.router.sendToClient(clientId, {
+        void this.messageRouter.sendToClient(clientId, {
             type: 'fileupload:cancelled',
             channel,
             id,

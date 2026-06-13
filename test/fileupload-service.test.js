@@ -26,7 +26,12 @@ function silentLogger() {
 
 // Fake router: records every sendToClient + sendToChannel call so the test
 // can assert the exact frame shapes the hook depends on.
-function makeRouter(userId = 'alice') {
+//
+// `channels` is the user's authorized channel list (drives
+// enforceChannelPermission via getClientData → userContext.channels). Defaults
+// to ['room-1'] so the existing happy-path tests stay authorized; pass [] (or a
+// disjoint list) to exercise the AUTHZ denial path.
+function makeRouter(userId = 'alice', channels = ['room-1'], isAdmin = false) {
     return {
         toClient: [],
         toChannel: [],
@@ -34,12 +39,16 @@ function makeRouter(userId = 'alice') {
             this.toClient.push({ clientId, message });
             return true;
         },
-        async sendToChannel(channel, message, excludeClientId = null) {
-            this.toChannel.push({ channel, message, excludeClientId });
+        async sendToChannel(channel, message, excludeClientId = null, opts = {}) {
+            this.toChannel.push({ channel, message, excludeClientId, opts });
             return 1;
         },
         getUserIdForClient() {
             return userId;
+        },
+        // Required by enforceChannelPermission (reads clientData.userContext).
+        getClientData() {
+            return { userContext: { userId, channels, isAdmin } };
         },
     };
 }
@@ -229,5 +238,85 @@ describe('FileUploadService.handleAction', () => {
         const { svc: svc2, router: router2 } = makeService();
         await svc2.handleAction('client-1', 'request-upload', { channel: 'room-1', id: '', filename: 'f', size: 1 });
         expect(router2.toClient[0].message).toMatchObject({ type: 'fileupload:failed' });
+    });
+});
+
+// ---------------------------------------------------------------------------
+// AUTHZ — the M3 chat-bug class (publisher authz decoupled from echo),
+// reintroduced for fileupload. Before the fix, EVERY verb broadcast / mutated
+// channel state with no permission check and the complete broadcast passed no
+// publisherClientId (so the router's CRD publisher-role gate was skipped).
+// ---------------------------------------------------------------------------
+describe('FileUploadService channel authorization', () => {
+    test('request-upload to an unauthorized channel is denied (no row, no url)', async () => {
+        // User authorized only for room-1; attempts an upload to room-secret.
+        const router = makeRouter('mallory', ['room-1']);
+        const { svc, metadataRepo } = makeService({ router });
+
+        await svc.handleAction('client-1', 'request-upload', {
+            channel: 'room-secret',
+            id: 'up-evil',
+            filename: 'x.png',
+            size: 10,
+        });
+
+        // No pending row created — the gate fired before persistence.
+        expect(await metadataRepo.get('up-evil')).toBeNull();
+        // No fileupload:url issued; the denial is surfaced as a failure frame.
+        const urls = router.toClient.filter((c) => c.message.type === 'fileupload:url');
+        expect(urls).toHaveLength(0);
+        const failures = router.toClient.filter((c) => c.message.type === 'fileupload:failed');
+        expect(failures.length).toBeGreaterThanOrEqual(1);
+        expect(failures[0].message.code).toBe('AUTHZ_CHANNEL_DENIED');
+    });
+
+    test('complete on an unauthorized channel is denied (NO channel broadcast)', async () => {
+        // The exploit: an attacker who is NOT a member of room-secret posts
+        // `complete` for an uploaded row to force a fileupload:complete fan-out
+        // (download URL) to that channel.
+        const seed = {
+            'up-secret': {
+                uploadId: 'up-secret', channel: 'room-secret', uploader: 'victim',
+                filename: 'leak.pdf', size: 9, status: 'uploaded',
+            },
+        };
+        const router = makeRouter('mallory', ['room-1']); // not in room-secret
+        const { svc } = makeService({ router, metadataRepo: makeMetadataRepo(seed) });
+
+        await svc.handleAction('client-1', 'complete', { channel: 'room-secret', id: 'up-secret' });
+
+        // The whole point: NO broadcast leaked to the channel.
+        expect(router.toChannel).toHaveLength(0);
+        const failures = router.toClient.filter((c) => c.message.type === 'fileupload:failed');
+        expect(failures[0].message.code).toBe('AUTHZ_CHANNEL_DENIED');
+    });
+
+    test('authorized complete passes publisherClientId on the broadcast (router CRD gate fires)', async () => {
+        const seed = {
+            'up-ok': {
+                uploadId: 'up-ok', channel: 'room-1', uploader: 'alice',
+                filename: 'doc.pdf', size: 42, status: 'uploaded',
+            },
+        };
+        const router = makeRouter('alice', ['room-1']);
+        const { svc } = makeService({ router, metadataRepo: makeMetadataRepo(seed) });
+
+        await svc.handleAction('client-1', 'complete', { channel: 'room-1', id: 'up-ok' });
+
+        expect(router.toChannel).toHaveLength(1);
+        // excludeClientId stays null (sender-echo); publisherClientId names the
+        // authz subject so the router's publisher-role check runs.
+        expect(router.toChannel[0].excludeClientId).toBeNull();
+        expect(router.toChannel[0].opts).toMatchObject({ publisherClientId: 'client-1' });
+    });
+
+    test('admin / public channels bypass the membership list (authz still runs)', async () => {
+        const router = makeRouter('op', [], false); // no channels but...
+        const { svc, metadataRepo } = makeService({ router });
+        // public: channels are open to any authed user.
+        await svc.handleAction('client-1', 'request-upload', {
+            channel: 'public:lobby', id: 'up-pub', filename: 'f', size: 1,
+        });
+        expect(await metadataRepo.get('up-pub')).not.toBeNull();
     });
 });
