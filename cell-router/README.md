@@ -1,9 +1,10 @@
-# cell-router (Phase 1)
+# cell-router (Phase 1 + Phase 2)
 
 The thin front layer for the **cell / bulkhead** scaling architecture
 (`.agent/CELL-ARCHITECTURE-DESIGN-2026-06-13.md`). Phase-1 scope is the
 **smallest correct thing that proves the bulkhead thesis**: 2 cells + a
-static-ring router.
+static-ring router. **Phase-2** adds a **dynamic, saturation-aware** shard
+registry — see [Phase 2](#phase-2--dynamic-shard-registry--saturation-aware-placement).
 
 A **cell** is a complete, independent gateway stack (today's proven shape-2
 deployment) that owns a shard of orgs. The router maps a shard key (`orgId`,
@@ -38,10 +39,13 @@ so this is one fetch, not a new protocol).
 
 | file | role |
 |---|---|
-| `src/types.ts` | `CellDescriptor` / `ShardRegistry` / drain-status contracts (Phase-2-swappable) |
-| `src/shard-registry.ts` | `StaticShardRegistry` — load/parse/validate from `CELL_REGISTRY_JSON` or `CELL_REGISTRY_FILE` |
-| `src/shard-key.ts` | extract `orgId` (or `userId`, or default) the same way the gateway reads identity |
-| `src/cell-resolver.ts` | the routing decision via DC's `ConsistentHashRing` |
+| `src/types.ts` | `CellDescriptor` / `ShardRegistry` / `MutableShardRegistry` / `RegistryStore` / drain-status contracts |
+| `src/shard-registry.ts` | `StaticShardRegistry` — load/parse/validate from `CELL_REGISTRY_JSON` or `CELL_REGISTRY_FILE` (Phase-1) |
+| `src/dynamic-shard-registry.ts` | **Phase-2** `DynamicShardRegistry` — writable/refreshable, fires change events |
+| `src/registry-store.ts` | **Phase-2** `RegistryStore` port + `InMemoryRegistryStore` (default) + `DdbRegistryStore` (DDB table) |
+| `src/cell-health-poller.ts` | **Phase-2** `CellHealthPoller` — polls cell `/ready`, marks saturated/active with hysteresis |
+| `src/shard-key.ts` | extract `orgId` (or `userId`, or default) + read the `?cell=`/`x-cell-id` pin |
+| `src/cell-resolver.ts` | routing decision via DC's `ConsistentHashRing`; auto-rebuilds on registry change |
 | `src/metrics.ts` | dependency-free Prometheus exposition (per-cell + per-source counts) |
 | `src/server.ts` | `/cell`, `/healthz`, `/metrics` HTTP surface |
 
@@ -119,6 +123,72 @@ ring — `draining` / `saturated` cells are excluded from routing.
 | `CELL_REGISTRY_FILE` | — | path to a mounted registry JSON file |
 | `CELL_ROUTER_PORT` | `8088` | HTTP listen port |
 | `CELL_ROUTER_VNODES` | `100` | virtual nodes per cell in the hash ring |
+| `CELL_REGISTRY_MODE` | `static` | `static` (Phase-1) or `dynamic` (Phase-2) |
+| `CELL_REGISTRY_BACKEND` | `memory` | dynamic backend: `memory` (default) or `ddb` (needs injected client) |
+| `CELL_HEALTH_POLL` | — | `true` to run the saturation poller (dynamic mode only) |
+| `CELL_HEALTH_POLL_INTERVAL_MS` | `5000` | poll period |
+| `CELL_HEALTH_ENTER_THRESHOLD` | `2` | consecutive saturated polls before marking `saturated` |
+| `CELL_HEALTH_EXIT_THRESHOLD` | `3` | consecutive healthy polls before clearing to `active` |
+
+## Phase 2 — dynamic shard registry + saturation-aware placement
+
+Phase-2 replaces the immutable static map with a **writable, refreshable**
+registry and adds a **fleet-level cascade-breaker** (the roll-up of the per-pod
+finding-#18 readiness fix).
+
+### Registry store port + impls
+
+`RegistryStore` is a small CRUD port (`list` / `put` / `get`) with two impls,
+mirroring the gateway's adapter pattern:
+
+- **`InMemoryRegistryStore`** — the default; seeded from the same
+  `CELL_REGISTRY_JSON`/`FILE` config, fully off-cluster testable.
+- **`DdbRegistryStore`** — a DDB-table adapter (no-cloud-code rule: local DDB
+  substrate, **no S3**). Row: `cellId` (PK), `wsUrl`, `drainStatus`,
+  `healthUrl?`, `lastHealthAt?`. The `@aws-sdk/client-dynamodb` client +
+  command constructors are **injected** (structural typing) so the SDK is not a
+  build-time dep of this module — the gateway passes its existing client via
+  `bootDynamicRegistry(new DdbRegistryStore({ ddbClient, commands, tableName }))`.
+
+`DynamicShardRegistry` wraps a store with an in-process cache + change fan-out.
+It supports `upsertCell` / `setDrainStatus` / `recordHealth` / `refresh`, and
+fires `onChange` **only when routability changes** (a `wsUrl` edit or a
+`lastHealthAt` stamp does not move keys, so it does not rebuild the ring).
+
+### Ring rebuild trigger
+
+`CellResolver` subscribes to the dynamic registry's `onChange` and calls
+`ConsistentHashRing.rebuild(...)` with the current routable cells. So adding a
+cell, or the poller marking one saturated, **rebuilds the ring live** — no
+restart. (Static mode never fires changes, so this is a no-op; Phase-1 behavior
+is unchanged. The legacy `new CellResolver(registry, vnodes)` numeric signature
+still works alongside the new `{ virtualNodesPerCell, autoRebuild }` options.)
+
+### Saturation poll → placement semantics (new vs existing orgs)
+
+The `CellHealthPoller` polls each cell's gateway `/ready`. When a cell reports
+`readinessReason` of `event-loop-saturation-shedding` or
+`connection-saturation-shedding` (shipped gateway-side), the poller — after
+`enterThreshold` consecutive saturated polls (**hysteresis**) — flips the cell
+to `drainStatus: 'saturated'`. On `exitThreshold` consecutive healthy polls it
+flips back to `'active'`. It never touches `'draining'` cells. A probe error
+does not shed by default (a fault is not load).
+
+The placement contract has two paths:
+
+- **NEW orgs (`resolveKey` / unpinned `/cell`)** use the ring, which contains
+  **only `active` cells** — so a saturated cell receives **no new orgs**. This
+  is the bulkhead: a drowning cell stops attracting tenants instead of
+  cascading the fleet.
+- **EXISTING orgs (pinned)** keep resolving to their home cell even if it is
+  now saturated. A client that has connected before sends `?cell=<id>` or the
+  `x-cell-id` header; the router honors it via `registry.getCell` (saturated
+  cells are in `listCells`, only excluded from `listRoutableCells`). Their chat
+  rooms / presence / docs live in that cell — moving them on transient
+  saturation is the reshuffle Phase-2 forbids (org migration is Phase-3 /
+  `RebalanceManager`). The `/cell` response carries `pinned: true|false` so the
+  client knows whether it was re-homed (existing) or freshly placed (new); it
+  SHOULD persist `cellId` and send it back on reconnect.
 
 ## Deploy to Kubernetes (Phase-1)
 

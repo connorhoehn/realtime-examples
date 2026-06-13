@@ -43,6 +43,19 @@ export interface CellDescriptor {
     wsUrl: string;
     /** Routability state — see {@link CellDrainStatus}. */
     drainStatus: CellDrainStatus;
+    /**
+     * URL of the cell's gateway health/readiness endpoint, polled by the
+     * cell-health poller (Phase-2) to derive the saturation signal. Optional:
+     * static/Phase-1 registries don't need it. When absent the poller derives
+     * it from {@link CellDescriptor.wsUrl} (see CellHealthPoller).
+     */
+    healthUrl?: string;
+    /**
+     * Epoch-ms of the last successful health observation for this cell. Set by
+     * the poller; `undefined` until first poll. Surfaced for diagnostics and
+     * persisted by the dynamic registry's store (the `lastHealthAt` column).
+     */
+    lastHealthAt?: number;
 }
 
 /**
@@ -61,6 +74,63 @@ export interface ShardRegistry {
     getCell(cellId: string): CellDescriptor | undefined;
 }
 
+/**
+ * A change-notification callback. The dynamic registry fires this whenever its
+ * cell set or any cell's drainStatus changes, so a {@link CellResolver} can
+ * rebuild its ConsistentHashRing. Phase-1's static registry never fires it.
+ */
+export type RegistryChangeListener = () => void;
+
+/**
+ * A WRITABLE, refreshable shard registry (Phase-2). Extends the read-only
+ * {@link ShardRegistry} with mutation + change-notification so cell lifecycle
+ * (add a cell, mark it draining/saturated) is a runtime operation rather than
+ * a config redeploy.
+ *
+ * The dynamic backend persistence is delegated to a {@link RegistryStore} port
+ * (in-memory default + DDB-table adapter), mirroring the gateway's store
+ * pattern. The registry itself holds the in-process cache + change fan-out.
+ */
+export interface MutableShardRegistry extends ShardRegistry {
+    /**
+     * Insert or update a cell (full descriptor). Returns the stored descriptor.
+     * Fires change listeners iff the routable-set or any drainStatus changed.
+     */
+    upsertCell(cell: CellDescriptor): Promise<CellDescriptor>;
+    /**
+     * Set a cell's drain status. No-op (and no change event) if unchanged or if
+     * the cell is unknown (returns `false` in the latter case).
+     */
+    setDrainStatus(cellId: string, status: CellDrainStatus): Promise<boolean>;
+    /**
+     * Stamp the last-successful-health timestamp for a cell (poller bookkeeping).
+     * Does NOT fire change listeners — it does not affect routability on its own.
+     */
+    recordHealth(cellId: string, atMs: number): Promise<void>;
+    /** (Re)load the full cell set from the backing store into the in-process cache. */
+    refresh(): Promise<void>;
+    /** Subscribe to change events; returns an unsubscribe function. */
+    onChange(listener: RegistryChangeListener): () => void;
+}
+
+/**
+ * Persistence port for the dynamic registry. Two impls ship:
+ *   - {@link InMemoryRegistryStore} — the default; fully off-cluster testable.
+ *   - {@link DdbRegistryStore}      — a DDB-table adapter (no-cloud-code rule:
+ *     local DDB substrate, pluggable, no S3).
+ *
+ * The store is a dumb CRUD surface over cell rows; all ring/notify logic lives
+ * in {@link DynamicShardRegistry}.
+ */
+export interface RegistryStore {
+    /** List all cell rows. */
+    list(): Promise<CellDescriptor[]>;
+    /** Upsert one cell row (idempotent on cellId). */
+    put(cell: CellDescriptor): Promise<void>;
+    /** Read one cell row, or undefined. */
+    get(cellId: string): Promise<CellDescriptor | undefined>;
+}
+
 /** Result of resolving a shard key to its owning cell. */
 export interface CellResolution {
     /** The shard key that was resolved (after extraction / fallback). */
@@ -69,4 +139,11 @@ export interface CellResolution {
     shardKeySource: 'org' | 'user' | 'default';
     /** The owning cell. */
     cell: CellDescriptor;
+    /**
+     * `true` when resolution honored a client-supplied cell pin (existing org,
+     * sticky-by-cell) — meaning the cell was returned regardless of drain
+     * status. `false` when the cell was freshly placed via the ring (new org,
+     * active cells only). See {@link CellResolver.resolveRequest}.
+     */
+    pinned: boolean;
 }

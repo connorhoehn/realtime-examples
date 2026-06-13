@@ -103,6 +103,11 @@ export class RouterServer {
                 cellId: resolution.cell.cellId,
                 wsUrl: resolution.cell.wsUrl,
                 drainStatus: resolution.cell.drainStatus,
+                // `pinned: true` => this is an EXISTING org honored on its
+                // (possibly saturated) home cell; `false` => fresh ring
+                // placement onto an active cell. The client SHOULD persist
+                // cellId and send it back as ?cell=/x-cell-id on reconnect.
+                pinned: resolution.pinned,
             });
         } catch (err) {
             this.metrics.recordError();

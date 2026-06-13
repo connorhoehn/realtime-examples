@@ -75,6 +75,34 @@ export function extractRawToken(req: ExtractableRequest): string | undefined {
     return undefined;
 }
 
+/**
+ * Read a CELL PIN from a request — a client telling the router "I already live
+ * on this cell" (sticky-by-cell, design §3). Set after a client's first
+ * resolution so subsequent reconnects re-home to the SAME cell even if that
+ * cell has since gone saturated/draining (existing-org semantics — its data
+ * lives there). Sources, in precedence order:
+ *   1. `x-cell-id` header
+ *   2. `?cell=` query param
+ * Returns the trimmed cell id, or undefined if no pin is present.
+ */
+export function readCellPin(req: ExtractableRequest): string | undefined {
+    const header = req.headers['x-cell-id'];
+    if (header) {
+        const v = Array.isArray(header) ? header[0] : header;
+        if (typeof v === 'string' && v.trim() !== '') return v.trim();
+    }
+    if (req.url) {
+        try {
+            const url = new URL(req.url, 'http://localhost');
+            const q = url.searchParams.get('cell');
+            if (q && q.trim() !== '') return q.trim();
+        } catch {
+            /* malformed url — ignore */
+        }
+    }
+    return undefined;
+}
+
 function readOrgClaim(decoded: Record<string, unknown>): string | undefined {
     for (const k of ORG_CLAIM_KEYS) {
         const v = decoded[k];
