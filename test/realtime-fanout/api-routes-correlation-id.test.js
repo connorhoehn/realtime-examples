@@ -83,18 +83,25 @@ function makeDeps(overrides = {}) {
     };
 }
 
-// dispatchApiRoute delegates to requireServiceAuthRawHttp which 401s when
-// SERVICE_AUTH_SECRET is set without a valid header. Force dev mode by
-// unsetting the secret for these tests.
+// dispatchApiRoute delegates to the fail-closed service-auth guard, which 401s
+// when SERVICE_AUTH_SECRET is set without a valid header and 503s when the
+// secret is unset. Force the open dev posture by unsetting the secret AND
+// setting the explicit SERVICE_AUTH_DEV_OPEN opt-in (the security fix requires
+// the opt-in — a missing secret alone now fails closed).
 let origSecret;
+let origDevOpen;
 beforeAll(() => {
     origSecret = process.env.SERVICE_AUTH_SECRET;
+    origDevOpen = process.env.SERVICE_AUTH_DEV_OPEN;
     delete process.env.SERVICE_AUTH_SECRET;
+    process.env.SERVICE_AUTH_DEV_OPEN = 'true';
 });
 afterAll(() => {
     if (origSecret !== undefined) {
         process.env.SERVICE_AUTH_SECRET = origSecret;
     }
+    if (origDevOpen === undefined) delete process.env.SERVICE_AUTH_DEV_OPEN;
+    else process.env.SERVICE_AUTH_DEV_OPEN = origDevOpen;
 });
 
 // Flush both the 'end' listener + any awaited async work inside the handler.

@@ -25,6 +25,97 @@ import type { NotificationInput } from './types';
 const JSON_HEADERS = { 'Content-Type': 'application/json' } as const;
 const MAX_BODY_BYTES = 64 * 1024; // 64KB — same bound as the WS payload cap.
 
+// Field bounds for the notification surfaced to a user's device.
+const MAX_TITLE_LEN = 200;
+const MAX_BODY_TEXT_LEN = 2000;
+const MAX_LABEL_LEN = 80;
+const MAX_HREF_LEN = 2048;
+const MAX_EVENT_LEN = 128;
+// Payload is opaque to the gateway — cap its serialized size + nesting so a
+// caller can't push a multi-MB / deeply-nested blob through to clients.
+const MAX_PAYLOAD_BYTES = 8 * 1024;
+const MAX_PAYLOAD_DEPTH = 5;
+
+/**
+ * Sanitize the optional CTA. action.href is rendered as a clickable link, so it
+ * is the phishing/redirect vector — we allow ONLY http(s) absolute URLs or
+ * app-relative paths and DROP anything else (javascript:, data:, vbscript:,
+ * mailto:-with-tricks, protocol-relative //evil, etc.). Labels + event names
+ * are length-bounded plain strings. Returns undefined when nothing usable
+ * remains (so we don't emit an empty action object).
+ */
+function sanitizeAction(
+    raw: unknown,
+): { label: string; href?: string; onClickEvent?: string } | undefined {
+    if (!raw || typeof raw !== 'object') return undefined;
+    const a = raw as Record<string, unknown>;
+    const label = typeof a.label === 'string' ? a.label.slice(0, MAX_LABEL_LEN) : '';
+    if (!label) return undefined; // a CTA with no label is not renderable
+
+    const out: { label: string; href?: string; onClickEvent?: string } = { label };
+
+    if (typeof a.href === 'string' && a.href.length <= MAX_HREF_LEN) {
+        const href = a.href.trim();
+        if (isSafeHref(href)) out.href = href;
+        // unsafe scheme → dropped (action still renders as a no-link button)
+    }
+    if (typeof a.onClickEvent === 'string' && a.onClickEvent) {
+        out.onClickEvent = a.onClickEvent.slice(0, MAX_EVENT_LEN);
+    }
+    return out;
+}
+
+/** Allow http(s) absolute URLs and same-app relative paths only. */
+function isSafeHref(href: string): boolean {
+    if (!href) return false;
+    // Protocol-relative (//host) escapes the origin — reject.
+    if (href.startsWith('//')) return false;
+    // App-relative path (single leading slash) is safe.
+    if (href.startsWith('/')) return true;
+    // Anything with a scheme: only http/https.
+    const schemeMatch = href.match(/^([a-zA-Z][a-zA-Z0-9+.-]*):/);
+    if (schemeMatch) {
+        const scheme = schemeMatch[1]!.toLowerCase();
+        return scheme === 'http' || scheme === 'https';
+    }
+    // No scheme, no leading slash (e.g. "foo/bar" or "#anchor") — treat as a
+    // relative reference, which is safe.
+    return true;
+}
+
+/**
+ * Bound the opaque payload: reject (drop) when it serializes over the byte cap
+ * or nests deeper than the depth cap. Returns the original object when within
+ * bounds, else undefined (the notification is still delivered, just without the
+ * oversized payload).
+ */
+function sanitizePayload(raw: unknown): Record<string, unknown> | undefined {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+    if (depthOf(raw) > MAX_PAYLOAD_DEPTH) return undefined;
+    let bytes: number;
+    try {
+        bytes = Buffer.byteLength(JSON.stringify(raw));
+    } catch {
+        return undefined; // unserializable (cycles etc.)
+    }
+    if (bytes > MAX_PAYLOAD_BYTES) return undefined;
+    return raw as Record<string, unknown>;
+}
+
+/** Max nesting depth of a JSON-ish value. */
+function depthOf(value: unknown, seen: Set<unknown> = new Set()): number {
+    if (!value || typeof value !== 'object') return 0;
+    if (seen.has(value)) return Infinity; // cycle
+    seen.add(value);
+    let max = 0;
+    for (const v of Object.values(value as Record<string, unknown>)) {
+        const d = depthOf(v, seen);
+        if (d > max) max = d;
+    }
+    seen.delete(value);
+    return max + 1;
+}
+
 /** The slice of NotificationService this route needs. */
 export interface NotifyRouteService {
     notifyUser(
@@ -115,15 +206,27 @@ export async function handleNotifyRoute(
         return;
     }
 
+    // A notification carries a client-side `action` (a CTA the recipient's app
+    // renders as a button/link) + an arbitrary `payload`. The HTTP producer is
+    // a cross-service escape hatch, so a compromised/over-broad caller could
+    // push a notification whose action.href points at a phishing site, whose
+    // onClickEvent triggers an arbitrary in-app event, or whose payload is
+    // huge. We BOUND + SANITIZE both before they reach a user's device. (The
+    // recipient set is already constrained: only the explicitly-listed userIds
+    // are notified — no broadcast/wildcard — and the route is service-auth
+    // gated.)
+    const sanitizedAction = sanitizeAction(notification.action);
+    const sanitizedPayload = sanitizePayload(notification.payload);
+
     const input: NotificationInput = {
-        type: typeof notification.type === 'string' ? notification.type : 'system',
-        title: notification.title,
-        ...(typeof notification.id === 'string' ? { id: notification.id } : {}),
-        ...(typeof notification.body === 'string' ? { body: notification.body } : {}),
-        ...(typeof notification.timestamp === 'string' ? { timestamp: notification.timestamp } : {}),
-        ...(typeof notification.channel === 'string' ? { channel: notification.channel } : {}),
-        ...(notification.payload && typeof notification.payload === 'object' ? { payload: notification.payload } : {}),
-        ...(notification.action && typeof notification.action === 'object' ? { action: notification.action } : {}),
+        type: typeof notification.type === 'string' ? notification.type.slice(0, 64) : 'system',
+        title: String(notification.title).slice(0, MAX_TITLE_LEN),
+        ...(typeof notification.id === 'string' ? { id: notification.id.slice(0, 128) } : {}),
+        ...(typeof notification.body === 'string' ? { body: notification.body.slice(0, MAX_BODY_TEXT_LEN) } : {}),
+        ...(typeof notification.timestamp === 'string' ? { timestamp: notification.timestamp.slice(0, 64) } : {}),
+        ...(typeof notification.channel === 'string' ? { channel: notification.channel.slice(0, 128) } : {}),
+        ...(sanitizedPayload !== undefined ? { payload: sanitizedPayload } : {}),
+        ...(sanitizedAction !== undefined ? { action: sanitizedAction } : {}),
     };
 
     const results: Array<{ userId: string; id: string; delivered: number }> = [];

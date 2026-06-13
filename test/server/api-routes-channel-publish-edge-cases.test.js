@@ -446,8 +446,10 @@ describe('POST /api/channels/:id/messages — body validation', () => {
         // 1 MiB envelope.
         const savedSecret = process.env.SERVICE_AUTH_SECRET;
         const savedNodeEnv = process.env.NODE_ENV;
+        const savedDevOpen = process.env.SERVICE_AUTH_DEV_OPEN;
         delete process.env.SERVICE_AUTH_SECRET;
         delete process.env.NODE_ENV;
+        process.env.SERVICE_AUTH_DEV_OPEN = 'true'; // explicit dev-open opt-in
         try {
             const deps = makeDeps();
             const res = createStubResponse();
@@ -468,15 +470,18 @@ describe('POST /api/channels/:id/messages — body validation', () => {
         } finally {
             if (savedSecret  === undefined) delete process.env.SERVICE_AUTH_SECRET;  else process.env.SERVICE_AUTH_SECRET = savedSecret;
             if (savedNodeEnv === undefined) delete process.env.NODE_ENV;              else process.env.NODE_ENV = savedNodeEnv;
+            if (savedDevOpen === undefined) delete process.env.SERVICE_AUTH_DEV_OPEN; else process.env.SERVICE_AUTH_DEV_OPEN = savedDevOpen;
         }
     });
 
     test('oversized body without auth secret hits 413 even though gate is permissive', async () => {
         // Same as above but asserts that the 413 fires AFTER the auth gate
         // ran — i.e., the body-size check is not gated by auth posture. The
-        // dev pass-through path still 413s an oversized POST.
+        // dev pass-through path (explicit opt-in) still 413s an oversized POST.
         const savedSecret = process.env.SERVICE_AUTH_SECRET;
+        const savedDevOpen = process.env.SERVICE_AUTH_DEV_OPEN;
         delete process.env.SERVICE_AUTH_SECRET;
+        process.env.SERVICE_AUTH_DEV_OPEN = 'true';
         try {
             const deps = makeDeps();
             const res = createStubResponse();
@@ -491,6 +496,7 @@ describe('POST /api/channels/:id/messages — body validation', () => {
             expect(res.calls.writeHead.status).toBe(413);
         } finally {
             if (savedSecret === undefined) delete process.env.SERVICE_AUTH_SECRET; else process.env.SERVICE_AUTH_SECRET = savedSecret;
+            if (savedDevOpen === undefined) delete process.env.SERVICE_AUTH_DEV_OPEN; else process.env.SERVICE_AUTH_DEV_OPEN = savedDevOpen;
         }
     });
 });

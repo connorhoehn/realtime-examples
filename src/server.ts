@@ -30,7 +30,8 @@ const MetricsCollector = require('./utils/metrics-collector') as any;
 const promMetrics = require('./observability/metrics') as any;
 import { rejectUpgrade, resolveRejectRetryAfterSeconds } from './core/upgrade-admission';
 import { handlePostmortem, _internal as postmortemInternal } from './observability/postmortem';
-import { requireServiceAuthRawHttp, createShutdownManager, drainHttpServer, runWithRequestContext } from '@connorhoehn/service-runtime';
+import { createShutdownManager, drainHttpServer, runWithRequestContext } from '@connorhoehn/service-runtime';
+import { guardServiceAuthRawHttp } from './middleware/service-auth-guard';
 import { matchApiRoute, dispatchApiRoute } from './realtime-fanout/api-routes';
 import { handleActiveCallsRequest } from './realtime-fanout/call/resume-route';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -1588,21 +1589,20 @@ class DistributedWebSocketServer {
                 res.writeHead(200, { 'Content-Type': 'text/plain; version=0.0.4; charset=utf-8' });
                 res.end(promMetrics.renderPrometheusText());
             } else if (req.url === '/internal/postmortem' && req.method === 'GET') {
-                // Gate behind service-auth (X-Service-Auth HMAC envelope). In dev
-                // with no SERVICE_AUTH_SECRET set, we log a warning and allow the
-                // request through — matches the previous open posture. In prod
-                // an unset secret 503s before the handler is reached. Wrapper is
-                // re-used per request because secret/allowedServices are read
-                // from process.env at call time (matches old posture: ops can
-                // flip env without restart for the dev/prod toggle).
+                // Gate behind the fail-closed service-auth guard (X-Service-Auth
+                // HMAC envelope). When SERVICE_AUTH_SECRET is unset the guard
+                // FAILS CLOSED (503) unless SERVICE_AUTH_DEV_OPEN=true is set —
+                // a missing secret no longer silently exposes the postmortem
+                // dump. Wrapper is re-built per request because secret/
+                // allowedServices are read from process.env at call time (ops
+                // can flip env without restart).
                 const allowedRaw = process.env.SERVICE_AUTH_ALLOWED_SERVICES?.trim();
                 const allowedServices = allowedRaw
                     ? allowedRaw.split(',').map((s) => s.trim()).filter(Boolean)
                     : ['orchestrator', 'oncall-cli', 'orgiq-middleware'];
-                const guarded = requireServiceAuthRawHttp(
+                const guarded = guardServiceAuthRawHttp(
                     (gReq, gRes) => handlePostmortem(gReq, gRes, { logger: this.logger }),
                     {
-                        ...(process.env.SERVICE_AUTH_SECRET ? { secret: process.env.SERVICE_AUTH_SECRET } : {}),
                         allowedServices,
                         logger: this.logger,
                     },
@@ -1611,11 +1611,13 @@ class DistributedWebSocketServer {
             } else if (isNotifyRoute(req.method, urlPathOnly)) {
                 // POST /api/notify — authed producer surface for the
                 // notification service. Service-to-service auth (X-Service-Auth
-                // HMAC envelope), same posture as /internal/postmortem: in dev
-                // with no secret the request is allowed through; in prod an
-                // unset secret 503s before the handler. platform-api /
-                // operators push notifications here; in-process producers
-                // should call NotificationService.notifyUser directly.
+                // HMAC envelope) via the fail-closed guard: no secret + no
+                // SERVICE_AUTH_DEV_OPEN=true → 503, so a missing secret can't
+                // silently open the push-notification surface (a phishing
+                // vector — the body's action/payload are bounded in
+                // notify-route.ts regardless). platform-api / operators push
+                // notifications here; in-process producers should call
+                // NotificationService.notifyUser directly.
                 const allowedRaw = process.env.SERVICE_AUTH_ALLOWED_SERVICES?.trim();
                 const allowedServices = allowedRaw
                     ? allowedRaw.split(',').map((s) => s.trim()).filter(Boolean)
@@ -1623,13 +1625,12 @@ class DistributedWebSocketServer {
                 const notificationService = this.services && this.services.get
                     ? this.services.get('notification')
                     : null;
-                const guarded = requireServiceAuthRawHttp(
+                const guarded = guardServiceAuthRawHttp(
                     (gReq, gRes) => handleNotifyRoute(gReq, gRes, {
                         service: notificationService as any,
                         logger: this.logger,
                     }),
                     {
-                        ...(process.env.SERVICE_AUTH_SECRET ? { secret: process.env.SERVICE_AUTH_SECRET } : {}),
                         allowedServices,
                         logger: this.logger,
                     },

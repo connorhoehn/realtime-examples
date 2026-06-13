@@ -507,18 +507,42 @@ describe('GET /api/activity/:channel/history — handleActivityHistory', () => {
 describe('dispatchApiRoute — service-auth gating', () => {
     let savedSecret;
     let savedNodeEnv;
+    let savedDevOpen;
     beforeEach(() => {
         savedSecret = process.env.SERVICE_AUTH_SECRET;
         savedNodeEnv = process.env.NODE_ENV;
+        savedDevOpen = process.env.SERVICE_AUTH_DEV_OPEN;
     });
     afterEach(() => {
         if (savedSecret === undefined) delete process.env.SERVICE_AUTH_SECRET; else process.env.SERVICE_AUTH_SECRET = savedSecret;
         if (savedNodeEnv === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = savedNodeEnv;
+        if (savedDevOpen === undefined) delete process.env.SERVICE_AUTH_DEV_OPEN; else process.env.SERVICE_AUTH_DEV_OPEN = savedDevOpen;
     });
 
-    test('dev (secret unset) — GET presence passes through', async () => {
+    // Fail-closed (security): with no secret AND no explicit dev-open opt-in,
+    // the gateway refuses regardless of NODE_ENV — a missing secret can no
+    // longer silently open these routes.
+    test('secret unset + no SERVICE_AUTH_DEV_OPEN — 503 fail-closed (handler never runs)', async () => {
         delete process.env.SERVICE_AUTH_SECRET;
         delete process.env.NODE_ENV;
+        delete process.env.SERVICE_AUTH_DEV_OPEN;
+        const deps = makeDeps();
+        const res = createStubResponse();
+        await dispatchApiRoute(
+            makeReq({ url: '/api/presence/room-1' }),
+            res,
+            { kind: 'presence-query', channel: 'room-1' },
+            deps,
+        );
+        expect(res.calls.writeHead.status).toBe(503);
+        expect(JSON.parse(res.calls.body).code).toBe('SERVICE_AUTH_NOT_CONFIGURED');
+        expect(deps.presenceService.getChannelPresence).not.toHaveBeenCalled();
+    });
+
+    test('dev (secret unset, SERVICE_AUTH_DEV_OPEN=true) — GET presence passes through', async () => {
+        delete process.env.SERVICE_AUTH_SECRET;
+        delete process.env.NODE_ENV;
+        process.env.SERVICE_AUTH_DEV_OPEN = 'true';
         const deps = makeDeps();
         const res = createStubResponse();
         await dispatchApiRoute(
@@ -532,9 +556,10 @@ describe('dispatchApiRoute — service-auth gating', () => {
         expect(deps.presenceService.getChannelPresence).toHaveBeenCalledWith('room-1');
     });
 
-    test('dev (secret unset) — POST publish passes through and forwards body', async () => {
+    test('dev (secret unset, SERVICE_AUTH_DEV_OPEN=true) — POST publish passes through and forwards body', async () => {
         delete process.env.SERVICE_AUTH_SECRET;
         delete process.env.NODE_ENV;
+        process.env.SERVICE_AUTH_DEV_OPEN = 'true';
         const deps = makeDeps({
             messageRouter: {
                 sendToChannel: jest.fn(async () => undefined),
@@ -554,8 +579,9 @@ describe('dispatchApiRoute — service-auth gating', () => {
         expect(deps.messageRouter.sendToChannel).toHaveBeenCalledWith('room-1', { hi: 1 });
     });
 
-    test('prod (secret unset) — 503 AUTH_NOT_CONFIGURED', async () => {
+    test('prod (secret unset) — 503 fail-closed', async () => {
         delete process.env.SERVICE_AUTH_SECRET;
+        delete process.env.SERVICE_AUTH_DEV_OPEN;
         process.env.NODE_ENV = 'production';
         const deps = makeDeps();
         const res = createStubResponse();
@@ -566,7 +592,7 @@ describe('dispatchApiRoute — service-auth gating', () => {
             deps,
         );
         expect(res.calls.writeHead.status).toBe(503);
-        expect(JSON.parse(res.calls.body).code).toBe('AUTH_NOT_CONFIGURED');
+        expect(JSON.parse(res.calls.body).code).toBe('SERVICE_AUTH_NOT_CONFIGURED');
         // Handler should NOT have run.
         expect(deps.presenceService.getChannelPresence).not.toHaveBeenCalled();
     });

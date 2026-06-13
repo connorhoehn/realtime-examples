@@ -51,11 +51,12 @@
 // handlers still behave identically to the pre-Phase-3 baseline. This
 // keeps the existing 69 unit tests passing unchanged.
 //
-// Auth: every route is gated behind requireServiceAuth (HMAC envelope via
-// X-Service-Auth) — these are server-to-server endpoints, NOT user-facing.
-// In dev with SERVICE_AUTH_SECRET unset the gate logs a warning and lets
-// the request through (matches /internal/postmortem). In production an
-// unset secret 503s before the handler runs.
+// Auth: every route is gated behind the gateway's fail-closed service-auth
+// guard (HMAC envelope via X-Service-Auth) — these are server-to-server
+// endpoints, NOT user-facing. When SERVICE_AUTH_SECRET is unset the gate
+// FAILS CLOSED (503) unless SERVICE_AUTH_DEV_OPEN=true is explicitly set —
+// a missing secret can no longer silently open these routes. See
+// middleware/service-auth-guard.ts.
 //
 // The handlers are extracted as standalone functions taking an explicit
 // `Deps` so test/server/api-routes.test.js can exercise them with stubbed
@@ -65,11 +66,11 @@
 
 import * as http from 'http';
 import {
-    requireServiceAuthRawHttp,
     writeJson as srWriteJson,
     runWithRequestContext,
     getCorrelationId,
 } from '@connorhoehn/service-runtime';
+import { guardServiceAuthRawHttp } from '../middleware/service-auth-guard';
 import { withSpan } from 'distributed-core';
 import { recordApiRequest, classifyApiOutcome } from '../observability/metrics';
 import type { GatewayActivityService } from './activity/GatewayActivityService';
@@ -1119,13 +1120,12 @@ async function _dispatchApiRouteInner(
         }
     }
 
-    // All routes are server-to-server — gate behind service-auth.
-    // requireServiceAuthRawHttp handles the dev / prod posture matrix and
-    // writes its own 401/503 on reject. For POST we hand it the
+    // All routes are server-to-server — gate behind the fail-closed
+    // service-auth guard. It writes its own 401 (bad/missing signature) /
+    // 503 (no secret + no dev-open opt-in) on reject. For POST we hand it the
     // already-buffered body via readBody; for GET it reads '' from a
     // (no-op) drain of the stream. Secret + allow-list are read from
-    // process.env per-request so ops can flip them without restart
-    // (matches the old in-file behavior).
+    // process.env per-request so ops can flip them without restart.
     const allowedRaw = process.env.SERVICE_AUTH_ALLOWED_SERVICES?.trim();
     const allowedServices = allowedRaw
         ? allowedRaw.split(',').map((s) => s.trim()).filter(Boolean)
@@ -1168,8 +1168,10 @@ async function _dispatchApiRouteInner(
         }
     };
 
-    const guarded = requireServiceAuthRawHttp(onAuthed, {
-        ...(process.env.SERVICE_AUTH_SECRET ? { secret: process.env.SERVICE_AUTH_SECRET } : {}),
+    // Fail-closed guard: when SERVICE_AUTH_SECRET is unset the gateway refuses
+    // (503) UNLESS SERVICE_AUTH_DEV_OPEN=true is explicitly set — the open
+    // pass-through can no longer be entered by merely forgetting a secret.
+    const guarded = guardServiceAuthRawHttp(onAuthed, {
         allowedServices,
         logger: {
             warn: deps.logger.warn ?? (() => {}),

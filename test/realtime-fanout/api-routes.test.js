@@ -494,15 +494,21 @@ describe('matchApiRoute — additional cases', () => {
 describe('dispatchApiRoute — activity-dlq kind', () => {
     let savedSecret;
     let savedNodeEnv;
+    let savedDevOpen;
     beforeEach(() => {
         savedSecret  = process.env.SERVICE_AUTH_SECRET;
         savedNodeEnv = process.env.NODE_ENV;
+        savedDevOpen = process.env.SERVICE_AUTH_DEV_OPEN;
         delete process.env.SERVICE_AUTH_SECRET;
         delete process.env.NODE_ENV;
+        // Explicit dev-open opt-in: the gateway now fails closed when the
+        // secret is unset unless this is set (security fail-closed fix).
+        process.env.SERVICE_AUTH_DEV_OPEN = 'true';
     });
     afterEach(() => {
         if (savedSecret  === undefined) delete process.env.SERVICE_AUTH_SECRET;  else process.env.SERVICE_AUTH_SECRET = savedSecret;
         if (savedNodeEnv === undefined) delete process.env.NODE_ENV;              else process.env.NODE_ENV = savedNodeEnv;
+        if (savedDevOpen === undefined) delete process.env.SERVICE_AUTH_DEV_OPEN; else process.env.SERVICE_AUTH_DEV_OPEN = savedDevOpen;
     });
 
     function makeActivityServiceWithDlq(records = []) {
