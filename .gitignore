@@ -13,6 +13,12 @@
 !frontend/src/vite-env.d.ts
 
 # Dependencies
+# NOTE: this pattern is recursive — it also ignores any nested install such as
+# src/node_modules/. Do NOT run `npm install` from inside src/: it creates a
+# duplicate dep tree under src/node_modules that shadows the root install and
+# breaks test-level jest.mock(...) interception (jwks-rsa, etc.). The real
+# install is the root node_modules + src/package.json pins (used by tsc and the
+# Docker build). If you see src/node_modules, `rm -rf` it.
 node_modules/
 npm-debug.log*
 yarn-debug.log*
