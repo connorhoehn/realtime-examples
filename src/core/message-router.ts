@@ -157,6 +157,37 @@ function isOwnerRoutedChannel(channel: string): boolean {
   return false;
 }
 
+/**
+ * Observability gap (SLO2) — extract the sender send-timestamp (ms epoch)
+ * from an outbound presence/cursor frame, or null when absent.
+ *
+ * The swarm stamps metadata.t at send time; on the delivered frame it lives at
+ *   presence:  message.presence.metadata.t
+ *   cursor:    message.cursor.metadata.t
+ * We deliberately ONLY look at these two latest-wins frame families (the same
+ * closed set the egress shedder/coalescer touch) so the read is bounded and
+ * the lossless hot path (chat/crdt/call/session/error) does zero extra work.
+ * Returns null for any non-numeric / missing timestamp so the caller skips the
+ * observe entirely — no allocation, no histogram churn on frames without it.
+ */
+function _extractSenderTimestamp(message: any): number | null {
+  if (message === null || typeof message !== 'object') return null;
+  let meta: any;
+  const type = (message as any).type;
+  if (type === 'presence') {
+    const p = (message as any).presence;
+    meta = p && typeof p === 'object' ? p.metadata : undefined;
+  } else if (type === 'cursor') {
+    const c = (message as any).cursor;
+    meta = c && typeof c === 'object' ? c.metadata : undefined;
+  } else {
+    return null;
+  }
+  if (!meta || typeof meta !== 'object') return null;
+  const t = meta.t;
+  return typeof t === 'number' && Number.isFinite(t) ? t : null;
+}
+
 class MessageRouter {
   nodeManager: any;
   redisPublisher: any;
@@ -2516,6 +2547,26 @@ class MessageRouter {
         }
         return false;
       }
+    }
+    // ---- Observability gap (SLO2): fan-out delivery latency ------------------
+    // This funnel is the single point every broadcast/direct/peer-fanout frame
+    // passes through once per recipient. The swarm embeds metadata.t (sender
+    // send timestamp, ms epoch) in presence/cursor frames; on the delivered
+    // frame that lives at message.presence.metadata.t / message.cursor.metadata.t.
+    // When present, observe (now - t)/1000 into the histogram — the in-Prometheus
+    // version of the p95 the external swarm measures (previously unmeasurable
+    // server-side). Cheap by construction: only a couple of property reads on the
+    // already-validated object, no allocation, and only when a numeric timestamp
+    // is actually present (absent → skipped, hot path untouched).
+    const _senderTs = _extractSenderTimestamp(message);
+    if (_senderTs !== null) {
+      try {
+        // eslint-disable-next-line global-require
+        const m = require('../observability/metrics');
+        if (m && typeof m.observeFanoutDeliveryLatency === 'function') {
+          m.observeFanoutDeliveryLatency((Date.now() - _senderTs) / 1000);
+        }
+      } catch (_metricsErr) { /* metrics optional — never break delivery */ }
     }
     let messageStr: string;
     try {

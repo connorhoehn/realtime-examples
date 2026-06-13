@@ -997,6 +997,74 @@ function recordReadinessSheddingEntered(): void {
     readinessSheddingEnteredTotal.inc();
 }
 
+// EKS finding #18 (cross-ref #12 + #16) — event-loop-lag saturation signal.
+//
+// wsg_event_loop_lag_seconds (gauge) — the p99 event-loop delay observed by
+//     the shared perf_hooks monitor (src/observability/liveness.ts), in
+//     SECONDS. This is the PRIMARY saturation signal that now drives readiness
+//     shedding: finding #12 measured the real per-pod wall at ~60-70 clients/
+//     half-core (≈130 full-core), and finding #16 showed /livez itself starts
+//     timing out once the loop is starved — i.e. event-loop lag is the honest
+//     proxy for CPU saturation, while a static connection count is NOT (the
+//     old MAX_TOTAL_CONNECTIONS cap fired ~25x too late). Operators graph this
+//     against WSG_READINESS_LAG_SHED_MS to see how close a pod runs to the
+//     shed threshold. Pod-local, BASE_LABELS only — bounded cardinality.
+const eventLoopLagSeconds = registry.gauge(
+    'wsg_event_loop_lag_seconds',
+    BASE_LABELS,
+    'p99 event-loop delay (seconds) — the CPU-saturation signal driving readiness shedding (EKS #18/#12/#16).',
+);
+
+function setEventLoopLagSeconds(seconds: number): void {
+    if (typeof seconds !== 'number' || seconds < 0 || !Number.isFinite(seconds)) return;
+    eventLoopLagSeconds.set(seconds);
+}
+
+// EKS finding #18 / observability gap — connection-capacity gauge.
+//
+// wsg_connection_capacity (gauge) — the configured MAX_TOTAL_CONNECTIONS for
+//     this pod. Set ONCE at boot from server.ts. The dashboard's capacity line
+//     and the SLO saturation alert read this series instead of hardcoding a
+//     ×65 multiplier, so they stay self-describing when an operator overrides
+//     the cap via the MAX_TOTAL_CONNECTIONS env. Pod-local, BASE_LABELS only.
+const connectionCapacityGauge = registry.gauge(
+    'wsg_connection_capacity',
+    BASE_LABELS,
+    'Configured MAX_TOTAL_CONNECTIONS for this pod (capacity line + SLO saturation alert denominator).',
+);
+
+function setConnectionCapacity(capacity: number): void {
+    if (typeof capacity !== 'number' || capacity < 0 || !Number.isFinite(capacity)) return;
+    connectionCapacityGauge.set(Math.floor(capacity));
+}
+
+// EKS finding (observability gap, SLO2) — fan-out delivery latency histogram.
+//
+// wsg_fanout_delivery_latency_seconds (histogram) — sender-stamp→local-send
+//     latency on the WS egress path. The swarm embeds metadata.t (send
+//     timestamp, ms epoch) in presence/cursor frames; the egress funnel
+//     (MessageRouter.sendToLocalClient) observes (now - t)/1000 into this
+//     histogram whenever a frame carries that timestamp. This is the
+//     in-Prometheus version of the p95 the external swarm measures (SLO2),
+//     which previously could NOT be measured server-side. Bounded cardinality:
+//     no labels beyond BASE_LABELS. Observe is cheap — a subtraction + reservoir
+//     push, no per-frame allocation. Reservoir maxSamples matches the other
+//     gateway histograms (p50/p95/p99 via /internal/metrics).
+const fanoutDeliveryLatencyHistogram = registry.histogram(
+    'wsg_fanout_delivery_latency_seconds',
+    BASE_LABELS,
+    500,
+    'Sender-stamp→local-send latency (seconds) on the WS egress path, observed when a frame carries metadata.t (SLO2).',
+);
+
+function observeFanoutDeliveryLatency(seconds: number): void {
+    // Defensive: only observe finite, non-negative values. A clock-skew or
+    // bad-timestamp frame (now < t) yields a negative value we drop rather
+    // than poison the reservoir. Caller is on the hot send path — keep cheap.
+    if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0) return;
+    fanoutDeliveryLatencyHistogram.observe(seconds);
+}
+
 function recordConnection(delta: number): void {
     if (delta > 0) activeConnections.inc(delta);
     else if (delta < 0) activeConnections.dec(-delta);
@@ -1428,6 +1496,9 @@ export {
     ALLOWED_SPLIT_BRAIN_SOURCES,
     setLiveConnections,
     recordReadinessSheddingEntered,
+    setEventLoopLagSeconds,
+    setConnectionCapacity,
+    observeFanoutDeliveryLatency,
     // Cell-architecture Phase 1 — the resolved cell id (empty string when
     // CELL_ID is unset) + the constant base labels stamped on every metric.
     // Exported so tests can assert the `cell` label is present iff CELL_ID set.
