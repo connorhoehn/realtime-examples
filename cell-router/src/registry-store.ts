@@ -13,7 +13,7 @@
 // DDB row shape (the design's #2 net-new "shard registry" table):
 //   - cellId        (S, partition key)
 //   - wsUrl         (S)
-//   - drainStatus   (S)  one of active|draining|saturated
+//   - drainStatus   (S)  one of active|draining|saturated|failed
 //   - healthUrl     (S, optional)
 //   - lastHealthAt  (N, optional, epoch-ms)
 
@@ -23,6 +23,12 @@ const VALID: ReadonlySet<CellDrainStatus> = new Set<CellDrainStatus>([
     'active',
     'draining',
     'saturated',
+    // 'failed' MUST be here — else normaliseStatus silently coerces a faulted
+    // cell back to 'active' on store round-trip / refresh() / router restart,
+    // re-attracting new orgs onto a broken cell (defeats the fail-closed
+    // guarantee the 'failed' state exists for). The DynamicShardRegistry cache
+    // hides this until a reload.
+    'failed',
 ]);
 
 function normaliseStatus(s: unknown): CellDrainStatus {
