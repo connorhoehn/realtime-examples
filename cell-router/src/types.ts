@@ -25,9 +25,23 @@
  *                  real org migration where the existing-org nuance applies.
  * - `saturated`  — at capacity (the finding #18 roll-up, §3 of the design).
  *                  Same Phase-1 treatment as `draining`: excluded from the
- *                  routable ring so new placements skip it.
+ *                  routable ring so new placements skip it. Self-healing — the
+ *                  poller auto-clears it back to `active` on sustained health.
+ * - `failed`     — FAULTED, not merely busy: the cell is unreachable, or its
+ *                  /ready reports a fault-family reason (redis down, http not
+ *                  ready, cluster partitioned) — see the cell-health-poller's
+ *                  FAULT_REASONS. Same routing treatment as `saturated`
+ *                  (excluded from new placement; existing-org sticky pins still
+ *                  resolve here = FAIL-CLOSED, never a silent re-home onto an
+ *                  empty cell). Distinct from `saturated` for ALERTING: a
+ *                  saturated cell is expected load pressure that self-heals; a
+ *                  failed cell is an outage needing operator attention. Also
+ *                  auto-recovers to `active` on a sustained-healthy window.
+ *                  NOTE: this is DETECTION only — auto-failover of existing orgs
+ *                  to another cell is deferred to DR work (needs a replicated
+ *                  standby; failing over to empty state is a footgun).
  */
-export type CellDrainStatus = 'active' | 'draining' | 'saturated';
+export type CellDrainStatus = 'active' | 'draining' | 'saturated' | 'failed';
 
 /**
  * A single cell descriptor — one row of the shard registry.

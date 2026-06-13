@@ -24,6 +24,7 @@ export {
     defaultHttpProbe,
     defaultHealthUrlFor,
     SATURATION_REASONS,
+    FAULT_REASONS,
 } from './cell-health-poller';
 export type {
     CellHealthObservation,

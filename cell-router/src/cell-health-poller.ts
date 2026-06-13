@@ -49,6 +49,13 @@ export interface CellHealthObservation {
     reason?: string;
     /** `true` if the poll itself failed (unreachable/timeout/parse error). */
     error?: boolean;
+    /**
+     * `true` if the cell RESPONDED but reported a FAULT (a {@link FAULT_REASONS}
+     * readinessReason — redis down, http not ready, cluster partitioned). Distinct
+     * from `error` (unreachable) and from `saturated` (merely busy). Both `error`
+     * and `faulted` drive the cell toward the `'failed'` drainStatus.
+     */
+    faulted?: boolean;
 }
 
 /**
@@ -68,6 +75,12 @@ export interface CellHealthPollerOptions {
     /** Consecutive healthy polls required to clear back to 'active'. Default 3. */
     exitThreshold?: number;
     /**
+     * Consecutive FAULTED polls (unreachable or fault-family reason) required to
+     * mark a cell `'failed'`. Default 2. A failed cell auto-recovers to `active`
+     * after {@link exitThreshold} sustained-healthy polls (same as saturation).
+     */
+    faultEnterThreshold?: number;
+    /**
      * Derive a cell's health URL from its descriptor when `healthUrl` is unset.
      * Default: swap a `ws(s)://host[/...]` wsUrl to `http(s)://host/ready`.
      */
@@ -82,6 +95,18 @@ export interface CellHealthPollerOptions {
 export const SATURATION_REASONS: ReadonlySet<string> = new Set([
     'event-loop-saturation-shedding',
     'connection-saturation-shedding',
+]);
+
+/**
+ * The readiness reasons that constitute a FAULT (cell is broken, not merely
+ * busy). The gateway surfaces these on /ready when a dependency is down or the
+ * node cannot serve. Distinct from {@link SATURATION_REASONS} — these drive the
+ * cell to `'failed'` (operator-attention), not `'saturated'` (self-healing load).
+ */
+export const FAULT_REASONS: ReadonlySet<string> = new Set([
+    'redis-required-unavailable',
+    'http-not-ready',
+    'cluster-partitioned',
 ]);
 
 /** Default ws(s)->http(s) /ready URL derivation. */
@@ -106,6 +131,7 @@ export function defaultHealthUrlFor(cell: { wsUrl: string; healthUrl?: string })
 interface CellStreak {
     saturatedRun: number;
     healthyRun: number;
+    faultedRun: number;
 }
 
 export class CellHealthPoller {
@@ -114,6 +140,7 @@ export class CellHealthPoller {
     private readonly intervalMs: number;
     private readonly enterThreshold: number;
     private readonly exitThreshold: number;
+    private readonly faultEnterThreshold: number;
     private readonly healthUrlFor: (cell: { wsUrl: string; healthUrl?: string }) => string;
     private readonly treatErrorAsSaturated: boolean;
     private readonly logger?: CellHealthPollerOptions['logger'];
@@ -127,6 +154,7 @@ export class CellHealthPoller {
         this.probe = opts.probe;
         this.intervalMs = opts.intervalMs ?? 5000;
         this.enterThreshold = Math.max(1, opts.enterThreshold ?? 2);
+        this.faultEnterThreshold = Math.max(1, opts.faultEnterThreshold ?? 2);
         this.exitThreshold = Math.max(1, opts.exitThreshold ?? 3);
         this.healthUrlFor = opts.healthUrlFor ?? defaultHealthUrlFor;
         this.treatErrorAsSaturated = opts.treatErrorAsSaturated ?? false;
@@ -176,24 +204,65 @@ export class CellHealthPoller {
                     obs = { saturated: this.treatErrorAsSaturated, error: true };
                 }
 
-                if (!obs.error) {
-                    // A successful poll stamps health bookkeeping (no ring impact).
+                // Three-way classification with FAULT precedence: a cell that is
+                // unreachable (obs.error) or reports a fault-family reason
+                // (obs.faulted) is FAULTED regardless of the saturation bit.
+                const isFaulted = obs.error === true || obs.faulted === true;
+                const isSaturated = !isFaulted && obs.saturated;
+                const isHealthy = !isFaulted && !obs.saturated;
+
+                if (!isFaulted) {
+                    // A cell that RESPONDED (healthy or merely saturated) is alive —
+                    // stamp health bookkeeping (no ring impact). A faulted/unreachable
+                    // cell does not.
                     await this.registry.recordHealth(cell.cellId, now);
                 }
 
-                const isSaturated = obs.saturated;
-                const streak = this.streaks.get(cell.cellId) ?? { saturatedRun: 0, healthyRun: 0 };
-                if (isSaturated) {
+                const streak =
+                    this.streaks.get(cell.cellId) ?? { saturatedRun: 0, healthyRun: 0, faultedRun: 0 };
+                if (isFaulted) {
+                    streak.faultedRun += 1;
+                    streak.saturatedRun = 0;
+                    streak.healthyRun = 0;
+                } else if (isSaturated) {
                     streak.saturatedRun += 1;
                     streak.healthyRun = 0;
+                    streak.faultedRun = 0;
                 } else {
                     streak.healthyRun += 1;
                     streak.saturatedRun = 0;
+                    streak.faultedRun = 0;
                 }
                 this.streaks.set(cell.cellId, streak);
 
-                // Apply hysteresis transitions.
+                // Apply hysteresis transitions. FAULT takes precedence — a cell
+                // can enter 'failed' from either 'active' or 'saturated'. 'failed'
+                // and 'saturated' both auto-recover to 'active' on sustained health.
                 if (
+                    cell.drainStatus !== 'failed' &&
+                    isFaulted &&
+                    streak.faultedRun >= this.faultEnterThreshold
+                ) {
+                    const changed = await this.registry.setDrainStatus(cell.cellId, 'failed');
+                    if (changed) {
+                        this.logger?.warn?.(
+                            `[cell-health] cell ${cell.cellId} -> FAILED (cell faulted — NEW-org placement halted; existing-org pins fail-closed; OPERATOR ATTENTION)`,
+                            { reason: obs.reason, unreachable: obs.error === true, faultedRun: streak.faultedRun },
+                        );
+                    }
+                } else if (
+                    cell.drainStatus === 'failed' &&
+                    isHealthy &&
+                    streak.healthyRun >= this.exitThreshold
+                ) {
+                    const changed = await this.registry.setDrainStatus(cell.cellId, 'active');
+                    if (changed) {
+                        this.logger?.info?.(
+                            `[cell-health] cell ${cell.cellId} -> active (recovered from failed, resumed NEW-org placement)`,
+                            { healthyRun: streak.healthyRun },
+                        );
+                    }
+                } else if (
                     cell.drainStatus === 'active' &&
                     isSaturated &&
                     streak.saturatedRun >= this.enterThreshold
@@ -207,7 +276,7 @@ export class CellHealthPoller {
                     }
                 } else if (
                     cell.drainStatus === 'saturated' &&
-                    !isSaturated &&
+                    isHealthy &&
                     streak.healthyRun >= this.exitThreshold
                 ) {
                     const changed = await this.registry.setDrainStatus(cell.cellId, 'active');
@@ -231,8 +300,9 @@ export class CellHealthPoller {
  * `readinessReason` in the saturation family; only THEN is it `saturated:true`.
  * Other non-200 reasons (redis-required-unavailable, http-not-ready, cluster-
  * partitioned) are NOT saturation — they are faults, not load — so they yield
- * `saturated:false` (the poller leaves placement alone; a different operator
- * signal handles outright cell failure).
+ * `faulted:true` (which drives the cell to drainStatus 'failed': excluded from
+ * NEW-org placement + an operator alert, distinct from self-healing saturation).
+ * An unreachable/timeout/parse failure yields `error:true` (also → 'failed').
  */
 export function defaultHttpProbe(timeoutMs = 2000): CellHealthProbe {
     // Lazy-require so the module has no top-level http import cost in test paths
@@ -277,7 +347,10 @@ export function defaultHttpProbe(timeoutMs = 2000): CellHealthProbe {
                             /* unparseable body — not a saturation signal */
                         }
                         const saturated = reason ? SATURATION_REASONS.has(reason) : false;
-                        return done({ saturated, reason, error: !saturated && status >= 500 ? false : undefined });
+                        // Fault-family reasons (redis down, http not ready, cluster
+                        // partitioned) are a FAULT, not load — drive the cell to 'failed'.
+                        const faulted = reason ? FAULT_REASONS.has(reason) : false;
+                        return done({ saturated, reason, faulted });
                     });
                 },
             );
