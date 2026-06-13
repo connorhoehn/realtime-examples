@@ -4,6 +4,7 @@ import * as jwt from 'jsonwebtoken';
 import jwksClient from 'jwks-rsa';
 import { ErrorCodes } from '../utils/error-codes';
 import { JWKS_CACHE_MAX_AGE_MS, JWKS_REQUESTS_PER_MINUTE } from '../config/constants';
+import { readOrgClaim } from '../utils/org-claim';
 import * as http from 'http';
 
 /**
@@ -27,6 +28,13 @@ interface UserContext {
     displayName: string | null;
     channels: string[];
     isAdmin: boolean;
+    /**
+     * Tenant/org id (GAP B.1) from token claims (verified path) or `?org=`
+     * (SKIP_AUTH only). `null` = org-less token. Read via the same ORG_CLAIM_KEYS
+     * the cell-router uses for placement, so the cell that placed a connection
+     * agrees with the cell that authorizes it.
+     */
+    orgId: string | null;
     /** Dev-only (SKIP_AUTH): roles parsed from `?roles=` for authz testing. */
     roles?: string[];
 }
@@ -98,6 +106,7 @@ class AuthMiddleware {
             let userId: string | null = null;
             let email: string | null = null;
             let displayName: string | null = null;
+            let orgId: string | null = null;
 
             const protocolHeader = req.headers['sec-websocket-protocol'];
             if (protocolHeader) {
@@ -117,11 +126,21 @@ class AuthMiddleware {
                             const combined = [gn, fn].filter(Boolean).join(' ');
                             displayName = combined || email;
                         }
+                        // GAP B.1: read org from the dev token's claims (same
+                        // precedence the router uses). NEVER default-org here.
+                        orgId = readOrgClaim(decoded) ?? null;
                     } catch { /* fall through to query / random */ }
                 }
             }
 
             const url = new URL(req.url!, 'http://localhost');
+
+            // GAP B.1: dev-only `?org=` fallback when the token carried no org
+            // claim (mirrors the router's SKIP_AUTH `?org=` override).
+            if (!orgId) {
+                const orgParam = url.searchParams.get('org');
+                if (orgParam && orgParam.trim() !== '') orgId = orgParam.trim();
+            }
 
             if (!userId) {
                 userId =
@@ -161,6 +180,7 @@ class AuthMiddleware {
                 displayName,
                 channels: [],
                 isAdmin: true,
+                orgId,
                 ...(roles ? { roles } : {}),
             };
         }
@@ -247,6 +267,10 @@ class AuthMiddleware {
                 displayName,
                 channels: verified.channels || [],
                 isAdmin: verified.isAdmin || false,
+                // GAP B.1: org from verified claims only (never ?org= on the
+                // verified path — a query param is not a trusted claim — and
+                // never default-org).
+                orgId: readOrgClaim(verified as Record<string, unknown>) ?? null,
             };
 
             this.logger.info(`Token validated for user: ${userContext.userId} (source: ${tokenSource})`);
