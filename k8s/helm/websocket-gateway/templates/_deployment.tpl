@@ -11,7 +11,8 @@ Expected dict keys:
   envFromConfigMap - configmap name suffix resolved to {fullname}-{suffix}
   replicas    - replica count
   resources   - resources dict (passed through toYaml)
-  probes      - dict: { livenessPath, readinessPath, livenessTimeoutSeconds (default 3) }
+  probes      - dict: { livenessPath, readinessPath, livenessTimeoutSeconds (default 3),
+                livenessFailureThreshold (default 5) }
                 (optional; omitted if nil)
   terminationGracePeriodSeconds - optional int (default 30)
   preStopSleepSeconds - optional int (default 10; set to 0 to omit lifecycle)
@@ -106,6 +107,13 @@ spec:
             # for a CPU-throttled pod — a slow-but-alive event loop must not
             # count as a liveness failure.
             timeoutSeconds: {{ default 3 .livenessTimeoutSeconds }}
+            # EKS finding #18: a transient saturation spike (a pod busy for
+            # ~10-15s) must NOT trip the cascade by getting SIGTERM-killed. With
+            # periodSeconds 15 + timeoutSeconds 3, failureThreshold 5 means a
+            # genuinely-dead process still gets killed at ~5×15s ≈ 75s, while a
+            # brief spike rides through. The readiness saturation tier (NotReady,
+            # not killed) handles the load; liveness only fires for true death.
+            failureThreshold: {{ default 5 .livenessFailureThreshold }}
           readinessProbe:
             httpGet:
               path: {{ .readinessPath }}

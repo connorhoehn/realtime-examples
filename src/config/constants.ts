@@ -267,9 +267,17 @@ export const EGRESS_SHEDDABLE_FRAME_TYPES: ReadonlySet<string> = new Set([
  */
 
 /** Node-wide refill rate (frames/s) for lossless send-admission. Override via
- *  WSG_SEND_ADMISSION_RATE. 300/s/node sits comfortably under the ~480/s wall
- *  observed in EKS finding #15 while leaving headroom for legitimate bursts. */
-export const SEND_ADMISSION_RATE_FRAMES_PER_SEC = 300;
+ *  WSG_SEND_ADMISSION_RATE.
+ *
+ *  EKS finding #18 (measured 2026-06-12): 300/s/node (900/s cluster) still
+ *  OVER-admitted into a liveness-starvation collapse — even after rejecting
+ *  ~22% of sends, the admitted ~900/s × fanout + the cost of emitting rejection
+ *  frames saturated the event loop and cascaded the fleet. Lowered to 200/s/node
+ *  (600/s cluster) so admitted work stays below the threshold where the loop can
+ *  no longer answer /livez. Pairs with the connection-saturation readiness tier
+ *  (the cascade-breaker) — admission throttles per-frame work, readiness sheds
+ *  whole NEW connections. */
+export const SEND_ADMISSION_RATE_FRAMES_PER_SEC = 200;
 
 /** Burst ceiling (frames) for the node-wide lossless send-admission bucket.
  *  Override via WSG_SEND_ADMISSION_BURST. 600 == 2s of rate, absorbing a
