@@ -46,8 +46,20 @@ module.exports = {
   // src/node_modules/distributed-core (a legacy nested copy) before the root copy, and
   // jest.mock() only intercepts the root-resolved path — leaving src/ modules with the
   // real, un-mocked dcore instance (Wave 7 Stream 4.3 root-cause fix, 2026-06-12).
+  //
+  // Pin @connorhoehn/service-runtime to the root copy for the SAME reason, but
+  // specifically to keep its AsyncLocalStorage request-context a single instance.
+  // When a stray `src/node_modules/@connorhoehn/service-runtime` exists (e.g. an
+  // accidental `npm install` inside src/, repopulated by a dep bump), src/ files
+  // resolve THAT copy while test/ files resolve the root copy — two `als`
+  // instances. The correlation-id set in api-routes' middleware (src/ copy) is
+  // then invisible to getCorrelationId() called from the test/ copy, so
+  // propagation appears "broken" after an await. Mapping to the root copy
+  // collapses both onto one ALS, restoring cross-module correlation-id
+  // propagation regardless of any nested duplicate (dep-bump regression fix).
   moduleNameMapper: {
     '^distributed-core$': '<rootDir>/node_modules/distributed-core',
+    '^@connorhoehn/service-runtime$': '<rootDir>/node_modules/@connorhoehn/service-runtime',
   },
   // Enable ESM dynamic import support for AWS SDK v3 (required for csv-parse tests)
   testEnvironmentOptions: {
