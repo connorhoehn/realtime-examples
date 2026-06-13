@@ -1,16 +1,17 @@
 // frontend/src/components/doc-editor/VideoCallPanel.tsx
 //
 // Side panel for video calling within the document editor.
-// Backend: live-video-streaming via @connorhoehn/realtime-modules WHIP/WHEP hooks.
+// Backend: live-video-streaming via @connorhoehn/lvs-react WHIP/WHEP hooks.
 // UI: VideoGrid + useActiveSpeaker from @connorhoehn/ui-components/video.
 
 import { useState, useMemo, useRef, useEffect } from 'react';
 import type { DocumentMeta } from '../../types/document';
 import { useVideoCall } from '../../hooks/useVideoCall';
 import {
-  useLVSHangout,
-  type HangoutParticipant,
-} from '@connorhoehn/realtime-modules/client/video';
+  LVSHangoutSessionProvider,
+  useLVSHangoutShared,
+  type SessionMember,
+} from '@connorhoehn/lvs-react';
 import {
   VideoGrid,
   CallControls,
@@ -115,43 +116,41 @@ function ScreenShareTile({ stream, userId, cameraStream, isLocal }: {
 }
 
 function toGridParticipants(
-  participants: HangoutParticipant[],
+  members: SessionMember[],
   activeSpeakerId: string | null,
 ): VideoGridParticipant[] {
-  return participants.map(p => ({
-    id: p.participantId,
-    displayName: p.displayName || p.userId || p.participantId,
-    isLocal: p.isLocal,
-    isSpeaking: p.participantId === activeSpeakerId,
-    videoElement: p.streams[0] ? (
-      <ParticipantVideo stream={p.streams[0]} isLocal={p.isLocal} />
+  return members.map(m => ({
+    id: m.participantId,
+    displayName: m.displayName || m.userId || m.participantId,
+    isLocal: m.isSelf,
+    isSpeaking: m.participantId === activeSpeakerId,
+    videoElement: m.streams[0] ? (
+      <ParticipantVideo stream={m.streams[0]} isLocal={m.isSelf} />
     ) : undefined,
   }));
 }
 
-function ActiveCallView({ stageToken, participantId, userId, onEndCall }: {
-  stageToken: string;
-  participantId: string;
-  userId: string;
+function ActiveCallView({ onEndCall }: {
   onEndCall: () => void;
 }) {
+  // Shared LVS session from the LVSHangoutSessionProvider boundary below.
   const {
-    participants, isJoined, isScreenSharing, error,
+    members, isJoined, isScreenSharing, error,
     toggleMute, toggleCamera, startScreenShare, stopScreenShare, leave,
-  } = useLVSHangout({ stageToken, userId, participantId });
+  } = useLVSHangoutShared();
 
-  const { activeSpeakerId } = useActiveSpeaker({ participants });
+  const { activeSpeakerId } = useActiveSpeaker({ participants: members });
 
   const [isMuted, setIsMuted] = useState(false);
   const [isCameraOff, setIsCameraOff] = useState(false);
   const [showControls, setShowControls] = useState(false);
 
   const gridParticipants = useMemo(
-    () => toGridParticipants(participants, activeSpeakerId),
-    [participants, activeSpeakerId],
+    () => toGridParticipants(members, activeSpeakerId),
+    [members, activeSpeakerId],
   );
 
-  const screenSharer = participants.find(p => Boolean(p.screenStream));
+  const screenSharer = members.find(m => Boolean(m.screenStream));
 
   const handleEndCall = () => {
     leave();
@@ -188,7 +187,7 @@ function ActiveCallView({ stageToken, participantId, userId, onEndCall }: {
             stream={screenSharer.screenStream}
             userId={screenSharer.displayName || screenSharer.userId || screenSharer.participantId}
             cameraStream={screenSharer.streams[0]}
-            isLocal={screenSharer.isLocal}
+            isLocal={screenSharer.isSelf}
           />
         </div>
       )}
@@ -216,7 +215,7 @@ function ActiveCallView({ stageToken, participantId, userId, onEndCall }: {
       </div>
 
       <div style={{ textAlign: 'center', fontSize: 10, color: '#6b7280', padding: '2px 0 4px' }}>
-        {participants.length} in call
+        {members.length} in call
       </div>
     </div>
   );
@@ -279,12 +278,13 @@ export default function VideoCallPanel({
 
       <div>
         {callState === 'active' && stageToken && participantId && callUserId && (
-          <ActiveCallView
-            stageToken={stageToken}
-            participantId={participantId}
-            userId={callUserId}
-            onEndCall={endCall}
-          />
+          // Mount the shared LVS session ONCE at this boundary so the grid,
+          // screen-share tile, and controls all read the same session.
+          <LVSHangoutSessionProvider
+            opts={{ stageToken, userId: callUserId, participantId }}
+          >
+            <ActiveCallView onEndCall={endCall} />
+          </LVSHangoutSessionProvider>
         )}
 
         {(callState === 'creating' || callState === 'joining') && (

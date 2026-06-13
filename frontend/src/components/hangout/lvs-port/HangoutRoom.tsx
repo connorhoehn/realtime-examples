@@ -25,10 +25,11 @@ import {
 } from '@connorhoehn/ui-components/video';
 import { Avatar } from '@connorhoehn/ui-components';
 import {
-  useLVSHangout,
+  LVSHangoutSessionProvider,
+  useLVSHangoutShared,
   type HangoutConnectionState,
-  type HangoutParticipant,
-} from '@connorhoehn/realtime-modules/client/video';
+  type SessionMember,
+} from '@connorhoehn/lvs-react';
 
 import { useIdentityContext } from '../../../contexts/IdentityContext';
 import { usePreJoinCamera } from '../../../hooks/usePreJoinCamera';
@@ -60,13 +61,18 @@ function formatElapsed(joinedAtMs: number, nowMs: number): string {
   return `${m}:${s.toString().padStart(2, '0')}`;
 }
 
-function projectToLayoutShape(p: HangoutParticipant): HangoutLayoutParticipant {
-  const isLocal = p.isLocal;
+function projectToLayoutShape(m: SessionMember): HangoutLayoutParticipant {
+  const isLocal = m.isSelf;
   const displayName = isLocal
-    ? (p.displayName || 'You')
-    : (p.displayName || p.participantId.slice(0, 8));
-  const stream = p.streams[0];
-  const screen = p.screenStream;
+    ? (m.displayName || 'You')
+    : (m.displayName || m.participantId.slice(0, 8));
+  const stream = m.streams[0];
+  const screen = m.screenStream;
+  // SessionMember has no `hasAudio` flag — derive it from the audio
+  // SessionTrack's muted state (canonical replacement for the legacy
+  // HangoutParticipant.hasAudio).
+  const audioTrack = m.tracks.find((t) => t.kind === 'audio');
+  const hasAudio = Boolean(audioTrack) && !audioTrack!.muted;
   let videoElement: ReactNode;
   if (stream) {
     videoElement = (
@@ -95,10 +101,10 @@ function projectToLayoutShape(p: HangoutParticipant): HangoutLayoutParticipant {
     />
   ) : undefined;
   return {
-    id: p.participantId,
+    id: m.participantId,
     displayName,
     isLocal,
-    isMuted: !p.hasAudio,
+    isMuted: !hasAudio,
     videoElement,
     screenElement,
   };
@@ -231,17 +237,7 @@ export function HangoutRoom() {
   );
 }
 
-function InCall({
-  arn,
-  ticket,
-  channelName,
-  recordingEnabled,
-  initialIntent,
-  identityUserId,
-  identityDisplayName,
-  identityIdToken,
-  onLeave,
-}: {
+interface InCallProps {
   arn: string;
   ticket: SessionTicket;
   channelName: string;
@@ -251,7 +247,14 @@ function InCall({
   identityDisplayName: string;
   identityIdToken: string | null;
   onLeave: () => void;
-}) {
+}
+
+/**
+ * Provider boundary — mounts the LVS session ONCE so the layout, header,
+ * and controls all share one stage-WS subscription + camera stream.
+ */
+function InCall(props: InCallProps) {
+  const { arn, ticket, identityUserId, identityDisplayName, identityIdToken } = props;
   // Stable getAuthToken identity — without useCallback, each render
   // builds a fresh closure which would churn any effect in useLVSHangout
   // that took getAuthToken as a dep (matches the HangoutOverlay pattern
@@ -268,12 +271,27 @@ function InCall({
     return r.token;
   }, [arn, identityUserId, identityDisplayName, identityIdToken]);
 
-  const hangout = useLVSHangout({
-    stageToken: ticket.stageToken,
-    participantId: ticket.participantId,
-    userId: identityUserId,
-    getAuthToken,
-  });
+  return (
+    <LVSHangoutSessionProvider
+      opts={{
+        stageToken: ticket.stageToken,
+        participantId: ticket.participantId,
+        userId: identityUserId,
+        getAuthToken,
+      }}
+    >
+      <InCallBody {...props} />
+    </LVSHangoutSessionProvider>
+  );
+}
+
+function InCallBody({
+  channelName,
+  recordingEnabled,
+  initialIntent,
+  onLeave,
+}: InCallProps) {
+  const hangout = useLVSHangoutShared();
 
   const [intentApplied, setIntentApplied] = useState(false);
   useEffect(() => {
@@ -317,13 +335,13 @@ function InCall({
   const elapsedLabel = joinedAt !== null ? formatElapsed(joinedAt, Date.now()) : undefined;
 
   const tiles = useMemo<HangoutLayoutParticipant[]>(
-    () => hangout.participants.map(projectToLayoutShape),
-    [hangout.participants],
+    () => hangout.members.map(projectToLayoutShape),
+    [hangout.members],
   );
 
   const remoteCount = useMemo(
-    () => hangout.participants.filter((p) => !p.isLocal).length,
-    [hangout.participants],
+    () => hangout.members.filter((m) => !m.isSelf).length,
+    [hangout.members],
   );
 
   return (

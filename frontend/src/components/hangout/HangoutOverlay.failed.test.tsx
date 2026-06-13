@@ -98,14 +98,19 @@ vi.mock('../../contexts/IdentityContext', () => ({
   }),
 }));
 
-vi.mock('@connorhoehn/realtime-modules/client/video', async () => {
+vi.mock('@connorhoehn/lvs-react', async () => {
   const actual = await vi.importActual<Record<string, unknown>>(
-    '@connorhoehn/realtime-modules/client/video',
+    '@connorhoehn/lvs-react',
   );
   return {
     ...actual,
     decodeArn: () => 'arn:test:channel/abc',
-    useLVSHangout: (opts: unknown) => mockUseLVSHangout(opts),
+    // Mock the session-sharing surface directly: the provider is a passthrough
+    // and useLVSHangoutShared returns the mock session. (Mocking only the
+    // underlying useLVSHangout doesn't work — the real provider imports it
+    // from its own module path, bypassing the barrel-level override.)
+    LVSHangoutSessionProvider: ({ children }: { children?: React.ReactNode }) => children,
+    useLVSHangoutShared: () => mockUseLVSHangout(),
   };
 });
 
@@ -113,14 +118,14 @@ import { HangoutOverlay } from './HangoutOverlay';
 
 function baseHookReturn(connectionState: 'connected' | 'reconnecting' | 'failed' | 'connecting' | 'idle') {
   return {
-    participants: [
+    members: [
       {
         memberId: 'me-pid-1',
         participantId: 'me-pid-1',
         displayName: 'Me',
         userId: 'me',
         sessionId: 'arn:test:channel/abc',
-        isLocal: true,
+        isSelf: true,
         isOwner: true,
         streams: [],
         tracks: [],

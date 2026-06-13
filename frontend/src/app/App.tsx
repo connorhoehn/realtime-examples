@@ -18,7 +18,7 @@ import { IdentityProvider } from '../contexts/IdentityContext';
 import { PresenceBridge } from '../contexts/PresenceContext';
 import { ChatBridge } from '../contexts/ChatContext';
 import { GatewayBridgeProvider } from '../contexts/GatewayBridgeContext';
-import { LVSProvider } from '@connorhoehn/realtime-modules/client/video';
+import { LVSProvider } from '@connorhoehn/lvs-react';
 import { ToastProvider } from '../components/shared/ToastProvider';
 import { ThemeProvider } from '../contexts/ThemeContext';
 import { JudgmentApiProvider } from '@connorhoehn/ui-components/pipelines';
@@ -464,7 +464,7 @@ function GatewayDemo({
         <PresenceBridge options={presenceOptions}>
         <ChatBridge options={chatOptions}>
           {/*
-            LVSProvider configures realtime-modules' WHIP/WHEP hooks.
+            LVSProvider configures @connorhoehn/lvs-react's WHIP/WHEP hooks.
             useLVSHangout (consumed by HangoutOverlay/HangoutDemoPage/VideoCallPanel)
             internally overrides getAuthToken with the platform-api participant JWT
             it receives via stageToken. The empty default here is a sentinel for

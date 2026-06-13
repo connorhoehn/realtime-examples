@@ -38,17 +38,20 @@ import {
   ReconnectingBanner,
   MuteWhileTalkingToast,
 } from '@connorhoehn/ui-components/video';
-import { decodeArn } from '@connorhoehn/lvs-react';
-// LVS reference UI parity (2026-06-05): switched useLVSHangout source
-// from @connorhoehn/lvs-react (older fork w/ documented remote-render
-// bugs, drop-call lifecycle races, etc.) to
-// @connorhoehn/realtime-modules/client/video — the implementation the
-// LVS reference UI itself uses and which DOES work end-to-end. Same
-// `useLVSHangout` symbol name, different shape: `participants` (with
-// `isLocal`, `hasAudio`, `hasVideo`, `streams`) instead of `members`
-// (with `isSelf`, `isOwner`, `tracks[]`). Adapter logic below maps
-// the new shape into what the rest of HangoutSession expects.
-import { useLVSHangout } from '@connorhoehn/realtime-modules/client/video';
+// LVS session-sharing adoption (2026-06-13): @connorhoehn/lvs-react 0.5.0
+// mirrors the realtime-modules video API but adds the session-sharing
+// provider/hook pair (LVSHangoutSessionProvider + useLVSHangoutShared) and
+// returns the canonical SessionMember[] (`members`) shape directly — with
+// `isSelf`, `isOwner`, `tracks: SessionTrack[]`, `streams`, `screenStream`.
+// HangoutSession mounts the provider ONCE at its boundary so every consumer
+// of the call (grid, roster, spotlight, widget chrome) shares ONE stage-WS
+// subscription / one camera stream rather than each opening its own.
+import {
+  decodeArn,
+  LVSHangoutSessionProvider,
+  useLVSHangoutShared,
+  type SessionMember,
+} from '@connorhoehn/lvs-react';
 import type { RosterParticipant } from '@connorhoehn/ui-components/video';
 import { useIdentityContext } from '../../contexts/IdentityContext';
 import type { GatewayMessage } from '../../types/gateway';
@@ -179,14 +182,58 @@ function composeRingingLabel(names: string[]): string {
   return `${names.length} people`;
 }
 
-function HangoutSession({
-  audioOnly = false,
+/**
+ * Provider boundary for the call's LVS session. Mounts
+ * useLVSHangout ONCE (via LVSHangoutSessionProvider) so every consumer
+ * inside HangoutSessionBody — grid tiles, roster, spotlight, widget chrome —
+ * shares ONE stage-WS subscription + one camera stream rather than each
+ * opening its own. Keyed on the identity tuple at the call site so a
+ * participant/token change cleanly re-mounts the session.
+ */
+function HangoutSession(props: HangoutSessionProps) {
+  const { audioOnly = false, stageToken, participantId, userId } = props;
+  // Stable getAuthToken for lvs-react (hub#1287): the default fallback at
+  // lvs-react useLVSHangout.js is `() => stageToken ?? ''`. Empty
+  // string makes lvs-client's StageDiscovery._resolveToken throw with
+  // "StageDiscovery: getAuthToken returned an empty token", which is
+  // exactly the symptom hit on 2026-06-02 even when stageToken was
+  // briefly populated — a closure/race during StrictMode's double-effect
+  // can have the lambda hold a render where stageToken was still falsy.
+  // Funnel through a ref so the function identity is stable and always
+  // reads the FRESHEST stageToken value at call time.
+  const stageTokenRef = useRef(stageToken);
+  useEffect(() => { stageTokenRef.current = stageToken; }, [stageToken]);
+  const getAuthToken = useCallback(() => {
+    const tok = stageTokenRef.current;
+    if (!tok) {
+      throw new Error('stage token not yet available; useLVSHangout should have bailed');
+    }
+    return tok;
+  }, []);
+  return (
+    <LVSHangoutSessionProvider
+      opts={{
+        stageToken,
+        userId,
+        participantId,
+        getAuthToken,
+        // Audio-only: ~40-50% faster join (no camera permission/init, no
+        // video codec negotiation, smaller SDP offer). Users can still
+        // toggle camera on mid-call via Wave 6's enableCamera().
+        media: audioOnly ? { audio: true } : undefined,
+      }}
+    >
+      <HangoutSessionBody {...props} />
+    </LVSHangoutSessionProvider>
+  );
+}
+
+function HangoutSessionBody({
   isJoiner = false,
   mode = 'dm',
   stageToken,
   participantId,
   sessionId,
-  userId,
   identityUserId,
   displayName,
   callId,
@@ -206,38 +253,14 @@ function HangoutSession({
   const roomSlug = isRoom ? lobbyName.replace(/^room:/, '') : '';
   const isTargeted = targetUserIds.length > 0;
   const ringingLabel = composeRingingLabel(targetDisplayNames);
-  // Stable getAuthToken for lvs-react (hub#1287): the default fallback at
-  // lvs-react useLVSHangout.js:163 is `() => stageToken ?? ''`. Empty
-  // string makes lvs-client's StageDiscovery._resolveToken throw with
-  // "StageDiscovery: getAuthToken returned an empty token", which is
-  // exactly the symptom hit on 2026-06-02 even when stageToken was
-  // briefly populated — a closure/race during StrictMode's double-effect
-  // can have the lambda hold a render where stageToken was still falsy.
-  // Funnel through a ref so the function identity is stable and always
-  // reads the FRESHEST stageToken value at call time.
-  const stageTokenRef = useRef(stageToken);
-  useEffect(() => { stageTokenRef.current = stageToken; }, [stageToken]);
-  const getAuthToken = useCallback(() => {
-    const tok = stageTokenRef.current;
-    if (!tok) {
-      throw new Error('stage token not yet available; useLVSHangout should have bailed');
-    }
-    return tok;
-  }, []);
-  const hangoutResult = useLVSHangout({
-    stageToken,
-    userId,
-    participantId,
-    getAuthToken,
-    // Audio-only: ~40-50% faster join (no camera permission/init, no
-    // video codec negotiation, smaller SDP offer). Users can still
-    // toggle camera on mid-call via Wave 6's enableCamera().
-    media: audioOnly ? { audio: true } : undefined,
-  });
+  // Shared LVS session — read from the LVSHangoutSessionProvider mounted by
+  // the HangoutSession boundary above. Every consumer of the call shares
+  // this ONE session (one stage-WS subscription, one camera stream).
+  const hangoutResult = useLVSHangoutShared();
   // Defensive: useLVSHangout's first-render return can be a partial
   // object before its internal effects schedule. Default each field
   // so destructure-on-undefined never crashes the tree.
-  const participants = hangoutResult?.participants ?? [];
+  const members: SessionMember[] = hangoutResult?.members ?? [];
   const isJoined = hangoutResult?.isJoined ?? false;
   const isScreenSharing = hangoutResult?.isScreenSharing ?? false;
   const isCameraEnabled = hangoutResult?.isCameraEnabled ?? false;
@@ -251,64 +274,13 @@ function HangoutSession({
   const stopScreenShare = hangoutResult?.stopScreenShare ?? (() => {});
   const leave = hangoutResult?.leave ?? (() => {});
 
-  // Compat adapter: project realtime-modules `HangoutParticipant[]` into
-  // the legacy `SessionMember[]` shape the rest of HangoutSession code
-  // was written against (lvs-react vintage). Lets the swap land
-  // surgically without rewriting every consumer below.
-  //
-  // Field mapping:
-  //   p.isLocal           → m.isSelf
-  //   p.participantId     → m.participantId + m.memberId
-  //   p.displayName       → m.displayName
-  //   p.userId            → m.userId (realtime-modules alias = displayName)
-  //   p.streams           → m.streams
-  //   p.screenStream      → m.screenStream
-  //   (derived)           → m.tracks (from streams[0].getTracks())
-  //   (always true)       → m.isOwner (legacy filter, now no-op)
-  type CompatTrack = { kind: 'audio' | 'video' | 'screen'; muted: boolean; enabled: boolean };
-  type CompatMember = {
-    participantId: string;
-    memberId: string;
-    displayName: string;
-    userId: string | undefined;
-    isSelf: boolean;
-    isOwner: boolean;
-    streams: MediaStream[];
-    screenStream: MediaStream | undefined;
-    tracks: CompatTrack[];
-  };
-  const members: CompatMember[] = useMemo(
-    () => participants.map((p): CompatMember => {
-      const cameraStream = p.streams[0];
-      const tracks: CompatTrack[] = [];
-      if (cameraStream) {
-        for (const t of cameraStream.getTracks()) {
-          if (t.kind === 'audio' || t.kind === 'video') {
-            tracks.push({
-              kind: t.kind,
-              muted: t.muted || !t.enabled,
-              enabled: t.enabled,
-            });
-          }
-        }
-      }
-      if (p.screenStream) {
-        tracks.push({ kind: 'screen', muted: false, enabled: true });
-      }
-      return {
-        participantId: p.participantId,
-        memberId: p.participantId,
-        displayName: p.displayName,
-        userId: p.userId,
-        isSelf: p.isLocal,
-        isOwner: true, // legacy gate dropped in the audit fix; preserve true for any residual filter
-        streams: p.streams,
-        screenStream: p.screenStream,
-        tracks,
-      };
-    }),
-    [participants],
-  );
+  // `members` is the canonical SessionMember[] from lvs-react 0.5.0 — read
+  // directly. Each member carries memberId, userId, isSelf, isOwner,
+  // displayName, tracks: SessionTrack[] (kind + muted), streams, and
+  // screenStream. No FE-side participants→members adapter is needed; the
+  // server arbitrates cross-tab ownership (member.owner.changed) so the
+  // legacy selfSiblingPids / :screen-suffix / call.participant-state
+  // sibling-guessing code is gone (see the participant-state section below).
 
   const [isMuted, setIsMuted] = useState(false);
   const [isCameraOn, setIsCameraOn] = useState(true);

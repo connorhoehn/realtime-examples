@@ -74,14 +74,18 @@ vi.mock('../../contexts/IdentityContext', () => ({
   }),
 }));
 
-vi.mock('@connorhoehn/realtime-modules/client/video', async () => {
+vi.mock('@connorhoehn/lvs-react', async () => {
   const actual = await vi.importActual<Record<string, unknown>>(
-    '@connorhoehn/realtime-modules/client/video',
+    '@connorhoehn/lvs-react',
   );
   return {
     ...actual,
     decodeArn: () => 'arn:test:channel/abc',
-    useLVSHangout: (opts: unknown) => mockUseLVSHangout(opts),
+    // Mock the session-sharing surface directly: provider passthrough +
+    // useLVSHangoutShared returns the mock session (the real provider imports
+    // useLVSHangout from its own module path, bypassing a barrel override).
+    LVSHangoutSessionProvider: ({ children }: { children?: React.ReactNode }) => children,
+    useLVSHangoutShared: () => mockUseLVSHangout(),
   };
 });
 
@@ -122,7 +126,7 @@ function lateBindingHookReturn() {
     displayName: 'Peer',
     userId: 'peer-user',
     sessionId: 'arn:test:channel/abc',
-    isLocal: false,
+    isSelf: false,
     isOwner: true,
     streams: [fakeStream('peer-cam')],
     screenStream: fakeStream('peer-screen'),
@@ -134,14 +138,14 @@ function lateBindingHookReturn() {
     connectionQuality: 'excellent' as const,
   };
   return {
-    participants: [
+    members: [
       {
         memberId: 'me-pid-1',
         participantId: 'me-pid-1',
         displayName: 'Me',
         userId: 'me',
         sessionId: 'arn:test:channel/abc',
-        isLocal: true,
+        isSelf: true,
         isOwner: true,
         streams: [],
         tracks: [],
@@ -205,7 +209,7 @@ describe('HangoutOverlay — screen-share spotlight (transport-truth binding)', 
     const noScreen = lateBindingHookReturn();
     // Drop screenStream + the screen track from the remote peer — only
     // camera/audio remain. The screen-sharer search returns null.
-    const peer = noScreen.participants[1] as { screenStream?: MediaStream; tracks: { kind: string }[] };
+    const peer = noScreen.members[1] as { screenStream?: MediaStream; tracks: { kind: string }[] };
     delete peer.screenStream;
     peer.tracks = peer.tracks.filter(t => t.kind !== 'screen');
     mockUseLVSHangout.mockReturnValue(noScreen);

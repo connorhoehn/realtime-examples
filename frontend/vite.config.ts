@@ -145,7 +145,15 @@ export default defineConfig(() => {
         // an alias defined in resolve.alias above. Without inlining, Vitest
         // resolves the package via Node and the alias is invisible inside
         // node_modules; with inlining, the alias is honored.
-        inline: ['@connorhoehn/realtime-modules', '@connorhoehn/ui-components'],
+        //
+        // lvs-react inlined for the same react-dedupe reason: its
+        // LVSHangoutSessionProvider + useLVSHangoutShared call React's
+        // createContext/useContext. Without inlining, Vitest resolves
+        // react via lvs-react's own nested node_modules (a stray React
+        // 18.3.1 next to the file: pin) and hooks crash with
+        // "Cannot read properties of null (reading 'useContext')" — two
+        // React copies. Inlining routes its imports through the react alias.
+        inline: ['@connorhoehn/realtime-modules', '@connorhoehn/ui-components', '@connorhoehn/lvs-react'],
       },
     },
   },
