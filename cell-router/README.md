@@ -120,6 +120,41 @@ ring — `draining` / `saturated` cells are excluded from routing.
 | `CELL_ROUTER_PORT` | `8088` | HTTP listen port |
 | `CELL_ROUTER_VNODES` | `100` | virtual nodes per cell in the hash ring |
 
+## Deploy to Kubernetes (Phase-1)
+
+The router ships with its own image + sibling helm chart:
+
+- **`cell-router/Dockerfile`** — multi-stage build (tsc → prod runtime). Only
+  non-stdlib deps are `distributed-core` (private github: pin → needs SSH agent
+  forwarding) + `jsonwebtoken`. Build/push (do NOT auto-build):
+  ```
+  docker buildx build --platform linux/amd64 --ssh default \
+    -t <ecr-repo>/cell-router:<tag> --push cell-router/
+  ```
+- **`k8s/helm/cell-router/`** — Deployment (stateless, 2 replicas), Service,
+  and a ConfigMap carrying `CELL_REGISTRY_JSON`. Readiness/liveness probes on
+  `/healthz`; Prometheus scrape annotations on `/metrics`. The default
+  `values.yaml` registry already points at the cell-a / cell-b in-cluster
+  service DNS the gateway chart produces.
+
+**Full Phase-1 deploy sequence** (build router image → deploy cell-a →
+deploy cell-b → deploy router pointing at both) is in the chart's
+`templates/NOTES.txt` (printed by `helm install`):
+
+```
+# 0) build+push router image (above)
+# 1) helm upgrade --install cell-a   k8s/helm/websocket-gateway -n cell-a ...
+#                 -f values.yaml -f values-eks-shape2.yaml -f values-cell-a.yaml
+# 2) helm upgrade --install cell-b   k8s/helm/websocket-gateway -n cell-b ...
+#                 -f values.yaml -f values-eks-shape2.yaml -f values-cell-b.yaml
+# 3) helm upgrade --install cell-router k8s/helm/cell-router -n cell-router \
+#       --set image.repository=<ecr-repo>/cell-router --set image.tag=<tag>
+```
+
+Cell service DNS (`<release>-websocket-gateway-gateway.<ns>.svc.cluster.local:8080`):
+`cell-a-websocket-gateway-gateway.cell-a.svc.cluster.local:8080` and the
+`cell-b` equivalent.
+
 ## Test
 
 ```

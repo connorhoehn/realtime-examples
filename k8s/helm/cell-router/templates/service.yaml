@@ -1,0 +1,23 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "cell-router.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "cell-router.labels" . | nindent 4 }}
+  {{- if .Values.metrics.scrape }}
+  annotations:
+    prometheus.io/scrape: "true"
+    prometheus.io/path: {{ .Values.metrics.path | quote }}
+    prometheus.io/port: {{ .Values.port | quote }}
+  {{- end }}
+spec:
+  type: {{ .Values.service.type }}
+  ports:
+    - port: {{ .Values.port }}
+      targetPort: http
+      protocol: TCP
+      name: http
+  selector:
+    {{- include "cell-router.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: cell-router

@@ -1,0 +1,63 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "cell-router.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "cell-router.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "cell-router.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "cell-router.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: cell-router
+      annotations:
+        # Re-roll pods when the registry ConfigMap changes (CELL_REGISTRY_JSON
+        # is read once at boot, so a registry edit needs a restart).
+        checksum/registry: {{ include "cell-router.registryJson" . | sha256sum }}
+        {{- if .Values.metrics.scrape }}
+        prometheus.io/scrape: "true"
+        prometheus.io/path: {{ .Values.metrics.path | quote }}
+        prometheus.io/port: {{ .Values.port | quote }}
+        {{- end }}
+    spec:
+      containers:
+        - name: cell-router
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.port }}
+              protocol: TCP
+          env:
+            - name: CELL_ROUTER_PORT
+              value: {{ .Values.port | quote }}
+            - name: CELL_ROUTER_VNODES
+              value: {{ .Values.vnodes | quote }}
+            - name: CELL_REGISTRY_JSON
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "cell-router.fullname" . }}-registry
+                  key: CELL_REGISTRY_JSON
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}

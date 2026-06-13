@@ -1,0 +1,66 @@
+# cell-router — values (cell-architecture Phase 1)
+#
+# The router is stateless: N flat replicas behind a plain Service, no per-
+# connection state. Its only config is the shard registry (which cells exist +
+# their in-cluster wsUrls), carried as a ConfigMap and mounted as
+# CELL_REGISTRY_JSON.
+
+replicaCount: 2
+
+image:
+  # Point at the pushed cell-router image (see cell-router/Dockerfile build
+  # notes). No default registry/tag — set per environment, e.g.:
+  #   --set image.repository=<acct>.dkr.ecr.us-east-1.amazonaws.com/cell-router
+  #   --set image.tag=<git-sha>
+  repository: cell-router
+  tag: latest
+  pullPolicy: IfNotPresent
+
+# HTTP listen port (matches CELL_ROUTER_PORT below + the Dockerfile EXPOSE).
+port: 8088
+
+# Virtual nodes per cell in the consistent-hash ring (DC ConsistentHashRing).
+vnodes: 100
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    # Stateless decide-and-return; burstable, no CPU limit (mirrors the cell
+    # gateways' #12 no-CFS-limit posture). Memory capped.
+    memory: 128Mi
+
+service:
+  type: ClusterIP
+
+# -----------------------------------------------------------------------------
+# Shard registry — the static map of cells the router routes to (Phase 1).
+# -----------------------------------------------------------------------------
+# Each cell is a shape-2 gateway helm RELEASE in its OWN namespace. The chart
+# names the gateway Service `<release>-websocket-gateway-gateway` and it lives
+# in `<release-namespace>`, so the in-cluster DNS is:
+#
+#   <release>-websocket-gateway-gateway.<namespace>.svc.cluster.local:<gateway.port>
+#
+# For releases `cell-a` (ns cell-a) and `cell-b` (ns cell-b), gateway.port 8080:
+#   cell-a → cell-a-websocket-gateway-gateway.cell-a.svc.cluster.local:8080
+#   cell-b → cell-b-websocket-gateway-gateway.cell-b.svc.cluster.local:8080
+#
+# wsUrl is what the router HANDS BACK to the client to connect its WebSocket to;
+# in-cluster that's the ws:// service DNS. (For browser clients reaching the
+# cluster from outside, override these with the per-cell external Ingress/LB
+# hostnames instead — the registry shape is identical, only the host changes.)
+registry:
+  cells:
+    - cellId: cell-a
+      wsUrl: ws://cell-a-websocket-gateway-gateway.cell-a.svc.cluster.local:8080
+      drainStatus: active
+    - cellId: cell-b
+      wsUrl: ws://cell-b-websocket-gateway-gateway.cell-b.svc.cluster.local:8080
+      drainStatus: active
+
+# Prometheus scrape annotations on the pods (/metrics on the listen port).
+metrics:
+  scrape: true
+  path: /metrics

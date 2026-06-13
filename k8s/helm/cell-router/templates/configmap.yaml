@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "cell-router.fullname" . }}-registry
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "cell-router.labels" . | nindent 4 }}
+data:
+  # The static shard registry consumed by the router as CELL_REGISTRY_JSON.
+  # Shape: {"cells":[{"cellId","wsUrl","drainStatus"}, ...]} — see
+  # cell-router/src/shard-registry.ts (StaticShardRegistry.fromEnv).
+  CELL_REGISTRY_JSON: {{ include "cell-router.registryJson" . | quote }}

@@ -1,0 +1,55 @@
+cell-router ({{ include "cell-router.fullname" . }}) deployed to namespace {{ .Release.Namespace }}.
+
+Routable cells (from the static shard registry):
+{{- range .Values.registry.cells }}
+  - {{ .cellId }}  ->  {{ .wsUrl }}  ({{ .drainStatus | default "active" }})
+{{- end }}
+
+Verify:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "cell-router.fullname" . }} {{ .Values.port }}:{{ .Values.port }}
+  curl 'localhost:{{ .Values.port }}/healthz'
+  curl 'localhost:{{ .Values.port }}/cell?org=acme'    # -> {"cellId":...,"wsUrl":...}
+  curl 'localhost:{{ .Values.port }}/metrics'
+
+================================================================================
+PHASE-1 DEPLOY SEQUENCE (2 cells + static router)
+================================================================================
+A "cell" is one full shape-2 gateway release (its own redis + dynamodb). The
+router resolves orgId -> owning cell and hands back that cell's wsUrl; the
+client then connects its WebSocket DIRECTLY to the cell (the router is off the
+data path). See .agent/CELL-ARCHITECTURE-DESIGN-2026-06-13.md.
+
+0) Build + push the router image (see cell-router/Dockerfile for full notes):
+     docker buildx build --platform linux/amd64 --ssh default \
+       -t <ecr-repo>/cell-router:<tag> --push cell-router/
+
+1) Deploy cell-a (shape-2 gateway release, namespace cell-a):
+     helm upgrade --install cell-a k8s/helm/websocket-gateway \
+       -n cell-a --create-namespace \
+       -f k8s/helm/websocket-gateway/values.yaml \
+       -f k8s/helm/websocket-gateway/values-eks-shape2.yaml \
+       -f k8s/helm/websocket-gateway/values-cell-a.yaml \
+       --set gateway.image.tag=<gateway-tag>
+   Service DNS: cell-a-websocket-gateway-gateway.cell-a.svc.cluster.local:8080
+
+2) Deploy cell-b (shape-2 gateway release, namespace cell-b):
+     helm upgrade --install cell-b k8s/helm/websocket-gateway \
+       -n cell-b --create-namespace \
+       -f k8s/helm/websocket-gateway/values.yaml \
+       -f k8s/helm/websocket-gateway/values-eks-shape2.yaml \
+       -f k8s/helm/websocket-gateway/values-cell-b.yaml \
+       --set gateway.image.tag=<gateway-tag>
+   Service DNS: cell-b-websocket-gateway-gateway.cell-b.svc.cluster.local:8080
+
+3) Deploy the router pointing at BOTH cells (this chart). The default
+   values.yaml registry already points at the cell-a/cell-b service DNS above:
+     helm upgrade --install cell-router k8s/helm/cell-router \
+       -n cell-router --create-namespace \
+       --set image.repository=<ecr-repo>/cell-router \
+       --set image.tag=<tag>
+   (Override registry.cells[].wsUrl if your release names / namespaces differ,
+   or to hand back external Ingress hostnames for browser clients.)
+
+4) Prove the bulkhead: resolve two orgs through the router, connect each to its
+   returned wsUrl, then drive one cell into overload and confirm the other is
+   unaffected (Phase-1 pass criteria, design doc §7).
