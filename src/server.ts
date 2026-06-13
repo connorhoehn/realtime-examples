@@ -42,6 +42,7 @@ import {
     readinessRequiresCluster,
     formationGraceMs,
     inFormationGrace,
+    ConnectionSaturationTracker,
 } from './cluster/cluster-health';
 import { PreSessionFrameQueue, PRE_SESSION_QUEUE_MAX } from './core/pre-session-queue';
 import { AdmissionGate, verifySignature as dcVerifySignature, withSpan, PeriodicSweep, RedisPubSubManager } from 'distributed-core';
@@ -260,6 +261,13 @@ class DistributedWebSocketServer {
     // WS upgrade + auth operations so a thundering-herd storm of new
     // connections cannot saturate the server before it can respond.
     _connectionGate: AdmissionGate;
+    // EKS finding #18 — connection-saturation readiness tier. Stateful
+    // hysteresis machine consulted by the readiness-probe check: when the live
+    // connection count crosses the high-watermark the pod marks itself NotReady
+    // (sheds NEW connections via Service-endpoint removal) while still serving
+    // established sockets; it returns to Ready only after dropping below the
+    // low-watermark. This is the cascade-breaker for load-blind k8s LB.
+    _connSaturationTracker: ConnectionSaturationTracker;
 
     constructor() {
         this.logger = new Logger('WebSocketServer');
@@ -337,7 +345,14 @@ class DistributedWebSocketServer {
         this.connectionsByIp = new Map(); // IP -> count
         this.totalConnections = 0;
         this.MAX_CONNECTIONS_PER_IP = parseInt(process.env.MAX_CONNECTIONS_PER_IP || '100', 10);
-        this.MAX_TOTAL_CONNECTIONS = parseInt(process.env.MAX_TOTAL_CONNECTIONS || '10000', 10);
+        // EKS finding #18 (cross-ref #12): the OLD default 10000 was ~150x the
+        // measured per-pod ceiling — finding #12 put the half-core wall at
+        // ~60-70 clients, i.e. ~120-140 for a full-core pod. 10000 meant the
+        // hard cap NEVER engaged before the event loop collapsed. 4000 is a
+        // defensible full-core-pod ceiling that, combined with the readiness
+        // saturation tier (sheds NEW conns at 85% = 3400), keeps load off a
+        // drowning pod. Operators with bigger pods raise via MAX_TOTAL_CONNECTIONS.
+        this.MAX_TOTAL_CONNECTIONS = parseInt(process.env.MAX_TOTAL_CONNECTIONS || '4000', 10);
         // B3: Retry-After hint (seconds) sent on capacity-refused upgrades.
         this.REJECT_RETRY_AFTER_SECONDS = resolveRejectRetryAfterSeconds();
 
@@ -353,6 +368,11 @@ class DistributedWebSocketServer {
         this._connectionGate = new AdmissionGate({
             maxConcurrent: parseInt(process.env.WS_MAX_CONCURRENT_HANDSHAKES ?? '200', 10),
         });
+
+        // EKS finding #18 — connection-saturation readiness hysteresis machine.
+        // Watermarks default to 85%/70% of MAX_TOTAL_CONNECTIONS, overridable via
+        // WSG_READINESS_CONN_HIGH_PCT / WSG_READINESS_CONN_LOW_PCT.
+        this._connSaturationTracker = new ConnectionSaturationTracker();
 
         this.setupHttpServer();
     }
@@ -2364,6 +2384,40 @@ class DistributedWebSocketServer {
                             details.readinessMode = strictCluster ? 'strict-cluster' : 'serve-traffic';
                             if (inGrace) details.formationGrace = true;
 
+                            // EKS finding #18 — connection-saturation shed tier.
+                            // Feed the live connection count + the hard cap into
+                            // the stateful hysteresis machine; a shedding pod
+                            // marks itself NotReady (sheds NEW conns) while still
+                            // serving its established sockets. Source-of-truth for
+                            // the live count is the same `totalConnections` the
+                            // hard-cap check at the upgrade path uses (~line 1773).
+                            const liveConnections = this.totalConnections;
+                            const sat = this._connSaturationTracker.evaluate(
+                                liveConnections,
+                                this.MAX_TOTAL_CONNECTIONS,
+                            );
+                            details.connectionSaturation = {
+                                live: liveConnections,
+                                max: this.MAX_TOTAL_CONNECTIONS,
+                                highWatermark: sat.highWatermark,
+                                lowWatermark: sat.lowWatermark,
+                                shedding: sat.shedding,
+                            };
+                            try {
+                                promMetrics.setLiveConnections(liveConnections);
+                                if (sat.enteredShedding) {
+                                    promMetrics.recordReadinessSheddingEntered();
+                                    this.logger.warn(
+                                        'Connection-saturation readiness shed engaged — marking NotReady to shed NEW connections (EKS #18)',
+                                        {
+                                            live: liveConnections,
+                                            highWatermark: sat.highWatermark,
+                                            max: this.MAX_TOTAL_CONNECTIONS,
+                                        },
+                                    );
+                                }
+                            } catch (_e) { /* metrics best-effort */ }
+
                             const verdict = readinessVerdict({
                                 httpReady,
                                 redisRequired,
@@ -2371,6 +2425,7 @@ class DistributedWebSocketServer {
                                 clusterStatus,
                                 strictCluster,
                                 inGrace,
+                                connectionShedding: sat.shedding,
                             });
                             details.readinessReason = verdict.reason;
 

@@ -31,6 +31,10 @@ const {
     splitBrainWarnDecision,
     SplitBrainWarnLimiter,
     DEFAULT_FORMATION_GRACE_MS,
+    ConnectionSaturationTracker,
+    connectionSaturationConfig,
+    DEFAULT_READINESS_CONN_HIGH_PCT,
+    DEFAULT_READINESS_CONN_LOW_PCT,
 } = require('../../src/cluster/cluster-health');
 
 const base = {
@@ -142,6 +146,145 @@ describe('readinessVerdict() — finding #13: formation grace suppresses strict 
         });
         expect(v2.ok).toBe(false);
         expect(v2.reason).toBe('redis-required-unavailable');
+    });
+});
+
+describe('readinessVerdict() — finding #18: connection-saturation shed tier', () => {
+    test('not shedding → ok:true (serving)', () => {
+        const v = readinessVerdict({ ...base, connectionShedding: false });
+        expect(v.ok).toBe(true);
+        expect(v.reason).toBe('serving');
+    });
+
+    test('shedding → ok:false (connection-saturation-shedding)', () => {
+        const v = readinessVerdict({ ...base, connectionShedding: true });
+        expect(v.ok).toBe(false);
+        expect(v.reason).toBe('connection-saturation-shedding');
+    });
+
+    test('shedding composes WITH cluster tiers — sheds regardless of strict/partitioned', () => {
+        const v = readinessVerdict({
+            ...base,
+            connectionShedding: true,
+            clusterStatus: 'healthy',
+            strictCluster: false,
+        });
+        expect(v.ok).toBe(false);
+        expect(v.reason).toBe('connection-saturation-shedding');
+    });
+
+    test('HTTP / Redis hard gates win over the shed tier (more fundamental fault)', () => {
+        const v1 = readinessVerdict({ ...base, httpReady: false, connectionShedding: true });
+        expect(v1.reason).toBe('http-not-ready');
+        const v2 = readinessVerdict({
+            ...base,
+            redisRequired: true,
+            redisConnected: false,
+            connectionShedding: true,
+        });
+        expect(v2.reason).toBe('redis-required-unavailable');
+    });
+});
+
+describe('ConnectionSaturationTracker — hysteresis state machine (finding #18)', () => {
+    test('below high-watermark → not shedding (ok:true upstream)', () => {
+        // max 4000, high=0.85 → 3400, low=0.70 → 2800
+        const t = new ConnectionSaturationTracker({ highPct: 0.85, lowPct: 0.70 });
+        const r = t.evaluate(3000, 4000);
+        expect(r.shedding).toBe(false);
+        expect(r.highWatermark).toBe(3400);
+        expect(r.lowWatermark).toBe(2800);
+        expect(t.isShedding()).toBe(false);
+    });
+
+    test('crossing high-watermark → shedding + enteredShedding=true once', () => {
+        const t = new ConnectionSaturationTracker({ highPct: 0.85, lowPct: 0.70 });
+        const r1 = t.evaluate(3400, 4000); // exactly at high
+        expect(r1.shedding).toBe(true);
+        expect(r1.enteredShedding).toBe(true);
+        // Subsequent ticks still shedding but DO NOT re-count the entry.
+        const r2 = t.evaluate(3500, 4000);
+        expect(r2.shedding).toBe(true);
+        expect(r2.enteredShedding).toBe(false);
+    });
+
+    test('hysteresis: stays shedding between low and high watermarks (NOT at high)', () => {
+        const t = new ConnectionSaturationTracker({ highPct: 0.85, lowPct: 0.70 });
+        t.evaluate(3400, 4000); // enter shedding
+        // Drop to 3000 — below high (3400) but above low (2800). Sticky: still sheds.
+        const r = t.evaluate(3000, 4000);
+        expect(r.shedding).toBe(true);
+        expect(r.enteredShedding).toBe(false);
+        // Drop to 2800 — at low, NOT below → still shedding.
+        expect(t.evaluate(2800, 4000).shedding).toBe(true);
+    });
+
+    test('recovers only after dropping BELOW low-watermark', () => {
+        const t = new ConnectionSaturationTracker({ highPct: 0.85, lowPct: 0.70 });
+        t.evaluate(3400, 4000); // shedding
+        expect(t.evaluate(2799, 4000).shedding).toBe(false); // below 2800 → recover
+        // And re-entry re-counts.
+        const reentry = t.evaluate(3400, 4000);
+        expect(reentry.shedding).toBe(true);
+        expect(reentry.enteredShedding).toBe(true);
+    });
+
+    test('serving stays serving until reaching high (low alone does not trip it)', () => {
+        const t = new ConnectionSaturationTracker({ highPct: 0.85, lowPct: 0.70 });
+        // Climb past low (2800) but below high (3400) — must NOT start shedding.
+        expect(t.evaluate(2900, 4000).shedding).toBe(false);
+        expect(t.evaluate(3399, 4000).shedding).toBe(false);
+        expect(t.evaluate(3400, 4000).shedding).toBe(true);
+    });
+
+    test('max <= 0 disables the tier (never sheds, guards misconfig)', () => {
+        const t = new ConnectionSaturationTracker({ highPct: 0.85, lowPct: 0.70 });
+        const r = t.evaluate(99999, 0);
+        expect(r.shedding).toBe(false);
+        expect(r.enteredShedding).toBe(false);
+    });
+});
+
+describe('connectionSaturationConfig() — env parsing', () => {
+    const ORIG_HIGH = process.env.WSG_READINESS_CONN_HIGH_PCT;
+    const ORIG_LOW = process.env.WSG_READINESS_CONN_LOW_PCT;
+    afterEach(() => {
+        if (ORIG_HIGH === undefined) delete process.env.WSG_READINESS_CONN_HIGH_PCT;
+        else process.env.WSG_READINESS_CONN_HIGH_PCT = ORIG_HIGH;
+        if (ORIG_LOW === undefined) delete process.env.WSG_READINESS_CONN_LOW_PCT;
+        else process.env.WSG_READINESS_CONN_LOW_PCT = ORIG_LOW;
+    });
+
+    test('defaults 85%/70%', () => {
+        delete process.env.WSG_READINESS_CONN_HIGH_PCT;
+        delete process.env.WSG_READINESS_CONN_LOW_PCT;
+        const c = connectionSaturationConfig();
+        expect(c.highPct).toBeCloseTo(DEFAULT_READINESS_CONN_HIGH_PCT);
+        expect(c.lowPct).toBeCloseTo(DEFAULT_READINESS_CONN_LOW_PCT);
+    });
+
+    test('env overrides (percent ints) honored', () => {
+        process.env.WSG_READINESS_CONN_HIGH_PCT = '90';
+        process.env.WSG_READINESS_CONN_LOW_PCT = '60';
+        const c = connectionSaturationConfig();
+        expect(c.highPct).toBeCloseTo(0.90);
+        expect(c.lowPct).toBeCloseTo(0.60);
+    });
+
+    test('low >= high collapses hysteresis → BOTH revert to defaults', () => {
+        process.env.WSG_READINESS_CONN_HIGH_PCT = '50';
+        process.env.WSG_READINESS_CONN_LOW_PCT = '80';
+        const c = connectionSaturationConfig();
+        expect(c.highPct).toBeCloseTo(DEFAULT_READINESS_CONN_HIGH_PCT);
+        expect(c.lowPct).toBeCloseTo(DEFAULT_READINESS_CONN_LOW_PCT);
+    });
+
+    test('invalid / out-of-range values fall back to defaults', () => {
+        process.env.WSG_READINESS_CONN_HIGH_PCT = 'banana';
+        process.env.WSG_READINESS_CONN_LOW_PCT = '150';
+        const c = connectionSaturationConfig();
+        expect(c.highPct).toBeCloseTo(DEFAULT_READINESS_CONN_HIGH_PCT);
+        expect(c.lowPct).toBeCloseTo(DEFAULT_READINESS_CONN_LOW_PCT);
     });
 });
 

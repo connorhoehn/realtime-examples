@@ -152,6 +152,20 @@ export interface ReadinessVerdictInput {
     strictCluster: boolean;
     /** True while inside the formation grace window (suppresses strict-mode 503 during boot). */
     inGrace: boolean;
+    /**
+     * EKS finding #18 — connection-saturation shedding tier. When this pod is
+     * currently shedding NEW connections (its live connection count crossed the
+     * high-watermark and has not yet recovered below the low-watermark), the
+     * verdict flips ok:false so the Service/ingress removes it from endpoints
+     * and stops routing NEW connections to it — WHILE established sockets keep
+     * being served (NotReady does not kill the pod or its open connections).
+     * This breaks the overload cascade that load-blind k8s LB would otherwise
+     * drive (it keeps sending new connections to a drowning pod). Computed by
+     * the stateful {@link ConnectionSaturationTracker}; null/false when the
+     * tier is not engaged. NEVER affects /livez — a shedding pod is alive and
+     * draining, not to be killed.
+     */
+    connectionShedding?: boolean;
 }
 
 export interface ReadinessVerdict {
@@ -162,7 +176,8 @@ export interface ReadinessVerdict {
         | 'serving'
         | 'http-not-ready'
         | 'redis-required-unavailable'
-        | 'cluster-partitioned-strict';
+        | 'cluster-partitioned-strict'
+        | 'connection-saturation-shedding';
 }
 
 /**
@@ -179,7 +194,14 @@ export interface ReadinessVerdict {
  *      Service endpoints when Redis-coordinated serving works (#14), and
  *      a fresh pod still forming the mesh must not deadlock the rollout
  *      (#13).
- *   4. UNLESS strict mode is on (WSG_READINESS_REQUIRE_CLUSTER=true):
+ *   4. Connection-saturation shedding (EKS finding #18) — when this pod is
+ *      currently shedding (live connection count crossed the high-watermark
+ *      and hasn't recovered below the low-watermark, per the hysteresis state
+ *      machine), flip ok:false with reason 'connection-saturation-shedding'.
+ *      This pulls the pod out of Service endpoints so the load-blind k8s LB
+ *      stops routing NEW connections here, WHILE established sockets keep being
+ *      served — the cascade-breaker. Independent of cluster strictness.
+ *   5. UNLESS strict mode is on (WSG_READINESS_REQUIRE_CLUSTER=true):
  *      then `partitioned` flips ok:false again — BUT not during the
  *      formation grace window, where partitioned is expected (#13).
  */
@@ -189,6 +211,13 @@ export function readinessVerdict(input: ReadinessVerdictInput): ReadinessVerdict
     }
     if (input.redisRequired && !input.redisConnected) {
         return { ok: false, reason: 'redis-required-unavailable' };
+    }
+    // Connection-saturation shed (EKS #18). Composes WITH the cluster tiers:
+    // a saturated pod sheds NEW connections regardless of gossip/redis state.
+    // Surfaced as its own reason so an operator can tell "shedding, alive,
+    // draining" apart from a real fault.
+    if (input.connectionShedding === true) {
+        return { ok: false, reason: 'connection-saturation-shedding' };
     }
     // Cluster gossip state is informational by default. Only strict mode
     // re-couples `partitioned` to the gate — and even then we hold the
@@ -201,6 +230,128 @@ export function readinessVerdict(input: ReadinessVerdictInput): ReadinessVerdict
         return { ok: false, reason: 'cluster-partitioned-strict' };
     }
     return { ok: true, reason: 'serving' };
+}
+
+/**
+ * Default connection-saturation watermarks (EKS finding #18), as a fraction of
+ * MAX_TOTAL_CONNECTIONS. Go NotReady (shed NEW connections) when the live count
+ * crosses HIGH; return to Ready only after it drops below LOW. The gap between
+ * them is the hysteresis band that prevents endpoint flapping (a pod hovering
+ * right at one threshold would otherwise oscillate Ready/NotReady every probe,
+ * thrashing Service endpoints). Env-overridable via WSG_READINESS_CONN_HIGH_PCT
+ * / WSG_READINESS_CONN_LOW_PCT (expressed as percentages, e.g. 85 / 70).
+ */
+export const DEFAULT_READINESS_CONN_HIGH_PCT = 0.85;
+export const DEFAULT_READINESS_CONN_LOW_PCT = 0.70;
+
+export interface ConnectionSaturationConfig {
+    /** High-watermark fraction of max (default 0.85). At/above this, start shedding. */
+    highPct: number;
+    /** Low-watermark fraction of max (default 0.70). Below this, stop shedding. */
+    lowPct: number;
+}
+
+/**
+ * Resolve the connection-saturation watermark config from the environment.
+ * WSG_READINESS_CONN_HIGH_PCT / WSG_READINESS_CONN_LOW_PCT are read as PERCENT
+ * integers (85, 70). Invalid / out-of-range values fall back to defaults, and
+ * the invariant low < high is enforced (a low ≥ high collapses the hysteresis
+ * band, so we revert BOTH to defaults rather than ship a flapping config).
+ */
+export function connectionSaturationConfig(
+    env: NodeJS.ProcessEnv = process.env,
+): ConnectionSaturationConfig {
+    const parsePct = (raw: string | undefined, fallback: number): number => {
+        const n = Number(raw);
+        if (Number.isFinite(n) && n > 0 && n <= 100) return n / 100;
+        return fallback;
+    };
+    let highPct = parsePct(env.WSG_READINESS_CONN_HIGH_PCT, DEFAULT_READINESS_CONN_HIGH_PCT);
+    let lowPct = parsePct(env.WSG_READINESS_CONN_LOW_PCT, DEFAULT_READINESS_CONN_LOW_PCT);
+    if (!(lowPct < highPct)) {
+        highPct = DEFAULT_READINESS_CONN_HIGH_PCT;
+        lowPct = DEFAULT_READINESS_CONN_LOW_PCT;
+    }
+    return { highPct, lowPct };
+}
+
+/**
+ * Stateful hysteresis state machine for connection-saturation shedding
+ * (EKS finding #18). Tracks whether the pod is currently shedding NEW
+ * connections across probe calls:
+ *
+ *     ┌──────────┐  count ≥ high-watermark   ┌──────────┐
+ *     │ serving  │ ────────────────────────▶ │ shedding │
+ *     │ (Ready)  │                            │(NotReady)│
+ *     └──────────┘ ◀──────────────────────── └──────────┘
+ *                    count < low-watermark
+ *
+ * Between the two thresholds the state is STICKY: once shedding, it stays
+ * shedding until the count drops all the way below the low-watermark; once
+ * serving, it stays serving until the count reaches the high-watermark. This
+ * gap is what stops Service endpoints from flapping when the connection count
+ * hovers near a single threshold.
+ *
+ * `maxConnections ≤ 0` disables the tier entirely (never sheds) — a guard
+ * against a misconfigured cap silently pulling every pod out of rotation.
+ */
+export class ConnectionSaturationTracker {
+    private shedding = false;
+    private readonly highPct: number;
+    private readonly lowPct: number;
+
+    constructor(config: ConnectionSaturationConfig = connectionSaturationConfig()) {
+        this.highPct = config.highPct;
+        this.lowPct = config.lowPct;
+    }
+
+    /**
+     * Feed the current live connection count + the configured max. Returns the
+     * resolved shed state AND whether this call TRANSITIONED into shedding
+     * (serving→shedding) so the caller can tick the "entered shedding" counter
+     * exactly once per episode rather than on every probe.
+     */
+    evaluate(currentConnections: number, maxConnections: number): {
+        shedding: boolean;
+        enteredShedding: boolean;
+        highWatermark: number;
+        lowWatermark: number;
+    } {
+        const max = Number.isFinite(maxConnections) && maxConnections > 0
+            ? Math.floor(maxConnections)
+            : 0;
+        const current = Number.isFinite(currentConnections) && currentConnections >= 0
+            ? Math.floor(currentConnections)
+            : 0;
+        const highWatermark = Math.floor(max * this.highPct);
+        const lowWatermark = Math.floor(max * this.lowPct);
+
+        // Tier disabled — no defensible cap configured. Never shed.
+        if (max <= 0) {
+            this.shedding = false;
+            return { shedding: false, enteredShedding: false, highWatermark, lowWatermark };
+        }
+
+        let enteredShedding = false;
+        if (this.shedding) {
+            // Sticky: only recover once below the low-watermark.
+            if (current < lowWatermark) {
+                this.shedding = false;
+            }
+        } else {
+            // Sticky: only start shedding at/above the high-watermark.
+            if (current >= highWatermark) {
+                this.shedding = true;
+                enteredShedding = true;
+            }
+        }
+        return { shedding: this.shedding, enteredShedding, highWatermark, lowWatermark };
+    }
+
+    /** Current shed state without re-evaluating. */
+    isShedding(): boolean {
+        return this.shedding;
+    }
 }
 
 export interface SplitBrainWarnDecisionInput {

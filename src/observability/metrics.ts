@@ -950,6 +950,40 @@ function recordSplitBrainDetected(from: string): void {
     if (counter) counter.inc();
 }
 
+// EKS finding #18 — connection-saturation readiness shedding.
+//
+// wsg_live_connections          (gauge)   — current live WS connections on
+//     this pod, as seen by the readiness-probe saturation tier. Lets an
+//     operator watch a pod approach its high-watermark and correlate the
+//     NotReady/Ready endpoint transitions with real load.
+// wsg_readiness_shedding_entered_total (counter) — number of times this pod
+//     TRANSITIONED into connection-saturation shedding (serving→shedding). One
+//     tick per episode (not per probe), so the rate reads as "how often did
+//     this pod hit its connection ceiling and shed". Pairs with the gauge to
+//     tell "briefly grazed the watermark" from "pinned at capacity".
+//
+// Both are pod-local and unlabeled beyond BASE_LABELS — bounded cardinality.
+const liveConnectionsGauge = registry.gauge(
+    'wsg_live_connections',
+    BASE_LABELS,
+    'Current live WebSocket connections on this pod (readiness saturation tier, EKS #18).',
+);
+
+function setLiveConnections(count: number): void {
+    if (typeof count !== 'number' || count < 0 || !Number.isFinite(count)) return;
+    liveConnectionsGauge.set(Math.floor(count));
+}
+
+const readinessSheddingEnteredTotal = registry.counter(
+    'wsg_readiness_shedding_entered_total',
+    BASE_LABELS,
+    'Times this pod entered connection-saturation readiness shedding (serving→shedding transition, EKS #18).',
+);
+
+function recordReadinessSheddingEntered(): void {
+    readinessSheddingEnteredTotal.inc();
+}
+
 function recordConnection(delta: number): void {
     if (delta > 0) activeConnections.inc(delta);
     else if (delta < 0) activeConnections.dec(-delta);
@@ -1379,4 +1413,6 @@ export {
     ALLOWED_HINTED_HANDOFF_FALLBACK_REASONS,
     recordSplitBrainDetected,
     ALLOWED_SPLIT_BRAIN_SOURCES,
+    setLiveConnections,
+    recordReadinessSheddingEntered,
 };
