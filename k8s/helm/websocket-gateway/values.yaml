@@ -20,7 +20,14 @@ gateway:
     NODE_ENV: development
     LOG_LEVEL: debug
     PORT: "8080"
-    ENABLED_SERVICES: "chat,presence,cursor,reaction,crdt,pipeline,room"
+    # Wave services: subscribe (channel multiplexer, code-gated via
+    # ENABLED_SERVICES.includes), plus fileupload + notification — the latter
+    # two register their WS handlers unconditionally, but the capability HTTP
+    # endpoint (useCapability) reports them enabled only when listed here, so
+    # they must be present for the capability surface to read true. capability/
+    # feature-flag are the query mechanism itself (push/HTTP-only) and are NOT
+    # ENABLED_SERVICES entries.
+    ENABLED_SERVICES: "chat,presence,cursor,reaction,crdt,pipeline,room,subscribe,fileupload,notification"
     # Phase 59-lite: shadow-write presence into the CRDT registry. Safe to
     # enable in local-dev (single replica → no-op cost). Read by
     # src/cluster/cluster-bootstrap.ts L251/L401.
