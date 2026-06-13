@@ -39,14 +39,14 @@ export { resolveRequest } from './resolve-request';
 export type { PureCellResolver } from './resolve-request';
 export { RouterMetrics } from './metrics';
 export { RouterServer } from './server';
-export type { RouterServerOptions } from './server';
+export type { RouterServerOptions, RouterAuthorizer } from './server';
 
 import { StaticShardRegistry } from './shard-registry';
 import { DynamicShardRegistry } from './dynamic-shard-registry';
 import { InMemoryRegistryStore, DdbRegistryStore } from './registry-store';
 import { CellHealthPoller, defaultHttpProbe } from './cell-health-poller';
 import { CellResolver, DEFAULT_VIRTUAL_NODES } from './cell-resolver';
-import { RouterServer } from './server';
+import { RouterServer, RouterAuthorizer } from './server';
 import type { CellDescriptor, MutableShardRegistry, RegistryStore } from './types';
 
 /** Everything `main` returns so a caller (or tests) can drive/teardown the router. */
@@ -108,6 +108,12 @@ export async function bootDynamicRegistry(store: RegistryStore): Promise<Dynamic
  *   CELL_HEALTH_POLL_INTERVAL_MS              (default 5000)
  *   CELL_HEALTH_ENTER_THRESHOLD               (default 2)
  *   CELL_HEALTH_EXIT_THRESHOLD                (default 3)
+ *   CELL_ROUTER_ADMIN_TOKEN    operator-write bearer/x-admin-token (dynamic only;
+ *                              absent => drain/undrain endpoints respond 401)
+ *   CELL_REGISTRY_MIN_ROUTABLE shrink-guard floor — refuse a refresh dropping
+ *                              routable cells below this (dynamic only)
+ *   CELL_REGISTRY_MAX_SHRINK_RATIO shrink-guard — refuse a refresh shrinking
+ *                              routable by > this ratio in one step (dynamic only)
  *
  * Back-compat: with no CELL_REGISTRY_MODE (or 'static') this behaves exactly as
  * Phase-1 — a StaticShardRegistry, no poller, no dynamism.
@@ -123,7 +129,16 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<Router
 
     if (mode === 'dynamic') {
         const store = buildStoreFromEnv(env);
-        registry = await DynamicShardRegistry.create({ store });
+        registry = await DynamicShardRegistry.create({
+            store,
+            minRoutableFloor: env.CELL_REGISTRY_MIN_ROUTABLE
+                ? Number(env.CELL_REGISTRY_MIN_ROUTABLE)
+                : undefined,
+            maxShrinkRatio: env.CELL_REGISTRY_MAX_SHRINK_RATIO
+                ? Number(env.CELL_REGISTRY_MAX_SHRINK_RATIO)
+                : undefined,
+            logger: console,
+        });
         resolver = new CellResolver(registry, { virtualNodesPerCell: vnodes });
 
         if ((env.CELL_HEALTH_POLL ?? '').toLowerCase() === 'true') {
@@ -149,7 +164,19 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<Router
         resolver = new CellResolver(staticRegistry, { virtualNodesPerCell: vnodes });
     }
 
-    const server = new RouterServer({ resolver });
+    // Operator-write authorizer: a shared bearer/x-admin-token. Absent =>
+    // operator write endpoints (drain/undrain) respond 401 (locked). Only
+    // wired in dynamic mode (static mode has no mutable registry → 501).
+    const adminToken = env.CELL_ROUTER_ADMIN_TOKEN;
+    const authorize: RouterAuthorizer | undefined = adminToken
+        ? (req): boolean => {
+              const h = req.headers['authorization'];
+              const v = Array.isArray(h) ? h[0] : h;
+              return v === `Bearer ${adminToken}` || req.headers['x-admin-token'] === adminToken;
+          }
+        : undefined;
+
+    const server = new RouterServer({ resolver, registry, authorize });
     await server.listen(port);
     // eslint-disable-next-line no-console
     console.log(

@@ -24,6 +24,21 @@ import {
 
 export interface DynamicShardRegistryOpts {
     store: RegistryStore;
+    /**
+     * SHRINK-GUARD: refuse to apply a refresh()ed snapshot whose ROUTABLE
+     * (active) cell count drops below this floor — retain the last-good cache
+     * instead. Protects against a partial/empty store Scan silently bricking
+     * routing fleet-wide. Default 0 (off).
+     */
+    minRoutableFloor?: number;
+    /**
+     * SHRINK-GUARD: refuse a refresh() that shrinks the routable count by MORE
+     * than this ratio in one step (e.g. 0.5 = reject a >50% drop). Growth and
+     * the first load always pass. Default 1 (off).
+     */
+    maxShrinkRatio?: number;
+    /** Optional logger for guard rejections. */
+    logger?: { warn?: (msg: string, meta?: unknown) => void };
 }
 
 /**
@@ -45,9 +60,35 @@ export class DynamicShardRegistry implements MutableShardRegistry {
     /** In-process cache, keyed by cellId. Authoritative for synchronous reads. */
     private cache = new Map<string, CellDescriptor>();
     private readonly listeners = new Set<RegistryChangeListener>();
+    private readonly minRoutableFloor: number;
+    private readonly maxShrinkRatio: number;
+    private readonly logger?: DynamicShardRegistryOpts['logger'];
 
     private constructor(opts: DynamicShardRegistryOpts) {
         this.store = opts.store;
+        this.minRoutableFloor = Math.max(0, opts.minRoutableFloor ?? 0);
+        this.maxShrinkRatio = opts.maxShrinkRatio ?? 1;
+        this.logger = opts.logger;
+    }
+
+    private routableCount(rows: CellDescriptor[]): number {
+        return rows.filter((c) => c.drainStatus === 'active').length;
+    }
+
+    /**
+     * SHRINK-GUARD: returns a rejection reason, or null to allow. Guards only a
+     * NET DROP — growth and the very-first load (prev===0) always pass.
+     */
+    private shrinkRejection(prevRoutable: number, nextRoutable: number): string | null {
+        if (prevRoutable === 0 || nextRoutable >= prevRoutable) return null;
+        if (nextRoutable < this.minRoutableFloor) {
+            return `routable ${nextRoutable} < floor ${this.minRoutableFloor}`;
+        }
+        const dropRatio = (prevRoutable - nextRoutable) / prevRoutable;
+        if (dropRatio > this.maxShrinkRatio) {
+            return `routable drop ${(dropRatio * 100).toFixed(0)}% > maxShrinkRatio ${(this.maxShrinkRatio * 100).toFixed(0)}%`;
+        }
+        return null;
     }
 
     /**
@@ -81,8 +122,18 @@ export class DynamicShardRegistry implements MutableShardRegistry {
     // ---- MutableShardRegistry (write) ---------------------------------------
 
     async refresh(): Promise<void> {
-        const before = routingSignature([...this.cache.values()]);
+        const prevCells = [...this.cache.values()];
+        const before = routingSignature(prevCells);
         const rows = await this.store.list();
+        // SHRINK-GUARD: refuse a snapshot that would mass-evict routable cells
+        // (empty/corrupt store Scan). Retain last-good cache + fire NO change.
+        const reject = this.shrinkRejection(this.routableCount(prevCells), this.routableCount(rows));
+        if (reject) {
+            this.logger?.warn?.(
+                `[shard-registry] SHRINK-GUARD rejected refresh — ${reject}; retaining last-good (${this.routableCount(prevCells)} routable)`,
+            );
+            return;
+        }
         const next = new Map<string, CellDescriptor>();
         for (const c of rows) next.set(c.cellId, { ...c });
         this.cache = next;

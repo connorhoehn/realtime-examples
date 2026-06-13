@@ -13,6 +13,11 @@ export class RouterMetrics {
     private resolveTotal = 0;
     /** resolution errors (unknown key / no routable cell) */
     private resolveErrors = 0;
+    // --- control-plane observability gauges (Wave 2a) ---
+    private routableCells = 0;
+    private registryRefreshAgeSeconds = -1;
+    private cellsByStatus = new Map<string, number>();
+    private drainWrites = 0;
 
     recordResolution(cellId: string, source: string): void {
         this.resolveTotal += 1;
@@ -24,18 +29,44 @@ export class RouterMetrics {
         this.resolveErrors += 1;
     }
 
+    /** Operator drain/undrain write applied. */
+    recordDrainWrite(): void {
+        this.drainWrites += 1;
+    }
+
+    /** Cells currently in the routable ring. */
+    setRoutableCells(n: number): void {
+        this.routableCells = n;
+    }
+
+    /** Seconds since the newest cell health stamp (-1 if unknown) — staleness signal. */
+    setRegistryRefreshAgeSeconds(s: number): void {
+        this.registryRefreshAgeSeconds = s;
+    }
+
+    /** Cell counts grouped by drainStatus. */
+    setCellsByStatus(counts: Record<string, number>): void {
+        this.cellsByStatus = new Map(Object.entries(counts));
+    }
+
     /** Snapshot for tests / introspection. */
     snapshot(): {
         resolveTotal: number;
         resolveErrors: number;
         perCell: Record<string, number>;
         perSource: Record<string, number>;
+        routableCells: number;
+        drainWrites: number;
+        cellsByStatus: Record<string, number>;
     } {
         return {
             resolveTotal: this.resolveTotal,
             resolveErrors: this.resolveErrors,
             perCell: Object.fromEntries(this.cellResolutions),
             perSource: Object.fromEntries(this.sourceCounts),
+            routableCells: this.routableCells,
+            drainWrites: this.drainWrites,
+            cellsByStatus: Object.fromEntries(this.cellsByStatus),
         };
     }
 
@@ -62,6 +93,24 @@ export class RouterMetrics {
         for (const [source, count] of this.sourceCounts) {
             lines.push(`cell_router_shard_key_source_total{source="${escapeLabel(source)}"} ${count}`);
         }
+
+        lines.push('# HELP cell_router_routable_cells Cells currently in the routable ring.');
+        lines.push('# TYPE cell_router_routable_cells gauge');
+        lines.push(`cell_router_routable_cells ${this.routableCells}`);
+
+        lines.push('# HELP cell_router_registry_refresh_age_seconds Seconds since the newest cell health stamp (-1 if unknown).');
+        lines.push('# TYPE cell_router_registry_refresh_age_seconds gauge');
+        lines.push(`cell_router_registry_refresh_age_seconds ${this.registryRefreshAgeSeconds}`);
+
+        lines.push('# HELP cell_router_cells_by_status Cells grouped by drain status.');
+        lines.push('# TYPE cell_router_cells_by_status gauge');
+        for (const [status, count] of this.cellsByStatus) {
+            lines.push(`cell_router_cells_by_status{status="${escapeLabel(status)}"} ${count}`);
+        }
+
+        lines.push('# HELP cell_router_drain_writes_total Operator drain/undrain writes applied.');
+        lines.push('# TYPE cell_router_drain_writes_total counter');
+        lines.push(`cell_router_drain_writes_total ${this.drainWrites}`);
 
         return lines.join('\n') + '\n';
     }

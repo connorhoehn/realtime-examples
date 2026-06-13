@@ -38,54 +38,86 @@ import * as http from 'http';
 import { CellResolver } from './cell-resolver';
 import { resolveRequest } from './resolve-request';
 import { RouterMetrics } from './metrics';
+import { MutableShardRegistry, CellDrainStatus } from './types';
+
+/** Authorizes an operator write request (drain/undrain). Return true to allow. */
+export type RouterAuthorizer = (req: http.IncomingMessage) => boolean;
 
 export interface RouterServerOptions {
     resolver: CellResolver;
     metrics?: RouterMetrics;
+    /** Dynamic registry — enables operator write endpoints + /fleet. Absent => static mode (501). */
+    registry?: MutableShardRegistry;
+    /** Authorize operator writes. Absent => operator write endpoints respond 401 (locked). */
+    authorize?: RouterAuthorizer;
 }
 
 export class RouterServer {
     private readonly resolver: CellResolver;
     readonly metrics: RouterMetrics;
+    private readonly registry?: MutableShardRegistry;
+    private readonly authorize?: RouterAuthorizer;
     private server: http.Server | null = null;
 
     constructor(opts: RouterServerOptions) {
         this.resolver = opts.resolver;
         this.metrics = opts.metrics ?? new RouterMetrics();
+        this.registry = opts.registry;
+        this.authorize = opts.authorize;
     }
 
     /** The request handler — exported separately so tests can drive it directly. */
     handle = (req: http.IncomingMessage, res: http.ServerResponse): void => {
-        let pathname = '/';
+        let url: URL;
         try {
-            pathname = new URL(req.url ?? '/', 'http://localhost').pathname;
+            url = new URL(req.url ?? '/', 'http://localhost');
         } catch {
-            /* default '/' */
+            url = new URL('http://localhost/');
         }
+        const pathname = url.pathname;
+        const method = req.method ?? 'GET';
 
-        if (req.method !== 'GET') {
-            this.sendJson(res, 405, { error: 'method_not_allowed' });
-            return;
-        }
-
+        // --- read endpoints (GET) ---
         if (pathname === '/healthz' || pathname === '/livez') {
-            this.sendJson(res, 200, {
+            if (method !== 'GET') return this.sendJson(res, 405, { error: 'method_not_allowed' });
+            this.refreshGauges();
+            return this.sendJson(res, 200, {
                 status: 'ok',
                 cells: this.resolver.routableCellIds(),
                 ring: this.resolver.ringStats(),
             });
-            return;
         }
 
         if (pathname === '/metrics') {
+            if (method !== 'GET') return this.sendJson(res, 405, { error: 'method_not_allowed' });
+            this.refreshGauges();
             res.writeHead(200, { 'content-type': 'text/plain; version=0.0.4; charset=utf-8' });
             res.end(this.metrics.render());
             return;
         }
 
         if (pathname === '/cell') {
-            this.handleResolve(req, res);
-            return;
+            if (method !== 'GET') return this.sendJson(res, 405, { error: 'method_not_allowed' });
+            return this.handleResolve(req, res);
+        }
+
+        // --- operator surface ---
+        if (pathname === '/fleet') {
+            if (method !== 'GET') return this.sendJson(res, 405, { error: 'method_not_allowed' });
+            return this.handleFleet(res);
+        }
+
+        if (pathname === '/cell/lookup') {
+            if (method !== 'GET') return this.sendJson(res, 405, { error: 'method_not_allowed' });
+            return this.handleLookup(url, res);
+        }
+
+        const drainMatch = /^\/cell\/([^/]+)\/(drain|undrain)$/.exec(pathname);
+        if (drainMatch) {
+            if (method !== 'POST') return this.sendJson(res, 405, { error: 'method_not_allowed' });
+            const cellId = decodeURIComponent(drainMatch[1]!);
+            const status: CellDrainStatus = drainMatch[2] === 'drain' ? 'draining' : 'active';
+            return this.handleDrainWrite(req, res, cellId, status);
         }
 
         this.sendJson(res, 404, { error: 'not_found' });
@@ -114,6 +146,111 @@ export class RouterServer {
             this.metrics.recordError();
             this.sendJson(res, 503, { error: 'resolution_failed', message: (err as Error).message });
         }
+    }
+
+    /** 401 if no authorizer or it rejects; returns false when it has responded. */
+    private requireAuth(req: http.IncomingMessage, res: http.ServerResponse): boolean {
+        if (!this.authorize || !this.authorize(req)) {
+            this.sendJson(res, 401, { error: 'unauthorized' });
+            return false;
+        }
+        return true;
+    }
+
+    /** 501 in static mode (no dynamic registry); returns false when it has responded. */
+    private requireDynamic(res: http.ServerResponse): boolean {
+        if (!this.registry) {
+            this.sendJson(res, 501, {
+                error: 'not_implemented',
+                message: 'operator endpoints require dynamic registry mode',
+            });
+            return false;
+        }
+        return true;
+    }
+
+    private handleDrainWrite(
+        req: http.IncomingMessage,
+        res: http.ServerResponse,
+        cellId: string,
+        status: CellDrainStatus,
+    ): void {
+        if (!this.requireAuth(req, res)) return;
+        if (!this.requireDynamic(res)) return;
+        const reg = this.registry!;
+        const existing = reg.getCell(cellId);
+        if (!existing) return this.sendJson(res, 404, { error: 'cell_not_found', cellId });
+        // 409: refuse to undrain a FAILED cell — the poller (not the operator)
+        // clears 'failed'->'active' on sustained health; undraining would
+        // re-attract new orgs onto a still-faulted cell.
+        if (status === 'active' && existing.drainStatus === 'failed') {
+            return this.sendJson(res, 409, {
+                error: 'conflict',
+                message: 'cell is failed (not draining); cannot undrain a faulted cell',
+                cellId,
+                drainStatus: existing.drainStatus,
+            });
+        }
+        void reg
+            .setDrainStatus(cellId, status)
+            .then((applied) => {
+                this.metrics.recordDrainWrite();
+                this.refreshGauges();
+                this.sendJson(res, applied ? 200 : 404, { cellId, drainStatus: status, applied });
+            })
+            .catch((err) =>
+                this.sendJson(res, 503, { error: 'write_failed', message: (err as Error).message }),
+            );
+    }
+
+    private handleFleet(res: http.ServerResponse): void {
+        if (!this.requireDynamic(res)) return;
+        const cells = this.registry!.listCells();
+        const countsByStatus: Record<string, number> = {};
+        for (const c of cells) countsByStatus[c.drainStatus] = (countsByStatus[c.drainStatus] ?? 0) + 1;
+        this.sendJson(res, 200, {
+            cells,
+            routable: this.resolver.routableCellIds(),
+            ring: this.resolver.ringStats(),
+            countsByStatus,
+        });
+    }
+
+    private handleLookup(url: URL, res: http.ServerResponse): void {
+        try {
+            // Operator "where would org=X land?" probe — resolve WITHOUT
+            // recording a resolution metric (contrast handleResolve).
+            const resolution = resolveRequest(this.resolver, {
+                url: `/?${url.searchParams.toString()}`,
+                headers: {},
+            });
+            this.sendJson(res, 200, {
+                shardKey: resolution.shardKey,
+                shardKeySource: resolution.shardKeySource,
+                cellId: resolution.cell.cellId,
+                wsUrl: resolution.cell.wsUrl,
+                drainStatus: resolution.cell.drainStatus,
+                pinned: resolution.pinned,
+            });
+        } catch (err) {
+            this.sendJson(res, 503, { error: 'resolution_failed', message: (err as Error).message });
+        }
+    }
+
+    /** Push a live registry/ring snapshot into the metrics gauges (lazy, on read/scrape). */
+    private refreshGauges(): void {
+        if (this.registry) {
+            const cells = this.registry.listCells();
+            const byStatus: Record<string, number> = {};
+            let newest = 0;
+            for (const c of cells) {
+                byStatus[c.drainStatus] = (byStatus[c.drainStatus] ?? 0) + 1;
+                if (typeof c.lastHealthAt === 'number') newest = Math.max(newest, c.lastHealthAt);
+            }
+            this.metrics.setCellsByStatus(byStatus);
+            this.metrics.setRegistryRefreshAgeSeconds(newest > 0 ? (Date.now() - newest) / 1000 : -1);
+        }
+        this.metrics.setRoutableCells(this.resolver.routableCellIds().length);
     }
 
     private sendJson(res: http.ServerResponse, status: number, body: unknown): void {
