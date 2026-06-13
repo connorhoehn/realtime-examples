@@ -34,6 +34,8 @@ export { extractShardKey, extractRawToken, readCellPin, DEFAULT_ORG_ID } from '.
 export type { ShardKeyResult, ExtractableRequest } from './shard-key';
 export { CellResolver, DEFAULT_VIRTUAL_NODES } from './cell-resolver';
 export type { CellResolverOptions } from './cell-resolver';
+export { resolveRequest } from './resolve-request';
+export type { PureCellResolver } from './resolve-request';
 export { RouterMetrics } from './metrics';
 export { RouterServer } from './server';
 export type { RouterServerOptions } from './server';

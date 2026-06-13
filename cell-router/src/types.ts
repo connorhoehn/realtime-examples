@@ -143,7 +143,7 @@ export interface CellResolution {
      * `true` when resolution honored a client-supplied cell pin (existing org,
      * sticky-by-cell) — meaning the cell was returned regardless of drain
      * status. `false` when the cell was freshly placed via the ring (new org,
-     * active cells only). See {@link CellResolver.resolveRequest}.
+     * active cells only). See the gateway-side `resolveRequest` orchestrator.
      */
     pinned: boolean;
 }

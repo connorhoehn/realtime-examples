@@ -36,6 +36,7 @@
 
 import * as http from 'http';
 import { CellResolver } from './cell-resolver';
+import { resolveRequest } from './resolve-request';
 import { RouterMetrics } from './metrics';
 
 export interface RouterServerOptions {
@@ -92,7 +93,7 @@ export class RouterServer {
 
     private handleResolve(req: http.IncomingMessage, res: http.ServerResponse): void {
         try {
-            const resolution = this.resolver.resolveRequest({
+            const resolution = resolveRequest(this.resolver, {
                 url: req.url,
                 headers: req.headers as Record<string, string | string[] | undefined>,
             });

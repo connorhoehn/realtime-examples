@@ -18,8 +18,7 @@
 //     hashing => adding a cell remaps only ~1/(N+1) of keys (minimal reshuffle).
 
 import { ConsistentHashRing } from 'distributed-core/routing';
-import { CellDescriptor, CellResolution, ShardRegistry } from './types';
-import { extractShardKey, readCellPin, ExtractableRequest } from './shard-key';
+import { CellDescriptor, ShardRegistry } from './types';
 
 /**
  * Duck-typed check for a {@link MutableShardRegistry} (Phase-2 dynamic
@@ -192,30 +191,11 @@ export class CellResolver {
         return this.registry.getCell(cellId);
     }
 
-    /**
-     * Full resolution from a request: extract the shard key (org/user/default),
-     * then map to the owning cell. This is what the HTTP resolver endpoint calls.
-     *
-     * Honors the new-vs-existing distinction: if the request carries a known,
-     * still-existing cell pin (`?cell=<id>` or the `x-cell-id` header — set by
-     * a client that has connected before), we resolve to THAT cell even if it
-     * is now saturated/draining (sticky existing org). Otherwise we place via
-     * the ring (active cells only — saturated cells skipped for new orgs).
-     */
-    resolveRequest(req: ExtractableRequest): CellResolution {
-        const { key, source } = extractShardKey(req);
-        const pinned = readCellPin(req);
-        if (pinned) {
-            const known = this.resolveKnownCell(pinned);
-            if (known) {
-                return { shardKey: key, shardKeySource: source, cell: known, pinned: true };
-            }
-            // Pinned cell vanished (e.g. drained + removed) — fall through to
-            // a fresh ring placement.
-        }
-        const cell = this.resolveKey(key);
-        return { shardKey: key, shardKeySource: source, cell, pinned: false };
-    }
+    // NOTE: request -> shard-key -> cell orchestration (the old
+    // `resolveRequest`) was lifted OUT to the gateway-side `resolve-request.ts`
+    // so this resolver carries no WS/JWT/HTTP knowledge and stays lift-ready
+    // for a future `distributed-core/cell` promotion. Callers compose the pure
+    // `resolveKey` / `resolveKnownCell` methods above via that orchestrator.
 
     /** Ring statistics passthrough (for diagnostics / metrics). */
     ringStats(): { totalVirtualNodes: number; uniqueNodes: number; averageVirtualNodes: number } {

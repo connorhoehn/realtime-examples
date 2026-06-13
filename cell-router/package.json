@@ -12,7 +12,7 @@
     "test": "NODE_OPTIONS=--max-old-space-size=4096 jest --config jest.config.js --maxWorkers=2 --workerIdleMemoryLimit=512MB"
   },
   "dependencies": {
-    "distributed-core": "github:connorhoehn/distributed-core#93e891f9d21a5ae3",
+    "distributed-core": "github:connorhoehn/distributed-core#b4c936fb",
     "jsonwebtoken": "^9.0.2"
   },
   "devDependencies": {

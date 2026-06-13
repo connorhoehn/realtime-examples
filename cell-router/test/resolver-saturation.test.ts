@@ -1,6 +1,7 @@
 import { DynamicShardRegistry } from '../src/dynamic-shard-registry';
 import { InMemoryRegistryStore } from '../src/registry-store';
 import { CellResolver } from '../src/cell-resolver';
+import { resolveRequest } from '../src/resolve-request';
 import type { CellDescriptor } from '../src/types';
 
 const THREE: CellDescriptor[] = [
@@ -90,7 +91,7 @@ describe('CellResolver — new-vs-existing org saturation semantics (the core th
         await reg.setDrainStatus('cell-2', 'saturated');
 
         // Existing org reconnects WITH its cell pin — honored despite saturation.
-        const res = resolver.resolveRequest({
+        const res = resolveRequest(resolver, {
             url: '/cell?org=tenant-x&cell=cell-2',
             headers: {},
         });
@@ -102,7 +103,7 @@ describe('CellResolver — new-vs-existing org saturation semantics (the core th
     it('honors the x-cell-id header pin too', async () => {
         const { reg, resolver } = await dynResolver();
         await reg.setDrainStatus('cell-3', 'saturated');
-        const res = resolver.resolveRequest({
+        const res = resolveRequest(resolver, {
             url: '/cell?org=tenant-y',
             headers: { 'x-cell-id': 'cell-3' },
         });
@@ -113,7 +114,7 @@ describe('CellResolver — new-vs-existing org saturation semantics (the core th
     it('a NEW org (no pin) gets a fresh ring placement onto an ACTIVE cell', async () => {
         const { reg, resolver } = await dynResolver();
         await reg.setDrainStatus('cell-2', 'saturated');
-        const res = resolver.resolveRequest({ url: '/cell?org=brand-new', headers: {} });
+        const res = resolveRequest(resolver, { url: '/cell?org=brand-new', headers: {} });
         expect(res.pinned).toBe(false);
         expect(res.cell.drainStatus).toBe('active');
         expect(res.cell.cellId).not.toBe('cell-2');
@@ -121,7 +122,7 @@ describe('CellResolver — new-vs-existing org saturation semantics (the core th
 
     it('a pin to a VANISHED cell falls back to a fresh ring placement', async () => {
         const { resolver } = await dynResolver();
-        const res = resolver.resolveRequest({
+        const res = resolveRequest(resolver, {
             url: '/cell?org=tenant-z&cell=cell-does-not-exist',
             headers: {},
         });
