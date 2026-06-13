@@ -18,6 +18,7 @@
 //     hashing => adding a cell remaps only ~1/(N+1) of keys (minimal reshuffle).
 
 import { ConsistentHashRing } from 'distributed-core/routing';
+import type { PlacementStrategy } from 'distributed-core/routing';
 import { CellDescriptor, ShardRegistry } from './types';
 
 /**
@@ -48,11 +49,38 @@ export interface CellResolverOptions {
      * for them (back-compat preserved).
      */
     autoRebuild?: boolean;
+    /**
+     * OPTIONAL pluggable new-org placement strategy (cell-architecture evolution
+     * "Wave 0" seam — see .agent/CELL-ARCHITECTURE-DESIGN-2026-06-13.md). When
+     * UNSET (the default), {@link CellResolver.resolveKey} uses the resolver's
+     * own CACHED `ConsistentHashRing` — behaviour AND performance identical to
+     * pre-seam (ring built once, rebuilt only on registry change; O(log N) per
+     * resolve). This is the fast path for the common case.
+     *
+     * When SET, new-org placement delegates to `strategy.selectNode(shardKey,
+     * '', routableCellIds())`. DC's `HashPlacement` reproduces the default ring
+     * placement exactly (consistent hashing over the same ALIVE members at the
+     * same vnode count), so switching to it never remaps an org. `LeastLoadedPlacement`
+     * (fed per-cell load) corrects the measured 3+-cell skew by placing new orgs
+     * on the emptiest active cell. `ZoneSpreadPlacement` enables AZ-aware spread.
+     *
+     * IMPORTANT: this ONLY governs NEW-org placement (`resolveKey`). Existing
+     * orgs resolve via the sticky `resolveKnownCell` pin path, which is
+     * deterministic and never consults the strategy — a load-time strategy must
+     * not be allowed to re-home an org away from its live Redis/DDB state.
+     *
+     * Note: DC's `HashPlacement` rebuilds a ring per call, so injecting it
+     * trades the cached-ring fast path for pluggability. Leave UNSET unless you
+     * actually need an alternative strategy.
+     */
+    placement?: PlacementStrategy;
 }
 
 export class CellResolver {
     private readonly registry: ShardRegistry;
     private readonly ring: ConsistentHashRing;
+    /** OPTIONAL new-org placement strategy; null => use the cached ring (default). */
+    private readonly placement: PlacementStrategy | null;
     private cellById: Map<string, CellDescriptor>;
     private unsubscribe: (() => void) | null = null;
     /** Monotonic counter of how many times the ring was rebuilt (diagnostics/tests). */
@@ -70,6 +98,7 @@ export class CellResolver {
 
         this.registry = registry;
         this.ring = new ConsistentHashRing(virtualNodesPerCell);
+        this.placement = options.placement ?? null;
         this.cellById = new Map();
 
         this.buildRing();
@@ -150,18 +179,27 @@ export class CellResolver {
     }
 
     /**
-     * Resolve a raw shard key (already extracted) to its owning cell.
-     * Pure function of the ring + registry; carries no per-connection state.
+     * Resolve a raw shard key (already extracted) to its owning cell — the
+     * NEW-org placement path. Pure function of the ring/strategy + registry;
+     * carries no per-connection state.
+     *
+     * Default (no injected strategy): the cached `ConsistentHashRing.getNode`
+     * (O(log N), ring rebuilt only on registry change). When a `placement`
+     * strategy is injected, delegate to it over the CURRENT routable cell set;
+     * the ring still tracks WHICH cells are routable, the strategy decides which
+     * among them gets the new org.
      */
     resolveKey(shardKey: string): CellDescriptor {
-        const cellId = this.ring.getNode(shardKey);
+        const cellId = this.placement
+            ? this.placement.selectNode(shardKey, '', this.routableCellIds())
+            : this.ring.getNode(shardKey);
         if (!cellId) {
             // Should not happen given the constructor guards a non-empty ring.
             throw new Error(`CellResolver: ring returned no cell for key "${shardKey}"`);
         }
         const cell = this.cellById.get(cellId);
         if (!cell) {
-            throw new Error(`CellResolver: ring returned unknown cell "${cellId}"`);
+            throw new Error(`CellResolver: resolved unknown cell "${cellId}"`);
         }
         return cell;
     }
