@@ -18,6 +18,8 @@ export class RouterMetrics {
     private registryRefreshAgeSeconds = -1;
     private cellsByStatus = new Map<string, number>();
     private drainWrites = 0;
+    /** per-cell observed connection load: cellId -> {live,max} */
+    private cellLoad = new Map<string, { live: number; max: number }>();
 
     recordResolution(cellId: string, source: string): void {
         this.resolveTotal += 1;
@@ -47,6 +49,11 @@ export class RouterMetrics {
     /** Cell counts grouped by drainStatus. */
     setCellsByStatus(counts: Record<string, number>): void {
         this.cellsByStatus = new Map(Object.entries(counts));
+    }
+
+    /** Per-cell observed connection load ({live,max}); cells without a reading are omitted. */
+    setCellLoad(load: Record<string, { live: number; max: number }>): void {
+        this.cellLoad = new Map(Object.entries(load));
     }
 
     /** Snapshot for tests / introspection. */
@@ -111,6 +118,24 @@ export class RouterMetrics {
         lines.push('# HELP cell_router_drain_writes_total Operator drain/undrain writes applied.');
         lines.push('# TYPE cell_router_drain_writes_total counter');
         lines.push(`cell_router_drain_writes_total ${this.drainWrites}`);
+
+        if (this.cellLoad.size > 0) {
+            let fleetLive = 0;
+            let fleetMax = 0;
+            lines.push('# HELP cell_router_cell_live_connections Observed live connections per cell (from /ready).');
+            lines.push('# TYPE cell_router_cell_live_connections gauge');
+            for (const [cellId, { live, max }] of this.cellLoad) {
+                lines.push(`cell_router_cell_live_connections{cell="${escapeLabel(cellId)}"} ${live}`);
+                fleetLive += live;
+                fleetMax += max;
+            }
+            lines.push('# HELP cell_router_fleet_live_connections Sum of observed live connections across all cells.');
+            lines.push('# TYPE cell_router_fleet_live_connections gauge');
+            lines.push(`cell_router_fleet_live_connections ${fleetLive}`);
+            lines.push('# HELP cell_router_fleet_connection_capacity Sum of connection capacity across all cells.');
+            lines.push('# TYPE cell_router_fleet_connection_capacity gauge');
+            lines.push(`cell_router_fleet_connection_capacity ${fleetMax}`);
+        }
 
         return lines.join('\n') + '\n';
     }

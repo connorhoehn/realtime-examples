@@ -163,13 +163,14 @@ export class DynamicShardRegistry implements MutableShardRegistry {
         return true;
     }
 
-    async recordHealth(cellId: string, atMs: number): Promise<void> {
+    async recordHealth(cellId: string, atMs: number, load?: { live: number; max: number }): Promise<void> {
         const prev = this.cache.get(cellId);
         if (!prev) return;
         const updated: CellDescriptor = { ...prev, lastHealthAt: atMs };
+        if (load) updated.load = load;
         await this.store.put(updated);
         this.cache.set(cellId, updated);
-        // NB: deliberately NO emitChange — a health timestamp does not move keys.
+        // NB: deliberately NO emitChange — a health timestamp/load does not move keys.
     }
 
     onChange(listener: RegistryChangeListener): () => void {

@@ -56,6 +56,13 @@ export interface CellHealthObservation {
      * and `faulted` drive the cell toward the `'failed'` drainStatus.
      */
     faulted?: boolean;
+    /**
+     * Observed connection load, parsed from the gateway /ready endpoint's
+     * `connectionSaturation` ({live,max}) when present. OBSERVABILITY ONLY —
+     * recorded onto the CellDescriptor for /fleet + a fleet gauge; never affects
+     * routing. `undefined` when the cell doesn't report it.
+     */
+    load?: { live: number; max: number };
 }
 
 /**
@@ -213,9 +220,9 @@ export class CellHealthPoller {
 
                 if (!isFaulted) {
                     // A cell that RESPONDED (healthy or merely saturated) is alive —
-                    // stamp health bookkeeping (no ring impact). A faulted/unreachable
-                    // cell does not.
-                    await this.registry.recordHealth(cell.cellId, now);
+                    // stamp health bookkeeping + observed load (no ring impact). A
+                    // faulted/unreachable cell does not.
+                    await this.registry.recordHealth(cell.cellId, now, obs.load);
                 }
 
                 const streak =
@@ -304,6 +311,28 @@ export class CellHealthPoller {
  * NEW-org placement + an operator alert, distinct from self-healing saturation).
  * An unreachable/timeout/parse failure yields `error:true` (also → 'failed').
  */
+/**
+ * Pull `{live,max}` connection load out of a parsed /ready body, looking under
+ * `connectionSaturation` at the top level or nested in `details` (the gateway
+ * shape). Returns undefined when absent/malformed — load is best-effort
+ * observability and must never throw.
+ */
+function extractLoad(
+    parsed: Record<string, unknown> | undefined,
+): { live: number; max: number } | undefined {
+    if (!parsed) return undefined;
+    const cs =
+        (parsed.connectionSaturation as Record<string, unknown> | undefined) ??
+        ((parsed.details as Record<string, unknown> | undefined)?.connectionSaturation as
+            | Record<string, unknown>
+            | undefined);
+    if (!cs) return undefined;
+    const live = cs.live;
+    const max = cs.max;
+    if (typeof live === 'number' && typeof max === 'number') return { live, max };
+    return undefined;
+}
+
 export function defaultHttpProbe(timeoutMs = 2000): CellHealthProbe {
     // Lazy-require so the module has no top-level http import cost in test paths
     // that inject their own probe.
@@ -334,23 +363,27 @@ export function defaultHttpProbe(timeoutMs = 2000): CellHealthProbe {
                     res.on('data', (c) => (body += c));
                     res.on('end', () => {
                         const status = res.statusCode ?? 0;
-                        if (status === 200) return done({ saturated: false });
-                        // Non-200: inspect readinessReason for the saturation family.
-                        let reason: string | undefined;
+                        // Parse the body once for BOTH the load signal (present on
+                        // 200 and 503 — /ready always emits connectionSaturation)
+                        // and, on non-200, the readinessReason.
+                        let parsed: Record<string, unknown> | undefined;
                         try {
-                            const parsed = JSON.parse(body) as Record<string, unknown>;
-                            reason =
-                                (parsed.readinessReason as string | undefined) ??
-                                ((parsed.details as Record<string, unknown> | undefined)
-                                    ?.readinessReason as string | undefined);
+                            parsed = JSON.parse(body) as Record<string, unknown>;
                         } catch {
-                            /* unparseable body — not a saturation signal */
+                            /* unparseable body — no load / reason signal */
                         }
+                        const load = extractLoad(parsed);
+                        if (status === 200) return done({ saturated: false, load });
+                        // Non-200: inspect readinessReason for the saturation family.
+                        const reason =
+                            (parsed?.readinessReason as string | undefined) ??
+                            ((parsed?.details as Record<string, unknown> | undefined)
+                                ?.readinessReason as string | undefined);
                         const saturated = reason ? SATURATION_REASONS.has(reason) : false;
                         // Fault-family reasons (redis down, http not ready, cluster
                         // partitioned) are a FAULT, not load — drive the cell to 'failed'.
                         const faulted = reason ? FAULT_REASONS.has(reason) : false;
-                        return done({ saturated, reason, faulted });
+                        return done({ saturated, reason, faulted, load });
                     });
                 },
             );

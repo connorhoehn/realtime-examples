@@ -242,12 +242,15 @@ export class RouterServer {
         if (this.registry) {
             const cells = this.registry.listCells();
             const byStatus: Record<string, number> = {};
+            const load: Record<string, { live: number; max: number }> = {};
             let newest = 0;
             for (const c of cells) {
                 byStatus[c.drainStatus] = (byStatus[c.drainStatus] ?? 0) + 1;
                 if (typeof c.lastHealthAt === 'number') newest = Math.max(newest, c.lastHealthAt);
+                if (c.load) load[c.cellId] = c.load;
             }
             this.metrics.setCellsByStatus(byStatus);
+            this.metrics.setCellLoad(load);
             this.metrics.setRegistryRefreshAgeSeconds(newest > 0 ? (Date.now() - newest) / 1000 : -1);
         }
         this.metrics.setRoutableCells(this.resolver.routableCellIds().length);

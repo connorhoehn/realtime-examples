@@ -70,6 +70,16 @@ export interface CellDescriptor {
      * persisted by the dynamic registry's store (the `lastHealthAt` column).
      */
     lastHealthAt?: number;
+    /**
+     * Last observed connection load for this cell, captured by the poller from
+     * the gateway `/ready` endpoint's `connectionSaturation` ({live,max}).
+     * `undefined` until first observed / when the cell doesn't report it.
+     * OBSERVABILITY ONLY — surfaced in /fleet + a fleet gauge so an operator can
+     * see which cells are hot. Does NOT affect routing (it never fires a ring
+     * rebuild), and a future LeastLoadedPlacement could consume it without any
+     * further plumbing.
+     */
+    load?: { live: number; max: number };
 }
 
 /**
@@ -117,10 +127,11 @@ export interface MutableShardRegistry extends ShardRegistry {
      */
     setDrainStatus(cellId: string, status: CellDrainStatus): Promise<boolean>;
     /**
-     * Stamp the last-successful-health timestamp for a cell (poller bookkeeping).
-     * Does NOT fire change listeners — it does not affect routability on its own.
+     * Stamp the last-successful-health timestamp for a cell (poller bookkeeping),
+     * and optionally its observed connection load. Does NOT fire change listeners
+     * — neither affects routability on its own (observability only).
      */
-    recordHealth(cellId: string, atMs: number): Promise<void>;
+    recordHealth(cellId: string, atMs: number, load?: { live: number; max: number }): Promise<void>;
     /** (Re)load the full cell set from the backing store into the in-process cache. */
     refresh(): Promise<void>;
     /** Subscribe to change events; returns an unsubscribe function. */
