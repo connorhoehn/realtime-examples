@@ -61,6 +61,53 @@ export function extractOrgFromToken(idToken: string | null | undefined): string 
 }
 
 // ---------------------------------------------------------------------------
+// Cell-pin persistence (sticky reconnect / DR)
+// ---------------------------------------------------------------------------
+//
+// The server honors a client-supplied cell pin (?cell=<id> / x-cell-id) by
+// returning that cell REGARDLESS of drain status (cell-router resolveKnownCell),
+// so an existing org stays on its home cell — where its chat/docs/CRDT state
+// lives — even when the ring changes (a cell added/drained). To use it the
+// client must REMEMBER its cellId and replay it on reconnect. This was the
+// "single most load-bearing gap" in the edge-routing review: the server
+// supported sticky pins, the client never sent them back.
+
+/** Pluggable per-key cell-pin store (default = localStorage; injectable for tests). */
+export interface CellPinStore {
+  get(key: string): string | undefined;
+  set(key: string, cellId: string): void;
+  clear(key: string): void;
+}
+
+const CELL_PIN_PREFIX = 'cell-pin:';
+
+/** localStorage-backed pin store, fully guarded for non-browser/blocked-storage runtimes. */
+function defaultPinStore(): CellPinStore {
+  const ls = typeof localStorage !== 'undefined' ? localStorage : undefined;
+  return {
+    get: (k) => {
+      try { return ls?.getItem(CELL_PIN_PREFIX + k) ?? undefined; } catch { return undefined; }
+    },
+    set: (k, v) => {
+      try { ls?.setItem(CELL_PIN_PREFIX + k, v); } catch { /* storage unavailable/full — ignore */ }
+    },
+    clear: (k) => {
+      try { ls?.removeItem(CELL_PIN_PREFIX + k); } catch { /* ignore */ }
+    },
+  };
+}
+
+/**
+ * Invalidate a persisted cell pin. Call this when a WS connect to the cached
+ * `wsUrl` FAILS (the cell moved/died) so the next resolve places fresh instead
+ * of replaying a dead pin. `org` must be the same key passed to resolveCell.
+ */
+export function clearCellPin(org: string | undefined, pinStore: CellPinStore = defaultPinStore()): void {
+  const key = org?.trim();
+  if (key) pinStore.clear(key);
+}
+
+// ---------------------------------------------------------------------------
 // resolveCell
 // ---------------------------------------------------------------------------
 
@@ -77,6 +124,8 @@ export interface ResolveCellArgs {
   timeoutMs?: number;
   /** Injectable fetch (for tests). Defaults to the global fetch. */
   fetchImpl?: typeof fetch;
+  /** Injectable cell-pin store (for tests). Defaults to a localStorage-backed store. */
+  pinStore?: CellPinStore;
 }
 
 export interface ResolveCellResult {
@@ -86,6 +135,12 @@ export interface ResolveCellResult {
   cellId?: string;
   /** The cell's drain status, when discovery succeeded. */
   drainStatus?: string;
+  /**
+   * Whether the server honored a client-supplied cell pin (sticky existing-org)
+   * vs placed fresh on the ring. `false` means our pin didn't apply (the cell
+   * moved/vanished) and the persisted pin was updated to the new cell.
+   */
+  pinned?: boolean;
   /** True when we fell back to the static url (resolver unset, error, or timeout). */
   fellBack: boolean;
 }
@@ -95,6 +150,7 @@ interface CellResponse {
   cellId?: string;
   wsUrl?: string;
   drainStatus?: string;
+  pinned?: boolean;
 }
 
 /**
@@ -112,12 +168,18 @@ export async function resolveCell(args: ResolveCellArgs): Promise<ResolveCellRes
     idToken,
     timeoutMs = 3000,
     fetchImpl,
+    pinStore = defaultPinStore(),
   } = args;
 
   // Back-compat: no resolver configured -> behave exactly like today.
   if (!cellResolverUrl) {
     return { wsUrl: staticWsUrl, fellBack: false };
   }
+
+  // Sticky reconnect: replay a previously-persisted cell pin for this org so the
+  // server returns our home cell even if the ring changed (cell added/drained).
+  const pinKey = org && org.trim() !== '' ? org.trim() : undefined;
+  const persistedPin = pinKey ? pinStore.get(pinKey) : undefined;
 
   const doFetch = fetchImpl ?? (typeof fetch !== 'undefined' ? fetch : undefined);
   if (!doFetch) {
@@ -131,10 +193,10 @@ export async function resolveCell(args: ResolveCellArgs): Promise<ResolveCellRes
   // Build GET ${base}/cell[?org=<org>]. The org is the preferred shard key;
   // when we cannot read it the router derives it from the token (or defaults).
   const base = cellResolverUrl.replace(/\/+$/, '');
-  let target = `${base}/cell`;
-  if (org && org.trim() !== '') {
-    target += `?org=${encodeURIComponent(org.trim())}`;
-  }
+  const parts: string[] = [];
+  if (pinKey) parts.push(`org=${encodeURIComponent(pinKey)}`);
+  if (persistedPin) parts.push(`cell=${encodeURIComponent(persistedPin)}`); // replay sticky pin
+  const target = parts.length ? `${base}/cell?${parts.join('&')}` : `${base}/cell`;
 
   const controller =
     typeof AbortController !== 'undefined' ? new AbortController() : undefined;
@@ -167,10 +229,18 @@ export async function resolveCell(args: ResolveCellArgs): Promise<ResolveCellRes
       return { wsUrl: staticWsUrl, fellBack: true };
     }
 
+    // Persist the authoritative cellId as the org's pin for next reconnect. If
+    // the server reports pinned:false our old pin didn't apply (cell moved) —
+    // this overwrite self-heals it to the new home cell.
+    if (pinKey && typeof body.cellId === 'string' && body.cellId.trim() !== '') {
+      pinStore.set(pinKey, body.cellId);
+    }
+
     return {
       wsUrl: body.wsUrl,
       cellId: body.cellId,
       drainStatus: body.drainStatus,
+      pinned: body.pinned,
       fellBack: false,
     };
   } catch (err) {
