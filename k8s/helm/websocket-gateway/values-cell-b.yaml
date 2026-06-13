@@ -29,6 +29,14 @@
 cell:
   cellId: cell-b
 
+# Cell phase-2 GATE #2 — cell-local platform-api. Identical to cell-a: flip ON
+# so cell-b runs its OWN platform-api against cell-b-...-redis/ddb (release-
+# scoped, shared with nothing), and the gateway's render-time PLATFORM_API_URL
+# points at cell-b-...-platform-api only. See values-cell-a.yaml for the full
+# bulkhead/wiring rationale and the per-release ECR image-tag override.
+platformApi:
+  enabled: true
+
 gateway:
   # ---- #18 capacity settings (retied defaults) — identical to cell-a ----
   resources:

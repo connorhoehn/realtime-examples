@@ -310,6 +310,297 @@ create_table social-outbox \
     }
   ]'
 
+# ── platform-api: pipelines (cell phase-2 GATE #2 — cell-local pipelines) ─────
+# Without these the per-cell platform-api degrades: pipeline runs/audit/judge/
+# vision persistence fail. Added when cell overlays flipped platformApi.enabled
+# ON so pipelines are cell-isolated (own DDB per cell). Schemas mirror the
+# repository headers in ../platform-api/src/pipeline/* and src/repositories/.
+
+create_table pipeline-definitions \
+  --attribute-definitions \
+    AttributeName=userId,AttributeType=S \
+    AttributeName=pipelineId,AttributeType=S \
+  --key-schema \
+    AttributeName=userId,KeyType=HASH \
+    AttributeName=pipelineId,KeyType=RANGE
+
+create_table pipeline-runs \
+  --attribute-definitions \
+    AttributeName=pipelineId,AttributeType=S \
+    AttributeName=runId,AttributeType=S \
+    AttributeName=status,AttributeType=S \
+    AttributeName=triggeredBy,AttributeType=S \
+    AttributeName=startedAt,AttributeType=S \
+  --key-schema \
+    AttributeName=pipelineId,KeyType=HASH \
+    AttributeName=runId,KeyType=RANGE \
+  --global-secondary-indexes '[
+    {
+      "IndexName":"status-startedAt-index",
+      "KeySchema":[
+        {"AttributeName":"status","KeyType":"HASH"},
+        {"AttributeName":"startedAt","KeyType":"RANGE"}
+      ],
+      "Projection":{"ProjectionType":"ALL"}
+    },
+    {
+      "IndexName":"triggeredBy-startedAt-index",
+      "KeySchema":[
+        {"AttributeName":"triggeredBy","KeyType":"HASH"},
+        {"AttributeName":"startedAt","KeyType":"RANGE"}
+      ],
+      "Projection":{"ProjectionType":"ALL"}
+    }
+  ]'
+
+create_table pipeline-audit \
+  --attribute-definitions \
+    AttributeName=auditId,AttributeType=S \
+    AttributeName=pipelineId,AttributeType=S \
+    AttributeName=runId,AttributeType=S \
+    AttributeName=timestamp,AttributeType=S \
+  --key-schema \
+    AttributeName=auditId,KeyType=HASH \
+  --global-secondary-indexes '[
+    {
+      "IndexName":"pipeline-time-index",
+      "KeySchema":[
+        {"AttributeName":"pipelineId","KeyType":"HASH"},
+        {"AttributeName":"timestamp","KeyType":"RANGE"}
+      ],
+      "Projection":{"ProjectionType":"ALL"}
+    },
+    {
+      "IndexName":"runId-time-index",
+      "KeySchema":[
+        {"AttributeName":"runId","KeyType":"HASH"},
+        {"AttributeName":"timestamp","KeyType":"RANGE"}
+      ],
+      "Projection":{"ProjectionType":"ALL"}
+    }
+  ]'
+
+create_table pipeline-dlq \
+  --attribute-definitions \
+    AttributeName=messageId,AttributeType=S \
+    AttributeName=status,AttributeType=S \
+    AttributeName=failedAt,AttributeType=S \
+  --key-schema \
+    AttributeName=messageId,KeyType=HASH \
+  --global-secondary-indexes '[
+    {
+      "IndexName":"failedAt-index",
+      "KeySchema":[
+        {"AttributeName":"status","KeyType":"HASH"},
+        {"AttributeName":"failedAt","KeyType":"RANGE"}
+      ],
+      "Projection":{"ProjectionType":"ALL"}
+    }
+  ]'
+
+create_table pipeline-images \
+  --attribute-definitions \
+    AttributeName=imageId,AttributeType=S \
+  --key-schema \
+    AttributeName=imageId,KeyType=HASH
+
+create_table pipeline-vision-results \
+  --attribute-definitions \
+    AttributeName=visionId,AttributeType=S \
+    AttributeName=pipelineId,AttributeType=S \
+    AttributeName=runId,AttributeType=S \
+    AttributeName=analyzedAt,AttributeType=S \
+  --key-schema \
+    AttributeName=visionId,KeyType=HASH \
+  --global-secondary-indexes '[
+    {
+      "IndexName":"pipeline-time-index",
+      "KeySchema":[
+        {"AttributeName":"pipelineId","KeyType":"HASH"},
+        {"AttributeName":"analyzedAt","KeyType":"RANGE"}
+      ],
+      "Projection":{"ProjectionType":"ALL"}
+    },
+    {
+      "IndexName":"run-time-index",
+      "KeySchema":[
+        {"AttributeName":"runId","KeyType":"HASH"},
+        {"AttributeName":"analyzedAt","KeyType":"RANGE"}
+      ],
+      "Projection":{"ProjectionType":"ALL"}
+    }
+  ]'
+
+create_table pipeline-judgments \
+  --attribute-definitions \
+    AttributeName=judgmentId,AttributeType=S \
+    AttributeName=pipelineId,AttributeType=S \
+    AttributeName=runId,AttributeType=S \
+    AttributeName=rubricId,AttributeType=S \
+    AttributeName=judgedAt,AttributeType=S \
+  --key-schema \
+    AttributeName=judgmentId,KeyType=HASH \
+  --global-secondary-indexes '[
+    {
+      "IndexName":"pipeline-time-index",
+      "KeySchema":[
+        {"AttributeName":"pipelineId","KeyType":"HASH"},
+        {"AttributeName":"judgedAt","KeyType":"RANGE"}
+      ],
+      "Projection":{"ProjectionType":"ALL"}
+    },
+    {
+      "IndexName":"run-time-index",
+      "KeySchema":[
+        {"AttributeName":"runId","KeyType":"HASH"},
+        {"AttributeName":"judgedAt","KeyType":"RANGE"}
+      ],
+      "Projection":{"ProjectionType":"ALL"}
+    },
+    {
+      "IndexName":"rubric-time-index",
+      "KeySchema":[
+        {"AttributeName":"rubricId","KeyType":"HASH"},
+        {"AttributeName":"judgedAt","KeyType":"RANGE"}
+      ],
+      "Projection":{"ProjectionType":"ALL"}
+    }
+  ]'
+
+create_table pipeline-judgment-aggregates \
+  --attribute-definitions \
+    AttributeName=aggregateKey,AttributeType=S \
+    AttributeName=pipelineId,AttributeType=S \
+    AttributeName=rubricId,AttributeType=S \
+    AttributeName=dayBucket,AttributeType=S \
+  --key-schema \
+    AttributeName=aggregateKey,KeyType=HASH \
+  --global-secondary-indexes '[
+    {
+      "IndexName":"pipeline-day-index",
+      "KeySchema":[
+        {"AttributeName":"pipelineId","KeyType":"HASH"},
+        {"AttributeName":"dayBucket","KeyType":"RANGE"}
+      ],
+      "Projection":{"ProjectionType":"ALL"}
+    },
+    {
+      "IndexName":"rubric-day-index",
+      "KeySchema":[
+        {"AttributeName":"rubricId","KeyType":"HASH"},
+        {"AttributeName":"dayBucket","KeyType":"RANGE"}
+      ],
+      "Projection":{"ProjectionType":"ALL"}
+    }
+  ]'
+
+create_table pipeline-judgment-rawtext \
+  --attribute-definitions \
+    AttributeName=judgmentId,AttributeType=S \
+  --key-schema \
+    AttributeName=judgmentId,KeyType=HASH
+
+# ── platform-api: hangout rooms + video calls/recordings ──────────────────────
+
+create_table hangout-rooms \
+  --attribute-definitions \
+    AttributeName=orgId,AttributeType=S \
+    AttributeName=roomId,AttributeType=S \
+    AttributeName=slug,AttributeType=S \
+    AttributeName=lastActiveAt,AttributeType=S \
+  --key-schema \
+    AttributeName=orgId,KeyType=HASH \
+    AttributeName=roomId,KeyType=RANGE \
+  --global-secondary-indexes '[
+    {
+      "IndexName":"orgId-slug-index",
+      "KeySchema":[
+        {"AttributeName":"orgId","KeyType":"HASH"},
+        {"AttributeName":"slug","KeyType":"RANGE"}
+      ],
+      "Projection":{"ProjectionType":"ALL"}
+    },
+    {
+      "IndexName":"orgId-lastActiveAt-index",
+      "KeySchema":[
+        {"AttributeName":"orgId","KeyType":"HASH"},
+        {"AttributeName":"lastActiveAt","KeyType":"RANGE"}
+      ],
+      "Projection":{"ProjectionType":"ALL"}
+    }
+  ]'
+
+create_table hangout-room-members \
+  --attribute-definitions \
+    AttributeName=roomId,AttributeType=S \
+    AttributeName=userId,AttributeType=S \
+  --key-schema \
+    AttributeName=roomId,KeyType=HASH \
+    AttributeName=userId,KeyType=RANGE \
+  --global-secondary-indexes '[
+    {
+      "IndexName":"userId-roomId-index",
+      "KeySchema":[
+        {"AttributeName":"userId","KeyType":"HASH"},
+        {"AttributeName":"roomId","KeyType":"RANGE"}
+      ],
+      "Projection":{"ProjectionType":"ALL"}
+    }
+  ]'
+
+create_table video-call-recordings \
+  --attribute-definitions \
+    AttributeName=callId,AttributeType=S \
+    AttributeName=recordingId,AttributeType=S \
+  --key-schema \
+    AttributeName=callId,KeyType=HASH \
+    AttributeName=recordingId,KeyType=RANGE
+
+create_table video-call-recording-participants \
+  --attribute-definitions \
+    AttributeName=userId,AttributeType=S \
+    AttributeName=startedAtRecordingId,AttributeType=S \
+  --key-schema \
+    AttributeName=userId,KeyType=HASH \
+    AttributeName=startedAtRecordingId,KeyType=RANGE
+
+create_table video-recording-share-links \
+  --attribute-definitions \
+    AttributeName=shareToken,AttributeType=S \
+  --key-schema \
+    AttributeName=shareToken,KeyType=HASH
+
+# ── gateway + platform-api: call ↔ session bindings ───────────────────────────
+# Owned by the gateway (src/realtime-fanout/call/CallSessionBindingRepository.ts),
+# also read by platform-api lvsWebhooks/lvsAdmin to resolve callId↔lobbyName.
+
+create_table call-session-bindings \
+  --attribute-definitions \
+    AttributeName=callId,AttributeType=S \
+    AttributeName=sessionId,AttributeType=S \
+    AttributeName=lobbyName,AttributeType=S \
+    AttributeName=createdAt,AttributeType=S \
+  --key-schema \
+    AttributeName=callId,KeyType=HASH \
+    AttributeName=sessionId,KeyType=RANGE \
+  --global-secondary-indexes '[
+    {
+      "IndexName":"sessionId-index",
+      "KeySchema":[
+        {"AttributeName":"sessionId","KeyType":"HASH"}
+      ],
+      "Projection":{"ProjectionType":"ALL"}
+    },
+    {
+      "IndexName":"lobbyName-index",
+      "KeySchema":[
+        {"AttributeName":"lobbyName","KeyType":"HASH"},
+        {"AttributeName":"createdAt","KeyType":"RANGE"}
+      ],
+      "Projection":{"ProjectionType":"ALL"}
+    }
+  ]'
+
 # ── summary ──────────────────────────────────────────────────────────────────
 
 echo ""

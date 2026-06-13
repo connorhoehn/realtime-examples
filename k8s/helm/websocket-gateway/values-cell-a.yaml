@@ -55,6 +55,30 @@
 cell:
   cellId: cell-a
 
+# =============================================================================
+# Cell phase-2 GATE #2 — cell-local platform-api (closes the bulkhead gap)
+# =============================================================================
+# values-eks-shape2.yaml sets platformApi.enabled=false (its comment: "no image
+# in ECR; pipelines aren't the discovery target"). That left pipelines/vision
+# NON-cell-isolated. Flip it ON here so cell-a runs its OWN platform-api.
+#
+# CELL-LOCAL backing (the bulkhead — cells share NOTHING):
+#  * platform-api's redis/ddb come from configmap-platform-api.yaml, which
+#    renders REDIS_URL/DYNAMODB_ENDPOINT off `websocket-gateway.fullname`.
+#    For the `cell-a` release that resolves to cell-a-...-redis /
+#    cell-a-...-dynamodb — the SAME release-scoped stores the gateway uses,
+#    NOT a shared one. cell-b's platform-api dials cell-b-...-redis/ddb.
+#  * The gateway's PLATFORM_API_URL is rendered (templates/configmap.yaml,
+#    render-time off fullname) to THIS release's platform-api Service, so
+#    cell-a's gateway → cell-a-...-platform-api only. No cross-cell hop.
+#
+# Image: pass `--set platformApi.image.tag=<ECR-tag> platformApi.image.pullPolicy=IfNotPresent`
+# (and image.repository=<acct>.dkr.ecr...amazonaws.com/platform-api) per release
+# once the platform-api image is in ECR. Default repo `platform-api:latest`
+# pullPolicy:Never is for local (Tilt/kind) only.
+platformApi:
+  enabled: true
+
 gateway:
   # ---- #18 capacity settings (retied defaults) ----
   resources:

@@ -14,6 +14,16 @@ data:
   # PIPELINE_PUBSUB_MODE=redis (matches configmap-platform-api.yaml).
   REDIS_URL: redis://{{ include "websocket-gateway.fullname" . }}-redis:{{ .Values.redis.port }}
   DYNAMODB_ENDPOINT: http://{{ include "websocket-gateway.fullname" . }}-dynamodb:{{ .Values.dynamodb.port }}
+  {{- if .Values.platformApi.enabled }}
+  # Cell phase-2 GATE #2: wire the gateway → THIS release's platform-api so
+  # pipelines/vision are CELL-LOCAL (the bulkhead — no shared platform-api
+  # across cells). Render-time off the release fullname so cell-a's gateway
+  # dials cell-a-...-platform-api and cell-b's dials cell-b-...-platform-api;
+  # they cannot collide. Consumed by src/pipeline-bridge/platform-api-pipeline-
+  # client.ts (pipelineModule stays null when unset). Service-DNS form
+  # <fullname>-platform-api.<ns>.svc resolves within the release namespace.
+  PLATFORM_API_URL: http://{{ include "websocket-gateway.fullname" . }}-platform-api.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.platformApi.port }}
+  {{- end }}
   {{- with .Values.cell }}
   {{- if .cellId }}
   # Cell-architecture Phase 1: identifies which cell this gateway belongs to.
