@@ -1,5 +1,10 @@
 {
   "compilerOptions": {
+    // noEmit by default so a bare `tsc` (editor, stray invocation) only
+    // typechecks instead of strewing compiled .js/.d.ts beside the .ts sources
+    // under src/. Configs that DO emit (tsconfig.server.json for the Docker
+    // build) override this with "noEmit": false + their own outDir.
+    "noEmit": true,
     "target": "ES2022",
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
