@@ -4,6 +4,20 @@ pods unready instead of SIGTERM-restarting the fleet. Readiness stays on the
 dependency-inclusive /health. platform-api has no /livez endpoint — its
 probes stay on /health (see deployment-platform-api.yaml).
 */}}
+{{/*
+Render-time merge of the init-dynamodb container + its volume (when enabled)
+with any user-supplied extras. Render-time so the DDB endpoint/configmap
+resolve to THIS release's fullname — the prior approach hardcoded
+`wsg-discovery-...` literals in values files (values can't call template
+funcs), which would point every cell at the wrong DDB. See
+templates/_helpers.tpl initDynamodbContainer/Volume.
+*/}}
+{{- $initCs := .Values.gateway.initContainers | default list -}}
+{{- $vols := .Values.gateway.extraVolumes | default list -}}
+{{- if and .Values.dynamodb.enabled .Values.gateway.initDynamodb.enabled -}}
+  {{- $initCs = concat (include "websocket-gateway.initDynamodbContainer" . | fromYamlArray) $initCs -}}
+  {{- $vols = concat (include "websocket-gateway.initDynamodbVolume" . | fromYamlArray) $vols -}}
+{{- end -}}
 {{- include "websocket-gateway.deployment" (dict
   "root" .
   "name" "gateway"
@@ -14,9 +28,9 @@ probes stay on /health (see deployment-platform-api.yaml).
   "replicas" .Values.gateway.replicaCount
   "resources" .Values.gateway.resources
   "probes" (dict "livenessPath" "/livez" "readinessPath" "/health")
-  "extraVolumes" .Values.gateway.extraVolumes
+  "extraVolumes" $vols
   "extraVolumeMounts" .Values.gateway.extraVolumeMounts
-  "initContainers" .Values.gateway.initContainers
+  "initContainers" $initCs
   "extraEnv" .Values.gateway.extraEnv
   "extraPorts" .Values.gateway.extraPorts
 ) }}

@@ -75,3 +75,30 @@ Selector labels
 app.kubernetes.io/name: {{ include "websocket-gateway.name" . }}
 app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
+
+{{/*
+init-dynamodb initContainer — render-time so the DDB endpoint + configmap name
+resolve to THIS release's fullname (not a hardcoded literal). Required for
+multi-cell deploys: each cell must init its OWN release-scoped dynamodb-local.
+Returns a single-element list (concat-friendly).
+*/}}
+{{- define "websocket-gateway.initDynamodbContainer" -}}
+- name: init-dynamodb
+  image: {{ .Values.gateway.initDynamodb.image | default "amazon/aws-cli:2.17.0" }}
+  command: ["bash", "/init/init-dynamodb.sh", "http://{{ include "websocket-gateway.fullname" . }}-dynamodb:{{ .Values.dynamodb.port }}"]
+  env:
+    - name: AWS_ACCESS_KEY_ID
+      value: local
+    - name: AWS_SECRET_ACCESS_KEY
+      value: local
+  volumeMounts:
+    - name: init-dynamodb
+      mountPath: /init
+{{- end }}
+
+{{- define "websocket-gateway.initDynamodbVolume" -}}
+- name: init-dynamodb
+  configMap:
+    name: {{ include "websocket-gateway.fullname" . }}-init-dynamodb
+    defaultMode: 0755
+{{- end }}

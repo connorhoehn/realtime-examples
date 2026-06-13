@@ -50,23 +50,10 @@ gateway:
   # Idempotent table bootstrap on every gateway pod start makes the system
   # self-healing: ddb wipe -> gateway probe fails -> restart -> init re-creates.
   # Names are release-specific (helm template funcs aren't available in values).
-  extraVolumes:
-    - name: init-dynamodb
-      configMap:
-        name: wsg-discovery-websocket-gateway-init-dynamodb
-        defaultMode: 0755
-  initContainers:
-    - name: init-dynamodb
-      image: amazon/aws-cli:2.17.0
-      command: ["bash", "/init/init-dynamodb.sh", "http://wsg-discovery-websocket-gateway-dynamodb:8000"]
-      env:
-        - name: AWS_ACCESS_KEY_ID
-          value: local
-        - name: AWS_SECRET_ACCESS_KEY
-          value: local
-      volumeMounts:
-        - name: init-dynamodb
-          mountPath: /init
+  # DDB table bootstrap now a render-time chart feature (initDynamodb)
+  # so it targets THIS release's dynamodb-local — see values.yaml + _helpers.tpl.
+  initDynamodb:
+    enabled: true
 
 # platform-api has no image in ECR; pipelines aren't the discovery target.
 platformApi:

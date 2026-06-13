@@ -99,6 +99,15 @@ gateway:
     - name: aws-creds
       mountPath: /home/websocket/.aws
       readOnly: true
+  # init-dynamodb: when enabled, a render-time initContainer (see
+  # templates/_helpers.tpl) creates this release's DDB-local tables on every
+  # pod start — idempotent, self-healing (dynamodb-local is in-memory).
+  # Render-time so the endpoint/configmap resolve to THIS release's fullname,
+  # which is what makes multi-cell deploys init their OWN database. Off by
+  # default (real DDB needs no bootstrap); EKS/cell overlays flip it on.
+  initDynamodb:
+    enabled: false
+    image: amazon/aws-cli:2.17.0
 
 platformApi:
   enabled: true

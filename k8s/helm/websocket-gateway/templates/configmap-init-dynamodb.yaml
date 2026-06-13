@@ -1,4 +1,4 @@
-{{- if .Values.dynamodb.enabled }}
+{{- if and .Values.dynamodb.enabled .Values.gateway.initDynamodb.enabled }}
 # Table bootstrap script for chart-managed dynamodb-local. dynamodb-local is
 # in-memory (-sharedDb, no -dbPath): every pod restart wipes all tables.
 # Locally Tilt re-runs init; on a real cluster nothing does — discovered
