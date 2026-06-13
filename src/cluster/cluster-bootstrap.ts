@@ -637,8 +637,12 @@ async function bootstrapViaCreateCluster({
     const peerMessaging = primaryHandle.peer || null;
     // PR-W1.5 follow-up: surface the primary node's ClusterManager so the
     // readiness probe can gate on `state === 'joined'` + peer visibility.
-    // size > 1 path takes the cluster's primary-node manager.
-    const clusterManager = (cluster && cluster.clusterManager) || null;
+    // size > 1 path: NodeHandle.getCluster() returns the ClusterManager
+    // DIRECTLY (unlike the size=1 Cluster.create facade at ~L440 which exposes
+    // it as `.clusterManager`). The old `.clusterManager` access here returned
+    // undefined→null, silently disabling readiness gossip-gating on the
+    // multi-node path; it also tripped tsc (masked by the Docker --noCheck).
+    const clusterManager = cluster || null;
 
     const registry = EntityRegistryFactory.create({
         type: 'crdt',
