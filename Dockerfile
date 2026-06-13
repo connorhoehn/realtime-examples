@@ -1,5 +1,57 @@
 # syntax=docker/dockerfile:1
 
+# =============================================================================
+# TWO BUILD MODES — pick one. The default is BACKEND-ONLY.
+# =============================================================================
+#
+#   (A) BACKEND-ONLY (cell / server images) — DEFAULT, fast, reliable.
+#       Skips the frontend (Vite/tiptap/yjs) stage ENTIRELY. Cell gateways are
+#       the realtime WS backend; clients connect from outside and the SPA is
+#       served separately, so /public is unused. The heavy frontend npm-install
+#       (tiptap/yjs) was freezing in-cluster buildkit and blocking cell builds.
+#       Targeting `server-runtime` means BuildKit only resolves the stages that
+#       target depends on — and with the default FRONTEND_STAGE=frontend-none
+#       it depends on the tiny placeholder, NOT frontend-build. So the frozen
+#       frontend stage NEVER runs.
+#
+#         # local (colima/arm64) validation:
+#         DOCKER_BUILDKIT=1 docker build --target server-runtime \
+#           --ssh default -t wsg-server-test .
+#         # or via buildx:
+#         docker buildx build --builder colima --platform linux/arm64 \
+#           --target server-runtime --ssh default -t wsg-server-test --load .
+#         # in-cluster (cellbuilder/eks-builder, amd64) — orchestrator pushes:
+#         docker buildx build --builder cellbuilder --platform linux/amd64 \
+#           --target server-runtime --ssh default -t <ecr-repo>:<tag> --push .
+#
+#       Note: NO --secret id=npmrc needed for backend-only — the @connorhoehn
+#       registry token is only consumed by the frontend stage. Server stages
+#       use github: pins over SSH agent forwarding (--ssh default).
+#
+#   (B) FULL SPA IMAGE (separate frontend/all-in-one image) — builds the real
+#       Vite bundle into /public. Slower; only use when an SPA-serving image is
+#       wanted. Build the default (final) target and flip the frontend stage:
+#
+#         docker buildx build --builder colima --platform linux/arm64 \
+#           --build-arg FRONTEND_STAGE=frontend-build \
+#           --secret id=npmrc,src=$HOME/.npmrc --ssh default \
+#           -t wsg-frontend-test --load .
+#         # in-cluster amd64:
+#         docker buildx build --builder eks-builder --platform linux/amd64 \
+#           --build-arg FRONTEND_STAGE=frontend-build \
+#           --secret id=npmrc,src=$HOME/.npmrc --ssh default \
+#           -t <ecr-repo>:<tag> --push .
+#
+# Mechanism: an ARG-parameterized `FROM ${FRONTEND_STAGE} AS frontend-dist`
+# alias selects WHICH stage supplies /public. Default = frontend-none (a tiny
+# placeholder), so the costly frontend-build stage is unreferenced and skipped
+# unless you opt in with --build-arg FRONTEND_STAGE=frontend-build.
+# =============================================================================
+
+# GLOBAL ARG: must be declared before the first FROM so it is usable in the
+# `FROM ${FRONTEND_STAGE}` alias below. Default = backend-only (placeholder).
+ARG FRONTEND_STAGE=frontend-none
+
 # Stage 1: Build the REAL frontend bundle (Vite → dist/).
 #
 # For months this stage shipped a placeholder index.html because the build
@@ -105,6 +157,34 @@ RUN --mount=type=secret,id=npmrc,target=/run/secrets/npmrc \
          status=$?; rm -f /tmp/build.npmrc; exit $status; }
 RUN npm run build && test -f dist/index.html
 
+# Stage 1b: Placeholder frontend (DEFAULT source for /public).
+#
+# Cheap, dependency-free stage that emits a minimal dist/index.html so the
+# runtime stage has SOMETHING to COPY into /public without ever running the
+# heavy Vite/tiptap/yjs frontend-build. server.ts serves /public lazily and
+# fail-soft (fs.stat at request time → 404 when a file is missing), so even an
+# empty/placeholder bundle does NOT break boot — clients are external WS peers
+# and don't need the SPA from the cell gateway. This stage is what
+# FRONTEND_STAGE points at by default.
+FROM alpine AS frontend-none
+WORKDIR /build/frontend/dist
+RUN printf '%s\n' \
+    '<!doctype html><html lang="en"><head><meta charset="utf-8">' \
+    '<meta name="viewport" content="width=device-width,initial-scale=1">' \
+    '<title>websocket-gateway</title></head><body>' \
+    '<main><h1>websocket-gateway</h1>' \
+    '<p>Realtime WebSocket backend. This cell/server image ships no SPA bundle' \
+    ' (backend-only build). The web client is served from a separate image.</p>' \
+    '</main></body></html>' > index.html
+
+# Frontend source selector. Default = frontend-none (placeholder, no Vite).
+# Override with `--build-arg FRONTEND_STAGE=frontend-build` to bundle the real
+# SPA. BuildKit only resolves the stage this alias resolves to, so the default
+# leaves frontend-build (the slow/freezing stage) entirely unbuilt. The ARG is
+# declared globally (top of file) — re-stated here as a no-op for readability;
+# the global default is what takes effect in the FROM.
+FROM ${FRONTEND_STAGE} AS frontend-dist
+
 # Stage 2: Compile gateway TypeScript → JS. Strict tsc with @types installed
 # (devDeps that aren't in src/package.json). Real type errors fail the build.
 FROM node:20-alpine AS server-build
@@ -147,7 +227,11 @@ COPY src/ ./src/
 RUN npx tsc --project tsconfig.server.json --noCheck && test -f dist/server.js
 
 # Stage 3: Production runtime — compiled JS only, no TS toolchain.
-FROM node:20-alpine
+# Named `server-runtime` so `--target server-runtime` builds the gateway
+# WITHOUT pulling in the frontend-build stage (see header). It is also the
+# final/default stage, so a plain `docker build .` (no --target) produces the
+# same backend-only image when FRONTEND_STAGE is left at its default.
+FROM node:20-alpine AS server-runtime
 RUN apk add --no-cache curl git openssh-client python3 make g++ \
     && mkdir -p -m 0700 /root/.ssh \
     && ssh-keyscan github.com >> /root/.ssh/known_hosts \
@@ -163,7 +247,9 @@ RUN --mount=type=ssh npm install --only=production --ignore-scripts --no-package
 # Flatten compiled dist/ into /app so server.js lives at /app/server.js
 # (matches src/package.json "main" and the CMD below).
 COPY --from=server-build /app/dist/ ./
-COPY --from=frontend-build /build/frontend/dist ./public/
+# /public source is FRONTEND_STAGE-selected: placeholder by default (backend-
+# only), or the real Vite bundle when FRONTEND_STAGE=frontend-build.
+COPY --from=frontend-dist /build/frontend/dist ./public/
 RUN chown -R websocket:nodejs /app
 USER websocket
 EXPOSE 8080
