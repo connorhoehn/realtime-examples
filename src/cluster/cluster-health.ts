@@ -166,6 +166,17 @@ export interface ReadinessVerdictInput {
      * draining, not to be killed.
      */
     connectionShedding?: boolean;
+    /**
+     * EKS finding #18 (cross-ref #12/#16) — event-loop-saturation shedding tier.
+     * The PRIMARY saturation signal. True while this pod is shedding NEW
+     * connections because its event-loop lag crossed the high threshold and has
+     * not yet recovered below the low threshold (hysteresis). This fires on real
+     * CPU starvation — the wall finding #12 measured at ~60-70 clients/half-core
+     * — long before the connection-count tier (a static cap that fired ~25x too
+     * late). Computed by {@link ConnectionSaturationTracker.evaluate}'s lag arm.
+     * Like connectionShedding, NEVER affects /livez.
+     */
+    eventLoopShedding?: boolean;
 }
 
 export interface ReadinessVerdict {
@@ -177,6 +188,7 @@ export interface ReadinessVerdict {
         | 'http-not-ready'
         | 'redis-required-unavailable'
         | 'cluster-partitioned-strict'
+        | 'event-loop-saturation-shedding'
         | 'connection-saturation-shedding';
 }
 
@@ -194,13 +206,22 @@ export interface ReadinessVerdict {
  *      Service endpoints when Redis-coordinated serving works (#14), and
  *      a fresh pod still forming the mesh must not deadlock the rollout
  *      (#13).
- *   4. Connection-saturation shedding (EKS finding #18) — when this pod is
- *      currently shedding (live connection count crossed the high-watermark
- *      and hasn't recovered below the low-watermark, per the hysteresis state
- *      machine), flip ok:false with reason 'connection-saturation-shedding'.
- *      This pulls the pod out of Service endpoints so the load-blind k8s LB
- *      stops routing NEW connections here, WHILE established sockets keep being
- *      served — the cascade-breaker. Independent of cluster strictness.
+ *   4. Saturation shedding (EKS finding #18, the cascade-breaker). Two arms,
+ *      both flip ok:false so the load-blind k8s LB stops routing NEW
+ *      connections here WHILE established sockets keep being served:
+ *        a. EVENT-LOOP-lag shedding (PRIMARY) — the pod's event-loop lag
+ *           crossed the high threshold (WSG_READINESS_LAG_SHED_MS, hysteresis)
+ *           → it is CPU-saturated NOW. Finding #12 measured the real wall at
+ *           ~60-70 clients/half-core; finding #16 showed /livez itself starves
+ *           there. Reason 'event-loop-saturation-shedding'.
+ *        b. CONNECTION-COUNT shedding (BACKSTOP) — the live connection count
+ *           crossed the high-watermark fraction of MAX_TOTAL_CONNECTIONS. With
+ *           the cap now lowered toward measured reality this is a secondary
+ *           guard; lag is the honest primary signal. Reason
+ *           'connection-saturation-shedding'.
+ *      Lag is checked FIRST so the operator-facing reason reflects the real
+ *      cause when a pod is both lag-saturated and near the conn cap. Both arms
+ *      are independent of cluster strictness.
  *   5. UNLESS strict mode is on (WSG_READINESS_REQUIRE_CLUSTER=true):
  *      then `partitioned` flips ok:false again — BUT not during the
  *      formation grace window, where partitioned is expected (#13).
@@ -212,10 +233,17 @@ export function readinessVerdict(input: ReadinessVerdictInput): ReadinessVerdict
     if (input.redisRequired && !input.redisConnected) {
         return { ok: false, reason: 'redis-required-unavailable' };
     }
-    // Connection-saturation shed (EKS #18). Composes WITH the cluster tiers:
-    // a saturated pod sheds NEW connections regardless of gossip/redis state.
-    // Surfaced as its own reason so an operator can tell "shedding, alive,
-    // draining" apart from a real fault.
+    // Event-loop-saturation shed (EKS #18, PRIMARY). Checked before the
+    // connection-count arm so the surfaced reason reflects the honest cause
+    // (real CPU starvation) rather than the static backstop. Composes WITH the
+    // cluster tiers — a saturated pod sheds regardless of gossip/redis state.
+    if (input.eventLoopShedding === true) {
+        return { ok: false, reason: 'event-loop-saturation-shedding' };
+    }
+    // Connection-saturation shed (EKS #18, BACKSTOP). Composes WITH the cluster
+    // tiers: a saturated pod sheds NEW connections regardless of gossip/redis
+    // state. Surfaced as its own reason so an operator can tell "shedding,
+    // alive, draining" apart from a real fault.
     if (input.connectionShedding === true) {
         return { ok: false, reason: 'connection-saturation-shedding' };
     }
@@ -244,11 +272,37 @@ export function readinessVerdict(input: ReadinessVerdictInput): ReadinessVerdict
 export const DEFAULT_READINESS_CONN_HIGH_PCT = 0.85;
 export const DEFAULT_READINESS_CONN_LOW_PCT = 0.70;
 
+/**
+ * Default event-loop-lag shed thresholds (ms), EKS finding #18 (cross-ref
+ * #12/#16). The event loop is the HONEST saturation signal: finding #12 put
+ * the per-pod wall at ~60-70 clients/half-core, and finding #16 showed /livez
+ * itself times out once the loop is starved — long before the connection-count
+ * cap was ever reached (the old cap fired ~25x too late). So a pod sheds NEW
+ * connections when its p99 event-loop lag crosses HIGH (250ms — well into
+ * "probes start to suffer" territory but before the loop fully wedges) and
+ * recovers only once lag drops back below LOW (100ms). The HIGH-LOW gap is the
+ * hysteresis band that stops endpoint flapping (mirrors the conn-count tier).
+ * Env-overridable via WSG_READINESS_LAG_SHED_MS (high) / WSG_READINESS_LAG_RECOVER_MS
+ * (low), expressed in milliseconds.
+ */
+export const DEFAULT_READINESS_LAG_SHED_MS = 250;
+export const DEFAULT_READINESS_LAG_RECOVER_MS = 100;
+
 export interface ConnectionSaturationConfig {
     /** High-watermark fraction of max (default 0.85). At/above this, start shedding. */
     highPct: number;
     /** Low-watermark fraction of max (default 0.70). Below this, stop shedding. */
     lowPct: number;
+    /**
+     * Event-loop-lag high threshold (ms). At/above this p99 lag, start shedding
+     * (PRIMARY signal). Default {@link DEFAULT_READINESS_LAG_SHED_MS}.
+     */
+    lagShedMs: number;
+    /**
+     * Event-loop-lag low threshold (ms). Below this p99 lag, stop shedding.
+     * Default {@link DEFAULT_READINESS_LAG_RECOVER_MS}.
+     */
+    lagRecoverMs: number;
 }
 
 /**
@@ -272,7 +326,23 @@ export function connectionSaturationConfig(
         highPct = DEFAULT_READINESS_CONN_HIGH_PCT;
         lowPct = DEFAULT_READINESS_CONN_LOW_PCT;
     }
-    return { highPct, lowPct };
+
+    // Event-loop-lag thresholds (ms). Positive, finite, recover < shed enforced;
+    // a recover ≥ shed collapses the hysteresis band so we revert BOTH to
+    // defaults rather than ship a flapping config (mirrors the conn-pct guard).
+    const parseMs = (raw: string | undefined, fallback: number): number => {
+        const n = Number(raw);
+        if (Number.isFinite(n) && n > 0) return n;
+        return fallback;
+    };
+    let lagShedMs = parseMs(env.WSG_READINESS_LAG_SHED_MS, DEFAULT_READINESS_LAG_SHED_MS);
+    let lagRecoverMs = parseMs(env.WSG_READINESS_LAG_RECOVER_MS, DEFAULT_READINESS_LAG_RECOVER_MS);
+    if (!(lagRecoverMs < lagShedMs)) {
+        lagShedMs = DEFAULT_READINESS_LAG_SHED_MS;
+        lagRecoverMs = DEFAULT_READINESS_LAG_RECOVER_MS;
+    }
+
+    return { highPct, lowPct, lagShedMs, lagRecoverMs };
 }
 
 /**
@@ -297,22 +367,38 @@ export function connectionSaturationConfig(
  */
 export class ConnectionSaturationTracker {
     private shedding = false;
+    private lagShedding = false;
     private readonly highPct: number;
     private readonly lowPct: number;
+    private readonly lagShedMs: number;
+    private readonly lagRecoverMs: number;
 
     constructor(config: ConnectionSaturationConfig = connectionSaturationConfig()) {
         this.highPct = config.highPct;
         this.lowPct = config.lowPct;
+        this.lagShedMs = config.lagShedMs;
+        this.lagRecoverMs = config.lagRecoverMs;
     }
 
     /**
-     * Feed the current live connection count + the configured max. Returns the
-     * resolved shed state AND whether this call TRANSITIONED into shedding
-     * (serving→shedding) so the caller can tick the "entered shedding" counter
-     * exactly once per episode rather than on every probe.
+     * Feed the current live connection count + the configured max, and OPTIONALLY
+     * the current event-loop lag in ms (the PRIMARY saturation signal, EKS #18).
+     * Returns the resolved shed state for BOTH arms plus the combined verdict:
+     *
+     *   - lagShedding         : the event-loop-lag hysteresis state (primary).
+     *   - shedding            : the connection-count hysteresis state (backstop).
+     *   - enteredShedding     : transitioned into EITHER shed state this call
+     *                           (serving→shedding) so the caller ticks the
+     *                           "entered shedding" counter once per episode.
+     *
+     * The two arms are independent hysteresis machines; either one shedding
+     * pulls the pod NotReady. Pass `lagMs = null` (or omit) when the lag signal
+     * is unavailable (old Node / monitor failed) — the lag arm then never
+     * engages and only the conn-count backstop applies (fail-open).
      */
-    evaluate(currentConnections: number, maxConnections: number): {
+    evaluate(currentConnections: number, maxConnections: number, lagMs: number | null = null): {
         shedding: boolean;
+        lagShedding: boolean;
         enteredShedding: boolean;
         highWatermark: number;
         lowWatermark: number;
@@ -326,31 +412,53 @@ export class ConnectionSaturationTracker {
         const highWatermark = Math.floor(max * this.highPct);
         const lowWatermark = Math.floor(max * this.lowPct);
 
-        // Tier disabled — no defensible cap configured. Never shed.
+        const wasShedding = this.shedding || this.lagShedding;
+
+        // ── Event-loop-lag arm (PRIMARY). Only engages when a finite lag value
+        //    is supplied; null/NaN means "no signal" → fail open (never shed on
+        //    lag, leaving the conn-count backstop). Sticky hysteresis: start at/
+        //    above lagShedMs, recover only once below lagRecoverMs.
+        if (typeof lagMs === 'number' && Number.isFinite(lagMs) && lagMs >= 0) {
+            if (this.lagShedding) {
+                if (lagMs < this.lagRecoverMs) this.lagShedding = false;
+            } else if (lagMs >= this.lagShedMs) {
+                this.lagShedding = true;
+            }
+        }
+        // (lagMs unavailable: leave lagShedding state untouched — a transient
+        //  missing read should not silently flip a pod back to Ready.)
+
+        // ── Connection-count arm (BACKSTOP). Tier disabled when no defensible
+        //    cap is configured (max ≤ 0) — never sheds on count.
         if (max <= 0) {
             this.shedding = false;
-            return { shedding: false, enteredShedding: false, highWatermark, lowWatermark };
+        } else if (this.shedding) {
+            // Sticky: only recover once below the low-watermark.
+            if (current < lowWatermark) this.shedding = false;
+        } else if (current >= highWatermark) {
+            // Sticky: only start shedding at/above the high-watermark.
+            this.shedding = true;
         }
 
-        let enteredShedding = false;
-        if (this.shedding) {
-            // Sticky: only recover once below the low-watermark.
-            if (current < lowWatermark) {
-                this.shedding = false;
-            }
-        } else {
-            // Sticky: only start shedding at/above the high-watermark.
-            if (current >= highWatermark) {
-                this.shedding = true;
-                enteredShedding = true;
-            }
-        }
-        return { shedding: this.shedding, enteredShedding, highWatermark, lowWatermark };
+        const nowShedding = this.shedding || this.lagShedding;
+        const enteredShedding = nowShedding && !wasShedding;
+        return {
+            shedding: this.shedding,
+            lagShedding: this.lagShedding,
+            enteredShedding,
+            highWatermark,
+            lowWatermark,
+        };
     }
 
-    /** Current shed state without re-evaluating. */
+    /** Current combined shed state without re-evaluating. */
     isShedding(): boolean {
-        return this.shedding;
+        return this.shedding || this.lagShedding;
+    }
+
+    /** Current event-loop-lag shed state without re-evaluating. */
+    isLagShedding(): boolean {
+        return this.lagShedding;
     }
 }
 

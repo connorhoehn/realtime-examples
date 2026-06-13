@@ -33,6 +33,77 @@ function roundMs(ns: number): number {
 }
 
 /**
+ * Shared process-wide event-loop-delay monitor (EKS finding #18 / #12).
+ *
+ * The liveness probe runs a `monitorEventLoopDelay` purely for the
+ * informational `eventLoopDelay` block in /livez — but that delay is ALSO
+ * the only honest signal of CPU saturation on this pod: finding #16 proved
+ * /livez itself starts timing out once the loop is starved (~60-70 clients/
+ * half-core, finding #12), long before the static connection-count cap is
+ * reached. The readiness saturation tier (cluster-health.ts) needs to read
+ * that same lag to shed NEW connections when the pod is actually CPU-bound,
+ * not just when an arbitrary connection count is hit.
+ *
+ * So instead of each consumer spinning up its own monitor (each
+ * `monitorEventLoopDelay` is a libuv timer with real overhead), this module
+ * owns ONE shared monitor and exposes a non-resetting reader. /livez keeps
+ * its own per-window monitor (it resets after each probe to report the
+ * window-local delay), while metrics + readiness read this shared one whose
+ * stats accumulate continuously and are surfaced as a gauge — a momentary
+ * spike is exactly what we want shedding to react to.
+ *
+ * Best-effort: if `monitorEventLoopDelay` is unavailable (very old Node) the
+ * reader returns null and every consumer fails open (no lag signal → never
+ * sheds on lag, conn-count backstop still applies).
+ */
+let _sharedMonitor: any = null;
+let _sharedMonitorInit = false;
+
+function _ensureSharedMonitor(): any {
+    if (_sharedMonitorInit) return _sharedMonitor;
+    _sharedMonitorInit = true;
+    try {
+        _sharedMonitor = monitorEventLoopDelay({ resolution: 20 });
+        _sharedMonitor.enable();
+    } catch (_) {
+        _sharedMonitor = null;
+    }
+    return _sharedMonitor;
+}
+
+/**
+ * Read the current event-loop lag from the shared monitor, in SECONDS
+ * (Prometheus-gauge convention). Returns null when the monitor is
+ * unavailable so callers can fail open. `stat` selects which summary to
+ * read: 'p99' (default — the tail that actually starves probes) or 'mean'.
+ *
+ * NOTE: this does NOT reset the monitor — the shared monitor accumulates
+ * continuously so multiple readers (gauge scrape + readiness probe) see a
+ * consistent picture within a tick. Bounded work (a couple of field reads).
+ */
+export function readEventLoopLagSeconds(stat: 'p99' | 'mean' = 'p99'): number | null {
+    const monitor = _ensureSharedMonitor();
+    if (!monitor) return null;
+    try {
+        const ns = stat === 'mean' ? monitor.mean : monitor.percentile(99);
+        if (!Number.isFinite(ns)) return 0;
+        return ns / NS_PER_MS / 1000;
+    } catch (_) {
+        return null;
+    }
+}
+
+/**
+ * Convenience reader in MILLISECONDS for the readiness lag threshold
+ * comparison (the env threshold WSG_READINESS_LAG_SHED_MS is in ms).
+ * Returns null when the monitor is unavailable.
+ */
+export function readEventLoopLagMs(stat: 'p99' | 'mean' = 'p99'): number | null {
+    const sec = readEventLoopLagSeconds(stat);
+    return sec === null ? null : sec * 1000;
+}
+
+/**
  * Build the `/livez` request handler. The returned function is synchronous
  * and dependency-free by contract — tests assert it responds 200 even when
  * every backing service is down, because it never consults them.

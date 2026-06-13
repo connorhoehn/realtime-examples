@@ -37,7 +37,7 @@ import { handleActiveCallsRequest } from './realtime-fanout/call/resume-route';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const eventCatalogSetup = require('./observability/event-catalog-setup') as any;
 import { makeHealthHandler } from '@connorhoehn/service-runtime';
-import { createLivenessHandler } from './observability/liveness';
+import { createLivenessHandler, readEventLoopLagMs, readEventLoopLagSeconds } from './observability/liveness';
 import {
     readinessVerdict,
     readinessRequiresCluster,
@@ -346,14 +346,22 @@ class DistributedWebSocketServer {
         this.connectionsByIp = new Map(); // IP -> count
         this.totalConnections = 0;
         this.MAX_CONNECTIONS_PER_IP = parseInt(process.env.MAX_CONNECTIONS_PER_IP || '100', 10);
-        // EKS finding #18 (cross-ref #12): the OLD default 10000 was ~150x the
-        // measured per-pod ceiling — finding #12 put the half-core wall at
-        // ~60-70 clients, i.e. ~120-140 for a full-core pod. 10000 meant the
-        // hard cap NEVER engaged before the event loop collapsed. 4000 is a
-        // defensible full-core-pod ceiling that, combined with the readiness
-        // saturation tier (sheds NEW conns at 85% = 3400), keeps load off a
-        // drowning pod. Operators with bigger pods raise via MAX_TOTAL_CONNECTIONS.
-        this.MAX_TOTAL_CONNECTIONS = parseInt(process.env.MAX_TOTAL_CONNECTIONS || '4000', 10);
+        // EKS finding #18 (cross-ref #12/#16): the connection count is the WRONG
+        // primary saturation proxy. Finding #12 measured the real per-pod wall at
+        // ~60-70 clients/half-core (≈130 for a full-core pod), and finding #16
+        // showed /livez itself times out once the event loop is starved — the loop
+        // collapses LONG before any large connection count is reached. The old
+        // 4000 default (and the original 10000 before it) therefore fired the
+        // hard cap / saturation tier ~25x too late.
+        //
+        // The PRIMARY saturation signal is now EVENT-LOOP LAG (see
+        // ConnectionSaturationTracker's lag arm + WSG_READINESS_LAG_SHED_MS), which
+        // sheds NEW connections when the pod is actually CPU-bound. This count cap
+        // is demoted to a conservative BACKSTOP: 1000 ≈ a comfortable headroom over
+        // the ~130 full-core measured ceiling without ever being the thing that
+        // saves a drowning pod (lag does that first). Operators with bigger pods
+        // raise it via MAX_TOTAL_CONNECTIONS; lag shedding still protects them.
+        this.MAX_TOTAL_CONNECTIONS = parseInt(process.env.MAX_TOTAL_CONNECTIONS || '1000', 10);
         // B3: Retry-After hint (seconds) sent on capacity-refused upgrades.
         this.REJECT_RETRY_AFTER_SECONDS = resolveRejectRetryAfterSeconds();
 
@@ -2408,9 +2416,15 @@ class DistributedWebSocketServer {
                             // the live count is the same `totalConnections` the
                             // hard-cap check at the upgrade path uses (~line 1773).
                             const liveConnections = this.totalConnections;
+                            // EKS finding #18 (cross-ref #12/#16) — read the p99
+                            // event-loop lag (PRIMARY saturation signal). null when
+                            // the perf_hooks monitor is unavailable → lag arm fails
+                            // open and only the conn-count backstop applies.
+                            const lagMs = readEventLoopLagMs('p99');
                             const sat = this._connSaturationTracker.evaluate(
                                 liveConnections,
                                 this.MAX_TOTAL_CONNECTIONS,
+                                lagMs,
                             );
                             details.connectionSaturation = {
                                 live: liveConnections,
@@ -2418,17 +2432,25 @@ class DistributedWebSocketServer {
                                 highWatermark: sat.highWatermark,
                                 lowWatermark: sat.lowWatermark,
                                 shedding: sat.shedding,
+                                lagShedding: sat.lagShedding,
+                                eventLoopLagMs: lagMs,
                             };
                             try {
                                 promMetrics.setLiveConnections(liveConnections);
+                                promMetrics.setConnectionCapacity(this.MAX_TOTAL_CONNECTIONS);
+                                const lagSec = readEventLoopLagSeconds('p99');
+                                if (lagSec !== null) promMetrics.setEventLoopLagSeconds(lagSec);
                                 if (sat.enteredShedding) {
                                     promMetrics.recordReadinessSheddingEntered();
                                     this.logger.warn(
-                                        'Connection-saturation readiness shed engaged — marking NotReady to shed NEW connections (EKS #18)',
+                                        'Saturation readiness shed engaged — marking NotReady to shed NEW connections (EKS #18)',
                                         {
                                             live: liveConnections,
                                             highWatermark: sat.highWatermark,
                                             max: this.MAX_TOTAL_CONNECTIONS,
+                                            eventLoopLagMs: lagMs,
+                                            lagShedding: sat.lagShedding,
+                                            connShedding: sat.shedding,
                                         },
                                     );
                                 }
@@ -2441,6 +2463,7 @@ class DistributedWebSocketServer {
                                 clusterStatus,
                                 strictCluster,
                                 inGrace,
+                                eventLoopShedding: sat.lagShedding,
                                 connectionShedding: sat.shedding,
                             });
                             details.readinessReason = verdict.reason;

@@ -20,7 +20,11 @@
 const fs = require('fs');
 const path = require('path');
 
-const { createLivenessHandler } = require('../../src/observability/liveness');
+const {
+    createLivenessHandler,
+    readEventLoopLagSeconds,
+    readEventLoopLagMs,
+} = require('../../src/observability/liveness');
 
 /** Minimal http.ServerResponse stand-in recording writeHead + end. */
 function makeRes() {
@@ -85,6 +89,34 @@ describe('/livez — process-only liveness (EKS finding #3)', () => {
             expect(res.statusCode).toBe(200);
             expect(JSON.parse(res.body).alive).toBe(true);
         }
+    });
+});
+
+describe('shared event-loop-lag readers (EKS #18 — readiness saturation signal)', () => {
+    test('readEventLoopLagSeconds returns a non-negative number (or null on old Node)', () => {
+        const v = readEventLoopLagSeconds('p99');
+        // monitorEventLoopDelay exists on all supported Node versions → number.
+        expect(v === null || (typeof v === 'number' && v >= 0)).toBe(true);
+    });
+
+    test('readEventLoopLagMs is the ms-scaled view of the seconds reader', () => {
+        const sec = readEventLoopLagSeconds('mean');
+        const ms = readEventLoopLagMs('mean');
+        if (sec === null) {
+            expect(ms).toBeNull();
+        } else {
+            expect(typeof ms).toBe('number');
+            expect(ms).toBeGreaterThanOrEqual(0);
+        }
+    });
+
+    test('reading the shared lag monitor does NOT break /livez (its own monitor is separate)', () => {
+        readEventLoopLagSeconds('p99');
+        const handler = createLivenessHandler();
+        const res = makeRes();
+        handler({ url: '/livez', method: 'GET' }, res);
+        expect(res.statusCode).toBe(200);
+        expect(JSON.parse(res.body).alive).toBe(true);
     });
 });
 

@@ -35,6 +35,8 @@ const {
     connectionSaturationConfig,
     DEFAULT_READINESS_CONN_HIGH_PCT,
     DEFAULT_READINESS_CONN_LOW_PCT,
+    DEFAULT_READINESS_LAG_SHED_MS,
+    DEFAULT_READINESS_LAG_RECOVER_MS,
 } = require('../../src/cluster/cluster-health');
 
 const base = {
@@ -186,6 +188,126 @@ describe('readinessVerdict() — finding #18: connection-saturation shed tier', 
     });
 });
 
+describe('readinessVerdict() — finding #18: event-loop-saturation shed tier (PRIMARY)', () => {
+    test('eventLoopShedding → ok:false (event-loop-saturation-shedding)', () => {
+        const v = readinessVerdict({ ...base, eventLoopShedding: true });
+        expect(v.ok).toBe(false);
+        expect(v.reason).toBe('event-loop-saturation-shedding');
+    });
+
+    test('lag arm is checked BEFORE conn-count arm — reason reflects the honest cause', () => {
+        // Both arms shedding: lag (primary) must win the reason.
+        const v = readinessVerdict({
+            ...base,
+            eventLoopShedding: true,
+            connectionShedding: true,
+        });
+        expect(v.ok).toBe(false);
+        expect(v.reason).toBe('event-loop-saturation-shedding');
+    });
+
+    test('conn-count arm still trips on its own when lag is fine (backstop)', () => {
+        const v = readinessVerdict({
+            ...base,
+            eventLoopShedding: false,
+            connectionShedding: true,
+        });
+        expect(v.ok).toBe(false);
+        expect(v.reason).toBe('connection-saturation-shedding');
+    });
+
+    test('HTTP / Redis hard gates win over the lag shed tier', () => {
+        const v1 = readinessVerdict({ ...base, httpReady: false, eventLoopShedding: true });
+        expect(v1.reason).toBe('http-not-ready');
+        const v2 = readinessVerdict({
+            ...base,
+            redisRequired: true,
+            redisConnected: false,
+            eventLoopShedding: true,
+        });
+        expect(v2.reason).toBe('redis-required-unavailable');
+    });
+
+    test('neither arm shedding → serving', () => {
+        const v = readinessVerdict({ ...base, eventLoopShedding: false, connectionShedding: false });
+        expect(v.ok).toBe(true);
+        expect(v.reason).toBe('serving');
+    });
+});
+
+describe('ConnectionSaturationTracker — event-loop-lag arm (finding #18, PRIMARY)', () => {
+    const cfg = { highPct: 0.85, lowPct: 0.70, lagShedMs: 250, lagRecoverMs: 100 };
+
+    test('low lag → not lag-shedding', () => {
+        const t = new ConnectionSaturationTracker(cfg);
+        const r = t.evaluate(0, 1000, 50);
+        expect(r.lagShedding).toBe(false);
+        expect(r.shedding).toBe(false);
+        expect(r.enteredShedding).toBe(false);
+        expect(t.isLagShedding()).toBe(false);
+    });
+
+    test('lag crossing high threshold → lag-shedding + enteredShedding once', () => {
+        const t = new ConnectionSaturationTracker(cfg);
+        const r1 = t.evaluate(0, 1000, 250); // exactly at shed threshold
+        expect(r1.lagShedding).toBe(true);
+        expect(r1.enteredShedding).toBe(true);
+        // Still over → still shedding, but does not re-count the entry.
+        const r2 = t.evaluate(0, 1000, 400);
+        expect(r2.lagShedding).toBe(true);
+        expect(r2.enteredShedding).toBe(false);
+    });
+
+    test('hysteresis: stays shedding between recover and shed thresholds', () => {
+        const t = new ConnectionSaturationTracker(cfg);
+        t.evaluate(0, 1000, 300); // enter
+        // Drop to 150ms — below shed (250) but above recover (100). Sticky.
+        expect(t.evaluate(0, 1000, 150).lagShedding).toBe(true);
+        // At recover (100), NOT below → still shedding.
+        expect(t.evaluate(0, 1000, 100).lagShedding).toBe(true);
+    });
+
+    test('recovers only after dropping BELOW recover threshold', () => {
+        const t = new ConnectionSaturationTracker(cfg);
+        t.evaluate(0, 1000, 300); // shedding
+        expect(t.evaluate(0, 1000, 99).lagShedding).toBe(false); // below 100 → recover
+        // Re-entry re-counts.
+        const re = t.evaluate(0, 1000, 300);
+        expect(re.lagShedding).toBe(true);
+        expect(re.enteredShedding).toBe(true);
+    });
+
+    test('lagMs null/NaN → lag arm never engages (fail open), state untouched', () => {
+        const t = new ConnectionSaturationTracker(cfg);
+        expect(t.evaluate(0, 1000, null).lagShedding).toBe(false);
+        expect(t.evaluate(0, 1000, NaN).lagShedding).toBe(false);
+        // A missing read after entering shedding must NOT silently flip back.
+        t.evaluate(0, 1000, 300); // enter via lag
+        expect(t.evaluate(0, 1000, null).lagShedding).toBe(true);
+    });
+
+    test('lag arm and conn-count arm are independent; either trips enteredShedding', () => {
+        const t = new ConnectionSaturationTracker(cfg);
+        // Conn count crosses high (1000*0.85=850) while lag is fine → conn arm sheds.
+        const r1 = t.evaluate(850, 1000, 10);
+        expect(r1.shedding).toBe(true);
+        expect(r1.lagShedding).toBe(false);
+        expect(r1.enteredShedding).toBe(true);
+        // Now lag also spikes while still conn-shedding → no new "entered" tick
+        // (already shedding combined).
+        const r2 = t.evaluate(850, 1000, 300);
+        expect(r2.lagShedding).toBe(true);
+        expect(r2.enteredShedding).toBe(false);
+        expect(t.isShedding()).toBe(true);
+    });
+
+    test('combined isShedding() true when only lag arm is shedding', () => {
+        const t = new ConnectionSaturationTracker(cfg);
+        t.evaluate(0, 1000, 300);
+        expect(t.isShedding()).toBe(true);
+    });
+});
+
 describe('ConnectionSaturationTracker — hysteresis state machine (finding #18)', () => {
     test('below high-watermark → not shedding (ok:true upstream)', () => {
         // max 4000, high=0.85 → 3400, low=0.70 → 2800
@@ -248,11 +370,51 @@ describe('ConnectionSaturationTracker — hysteresis state machine (finding #18)
 describe('connectionSaturationConfig() — env parsing', () => {
     const ORIG_HIGH = process.env.WSG_READINESS_CONN_HIGH_PCT;
     const ORIG_LOW = process.env.WSG_READINESS_CONN_LOW_PCT;
+    const ORIG_LAG_SHED = process.env.WSG_READINESS_LAG_SHED_MS;
+    const ORIG_LAG_RECOVER = process.env.WSG_READINESS_LAG_RECOVER_MS;
     afterEach(() => {
         if (ORIG_HIGH === undefined) delete process.env.WSG_READINESS_CONN_HIGH_PCT;
         else process.env.WSG_READINESS_CONN_HIGH_PCT = ORIG_HIGH;
         if (ORIG_LOW === undefined) delete process.env.WSG_READINESS_CONN_LOW_PCT;
         else process.env.WSG_READINESS_CONN_LOW_PCT = ORIG_LOW;
+        if (ORIG_LAG_SHED === undefined) delete process.env.WSG_READINESS_LAG_SHED_MS;
+        else process.env.WSG_READINESS_LAG_SHED_MS = ORIG_LAG_SHED;
+        if (ORIG_LAG_RECOVER === undefined) delete process.env.WSG_READINESS_LAG_RECOVER_MS;
+        else process.env.WSG_READINESS_LAG_RECOVER_MS = ORIG_LAG_RECOVER;
+    });
+
+    test('lag thresholds default to 250ms shed / 100ms recover', () => {
+        delete process.env.WSG_READINESS_LAG_SHED_MS;
+        delete process.env.WSG_READINESS_LAG_RECOVER_MS;
+        const c = connectionSaturationConfig();
+        expect(c.lagShedMs).toBe(DEFAULT_READINESS_LAG_SHED_MS);
+        expect(c.lagRecoverMs).toBe(DEFAULT_READINESS_LAG_RECOVER_MS);
+        expect(DEFAULT_READINESS_LAG_SHED_MS).toBe(250);
+        expect(DEFAULT_READINESS_LAG_RECOVER_MS).toBe(100);
+    });
+
+    test('lag threshold env overrides honored', () => {
+        process.env.WSG_READINESS_LAG_SHED_MS = '500';
+        process.env.WSG_READINESS_LAG_RECOVER_MS = '200';
+        const c = connectionSaturationConfig();
+        expect(c.lagShedMs).toBe(500);
+        expect(c.lagRecoverMs).toBe(200);
+    });
+
+    test('lag recover >= shed collapses hysteresis → BOTH revert to defaults', () => {
+        process.env.WSG_READINESS_LAG_SHED_MS = '100';
+        process.env.WSG_READINESS_LAG_RECOVER_MS = '300';
+        const c = connectionSaturationConfig();
+        expect(c.lagShedMs).toBe(DEFAULT_READINESS_LAG_SHED_MS);
+        expect(c.lagRecoverMs).toBe(DEFAULT_READINESS_LAG_RECOVER_MS);
+    });
+
+    test('invalid / non-positive lag values fall back to defaults', () => {
+        process.env.WSG_READINESS_LAG_SHED_MS = 'banana';
+        process.env.WSG_READINESS_LAG_RECOVER_MS = '-5';
+        const c = connectionSaturationConfig();
+        expect(c.lagShedMs).toBe(DEFAULT_READINESS_LAG_SHED_MS);
+        expect(c.lagRecoverMs).toBe(DEFAULT_READINESS_LAG_RECOVER_MS);
     });
 
     test('defaults 85%/70%', () => {
