@@ -41,6 +41,14 @@ module.exports = {
     }]
   },
   moduleFileExtensions: ['ts', 'tsx', 'js', 'jsx', 'json', 'node'],
+  // Pin distributed-core to the root node_modules copy so jest.mock('distributed-core')
+  // intercepts ALL requires from src/ files. Without this, Node's resolution finds
+  // src/node_modules/distributed-core (a legacy nested copy) before the root copy, and
+  // jest.mock() only intercepts the root-resolved path — leaving src/ modules with the
+  // real, un-mocked dcore instance (Wave 7 Stream 4.3 root-cause fix, 2026-06-12).
+  moduleNameMapper: {
+    '^distributed-core$': '<rootDir>/node_modules/distributed-core',
+  },
   // Enable ESM dynamic import support for AWS SDK v3 (required for csv-parse tests)
   testEnvironmentOptions: {
     customExportConditions: ['node', 'node-addons']

@@ -18,7 +18,14 @@ jest.mock('../src/observability/metrics', () => ({
     getRegistry: jest.fn().mockReturnValue({ __mock: true }),
 }));
 
+// Wave 7 Stream 4.3: mock RedisPeerRegister so we can inject pre-boot peer
+// snapshots and assert that Cluster.create receives seedNodes.
+jest.mock('../src/cluster/redis-peer-register', () => ({
+    RedisPeerRegister: jest.fn(),
+}));
+
 const dc = require('distributed-core');
+const rpr = require('../src/cluster/redis-peer-register');
 const { bootstrapGatewayCluster } = require('../src/cluster/cluster-bootstrap');
 
 // ── helpers ─────────────────────────────────────────────────────────────────
@@ -45,6 +52,15 @@ function mkPM() { return { start: jest.fn(), stop: jest.fn() }; }
 function mkPR() {
     return { start: jest.fn().mockResolvedValue(undefined), stop: jest.fn().mockResolvedValue(undefined) };
 }
+// Wave 7 Stream 4.3: helper for a mock RedisPeerRegister instance.
+// peers = array of { nodeId, addr } entries for listPeers() to return.
+function mkRedisPeerRegister(peers = []) {
+    return {
+        register: jest.fn().mockResolvedValue(undefined),
+        unregister: jest.fn().mockResolvedValue(undefined),
+        listPeers: jest.fn().mockResolvedValue(peers),
+    };
+}
 function opts(extra = {}) {
     return { enableOwnershipRouting: true, metrics: false, teardownDelayMs: 0, logger: mkLogger(), ...extra };
 }
@@ -64,6 +80,9 @@ beforeEach(() => {
     dc.loadOrCreateNodeId.mockResolvedValue('loaded-node-id');
     const metricsModule = require('../src/observability/metrics');
     metricsModule.getRegistry.mockReturnValue({ __mock: true });
+    // Default: RedisPeerRegister constructor returns null-like — tests that need
+    // a real register instance override this per-test.
+    rpr.RedisPeerRegister.mockImplementation(() => mkRedisPeerRegister([]));
     delete process.env.WSG_PRESENCE_REGISTRY_ENABLED;
 });
 
@@ -273,5 +292,97 @@ describe('bootstrapGatewayCluster — shutdown', () => {
         cluster.stop.mockRejectedValue(new Error('cluster stop fail'));
         const r = await bootstrapGatewayCluster(opts());
         await expect(r.shutdown()).resolves.toBeUndefined();
+    });
+});
+
+// ── Wave 7 Stream 4.3: pre-boot seedNodes from Redis peer register ────────────
+//
+// Verifies that bootstrapViaFacade() passes transport.seedNodes to Cluster.create()
+// when Redis already contains peer registrations (i.e. other pods are live).
+// This closes the gossipPeers=0 split-brain where every pod booted with an empty
+// gossip ring because the peer register was constructed after Cluster.create().
+// (Consumer audit G4, 2026-06-12.)
+
+describe('bootstrapGatewayCluster — pre-boot seed nodes (Wave 7 G4)', () => {
+    // Builds opts() with a fake redisClient so tryCreatePeerRegister proceeds
+    // past its early-return guard.
+    function optsWithRedis(extraPeers = [], extra = {}) {
+        const mockRegister = mkRedisPeerRegister(extraPeers);
+        rpr.RedisPeerRegister.mockImplementation(() => mockRegister);
+        return {
+            ...opts(extra),
+            redisClient: { __fakeRedis: true },
+            peerRegisterEnv: 'test',
+            advertisedAddr: '10.0.0.1:4000',
+        };
+    }
+
+    test('Cluster.create receives non-empty seedNodes when Redis has 2+ peer registrations', async () => {
+        const peers = [
+            { nodeId: 'pod-A', addr: '10.0.0.2:4000' },
+            { nodeId: 'pod-B', addr: '10.0.0.3:4000' },
+        ];
+        await bootstrapGatewayCluster(optsWithRedis(peers, { transport: 'tcp' }));
+
+        const [clusterConfig] = dc.Cluster.create.mock.calls[0];
+        expect(clusterConfig.transport.seedNodes).toEqual(['10.0.0.2:4000', '10.0.0.3:4000']);
+    });
+
+    test('Cluster.create receives empty seedNodes when Redis peer register returns 0 peers', async () => {
+        await bootstrapGatewayCluster(optsWithRedis([], { transport: 'tcp' }));
+
+        const [clusterConfig] = dc.Cluster.create.mock.calls[0];
+        // No seedNodes key, or empty array — either is acceptable.
+        const seeds = clusterConfig.transport.seedNodes;
+        expect(!seeds || seeds.length === 0).toBe(true);
+    });
+
+    test('Cluster.create is not given seedNodes when transport is in-memory (local dev / test)', async () => {
+        const peers = [{ nodeId: 'pod-A', addr: '10.0.0.2:4000' }];
+        // in-memory transport: seedNodes are irrelevant and must not be injected
+        await bootstrapGatewayCluster(optsWithRedis(peers, { transport: 'in-memory' }));
+
+        const [clusterConfig] = dc.Cluster.create.mock.calls[0];
+        expect(clusterConfig.transport.type).toBe('in-memory');
+        expect(clusterConfig.transport.seedNodes).toBeUndefined();
+    });
+
+    test('own nodeId is filtered from seedNodes to avoid self-dial', async () => {
+        const myNodeId = 'my-own-node';
+        const peers = [
+            { nodeId: myNodeId, addr: '10.0.0.1:4000' },   // self — must be excluded
+            { nodeId: 'pod-B', addr: '10.0.0.3:4000' },
+        ];
+        await bootstrapGatewayCluster({
+            ...optsWithRedis(peers, { transport: 'tcp' }),
+            nodeId: myNodeId,
+        });
+
+        const [clusterConfig] = dc.Cluster.create.mock.calls[0];
+        expect(clusterConfig.transport.seedNodes).toEqual(['10.0.0.3:4000']);
+        expect(clusterConfig.transport.seedNodes).not.toContain('10.0.0.1:4000');
+    });
+
+    test('bootstrap continues (fail-soft) when listPeers() rejects', async () => {
+        const mockRegister = mkRedisPeerRegister([]);
+        mockRegister.listPeers.mockRejectedValue(new Error('Redis timeout'));
+        rpr.RedisPeerRegister.mockImplementation(() => mockRegister);
+
+        const r = await bootstrapGatewayCluster({
+            ...opts({ transport: 'tcp' }),
+            redisClient: { __fakeRedis: true },
+            peerRegisterEnv: 'test',
+            advertisedAddr: '10.0.0.1:4000',
+        });
+
+        // Should still boot successfully despite listPeers() throwing.
+        expect(r).not.toBeNull();
+        expect(dc.Cluster.create).toHaveBeenCalled();
+    });
+
+    test('peerRegister is surfaced on the bootstrap result', async () => {
+        const peers = [{ nodeId: 'pod-A', addr: '10.0.0.2:4000' }];
+        const r = await bootstrapGatewayCluster(optsWithRedis(peers, { transport: 'tcp' }));
+        expect(r.peerRegister).not.toBeNull();
     });
 });

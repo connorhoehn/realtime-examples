@@ -11,7 +11,17 @@
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const Logger = require('../utils/logger');
-import { IS_TEST_ENV } from 'distributed-core';
+import {
+    IS_TEST_ENV,
+    Cluster,
+    RebalanceManager,
+    PeerMessaging,
+    EntityRegistryFactory,
+    loadOrCreateNodeId,
+    HashPlacement,
+    createCluster,
+    ResourceRouter,
+} from 'distributed-core';
 import { RedisPeerRegister } from './redis-peer-register';
 
 /**
@@ -348,14 +358,9 @@ async function bootstrapViaFacade({
     opts, logger, transport, tombstoneTTLMs, identityFile,
     teardownDelayMs, fastTimers, metrics,
 }: any): Promise<any> {
-    const {
-        Cluster,
-        RebalanceManager,
-        PeerMessaging,
-        EntityRegistryFactory,
-        loadOrCreateNodeId,
-        HashPlacement,
-    } = require('distributed-core');
+    // Cluster, RebalanceManager, etc. are imported at module top level
+    // (replacing the inline require) so jest.mock('distributed-core')
+    // intercepts them cleanly in tests (Wave 7 Stream 4.3 testability fix).
 
     let resolvedNodeId: string | undefined = opts.nodeId;
     if (!resolvedNodeId && identityFile) {
@@ -589,14 +594,8 @@ async function bootstrapViaCreateCluster({
     opts, logger, transport, size, tombstoneTTLMs, identityFile,
     teardownDelayMs, fastTimers, metrics,
 }: any): Promise<any> {
-    const {
-        createCluster,
-        EntityRegistryFactory,
-        ResourceRouter,
-        HashPlacement,
-        RebalanceManager,
-        loadOrCreateNodeId,
-    } = require('distributed-core');
+    // createCluster, EntityRegistryFactory, etc. are imported at module top level
+    // so jest.mock('distributed-core') works in tests (Wave 7 Stream 4.3).
 
     let primaryNodeId: string | undefined = opts.nodeId;
     if (!primaryNodeId && identityFile) {
