@@ -17,7 +17,7 @@
     "@connorhoehn/event-catalog": "github:connorhoehnslalom/event-catalog#5c7a907659448f81863b8ab6accfc3cdcca0fd9b",
     "@connorhoehn/realtime-modules": "github:connorhoehn/realtime-modules#e4cb8ebe361a2ee16b9a784674ccb4436b9fdf87",
     "@connorhoehn/service-runtime": "github:connorhoehn/service-runtime#v0.2.4",
-    "distributed-core": "github:connorhoehn/distributed-core#b4c936fb",
+    "distributed-core": "github:connorhoehn/distributed-core#edcf6912",
     "jsonwebtoken": "^9.0.3",
     "jwks-rsa": "^3.2.2",
     "lib0": "^0.2.117",
