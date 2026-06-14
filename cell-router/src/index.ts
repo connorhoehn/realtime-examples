@@ -41,6 +41,8 @@ export { runCellFleet } from './fleet-cli';
 export type { FleetCliDeps } from './fleet-cli';
 export { LoadWeightedPlacement } from './load-weighted-placement';
 export type { LoadProvider, LoadWeightedPlacementOptions } from './load-weighted-placement';
+export { BoundedLoadPlacement } from './bounded-load-placement';
+export type { BoundedLoadPlacementOptions } from './bounded-load-placement';
 export { RouterMetrics } from './metrics';
 export { RouterServer } from './server';
 export type { RouterServerOptions, RouterAuthorizer } from './server';
@@ -51,6 +53,7 @@ import { InMemoryRegistryStore, DdbRegistryStore } from './registry-store';
 import { CellHealthPoller, defaultHttpProbe } from './cell-health-poller';
 import { CellResolver, DEFAULT_VIRTUAL_NODES } from './cell-resolver';
 import { LoadWeightedPlacement } from './load-weighted-placement';
+import { BoundedLoadPlacement } from './bounded-load-placement';
 import { RouterServer, RouterAuthorizer } from './server';
 import type { CellDescriptor, MutableShardRegistry, RegistryStore } from './types';
 
@@ -119,10 +122,12 @@ export async function bootDynamicRegistry(store: RegistryStore): Promise<Dynamic
  *                              routable cells below this (dynamic only)
  *   CELL_REGISTRY_MAX_SHRINK_RATIO shrink-guard — refuse a refresh shrinking
  *                              routable by > this ratio in one step (dynamic only)
- *   CELL_PLACEMENT             'hash' (default) | 'load-weighted' — DORMANT
- *                              load-aware new-org steering (dynamic only; uses
- *                              CellDescriptor.load; deterministic)
- *   CELL_PLACEMENT_BIAS        load-weighted bias strength 0..1 (default 0.5)
+ *   CELL_PLACEMENT             'hash' (default) | 'bounded-load' (CH-BL, the safe
+ *                              load-aware option) | 'load-weighted' (sim shows it
+ *                              worsens balance — not recommended). DORMANT
+ *                              new-org steering, dynamic only, deterministic.
+ *   CELL_PLACEMENT_BIAS        bounded-load epsilon (default 0.25) /
+ *                              load-weighted bias 0..1 (default 0.5)
  *
  * Back-compat: with no CELL_REGISTRY_MODE (or 'static') this behaves exactly as
  * Phase-1 — a StaticShardRegistry, no poller, no dynamism.
@@ -153,21 +158,36 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<Router
         // using the per-cell load the poller stamps onto CellDescriptor.load.
         // Deterministic (quantized) so router replicas agree — see
         // LoadWeightedPlacement. Default (unset/'hash') = the cached hash ring.
-        let placement: LoadWeightedPlacement | undefined;
-        if ((env.CELL_PLACEMENT ?? '').toLowerCase() === 'load-weighted') {
-            const reg = registry;
+        const reg = registry;
+        const loadProvider = () => {
+            const m = new Map<string, number>();
+            for (const c of reg.listCells()) {
+                if (c.load && c.load.max > 0) m.set(c.cellId, c.load.live / c.load.max);
+            }
+            return m;
+        };
+        let placement: import('distributed-core/routing').PlacementStrategy | undefined;
+        const strategy = (env.CELL_PLACEMENT ?? 'hash').toLowerCase();
+        if (strategy === 'bounded-load') {
+            // CH-BL — the SAFE load-aware option (sim: matches hash when balanced,
+            // bounds the hot cell; never worsens balance). Preferred over
+            // load-weighted if load-aware placement is ever activated.
+            placement = new BoundedLoadPlacement({
+                loadProvider,
+                virtualNodesPerCell: vnodes,
+                epsilon: env.CELL_PLACEMENT_BIAS ? Number(env.CELL_PLACEMENT_BIAS) : undefined,
+            });
+            console.log('[cell-router] placement: bounded-load / CH-BL (new-org steering ON)');
+        } else if (strategy === 'load-weighted') {
+            // NOTE: the fleet-balance sim shows reweighted-ring load-weighting
+            // OVER-corrects and worsens balance vs hash — kept for completeness
+            // but bounded-load is preferred. See sim-fleet-balance.test.ts.
             placement = new LoadWeightedPlacement({
-                loadProvider: () => {
-                    const m = new Map<string, number>();
-                    for (const c of reg.listCells()) {
-                        if (c.load && c.load.max > 0) m.set(c.cellId, c.load.live / c.load.max);
-                    }
-                    return m;
-                },
+                loadProvider,
                 baseVirtualNodes: vnodes,
                 biasStrength: env.CELL_PLACEMENT_BIAS ? Number(env.CELL_PLACEMENT_BIAS) : undefined,
             });
-            console.log('[cell-router] placement: load-weighted (new-org steering ON)');
+            console.log('[cell-router] placement: load-weighted (new-org steering ON — NB: sim shows worse balance than hash)');
         }
         resolver = new CellResolver(registry, { virtualNodesPerCell: vnodes, placement });
 
