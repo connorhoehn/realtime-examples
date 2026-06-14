@@ -12,6 +12,16 @@
  *
  * Adding a new permission model or rotating ACLs now touches this file plus
  * authz-middleware.js, not the five service implementations.
+ *
+ * COVERAGE INVARIANT (GAP B.1 — within-cell tenant isolation): EVERY
+ * channel-bearing data-plane service MUST route channel access through this
+ * interceptor so the org-boundary gate in checkChannelPermission applies. Audited
+ * 2026-06-13 — covered: chat, cursor, reaction, crdt/documents, presence,
+ * fileupload, and the generic `subscribe` service (server.ts + each service's
+ * authz hook). The ONE exception is `call`, which delegates authorization to
+ * platform-api's CALL_POLICY_URL hook by design (not this gate). When you add a
+ * new channel service, wire enforceChannelPermission (or an org-aware equivalent)
+ * — a service that skips it is a cross-tenant isolation hole.
  */
 import { checkChannelPermission, AuthzError } from '../middleware/authz-middleware';
 
