@@ -227,6 +227,37 @@ describe('DdbRegistryStore — adapter over an injected fake client', () => {
         expect((await store.list())[0]).toEqual(full);
     });
 
+    it('list() follows Scan pagination (LastEvaluatedKey) — no silent truncation', async () => {
+        // A fake whose ScanCommand returns ONE item per page across 3 pages, so
+        // the do/while LastEvaluatedKey loop must run 3 times to see them all.
+        const items = [
+            { cellId: { S: 'c1' }, wsUrl: { S: 'wss://1/ws' }, drainStatus: { S: 'active' } },
+            { cellId: { S: 'c2' }, wsUrl: { S: 'wss://2/ws' }, drainStatus: { S: 'active' } },
+            { cellId: { S: 'c3' }, wsUrl: { S: 'wss://3/ws' }, drainStatus: { S: 'active' } },
+        ];
+        const commands = {
+            PutItemCommand: class { constructor(public input: any) {} },
+            GetItemCommand: class { constructor(public input: any) {} },
+            ScanCommand: class { constructor(public input: any) {} },
+        };
+        let scanCalls = 0;
+        const ddbClient = {
+            async send(cmd: any): Promise<any> {
+                if (cmd instanceof commands.ScanCommand) {
+                    const idx = scanCalls++;
+                    return idx < items.length - 1
+                        ? { Items: [items[idx]], LastEvaluatedKey: { cellId: items[idx].cellId } }
+                        : { Items: [items[idx]] }; // last page: no LastEvaluatedKey
+                }
+                throw new Error('unexpected command');
+            },
+        };
+        const store = new DdbRegistryStore({ ddbClient, commands, tableName: 'cells' });
+        const all = await store.list();
+        expect(scanCalls).toBe(3); // looped across all pages
+        expect(all.map((c) => c.cellId).sort()).toEqual(['c1', 'c2', 'c3']);
+    });
+
     it('omits load cleanly when absent (no empty Map written/read)', async () => {
         const { ddbClient, commands } = fakeDdb();
         const store = new DdbRegistryStore({ ddbClient, commands, tableName: 'cells' });
