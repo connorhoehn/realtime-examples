@@ -239,4 +239,14 @@ export class CellResolver {
     ringStats(): { totalVirtualNodes: number; uniqueNodes: number; averageVirtualNodes: number } {
         return this.ring.getStats();
     }
+
+    /**
+     * Name of the active new-org placement strategy: `'hash-ring'` (default —
+     * the cached ConsistentHashRing) or the injected strategy's class name (e.g.
+     * `'LoadWeightedPlacement'`). Surfaced in /fleet + /healthz so an operator
+     * can CONFIRM a CELL_PLACEMENT change actually took effect.
+     */
+    placementName(): string {
+        return this.placement ? this.placement.constructor.name : 'hash-ring';
+    }
 }

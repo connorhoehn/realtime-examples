@@ -80,3 +80,18 @@ describe('PlacementStrategy seam — sticky pin path is untouched', () => {
         expect(r.resolveKnownCell('cell-2')?.cellId).toBe('cell-2');
     });
 });
+
+describe('PlacementStrategy seam — placementName() (operator visibility)', () => {
+    it("defaults to 'hash-ring' when no strategy is injected", () => {
+        const r = new CellResolver(reg(), { virtualNodesPerCell: 100 });
+        expect(r.placementName()).toBe('hash-ring');
+    });
+
+    it("reports the injected strategy's class name", () => {
+        const r = new CellResolver(reg(), {
+            virtualNodesPerCell: 100,
+            placement: new LeastLoadedPlacement(() => []),
+        });
+        expect(r.placementName()).toBe('LeastLoadedPlacement');
+    });
+});

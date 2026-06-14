@@ -85,6 +85,7 @@ export class RouterServer {
                 status: 'ok',
                 cells: this.resolver.routableCellIds(),
                 ring: this.resolver.ringStats(),
+                placement: this.resolver.placementName(),
             });
         }
 
@@ -213,6 +214,7 @@ export class RouterServer {
             routable: this.resolver.routableCellIds(),
             ring: this.resolver.ringStats(),
             countsByStatus,
+            placement: this.resolver.placementName(),
         });
     }
 
