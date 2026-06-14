@@ -5,6 +5,9 @@
   "description": "Cell router: static + dynamic (saturation-aware) shard registry + consistent-hash cell resolver (cell-architecture Phase 1 + Phase 2).",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
+  "bin": {
+    "cell-fleet": "bin/cell-fleet.mjs"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "start": "node dist/index.js",

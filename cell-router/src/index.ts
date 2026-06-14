@@ -37,6 +37,8 @@ export { CellResolver, DEFAULT_VIRTUAL_NODES } from './cell-resolver';
 export type { CellResolverOptions } from './cell-resolver';
 export { resolveRequest } from './resolve-request';
 export type { PureCellResolver } from './resolve-request';
+export { runCellFleet } from './fleet-cli';
+export type { FleetCliDeps } from './fleet-cli';
 export { RouterMetrics } from './metrics';
 export { RouterServer } from './server';
 export type { RouterServerOptions, RouterAuthorizer } from './server';
