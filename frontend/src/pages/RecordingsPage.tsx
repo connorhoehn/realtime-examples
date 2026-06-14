@@ -18,6 +18,7 @@ import {
 import { Avatar, Chip, PageHeader } from '@connorhoehn/ui-components';
 import { useIdentityContext } from '../contexts/IdentityContext';
 import { useTranscript } from '../hooks/useTranscript';
+import { useComposedUrlRefresh } from '../hooks/useComposedUrlRefresh';
 
 interface RecordingSummary {
   callId: string;
@@ -121,7 +122,7 @@ export function RecordingsPage() {
     [items, selectedId],
   );
 
-  // Playback token + URL fetch
+  // Playback token + URL fetch (initial mount + playback-token expiry info)
   useEffect(() => {
     if (!idToken || !selected) {
       setPlayback(null);
@@ -154,6 +155,37 @@ export function RecordingsPage() {
       });
     return () => { cancelled = true; };
   }, [idToken, selected]);
+
+  // Auto-refresh the composed URL on error or every 30 minutes.
+  // `useComposedUrlRefresh` re-POSTs to playback-token to re-derive a
+  // fresh URL from the live cluster config, handling both presigned-URL
+  // TTL expiry and cluster-hostname rotation without any user action.
+  const {
+    resolvedUrl: refreshedComposedUrl,
+    isRefreshing: isUrlRefreshing,
+    refreshError: urlRefreshError,
+    refresh: triggerUrlRefresh,
+  } = useComposedUrlRefresh({
+    recordingId: selected?.recordingId ?? null,
+    idToken,
+  });
+
+  // The active playback URL: prefer the auto-refreshed resolved URL
+  // (which is always fresh from the cluster), then fall back to the
+  // playback-token response, then the static composedUrl from the list
+  // row (which may be stale if the cluster hostname has rotated).
+  const activePlaybackUrl =
+    refreshedComposedUrl ?? playback?.playlistUrl ?? selected?.composedUrl ?? null;
+
+  // Handler passed to <RecordingPlayer onError>. Triggers an immediate
+  // URL re-resolution so the next <video src> assignment carries a fresh
+  // URL rather than retrying the expired/403-ing one.
+  const onVideoError = useCallback(
+    (_err: Error) => {
+      triggerUrlRefresh();
+    },
+    [triggerUrlRefresh],
+  );
 
   const onSelect = useCallback(
     (id: string) => {
@@ -283,13 +315,14 @@ export function RecordingsPage() {
           {selected ? (
             <>
               <RecordingPlayer
-                // R2 — when LVS produced a composed grid mp4 (xstack of
-                // all per-peer tracks), prefer that as the playback
-                // target. Falls back to the LVS playback-token DVR
-                // playlist for legacy single-producer recordings.
-                playlistUrl={selected.composedUrl ?? playback?.playlistUrl ?? null}
+                // Prefer the auto-refreshed URL from useComposedUrlRefresh
+                // (re-derived on mount + every 30 min + on <video> error),
+                // then the playback-token response, then the static list-row
+                // composedUrl (may be stale after cluster hostname rotation).
+                playlistUrl={activePlaybackUrl}
                 autoPlay
                 onTimeUpdate={(t) => setCurrentTimeMs(t * 1000)}
+                onError={onVideoError}
               />
               <div className="rounded-lg border border-[var(--color-border)] bg-black/20 px-4 py-3 text-sm flex flex-col gap-2">
                 <div className="flex items-center gap-2 flex-wrap">
@@ -352,12 +385,22 @@ export function RecordingsPage() {
                       {Math.floor(selected.durationMs / 1000)}s
                     </span>
                   </div>
-                  {playback?.expiresAt && (
+                  {isUrlRefreshing && (
+                    <div className="ml-auto text-xs text-[var(--color-text-secondary)]" data-testid="url-refreshing">
+                      Refreshing URL…
+                    </div>
+                  )}
+                  {!isUrlRefreshing && playback?.expiresAt && (
                     <div className="ml-auto text-xs text-[var(--color-text-secondary)]">
-                      Token expires {new Date(playback.expiresAt).toLocaleTimeString()}
+                      URL refreshes every 30 min
                     </div>
                   )}
                 </div>
+                {urlRefreshError && (
+                  <div className="mt-1 text-amber-400 text-xs" data-testid="url-refresh-error">
+                    URL refresh failed: {urlRefreshError} — retrying on next error
+                  </div>
+                )}
                 {playbackError && (
                   <div className="mt-1 text-red-400 text-xs">{playbackError}</div>
                 )}
