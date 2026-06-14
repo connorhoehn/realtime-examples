@@ -46,8 +46,9 @@ so this is one fetch, not a new protocol).
 | `src/cell-health-poller.ts` | **Phase-2** `CellHealthPoller` — polls cell `/ready`, marks saturated/active with hysteresis |
 | `src/shard-key.ts` | extract `orgId` (or `userId`, or default) + read the `?cell=`/`x-cell-id` pin |
 | `src/cell-resolver.ts` | routing decision via DC's `ConsistentHashRing`; auto-rebuilds on registry change |
-| `src/metrics.ts` | dependency-free Prometheus exposition (per-cell + per-source counts) |
-| `src/server.ts` | `/cell`, `/healthz`, `/metrics` HTTP surface |
+| `src/metrics.ts` | dependency-free Prometheus exposition (per-cell + per-source counts, control-plane gauges, per-cell load) |
+| `src/server.ts` | `/cell`, `/healthz`, `/metrics` + operator surface (`/fleet`, `/cell/lookup`, `/cell/:id/drain\|undrain`) |
+| `src/fleet-cli.ts` + `bin/cell-fleet.mjs` | `cell-fleet` operator CLI over the endpoints above |
 
 ### Shard key extraction mirrors the gateway
 
@@ -129,6 +130,9 @@ ring — `draining` / `saturated` cells are excluded from routing.
 | `CELL_HEALTH_POLL_INTERVAL_MS` | `5000` | poll period |
 | `CELL_HEALTH_ENTER_THRESHOLD` | `2` | consecutive saturated polls before marking `saturated` |
 | `CELL_HEALTH_EXIT_THRESHOLD` | `3` | consecutive healthy polls before clearing to `active` |
+| `CELL_ROUTER_ADMIN_TOKEN` | — | bearer/`x-admin-token` for operator writes (drain/undrain); absent → 401 |
+| `CELL_REGISTRY_MIN_ROUTABLE` | `0` | shrink-guard floor: refuse a refresh dropping routable cells below this |
+| `CELL_REGISTRY_MAX_SHRINK_RATIO` | `1` | shrink-guard: refuse a refresh shrinking routable by > this ratio in one step |
 
 ## Phase 2 — dynamic shard registry + saturation-aware placement
 
@@ -189,6 +193,58 @@ The placement contract has two paths:
   `RebalanceManager`). The `/cell` response carries `pinned: true|false` so the
   client knows whether it was re-homed (existing) or freshly placed (new); it
   SHOULD persist `cellId` and send it back on reconnect.
+
+## Operator surface, lifecycle & observability
+
+### Drain-status lifecycle (4 states)
+
+`active` ⇄ `saturated` (poller, load — auto-recovers) · `failed` (poller, fault —
+auto-recovers, operator-attention) · `draining` (operator cordon — sticky).
+
+- **`failed`** is distinct from `saturated`: it's a FAULT (cell unreachable, or
+  `/ready` reports a fault-family reason — `redis-required-unavailable`,
+  `http-not-ready`, `cluster-partitioned`), not mere load. Same routing
+  treatment (excluded from new placement; existing pins fail-closed) but a
+  distinct operator alert. The poller never auto-clears `failed` on a single
+  healthy poll (needs sustained recovery); `undrain` of a `failed` cell → 409.
+- All non-`active` states are excluded from the routable ring; existing-org pins
+  still resolve (fail-closed — never a silent re-home onto an empty cell).
+
+### Operator HTTP endpoints (dynamic mode; writes need `CELL_ROUTER_ADMIN_TOKEN`)
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/fleet` | all cells + drain status + load + counts-by-status |
+| GET | `/cell/lookup?org=<id>` | "where would org land?" (no resolution metric recorded) |
+| POST | `/cell/:id/drain` | cordon (excluded from new-org placement; existing pins still resolve) |
+| POST | `/cell/:id/undrain` | back to rotation (409 if the cell is `failed`) |
+
+Static mode → 501 for the operator surface. **Static stability:** `/cell` always
+answers from the cached ring; a store outage never bricks routing, and the
+**shrink-guard** refuses a refresh that would mass-evict routable cells.
+
+### `cell-fleet` operator CLI
+
+```sh
+npm run build
+export CELL_ROUTER_URL=http://cell-router:8088
+export CELL_ROUTER_ADMIN_TOKEN=...           # for drain/undrain
+node bin/cell-fleet.mjs status               # fleet overview (cells, status, load)
+node bin/cell-fleet.mjs lookup acme          # where would org=acme land?
+node bin/cell-fleet.mjs drain cell-3         # cordon (e.g. before a deploy)
+node bin/cell-fleet.mjs undrain cell-3       # back to rotation
+```
+Flags `--router` / `--token` override the env vars.
+
+### Observability
+
+- **Metrics** (`/metrics`, `cell_router_*`): resolutions/errors, per-cell +
+  per-source counts, `routable_cells`, `registry_refresh_age_seconds`,
+  `cells_by_status{status}`, per-cell + fleet `live_connections`/`connection_capacity`,
+  `drain_writes_total`.
+- **Rules + alerts:** [`.planning/cell-router-alerts.rules.yml`](../.planning/cell-router-alerts.rules.yml)
+  (resolution-errors-high, no-routable-cells, registry-stale, cell-failed, capacity-high).
+- **Dashboard:** [`.planning/grafana-cell-router-dashboard.json`](../.planning/grafana-cell-router-dashboard.json).
 
 ## Deploy to Kubernetes (Phase-1)
 
