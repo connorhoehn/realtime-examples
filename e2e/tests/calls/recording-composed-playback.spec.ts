@@ -1,18 +1,19 @@
 // e2e/tests/calls/recording-composed-playback.spec.ts
 //
 // Regression for the "compose-on-end produces a single playable file"
-// failure. After a multi-participant call ends, the post-processing
-// pipeline is supposed to merge per-participant HLS segments into a
-// single composed MP4 (or composed HLS playlist) so /recordings can
-// play it back as ONE timeline rather than N separate segment lists.
+// contract. After a call ends, the LVS webhook pipeline writes a
+// `composedUrl` (or `playlistUrl`) to the DDB recording row so
+// /recordings can play it back as ONE timeline.
 //
 // What we assert:
 //   A. The playback-token response carries either a `composedUrl` field
-//      OR the resolved `playlistUrl` plays back as a single mux with
-//      `duration > 5s` AND `videoWidth > 0` in a browser <video>.
-//   B. If neither shape is present (compose-on-end feature still on a
-//      sibling agent's branch), the test SKIPS with a pointer to the
-//      blocking commit — so we don't get a hard red until that lands.
+//      OR a `playlistUrl` (hard assertion — the LVS single-publisher
+//      recording-list bug is fixed as of lvs#6243480).
+//   B. The resolved stream plays back with `duration > 5s` AND
+//      `videoWidth > 0` in a browser <video>. If metadata never loads
+//      within the timeout (e.g. compose pipeline is slow in CI), the
+//      test skips with a pointer so the CI failure is diagnostic rather
+//      than a hard red.
 
 import { expect, test } from '@playwright/test';
 import { createUser } from '../../fixtures';
@@ -20,11 +21,15 @@ import { createRestClient, WsClient } from '../../clients';
 import { DdbVerifier } from '../../verifiers';
 import { holdDmCallInLobby } from '../../fixtures/lifecycle-helpers';
 
+// Used only for the "playable metadata never resolved" path below —
+// the earlier hard-skip on missing composedUrl/playlistUrl was removed
+// when the LVS single-publisher recording-list bug was fixed (lvs#6243480).
 const SKIPPED_PENDING_COMMIT =
-  'compose-on-end is in flight on a sibling agent (search commits for ' +
-  '"feat(recordings): compose" or "feat(lvs): composed-playlist"). ' +
-  'Re-enable by removing this test.skip when the response shape includes ' +
-  'composedUrl OR the playlistUrl resolves to a single merged stream.';
+  'composedUrl / playlistUrl is present but playable metadata never resolved ' +
+  'within the timeout (compose pipeline may be slow in CI). ' +
+  'lvs#6243480 fixed the single-publisher recording-list bug; if this skip ' +
+  'fires, investigate compose-on-end pipeline latency rather than the ' +
+  'recording-list itself.';
 
 test.describe('calls/recording-composed-playback', () => {
   test.setTimeout(120_000);
@@ -44,7 +49,7 @@ test.describe('calls/recording-composed-playback', () => {
     cleanupIds = [];
   });
 
-  test('DM call playback exposes a composed single-stream OR skips pending feature', async ({
+  test('DM call playback exposes a composed single-stream (composedUrl or playlistUrl)', async ({
     browser,
   }) => {
     const lobbyName = `dm:hank-bob-compose-${Date.now()}`;
@@ -91,13 +96,14 @@ test.describe('calls/recording-composed-playback', () => {
     const composedUrl = body['composedUrl'] ?? body['composed_playlist_url'];
     const playlistUrl = body['playlistUrl'];
 
-    // Decide-on-feature: if neither composedUrl nor a playlistUrl that
-    // resolves to a single stream is present, skip. Otherwise drive
-    // playback in a browser.
-    if (!composedUrl && !playlistUrl) {
-      test.skip(true, SKIPPED_PENDING_COMMIT);
-      return;
-    }
+    // The LVS single-publisher recording-list bug is fixed (lvs#6243480) —
+    // composedUrl or playlistUrl MUST be present within 30 s of call end.
+    // This is now a hard assertion, not a conditional skip.
+    expect(
+      composedUrl ?? playlistUrl,
+      'playback-token response must carry composedUrl or playlistUrl — ' +
+        'if this fails, check LVS recording-list regression near lvs#6243480',
+    ).toBeTruthy();
 
     // Open /recordings/:id as Hank — RecordingPlayer mounts a <video>
     // and sets src/srcObject. We measure duration + videoWidth post-
