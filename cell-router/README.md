@@ -133,6 +133,8 @@ ring — `draining` / `saturated` cells are excluded from routing.
 | `CELL_ROUTER_ADMIN_TOKEN` | — | bearer/`x-admin-token` for operator writes (drain/undrain); absent → 401 |
 | `CELL_REGISTRY_MIN_ROUTABLE` | `0` | shrink-guard floor: refuse a refresh dropping routable cells below this |
 | `CELL_REGISTRY_MAX_SHRINK_RATIO` | `1` | shrink-guard: refuse a refresh shrinking routable by > this ratio in one step |
+| `CELL_PLACEMENT` | `hash` | `hash` (default) or `load-weighted` — DORMANT load-aware new-org steering (dynamic mode; deterministic) |
+| `CELL_PLACEMENT_BIAS` | `0.5` | load-weighted bias strength 0..1 (0 = uniform, 1 = strong) |
 
 ## Phase 2 — dynamic shard registry + saturation-aware placement
 

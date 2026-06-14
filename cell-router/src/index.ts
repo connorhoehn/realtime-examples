@@ -39,6 +39,8 @@ export { resolveRequest } from './resolve-request';
 export type { PureCellResolver } from './resolve-request';
 export { runCellFleet } from './fleet-cli';
 export type { FleetCliDeps } from './fleet-cli';
+export { LoadWeightedPlacement } from './load-weighted-placement';
+export type { LoadProvider, LoadWeightedPlacementOptions } from './load-weighted-placement';
 export { RouterMetrics } from './metrics';
 export { RouterServer } from './server';
 export type { RouterServerOptions, RouterAuthorizer } from './server';
@@ -48,6 +50,7 @@ import { DynamicShardRegistry } from './dynamic-shard-registry';
 import { InMemoryRegistryStore, DdbRegistryStore } from './registry-store';
 import { CellHealthPoller, defaultHttpProbe } from './cell-health-poller';
 import { CellResolver, DEFAULT_VIRTUAL_NODES } from './cell-resolver';
+import { LoadWeightedPlacement } from './load-weighted-placement';
 import { RouterServer, RouterAuthorizer } from './server';
 import type { CellDescriptor, MutableShardRegistry, RegistryStore } from './types';
 
@@ -116,6 +119,10 @@ export async function bootDynamicRegistry(store: RegistryStore): Promise<Dynamic
  *                              routable cells below this (dynamic only)
  *   CELL_REGISTRY_MAX_SHRINK_RATIO shrink-guard — refuse a refresh shrinking
  *                              routable by > this ratio in one step (dynamic only)
+ *   CELL_PLACEMENT             'hash' (default) | 'load-weighted' — DORMANT
+ *                              load-aware new-org steering (dynamic only; uses
+ *                              CellDescriptor.load; deterministic)
+ *   CELL_PLACEMENT_BIAS        load-weighted bias strength 0..1 (default 0.5)
  *
  * Back-compat: with no CELL_REGISTRY_MODE (or 'static') this behaves exactly as
  * Phase-1 — a StaticShardRegistry, no poller, no dynamism.
@@ -141,7 +148,28 @@ export async function main(env: NodeJS.ProcessEnv = process.env): Promise<Router
                 : undefined,
             logger: console,
         });
-        resolver = new CellResolver(registry, { virtualNodesPerCell: vnodes });
+        // DORMANT load-aware placement (off by default). When
+        // CELL_PLACEMENT=load-weighted, steer NEW orgs toward less-loaded cells
+        // using the per-cell load the poller stamps onto CellDescriptor.load.
+        // Deterministic (quantized) so router replicas agree — see
+        // LoadWeightedPlacement. Default (unset/'hash') = the cached hash ring.
+        let placement: LoadWeightedPlacement | undefined;
+        if ((env.CELL_PLACEMENT ?? '').toLowerCase() === 'load-weighted') {
+            const reg = registry;
+            placement = new LoadWeightedPlacement({
+                loadProvider: () => {
+                    const m = new Map<string, number>();
+                    for (const c of reg.listCells()) {
+                        if (c.load && c.load.max > 0) m.set(c.cellId, c.load.live / c.load.max);
+                    }
+                    return m;
+                },
+                baseVirtualNodes: vnodes,
+                biasStrength: env.CELL_PLACEMENT_BIAS ? Number(env.CELL_PLACEMENT_BIAS) : undefined,
+            });
+            console.log('[cell-router] placement: load-weighted (new-org steering ON)');
+        }
+        resolver = new CellResolver(registry, { virtualNodesPerCell: vnodes, placement });
 
         if ((env.CELL_HEALTH_POLL ?? '').toLowerCase() === 'true') {
             poller = new CellHealthPoller({
