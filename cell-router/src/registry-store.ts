@@ -16,6 +16,7 @@
 //   - drainStatus   (S)  one of active|draining|saturated|failed
 //   - healthUrl     (S, optional)
 //   - lastHealthAt  (N, optional, epoch-ms)
+//   - load          (M, optional) { live: N, max: N } — observed connection load
 
 import { CellDescriptor, CellDrainStatus, RegistryStore } from './types';
 
@@ -108,6 +109,9 @@ function toItem(cell: CellDescriptor): Record<string, unknown> {
     if (typeof cell.lastHealthAt === 'number') {
         item.lastHealthAt = { N: String(cell.lastHealthAt) };
     }
+    if (cell.load && typeof cell.load.live === 'number' && typeof cell.load.max === 'number') {
+        item.load = { M: { live: { N: String(cell.load.live) }, max: { N: String(cell.load.max) } } };
+    }
     return item;
 }
 
@@ -126,6 +130,12 @@ function fromItem(item: Record<string, any> | undefined): CellDescriptor | undef
     if (typeof item.lastHealthAt?.N === 'string') {
         const n = Number(item.lastHealthAt.N);
         if (Number.isFinite(n)) cell.lastHealthAt = n;
+    }
+    const loadM = item.load?.M;
+    if (loadM && typeof loadM.live?.N === 'string' && typeof loadM.max?.N === 'string') {
+        const live = Number(loadM.live.N);
+        const max = Number(loadM.max.N);
+        if (Number.isFinite(live) && Number.isFinite(max)) cell.load = { live, max };
     }
     return cell;
 }

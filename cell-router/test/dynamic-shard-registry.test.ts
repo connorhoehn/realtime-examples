@@ -208,4 +208,31 @@ describe('DdbRegistryStore — adapter over an injected fake client', () => {
         const store = new DdbRegistryStore({ ddbClient, commands, tableName: 'cells' });
         expect(await store.get('nope')).toBeUndefined();
     });
+
+    it('round-trips ALL fields incl. failed status + load (the marshalling completeness guard)', async () => {
+        const { ddbClient, commands } = fakeDdb();
+        const store = new DdbRegistryStore({ ddbClient, commands, tableName: 'cells' });
+        const full = {
+            cellId: 'cell-9',
+            wsUrl: 'wss://9/ws',
+            drainStatus: 'failed' as const,
+            healthUrl: 'http://9/ready',
+            lastHealthAt: 1234,
+            load: { live: 142, max: 200 },
+        };
+        await store.put(full);
+        // get + list must both reconstruct every field — a dropped field here is
+        // the same silent-loss class as the pre-fix 'failed' coercion / load drop.
+        expect(await store.get('cell-9')).toEqual(full);
+        expect((await store.list())[0]).toEqual(full);
+    });
+
+    it('omits load cleanly when absent (no empty Map written/read)', async () => {
+        const { ddbClient, commands } = fakeDdb();
+        const store = new DdbRegistryStore({ ddbClient, commands, tableName: 'cells' });
+        await store.put({ cellId: 'c', wsUrl: 'wss://c/ws', drainStatus: 'active' });
+        const got = await store.get('c');
+        expect(got).toEqual({ cellId: 'c', wsUrl: 'wss://c/ws', drainStatus: 'active' });
+        expect(got).not.toHaveProperty('load');
+    });
 });
