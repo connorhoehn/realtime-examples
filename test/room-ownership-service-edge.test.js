@@ -123,6 +123,12 @@ describe('RoomOwnershipService — getOwner() router.isLocal() true path (L348)'
 // ---------------------------------------------------------------------------
 // Parts B/C/D — getRoomOwnershipService paths require mocking cluster-bootstrap
 // These are isolated via jest.isolateModules to avoid cross-test singleton leakage
+//
+// NB (shape-2 race fix round 2, ca4315f3): only a redisClient-bearing caller may
+// INITIATE the one-shot bootstrap; callers without `bootstrapOptions.redisClient`
+// now short-circuit to waitForPrimedBootstrap() and never reach the bootstrap /
+// scope code paths. So these tests pass `bootstrapOptions: { redisClient: {} }`
+// to actually exercise the bootstrap-throws / scope-throws branches they assert.
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
@@ -139,7 +145,7 @@ describe('getRoomOwnershipService — bootstrapGatewayCluster throws (L454-457)'
             ({ getRoomOwnershipService } = require('../src/services/room-ownership-service'));
         });
         const logger = { debug() {}, info() {}, warn() {}, error: jest.fn() };
-        const svc = await getRoomOwnershipService({ logger });
+        const svc = await getRoomOwnershipService({ logger, bootstrapOptions: { redisClient: {} } });
         expect(logger.error).toHaveBeenCalledWith(
             expect.stringContaining('bootstrapGatewayCluster failed'),
             expect.any(Object),
@@ -156,7 +162,7 @@ describe('getRoomOwnershipService — bootstrapGatewayCluster throws (L454-457)'
             ({ getRoomOwnershipService } = require('../src/services/room-ownership-service'));
         });
         // MinimalLogger has no error — exercises false branch of `logger.error &&`
-        const svc = await getRoomOwnershipService({ logger: new MinimalLogger() });
+        const svc = await getRoomOwnershipService({ logger: new MinimalLogger(), bootstrapOptions: { redisClient: {} } });
         expect(svc.isEnabled()).toBe(false);
     });
 });
@@ -198,7 +204,7 @@ describe('getRoomOwnershipService — cluster.scope() throws (L476-480)', () => 
             ({ getRoomOwnershipService } = require('../src/services/room-ownership-service'));
         });
         const logger = { debug() {}, info() {}, warn: jest.fn(), error() {} };
-        const svc = await getRoomOwnershipService({ logger });
+        const svc = await getRoomOwnershipService({ logger, bootstrapOptions: { redisClient: {} } });
         expect(logger.warn).toHaveBeenCalledWith(
             expect.stringContaining('cluster.scope'),
             expect.any(Object),
@@ -215,7 +221,7 @@ describe('getRoomOwnershipService — cluster.scope() throws (L476-480)', () => 
             ({ getRoomOwnershipService } = require('../src/services/room-ownership-service'));
         });
         // MinimalLogger has no warn
-        await expect(getRoomOwnershipService({ logger: new MinimalLogger() })).resolves.toBeDefined();
+        await expect(getRoomOwnershipService({ logger: new MinimalLogger(), bootstrapOptions: { redisClient: {} } })).resolves.toBeDefined();
     });
 });
 
