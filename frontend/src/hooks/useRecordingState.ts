@@ -1,19 +1,29 @@
-// useRecordingState — polls platform-api's recording-state proxy every
-// 5s while a hangout session is active so the in-call REC pill and the
-// debug panel reflect what LVS's RecordingManager is actually doing on
-// the channel-owning pod.
+// useRecordingState — subscribes to LVS stage-WS `recording.state.changed`
+// events so the in-call REC pill and debug panel reflect recording state
+// pushed by LVS's RecordingManager with zero polling overhead.
 //
-// platform-api proxies LVS GET /api/channels/:arn/recording (added in
-// the layer-1 commit of this slice); LVS returns { isRecording,
-// recordingId?, startedAt? } from RecordingManager.activeRecordings.
+// Primary path (WSG-1, 2026-06-13):
+//   When stageToken + lvsEndpoint are provided, opens a lightweight
+//   StageDiscovery WS connection (no WHIP/WHEP, no media) on the same
+//   stage-WS bus that the full LvsClient uses. Recording state updates
+//   arrive server-push via `recording.state.changed` frames.
 //
-// 5s cadence matches the cadence the LVS plan recommended — frequent
-// enough to feel live, infrequent enough that N participants × N
-// sessions doesn't hammer the proxy. A follow-up turn can replace the
-// poll with a WS-pushed `recording-state` envelope routed through
-// CallService (LVS plan W2 #17 — gateway fan-out from lvsWebhooks).
+// Disconnect / reconnect safety:
+//   StageDiscovery reconnects automatically. On each reconnect we fire a
+//   single one-shot poll against platform-api to resync any state change
+//   that arrived while the WS was down. This closes the missed-event window
+//   without reintroducing a continuous timer.
+//
+// Idle / backward-compat:
+//   When stageToken / lvsEndpoint are absent (e.g. sessionId arrives before
+//   stageToken during call setup), the hook stays idle (isRecording: false)
+//   and performs a single one-shot poll when sessionId first becomes
+//   available, matching the previous "first render" sync behaviour without
+//   the 5-second repeat.
 
 import { useEffect, useRef, useState } from 'react';
+import { StageDiscovery } from '@connorhoehn/lvs-client';
+import { decodeArn } from '@connorhoehn/lvs-react';
 import { PLATFORM_API_URL } from '../utils/platformApi';
 
 export interface RecordingState {
@@ -28,18 +38,61 @@ export interface UseRecordingStateOptions {
   /** Partition key for the DDB record — same lobbyName the FE uses to
    *  drive useVideoCall. When null, the hook is idle. */
   lobbyName: string | null;
-  /** Auth header value — Cognito IdToken / dev token. When null, idle. */
+  /** Auth header value — Cognito IdToken / dev token. Used for the one-shot
+   *  reconnect-sync poll. When null, idle. */
   idToken: string | null;
-  /** Poll interval ms. Default 5000. */
-  intervalMs?: number;
-  /** Set false to pause polling (e.g. when overlay is minimized). Default true. */
+  /** LVS participant JWT (stage token). When provided alongside lvsEndpoint,
+   *  enables the WS-push path. When null, the hook stays idle after the
+   *  initial one-shot poll. */
+  stageToken?: string | null;
+  /** LVS cluster HTTP origin, e.g. `https://my-sfu.example`. Defaults to
+   *  `import.meta.env.VITE_VIDEO_ENDPOINT`. Only consumed when stageToken
+   *  is also provided. */
+  lvsEndpoint?: string;
+  /** LVS participant id — forwarded to StageDiscovery as the local identity
+   *  hint. Not required for recording event delivery; falls back to a
+   *  sentinel when absent. */
+  participantId?: string | null;
+  /** Set false to pause the subscription (e.g. when overlay is minimized).
+   *  Default true. */
   enabled?: boolean;
 }
 
-const DEFAULT_INTERVAL_MS = 5000;
+/** @internal — exported for unit tests. */
+export interface RecordingStateChangedPayload {
+  state?: string;
+  recordingId?: string;
+  channelArn?: string;
+  startedAt?: string | null;
+  [extra: string]: unknown;
+}
+
+/**
+ * Derive a RecordingState snapshot from a `recording.state.changed` payload.
+ * "recording" state = active; every other state = not recording.
+ */
+export function recordingStateFromPayload(
+  payload: RecordingStateChangedPayload,
+): RecordingState {
+  const active = payload.state === 'recording';
+  return {
+    isRecording: active,
+    recordingId: active ? (payload.recordingId ?? null) : null,
+    startedAt: active ? (payload.startedAt ?? null) : null,
+  };
+}
 
 export function useRecordingState(opts: UseRecordingStateOptions): RecordingState {
-  const { sessionId, lobbyName, idToken, intervalMs = DEFAULT_INTERVAL_MS, enabled = true } = opts;
+  const {
+    sessionId,
+    lobbyName,
+    idToken,
+    stageToken = null,
+    lvsEndpoint,
+    participantId = null,
+    enabled = true,
+  } = opts;
+
   const [state, setState] = useState<RecordingState>({ isRecording: false });
   const mountedRef = useRef(true);
 
@@ -48,25 +101,29 @@ export function useRecordingState(opts: UseRecordingStateOptions): RecordingStat
     return () => { mountedRef.current = false; };
   }, []);
 
+  // ── one-shot poll helper ─────────────────────────────────────────────────
+  // Fires a single platform-api request to resync recording state. Used on:
+  //   (a) initial mount when stageToken is not yet available
+  //   (b) each StageDiscovery reconnect to close the missed-event window
+  //
+  // Returns a cancel thunk (sets `cancelled` so a stale in-flight response
+  // is discarded after a dependency change or unmount).
+  const oneShotPollRef = useRef<(() => void) | null>(null);
+
   useEffect(() => {
     if (!enabled || !sessionId || !lobbyName || !idToken) {
-      // Reset to false when going idle so a stale "recording" pill
-      // doesn't linger after the call ends.
       setState({ isRecording: false });
       return;
     }
 
-    let cancelled = false;
     const url = `${PLATFORM_API_URL}/api/video/sessions/${encodeURIComponent(sessionId)}/recording?lobbyName=${encodeURIComponent(lobbyName)}`;
 
-    async function tick(): Promise<void> {
+    let cancelled = false;
+    const poll = async (): Promise<void> => {
       try {
         const res = await fetch(url, { headers: { Authorization: `Bearer ${idToken}` } });
         if (cancelled || !mountedRef.current) return;
         if (!res.ok) {
-          // Any non-2xx → treat as unknown (no pill). 404 happens when
-          // platform-api can't find the session record (race during
-          // /end); upstream 5xx happens when LVS is down.
           setState({ isRecording: false });
           return;
         }
@@ -78,19 +135,84 @@ export function useRecordingState(opts: UseRecordingStateOptions): RecordingStat
           startedAt: body.startedAt ?? null,
         });
       } catch {
-        if (cancelled || !mountedRef.current) return;
-        // Network error — leave previous state alone so a transient
-        // blip doesn't drop the pill mid-recording.
+        // Network error — leave previous state so a transient blip
+        // doesn't drop the pill mid-recording.
       }
-    }
+    };
 
-    void tick();
-    const timer = window.setInterval(tick, intervalMs);
+    // Expose the poll function so the StageDiscovery effect below can invoke
+    // it on each reconnect without knowing about the URL / auth header.
+    oneShotPollRef.current = () => { void poll(); };
+
+    // Fire once immediately to seed state before the first WS event arrives.
+    // When stageToken is missing, this is the only sync mechanism.
+    void poll();
+
     return () => {
       cancelled = true;
-      window.clearInterval(timer);
+      oneShotPollRef.current = null;
     };
-  }, [enabled, sessionId, lobbyName, idToken, intervalMs]);
+  }, [enabled, sessionId, lobbyName, idToken]);
+
+  // ── StageDiscovery WS subscription ──────────────────────────────────────
+  // Only active when stageToken + lvsEndpoint are provided.
+  useEffect(() => {
+    if (!enabled || !stageToken || !sessionId) return;
+
+    const endpoint =
+      lvsEndpoint ??
+      (typeof import.meta !== 'undefined'
+        ? (import.meta.env as Record<string, string | undefined>).VITE_VIDEO_ENDPOINT ?? ''
+        : '');
+
+    if (!endpoint) {
+      // No LVS endpoint configured — fall through to one-shot poll only.
+      return;
+    }
+
+    const channelArn = decodeArn(stageToken);
+    if (!channelArn) return;
+
+    const pid = participantId ?? `rec-observer-${Math.random().toString(36).slice(2, 10)}`;
+
+    let cancelled = false;
+    let reconnectCount = 0;
+
+    const discovery = new StageDiscovery({
+      httpOrigin: endpoint,
+      channelArn,
+      token: stageToken,
+      participantId: pid,
+      getAuthToken: () => stageToken,
+    });
+
+    // Push events from the stage-WS bus into React state.
+    discovery.on('recording.state.changed', (payload: RecordingStateChangedPayload) => {
+      if (cancelled || !mountedRef.current) return;
+      setState(recordingStateFromPayload(payload));
+    });
+
+    // On each successful channel subscription (WS connected + subscribe-channel
+    // handshake ACKed), StageDiscovery emits 'subscribed'. Fire a one-shot poll
+    // on every reconnect after the first to close any missed-event window that
+    // accumulated while the WS was down. The first subscribe is the initial
+    // mount — the one-shot poll effect above already fires on mount, so we
+    // skip the duplicate there.
+    discovery.on('subscribed', () => {
+      if (cancelled) return;
+      reconnectCount += 1;
+      if (reconnectCount > 1 && oneShotPollRef.current) {
+        oneShotPollRef.current();
+      }
+    });
+
+    void discovery.start();
+
+    return () => {
+      cancelled = true;
+      try { discovery.stop(); } catch { /* */ }
+    };
+  }, [enabled, stageToken, sessionId, lvsEndpoint, participantId]);
 
   return state;
 }

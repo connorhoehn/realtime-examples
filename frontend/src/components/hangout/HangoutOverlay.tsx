@@ -117,9 +117,9 @@ interface HangoutSessionProps {
   mode?: 'dm' | 'room';
   stageToken: string;
   participantId: string;
-  /** platform-api session id (DDB sort key). Used by useRecordingState to
-   *  poll LVS recording state through the proxy. May be null while the
-   *  call is still being created. */
+  /** platform-api session id (DDB sort key). Used by useRecordingState as
+   *  the fallback one-shot poll key (reconnect-resync). May be null while
+   *  the call is still being created. */
   sessionId: string | null;
   /** SFU participant key — what useHangoutEmbed uses for the local stream
    * label. In SKIP_AUTH=true dev this is literally 'dev-user' (platform-api
@@ -924,17 +924,24 @@ function HangoutSessionBody({
   const debugEnabled = useMemo(() => isDebugEnabled(), []);
   const channelArn = useMemo(() => decodeArn(stageToken) ?? '', [stageToken]);
 
-  // Live recording-state poll — drives both the dev panel line and the
-  // user-facing REC pill. Enabled only while we hold a session (sessionId
-  // populated by useVideoCall after /join succeeds). Paused when the
-  // overlay is minimized so a 5s poll doesn't run for every long-lived
-  // background tab. idToken is pulled from context so HangoutSession
-  // doesn't need a new prop for it.
+  // Live recording state — driven by the stage-WS `recording.state.changed`
+  // event (WSG-1, 2026-06-13). StageDiscovery subscribes to the same LVS
+  // stage-WS bus the full LvsClient uses, but without opening any WHIP/WHEP
+  // PeerConnections or requesting camera access. Recording state arrives
+  // server-push; a one-shot poll fires on initial mount and on each reconnect
+  // to close any missed-event window (see useRecordingState for details).
+  //
+  // Enabled only while we hold a session (sessionId populated by useVideoCall
+  // after /join succeeds). Paused when the overlay is minimized so the
+  // StageDiscovery WS is not kept alive for long-lived background tabs.
+  // idToken is pulled from context so HangoutSession doesn't need a new prop.
   const { idToken: recordingIdToken } = useIdentityContext();
   const recordingState = useRecordingState({
     sessionId,
     lobbyName,
     idToken: recordingIdToken,
+    stageToken,
+    participantId,
     enabled: !minimized && !!sessionId,
   });
   // Track the latest subscriber transition for the dev panel's "last
@@ -1238,21 +1245,20 @@ function HangoutSessionBody({
               </div>
             )}
             {/* REC pill — visible whenever LVS's RecordingManager reports
-                an active recording for this channel. Polls platform-api
-                every 5s via useRecordingState; future iteration replaces
-                the poll with a WS-pushed recording-state envelope routed
-                through CallService (LVS plan W2 #17). Top-right corner
-                so it doesn't overlap the centered Calling/Reconnecting
-                pills. Candidate for upstream extraction to
+                an active recording for this channel. State arrives via
+                LVS stage-WS `recording.state.changed` push (WSG-1);
+                platform-api is polled once on mount/reconnect as a
+                missed-event safety net. Top-right corner so it doesn't
+                overlap the centered Calling/Reconnecting pills.
+                Candidate for upstream extraction to
                 @connorhoehn/ui-components/video on the next pill cycle.
-                Gated on isJoined (hub#1265): the poll fires the instant
-                useVideoCall surfaces sessionId, which can land 5-15s
-                before WHIP succeeds. Before the gate, the pill would
-                paint "REC" while the user's media had not even
-                connected — confusing for the user and arguably
-                misleading. As of hub#1262, this gate now reads `phase`
-                from useHangoutMachine so the single canonical "live"
-                state drives every visible affordance. */}
+                Gated on isJoined (hub#1265): the WS subscription opens
+                the instant useVideoCall surfaces sessionId, which can
+                land 5-15s before WHIP succeeds. Before the gate the
+                pill would paint "REC" while the user's media had not
+                even connected — confusing. As of hub#1262, this gate
+                now reads `phase` from useHangoutMachine so the single
+                canonical "live" state drives every visible affordance. */}
             {phase === 'live' && recordingState.isRecording && (
               <div
                 data-testid="hangout-recording-pill"
