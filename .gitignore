@@ -177,3 +177,7 @@ cdk-outputs.json
 .service-runtime/
 realtime-modules/
 coverage-tmp/
+# Tilt-built pipeline image blobs (local cache, UUID-named).
+.tilt-pipeline-images/
+# Compiled output of scripts/create-scenario.ts — run via tsx, not the .js.
+scripts/create-scenario.js

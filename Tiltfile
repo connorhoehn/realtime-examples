@@ -644,7 +644,16 @@ local_resource(
         'MEDIASOUP_ANNOUNCED_IP_TCP=127.0.0.1',
         'MEDIASOUP_RTC_TCP_PORT_PER_POD=false',
         'MEDIASOUP_WORKERS=2',
-        'ENABLE_UDP=true',
+        # UDP loopback is broken on this Mac: mediasoup-worker never processes
+        # ICE binding requests on 127.0.0.1 UDP (kernel accepts the packets
+        # but the worker ignores them). Keeping ENABLE_UDP=true causes two
+        # problems: (1) ~30s initial delay while Chrome probes UDP candidates
+        # before falling back to TCP, (2) frozen tile when ICE later attempts
+        # a TCP→UDP upgrade that fails at the worker level. Disabling UDP
+        # forces TCP-only ICE, which connects in <2s and stays stable.
+        # Re-enable if running on a machine where UDP loopback works (EKS,
+        # Linux devboxes) or when testing with a real network interface.
+        'ENABLE_UDP=false',
         # DEBUG=mediasoup:* REMOVED 2026-06-03 — Agent 3 finding: the C++
         # worker's debug-level logging saturates the worker↔node IPC pipe
         # (~10k log lines/sec under media flow). The same pipe carries
@@ -652,19 +661,6 @@ local_resource(
         # debug logging delays BWE feedback → outgoing bitrate collapses
         # to a trickle → 18-30s buffering before video appears. Re-enable
         # only for short diagnostic windows, not for normal dev work.
-        # ENABLE_TCP=true keeps TCP as the working transport on macOS.
-        # Empirical finding 2026-06-03: UDP loopback to mediasoup-worker
-        # is broken on this Mac (kernel accepts packets via lsof + nc,
-        # but mediasoup-worker never processes ICE binding requests —
-        # transport stays in "transport-not-connected" state for 30s+
-        # then dies). Suspect macOS pf / mDNSResponder / Chrome sandbox.
-        # The LVS /ui demo "worked" only because it also used TCP, not
-        # because UDP loopback worked. The original 20s video stall was
-        # NOT TCP HoL — it was the React-side W3C `unmute` event not
-        # being bridged to `LvsTrack._muted` (fixed in
-        # lvs-client/lvs-react 0.4.1). With that fix in place TCP-on-
-        # loopback is fast enough for real-time video.
-        # 'ENABLE_TCP=false',   # disabled — see comment above
         'MESH_ANNOUNCED_IP=127.0.0.1',
         'RECORDING_DIR=' + LVS_RECORDINGS_DIR,
         'RECORDING_MIN_FREE_GB=0.5',
