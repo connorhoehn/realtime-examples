@@ -49,7 +49,6 @@ jobs:
       # platform-api CI lives in the platform-api repo now
       - run: npm ci && node --check src/server.js # syntax check
       - run: npm run check:types-sync
-      - run: npm run check:contract-test-sync
 
   docker-build:
     runs-on: ubuntu-latest

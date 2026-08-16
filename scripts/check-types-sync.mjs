@@ -25,11 +25,53 @@ const GATEWAY_TS = resolve(REPO_ROOT, 'frontend/src/types/pipeline.ts');
 // gate below).
 const DCORE_TS   = resolve(REPO_ROOT, '../distributed-core/src/applications/pipeline/types.ts');
 const SCHEMA     = resolve(REPO_ROOT, 'schemas/pipeline.schema.json');
-const OPENAPI    = resolve(REPO_ROOT, 'social-api/openapi/pipelines.yaml');
+// social-api was extracted to platform-api (commit a6bab20b); its openapi
+// moved with it. Sibling-checkout compare — a local-dev nicety like DCORE_TS;
+// skipped gracefully when the sibling isn't present.
+const OPENAPI    = resolve(REPO_ROOT, '../platform-api/openapi/pipelines.yaml');
 
 // Kernel/SDK split: dcore keeps LLMProvider as `string`, no UI-only
 // publishedSnapshot, PipelineWireEvent gateway-first.
 const DCORE_DIVERGENCE_ALLOWLIST = new Set(['LLMProvider', 'PipelineDefinition', 'PipelineWireEvent']);
+
+// TYPES_SYNC.md "Types covered by this sync": only these must EXIST in both
+// repos. Everything else (image/vision node data, UI helpers) is gateway +
+// platform-api feature surface — dcore is the executor kernel and never
+// mirrored it (see .agent/CELL-ARCHITECTURE-DESIGN "WHERE-IT-GOES SYNTHESIS").
+const DCORE_COVERED = new Set([
+  'PipelineEventMap', 'PipelineDefinition', 'PipelineRun', 'StepExecution',
+  'ValidationResult', 'ValidationCode', 'ValidationIssue', 'PipelineWireEvent',
+  'NodeData', 'TriggerNodeData', 'LLMNodeData', 'TransformNodeData',
+  'ConditionNodeData', 'ActionNodeData', 'ForkNodeData', 'JoinNodeData',
+  'ApprovalNodeData',
+]);
+
+// Documented intentional gateway-only members on types that exist in both
+// repos (UI-side enrichments folded client-side from wire events, or
+// platform-api-minted fields dcore never sees). Logged in TYPES_SYNC.md.
+const DCORE_MEMBER_ALLOWLIST = {
+  StepExecution: new Set(['attempts', 'vision', 'images', 'patches']),
+  PipelineRun: new Set(['tokenUsage', 'estimatedCostUsd', 'stuckAt', 'replayAttempts', 'resumeHistory']),
+  PipelineRunError: new Set(['errorCategory']),
+  PatchEntry: new Set(['mode']),
+  TriggerBinding: new Set(['webhookSecret']),
+  TransformNodeData: new Set(['terminal']),
+  // Wire events minted by platform-api's HTTP/executor layer (webhook
+  // trigger, pause/resume/retry lifecycle, context-patch notifications) —
+  // not emitted by the dcore kernel, so its PipelineEventMap never carried
+  // them. Reconciling dcore's map is a tracked follow-up (see TYPES_SYNC.md
+  // changelog 2026-08-16).
+  PipelineEventMap: new Set([
+    'pipeline:step:context:patched',
+    'pipeline:step:context:patched-unvalidated',
+    'pipeline:step:context:patch-reverted',
+    'pipeline:run:paused',
+    'pipeline:run:resumed',
+    'pipeline:run:resumeFromStep',
+    'pipeline:run:retry',
+    'pipeline:webhook:triggered',
+  ]),
+};
 
 // Dual-emit deprecation window: dcore migrating `pipeline.X.Y` → `pipeline:X:Y`.
 // Normalize event-name separators to colons before comparison. Remove this
@@ -70,7 +112,9 @@ function memberNames(body) {
   for (const line of body.slice(1, -1).split('\n')) {
     if (depth === 0) {
       const t = line.trim();
-      const idMatch = t.match(/^(['"`]?)([A-Za-z_$][\w$.\-]*)\1\??\s*:/);
+      // Char class includes `:` so quoted colon-form event keys
+      // ('pipeline:run:started') extract — dcore uses them natively.
+      const idMatch = t.match(/^(['"`]?)([A-Za-z_$][\w$.:\-]*)\1\??\s*:/);
       if (idMatch) names.add(idMatch[2]);
     }
     depth += (line.match(/{/g) || []).length - (line.match(/}/g) || []).length;
@@ -90,8 +134,14 @@ if (existsSync(DCORE_TS)) {
   const dMap = extractTypeBlocks(read(DCORE_TS));
   for (const name of new Set([...gMap.keys(), ...dMap.keys()])) {
     if (DCORE_DIVERGENCE_ALLOWLIST.has(name)) continue;
-    if (!gMap.has(name)) fail('dcore-extra', name, 'in dcore not gateway');
-    else if (!dMap.has(name)) fail('dcore-missing', name, 'in gateway not dcore');
+    if (!gMap.has(name)) {
+      // dcore executor-internal types (ContextPatch, PatchResult, …) are not
+      // required to be mirrored into the gateway UI layer.
+      if (DCORE_COVERED.has(name)) fail('dcore-extra', name, 'in dcore not gateway');
+    }
+    else if (!dMap.has(name)) {
+      if (DCORE_COVERED.has(name)) fail('dcore-missing', name, 'in gateway not dcore');
+    }
     else {
       // Dual-emit window: compare member SETS (with separator normalization)
       // and allow dcore to legitimately carry additional members — it dual-
@@ -100,7 +150,8 @@ if (existsSync(DCORE_TS)) {
       // hard fail.
       const gMembers = new Set([...memberNames(gMap.get(name))].map(normEvents));
       const dMembers = new Set([...memberNames(dMap.get(name))].map(normEvents));
-      const onlyG = [...gMembers].filter(f => !dMembers.has(f));
+      const memberAllow = DCORE_MEMBER_ALLOWLIST[name] ?? new Set();
+      const onlyG = [...gMembers].filter(f => !dMembers.has(f) && !memberAllow.has(f));
       if (onlyG.length) {
         fail('dcore-divergent', name, `gateway-only: ${onlyG.join(',')}`);
       }
@@ -130,7 +181,7 @@ if (!existsSync(SCHEMA)) {
 
 // 4. OpenAPI name coverage + endpoints --------------------------------------
 if (!existsSync(OPENAPI)) {
-  fail('openapi-missing-file', OPENAPI);
+  console.warn('⚠  platform-api sibling checkout not present; openapi compare skipped.');
 } else {
   const yamlSrc = read(OPENAPI);
   const schemaNames = new Set();

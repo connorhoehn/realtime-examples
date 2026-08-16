@@ -277,4 +277,81 @@ describe('pipelineStorage', () => {
     // Non-object
     expect(() => importPipelineJSON('42')).toThrow(/Invalid pipeline/);
   });
+
+  // Regression (2026-08-16): the schema's NodeType enum + NodeData oneOf
+  // only covered the original 8 node types, so any exported pipeline
+  // containing image/scatter nodes could never be re-imported.
+  test('importPipelineJSON accepts image/scatter nodes and archived status', () => {
+    const withImageNodes = JSON.stringify({
+      id: 'p-image',
+      name: 'Vision Pipeline',
+      version: 2,
+      status: 'archived',
+      nodes: [
+        {
+          id: 'n-trigger',
+          type: 'trigger',
+          position: { x: 0, y: 0 },
+          data: { type: 'trigger', triggerType: 'manual' },
+        },
+        {
+          id: 'n-analyze',
+          type: 'image:vision-analyze',
+          position: { x: 200, y: 0 },
+          data: {
+            type: 'image:vision-analyze',
+            userPrompt: 'Find regions',
+            imageRefPath: '$.trigger.imageRef',
+          },
+        },
+        {
+          id: 'n-scatter',
+          type: 'scatter',
+          position: { x: 400, y: 0 },
+          data: { type: 'scatter', itemsPath: '$.steps.analyze.output.extracted.regions' },
+        },
+        {
+          id: 'n-crop',
+          type: 'image:crop',
+          position: { x: 600, y: 0 },
+          data: { type: 'image:crop', bbox: { x: 0, y: 0, width: 64, height: 64 } },
+        },
+        {
+          id: 'n-generate',
+          type: 'image:generate',
+          position: { x: 800, y: 0 },
+          data: { type: 'image:generate', prompt: 'a lighthouse at dusk' },
+        },
+      ],
+      edges: [],
+      createdAt: '2026-08-16T00:00:00.000Z',
+      updatedAt: '2026-08-16T00:00:00.000Z',
+      createdBy: 'test-user',
+    });
+
+    const imported = importPipelineJSON(withImageNodes);
+    expect(imported.nodes).toHaveLength(5);
+    expect(loadPipeline(imported.id)?.nodes.map(n => n.type)).toContain('image:crop');
+
+    // Unknown node types must still be rejected
+    const bogusNode = JSON.stringify({
+      id: 'p-bogus',
+      name: 'x',
+      version: 1,
+      status: 'draft',
+      nodes: [
+        {
+          id: 'n1',
+          type: 'image:nonsense',
+          position: { x: 0, y: 0 },
+          data: { type: 'image:nonsense' },
+        },
+      ],
+      edges: [],
+      createdAt: '2026-08-16T00:00:00.000Z',
+      updatedAt: '2026-08-16T00:00:00.000Z',
+      createdBy: 'test-user',
+    });
+    expect(() => importPipelineJSON(bogusNode)).toThrow(/Invalid pipeline/);
+  });
 });

@@ -49,6 +49,30 @@ A CI script that diffs the two files and fails if shapes diverge. Naive approach
 
 Each type change appends a line here (date, one-line description, commit SHA placeholder):
 
+- 2026-08-16 — **Guard reconciliation after the June image/vision wave** (74 check
+  issues → 0). (1) `schemas/pipeline.schema.json` caught up to canonical
+  `pipeline.ts`: all 21 image/scatter NodeData variants + helper types (BBox,
+  AdjustLayer, GeometricOp, …) added to `$defs`/NodeType/NodeData-oneOf;
+  run-observability types (StepAttempt, PatchEntry, TokenUsageByModel,
+  ResumeFromStepEntry, ErrorCategory) added and wired into
+  StepExecution/PipelineRun/PipelineRunError; PipelineStatus gained `archived`;
+  TriggerBinding gained `webhookSecret`. This fixes a real bug: `importPipelineJSON`
+  rejected any exported pipeline containing image/scatter nodes (regression test
+  in pipelineStorage.test.ts). (2) Same types projected into
+  `platform-api/openapi/pipelines.yaml` components.schemas + NodeData oneOf +
+  NodeType enum (the check now reads the openapi from the platform-api sibling —
+  social-api was extracted there in a6bab20b). (3) dcore compare policy updated:
+  presence required only for the covered set above (image/vision node data is
+  gateway + platform-api feature surface; dcore is the executor kernel and never
+  mirrors it — see CELL-ARCHITECTURE "WHERE-IT-GOES SYNTHESIS"); documented
+  gateway-only member enrichments moved to an explicit allowlist in
+  `check-types-sync.mjs`. **Known debt:** dcore's `PipelineEventMap` lacks 8
+  platform-api-minted wire events (webhook:triggered, run:paused/resumed/
+  resumeFromStep/retry, step:context:patched trio) — allow-listed, reconcile on
+  the next dcore release. (4) `check:contract-test-sync` retired: the gateway
+  `pipelineExecutor.contract.test.ts` was deliberately deleted with MockExecutor
+  (f895b51e, "websocket source is the only path"); the behavioral contract now
+  lives in dcore's own suite + platform-api integration tests.
 - 2026-04-24 — Initial split. Both copies shape-equal.
 - 2026-04-24 — Added `PipelineWireEvent` envelope type — both repos updated. (commit TBD)
 - 2026-04-23 — Added cron parser duplicates: `frontend/src/components/pipelines/cron/cronUtils.ts` (parseCron / matchesCron / nextFires) and `platform-api/src/services/scheduleEvaluator.ts` (parseCronExpression / cronMatches). Same 5-field grammar (`*`, `N`, `N,M,...`, `A-B`, `*\/N`). Cross-project module sharing isn't possible yet — keep both copies in lockstep. (commit TBD)

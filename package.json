@@ -15,7 +15,6 @@
     "watch": "tsc --project tsconfig.server.json -w",
     "test": "node --experimental-vm-modules node_modules/.bin/jest",
     "check:types-sync": "node scripts/check-types-sync.mjs",
-    "check:contract-test-sync": "node scripts/check-contract-test-sync.mjs",
     "check:produced-snapshot": "bash scripts/contract-test.sh",
     "check:sibling-pins": "bash scripts/cross-repo-health.sh --consistency --strict",
     "lint": "eslint 'src/**/*.ts' 'test/**/*.ts' 'test/**/*.js'",

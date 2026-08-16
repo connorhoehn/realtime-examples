@@ -67,7 +67,7 @@
 
     "PipelineStatus": {
       "type": "string",
-      "enum": ["draft", "published"]
+      "enum": ["draft", "published", "archived"]
     },
 
     "NodeType": {
@@ -80,7 +80,29 @@
         "action",
         "fork",
         "join",
-        "approval"
+        "approval",
+        "mcp-tool",
+        "image:vision-analyze",
+        "scatter",
+        "image:crop",
+        "image:adjust-bw",
+        "image:adjust-layer",
+        "image:save",
+        "image:resize",
+        "image:transform",
+        "image:format-convert",
+        "image:sharpen",
+        "image:watermark",
+        "image:generate",
+        "image:variation",
+        "image:edit-prompt",
+        "image:upscale",
+        "image:dimensions",
+        "image:vision-classify",
+        "image:vision-describe",
+        "image:vision-tag",
+        "image:vision-extract-text",
+        "image-source"
       ]
     },
 
@@ -184,6 +206,10 @@
         "transformType": { "$ref": "#/$defs/TransformType" },
         "expression": { "type": "string" },
         "outputKey": { "type": "string" },
+        "terminal": {
+          "type": "boolean",
+          "description": "Marks this node as an intentional terminal/sink — silences DEAD_END lint."
+        },
         "retryPolicy": { "$ref": "#/$defs/RetryPolicy" }
       }
     },
@@ -255,6 +281,350 @@
       }
     },
 
+    "BBox": {
+      "description": "Axis-aligned bounding box in pixel coordinates.",
+      "type": "object",
+      "required": ["x", "y", "width", "height"],
+      "properties": {
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "width": { "type": "number" },
+        "height": { "type": "number" }
+      }
+    },
+
+    "AdjustLayer": {
+      "description": "A single composable image adjustment layer, discriminated on `kind`.",
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["kind", "value"],
+          "properties": {
+            "kind": { "type": "string", "enum": ["brightness", "contrast", "saturation"] },
+            "value": { "type": "number" }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["kind", "degrees"],
+          "properties": {
+            "kind": { "const": "hue" },
+            "degrees": { "type": "number" }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["kind", "radiusPx"],
+          "properties": {
+            "kind": { "const": "blur" },
+            "radiusPx": { "type": "number" }
+          }
+        }
+      ]
+    },
+
+    "ResizeFit": {
+      "type": "string",
+      "enum": ["cover", "contain", "fill", "inside", "outside"]
+    },
+
+    "GeometricOpRotate": {
+      "type": "object",
+      "required": ["op", "degrees"],
+      "properties": {
+        "op": { "const": "rotate" },
+        "degrees": { "type": "number" },
+        "background": { "type": "string" },
+        "trimAfter": { "type": "boolean" }
+      }
+    },
+
+    "GeometricOpFlip": {
+      "type": "object",
+      "required": ["op"],
+      "properties": { "op": { "const": "flip" } }
+    },
+
+    "GeometricOpFlop": {
+      "type": "object",
+      "required": ["op"],
+      "properties": { "op": { "const": "flop" } }
+    },
+
+    "GeometricOp": {
+      "oneOf": [
+        { "$ref": "#/$defs/GeometricOpRotate" },
+        { "$ref": "#/$defs/GeometricOpFlip" },
+        { "$ref": "#/$defs/GeometricOpFlop" }
+      ]
+    },
+
+    "ImageFormat": {
+      "type": "string",
+      "enum": ["jpeg", "png", "webp", "avif"]
+    },
+
+    "WatermarkGravity": {
+      "type": "string",
+      "enum": [
+        "northwest", "north", "northeast",
+        "west", "center", "east",
+        "southwest", "south", "southeast"
+      ]
+    },
+
+    "ImageVisionAnalyzeNodeData": {
+      "type": "object",
+      "required": ["type", "userPrompt", "imageRefPath"],
+      "properties": {
+        "type": { "const": "image:vision-analyze" },
+        "model": { "type": "string" },
+        "systemPrompt": { "type": "string" },
+        "userPrompt": { "type": "string" },
+        "imageRefPath": { "type": "string" },
+        "outputSchema": { "type": "object", "additionalProperties": true },
+        "maxOutputTokens": { "type": "integer", "minimum": 1 }
+      }
+    },
+
+    "ScatterNodeData": {
+      "type": "object",
+      "required": ["type", "itemsPath"],
+      "properties": {
+        "type": { "const": "scatter" },
+        "itemsPath": { "type": "string" },
+        "itemAlias": { "type": "string" },
+        "maxConcurrency": { "type": "integer", "minimum": 1 }
+      }
+    },
+
+    "ImageCropNodeData": {
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": { "const": "image:crop" },
+        "sourceImagePath": { "type": "string" },
+        "bboxPath": { "type": "string" },
+        "bbox": { "$ref": "#/$defs/BBox" },
+        "materialize": { "type": "boolean" }
+      }
+    },
+
+    "ImageAdjustBwNodeData": {
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": { "const": "image:adjust-bw" },
+        "sourceImagePath": { "type": "string" },
+        "algorithm": { "type": "string", "enum": ["luminosity", "average", "desaturate"] },
+        "contrast": { "type": "number" }
+      }
+    },
+
+    "ImageAdjustLayerNodeData": {
+      "type": "object",
+      "required": ["type", "layers"],
+      "properties": {
+        "type": { "const": "image:adjust-layer" },
+        "sourceImagePath": { "type": "string" },
+        "layers": { "type": "array", "items": { "$ref": "#/$defs/AdjustLayer" } }
+      }
+    },
+
+    "ImageSaveNodeData": {
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": { "const": "image:save" },
+        "sourceImagePath": { "type": "string" },
+        "filenameTemplate": { "type": "string" }
+      }
+    },
+
+    "ImageResizeNodeData": {
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": { "const": "image:resize" },
+        "sourceImagePath": { "type": "string" },
+        "width": { "type": "integer", "minimum": 1 },
+        "height": { "type": "integer", "minimum": 1 },
+        "fit": { "$ref": "#/$defs/ResizeFit" },
+        "withoutEnlargement": { "type": "boolean" },
+        "background": { "type": "string" }
+      }
+    },
+
+    "ImageTransformNodeData": {
+      "type": "object",
+      "required": ["type", "operations"],
+      "properties": {
+        "type": { "const": "image:transform" },
+        "sourceImagePath": { "type": "string" },
+        "operations": { "type": "array", "items": { "$ref": "#/$defs/GeometricOp" } }
+      }
+    },
+
+    "ImageFormatConvertNodeData": {
+      "type": "object",
+      "required": ["type", "format"],
+      "properties": {
+        "type": { "const": "image:format-convert" },
+        "sourceImagePath": { "type": "string" },
+        "format": { "$ref": "#/$defs/ImageFormat" },
+        "quality": { "type": "integer", "minimum": 1, "maximum": 100 },
+        "lossless": { "type": "boolean" },
+        "stripMetadata": { "type": "boolean" }
+      }
+    },
+
+    "ImageSharpenNodeData": {
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": { "const": "image:sharpen" },
+        "sourceImagePath": { "type": "string" },
+        "sigma": { "type": "number" },
+        "m1": { "type": "number" },
+        "m2": { "type": "number" }
+      }
+    },
+
+    "ImageWatermarkNodeData": {
+      "type": "object",
+      "required": ["type", "overlayImageId"],
+      "properties": {
+        "type": { "const": "image:watermark" },
+        "sourceImagePath": { "type": "string" },
+        "overlayImageId": { "type": "string" },
+        "gravity": { "$ref": "#/$defs/WatermarkGravity" },
+        "opacity": { "type": "number", "minimum": 0, "maximum": 1 },
+        "offsetX": { "type": "number" },
+        "offsetY": { "type": "number" }
+      }
+    },
+
+    "ImageGenerateNodeData": {
+      "type": "object",
+      "required": ["type", "prompt"],
+      "properties": {
+        "type": { "const": "image:generate" },
+        "prompt": { "type": "string" },
+        "model": { "type": "string" },
+        "width": { "type": "integer", "minimum": 1 },
+        "height": { "type": "integer", "minimum": 1 },
+        "seed": { "type": "integer" },
+        "numImages": { "type": "integer", "minimum": 1 }
+      }
+    },
+
+    "ImageVariationNodeData": {
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": { "const": "image:variation" },
+        "sourceImagePath": { "type": "string" },
+        "numVariations": { "type": "integer", "minimum": 1 },
+        "similarity": { "type": "number", "minimum": 0, "maximum": 1 },
+        "model": { "type": "string" }
+      }
+    },
+
+    "ImageEditPromptNodeData": {
+      "type": "object",
+      "required": ["type", "prompt"],
+      "properties": {
+        "type": { "const": "image:edit-prompt" },
+        "sourceImagePath": { "type": "string" },
+        "maskImagePath": { "type": "string" },
+        "prompt": { "type": "string" },
+        "model": { "type": "string" }
+      }
+    },
+
+    "ImageUpscaleNodeData": {
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": { "const": "image:upscale" },
+        "sourceImagePath": { "type": "string" },
+        "prompt": { "type": "string" },
+        "maxEdge": { "type": "integer", "minimum": 1 }
+      }
+    },
+
+    "ImageDimensionsNodeData": {
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": { "const": "image:dimensions" },
+        "sourceImagePath": { "type": "string" },
+        "maxEdge": { "type": "integer", "minimum": 1 }
+      }
+    },
+
+    "ImageVisionClassifyNodeData": {
+      "type": "object",
+      "required": ["type", "imageRefPath", "labels"],
+      "properties": {
+        "type": { "const": "image:vision-classify" },
+        "model": { "type": "string" },
+        "imageRefPath": { "type": "string" },
+        "labels": { "type": "array", "items": { "type": "string" }, "minItems": 2 },
+        "systemPrompt": { "type": "string" },
+        "maxOutputTokens": { "type": "integer", "minimum": 1 }
+      }
+    },
+
+    "ImageVisionDescribeNodeData": {
+      "type": "object",
+      "required": ["type", "imageRefPath", "userPrompt"],
+      "properties": {
+        "type": { "const": "image:vision-describe" },
+        "model": { "type": "string" },
+        "imageRefPath": { "type": "string" },
+        "userPrompt": { "type": "string" },
+        "systemPrompt": { "type": "string" },
+        "maxOutputTokens": { "type": "integer", "minimum": 1 }
+      }
+    },
+
+    "ImageVisionTagNodeData": {
+      "type": "object",
+      "required": ["type", "imageRefPath"],
+      "properties": {
+        "type": { "const": "image:vision-tag" },
+        "model": { "type": "string" },
+        "imageRefPath": { "type": "string" },
+        "candidateTags": { "type": "array", "items": { "type": "string" } },
+        "maxTags": { "type": "integer", "minimum": 1 },
+        "systemPrompt": { "type": "string" },
+        "maxOutputTokens": { "type": "integer", "minimum": 1 }
+      }
+    },
+
+    "ImageVisionExtractTextNodeData": {
+      "type": "object",
+      "required": ["type", "imageRefPath"],
+      "properties": {
+        "type": { "const": "image:vision-extract-text" },
+        "model": { "type": "string" },
+        "imageRefPath": { "type": "string" },
+        "systemPrompt": { "type": "string" },
+        "maxOutputTokens": { "type": "integer", "minimum": 1 }
+      }
+    },
+
+    "ImageSourceNodeData": {
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": { "const": "image-source" },
+        "imageId": { "type": "string" },
+        "outputKey": { "type": "string" }
+      }
+    },
+
     "NodeData": {
       "oneOf": [
         { "$ref": "#/$defs/TriggerNodeData" },
@@ -264,7 +634,28 @@
         { "$ref": "#/$defs/ActionNodeData" },
         { "$ref": "#/$defs/ForkNodeData" },
         { "$ref": "#/$defs/JoinNodeData" },
-        { "$ref": "#/$defs/ApprovalNodeData" }
+        { "$ref": "#/$defs/ApprovalNodeData" },
+        { "$ref": "#/$defs/ImageVisionAnalyzeNodeData" },
+        { "$ref": "#/$defs/ScatterNodeData" },
+        { "$ref": "#/$defs/ImageCropNodeData" },
+        { "$ref": "#/$defs/ImageAdjustBwNodeData" },
+        { "$ref": "#/$defs/ImageAdjustLayerNodeData" },
+        { "$ref": "#/$defs/ImageSaveNodeData" },
+        { "$ref": "#/$defs/ImageResizeNodeData" },
+        { "$ref": "#/$defs/ImageTransformNodeData" },
+        { "$ref": "#/$defs/ImageFormatConvertNodeData" },
+        { "$ref": "#/$defs/ImageSharpenNodeData" },
+        { "$ref": "#/$defs/ImageWatermarkNodeData" },
+        { "$ref": "#/$defs/ImageGenerateNodeData" },
+        { "$ref": "#/$defs/ImageVariationNodeData" },
+        { "$ref": "#/$defs/ImageEditPromptNodeData" },
+        { "$ref": "#/$defs/ImageUpscaleNodeData" },
+        { "$ref": "#/$defs/ImageDimensionsNodeData" },
+        { "$ref": "#/$defs/ImageVisionClassifyNodeData" },
+        { "$ref": "#/$defs/ImageVisionDescribeNodeData" },
+        { "$ref": "#/$defs/ImageVisionTagNodeData" },
+        { "$ref": "#/$defs/ImageVisionExtractTextNodeData" },
+        { "$ref": "#/$defs/ImageSourceNodeData" }
       ],
       "discriminator": {
         "propertyName": "type",
@@ -276,7 +667,28 @@
           "action": "#/$defs/ActionNodeData",
           "fork": "#/$defs/ForkNodeData",
           "join": "#/$defs/JoinNodeData",
-          "approval": "#/$defs/ApprovalNodeData"
+          "approval": "#/$defs/ApprovalNodeData",
+          "image:vision-analyze": "#/$defs/ImageVisionAnalyzeNodeData",
+          "scatter": "#/$defs/ScatterNodeData",
+          "image:crop": "#/$defs/ImageCropNodeData",
+          "image:adjust-bw": "#/$defs/ImageAdjustBwNodeData",
+          "image:adjust-layer": "#/$defs/ImageAdjustLayerNodeData",
+          "image:save": "#/$defs/ImageSaveNodeData",
+          "image:resize": "#/$defs/ImageResizeNodeData",
+          "image:transform": "#/$defs/ImageTransformNodeData",
+          "image:format-convert": "#/$defs/ImageFormatConvertNodeData",
+          "image:sharpen": "#/$defs/ImageSharpenNodeData",
+          "image:watermark": "#/$defs/ImageWatermarkNodeData",
+          "image:generate": "#/$defs/ImageGenerateNodeData",
+          "image:variation": "#/$defs/ImageVariationNodeData",
+          "image:edit-prompt": "#/$defs/ImageEditPromptNodeData",
+          "image:upscale": "#/$defs/ImageUpscaleNodeData",
+          "image:dimensions": "#/$defs/ImageDimensionsNodeData",
+          "image:vision-classify": "#/$defs/ImageVisionClassifyNodeData",
+          "image:vision-describe": "#/$defs/ImageVisionDescribeNodeData",
+          "image:vision-tag": "#/$defs/ImageVisionTagNodeData",
+          "image:vision-extract-text": "#/$defs/ImageVisionExtractTextNodeData",
+          "image-source": "#/$defs/ImageSourceNodeData"
         }
       }
     },
@@ -324,7 +736,11 @@
         "event": { "$ref": "#/$defs/TriggerType" },
         "documentTypeId": { "type": "string" },
         "schedule": { "type": "string" },
-        "webhookPath": { "type": "string" }
+        "webhookPath": { "type": "string" },
+        "webhookSecret": {
+          "type": "string",
+          "description": "32-byte hex secret for HMAC-SHA256 webhook signature verification. Minted server-side by platform-api; absent → unsigned-OK (Phase-1) behavior."
+        }
       }
     },
 
@@ -396,6 +812,73 @@
       }
     },
 
+    "ErrorCategory": {
+      "type": "string",
+      "enum": [
+        "NetworkError",
+        "TimeoutError",
+        "ValidationError",
+        "LLMError",
+        "RegistryConflict",
+        "UnknownError"
+      ]
+    },
+
+    "StepAttempt": {
+      "description": "One entry in StepExecution.attempts — full per-attempt retry history (hub#1280).",
+      "type": "object",
+      "required": ["attemptNumber", "startedAt", "idempotencyKey"],
+      "properties": {
+        "attemptNumber": { "type": "integer", "minimum": 1 },
+        "startedAt": { "type": "string", "format": "date-time" },
+        "completedAt": { "type": "string", "format": "date-time" },
+        "durationMs": { "type": "number", "minimum": 0 },
+        "input": {},
+        "output": {},
+        "error": { "type": "string" },
+        "errorCategory": { "$ref": "#/$defs/ErrorCategory" },
+        "retryAfterMs": { "type": "number", "minimum": 0 },
+        "idempotencyKey": {
+          "type": "string",
+          "description": "`${runId}:${nodeId}:${attemptNumber}` (per-attempt) or `${runId}:${nodeId}` (per-step idempotent)."
+        }
+      }
+    },
+
+    "PatchEntry": {
+      "description": "hub#2226 — edit-and-continue patch applied while the run was paused at this step's breakpoint.",
+      "type": "object",
+      "required": ["patchId", "appliedAt"],
+      "properties": {
+        "patchId": { "type": "string" },
+        "appliedAt": { "type": "string", "format": "date-time" },
+        "appliedBy": { "type": "string" },
+        "mode": { "type": "string", "enum": ["merge", "jsonPatch"] },
+        "revertedAt": { "type": "string", "format": "date-time" },
+        "unvalidated": { "type": "boolean" }
+      }
+    },
+
+    "TokenUsageByModel": {
+      "type": "object",
+      "required": ["tokensIn", "tokensOut"],
+      "properties": {
+        "tokensIn": { "type": "integer", "minimum": 0 },
+        "tokensOut": { "type": "integer", "minimum": 0 }
+      }
+    },
+
+    "ResumeFromStepEntry": {
+      "description": "A single resume-from-step entry on a PipelineRun (hub#2223).",
+      "type": "object",
+      "required": ["fromNodeId", "at"],
+      "properties": {
+        "fromNodeId": { "type": "string" },
+        "originalFailedStepId": { "type": "string" },
+        "at": { "type": "string", "format": "date-time" }
+      }
+    },
+
     "StepExecution": {
       "type": "object",
       "required": ["nodeId", "status"],
@@ -408,6 +891,15 @@
         "input": {},
         "output": {},
         "error": { "type": "string" },
+        "attempts": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/StepAttempt" },
+          "description": "Full per-attempt history. Absent on rows persisted before hub#1280."
+        },
+        "patches": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/PatchEntry" }
+        },
         "llm": {
           "type": "object",
           "required": ["prompt", "response", "tokensIn", "tokensOut"],
@@ -441,7 +933,8 @@
       "properties": {
         "nodeId": { "type": "string" },
         "message": { "type": "string" },
-        "stack": { "type": "string" }
+        "stack": { "type": "string" },
+        "errorCategory": { "$ref": "#/$defs/ErrorCategory" }
       }
     },
 
@@ -481,7 +974,27 @@
           "additionalProperties": { "$ref": "#/$defs/StepExecution" }
         },
         "context": { "type": "object", "additionalProperties": true },
-        "error": { "$ref": "#/$defs/PipelineRunError" }
+        "error": { "$ref": "#/$defs/PipelineRunError" },
+        "tokenUsage": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/TokenUsageByModel" },
+          "description": "Per-model token usage accumulated during the run."
+        },
+        "estimatedCostUsd": { "type": "number", "minimum": 0 },
+        "stuckAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Set by StuckRunDetector when the run hasn't emitted events past the threshold."
+        },
+        "replayAttempts": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "hub#2223: monotonic count of resumeFromStep invocations against this run."
+        },
+        "resumeHistory": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ResumeFromStepEntry" }
+        }
       }
     },
 
