@@ -1,7 +1,7 @@
 {
   "_meta": {
     "producer": "websocket-gateway",
-    "eventCatalogVersion": "0.3.32",
+    "eventCatalogVersion": "0.3.58",
     "count": 24
   },
   "produced": [
