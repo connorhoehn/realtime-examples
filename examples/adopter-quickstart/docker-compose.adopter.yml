@@ -1,0 +1,157 @@
+# =============================================================================
+# ADOPTER QUICKSTART — one-command local websocket-gateway stack.
+# =============================================================================
+#
+# Boots everything a NEW app needs to "point at a gateway":
+#   • redis           — pub/sub fan-out backbone
+#   • dynamodb        — local DDB substrate (CRDT snapshots, chat history)
+#   • ddb-init        — auto-creates the DDB tables (runs k8s/scripts/init-dynamodb.sh)
+#   • websocket-gateway — the realtime WS backend
+#
+# Your app then connects at:   ws://localhost:8080
+#
+# ---------------------------------------------------------------------------
+# USAGE
+# ---------------------------------------------------------------------------
+#   docker compose -f docker-compose.adopter.yml up
+#
+# Add `-d` to run detached. Tear down with:
+#   docker compose -f docker-compose.adopter.yml down
+#   docker compose -f docker-compose.adopter.yml down -v   # also wipe DDB data
+#
+# See examples/adopter-quickstart/README.md for the full walkthrough +
+# the 10-line app connect snippet.
+# ---------------------------------------------------------------------------
+#
+# IMAGE SOURCE — the gateway image is BUILT LOCALLY from this repo's Dockerfile
+# using the fast backend-only `server-runtime` target (no Vite/tiptap/yjs
+# stage). The default `FRONTEND_STAGE=frontend-none` keeps the heavy frontend
+# build out of the graph. Building over SSH needs your agent forwarded:
+#
+#   DOCKER_BUILDKIT=1 COMPOSE_DOCKER_CLI_BUILD=1 \
+#     docker compose -f docker-compose.adopter.yml build
+#
+# To use a published image instead, set GATEWAY_IMAGE and skip the build:
+#   GATEWAY_IMAGE=<registry>/websocket-gateway:<tag> \
+#     docker compose -f docker-compose.adopter.yml up
+
+services:
+
+  # ── Backing stores ──────────────────────────────────────────────────────────
+
+  redis:
+    image: redis:7-alpine
+    container_name: adopter-redis
+    ports:
+      - "6379:6379"
+    networks:
+      - adopter-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+
+  dynamodb:
+    image: amazon/dynamodb-local:latest
+    container_name: adopter-dynamodb
+    command: ["-jar", "DynamoDBLocal.jar", "-inMemory", "-sharedDb"]
+    ports:
+      - "8000:8000"
+    networks:
+      - adopter-network
+    # dynamodb-local has no health endpoint and a minimal image (no curl/nc),
+    # so there's no in-image probe. Real readiness is gated by ddb-init's
+    # `aws dynamodb list-tables` retry loop below; the gateway then waits on
+    # ddb-init completing successfully.
+
+  # ── DDB table bootstrap (runs once, then exits) ──────────────────────────────
+  # Reuses the canonical table definitions in k8s/scripts/init-dynamodb.sh —
+  # mounted read-only, NOT forked. amazon/aws-cli supplies the `aws` binary the
+  # script needs; it targets the dynamodb container over the compose network.
+  ddb-init:
+    image: amazon/aws-cli:latest
+    container_name: adopter-ddb-init
+    depends_on:
+      dynamodb:
+        condition: service_started
+    environment:
+      - AWS_ACCESS_KEY_ID=DUMMYIDEXAMPLE
+      - AWS_SECRET_ACCESS_KEY=DUMMYEXAMPLEKEY0000000000000000000000000
+      - AWS_REGION=us-east-1
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        echo "Waiting for DynamoDB at dynamodb:8000 ...";
+        until aws dynamodb list-tables --endpoint-url http://dynamodb:8000 --region us-east-1 >/dev/null 2>&1; do
+          sleep 1;
+        done;
+        echo "DynamoDB is up — creating tables.";
+        sh /init/init-dynamodb.sh http://dynamodb:8000 us-east-1
+    volumes:
+      - ../../k8s/scripts/init-dynamodb.sh:/init/init-dynamodb.sh:ro
+    networks:
+      - adopter-network
+
+  # ── Gateway ──────────────────────────────────────────────────────────────────
+
+  websocket-gateway:
+    # Build the backend-only image from this repo. Override with GATEWAY_IMAGE
+    # to use a pre-built/published image and skip the build entirely.
+    image: ${GATEWAY_IMAGE:-websocket-gateway:adopter-local}
+    build:
+      # Build context is the repo root (two levels up from this file).
+      context: ../..
+      dockerfile: Dockerfile
+      target: server-runtime
+      args:
+        FRONTEND_STAGE: frontend-none
+      ssh:
+        - default
+    container_name: adopter-websocket-gateway
+    ports:
+      - "8080:8080"
+    environment:
+      # Realtime feature surface — chat · presence · cursor · reaction · crdt ·
+      # subscribe · fileupload · notification.
+      - ENABLED_SERVICES=chat,presence,cursor,reaction,crdt,subscribe,fileupload,notification
+      - PORT=8080
+      - NODE_ENV=development
+      - LOG_LEVEL=debug
+      # Local dev: no Cognito. SKIP_AUTH lets unauthenticated sockets connect.
+      - SKIP_AUTH=true
+      - COGNITO_REGION=us-east-1
+      - COGNITO_USER_POOL_ID=us-east-1_localdev000
+      # Redis fan-out
+      - REDIS_ENDPOINT=redis
+      - REDIS_PORT=6379
+      - REDIS_URL=redis://redis:6379
+      # DynamoDB (CRDT snapshots + chat history)
+      - LOCALSTACK_ENDPOINT=http://dynamodb:8000
+      - DYNAMODB_ENDPOINT=http://dynamodb:8000
+      - DYNAMODB_CRDT_TABLE=crdt-snapshots
+      - DIRECT_DYNAMO_WRITE=true
+      - SNAPSHOT_INTERVAL_MS=30000
+      - AWS_ACCESS_KEY_ID=DUMMYIDEXAMPLE
+      - AWS_SECRET_ACCESS_KEY=DUMMYEXAMPLEKEY0000000000000000000000000
+      - AWS_REGION=us-east-1
+    networks:
+      - adopter-network
+    depends_on:
+      redis:
+        condition: service_healthy
+      dynamodb:
+        condition: service_started
+      ddb-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 20s
+
+networks:
+  adopter-network:
+    driver: bridge
