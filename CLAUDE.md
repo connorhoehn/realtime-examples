@@ -49,17 +49,19 @@ backlog priorities.
 
 ## Dependencies (pinned)
 
-- **`distributed-core`** — `github:connorhoehn/distributed-core#93e891f9d21a5ae3`
-  (SHA pin; DC repo is at v0.40.0 — bump candidate). Sibling checkout
-  at `../distributed-core` for source inspection only — not used as a
+- **`distributed-core`** — `#edcf6912…` = **v0.41.0**, the convergence
+  release all consumers pin (2026-08-16 sweep). Sibling checkout at
+  `../distributed-core` for source inspection only — not used as a
   file pin. Prefer SHA pins over tag-pins (see memory:
   npm-tag-resolution-bug + feedback_avoid_tag_pins_when_tag_not_cut).
-- **`@connorhoehn/realtime-modules`** —
-  `github:connorhoehn/realtime-modules#realtime-modules-v0.11.1`.
-- **`@connorhoehn/service-runtime`** —
-  `github:connorhoehn/service-runtime#v0.2.4`.
-- **`@connorhoehn/event-catalog`** —
-  `github:connorhoehnslalom/event-catalog#v0.3.48`.
+- **`@connorhoehn/realtime-modules`** — `#e4cb8ebe…` = **0.15.2**.
+- **`@connorhoehn/service-runtime`** — `#b6d8579d…` = **v0.3.3**
+  (root export unchanged from 0.2.x; ./express + ./raw-http subpaths
+  additive. Never pin v0.2.4 — its tag ships a broken
+  `file:../distributed-core` dep that crashes npm arborist).
+- **`@connorhoehn/event-catalog`** — `#474ed44e…` = **0.3.59**
+  (EC repo has a v0.4.0 line — AdmissionHttpServer server rework —
+  not yet adopted by consumers).
 - **`@connorhoehn/ui-components`** — consumed by `frontend/`; see
   frontend/package.json for the pin.
 - **`agent-hub`** — for hub registration when running as an agent.

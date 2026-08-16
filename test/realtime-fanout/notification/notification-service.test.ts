@@ -236,10 +236,12 @@ describe('NotificationService.replayUnreadForUser — replay-on-connect', () => 
         router.register('old-tab', 'u-r');
         const svc = new NotificationService({ messageRouter: router as any, logger: noopLogger, redisClient: redis as any });
 
-        // Seed three; mark one read.
-        const a = await svc.notifyUser('u-r', { type: 'system', title: 'a' });
-        await svc.notifyUser('u-r', { type: 'system', title: 'b' });
-        await svc.notifyUser('u-r', { type: 'system', title: 'c' });
+        // Seed three; mark one read. Explicit timestamps: same-millisecond
+        // records tie-break lexically by member string (= random uuid) in
+        // the ZSET, which made the oldest-first assertion below flaky.
+        const a = await svc.notifyUser('u-r', { type: 'system', title: 'a', timestamp: '2026-08-16T00:00:01.000Z' });
+        await svc.notifyUser('u-r', { type: 'system', title: 'b', timestamp: '2026-08-16T00:00:02.000Z' });
+        await svc.notifyUser('u-r', { type: 'system', title: 'c', timestamp: '2026-08-16T00:00:03.000Z' });
         const store = new RedisNotificationStore({ redisClient: redis as any, logger: noopLogger });
         await store.markRead('u-r', a.record.id);
 
