@@ -167,8 +167,15 @@ export const SESSION_DEGRADED_WRITE_QUEUE_MAX = 1000;
 /** Maximum WebSocket message payload size (bytes). */
 export const MAX_PAYLOAD_SIZE_BYTES = 65536;
 
-/** Maximum channel name length (characters). */
-export const MAX_CHANNEL_NAME_LENGTH = 50;
+/**
+ * Maximum channel name length (characters).
+ *
+ * Sized for GAP B.2 org-prefixed names: `org:<orgId>:<uuid>` is 41 chars plus
+ * the orgId — the old cap of 50 left only 9 chars of org headroom. 100 gives
+ * ~59, which covers Cognito group / tenant-slug-sized org ids while staying a
+ * meaningful DoS bound on the per-channel keyspace.
+ */
+export const MAX_CHANNEL_NAME_LENGTH = 100;
 
 // ---------------------------------------------------------------------------
 // Broadcast batching
