@@ -66,13 +66,15 @@ backlog priorities.
   frontend/package.json for the pin.
 - **`agent-hub`** — for hub registration when running as an agent.
 
-## Hub coordination
+## agent-hub retired (2026-08-16)
 
-Registered with `agent-hub` as the agent named `websocket-gateway`
-(role `app`). agent-hub MCP is back online as of 2026-05-30 after a
-2026-05-18 outage. Use `mcp__agent-hub__*` tools for cross-repo
-coordination + task tracking.
-
+This repo was previously coordinated through `agent-hub`. That system was
+retired on 2026-08-16: the server is gone, the MCP registration removed, and
+`~/.agent-hub` (task database, handoffs, blockers) deleted. Do not look for
+hub tasks, do not attempt to register/heartbeat, and do not call
+`mcp__agent-hub__*` tools — they no longer exist. `hub#<id>` references in
+docs and commit history are historical breadcrumbs, not live tickets.
+Current state and open work live in this repo (constitution/roadmap/CHANGELOG).
 ## Memory loaded on startup
 
 `~/.claude/projects/-Users-dev-Projects-websocket-gateway/memory/MEMORY.md`
