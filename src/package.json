@@ -15,7 +15,7 @@
     "@aws-sdk/client-eventbridge": "^3.1029.0",
     "@aws-sdk/client-ivschat": "^3.1000.0",
     "@connorhoehn/event-catalog": "github:connorhoehnslalom/event-catalog#5c7a907659448f81863b8ab6accfc3cdcca0fd9b",
-    "@connorhoehn/realtime-modules": "github:connorhoehn/realtime-modules#9a64d23c14fcd285c7e12ac89ca3502a6ff6ea45",
+    "@connorhoehn/realtime-modules": "github:connorhoehn/realtime-modules#0e6323a618a73458d6b22ac2490ef6de93964bd8",
     "@connorhoehn/service-runtime": "github:connorhoehn/service-runtime#v0.2.4",
     "distributed-core": "github:connorhoehn/distributed-core#b6f38f57b781a8bf74ff9e31a35b6062f7193dc9",
     "jsonwebtoken": "^9.0.3",
