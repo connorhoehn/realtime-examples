@@ -186,10 +186,11 @@ export function useRecordingState(opts: UseRecordingStateOptions): RecordingStat
       getAuthToken: () => stageToken,
     });
 
-    // Push events from the stage-WS bus into React state.
-    discovery.on('recording.state.changed', (payload: RecordingStateChangedPayload) => {
+    // Push events from the stage-WS bus into React state. lvs-client types
+    // listener args as unknown[]; narrow to the payload shape here.
+    discovery.on('recording.state.changed', (...args: unknown[]) => {
       if (cancelled || !mountedRef.current) return;
-      setState(recordingStateFromPayload(payload));
+      setState(recordingStateFromPayload(args[0] as RecordingStateChangedPayload));
     });
 
     // On each successful channel subscription (WS connected + subscribe-channel
