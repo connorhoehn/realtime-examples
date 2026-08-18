@@ -40,7 +40,7 @@ import {
 import type {
     DocumentMeta,
     MetadataStore,
-} from '@connorhoehn/realtime-modules/server';
+} from './MetadataStore.types';
 
 export interface DdbMetadataStoreOpts {
     ddbClient: any;
