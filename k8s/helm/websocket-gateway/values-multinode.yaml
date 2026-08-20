@@ -1,0 +1,42 @@
+# values-multinode.yaml — shape-2 gateway federation overlay (local/colima).
+#
+# Turns the single-replica local deploy into a 3-pod TCP-gossip cluster:
+#
+#   helm upgrade wsg k8s/helm/websocket-gateway -n websocket-gateway \
+#     -f <base values> -f k8s/helm/websocket-gateway/values-multinode.yaml
+#
+# (or point Tilt's helm() at it as an extra values file.)
+#
+# Seed discovery is the Redis-backed peer register (PR-W2.6) — no headless
+# Service is needed; pods advertise POD_IP and snapshot peers from Redis at
+# boot (src/cluster/cluster-bootstrap.ts).
+#
+# DCORE_FAILURE_PROTOCOL=legacy is PINNED here deliberately. Findings from the
+# 2026-08-20 colima kill-tests (see .agent/EKS-DISCOVERY-2026-06-11.md
+# addendum):
+#   - DC v0.42.x SWIM-default runs NO prober in this size-1-facade federation
+#     shape: no swim_* metrics, no suspicion events, departed pods ghost in
+#     the membership map indefinitely.
+#   - The legacy detector DOES detect, but its departed-handling stalled
+#     /livez long enough on colima to fail liveness on the survivors →
+#     restart cascade. Watch for that on real clusters before trusting churn.
+# Remove the pin only after SWIM is verified to probe in this shape.
+gateway:
+  replicaCount: 3
+  extraPorts:
+    - containerPort: 7946
+      name: gossip
+      protocol: TCP
+  extraEnv:
+    - name: WSG_CLUSTER_TRANSPORT
+      value: tcp
+    - name: WSG_CLUSTER_PORT
+      value: "7946"
+    - name: WSG_EXPECTED_CLUSTER_SIZE
+      value: "3"
+    - name: DCORE_FAILURE_PROTOCOL
+      value: legacy
+    - name: POD_IP
+      valueFrom:
+        fieldRef:
+          fieldPath: status.podIP

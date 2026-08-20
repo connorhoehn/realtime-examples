@@ -219,6 +219,28 @@ describe('NodeManager + /ready + /health integration', () => {
         expect(nm.readinessProbeReady()).toBe(true);
     });
 
+    // Ghost-member regression (2026-08-20, colima 3-replica kill test):
+    // getMembership() is the FULL map including dead entries, so counting its
+    // size accumulated departed pods forever. The gauge must prefer
+    // getAliveMembers() when the cluster manager exposes it.
+    test('gossipPeers prefers getAliveMembers over the full membership map', async () => {
+        const nm = new NodeManager(makeRedis({ reachable: true }), silentLogger());
+        nm.markHttpReady(true);
+        const cm = {
+            state: () => 'joined',
+            // Full map: self + 2 live peers + 2 dead ghosts = 5 entries.
+            getMembership: () => new Map(
+                ['self', 'peer-a', 'peer-b', 'ghost-1', 'ghost-2'].map((id) => [id, { id }]),
+            ),
+            // Alive view: self + 2 live peers.
+            getAliveMembers: () => [{ id: 'self' }, { id: 'peer-a' }, { id: 'peer-b' }],
+        };
+        nm.attachClusterManager(cm, 3);
+        nm.attachPeerRegister(makePeerRegister(['peer-a', 'peer-b']));
+        await nm._refreshClusterHealthSnapshot();
+        expect(nm.getClusterHealth().gossipPeers).toBe(2);
+    });
+
     test('N=3 healthy: /ready 200 when all three signals OK', async () => {
         const nm = new NodeManager(makeRedis({ reachable: true }), silentLogger());
         nm.markHttpReady(true);

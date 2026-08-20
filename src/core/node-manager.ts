@@ -337,11 +337,17 @@ class NodeManager {
         // DC's membership map ALWAYS contains the local node, so the correct,
         // id-scheme-independent peer count is `size - 1`.
         let selfInclusive = true;
-        if (typeof this._clusterManager.getMembership === 'function') {
+        // Prefer getAliveMembers(): getMembership() is the FULL map including
+        // dead/suspect entries, so counting its size accumulates ghosts —
+        // every departed pod inflates gossipPeers forever (reproduced
+        // 2026-08-20 on the colima 3-replica shape: one pod kill left the
+        // survivors at gossipPeers 3, then 5 after churn, against 2 live
+        // peers). Alive-only is what the health gauge means.
+        if (typeof this._clusterManager.getAliveMembers === 'function') {
+          peers = this._clusterManager.getAliveMembers() || [];
+        } else if (typeof this._clusterManager.getMembership === 'function') {
           const m = this._clusterManager.getMembership();
           peers = m instanceof Map ? Array.from(m.values()) : Array.isArray(m) ? m : [];
-        } else if (typeof this._clusterManager.getAliveMembers === 'function') {
-          peers = this._clusterManager.getAliveMembers() || [];
         } else if (typeof this._clusterManager.getMembers === 'function') {
           peers = this._clusterManager.getMembers() || [];
           selfInclusive = false; // legacy test doubles return peers-only lists
