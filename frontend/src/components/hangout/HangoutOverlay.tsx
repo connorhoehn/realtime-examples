@@ -653,6 +653,11 @@ function HangoutSessionBody({
     // Direct LVS port: bare <video srcObject> with self-mirror via
     // scale-x-[-1], muted locally to avoid feedback. No autoplay gate
     // needed for the local tile (self-originated stream is allowed).
+    // Camera off → pass NO videoElement: ParticipantTile's own avatar
+    // fallback renders AND stamps data-track-kind='avatar'. Passing a
+    // custom avatar <div> here counted as a videoElement, so the tile
+    // kept advertising kind='camera' with the camera off (e2e's
+    // camera-toggle assertion + any tooling reading the attr saw a lie).
     const videoElement = isCameraOn && stream
       ? (
         <video
@@ -663,11 +668,7 @@ function HangoutSessionBody({
           className="w-full h-full object-cover scale-x-[-1]"
         />
       )
-      : (
-        <div className="flex items-center justify-center w-full h-full bg-[var(--color-surface-inset,#0f172a)]">
-          <Avatar name={displayName} size={96} />
-        </div>
-      );
+      : undefined;
     return {
       id: localMember.participantId,
       displayName,
@@ -738,6 +739,12 @@ function HangoutSessionBody({
       }
       return remoteMembers.map(m => {
         const audioTrack = m.tracks.find(t => t.kind === 'audio');
+        // Camera-off parity for REMOTE tiles: the sender's PATCH flips
+        // track.muted here, but the stream keeps its last frame — without
+        // this gate the peer stares at frozen video forever. muted video
+        // (or no video track) → no videoElement → ParticipantTile avatar.
+        const videoTrack = m.tracks.find(t => t.kind === 'video');
+        const cameraOn = Boolean(videoTrack) && !videoTrack!.muted;
         const stream = m.streams[0];
         const name = m.displayName || safeDisplayName(undefined, m.userId);
         // Remote camera tiles are NOT muted (we want audio to play),
@@ -751,13 +758,9 @@ function HangoutSessionBody({
         // ('video').play() on click, so every paused tile resumes
         // with a single tap. Bare <video> kept as the fallback for
         // the no-stream case (renders an Avatar placeholder).
-        const videoElement = stream
+        const videoElement = cameraOn && stream
           ? <AutoplayGate stream={stream} className="w-full h-full object-cover" />
-          : (
-            <div className="w-full h-full grid place-items-center bg-[var(--color-surface-inset,#0f172a)]">
-              <Avatar name={name} size={64} />
-            </div>
-          );
+          : undefined;
         return {
           id: m.participantId,
           displayName: name,
