@@ -644,16 +644,13 @@ local_resource(
         'MEDIASOUP_ANNOUNCED_IP_TCP=127.0.0.1',
         'MEDIASOUP_RTC_TCP_PORT_PER_POD=false',
         'MEDIASOUP_WORKERS=2',
-        # UDP loopback is broken on this Mac: mediasoup-worker never processes
-        # ICE binding requests on 127.0.0.1 UDP (kernel accepts the packets
-        # but the worker ignores them). Keeping ENABLE_UDP=true causes two
-        # problems: (1) ~30s initial delay while Chrome probes UDP candidates
-        # before falling back to TCP, (2) frozen tile when ICE later attempts
-        # a TCP→UDP upgrade that fails at the worker level. Disabling UDP
-        # forces TCP-only ICE, which connects in <2s and stays stable.
-        # Re-enable if running on a machine where UDP loopback works (EKS,
-        # Linux devboxes) or when testing with a real network interface.
-        'ENABLE_UDP=false',
+        # 2026-08-21: UDP loopback works again (validated: sustained 3Mbps
+        # 720p WHIP→WHEP on 127.0.0.1 UDP). The June "worker ignores ICE on
+        # UDP loopback" note and the frozen-tile symptom were actually the
+        # WHEP header-extension-ID mismatch fixed in lvs
+        # src/api/channels/whep.js (adaptRtpCapabilitiesToOffer) — transport
+        # protocol was never the culprit.
+        'ENABLE_UDP=true',
         # DEBUG=mediasoup:* REMOVED 2026-06-03 — Agent 3 finding: the C++
         # worker's debug-level logging saturates the worker↔node IPC pipe
         # (~10k log lines/sec under media flow). The same pipe carries
