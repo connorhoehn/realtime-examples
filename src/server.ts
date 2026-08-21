@@ -2012,6 +2012,23 @@ class DistributedWebSocketServer {
                     }
                 };
 
+                // Session-restore takeover guard (2026-08-21): a reconnect
+                // with the same sessionToken RESTORES the same clientId, and
+                // registerLocalClient/connections.set overwrite the entry to
+                // point at the NEW socket. When the OLD socket's close event
+                // then fires (React StrictMode double-connect in dev; slow
+                // TCP teardown on refresh in prod), running the full
+                // handleClientDisconnect would tear down the new
+                // connection's registration: user→client mapping dropped
+                // (targeted invites stop reaching the user), subscriptions
+                // cleared, and CallService.handleDisconnect fired mid-call.
+                // Only the socket that CURRENTLY owns the clientId may run
+                // disconnect teardown.
+                const ownsRegistration = () => {
+                    const conn = this.connections.get(clientId);
+                    return !conn || conn.ws === ws;
+                };
+
                 ws.on('close', (code: number, reason: any) => {
                     cleanupHeartbeat();
                     this.metricsCollector.recordConnection(-1);
@@ -2020,6 +2037,13 @@ class DistributedWebSocketServer {
                     const reasonText = reason && reason.toString
                         ? reason.toString('utf8').slice(0, 120)
                         : '';
+                    if (!ownsRegistration()) {
+                        metadata.log.info(
+                            { code, reason: reasonText || undefined },
+                            'Stale socket closed — clientId taken over by a newer connection; skipping disconnect teardown',
+                        );
+                        return;
+                    }
                     metadata.log.info(
                         {
                             code,
@@ -2037,6 +2061,7 @@ class DistributedWebSocketServer {
                     this.metricsCollector.recordConnection(-1);
                     promMetrics.recordConnection(-1);
                     metadata.log.error({ error: error.message }, 'WebSocket error');
+                    if (!ownsRegistration()) return;
                     this.handleClientDisconnect(clientId, clientIP);
                 });
 
