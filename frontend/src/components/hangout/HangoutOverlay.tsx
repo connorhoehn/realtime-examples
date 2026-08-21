@@ -1497,6 +1497,22 @@ export function HangoutOverlay({
     }
   }, [open, outerPhase, startCall]);
 
+  // Reopening onto a STALE failed machine (2026-08-21): when a call
+  // failed and the overlay closed, callState kept the terminal 'failed'
+  // phase — reopening never returned to 'idle', the auto-start effect
+  // above never re-fired, and every subsequent Hangout click logged
+  // "call failed" without a single network request until a full page
+  // reload. failedRef distinguishes this from a failure that happens
+  // WHILE open (where the 8s banner owns the window): the ref is reset
+  // on close, so open + phase 'failed' + ref false ⇒ stale machine —
+  // apply the same endCall reset the Rejoin button uses.
+  useEffect(() => {
+    if (open && outerPhase === 'failed' && !failedRef.current) {
+      console.info('[HangoutOverlay] reopened onto a stale failed call — resetting');
+      void endCall();
+    }
+  }, [open, outerPhase, endCall]);
+
   // User clicked Rejoin from the in-session failed-state banner
   // (hub#1239). Tear down the dead PCs via endCall — the auto-effect
   // above re-fires startCall as soon as outerPhase flips to 'idle',
@@ -1678,13 +1694,16 @@ export function HangoutOverlay({
       // overlay's callId): lobbyName matches and we're in that lobby.
       const callIdMatches = typeof data.callId === 'string' && data.callId === callId;
       const lobbyMatches = typeof data.lobbyName === 'string' && data.lobbyName === lobbyName;
-      // Room mode: persistent rooms have many members; one peer's
-      // `call.ended` for the lobby must NOT kick everyone else. Only
-      // honor callId-match (which in room mode would only fire if
-      // somehow our own callId is echoed — practically a no-op since
-      // each tab generates its own callId). The lobbyName-match path
-      // is the legacy DM signaling; gate it off for rooms.
-      if (isRoom) {
+      // Multi-party lobbies (rooms AND the shared global hangout): one
+      // peer's `call.ended` must NOT kick everyone else. Only honor
+      // callId-match. The lobbyName-match path is strictly the 2-party
+      // DM signaling (`dm:<a>:<b>` lobbies) where "the call ended" is
+      // unambiguous. Before this gate, ANY user (or e2e run) hanging up
+      // in 'global-hangout' broadcast an ended that closed every other
+      // participant's overlay — observed live 2026-08-21: carol/hank
+      // e2e hang-ups repeatedly ended frank's unrelated call.
+      const isDmLobby = typeof lobbyName === 'string' && lobbyName.startsWith('dm:');
+      if (isRoom || !isDmLobby) {
         if (!callIdMatches) return;
       } else if (!callIdMatches && !lobbyMatches) {
         return;
