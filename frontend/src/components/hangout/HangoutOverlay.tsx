@@ -1080,7 +1080,8 @@ function HangoutSessionBody({
     return (
       <ExpandableCallWidget
         title={isRoom ? roomSlug : ringingLabel}
-        subtitle={`${duration} • ${widgetRemote.length + 1} in call`}
+        subtitle={`${widgetRemote.length + 1} in call`}
+        durationSeconds={duration}
         persistKey={`lvs:widget:${lobbyName}`}
         defaultMode="docked"
         onModeChange={onExpandableModeChange}
