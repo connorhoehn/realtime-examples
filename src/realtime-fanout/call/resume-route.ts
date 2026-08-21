@@ -103,9 +103,15 @@ export async function buildResumeList(
     const myClientIds = new Set<string>(
         Array.isArray(myMatches) ? myMatches.map((m) => m.clientId) : [],
     );
-    if (myClientIds.size === 0) return { calls: [] };
 
-    // Candidate callIds = union over my live clients' calls.
+    // Candidate callIds = union over my live clients' calls PLUS the
+    // durable userId index (F2, rm 2026-08-21). The clientId index alone
+    // breaks the refresh journey: the new tab has a NEW clientId whose
+    // reverse-index is empty, so the resume dialog never fired. The
+    // userId index survives the refresh; stale entries in it are
+    // liveness-filtered below (getCall returns null / no other live
+    // participants). Privacy holds — the index only ever contains calls
+    // this user registered into.
     const candidateCallIds = new Set<string>();
     for (const cid of myClientIds) {
         try {
@@ -114,6 +120,20 @@ export async function buildResumeList(
         } catch (err: any) {
             deps.logger.warn?.('[resume-route] getCallIdsByClient failed', {
                 clientId: cid,
+                error: err && err.message,
+            });
+        }
+    }
+    const userIndexStore = deps.stateStore as CallStateStore & {
+        getCallIdsByUser?: (userId: string) => Promise<string[]>;
+    };
+    if (typeof userIndexStore.getCallIdsByUser === 'function') {
+        try {
+            const ids = await userIndexStore.getCallIdsByUser(authedUserId);
+            for (const callId of ids) candidateCallIds.add(callId);
+        } catch (err: any) {
+            deps.logger.warn?.('[resume-route] getCallIdsByUser failed', {
+                userId: authedUserId,
                 error: err && err.message,
             });
         }

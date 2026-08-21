@@ -28,6 +28,7 @@ import { PLATFORM_API_URL } from '../utils/platformApi';
 import { HangoutOverlay } from '../components/hangout/HangoutOverlay';
 import { IncomingCallToast } from '../components/hangout/IncomingCallToast';
 import { ResumeCallController } from '../components/hangout/ResumeCallController';
+import { ActiveCallDiscoveryController } from '../components/hangout/ActiveCallDiscoveryController';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -425,7 +426,7 @@ export function HangoutDomainOverlays() {
   const internal = useContext(HangoutInternalContext);
   if (!internal) throw new Error('HangoutDomainOverlays must be used within <HangoutDomainProvider>');
   const { hangout, closeHangout, openHangout } = internal;
-  const { sendMessage, onMessage } = useWebSocketContext();
+  const { sendMessage, onMessage, connectionState } = useWebSocketContext();
   const { userId, idToken } = useIdentityContext();
   const { toast } = useToast();
 
@@ -482,6 +483,20 @@ export function HangoutDomainOverlays() {
         idToken={idToken}
         userId={userId}
         onMessage={onMessage}
+        openHangout={openHangout}
+        hangoutOpen={hangout.open}
+      />
+
+      {/* F3 — active-call discovery for non-participants. On connect,
+          asks CallService whether the shared lobby has a call running
+          and offers a one-click join via ActiveCallBanner. Covers the
+          journey the toast (live ring) and resume dialog (was a
+          participant) can't: the user arrived after the call started. */}
+      <ActiveCallDiscoveryController
+        connectionState={connectionState}
+        sendMessage={sendMessage}
+        onMessage={onMessage}
+        localUserId={userId}
         openHangout={openHangout}
         hangoutOpen={hangout.open}
       />

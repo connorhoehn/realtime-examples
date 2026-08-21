@@ -39,7 +39,7 @@ function createStubResponse() {
 }
 
 // In-memory CallStateStore stand-in seeded from a plain object literal.
-function makeStateStore(seed = {}) {
+function makeStateStore(seed = {}, userIndex = null) {
     // seed shape: { [callId]: { callerId, lobbyName, targetUserIds,
     //                            participantClientIds, invitedAt, callerName } }
     const calls = new Map(Object.entries(seed));
@@ -68,6 +68,13 @@ function makeStateStore(seed = {}) {
             const ids = clientToCalls.get(clientId);
             return ids ? Array.from(ids) : [];
         },
+        // F2 — optional userId index (rm 2026-08-21). Tests seed it via
+        // the second arg; absent = pre-F2 store shape.
+        ...(userIndex ? {
+            async getCallIdsByUser(userId) {
+                return userIndex[userId] ? Array.from(userIndex[userId]) : [];
+            },
+        } : {}),
         async registerParticipant() {},
         async removeParticipant() { return null; },
         async forgetCall() {},
@@ -250,6 +257,65 @@ describe('buildResumeList', () => {
 // ───────────────────────────────────────────────────────────────────────
 // handleActiveCallsRequest — HTTP shape
 // ───────────────────────────────────────────────────────────────────────
+
+describe('buildResumeList — F2 userId index (resume after refresh)', () => {
+    // The refresh journey: hank was in a 2-tab group call, refreshed, and
+    // reconnected with a NEW clientId (c-hank-new). The clientId
+    // reverse-index knows nothing about c-hank-new — only the durable
+    // userId index still remembers the call.
+    test('finds the call via getCallIdsByUser when the clientId index misses', async () => {
+        const store = makeStateStore({
+            'call-refresh': {
+                callerId: 'alice',
+                callerName: 'Alice',
+                lobbyName: 'global-hangout',
+                targetUserIds: ['hank'],
+                participantClientIds: ['c-alice'],   // hank's old clientId already evicted
+                invitedAt: 1_000,
+            },
+        }, { hank: ['call-refresh'] });
+        const result = await buildResumeList('hank', {
+            stateStore: store,
+            messageRouter: makeMessageRouter({
+                hank: [{ clientId: 'c-hank-new' }],
+                alice: [{ clientId: 'c-alice' }],
+            }),
+            logger: silentLogger(),
+        }, 61_000);
+        expect(result.calls).toHaveLength(1);
+        expect(result.calls[0].callId).toBe('call-refresh');
+        expect(result.calls[0].participantUserIds).toEqual(['alice']);
+        expect(result.calls[0].durationMs).toBe(60_000);
+    });
+
+    test('stale userId-index entries (dead calls) are filtered out', async () => {
+        const store = makeStateStore({}, { hank: ['call-long-gone'] });
+        const result = await buildResumeList('hank', {
+            stateStore: store,
+            messageRouter: makeMessageRouter({ hank: [{ clientId: 'c-hank-new' }] }),
+            logger: silentLogger(),
+        });
+        expect(result).toEqual({ calls: [] });
+    });
+
+    test('works even before the WS identifies (no live clientIds yet)', async () => {
+        const store = makeStateStore({
+            'call-1': {
+                callerId: 'alice',
+                lobbyName: 'global-hangout',
+                targetUserIds: ['hank'],
+                participantClientIds: ['c-alice'],
+                invitedAt: 1_000,
+            },
+        }, { hank: ['call-1'] });
+        const result = await buildResumeList('hank', {
+            stateStore: store,
+            messageRouter: makeMessageRouter({ alice: [{ clientId: 'c-alice' }] }),
+            logger: silentLogger(),
+        });
+        expect(result.calls).toHaveLength(1);
+    });
+});
 
 describe('handleActiveCallsRequest', () => {
     test('returns 200 + { calls: [] } for a user with no active calls', async () => {
