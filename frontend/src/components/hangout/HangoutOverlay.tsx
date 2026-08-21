@@ -358,6 +358,7 @@ function HangoutSessionBody({
   // sessionErrorReportedRef latch.
   useEffect(() => {
     if (phase !== 'failed' || !error) return;
+    console.warn('[HangoutSession] FATAL-AUTO-END', { callId, error: String(error).slice(0, 200) });
     onSessionError?.(error);
     onEnd();
     // Intentional: depend only on `phase` + `error`. onSessionError /

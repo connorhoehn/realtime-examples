@@ -2042,6 +2042,7 @@ class DistributedWebSocketServer {
                             { code, reason: reasonText || undefined },
                             'Stale socket closed — clientId taken over by a newer connection; skipping disconnect teardown',
                         );
+                        this.releaseConnectionSlot(clientIP);
                         return;
                     }
                     metadata.log.info(
@@ -2061,7 +2062,10 @@ class DistributedWebSocketServer {
                     this.metricsCollector.recordConnection(-1);
                     promMetrics.recordConnection(-1);
                     metadata.log.error({ error: error.message }, 'WebSocket error');
-                    if (!ownsRegistration()) return;
+                    if (!ownsRegistration()) {
+                        this.releaseConnectionSlot(clientIP);
+                        return;
+                    }
                     this.handleClientDisconnect(clientId, clientIP);
                 });
 
@@ -2257,7 +2261,13 @@ class DistributedWebSocketServer {
         }
     }
 
-    async handleClientDisconnect(clientId: string, clientIP: string): Promise<void> {
+    /** Per-SOCKET accounting: every accepted upgrade incremented these,
+     *  so every socket close must decrement them EXACTLY once — even
+     *  when the close skips client-registration teardown because a
+     *  newer connection took over the clientId (session restore). The
+     *  takeover-skip previously leaked connectionsByIp until the per-IP
+     *  cap tripped and the gateway 429'd every new WS from that IP. */
+    releaseConnectionSlot(clientIP: string): void {
         this.totalConnections--;
 
         const ipCount = this.connectionsByIp.get(clientIP);
@@ -2268,6 +2278,10 @@ class DistributedWebSocketServer {
                 this.connectionsByIp.set(clientIP, ipCount - 1);
             }
         }
+    }
+
+    async handleClientDisconnect(clientId: string, clientIP: string): Promise<void> {
+        this.releaseConnectionSlot(clientIP);
 
         await withSpan(
             'ws.client.disconnect',
