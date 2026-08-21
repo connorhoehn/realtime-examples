@@ -474,12 +474,20 @@ function HangoutSessionBody({
     };
   }, [sendMessage, callId, identityUserId, lobbyName, targetUserIds, isRoom]);
 
-  // Broadcast a call invite EXACTLY ONCE per call (on first transition to
-  // joined). Other connected sessions filter by callerId and surface a
-  // CallStartedBanner. Receivers can click Join to enter the same lobby.
+  // Broadcast a call invite EXACTLY ONCE per call — at session MOUNT,
+  // not on isJoined. Gating on isJoined meant the callee's phone only
+  // started ringing after the caller finished getUserMedia + WHIP
+  // (3-10s on slow machines) — dead air for the caller, and every
+  // invite-flow e2e spec timed out waiting for a toast that was still
+  // queued behind the caller's own SFU join. Real telephony rings the
+  // callee while the caller connects; findOrCreate lobby semantics make
+  // join order irrelevant. If the caller's join then FAILS (camera
+  // denied), the overlay's close path broadcasts `ended` for this
+  // callId, which drops the callee's toast — ring-then-cancel, the
+  // familiar behavior.
   const invitedRef = useRef(false);
   useEffect(() => {
-    if (!isJoined || invitedRef.current) return;
+    if (invitedRef.current) return;
     // CRITICAL — joiners must not broadcast a new invite. When the
     // callee clicks Join on the IncomingCallToast, their HangoutSession
     // hits isJoined=true and would otherwise re-broadcast `call.invite`
@@ -529,7 +537,7 @@ function HangoutSessionBody({
     } catch (e) {
       console.warn('[HangoutSession] invite send failed', e);
     }
-  }, [isJoined, callId, identityUserId, displayName, sendMessage, lobbyName, isTargeted, targetUserIds, isJoiner, isRoom]);
+  }, [callId, identityUserId, displayName, sendMessage, lobbyName, isTargeted, targetUserIds, isJoiner, isRoom]);
 
   // ----- Participant state sync (display names + screen-share flag) -----
   //
