@@ -95,6 +95,24 @@ export class SfuVerifier {
     }));
   }
 
+  /**
+   * Resolve a lobby to its channel via LVS's authoritative
+   * GET /api/sessions/by-lobby/:lobbyName. Channel NAMES equal the
+   * lobby only for sessions created after 2026-08-21 (853e5dc) —
+   * sessions that predate it (and any explicit-name session) carry a
+   * UUID name, so `channels().find(c => c.name === lobby)` misses.
+   * Returns null when the lobby has no active session.
+   */
+  async channelForLobby(lobbyName: string): Promise<ChannelSummary | null> {
+    const res = await this.fetchRaw(`/api/sessions/by-lobby/${encodeURIComponent(lobbyName)}`);
+    if (res.status === 404 || res.status === 410) return null;
+    if (!res.ok) throw new Error(`channelForLobby(${lobbyName}) ${res.status}: ${await res.text()}`);
+    const body = (await res.json()) as Record<string, unknown>;
+    const arn = String(body.channelArn ?? body.sessionId ?? '');
+    if (!arn) return null;
+    return { arn, name: lobbyName, recordingEnabled: false };
+  }
+
   async getChannel(arn: string): Promise<ChannelState | null> {
     const enc = encodeURIComponent(arn);
     const res = await this.fetchRaw(`/api/channels/${enc}`);

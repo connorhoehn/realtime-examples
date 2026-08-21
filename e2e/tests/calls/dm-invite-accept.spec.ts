@@ -81,9 +81,9 @@ test.describe('calls/dm-invite-accept', () => {
       // negotiate and the SFU's /diagnose endpoint to surface the
       // producers. Poll instead of single-shot to avoid flakes; the
       // assertion bodies still fail if the steady state never converges.
-      const channels = await sfu.channels();
-      const ch = channels.find((c) => c.name === lobbyName);
+      const ch = await sfu.channelForLobby(lobbyName);
       expect(ch, `no SFU channel for lobby ${lobbyName}`).toBeDefined();
+      expect(ch).not.toBeNull();
 
       // Producer establishment in fake-camera headless chromium can take
       // 5-30s after the UI tiles render — WHIP transport setup, ICE
