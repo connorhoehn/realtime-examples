@@ -780,11 +780,35 @@ function HangoutSessionBody({
   //     suffix participant-routing convention is gone in v0.3.0; screen
   //     tracks live on the SAME SessionMember as camera/audio.
   const localScreenSharer = localMember?.screenStream ? localMember : null;
-  const remoteScreenSharer = useMemo(
-    () => remoteMembers.find(m => Boolean(m.screenStream)) ?? null,
-    [remoteMembers],
-  );
+  // F5 — multi-sharer: the old `.find()` spotlighted whichever member
+  // happened to be first in the array. Track share START times and
+  // spotlight the MOST RECENT sharer instead (matches "someone new
+  // started presenting" expectations); everyone else's share stays
+  // available the moment the current one stops.
+  const shareStartRef = useRef<Map<string, number>>(new Map());
+  const remoteScreenSharer = useMemo(() => {
+    const sharers = remoteMembers.filter(m => Boolean(m.screenStream));
+    const starts = shareStartRef.current;
+    const live = new Set(sharers.map(m => m.participantId));
+    for (const id of [...starts.keys()]) if (!live.has(id)) starts.delete(id);
+    let latest: (typeof sharers)[number] | null = null;
+    let latestTs = -1;
+    for (const m of sharers) {
+      let ts = starts.get(m.participantId);
+      if (ts == null) { ts = Date.now(); starts.set(m.participantId, ts); }
+      if (ts >= latestTs) { latestTs = ts; latest = m; }
+    }
+    return latest;
+  }, [remoteMembers]);
   const remoteScreenStream = remoteScreenSharer?.screenStream ?? null;
+  // F5 — attribute the spotlight to the SHARER (the layout otherwise
+  // falls back to the active speaker's name, which is usually a
+  // different person).
+  const spotlightSharerLabel = localScreenSharer
+    ? 'You'
+    : remoteScreenSharer
+      ? (remoteScreenSharer.displayName || safeDisplayName(undefined, remoteScreenSharer.userId))
+      : undefined;
 
   // Local screen-share preview is muted by construction → never blocked
   // by autoplay policy, so bare <StreamVideo> stays. The remote spotlight
@@ -1035,6 +1059,7 @@ function HangoutSessionBody({
             mode="auto"
             activeSpeakerId={activeSpeakerId}
             spotlightContent={spotlightContent}
+            spotlightContentLabel={spotlightSharerLabel}
             fillParent={widgetExpanded}
             pipWidth={widgetExpanded ? 128 : 96}
             filmstripTileWidth={widgetExpanded ? 160 : 128}
@@ -1127,6 +1152,7 @@ function HangoutSessionBody({
               mode="auto"
               activeSpeakerId={activeSpeakerId}
               spotlightContent={spotlightContent}
+              spotlightContentLabel={spotlightSharerLabel}
             />
             <CallingStatusPill
               show={isTargeted && remoteMembers.length === 0 && !calleeAccepted}
