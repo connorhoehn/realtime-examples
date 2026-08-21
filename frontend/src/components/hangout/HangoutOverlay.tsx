@@ -744,11 +744,13 @@ function HangoutSessionBody({
         // this gate the peer stares at frozen video forever. muted video
         // (or no video track) → no videoElement → ParticipantTile avatar.
         const videoTrack = m.tracks.find(t => t.kind === 'video');
-        // No video-track object YET (WHEP warm-up: the stream binds
-        // before the track list refreshes) → keep rendering the stream
-        // so the <video> mounts and frames can start. Once the track
-        // exists, its server-side muted state is authoritative.
-        const cameraOn = videoTrack ? !videoTrack.muted : true;
+        // Key on serverMuted (producer-state envelopes) — NOT `muted`,
+        // which also folds in W3C decoder starvation: a fresh WHEP track
+        // reads muted:true until frames flow, so gating on it hides the
+        // <video> element and deadlocks playback (element never mounts →
+        // frames never start). Only an intentional camera-off drops the
+        // tile to avatar.
+        const cameraOn = !(videoTrack as (typeof videoTrack & { serverMuted?: boolean }) | undefined)?.serverMuted;
         const stream = m.streams[0];
         const name = m.displayName || safeDisplayName(undefined, m.userId);
         // Remote camera tiles are NOT muted (we want audio to play),

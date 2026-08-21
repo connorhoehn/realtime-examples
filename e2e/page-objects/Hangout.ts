@@ -61,9 +61,14 @@ export class Hangout {
     return this.page.getByRole('button', { name: /start audio call/i });
   }
 
-  /** "Accept" / "Join" button on the incoming-call toast. */
+  /** "Accept" / "Join" button on the incoming-call toast. Scoped to the
+   *  toast: a page-level role query collides with the ActiveCallBanner's
+   *  "Join call" (strict-mode multi-match) whenever both affordances
+   *  briefly coexist. */
   get acceptButton(): Locator {
-    return this.page.getByRole('button', { name: /(accept|join|answer)/i });
+    return this.page
+      .locator('[data-testid="incoming-call-toast"]')
+      .getByRole('button', { name: /(accept|join|answer)/i });
   }
 
   /** Hang-up button inside the overlay. */
@@ -121,9 +126,16 @@ export class Hangout {
     await this.overlay.waitFor({ state: 'attached', timeout: 15_000 });
   }
 
-  /** Hangs up and dismisses the overlay. */
+  /** Hangs up and dismisses the overlay. Fail-fast contract: an
+   *  already-closed overlay (test hung up mid-spec, or the call ended)
+   *  is a no-op — the old unconditional click() waited the FULL test
+   *  timeout for a button that no longer exists, turning every passing
+   *  spec with a hangUp-in-finally into a 60s timeout. */
   async hangUp(): Promise<void> {
-    await this.hangUpButton.click();
+    if ((await this.overlay.count()) === 0) return; // already closed
+    await this.hangUpButton.click({ timeout: 5_000 }).catch(() => {
+      // Button vanished between the count and the click — same no-op.
+    });
     await this.overlay.waitFor({ state: 'detached', timeout: 10_000 }).catch(() => {
       // Some flows route the overlay to a "Call ended" terminal state
       // rather than fully unmounting — that's fine.
