@@ -19,6 +19,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { ActiveCallBanner } from '@connorhoehn/ui-components';
+import { useIncomingCalls } from '../../hooks/useIncomingCalls';
 import type { GatewayMessage } from '../../types/gateway';
 
 /** The one broadcast lobby the app's header call button uses. DM and
@@ -66,6 +67,11 @@ export function ActiveCallDiscoveryController({
   hangoutOpen: boolean;
 }) {
   const [activeCall, setActiveCall] = useState<ActiveCallInfo | null>(null);
+  // While an incoming-call toast is ringing, the banner is redundant —
+  // and its "Join call" button sits in the same accessibility tree as
+  // the toast's "Join", which confuses users (and screen readers) with
+  // two join affordances for the same call. Ring wins; banner defers.
+  const { current: ringingInvite } = useIncomingCalls({ onMessage, localUserId });
   // Dismissals are per-callId for the tab's lifetime — a NEW call in the
   // same lobby should re-surface the banner.
   const dismissedRef = useRef<Set<string>>(new Set());
@@ -132,6 +138,7 @@ export function ActiveCallDiscoveryController({
   }, [onMessage, query]);
 
   if (!activeCall || hangoutOpen) return null;
+  if (ringingInvite) return null;
   if (dismissedRef.current.has(activeCall.callId)) return null;
   // I'm already in (or listed in) this call — the resume dialog owns it.
   if (localUserId && activeCall.participantUserIds.includes(localUserId)) return null;

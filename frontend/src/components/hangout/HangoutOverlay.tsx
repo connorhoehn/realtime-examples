@@ -744,7 +744,11 @@ function HangoutSessionBody({
         // this gate the peer stares at frozen video forever. muted video
         // (or no video track) → no videoElement → ParticipantTile avatar.
         const videoTrack = m.tracks.find(t => t.kind === 'video');
-        const cameraOn = Boolean(videoTrack) && !videoTrack!.muted;
+        // No video-track object YET (WHEP warm-up: the stream binds
+        // before the track list refreshes) → keep rendering the stream
+        // so the <video> mounts and frames can start. Once the track
+        // exists, its server-side muted state is authoritative.
+        const cameraOn = videoTrack ? !videoTrack.muted : true;
         const stream = m.streams[0];
         const name = m.displayName || safeDisplayName(undefined, m.userId);
         // Remote camera tiles are NOT muted (we want audio to play),
