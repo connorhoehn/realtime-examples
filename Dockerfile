@@ -210,7 +210,7 @@ RUN --mount=type=ssh npm install --legacy-peer-deps --ignore-scripts --no-packag
 # — needed only for tsc to resolve them under moduleResolution=Node16.
 # --no-package-lock prevents npm from re-resolving the github: deps from the
 # first install (lockfile interaction with --no-save corrupts the tree).
-RUN --mount=type=ssh npm install --no-save --no-package-lock --ignore-scripts \
+RUN --mount=type=ssh npm install --no-save --no-package-lock --legacy-peer-deps --ignore-scripts \
       typescript@5.9.3 \
       @types/node@22.7.9 \
       @types/ws@^8.18.1 \
