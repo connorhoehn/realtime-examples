@@ -203,14 +203,14 @@ COPY src/package*.json ./
 # the workaround is a fresh install with no lockfile. node_modules
 # resolves correctly without the lockfile write. 2026-06-08 workaround;
 # safe to remove if/when the Docker image bumps to npm 11+.
-RUN --mount=type=ssh npm install --legacy-peer-deps --ignore-scripts --no-package-lock
+RUN --mount=type=ssh --mount=type=cache,target=/root/.npm npm install --legacy-peer-deps --ignore-scripts --no-package-lock
 # Compile-only devDeps — not added to src/package.json so they don't bloat
 # the runtime install. Pinned to root package.json versions. Includes the
 # transitive deps that src/ imports but doesn't declare (pino, opentelemetry)
 # — needed only for tsc to resolve them under moduleResolution=Node16.
 # --no-package-lock prevents npm from re-resolving the github: deps from the
 # first install (lockfile interaction with --no-save corrupts the tree).
-RUN --mount=type=ssh npm install --no-save --no-package-lock --legacy-peer-deps --ignore-scripts \
+RUN --mount=type=ssh --mount=type=cache,target=/root/.npm npm install --no-save --no-package-lock --legacy-peer-deps --ignore-scripts \
       typescript@5.9.3 \
       @types/node@22.7.9 \
       @types/ws@^8.18.1 \
@@ -243,7 +243,7 @@ COPY src/package*.json ./
 # Runtime install — same github: pins, prod-only. SSH agent forwarding
 # required (distributed-core is a private repo).
 # --no-package-lock: same npm 10.x bug as the server-build stage.
-RUN --mount=type=ssh npm install --only=production --legacy-peer-deps --ignore-scripts --no-package-lock && npm cache clean --force
+RUN --mount=type=ssh --mount=type=cache,target=/root/.npm npm install --only=production --legacy-peer-deps --ignore-scripts --no-package-lock
 # Flatten compiled dist/ into /app so server.js lives at /app/server.js
 # (matches src/package.json "main" and the CMD below).
 COPY --from=server-build /app/dist/ ./
