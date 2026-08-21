@@ -759,6 +759,29 @@ class NodeManager {
     if (!this.redis) return [];
     if (!Array.isArray(userIds) || userIds.length === 0) return [];
     const out: Array<{ userId: string; clientId: string; nodeId: string }> = [];
+    // EKS finding #7 companion (2026-08-21): entries whose owning node is
+    // DEAD (pod replaced without graceful shutdown — image rebuilds,
+    // OOMs) leaked forever and inflated delivery plans with ghost
+    // recipients ("delivered" into the void while real clients missed
+    // the cap on planned sends). Same lazy-reap contract as
+    // _filterLiveNodes: heartbeat-missing ⇒ drop the entry + hDel it;
+    // fail OPEN on heartbeat read errors. Per-call memo keeps this to
+    // one EXISTS per distinct nodeId.
+    const aliveByNode = new Map<string, boolean>();
+    const isNodeAlive = async (nodeId: string): Promise<boolean> => {
+      if (nodeId === this.nodeId) return true;
+      const cached = aliveByNode.get(nodeId);
+      if (cached !== undefined) return cached;
+      let alive = true;
+      try {
+        const exists = await this.redis.exists(this.keys.nodeHeartbeat(nodeId));
+        alive = Number(exists) > 0;
+      } catch (_err) {
+        alive = true; // fail open — a Redis blip must never mass-drop
+      }
+      aliveByNode.set(nodeId, alive);
+      return alive;
+    };
     for (const userId of userIds) {
       if (typeof userId !== 'string' || userId.length === 0) continue;
       try {
@@ -767,9 +790,18 @@ class NodeManager {
         );
         if (!entries) continue;
         for (const [clientId, nodeId] of Object.entries(entries)) {
-          if (typeof clientId === 'string' && typeof nodeId === 'string') {
-            out.push({ userId, clientId, nodeId });
+          if (typeof clientId !== 'string' || typeof nodeId !== 'string') continue;
+          if (!(await isNodeAlive(nodeId))) {
+            // Ghost entry from a dead pod — reap, don't return.
+            try {
+              await this.redis.hDel(this.keys.userClients(userId), clientId);
+              this.logger.info('Reaped ghost user→client entry (owning node dead)', {
+                userId, clientId, nodeId,
+              });
+            } catch (_err) { /* retried on next read */ }
+            continue;
           }
+          out.push({ userId, clientId, nodeId });
         }
       } catch (error: any) {
         this.logger.error('Failed to read user→client mapping', {
