@@ -203,7 +203,7 @@ COPY src/package*.json ./
 # the workaround is a fresh install with no lockfile. node_modules
 # resolves correctly without the lockfile write. 2026-06-08 workaround;
 # safe to remove if/when the Docker image bumps to npm 11+.
-RUN --mount=type=ssh npm install --ignore-scripts --no-package-lock
+RUN --mount=type=ssh npm install --legacy-peer-deps --ignore-scripts --no-package-lock
 # Compile-only devDeps — not added to src/package.json so they don't bloat
 # the runtime install. Pinned to root package.json versions. Includes the
 # transitive deps that src/ imports but doesn't declare (pino, opentelemetry)
@@ -243,7 +243,7 @@ COPY src/package*.json ./
 # Runtime install — same github: pins, prod-only. SSH agent forwarding
 # required (distributed-core is a private repo).
 # --no-package-lock: same npm 10.x bug as the server-build stage.
-RUN --mount=type=ssh npm install --only=production --ignore-scripts --no-package-lock && npm cache clean --force
+RUN --mount=type=ssh npm install --only=production --legacy-peer-deps --ignore-scripts --no-package-lock && npm cache clean --force
 # Flatten compiled dist/ into /app so server.js lives at /app/server.js
 # (matches src/package.json "main" and the CMD below).
 COPY --from=server-build /app/dist/ ./
