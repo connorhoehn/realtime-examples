@@ -38,6 +38,19 @@ test.describe('calls/whip-permission-denied', () => {
     });
     try {
       const page = await context.newPage();
+      // The suite launches chromium with --use-fake-ui-for-media-stream,
+      // which auto-grants getUserMedia regardless of context permissions
+      // — the denial this spec exists to exercise never happened and the
+      // session just joined. Force the real failure mode.
+      await page.addInitScript(() => {
+        const deny = () => Promise.reject(
+          new DOMException('Permission denied', 'NotAllowedError'),
+        );
+        if (navigator.mediaDevices) {
+          navigator.mediaDevices.getUserMedia = deny;
+          navigator.mediaDevices.getDisplayMedia = deny;
+        }
+      });
       await page.goto(`${BASE_URL}/?as=hank`);
       // Wait for the app shell to mount — same readiness gate as the
       // standard fixture but inlined since we built the context here.

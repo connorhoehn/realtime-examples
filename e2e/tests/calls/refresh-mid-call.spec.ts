@@ -52,20 +52,6 @@ test.describe('calls/refresh-mid-call', () => {
       //   - ActiveCallBanner (F3 — call still live in the lobby)
       //   - the overlay restored directly
       //   - incoming-call toast (replayActiveInvitesForUser, unanswered)
-      // TEMP DIAG — what does the resume endpoint actually say for carol?
-      const diag = await pair.b.page.evaluate(async () => {
-        try {
-          const raw = sessionStorage.getItem('dev_identity');
-          const id = raw ? JSON.parse(raw) : null;
-          if (!id?.token) return { err: 'no dev identity' };
-          const r = await fetch('http://localhost:18080/api/calls/active', {
-            headers: { Authorization: `Bearer ${id.token}` },
-          });
-          return { status: r.status, body: await r.text() };
-        } catch (e) { return { err: String(e) }; }
-      });
-      console.log('DIAG /api/calls/active →', JSON.stringify(diag).slice(0, 400));
-
       const rejoinAffordance = pair.b.page.locator(
         '[data-testid="resume-call-dialog"], [data-testid="active-call-banner"], [data-testid="hangout-overlay"], [role="dialog"][aria-label*="hangout" i], [data-testid="incoming-call-toast"], [aria-label*="incoming call" i]'
       );

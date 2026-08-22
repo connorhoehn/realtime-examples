@@ -216,6 +216,11 @@ export function IncomingCallToast({ onMessage, sendMessage, localUserId, onJoin 
       className="fixed right-4 top-4 z-[10000] max-w-[360px]"
     >
       <CallStartedBanner
+        // Key by callId: the banner keeps internal visible=false state
+        // after a dismiss, so WITHOUT a remount the next queued invite
+        // renders an empty toast shell (wrapper attrs but no buttons) —
+        // the FIFO queue looked broken to users and e2e alike.
+        key={current.callId}
         callerName={current.callerName}
         // 'calling' for targeted 1:1 invites; 'started' for ambient
         // broadcast hangouts. Same banner component, different copy.

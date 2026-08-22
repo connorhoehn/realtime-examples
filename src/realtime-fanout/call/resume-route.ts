@@ -53,7 +53,13 @@ export interface ResumeMessageRouterLike {
 
 export interface ResumeRouteDeps {
     stateStore: CallStateStore | null;
-    messageRouter: ResumeMessageRouterLike | null;
+    messageRouter: (ResumeMessageRouterLike & {
+        /** Optional local clientId → userId reverse lookup. Used when a
+         *  BROADCAST call (no targetUserIds) leaves the identity-based
+         *  resolution empty — without it, the resume dialog rendered
+         *  with zero participant chips for broadcast calls. */
+        getUserIdForClient?(clientId: string): string | null;
+    }) | null;
     logger: {
         debug?: (...args: any[]) => void;
         info?: (...args: any[]) => void;
@@ -192,6 +198,26 @@ export async function buildResumeList(
                 callId,
                 error: err && err.message,
             });
+        }
+
+        // Broadcast calls carry no targetUserIds, so the identity-based
+        // resolution above comes back empty — reverse-map the live other
+        // clientIds directly when the router can.
+        if (participantUserIds.length === 0
+            && typeof deps.messageRouter.getUserIdForClient === 'function') {
+            const seen = new Set<string>();
+            for (const cid of otherClientIds) {
+                try {
+                    const uid = deps.messageRouter.getUserIdForClient(cid);
+                    if (uid && uid !== authedUserId && !seen.has(uid)) {
+                        seen.add(uid);
+                        participantUserIds.push(uid);
+                        participantNames.push(
+                            uid === view.callerId && view.callerName ? view.callerName : uid,
+                        );
+                    }
+                } catch { /* best-effort */ }
+            }
         }
 
         // Fall back to whatever userId we can scrape — never let the dialog
