@@ -1,5 +1,5 @@
 # Minimal RealtimeChannel CR for end-to-end smoke testing the
-# dc-k8s-operator → ControlPlaneChannel → websocket-gateway round-trip.
+# dc-k8s-operator → ControlPlaneChannel → realtime-examples round-trip.
 #
 # Apply with:  kubectl apply -f examples/crds/smoke-test-channel.yaml
 # See runbook: docs/runbooks/deploy-realtimechannel.md

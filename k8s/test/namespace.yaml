@@ -3,5 +3,5 @@ kind: Namespace
 metadata:
   name: wsg-test
   labels:
-    app.kubernetes.io/part-of: websocket-gateway
+    app.kubernetes.io/part-of: realtime-examples
     purpose: image-validation

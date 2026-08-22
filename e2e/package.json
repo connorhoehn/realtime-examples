@@ -1,8 +1,8 @@
 {
-  "name": "@connorhoehn/websocket-gateway-e2e",
+  "name": "@connorhoehn/realtime-examples-e2e",
   "version": "0.1.0",
   "private": true,
-  "description": "End-to-end Playwright suite for the websocket-gateway local Tilt cluster (gateway + frontend + platform-api + LVS). Multi-user contexts, fake camera/screen capture, real services — no service mocks.",
+  "description": "End-to-end Playwright suite for the realtime-examples local Tilt cluster (gateway + frontend + platform-api + LVS). Multi-user contexts, fake camera/screen capture, real services \u2014 no service mocks.",
   "scripts": {
     "test": "playwright test",
     "test:headed": "playwright test --headed",

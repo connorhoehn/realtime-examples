@@ -47,7 +47,7 @@ import { signEnvelope, SERVICE_AUTH_HEADER } from '@connorhoehn/service-runtime'
 const SERVICE_AUTH_SECRET: string | undefined =
   (process.env.SERVICE_AUTH_SECRET || '').trim() || undefined;
 const SERVICE_AUTH_SERVICE_ID: string =
-  (process.env.SERVICE_AUTH_SERVICE_ID || '').trim() || 'websocket-gateway';
+  (process.env.SERVICE_AUTH_SERVICE_ID || '').trim() || 'realtime-examples';
 
 function buildAuthHeaders(bodyStr: string): Record<string, string> {
   if (!SERVICE_AUTH_SECRET) return {};

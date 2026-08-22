@@ -1,5 +1,5 @@
 {{- if .Values.platformApi.enabled }}
-{{- include "websocket-gateway.deployment" (dict
+{{- include "realtime-examples.deployment" (dict
   "root" .
   "name" "platform-api"
   "component" "platform-api"

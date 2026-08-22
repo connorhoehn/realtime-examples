@@ -41,7 +41,7 @@ export function createAlarms(
     namespace: 'WebSocketGateway',
     metricName: 'ConnectionFailures',
     dimensionsMap: {
-      ServiceName: 'websocket-gateway',
+      ServiceName: 'realtime-examples',
     },
     statistic: 'Sum',
     period: Duration.minutes(1),
@@ -63,7 +63,7 @@ export function createAlarms(
     namespace: 'WebSocketGateway',
     metricName: 'AuthorizationDenials',
     dimensionsMap: {
-      ServiceName: 'websocket-gateway',
+      ServiceName: 'realtime-examples',
     },
     statistic: 'Sum',
     period: Duration.minutes(1),

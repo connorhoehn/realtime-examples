@@ -1,10 +1,10 @@
 apiVersion: v1
 kind: Service
 metadata:
-  name: {{ include "websocket-gateway.fullname" . }}-gateway
+  name: {{ include "realtime-examples.fullname" . }}-gateway
   namespace: {{ .Release.Namespace }}
   labels:
-    {{- include "websocket-gateway.labels" . | nindent 4 }}
+    {{- include "realtime-examples.labels" . | nindent 4 }}
     app.kubernetes.io/component: gateway
 spec:
   type: ClusterIP
@@ -14,5 +14,5 @@ spec:
       protocol: TCP
       name: http
   selector:
-    {{- include "websocket-gateway.selectorLabels" . | nindent 4 }}
+    {{- include "realtime-examples.selectorLabels" . | nindent 4 }}
     app.kubernetes.io/component: gateway

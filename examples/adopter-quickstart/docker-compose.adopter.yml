@@ -1,12 +1,12 @@
 # =============================================================================
-# ADOPTER QUICKSTART — one-command local websocket-gateway stack.
+# ADOPTER QUICKSTART — one-command local realtime-examples stack.
 # =============================================================================
 #
 # Boots everything a NEW app needs to "point at a gateway":
 #   • redis           — pub/sub fan-out backbone
 #   • dynamodb        — local DDB substrate (CRDT snapshots, chat history)
 #   • ddb-init        — auto-creates the DDB tables (runs k8s/scripts/init-dynamodb.sh)
-#   • websocket-gateway — the realtime WS backend
+#   • realtime-examples — the realtime WS backend
 #
 # Your app then connects at:   ws://localhost:8080
 #
@@ -32,7 +32,7 @@
 #     docker compose -f docker-compose.adopter.yml build
 #
 # To use a published image instead, set GATEWAY_IMAGE and skip the build:
-#   GATEWAY_IMAGE=<registry>/websocket-gateway:<tag> \
+#   GATEWAY_IMAGE=<registry>/realtime-examples:<tag> \
 #     docker compose -f docker-compose.adopter.yml up
 
 services:
@@ -96,10 +96,10 @@ services:
 
   # ── Gateway ──────────────────────────────────────────────────────────────────
 
-  websocket-gateway:
+  realtime-examples:
     # Build the backend-only image from this repo. Override with GATEWAY_IMAGE
     # to use a pre-built/published image and skip the build entirely.
-    image: ${GATEWAY_IMAGE:-websocket-gateway:adopter-local}
+    image: ${GATEWAY_IMAGE:-realtime-examples:adopter-local}
     build:
       # Build context is the repo root (two levels up from this file).
       context: ../..
@@ -109,7 +109,7 @@ services:
         FRONTEND_STAGE: frontend-none
       ssh:
         - default
-    container_name: adopter-websocket-gateway
+    container_name: adopter-realtime-examples
     ports:
       - "8080:8080"
     environment:

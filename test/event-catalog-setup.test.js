@@ -73,7 +73,7 @@ describe('event-catalog-setup.start', () => {
         const cfg = getLastConfig();
         expect(cfg.redis.url).toBe('redis://localhost:6379');
         expect(cfg.registryUrl).toBe('http://catalog:3010');
-        expect(cfg.serviceName).toBe('websocket-gateway');
+        expect(cfg.serviceName).toBe('realtime-examples');
 
         await shutdown();
         expect(calls.disconnect).toBe(1);

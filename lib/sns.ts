@@ -5,7 +5,7 @@ import { Construct } from 'constructs';
 export function createAlarmTopic(scope: Construct, email?: string): sns.Topic {
   const topic = new sns.Topic(scope, 'AlarmTopic', {
     displayName: 'WebSocket Gateway Alarms',
-    topicName: 'websocket-gateway-alarms',
+    topicName: 'realtime-examples-alarms',
   });
 
   // Add email subscription if provided

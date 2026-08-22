@@ -1,5 +1,5 @@
 /**
- * Structured JSON logger (pino) for the websocket-gateway service.
+ * Structured JSON logger (pino) for the realtime-examples service.
  *
  * Thin wrapper around `@connorhoehn/service-runtime`'s `createLogger`
  * so the gateway shares the platform-wide pino-pretty dev-mode + ISO

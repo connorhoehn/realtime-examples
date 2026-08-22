@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/hoehn/websocket-gateway/schemas/pipeline.schema.json",
+  "$id": "https://github.com/hoehn/realtime-examples/schemas/pipeline.schema.json",
   "title": "PipelineDefinition",
   "description": "Standalone JSON Schema (Draft 2020-12) for a pipeline definition. Authoritative source of shape is frontend/src/types/pipeline.ts — keep in sync per TYPES_SYNC.md. Usable outside an OpenAPI context (e.g. for importPipelineJSON input validation).",
   "type": "object",

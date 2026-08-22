@@ -61,7 +61,7 @@ interface EventCatalogStartResult {
  * @param options.redisUrl   redis URL (required when enabled)
  * @param options.registryUrl EVENT_CATALOG_URL — remote registry endpoint
  * @param options.messageQueueUrl MESSAGE_QUEUE_URL — durable transport (signal-only producers may stub)
- * @param options.serviceName default 'websocket-gateway'
+ * @param options.serviceName default 'realtime-examples'
  * @param options.logger
  * @param options._catalogFactory test seam — returns an EventCatalog-shaped instance
  *
@@ -71,7 +71,7 @@ async function start({
     redisUrl,
     registryUrl,
     messageQueueUrl,
-    serviceName = 'websocket-gateway',
+    serviceName = 'realtime-examples',
     logger,
     _catalogFactory,
 }: EventCatalogStartOptions): Promise<EventCatalogStartResult> {

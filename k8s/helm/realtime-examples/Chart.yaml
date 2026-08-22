@@ -1,7 +1,7 @@
 apiVersion: v2
-name: websocket-gateway
+name: realtime-examples
 description: Real-time collaborative document editing platform
 type: application
 version: 0.1.0
 appVersion: "2.0.0"
-# Deploys to namespace: websocket-gateway (set by Tiltfile k8s_namespace directive)
+# Deploys to namespace: realtime-examples (set by Tiltfile k8s_namespace directive)

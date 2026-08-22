@@ -1,11 +1,11 @@
 {
-  "name": "websocker_gateway",
+  "name": "realtime-examples",
   "version": "0.1.0",
   "engines": {
     "node": ">=20"
   },
   "bin": {
-    "websocker_gateway": "bin/websocker_gateway.js"
+    "realtime-examples": "bin/realtime-examples.js"
   },
   "scripts": {
     "dev": "concurrently -n gw,ui -c green,magenta \"REDIS_ENDPOINT=localhost LOCALSTACK_ENDPOINT=http://localhost:8000 SKIP_AUTH=true AWS_REGION=us-east-1 COGNITO_REGION=us-east-1 COGNITO_USER_POOL_ID=us-east-1_localdev000 ts-node --project tsconfig.server.json src/server.ts\" \"cd frontend && npm run dev\"",

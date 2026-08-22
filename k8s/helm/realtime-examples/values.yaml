@@ -1,11 +1,11 @@
 # Default values for LOCAL development.
 # This is a YAML-formatted file.
-# Namespace: websocket-gateway (set via Tiltfile k8s_namespace directive)
+# Namespace: realtime-examples (set via Tiltfile k8s_namespace directive)
 
 gateway:
   replicaCount: 1
   image:
-    repository: websocket-gateway
+    repository: realtime-examples
     tag: latest
     pullPolicy: Never
   port: 8080
@@ -93,7 +93,7 @@ gateway:
     # pods must share the same string for header verification to succeed.
     # Override per-environment via values-production.yaml / a Secret.
     SERVICE_AUTH_SECRET: "local-dev-service-auth-secret"
-    SERVICE_AUTH_SERVICE_ID: "websocket-gateway"
+    SERVICE_AUTH_SERVICE_ID: "realtime-examples"
   extraVolumes: []
   extraVolumeMounts:
     - name: aws-creds
@@ -210,7 +210,7 @@ dynamodb:
 #
 # To stamp N cells: deploy N separate releases in N namespaces, each with a
 # distinct cellId overlay (values-cell-a.yaml / values-cell-b.yaml). Because
-# the chart names all resources off `websocket-gateway.fullname` (release-name
+# the chart names all resources off `realtime-examples.fullname` (release-name
 # based), each release gets its own fullname-prefixed redis + dynamodb — the
 # isolation is automatic. See the cell overlays for exact deploy commands.
 cell:

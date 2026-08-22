@@ -34,7 +34,7 @@ import type { GatewayMessage, PipelineEventFrame } from '../../../types/gateway'
 // ---------------------------------------------------------------------------
 //
 // distributed-core publishes the canonical event `pipeline:run:resume-from-step`
-// on its EventBus. The websocket-gateway's `mapBusEventToWireEvent` performs a
+// on its EventBus. The realtime-examples's `mapBusEventToWireEvent` performs a
 // naïve `:` → `.` substitution, which yields the kebab-form
 // `pipeline.run.resume-from-step` — a name the frontend's PipelineEventMap
 // does NOT recognise directly.

@@ -33,7 +33,7 @@ dev-detached: ## Start local development environment in background
 
 .PHONY: dev-logs
 dev-logs: ## Show logs from local development environment
-	docker compose logs -f websocket-gateway
+	docker compose logs -f realtime-examples
 
 .PHONY: dev-stop
 dev-stop: ## Stop local development environment
@@ -47,7 +47,7 @@ dev-clean: ## Stop and remove all containers, networks, and volumes
 # Building
 .PHONY: build
 build: ## Build Docker image locally
-	docker build -t websocket-gateway:latest .
+	docker build -t realtime-examples:latest .
 
 .PHONY: install
 install: ## Install dependencies

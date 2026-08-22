@@ -9,7 +9,7 @@ export interface CognitoResources {
 
 export function createCognito(scope: Construct): CognitoResources {
   const userPool = new UserPool(scope, 'UserPool', {
-    userPoolName: 'websocket-gateway-users',
+    userPoolName: 'realtime-examples-users',
     selfSignUpEnabled: false,
     signInAliases: { email: true },
     autoVerify: { email: true },

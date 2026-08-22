@@ -56,7 +56,7 @@ fi
 
 if [[ ! -d "$DC_OPERATOR_ROOT" ]]; then
   echo "ERROR: dc-k8s-operator not found at: $DC_OPERATOR_ROOT" >&2
-  echo "  Clone it as a sibling of websocket-gateway." >&2
+  echo "  Clone it as a sibling of realtime-examples." >&2
   exit 1
 fi
 
@@ -81,7 +81,7 @@ fi
 # Ensure the gateway is compiled. `npm run build` (tsc --project
 # tsconfig.server.json, outDir=dist) emits dist/server.js, which the Jest layer
 # spawns as `node dist/server.js`. Always rebuild so the binary matches HEAD.
-echo "Building websocket-gateway (tsc → dist/)..." >&2
+echo "Building realtime-examples (tsc → dist/)..." >&2
 (cd "$PROJECT_ROOT" && npm run build)
 if [[ ! -f "$PROJECT_ROOT/dist/server.js" ]]; then
   echo "ERROR: gateway entry not found after build: $PROJECT_ROOT/dist/server.js" >&2

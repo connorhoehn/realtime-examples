@@ -1,7 +1,7 @@
 // e2e/verifiers/redisVerifier.ts
 //
 // Assertions on Redis state shared between gateway + LVS SFU. Local Tilt
-// exposes the wsg-websocket-gateway-redis pod on host port 16379 (see
+// exposes the wsg-realtime-examples-redis pod on host port 16379 (see
 // Tiltfile HOST_PORT_REDIS). Both services point at the same Redis so
 // that quota counters (LVS) and room/cross-node hashes (gateway) live
 // in one namespace.

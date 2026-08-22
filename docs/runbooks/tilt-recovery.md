@@ -43,12 +43,12 @@ tilt trigger lvs-sfu
 **Fix (most reliable):** Force-delete the SFU pod once. The replacement gets fresh iptables + conntrack.
 
 ```bash
-kubectl delete pod -n websocket-gateway -l app=lvs-sfu
+kubectl delete pod -n realtime-examples -l app=lvs-sfu
 # Wait for the new pod to be Ready (~30s)
-kubectl wait -n websocket-gateway --for=condition=Ready pod -l app=lvs-sfu --timeout=60s
+kubectl wait -n realtime-examples --for=condition=Ready pod -l app=lvs-sfu --timeout=60s
 # Confirm mediasoup is bound on UDP 40000 inside the pod
-POD=$(kubectl get pods -n websocket-gateway -l app=lvs-sfu -o jsonpath='{.items[0].metadata.name}')
-kubectl exec -n websocket-gateway "$POD" -- sh -c 'cat /proc/net/udp | awk "NR>1 { printf \"%d\\n\", (\"0x\" substr(\$2, index(\$2,\":\")+1)) + 0 }" | sort -un | grep 40000'
+POD=$(kubectl get pods -n realtime-examples -l app=lvs-sfu -o jsonpath='{.items[0].metadata.name}')
+kubectl exec -n realtime-examples "$POD" -- sh -c 'cat /proc/net/udp | awk "NR>1 { printf \"%d\\n\", (\"0x\" substr(\$2, index(\$2,\":\")+1)) + 0 }" | sort -un | grep 40000'
 # Expect output: 40000
 ```
 
@@ -65,7 +65,7 @@ lsof -iTCP:3901 -sTCP:LISTEN     # expect: tilt <pid> ... localhost:nimsh (LISTE
 # Re-trigger the resource (clean reconnect of the kubectl port-forward)
 tilt trigger lvs-sfu
 # If still broken, the underlying pod may need a kick
-kubectl delete pod -n websocket-gateway -l app=lvs-sfu
+kubectl delete pod -n realtime-examples -l app=lvs-sfu
 ```
 
 ## §4 — `MEDIASOUP_ANNOUNCED_IP` mismatch (colima IP drift)
@@ -105,7 +105,7 @@ Use these only when nothing else helps — each loses state.
 ### Full SFU reset
 ```bash
 # Delete all SFU resources; let Tilt re-deploy on next sync
-kubectl delete pods,replicasets -n websocket-gateway -l app=lvs-sfu
+kubectl delete pods,replicasets -n realtime-examples -l app=lvs-sfu
 tilt trigger lvs-sfu
 ```
 

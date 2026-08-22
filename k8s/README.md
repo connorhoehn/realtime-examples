@@ -48,23 +48,23 @@ tilt down                   # Tears down K8s resources
 Test CRDT sync across multiple gateway pods:
 
 ```bash
-tilt up -- --values k8s/helm/websocket-gateway/values-multi-replica.yaml
+tilt up -- --values k8s/helm/realtime-examples/values-multi-replica.yaml
 ```
 
 ## Manual Helm Commands
 
 ```bash
 # Install
-helm install wsg k8s/helm/websocket-gateway -f k8s/helm/websocket-gateway/values-local.yaml
+helm install wsg k8s/helm/realtime-examples -f k8s/helm/realtime-examples/values-local.yaml
 
 # Upgrade
-helm upgrade wsg k8s/helm/websocket-gateway -f k8s/helm/websocket-gateway/values-local.yaml
+helm upgrade wsg k8s/helm/realtime-examples -f k8s/helm/realtime-examples/values-local.yaml
 
 # Uninstall
 helm uninstall wsg
 
 # Template (dry-run to see generated YAML)
-helm template wsg k8s/helm/websocket-gateway -f k8s/helm/websocket-gateway/values-local.yaml
+helm template wsg k8s/helm/realtime-examples -f k8s/helm/realtime-examples/values-local.yaml
 ```
 
 ## Troubleshooting

@@ -7,7 +7,7 @@
 #
 # Tilt picks this file up automatically when $AGENT_HUB_ROOT/.shared-services.json
 # exists (wired in α-4 / hub#101). Use directly with helm:
-#   helm template wsg k8s/helm/websocket-gateway -f values-shared-local.yaml
+#   helm template wsg k8s/helm/realtime-examples -f values-shared-local.yaml
 
 sharedServices:
   enabled: true

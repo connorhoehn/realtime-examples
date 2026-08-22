@@ -2,7 +2,7 @@
 
 This runbook walks through deploying a `platform.connorhoehn.dev/v1alpha1`
 `RealtimeChannel` custom resource in a local colima/k3s cluster and validating
-the operator → ControlPlaneChannel → websocket-gateway round-trip.
+the operator → ControlPlaneChannel → realtime-examples round-trip.
 
 Status as of 2026-05-25: the platform is **plumbed but not wire-clean**. The
 runbook documents the known blockers; see "Wire bugs" at the bottom.
@@ -13,9 +13,9 @@ runbook documents the known blockers; see "Wire bugs" at the bottom.
   `colima`)
 - `dc-k8s-operator` repo cloned at `../dc-k8s-operator`
 - `distributed-core` repo cloned at `../distributed-core`
-- websocket-gateway running in namespace `websocket-gateway` (Tilt-managed)
-- Redis reachable in-cluster at `wsg-websocket-gateway-redis.websocket-gateway.svc.cluster.local:6379`
-- DynamoDB-local reachable at `wsg-websocket-gateway-dynamodb.websocket-gateway.svc.cluster.local:8000`
+- realtime-examples running in namespace `realtime-examples` (Tilt-managed)
+- Redis reachable in-cluster at `wsg-realtime-examples-redis.realtime-examples.svc.cluster.local:6379`
+- DynamoDB-local reachable at `wsg-realtime-examples-dynamodb.realtime-examples.svc.cluster.local:8000`
 
 ## 1. Install the CRDs
 
@@ -96,9 +96,9 @@ exist on the default operator pod.
 
 ```bash
 kubectl set env deploy/dc-operator-distributed-core-operator -n dcore-system \
-  REDIS_URL=redis://wsg-websocket-gateway-redis.websocket-gateway.svc.cluster.local:6379 \
+  REDIS_URL=redis://wsg-realtime-examples-redis.realtime-examples.svc.cluster.local:6379 \
   EVENT_CATALOG_URL=http://event-catalog:4000 \
-  DYNAMODB_ENDPOINT=http://wsg-websocket-gateway-dynamodb.websocket-gateway.svc.cluster.local:8000 \
+  DYNAMODB_ENDPOINT=http://wsg-realtime-examples-dynamodb.realtime-examples.svc.cluster.local:8000 \
   INFRA_DRY_RUN=true \
   AWS_REGION=us-east-1 AWS_ACCESS_KEY_ID=local AWS_SECRET_ACCESS_KEY=local
 
@@ -236,7 +236,7 @@ chart 0.30.0 (which has the rules — see step 3 inline patch as workaround).
 ### #4 Informers are namespace-scoped to operator's own namespace — severity 5
 
 `cmd/operator.ts:204-239` wires all feature CRD informers to
-`OPERATOR_NAMESPACE` (default `dcore-system`). A CR in `websocket-gateway`
+`OPERATOR_NAMESPACE` (default `dcore-system`). A CR in `realtime-examples`
 namespace is silently ignored — no logs, no events, just no reconcile.
 
 Fix options:
@@ -275,7 +275,7 @@ Fix: use `patchNamespacedCustomObjectStatus` and `applier.applyStatus()`.
 
 ### #8 Gateway's redis client doesn't support psubscribe — severity 5 (BLOCKER)
 
-`websocket-gateway` pins `redis@^4.6.0` (currently resolved to 4.7.1).
+`realtime-examples` pins `redis@^4.6.0` (currently resolved to 4.7.1).
 `distributed-core/RedisPubSubManager.subscribePattern()` requires `psubscribe`
 which doesn't exist on redis@4. The gateway logs at startup:
 

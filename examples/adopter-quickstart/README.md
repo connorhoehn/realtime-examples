@@ -1,7 +1,7 @@
 # Adopter quickstart — one-command local gateway
 
 > **Step 0 of "stitch chat into a new app in 30 min".**
-> Boots a complete local websocket-gateway stack so your new app can just
+> Boots a complete local realtime-examples stack so your new app can just
 > *point at a gateway* — no Tilt, no shared-services, no `DDB_TABLE_PREFIX`.
 
 This stack runs:
@@ -11,7 +11,7 @@ This stack runs:
 | `redis`              | pub/sub fan-out backbone                  | `6379`    |
 | `dynamodb`           | local DDB substrate (CRDT, chat history)  | `8000`    |
 | `ddb-init`           | auto-creates DDB tables, then exits       | —         |
-| `websocket-gateway`  | the realtime WS backend                   | `8080`    |
+| `realtime-examples`  | the realtime WS backend                   | `8080`    |
 
 Enabled feature services:
 `chat · presence · cursor · reaction · crdt · subscribe · fileupload · notification`.
@@ -117,7 +117,7 @@ docker compose -f docker-compose.adopter.yml down -v     # also wipe DDB data
 If you have a published gateway image, point at it and Compose won't build:
 
 ```bash
-GATEWAY_IMAGE=<registry>/websocket-gateway:<tag> \
+GATEWAY_IMAGE=<registry>/realtime-examples:<tag> \
   docker compose -f docker-compose.adopter.yml up
 ```
 

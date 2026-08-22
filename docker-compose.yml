@@ -2,11 +2,11 @@ version: '3.8'
 
 services:
   # Main websocket gateway with all services (default)
-  websocket-gateway:
+  realtime-examples:
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: websocket-gateway
+    container_name: realtime-examples
     ports:
       - "8080:8080"
     env_file:

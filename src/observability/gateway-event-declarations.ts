@@ -1,6 +1,6 @@
 // gateway/src/observability/gateway-event-declarations.ts
 //
-// Single source of truth for the WS frame types the websocket-gateway emits
+// Single source of truth for the WS frame types the realtime-examples emits
 // to connected clients. Each entry is an event-catalog EventDeclaration
 // (`transport: 'signal'`, `producer: 'websocket-gateway'`).
 //
@@ -78,6 +78,12 @@ try {
     importedGatewaySignalDeclarations = [];
 }
 
+// CONTRACT IDENTIFIER — deliberately NOT renamed with the project
+// (2026-08-22 realtime-examples rename). This string is the producer
+// name in the shared @connorhoehn/event-catalog registry: peer services
+// match on it and the imported declarations still carry
+// 'websocket-gateway'. Changing it requires an event-catalog release
+// plus a coordinated consumer rollout, not a project rename.
 const PRODUCER = 'websocket-gateway';
 
 /**
@@ -413,7 +419,7 @@ const DOMAIN_EVENT_DECLARATIONS: any[] = [
  *
  * Source of truth: `event-catalog/src/declarations/pipeline*.ts`.
  * Producer on each entry is `distributed-core` (and/or `platform-api`),
- * NOT `websocket-gateway` — the gateway is the carrier.
+ * NOT `realtime-examples` — the gateway is the carrier.
  */
 const IMPORTED_PIPELINE_DECLARATIONS: any[] = importedPipelineDeclarations;
 

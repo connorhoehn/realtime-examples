@@ -1,4 +1,4 @@
-# websocket-gateway e2e
+# realtime-examples e2e
 
 End-to-end Playwright suite. Runs against the **local Tilt cluster** —
 no service mocks, only data mocks (fake camera, fake screen share).

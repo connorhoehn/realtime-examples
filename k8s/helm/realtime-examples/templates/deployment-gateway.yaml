@@ -15,10 +15,10 @@ templates/_helpers.tpl initDynamodbContainer/Volume.
 {{- $initCs := .Values.gateway.initContainers | default list -}}
 {{- $vols := .Values.gateway.extraVolumes | default list -}}
 {{- if and .Values.dynamodb.enabled .Values.gateway.initDynamodb.enabled -}}
-  {{- $initCs = concat (include "websocket-gateway.initDynamodbContainer" . | fromYamlArray) $initCs -}}
-  {{- $vols = concat (include "websocket-gateway.initDynamodbVolume" . | fromYamlArray) $vols -}}
+  {{- $initCs = concat (include "realtime-examples.initDynamodbContainer" . | fromYamlArray) $initCs -}}
+  {{- $vols = concat (include "realtime-examples.initDynamodbVolume" . | fromYamlArray) $vols -}}
 {{- end -}}
-{{- include "websocket-gateway.deployment" (dict
+{{- include "realtime-examples.deployment" (dict
   "root" .
   "name" "gateway"
   "component" "gateway"

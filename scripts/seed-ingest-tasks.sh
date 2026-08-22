@@ -4,7 +4,7 @@
 set -euo pipefail
 
 DB_PATH="${AGENT_HUB_DB:-$HOME/.agent-hub/hub.db}"
-OWNER="websocket-gateway"
+OWNER="realtime-examples"
 NOW="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 if [[ ! -f "$DB_PATH" ]]; then

@@ -79,7 +79,7 @@ export function createTaskDefinition(scope: Construct, props: TaskDefinitionProp
     environment.COGNITO_REGION = props.cognitoRegion;
   }
 
-  const imageUri = props?.imageUri || process.env.IMAGE_URI || `${stack.account}.dkr.ecr.${stack.region}.amazonaws.com/websocket-gateway:latest`;
+  const imageUri = props?.imageUri || process.env.IMAGE_URI || `${stack.account}.dkr.ecr.${stack.region}.amazonaws.com/realtime-examples:latest`;
 
   taskDef.addContainer('WebSocketContainer', {
     image: ContainerImage.fromRegistry(imageUri),
@@ -88,7 +88,7 @@ export function createTaskDefinition(scope: Construct, props: TaskDefinitionProp
     portMappings: [{ containerPort: 8080 }],
     environment,
     logging: LogDriver.awsLogs({
-      streamPrefix: 'websocket-gateway',
+      streamPrefix: 'realtime-examples',
       logRetention: RetentionDays.ONE_WEEK,
     }),
   });

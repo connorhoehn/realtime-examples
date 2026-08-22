@@ -1,6 +1,6 @@
 # distributed-core — tech debt report
 
-**Compiled from:** the `websocket-gateway` integration work, late April 2026.
+**Compiled from:** the `realtime-examples` integration work, late April 2026.
 
 **Scope:** the gateway adopted `distributed-core` `main` HEAD (`93f57a7`) across multiple parallel streams (PrometheusFix, FailureDetectorBridge, HintedHandoffQueue, RaftEntityRegistry track, plus EventBus dead-letter / metrics / auto-compaction). Findings below are issues encountered **by the consumer** that warrant upstream fixes.
 
@@ -463,7 +463,7 @@ export type { RaftRpcSigner } from './cluster/raft/rpc/RaftRpcRouter';
 
 ## Appendix — context the gateway integration provided
 
-The integration was driven by the `websocket-gateway` adopting `distributed-core` HEAD across these streams (some still in progress at the time of this report):
+The integration was driven by the `realtime-examples` adopting `distributed-core` HEAD across these streams (some still in progress at the time of this report):
 
 1. **PrometheusFix** — replaced `MetricsExporter` cast-through-`any` with `formatPrometheus`. ✅ merged. **Surfaced 1.1, 2.2, 3.4.**
 2. **EventBus DLQ / Compact / Metrics (Wave 2)** — pending. **Surfaced U1 (item 0).**

@@ -171,8 +171,8 @@ WORKDIR /build/frontend/dist
 RUN printf '%s\n' \
     '<!doctype html><html lang="en"><head><meta charset="utf-8">' \
     '<meta name="viewport" content="width=device-width,initial-scale=1">' \
-    '<title>websocket-gateway</title></head><body>' \
-    '<main><h1>websocket-gateway</h1>' \
+    '<title>realtime-examples</title></head><body>' \
+    '<main><h1>realtime-examples</h1>' \
     '<p>Realtime WebSocket backend. This cell/server image ships no SPA bundle' \
     ' (backend-only build). The web client is served from a separate image.</p>' \
     '</main></body></html>' > index.html

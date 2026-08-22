@@ -14,27 +14,27 @@
 # 2-cell deploy (two separate releases, two separate namespaces)
 # -----------------------------------------------------------------------------
 # Each cell is its OWN helm release in its OWN namespace. Because the chart
-# names every resource off `websocket-gateway.fullname` (= release-name based),
+# names every resource off `realtime-examples.fullname` (= release-name based),
 # cell-a's redis/dynamodb/services/deployments are all prefixed `cell-a-...`
 # and cell-b's are prefixed `cell-b-...` — they CANNOT collide and share no
 # backing store. That release-scoping IS the bulkhead.
 #
 #   # --- Cell A ---
-#   helm upgrade --install cell-a k8s/helm/websocket-gateway \
+#   helm upgrade --install cell-a k8s/helm/realtime-examples \
 #     --kube-context arn:aws:eks:us-east-1:123456789012:cluster/sfu-dev \
 #     -n cell-a --create-namespace \
-#     -f k8s/helm/websocket-gateway/values.yaml \
-#     -f k8s/helm/websocket-gateway/values-eks-shape2.yaml \
-#     -f k8s/helm/websocket-gateway/values-cell-a.yaml \
+#     -f k8s/helm/realtime-examples/values.yaml \
+#     -f k8s/helm/realtime-examples/values-eks-shape2.yaml \
+#     -f k8s/helm/realtime-examples/values-cell-a.yaml \
 #     --set gateway.image.tag=<git-sha-or-ECR-tag>
 #
 #   # --- Cell B ---
-#   helm upgrade --install cell-b k8s/helm/websocket-gateway \
+#   helm upgrade --install cell-b k8s/helm/realtime-examples \
 #     --kube-context arn:aws:eks:us-east-1:123456789012:cluster/sfu-dev \
 #     -n cell-b --create-namespace \
-#     -f k8s/helm/websocket-gateway/values.yaml \
-#     -f k8s/helm/websocket-gateway/values-eks-shape2.yaml \
-#     -f k8s/helm/websocket-gateway/values-cell-b.yaml \
+#     -f k8s/helm/realtime-examples/values.yaml \
+#     -f k8s/helm/realtime-examples/values-eks-shape2.yaml \
+#     -f k8s/helm/realtime-examples/values-cell-b.yaml \
 #     --set gateway.image.tag=<git-sha-or-ECR-tag>
 #
 # Per-cell ECR image tag: pass `--set gateway.image.tag=<tag>` per release.
@@ -42,10 +42,10 @@
 # they are independent releases — that independence is the point.
 #
 # NOTE: values-eks-shape2.yaml hardcodes the init-dynamodb configmap name and
-# the dynamodb endpoint as `wsg-discovery-websocket-gateway-...` (helm template
+# the dynamodb endpoint as `wsg-discovery-realtime-examples-...` (helm template
 # funcs aren't available in values files). For a real multi-cell deploy those
-# two literals must be re-pointed per release (`cell-a-websocket-gateway-...` /
-# `cell-b-websocket-gateway-...`). Tracked as a follow-up below; for the
+# two literals must be re-pointed per release (`cell-a-realtime-examples-...` /
+# `cell-b-realtime-examples-...`). Tracked as a follow-up below; for the
 # `helm template` isolation proof (which doesn't run the init container) the
 # release-scoped Deployment/Service/Redis/DDB names already prove the bulkhead.
 # =============================================================================
@@ -64,7 +64,7 @@ cell:
 #
 # CELL-LOCAL backing (the bulkhead — cells share NOTHING):
 #  * platform-api's redis/ddb come from configmap-platform-api.yaml, which
-#    renders REDIS_URL/DYNAMODB_ENDPOINT off `websocket-gateway.fullname`.
+#    renders REDIS_URL/DYNAMODB_ENDPOINT off `realtime-examples.fullname`.
 #    For the `cell-a` release that resolves to cell-a-...-redis /
 #    cell-a-...-dynamodb — the SAME release-scoped stores the gateway uses,
 #    NOT a shared one. cell-b's platform-api dials cell-b-...-redis/ddb.

@@ -168,7 +168,7 @@ class MetricsCollector {
             Dimensions: [
                 {
                     Name: 'ServiceName',
-                    Value: 'websocket-gateway'
+                    Value: 'realtime-examples'
                 }
             ]
         });

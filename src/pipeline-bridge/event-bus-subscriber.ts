@@ -39,7 +39,7 @@ const POLL_ERROR_BACKOFF_MS = 1000;
 // signing — no gateway change required to satisfy MQ's verifier.
 // ---------------------------------------------------------------------------
 const SERVICE_AUTH_SECRET: string | undefined = (process.env.SERVICE_AUTH_SECRET || '').trim() || undefined;
-const SERVICE_AUTH_SERVICE_ID: string = (process.env.SERVICE_AUTH_SERVICE_ID || '').trim() || 'websocket-gateway';
+const SERVICE_AUTH_SERVICE_ID: string = (process.env.SERVICE_AUTH_SERVICE_ID || '').trim() || 'realtime-examples';
 
 /**
  * Build the headers object for an outbound MQ call. GET/DELETE have empty

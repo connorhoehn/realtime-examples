@@ -9,7 +9,7 @@ export class RepositoryStack extends Stack {
     super(scope, id, props);
 
     this.websocketRepo = new Repository(this, 'WebSocketRepo', {
-      repositoryName: 'websocket-gateway',
+      repositoryName: 'realtime-examples',
     });
   }
 }

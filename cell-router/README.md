@@ -277,16 +277,16 @@ deploy cell-b → deploy router pointing at both) is in the chart's
 
 ```
 # 0) build+push router image (above)
-# 1) helm upgrade --install cell-a   k8s/helm/websocket-gateway -n cell-a ...
+# 1) helm upgrade --install cell-a   k8s/helm/realtime-examples -n cell-a ...
 #                 -f values.yaml -f values-eks-shape2.yaml -f values-cell-a.yaml
-# 2) helm upgrade --install cell-b   k8s/helm/websocket-gateway -n cell-b ...
+# 2) helm upgrade --install cell-b   k8s/helm/realtime-examples -n cell-b ...
 #                 -f values.yaml -f values-eks-shape2.yaml -f values-cell-b.yaml
 # 3) helm upgrade --install cell-router k8s/helm/cell-router -n cell-router \
 #       --set image.repository=<ecr-repo>/cell-router --set image.tag=<tag>
 ```
 
-Cell service DNS (`<release>-websocket-gateway-gateway.<ns>.svc.cluster.local:8080`):
-`cell-a-websocket-gateway-gateway.cell-a.svc.cluster.local:8080` and the
+Cell service DNS (`<release>-realtime-examples-gateway.<ns>.svc.cluster.local:8080`):
+`cell-a-realtime-examples-gateway.cell-a.svc.cluster.local:8080` and the
 `cell-b` equivalent.
 
 ## Test

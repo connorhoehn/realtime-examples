@@ -159,7 +159,7 @@ describe('/livez — source contracts (route wiring + no dependencies)', () => {
     test('helm: gateway liveness probe points at /livez, readiness at /health', () => {
         const DEPLOY_SRC = fs.readFileSync(
             path.resolve(__dirname,
-                '../../k8s/helm/websocket-gateway/templates/deployment-gateway.yaml'),
+                '../../k8s/helm/realtime-examples/templates/deployment-gateway.yaml'),
             'utf8');
         expect(DEPLOY_SRC).toMatch(/"livenessPath"\s+"\/livez"/);
         expect(DEPLOY_SRC).toMatch(/"readinessPath"\s+"\/health"/);

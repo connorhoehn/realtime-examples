@@ -14,7 +14,7 @@
 set -uo pipefail
 
 REPOS=(
-  websocket-gateway
+  realtime-examples
   distributed-core
   event-catalog
   platform-api

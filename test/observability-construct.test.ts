@@ -10,7 +10,7 @@ import { WebSocketGatewayObservability } from '../lib/observability-construct';
  * Builds a minimal test stack with real (lightweight) CDK constructs satisfying
  * the observability construct's type signature: VPC + Cluster + FargateService + ALB.
  *
- * This mirrors the production wiring from websocket-gateway-stack.ts just enough
+ * This mirrors the production wiring from realtime-examples-stack.ts just enough
  * to exercise createAlarms() and createDashboard(). We intentionally do NOT build
  * the full FargateService-with-task-definition machinery; we just need the types.
  */
@@ -44,7 +44,7 @@ function buildTestStack(): { stack: cdk.Stack; topic: sns.Topic } {
   });
 
   const topic = new sns.Topic(stack, 'AlarmTopic', {
-    topicName: 'websocket-gateway-alarms',
+    topicName: 'realtime-examples-alarms',
   });
 
   new WebSocketGatewayObservability(stack, 'Observability', {

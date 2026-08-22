@@ -30,6 +30,6 @@ match the SHA of the library's latest tag. Common causes:
 
 ### Repos covered
 
-The 11 platform repos: `websocket-gateway`, `distributed-core`, `event-catalog`,
+The 11 platform repos: `realtime-examples`, `distributed-core`, `event-catalog`,
 `platform-api`, `dc-k8s-operator`, `realtime-modules`, `ui-components`,
 `service-runtime`, `message-queue`, `managed-nosql-store`, `aws-agentcore`.

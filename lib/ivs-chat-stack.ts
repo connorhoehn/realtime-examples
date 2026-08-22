@@ -48,7 +48,7 @@ export class IvsChatStack extends cdk.Stack {
 
     // Create IVS Chat room
     const chatRoom = new ivschat.CfnRoom(this, 'ChatRoom', {
-      name: 'websocket-gateway-chat',
+      name: 'realtime-examples-chat',
       maximumMessageRatePerSecond: 10,
       maximumMessageLength: 1000,
       messageReviewHandler: {

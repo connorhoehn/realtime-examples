@@ -11,7 +11,7 @@
 #   3002  → message-queue
 #   3001  → platform-api
 #   3003  → live-video-streaming (internal :3001)
-#   8080  → websocket-gateway
+#   8080  → realtime-examples
 #
 # Frontend (gateway UI) runs host-side for hot-reload:
 #   cd frontend && npm run dev   # → http://localhost:15174
@@ -187,11 +187,11 @@ services:
 
   # ── Gateway ──────────────────────────────────────────────────────────────────
 
-  websocket-gateway:
+  realtime-examples:
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: websocket-gateway-local
+    container_name: realtime-examples-local
     ports:
       - "8080:8080"
     environment:

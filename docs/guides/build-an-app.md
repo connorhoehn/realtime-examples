@@ -21,7 +21,7 @@ document editing on top of the platform's shared libraries and services.
 You are building a collaborative workspace app: a real-time chat room on the
 right sidebar, online-user presence avatars in the channel header, and a
 shared text document in the main pane that multiple users can edit
-simultaneously. The backend is the websocket-gateway (WS edge) plus an
+simultaneously. The backend is the realtime-examples (WS edge) plus an
 optional thin Express service for any custom REST logic. The frontend composes
 directly from `@connorhoehn/realtime-modules` hooks and
 `@connorhoehn/ui-components` composites — the same library stack used by OrgIQ
@@ -53,7 +53,7 @@ chat/presence/reactions do not.
 
 ### 2.2 Environment variables
 
-**Gateway-side** (your running `websocket-gateway` instance):
+**Gateway-side** (your running `realtime-examples` instance):
 
 | Variable | Default | Purpose |
 |---|---|---|
@@ -84,12 +84,12 @@ The gateway ships a `docker-compose.yml` at the repo root that spins up the
 gateway with Redis. Start your backing services:
 
 ```bash
-# From the websocket-gateway repo
+# From the realtime-examples repo
 docker-compose up -d
 ```
 
 This starts:
-- `websocket-gateway` on port 8080 (WS + HTTP)
+- `realtime-examples` on port 8080 (WS + HTTP)
 - `core-redis` on port 6379
 
 If you are already running the shared backing services from
@@ -236,7 +236,7 @@ Cognito validation.
 > `platform.connorhoehn.dev/v1alpha1` feature-CRD subsystem planned for M2/M3.
 > The design document lives at
 > `dc-k8s-operator/docs/feature-crds-design.md`. Until CRDs ship, wire
-> features manually in `websocket-gateway/src/server.ts` (see Section 4.1
+> features manually in `realtime-examples/src/server.ts` (see Section 4.1
 > below).
 
 When the feature-CRD subsystem ships, you declare your app's realtime
@@ -293,7 +293,7 @@ teams do not touch workload infrastructure.
 ### 4.1 Manual wiring today (before CRDs)
 
 Until the operator ships, register features directly in
-`websocket-gateway/src/server.ts`. Look for the `enabledServices` config block
+`realtime-examples/src/server.ts`. Look for the `enabledServices` config block
 and add your channel names. The chat and presence services are enabled by
 default when `ENABLED_SERVICES` includes `chat` and `presence`. CRDT channels
 are registered per-document via `CRDTService.registerDocument()`.

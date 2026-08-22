@@ -210,7 +210,7 @@ ${specBody}
       if (!fs.existsSync(DC_OPERATOR_ROOT)) {
         throw new Error(
           `dc-k8s-operator not found at ${DC_OPERATOR_ROOT}. ` +
-          'Clone it as a sibling of websocket-gateway.',
+          'Clone it as a sibling of realtime-examples.',
         );
       }
       if (!fs.existsSync(CRD_SCHEMA)) {
@@ -294,7 +294,7 @@ ${specBody}
           COGNITO_USER_POOL_ID: 'us-east-1_localdev000',
           LOG_LEVEL: 'debug',
           SKIP_AUTH: 'true',
-          SERVICE_NAME: 'websocket-gateway-m3-fullstack',
+          SERVICE_NAME: 'realtime-examples-m3-fullstack',
         },
         gatewayLog,
         'gateway',

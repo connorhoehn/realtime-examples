@@ -28,7 +28,7 @@ import { handler } from './handler';
 
 function makeEvent(detail: Record<string, unknown>) {
   return {
-    source: 'websocket-gateway',
+    source: 'realtime-examples',
     'detail-type': 'crdt.snapshot.created',
     detail,
   };

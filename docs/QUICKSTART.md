@@ -29,8 +29,8 @@ git clone https://github.com/connorhoehn/realtime-modules.git
 git clone https://github.com/connorhoehn/service-runtime.git
 git clone https://github.com/connorhoehn/ui-components.git
 git clone https://github.com/connorhoehn/live-video-streaming.git
-git clone https://github.com/connorhoehn/websocket-gateway.git
-cd websocket-gateway
+git clone https://github.com/connorhoehn/realtime-examples.git
+cd realtime-examples
 ```
 
 ## Step 2 — Boot the stack (5 min first time, 30 s after)
@@ -44,7 +44,7 @@ First run builds all images. Subsequent runs start in ~30 seconds.
 Wait until every service reports healthy. Verify:
 
 ```bash
-curl http://localhost:8080/health   # websocket-gateway
+curl http://localhost:8080/health   # realtime-examples
 curl http://localhost:3001/health   # platform-api
 curl http://localhost:3003/api/health  # live-video-streaming (host:3003 → container:3001)
 curl http://localhost:3010/health   # event-catalog
@@ -56,7 +56,7 @@ All should return 200.
 > **Port map**
 > | Service | Host port |
 > |---------|-----------|
-> | websocket-gateway | 8080 |
+> | realtime-examples | 8080 |
 > | platform-api | 3001 |
 > | live-video-streaming | 3003 |
 > | event-catalog | 3010 |
@@ -142,7 +142,7 @@ tab at `/social`.
 ### Gateway can't reach Redis
 
 ```
-docker compose -f docker-compose.local.yml logs websocket-gateway
+docker compose -f docker-compose.local.yml logs realtime-examples
 ```
 
 Check that all containers are on `local-network` and Redis is healthy:
@@ -191,7 +191,7 @@ All 9 repos must be siblings under the same parent directory. Re-check
 that every `git clone` succeeded and the directories exist:
 
 ```bash
-ls ~/Projects | grep -E "distributed-core|event-catalog|message-queue|platform-api|realtime-modules|service-runtime|ui-components|live-video-streaming|websocket-gateway"
+ls ~/Projects | grep -E "distributed-core|event-catalog|message-queue|platform-api|realtime-modules|service-runtime|ui-components|live-video-streaming|realtime-examples"
 ```
 
 ## Shutting down

@@ -24,22 +24,22 @@ data path). See .agent/CELL-ARCHITECTURE-DESIGN-2026-06-13.md.
        -t <ecr-repo>/cell-router:<tag> --push cell-router/
 
 1) Deploy cell-a (shape-2 gateway release, namespace cell-a):
-     helm upgrade --install cell-a k8s/helm/websocket-gateway \
+     helm upgrade --install cell-a k8s/helm/realtime-examples \
        -n cell-a --create-namespace \
-       -f k8s/helm/websocket-gateway/values.yaml \
-       -f k8s/helm/websocket-gateway/values-eks-shape2.yaml \
-       -f k8s/helm/websocket-gateway/values-cell-a.yaml \
+       -f k8s/helm/realtime-examples/values.yaml \
+       -f k8s/helm/realtime-examples/values-eks-shape2.yaml \
+       -f k8s/helm/realtime-examples/values-cell-a.yaml \
        --set gateway.image.tag=<gateway-tag>
-   Service DNS: cell-a-websocket-gateway-gateway.cell-a.svc.cluster.local:8080
+   Service DNS: cell-a-realtime-examples-gateway.cell-a.svc.cluster.local:8080
 
 2) Deploy cell-b (shape-2 gateway release, namespace cell-b):
-     helm upgrade --install cell-b k8s/helm/websocket-gateway \
+     helm upgrade --install cell-b k8s/helm/realtime-examples \
        -n cell-b --create-namespace \
-       -f k8s/helm/websocket-gateway/values.yaml \
-       -f k8s/helm/websocket-gateway/values-eks-shape2.yaml \
-       -f k8s/helm/websocket-gateway/values-cell-b.yaml \
+       -f k8s/helm/realtime-examples/values.yaml \
+       -f k8s/helm/realtime-examples/values-eks-shape2.yaml \
+       -f k8s/helm/realtime-examples/values-cell-b.yaml \
        --set gateway.image.tag=<gateway-tag>
-   Service DNS: cell-b-websocket-gateway-gateway.cell-b.svc.cluster.local:8080
+   Service DNS: cell-b-realtime-examples-gateway.cell-b.svc.cluster.local:8080
 
 3) Deploy the router pointing at BOTH cells (this chart). The default
    values.yaml registry already points at the cell-a/cell-b service DNS above:

@@ -14,7 +14,7 @@ const { PeriodicSweep } = require('distributed-core') as {
   }) => { start(): void; stop(): Promise<void> };
 };
 
-const BRIDGE_TRACER = trace.getTracer('websocket-gateway');
+const BRIDGE_TRACER = trace.getTracer('realtime-examples');
 
 /**
  * PipelineBridge — subscribes to a pipeline event source and forwards each

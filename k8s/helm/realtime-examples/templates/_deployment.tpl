@@ -2,7 +2,7 @@
 Reusable Deployment template for application services (gateway, platform-api).
 
 Expected dict keys:
-  root        - $  (chart root context, for include "websocket-gateway.*")
+  root        - $  (chart root context, for include "realtime-examples.*")
   name        - short suffix appended to fullname, also container name (e.g. "gateway")
   component   - value for app.kubernetes.io/component label (e.g. "gateway")
   image       - dict with repository, tag, pullPolicy
@@ -30,7 +30,7 @@ Expected dict keys:
              (e.g. POD_IP from status.podIP for shape-2 cluster gossip).
   podSecurityContext - optional dict, rendered into spec.template.spec.securityContext
 */}}
-{{- define "websocket-gateway.deployment" -}}
+{{- define "realtime-examples.deployment" -}}
 {{- $root := .root -}}
 {{- $portName := default "http" .portName -}}
 {{- $grace := default 30 .terminationGracePeriodSeconds -}}
@@ -38,21 +38,21 @@ Expected dict keys:
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: {{ include "websocket-gateway.fullname" $root }}-{{ .name }}
+  name: {{ include "realtime-examples.fullname" $root }}-{{ .name }}
   namespace: {{ $root.Release.Namespace }}
   labels:
-    {{- include "websocket-gateway.labels" $root | nindent 4 }}
+    {{- include "realtime-examples.labels" $root | nindent 4 }}
     app.kubernetes.io/component: {{ .component }}
 spec:
   replicas: {{ .replicas }}
   selector:
     matchLabels:
-      {{- include "websocket-gateway.selectorLabels" $root | nindent 6 }}
+      {{- include "realtime-examples.selectorLabels" $root | nindent 6 }}
       app.kubernetes.io/component: {{ .component }}
   template:
     metadata:
       labels:
-        {{- include "websocket-gateway.selectorLabels" $root | nindent 8 }}
+        {{- include "realtime-examples.selectorLabels" $root | nindent 8 }}
         app.kubernetes.io/component: {{ .component }}
     spec:
       terminationGracePeriodSeconds: {{ $grace }}
@@ -81,7 +81,7 @@ spec:
             {{- end }}
           envFrom:
             - configMapRef:
-                name: {{ include "websocket-gateway.fullname" $root }}-{{ .envFromConfigMap }}
+                name: {{ include "realtime-examples.fullname" $root }}-{{ .envFromConfigMap }}
           {{- with .extraEnv }}
           env:
             {{- toYaml . | nindent 12 }}

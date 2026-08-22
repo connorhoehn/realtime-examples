@@ -4,7 +4,7 @@ Pipelines feature types live in two places:
 
 | Repo | Canonical file |
 |---|---|
-| websocket-gateway | `frontend/src/types/pipeline.ts` |
+| realtime-examples | `frontend/src/types/pipeline.ts` |
 | distributed-core | `src/applications/pipeline/types.ts` |
 
 **Both are treated as authoritative in their own tree.** No cross-project imports — the repos are independent. This doc exists so drift doesn't cause silent incompatibility.
@@ -33,9 +33,9 @@ Once pipeline types have stabilized (Phase 5+), extract into a shared package `@
 
 Anything under `PipelineEventMap`, the `NodeData` discriminated union (all 8 variants), `PipelineDefinition`, `PipelineRun`, `StepExecution`, `ValidationResult`, `ValidationCode`, `ValidationIssue`, `PipelineWireEvent` (the wire envelope).
 
-- `LLMClient`, `LLMChunk`, `LLMStreamOptions` — interface contract for LLM providers. Canonical in distributed-core (`src/applications/pipeline/LLMClient.ts`); mirrored locally at `platform-api/src/pipeline/LLMClient.ts` until distributed-core is a dep. Concrete provider implementations (AnthropicLLMClient, BedrockLLMClient) live only in websocket-gateway — kernel stays SDK-free.
+- `LLMClient`, `LLMChunk`, `LLMStreamOptions` — interface contract for LLM providers. Canonical in distributed-core (`src/applications/pipeline/LLMClient.ts`); mirrored locally at `platform-api/src/pipeline/LLMClient.ts` until distributed-core is a dep. Concrete provider implementations (AnthropicLLMClient, BedrockLLMClient) live only in realtime-examples — kernel stays SDK-free.
 
-UI-only helpers (render styles, icon pickers, form state) live only in `websocket-gateway` and are not in scope.
+UI-only helpers (render styles, icon pickers, form state) live only in `realtime-examples` and are not in scope.
 
 ## Automated guardrails (optional, low-priority)
 
@@ -43,7 +43,7 @@ A CI script that diffs the two files and fails if shapes diverge. Naive approach
 
 ## Contract test
 
-`frontend/src/components/pipelines/__tests__/pipelineExecutor.contract.test.ts` in websocket-gateway is the behavioral source of truth for how both executors must behave. It's ported verbatim to distributed-core's `src/applications/pipeline/__tests__/pipelineExecutor.contract.test.ts` with a fake LLMClient. When executor semantics change, update both copies + verify both pass.
+`frontend/src/components/pipelines/__tests__/pipelineExecutor.contract.test.ts` in realtime-examples is the behavioral source of truth for how both executors must behave. It's ported verbatim to distributed-core's `src/applications/pipeline/__tests__/pipelineExecutor.contract.test.ts` with a fake LLMClient. When executor semantics change, update both copies + verify both pass.
 
 ## Changelog
 

@@ -2,21 +2,21 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: {{ include "websocket-gateway.fullname" . }}-dynamodb
+  name: {{ include "realtime-examples.fullname" . }}-dynamodb
   namespace: {{ .Release.Namespace }}
   labels:
-    {{- include "websocket-gateway.labels" . | nindent 4 }}
+    {{- include "realtime-examples.labels" . | nindent 4 }}
     app.kubernetes.io/component: dynamodb
 spec:
   replicas: 1
   selector:
     matchLabels:
-      {{- include "websocket-gateway.selectorLabels" . | nindent 6 }}
+      {{- include "realtime-examples.selectorLabels" . | nindent 6 }}
       app.kubernetes.io/component: dynamodb
   template:
     metadata:
       labels:
-        {{- include "websocket-gateway.selectorLabels" . | nindent 8 }}
+        {{- include "realtime-examples.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: dynamodb
     spec:
       containers:

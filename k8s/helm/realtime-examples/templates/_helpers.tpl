@@ -1,7 +1,7 @@
 {{/*
 Expand the name of the chart.
 */}}
-{{- define "websocket-gateway.name" -}}
+{{- define "realtime-examples.name" -}}
 {{- default .Chart.Name .Values.nameOverride | trunc 63 | trimSuffix "-" }}
 {{- end }}
 
@@ -9,7 +9,7 @@ Expand the name of the chart.
 Create a default fully qualified app name.
 We truncate at 63 chars because some Kubernetes name fields are limited to this (by the DNS naming spec).
 */}}
-{{- define "websocket-gateway.fullname" -}}
+{{- define "realtime-examples.fullname" -}}
 {{- if .Values.fullnameOverride }}
 {{- .Values.fullnameOverride | trunc 63 | trimSuffix "-" }}
 {{- else }}
@@ -25,7 +25,7 @@ We truncate at 63 chars because some Kubernetes name fields are limited to this 
 {{/*
 Create chart name and version as used by the chart label.
 */}}
-{{- define "websocket-gateway.chart" -}}
+{{- define "realtime-examples.chart" -}}
 {{- printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" }}
 {{- end }}
 
@@ -45,14 +45,14 @@ cell label there would (a) break upgrades of pre-cell releases and (b) be
 redundant since per-cell isolation already comes from the release-scoped
 fullname. The cell label is a *metadata/observability* dimension only.
 */}}
-{{- define "websocket-gateway.labels" -}}
-helm.sh/chart: {{ include "websocket-gateway.chart" . }}
-{{ include "websocket-gateway.selectorLabels" . }}
+{{- define "realtime-examples.labels" -}}
+helm.sh/chart: {{ include "realtime-examples.chart" . }}
+{{ include "realtime-examples.selectorLabels" . }}
 {{- if .Chart.AppVersion }}
 app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
 {{- end }}
 app.kubernetes.io/managed-by: {{ .Release.Service }}
-{{- include "websocket-gateway.cellLabel" . }}
+{{- include "realtime-examples.cellLabel" . }}
 {{- end }}
 
 {{/*
@@ -60,7 +60,7 @@ Cell label — emitted only when .Values.cell.cellId is a non-empty string.
 Kept as its own helper so it can be reused (and so the empty case produces
 zero output, preserving byte-identical renders for non-cell deploys).
 */}}
-{{- define "websocket-gateway.cellLabel" -}}
+{{- define "realtime-examples.cellLabel" -}}
 {{- with .Values.cell }}
 {{- if .cellId }}
 cell: {{ .cellId | quote }}
@@ -71,8 +71,8 @@ cell: {{ .cellId | quote }}
 {{/*
 Selector labels
 */}}
-{{- define "websocket-gateway.selectorLabels" -}}
-app.kubernetes.io/name: {{ include "websocket-gateway.name" . }}
+{{- define "realtime-examples.selectorLabels" -}}
+app.kubernetes.io/name: {{ include "realtime-examples.name" . }}
 app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 
@@ -82,10 +82,10 @@ resolve to THIS release's fullname (not a hardcoded literal). Required for
 multi-cell deploys: each cell must init its OWN release-scoped dynamodb-local.
 Returns a single-element list (concat-friendly).
 */}}
-{{- define "websocket-gateway.initDynamodbContainer" -}}
+{{- define "realtime-examples.initDynamodbContainer" -}}
 - name: init-dynamodb
   image: {{ .Values.gateway.initDynamodb.image | default "amazon/aws-cli:2.17.0" }}
-  command: ["bash", "/init/init-dynamodb.sh", "http://{{ include "websocket-gateway.fullname" . }}-dynamodb:{{ .Values.dynamodb.port }}"]
+  command: ["bash", "/init/init-dynamodb.sh", "http://{{ include "realtime-examples.fullname" . }}-dynamodb:{{ .Values.dynamodb.port }}"]
   env:
     - name: AWS_ACCESS_KEY_ID
       value: local
@@ -96,9 +96,9 @@ Returns a single-element list (concat-friendly).
       mountPath: /init
 {{- end }}
 
-{{- define "websocket-gateway.initDynamodbVolume" -}}
+{{- define "realtime-examples.initDynamodbVolume" -}}
 - name: init-dynamodb
   configMap:
-    name: {{ include "websocket-gateway.fullname" . }}-init-dynamodb
+    name: {{ include "realtime-examples.fullname" . }}-init-dynamodb
     defaultMode: 0755
 {{- end }}

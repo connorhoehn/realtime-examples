@@ -1,6 +1,6 @@
 import { defineConfig, devices } from '@playwright/test';
 
-// websocket-gateway end-to-end suite.
+// realtime-examples end-to-end suite.
 //
 // Runs against the LOCAL Tilt cluster:
 //   - frontend:     http://localhost:15174

@@ -38,7 +38,7 @@ flowchart LR
   class FE client
 
   subgraph Deployables
-    GW[websocket-gateway<br/>signal-plane edge]
+    GW[realtime-examples<br/>signal-plane edge]
     PAPI[platform-api<br/>control plane / REST]
     MQ[message-queue<br/>durable bus]
   end
@@ -139,7 +139,7 @@ See [`realtime-modules/docs/ADOPTION-GUIDE.md`](./realtime-modules/docs/ADOPTION
 The platform is a small set of **deployables** that consume a larger set of **libraries**. The gateway is the first app; `aws-agentcore` / OrgIQ is the likely second.
 
 **Deployables (3):**
-- `websocket-gateway` — this repo; signal-plane edge
+- `realtime-examples` — this repo; signal-plane edge
 - `platform-api` — control plane / REST
 - `message-queue` — durable bus
 

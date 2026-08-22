@@ -15,7 +15,7 @@
 //   2. Secret SET → every outbound (probe, receive, delete) carries
 //      X-Service-Auth header with the v1 envelope format (and the body
 //      handed to signEnvelope is the empty-string canonical for GET/DELETE).
-//   3. Custom SERVICE_AUTH_SERVICE_ID overrides the default 'websocket-gateway'.
+//   3. Custom SERVICE_AUTH_SERVICE_ID overrides the default 'realtime-examples'.
 
 const EventEmitter = require('events');
 
@@ -186,7 +186,7 @@ describe('event-bus-subscriber service-auth wiring', () => {
             const header = c.headers[SERVICE_AUTH_HEADER_LOWER] ?? c.headers['X-Service-Auth'];
             expect(header).toBeDefined();
             // v1.<serviceId>.<unixTsSec>.<base64url-mac>
-            expect(header).toMatch(/^v1\.websocket-gateway\.\d+\.[A-Za-z0-9_-]+$/);
+            expect(header).toMatch(/^v1\.realtime-examples\.\d+\.[A-Za-z0-9_-]+$/);
         }
 
         // No unset-secret warn when secret is configured.
@@ -262,10 +262,10 @@ describe('event-bus-subscriber service-auth wiring', () => {
 
         const result = verifyEnvelope(header, {
             secret: SECRET,
-            allowedServices: ['websocket-gateway'],
+            allowedServices: ['realtime-examples'],
             payload: '', // matches the empty-string body that GET/DELETE sign
         });
         expect(result.ok).toBe(true);
-        if (result.ok) expect(result.serviceId).toBe('websocket-gateway');
+        if (result.ok) expect(result.serviceId).toBe('realtime-examples');
     });
 });

@@ -1,4 +1,4 @@
-# websocket-gateway — agent context
+# realtime-examples — agent context
 
 WebSocket gateway service. Local-dev via Tilt; consumes shared
 backing services (DDB-local + Redis) from
@@ -77,6 +77,6 @@ docs and commit history are historical breadcrumbs, not live tickets.
 Current state and open work live in this repo (constitution/roadmap/CHANGELOG).
 ## Memory loaded on startup
 
-`~/.claude/projects/-Users-dev-Projects-websocket-gateway/memory/MEMORY.md`
+`~/.claude/projects/-Users-dev-Projects-realtime-examples/memory/MEMORY.md`
 indexes persistent context — read the global rules and any
 `feedback_*` entries before making style/process decisions.

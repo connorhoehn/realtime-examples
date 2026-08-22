@@ -22,7 +22,7 @@ export class EksGatewayStack extends Stack {
       kubectlLayer: new KubectlV31Layer(this, 'KubectlLayer'),
       vpc,
       defaultCapacity: 0, // Fargate only, no managed node groups
-      clusterName: 'websocket-gateway-eks',
+      clusterName: 'realtime-examples-eks',
       vpcSubnets: [{ subnetType: SubnetType.PRIVATE_ISOLATED }],
     });
 
@@ -32,7 +32,7 @@ export class EksGatewayStack extends Stack {
         { namespace: 'default' },
       ],
       subnetSelection: { subnetType: SubnetType.PRIVATE_ISOLATED },
-      fargateProfileName: 'websocket-gateway',
+      fargateProfileName: 'realtime-examples',
     });
 
     // ---- IRSA: IAM Role for Service Account ----
@@ -40,7 +40,7 @@ export class EksGatewayStack extends Stack {
     // so pods using this SA get AWS permissions without static credentials.
     const gatewayServiceAccount = new ServiceAccount(this, 'GatewayServiceAccount', {
       cluster: eksCluster,
-      name: 'websocket-gateway-sa',
+      name: 'realtime-examples-sa',
       namespace: 'default',
     });
 
@@ -74,10 +74,10 @@ export class EksGatewayStack extends Stack {
 
     // ---- Deploy Helm chart ----
     const imageUri = process.env.IMAGE_URI ||
-      `${this.account}.dkr.ecr.${this.region}.amazonaws.com/websocket-gateway:latest`;
+      `${this.account}.dkr.ecr.${this.region}.amazonaws.com/realtime-examples:latest`;
 
     eksCluster.addHelmChart('WebSocketGateway', {
-      chart: 'k8s/helm/websocket-gateway',
+      chart: 'k8s/helm/realtime-examples',
       namespace: 'default',
       values: {
         gateway: {
@@ -99,7 +99,7 @@ export class EksGatewayStack extends Stack {
             COGNITO_REGION: this.region,
             DYNAMODB_CRDT_TABLE: crdtTableName,
             AWS_REGION: this.region,
-            REDIS_ENDPOINT: 'websocket-gateway-redis',
+            REDIS_ENDPOINT: 'realtime-examples-redis',
             REDIS_PORT: '6379',
           },
         },

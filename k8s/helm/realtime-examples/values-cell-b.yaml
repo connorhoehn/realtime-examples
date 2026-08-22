@@ -10,17 +10,17 @@
 #   values.yaml -> values-eks-shape2.yaml -> values-cell-b.yaml
 #
 # Deploy as its OWN release in its OWN namespace (bulkhead): resources are
-# named off `websocket-gateway.fullname` (release-name based), so cell-b's
+# named off `realtime-examples.fullname` (release-name based), so cell-b's
 # redis/dynamodb/services/deployments are all `cell-b-...` prefixed and cannot
 # collide with cell-a's `cell-a-...` resources — separate backing stores,
 # nothing shared cross-cell.
 #
-#   helm upgrade --install cell-b k8s/helm/websocket-gateway \
+#   helm upgrade --install cell-b k8s/helm/realtime-examples \
 #     --kube-context arn:aws:eks:us-east-1:123456789012:cluster/sfu-dev \
 #     -n cell-b --create-namespace \
-#     -f k8s/helm/websocket-gateway/values.yaml \
-#     -f k8s/helm/websocket-gateway/values-eks-shape2.yaml \
-#     -f k8s/helm/websocket-gateway/values-cell-b.yaml \
+#     -f k8s/helm/realtime-examples/values.yaml \
+#     -f k8s/helm/realtime-examples/values-eks-shape2.yaml \
+#     -f k8s/helm/realtime-examples/values-cell-b.yaml \
 #     --set gateway.image.tag=<git-sha-or-ECR-tag>
 # =============================================================================
 

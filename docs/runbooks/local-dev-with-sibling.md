@@ -4,7 +4,7 @@ Replaces the Tilt-rsync-as-sibling-dep workflow that was deleted
 2026-05-28. Use this when you need to iterate on a sibling repo
 (`realtime-modules`, `ui-components`, `distributed-core`,
 `event-catalog`, `service-runtime`, `message-queue`) and have the
-websocket-gateway pick up the changes immediately.
+realtime-examples pick up the changes immediately.
 
 ## Background
 
@@ -29,10 +29,10 @@ npm link              # registers @connorhoehn/realtime-modules globally
 
 # 2. Link it into the gateway target that consumes it.
 #    Gateway server consumes from src/, frontend from frontend/.
-cd ~/Projects/websocket-gateway/src
+cd ~/Projects/realtime-examples/src
 npm link @connorhoehn/realtime-modules
 
-cd ~/Projects/websocket-gateway/frontend
+cd ~/Projects/realtime-examples/frontend
 npm link @connorhoehn/realtime-modules
 ```
 
@@ -40,7 +40,7 @@ npm link @connorhoehn/realtime-modules
 either repo's tracked files. To unlink:
 
 ```bash
-cd ~/Projects/websocket-gateway/src && npm unlink --no-save @connorhoehn/realtime-modules && npm install
+cd ~/Projects/realtime-examples/src && npm unlink --no-save @connorhoehn/realtime-modules && npm install
 ```
 
 ## Live rebuild on sibling changes

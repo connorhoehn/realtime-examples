@@ -11,7 +11,7 @@ The WebSocket Gateway runs as an independent service behind a Network Load Balan
 ### 1. Standalone WebSocket Gateway Service
 
 ```javascript
-// websocket-gateway-service/src/app.js
+// realtime-examples-service/src/app.js
 class WebSocketGatewayService {
     constructor() {
         this.app = express();
@@ -59,7 +59,7 @@ class WebSocketGatewayService {
 ### 2. Client SDK for Other Services
 
 ```javascript
-// websocket-gateway-client-sdk/index.js
+// realtime-examples-client-sdk/index.js
 class WebSocketGatewayClient {
     constructor(gatewayUrl, apiKey) {
         this.gatewayUrl = gatewayUrl;
@@ -113,8 +113,8 @@ class WebSocketGatewayClient {
 # docker-compose.yml for local development
 version: '3.8'
 services:
-  websocket-gateway:
-    build: ./websocket-gateway-service
+  realtime-examples:
+    build: ./realtime-examples-service
     ports:
       - "8080:8080"
     environment:
@@ -129,10 +129,10 @@ services:
     ports:
       - "3000:3000"
     environment:
-      - WEBSOCKET_GATEWAY_URL=http://websocket-gateway:8080
+      - WEBSOCKET_GATEWAY_URL=http://realtime-examples:8080
       - WEBSOCKET_GATEWAY_API_KEY=your-api-key
     depends_on:
-      - websocket-gateway
+      - realtime-examples
 
   db:
     image: postgres:13
@@ -148,17 +148,17 @@ services:
 ### AWS ECS Fargate Deployment
 
 ```yaml
-# websocket-gateway-task-definition.json
+# realtime-examples-task-definition.json
 {
-  "family": "websocket-gateway",
+  "family": "realtime-examples",
   "networkMode": "awsvpc",
   "requiresCompatibilities": ["FARGATE"],
   "cpu": "512",
   "memory": "1024",
   "containerDefinitions": [
     {
-      "name": "websocket-gateway",
-      "image": "your-registry/websocket-gateway:latest",
+      "name": "realtime-examples",
+      "image": "your-registry/realtime-examples:latest",
       "portMappings": [
         {
           "containerPort": 8080,
@@ -204,7 +204,7 @@ WebSocketGatewayNLB:
 
 ```javascript
 // your-main-app/src/chat-controller.js
-const { WebSocketGatewayClient } = require('websocket-gateway-client-sdk');
+const { WebSocketGatewayClient } = require('realtime-examples-client-sdk');
 
 class ChatController {
     constructor() {
@@ -222,7 +222,7 @@ class ChatController {
             'message:created',
             'user:joined',
             'user:left'
-        ], `${process.env.APP_URL}/webhooks/websocket-gateway`);
+        ], `${process.env.APP_URL}/webhooks/realtime-examples`);
     }
 
     async createChatRoom(roomName, userId) {
@@ -368,8 +368,8 @@ services:
     ports: ["6379:6379"]
 
   # Your platform services
-  websocket-gateway:
-    build: ./websocket-gateway
+  realtime-examples:
+    build: ./realtime-examples
     ports: ["8080:8080"]
     environment:
       - TENANT_CONFIG_URL=http://config-service:3000
@@ -400,7 +400,7 @@ services:
     build: ./apps/reddit-clone
     ports: ["4000:4000"]
     environment:
-      - WEBSOCKET_URL=http://websocket-gateway:8080
+      - WEBSOCKET_URL=http://realtime-examples:8080
       - NOTIFICATION_URL=http://notification-service:8081
       - FILE_URL=http://file-service:8082
 ```
@@ -458,7 +458,7 @@ class TenantConfigService {
 
 #### 3. Each Service Handles Its Own Auth (Simpler)
 ```javascript
-// websocket-gateway/src/middleware/tenant-auth.js
+// realtime-examples/src/middleware/tenant-auth.js
 class TenantAuth {
     constructor() {
         this.configServiceUrl = process.env.TENANT_CONFIG_URL;
@@ -554,10 +554,10 @@ class PlatformClient {
 docker-compose up
 
 # Scale specific services
-docker-compose up --scale websocket-gateway=3
+docker-compose up --scale realtime-examples=3
 
 # Update just one service
-docker-compose up -d --no-deps websocket-gateway
+docker-compose up -d --no-deps realtime-examples
 
 # Add new app
 docker-compose up reddit-clone twitter-clone

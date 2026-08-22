@@ -38,14 +38,14 @@ service:
 # Shard registry — the static map of cells the router routes to (Phase 1).
 # -----------------------------------------------------------------------------
 # Each cell is a shape-2 gateway helm RELEASE in its OWN namespace. The chart
-# names the gateway Service `<release>-websocket-gateway-gateway` and it lives
+# names the gateway Service `<release>-realtime-examples-gateway` and it lives
 # in `<release-namespace>`, so the in-cluster DNS is:
 #
-#   <release>-websocket-gateway-gateway.<namespace>.svc.cluster.local:<gateway.port>
+#   <release>-realtime-examples-gateway.<namespace>.svc.cluster.local:<gateway.port>
 #
 # For releases `cell-a` (ns cell-a) and `cell-b` (ns cell-b), gateway.port 8080:
-#   cell-a → cell-a-websocket-gateway-gateway.cell-a.svc.cluster.local:8080
-#   cell-b → cell-b-websocket-gateway-gateway.cell-b.svc.cluster.local:8080
+#   cell-a → cell-a-realtime-examples-gateway.cell-a.svc.cluster.local:8080
+#   cell-b → cell-b-realtime-examples-gateway.cell-b.svc.cluster.local:8080
 #
 # wsUrl is what the router HANDS BACK to the client to connect its WebSocket to;
 # in-cluster that's the ws:// service DNS. (For browser clients reaching the
@@ -54,10 +54,10 @@ service:
 registry:
   cells:
     - cellId: cell-a
-      wsUrl: ws://cell-a-websocket-gateway-gateway.cell-a.svc.cluster.local:8080
+      wsUrl: ws://cell-a-realtime-examples-gateway.cell-a.svc.cluster.local:8080
       drainStatus: active
     - cellId: cell-b
-      wsUrl: ws://cell-b-websocket-gateway-gateway.cell-b.svc.cluster.local:8080
+      wsUrl: ws://cell-b-realtime-examples-gateway.cell-b.svc.cluster.local:8080
       drainStatus: active
 
 # Prometheus scrape annotations on the pods (/metrics on the listen port).

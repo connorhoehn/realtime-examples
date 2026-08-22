@@ -232,7 +232,7 @@ describe('MetricsCollector', () => {
             const metric = metricsCollector.customMetrics[0];
             expect(metric.Dimensions).toEqual(
                 expect.arrayContaining([
-                    expect.objectContaining({ Name: 'ServiceName', Value: 'websocket-gateway' })
+                    expect.objectContaining({ Name: 'ServiceName', Value: 'realtime-examples' })
                 ])
             );
         });

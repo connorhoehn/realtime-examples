@@ -19,10 +19,10 @@
 # --- Configuration ---
 allow_k8s_contexts('colima')
 
-# All workloads land in the `websocket-gateway` namespace so multiple
+# All workloads land in the `realtime-examples` namespace so multiple
 # project Tilts can coexist on one colima cluster without collisions.
 # Sibling projects (vnl-ads, live-streaming, etc.) own their own namespaces.
-NAMESPACE = 'websocket-gateway'
+NAMESPACE = 'realtime-examples'
 
 # Ensure the namespace exists before any Helm-rendered resource references it.
 # (`k8s_namespace()` only sets a default for resources without one — it does
@@ -33,7 +33,7 @@ kind: Namespace
 metadata:
   name: ''' + NAMESPACE + '''
   labels:
-    app.kubernetes.io/part-of: websocket-gateway
+    app.kubernetes.io/part-of: realtime-examples
 '''))
 
 # --- Host-side port allocations ---
@@ -263,7 +263,7 @@ k8s_resource('transcription-worker',
 # Touch ~/.tilt-claude-bedrock on a Bedrock machine to opt the
 # claude-code provider into Bedrock auth (CLAUDE_CODE_USE_BEDROCK=1 +
 # inference-profile-ARN model translation). Subscription is the
-# default. See k8s/helm/websocket-gateway/values-bedrock-local.yaml.
+# default. See k8s/helm/realtime-examples/values-bedrock-local.yaml.
 BEDROCK_MARKER = os.getenv('HOME', '/root') + '/.tilt-claude-bedrock'
 BEDROCK_MODE = os.path.exists(BEDROCK_MARKER)
 if BEDROCK_MODE:
@@ -307,7 +307,7 @@ else:
 # Dockerfile uses RUN --mount=type=ssh on each install step. Make sure
 # ssh-add -l shows your github key before running tilt up.
 docker_build(
-    'websocket-gateway',
+    'realtime-examples',
     '.',
     dockerfile='Dockerfile',
     ssh=['default'],
@@ -318,11 +318,11 @@ docker_build(
     #
     # Reliability note: when this rebuild fails (e.g. vite stage can't
     # resolve a sibling peer dep), Tilt does NOT roll back to the prior
-    # image — the previously-built `websocket-gateway:latest` keeps
+    # image — the previously-built `realtime-examples:latest` keeps
     # serving and the resource UI shows runtimeStatus:ok while
     # updateStatus:error stays buried. To surface failures: watch the
     # Tilt UI for the red "Update failed" badge or run
-    # `tilt --port=11350 logs --source=build wsg-websocket-gateway-gateway`.
+    # `tilt --port=11350 logs --source=build wsg-realtime-examples-gateway`.
     # See the peer-dep rsync block above for the most recent silent-fail
     # we patched (Rollup couldn't find clsx from .ui-components/src/).
     #
@@ -443,12 +443,12 @@ k8s_yaml(helm(
 # --- Deploy Helm chart ---
 HELM_VALUES = []
 if SHARED_MODE:
-    HELM_VALUES.append('k8s/helm/websocket-gateway/values-shared-local.yaml')
+    HELM_VALUES.append('k8s/helm/realtime-examples/values-shared-local.yaml')
 if BEDROCK_MODE:
-    HELM_VALUES.append('k8s/helm/websocket-gateway/values-bedrock-local.yaml')
+    HELM_VALUES.append('k8s/helm/realtime-examples/values-bedrock-local.yaml')
 
 k8s_yaml(helm(
-    'k8s/helm/websocket-gateway',
+    'k8s/helm/realtime-examples',
     name='wsg',
     namespace=NAMESPACE,
     values=HELM_VALUES,
@@ -571,23 +571,23 @@ k8s_yaml(helm(
 if SHARED_MODE:
     GATEWAY_DEPS = []
 else:
-    GATEWAY_DEPS = ['wsg-websocket-gateway-redis', 'wsg-websocket-gateway-dynamodb', 'managed-nosql-store']
+    GATEWAY_DEPS = ['wsg-realtime-examples-redis', 'wsg-realtime-examples-dynamodb', 'managed-nosql-store']
 
-k8s_resource('wsg-websocket-gateway-gateway',
+k8s_resource('wsg-realtime-examples-gateway',
     port_forwards=[str(HOST_PORT_GATEWAY) + ':8080'],
     labels=['app'],
     resource_deps=GATEWAY_DEPS,
 )
 if not SHARED_MODE:
-    k8s_resource('wsg-websocket-gateway-redis',
+    k8s_resource('wsg-realtime-examples-redis',
         port_forwards=[str(HOST_PORT_REDIS) + ':6379'],
         labels=['infra'],
     )
-    k8s_resource('wsg-websocket-gateway-dynamodb',
+    k8s_resource('wsg-realtime-examples-dynamodb',
         port_forwards=[str(HOST_PORT_DYNAMODB) + ':8000'],
         labels=['infra'],
     )
-k8s_resource('wsg-websocket-gateway-platform-api',
+k8s_resource('wsg-realtime-examples-platform-api',
     port_forwards=[str(HOST_PORT_PLATFORM_API) + ':3001'],
     labels=['app'],
     resource_deps=GATEWAY_DEPS,
@@ -675,7 +675,7 @@ local_resource(
     ],
     # Depend on host-side Redis port-forward being up. Without it the
     # SFU's redis client throws ECONNREFUSED on boot.
-    resource_deps=[] if SHARED_MODE else ['wsg-websocket-gateway-redis'],
+    resource_deps=[] if SHARED_MODE else ['wsg-realtime-examples-redis'],
     readiness_probe=probe(
         period_secs=2,
         initial_delay_secs=1,
@@ -726,7 +726,7 @@ local_resource(
         # which collides with sibling projects).
         else {'DYNAMODB_ENDPOINT': 'http://localhost:' + str(HOST_PORT_DYNAMODB)}
     ),
-    resource_deps=[] if SHARED_MODE else ['wsg-websocket-gateway-dynamodb'],
+    resource_deps=[] if SHARED_MODE else ['wsg-realtime-examples-dynamodb'],
     labels=['setup'],
 )
 
@@ -747,8 +747,8 @@ local_resource(
 #
 # Resource deps ensure the cluster is fully up before smoke runs.
 E2E_DEPS = [
-    'wsg-websocket-gateway-gateway',
-    'wsg-websocket-gateway-platform-api',
+    'wsg-realtime-examples-gateway',
+    'wsg-realtime-examples-platform-api',
     'frontend-dev',
     'lvs-sfu',
 ]

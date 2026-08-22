@@ -3,7 +3,7 @@
 # Configuration
 ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
 AWS_REGION=${AWS_REGION:-us-east-1}
-ECR_REPOSITORY_NAME="websocket-gateway"
+ECR_REPOSITORY_NAME="realtime-examples"
 ECR_REPOSITORY_URI="${ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com/${ECR_REPOSITORY_NAME}"
 IMAGE_TAG=${IMAGE_TAG:-latest}
 CLUSTER_NAME=$(aws ecs list-clusters --query "clusterArns[?contains(@, 'WebsockerGatewayStack')]" --output text | sed 's/.*\///g')

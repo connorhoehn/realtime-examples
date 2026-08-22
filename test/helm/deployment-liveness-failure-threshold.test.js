@@ -12,7 +12,7 @@
 const { execFileSync } = require('child_process');
 const path = require('path');
 
-const CHART_DIR = path.resolve(__dirname, '../../k8s/helm/websocket-gateway');
+const CHART_DIR = path.resolve(__dirname, '../../k8s/helm/realtime-examples');
 
 function helmAvailable() {
     try {

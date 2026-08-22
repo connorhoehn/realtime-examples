@@ -1,5 +1,5 @@
 {
-  "name": "websocket-gateway-app",
+  "name": "realtime-examples-app",
   "version": "1.0.0",
   "description": "WebSocket Gateway with Redis pub/sub",
   "main": "server.js",

@@ -2,8 +2,8 @@
 #
 # Turns the single-replica local deploy into a 3-pod TCP-gossip cluster:
 #
-#   helm upgrade wsg k8s/helm/websocket-gateway -n websocket-gateway \
-#     -f <base values> -f k8s/helm/websocket-gateway/values-multinode.yaml
+#   helm upgrade wsg k8s/helm/realtime-examples -n realtime-examples \
+#     -f <base values> -f k8s/helm/realtime-examples/values-multinode.yaml
 #
 # (or point Tilt's helm() at it as an extra values file.)
 #

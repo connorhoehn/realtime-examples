@@ -119,7 +119,7 @@ export class SocialStack extends Stack {
     // `auditId` is the PK. `ttlEpoch` (unix-seconds) drives DDB native TTL
     // — rows expire 30d after write (configurable in audit-repository.ts).
     //
-    // Phase 52 (gateway) — the websocket-gateway also writes here via
+    // Phase 52 (gateway) — the realtime-examples also writes here via
     // src/services/audit-log.ts. The table name can be overridden per
     // service via the PIPELINE_AUDIT_LOG_TABLE env var; defaults to the
     // same `pipeline-audit` table so platform-api + gateway share the

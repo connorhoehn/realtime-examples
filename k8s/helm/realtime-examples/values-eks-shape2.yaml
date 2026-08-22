@@ -30,17 +30,17 @@
 # -----------------------------------------------------------------------------
 # Usage
 # -----------------------------------------------------------------------------
-#   helm upgrade --install wsg-discovery k8s/helm/websocket-gateway \
+#   helm upgrade --install wsg-discovery k8s/helm/realtime-examples \
 #     --kube-context arn:aws:eks:us-east-1:123456789012:cluster/sfu-dev \
 #     -n wsg-discovery --create-namespace \
-#     -f k8s/helm/websocket-gateway/values.yaml \
-#     -f k8s/helm/websocket-gateway/values-eks-shape2.yaml \
+#     -f k8s/helm/realtime-examples/values.yaml \
+#     -f k8s/helm/realtime-examples/values-eks-shape2.yaml \
 #     --set gateway.image.tag=<git-sha>
 
 gateway:
   replicaCount: 3
   image:
-    repository: 123456789012.dkr.ecr.us-east-1.amazonaws.com/websocket-gateway
+    repository: 123456789012.dkr.ecr.us-east-1.amazonaws.com/realtime-examples
     tag: REPLACED_AT_INSTALL
     pullPolicy: IfNotPresent
   # Modest on purpose — shared cluster with the LVS/SFU test stack.

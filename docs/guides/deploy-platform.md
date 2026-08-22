@@ -34,7 +34,7 @@ declared, reconciled, and verified end-to-end over a live WebSocket connection.
 Projects/
   distributed-core/     # peer library — built first
   dc-k8s-operator/      # operator + CRDs
-  websocket-gateway/    # gateway runtime (this repo)
+  realtime-examples/    # gateway runtime (this repo)
   platform-api/         # HTTP pipeline/presence API
 ```
 
@@ -68,7 +68,7 @@ The gateway's `docker-compose.local.yml` starts a self-contained Redis +
 DynamoDB Local pair with no external dependencies.
 
 ```bash
-cd /Users/dev/Projects/websocket-gateway
+cd /Users/dev/Projects/realtime-examples
 docker compose -f docker-compose.local.yml up redis dynamodb -d
 ```
 
@@ -221,7 +221,7 @@ Leave this terminal running. Open a new terminal for Phase 4.
 In a new terminal:
 
 ```bash
-cd /Users/dev/Projects/websocket-gateway
+cd /Users/dev/Projects/realtime-examples
 npm install
 npm run dev:gw
 ```
@@ -342,7 +342,7 @@ kubectl get chatroom,realtimechannel -n default
 Start the frontend dev server in a new terminal:
 
 ```bash
-cd /Users/dev/Projects/websocket-gateway/frontend
+cd /Users/dev/Projects/realtime-examples/frontend
 npm install
 npm run dev
 ```
@@ -563,7 +563,7 @@ helm install platform-feature-crds ./helm/platform-feature-crds \
 
 ```bash
 lsof -ti:15174 | xargs kill -9
-cd /Users/dev/Projects/websocket-gateway/frontend && npm run dev
+cd /Users/dev/Projects/realtime-examples/frontend && npm run dev
 ```
 
 ### `npm run dev:gw` exits immediately with TS errors
@@ -574,7 +574,7 @@ updated in the sibling repo, rebuild it first:
 ```bash
 cd /Users/dev/Projects/distributed-core
 npm run build
-cd /Users/dev/Projects/websocket-gateway
+cd /Users/dev/Projects/realtime-examples
 npm install   # picks up rebuilt dist
 npm run dev:gw
 ```
@@ -623,7 +623,7 @@ helm uninstall dcore-operator -n dcore-system
 kind delete cluster --name capability-platform
 
 # Stop backing services
-cd /Users/dev/Projects/websocket-gateway
+cd /Users/dev/Projects/realtime-examples
 docker compose -f docker-compose.local.yml down
 ```
 
