@@ -46,20 +46,46 @@ test.describe('calls/refresh-mid-call', () => {
       // (fake camera reinstalls) and re-bootstraps the FE.
       await pair.b.page.reload();
 
-      // Post-reconnect: Carol's UI should EITHER show the overlay again
-      // OR show an incoming-call toast (replayActiveInvitesForUser path).
-      // Accept either signal.
-      const overlayOrToast = pair.b.page.locator(
-        '[data-testid="hangout-overlay"], [role="dialog"][aria-label*="hangout" i], [data-testid="incoming-call-toast"], [aria-label*="incoming call" i]'
-      );
-      await expect(overlayOrToast.first()).toBeVisible({ timeout: 15_000 });
+      // Post-reconnect: Carol's UI should surface SOME rejoin affordance.
+      // Four valid shapes, newest first (2026-08-21 journeys):
+      //   - ResumeCallDialog (F2 — she was a participant; userId index)
+      //   - ActiveCallBanner (F3 — call still live in the lobby)
+      //   - the overlay restored directly
+      //   - incoming-call toast (replayActiveInvitesForUser, unanswered)
+      // TEMP DIAG — what does the resume endpoint actually say for carol?
+      const diag = await pair.b.page.evaluate(async () => {
+        try {
+          const raw = sessionStorage.getItem('dev_identity');
+          const id = raw ? JSON.parse(raw) : null;
+          if (!id?.token) return { err: 'no dev identity' };
+          const r = await fetch('http://localhost:18080/api/calls/active', {
+            headers: { Authorization: `Bearer ${id.token}` },
+          });
+          return { status: r.status, body: await r.text() };
+        } catch (e) { return { err: String(e) }; }
+      });
+      console.log('DIAG /api/calls/active →', JSON.stringify(diag).slice(0, 400));
 
-      // If a toast came back, re-accept so the call re-establishes; if
-      // the overlay restored directly, this no-ops.
+      const rejoinAffordance = pair.b.page.locator(
+        '[data-testid="resume-call-dialog"], [data-testid="active-call-banner"], [data-testid="hangout-overlay"], [role="dialog"][aria-label*="hangout" i], [data-testid="incoming-call-toast"], [aria-label*="incoming call" i]'
+      );
+      await expect(rejoinAffordance.first()).toBeVisible({ timeout: 15_000 });
+
+      // One-click rejoin through whichever affordance appeared.
+      const reconnect = pair.b.page.locator('[data-testid="resume-call-reconnect"]');
+      const bannerJoin = pair.b.page.locator('[data-testid="active-call-join"]');
       const accept = carolHangout.acceptButton;
-      if ((await accept.count()) > 0 && (await accept.first().isVisible())) {
+      if ((await reconnect.count()) > 0 && (await reconnect.first().isVisible())) {
+        await reconnect.first().click();
+      } else if ((await bannerJoin.count()) > 0 && (await bannerJoin.first().isVisible())) {
+        await bannerJoin.first().click();
+      } else if ((await accept.count()) > 0 && (await accept.first().isVisible())) {
         await accept.first().click();
       }
+
+      // The journey's real finish line: Carol is BACK IN the call and
+      // sees Hank's tile again.
+      await carolHangout.waitForRemoteCount(1, 20_000);
 
       // Sanity: at least one presence/session record for Carol exists
       // server-side after the reconnect. We don't pin to a specific call
