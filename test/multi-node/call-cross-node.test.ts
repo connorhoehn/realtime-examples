@@ -172,12 +172,16 @@ function buildFixture(): TwoNodeFixture {
     routerB = makeNodeRouter(ctxB);
 
     const serviceA = new CallService({
+        rejoinGraceMs: 0, // terminal fan-out under test; grace has its own rm suite
+
         messageRouter: routerA,
         logger: new NoopLogger(),
         stateStore,
         crossNodePubSub: pubsub,
     });
     const serviceB = new CallService({
+        rejoinGraceMs: 0, // terminal fan-out under test; grace has its own rm suite
+
         messageRouter: routerB,
         logger: new NoopLogger(),
         stateStore,
