@@ -93,8 +93,15 @@ test.describe('calls/three-person', () => {
         const remoteVideos = tab.page.locator(
           '[data-testid="remote-tile"] video',
         );
+        // Poll: tiles render avatar-first during WHEP warm-up; the
+        // <video> mounts when the track object lands.
+        await expect
+          .poll(async () => remoteVideos.count(), {
+            message: `${tab.name} should see ≥2 remote <video> elements`,
+            timeout: 10_000,
+          })
+          .toBeGreaterThanOrEqual(2);
         const count = await remoteVideos.count();
-        expect(count, `${tab.name} should see ≥2 remote <video> elements`).toBeGreaterThanOrEqual(2);
         for (let i = 0; i < Math.min(count, 2); i++) {
           await expectVideoIsRendering(remoteVideos.nth(i), {
             timeoutMs: 15_000,
