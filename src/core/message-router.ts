@@ -1904,7 +1904,23 @@ class MessageRouter {
    */
   isClientLive(clientId: string): boolean | null {
     const local: any = this.localClients.get(clientId);
-    if (!local) return null;
+    if (!local) {
+      // Not local. On a MULTI-node deployment we can't tell synchronously
+      // — return null so callers trust the index. On a SINGLE-node
+      // deployment (no alive peers) an unknown clientId is definitively
+      // dead — most commonly a pre-restart registration living out its
+      // 4h TTL. Without this, restart ghosts pass every liveness filter
+      // (e.g. the call status query advertised joinable ghost calls).
+      try {
+        const snap: any = (this.nodeManager as any)?._clusterHealthSnapshot;
+        const peers = Math.max(
+          Number(snap?.gossipPeers) || 0,
+          Number(snap?.redisPeers) || 0,
+        );
+        if (peers === 0) return false;
+      } catch { /* fall through to unknown */ }
+      return null;
+    }
     // WebSocket.OPEN === 1. Treat anything else (CONNECTING / CLOSING /
     // CLOSED) as not-live so callers don't try to push frames into a
     // socket the kernel has already torn down. When readyState is
