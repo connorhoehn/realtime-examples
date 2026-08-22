@@ -351,6 +351,7 @@ function HangoutSessionBody({
     sessionError: error,
   });
 
+
   // Fatal hangout error → fire onSessionError exactly once per
   // failure transition. Phase-keyed dep ensures the effect runs only
   // when phase enters 'failed' (not on every parent re-render that
@@ -358,7 +359,6 @@ function HangoutSessionBody({
   // sessionErrorReportedRef latch.
   useEffect(() => {
     if (phase !== 'failed' || !error) return;
-    console.warn('[HangoutSession] FATAL-AUTO-END', { callId, error: String(error).slice(0, 200) });
     onSessionError?.(error);
     onEnd();
     // Intentional: depend only on `phase` + `error`. onSessionError /
