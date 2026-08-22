@@ -84,8 +84,11 @@ test.describe('calls/camera-toggle', () => {
             return carolTile?.hasVideo ?? false;
           },
           {
+            // 5s: PATCH → producer.resume + PLI (immediate/700ms/1500ms
+            // retries) → encoder keyframe → decoder restart. Measured
+            // ~3-4s end-to-end on the dev stack; 2s was flake territory.
             message: "Hank's remote tile for Carol should re-render video",
-            timeout: 2_000,
+            timeout: 5_000,
           }
         )
         .toBe(true);
