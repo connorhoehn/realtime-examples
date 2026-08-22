@@ -59,14 +59,25 @@ test.describe('calls/screen-share', () => {
       // Base camera tiles for both peers still render (not replaced).
       // Carol's grid should still include a tile for Hank with hasVideo
       // (camera still on), separate from the spotlight.
-      const carolTilesDuringShare = await carolHangout.getRemoteTiles();
-      const hankBaseTile = carolTilesDuringShare.find(
-        (t) =>
-          t.name.includes(TEST_USERS.hank.name) ||
-          t.name.toLowerCase().includes('hank')
-      );
-      expect(hankBaseTile, "Carol should still see Hank's camera tile").toBeDefined();
-      expect(hankBaseTile!.hasVideo).toBe(true);
+// The spotlight switch remounts the filmstrip tiles, briefly
+      // resetting videoWidth to 0 — poll instead of a one-shot read.
+      await expect
+        .poll(
+          async () => {
+            const tiles = await carolHangout.getRemoteTiles();
+            const hank = tiles.find(
+              (t) =>
+                t.name.includes(TEST_USERS.hank.name) ||
+                t.name.toLowerCase().includes('hank'),
+            );
+            return hank?.hasVideo ?? false;
+          },
+          {
+            message: "Carol should still see Hank's camera tile with video during the share",
+            timeout: 5_000,
+          },
+        )
+        .toBe(true);
 
       // Pixel-variance gate on the screen-share track. The fakeScreen
       // fixture draws a dark navy field + "SCREEN" text + a sliding bar —
