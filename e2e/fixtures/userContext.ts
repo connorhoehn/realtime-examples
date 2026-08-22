@@ -1,3 +1,4 @@
+import { createClient as createRedisClient } from 'redis';
 import type { Browser, BrowserContext, Page } from '@playwright/test';
 import { installFakeCamera, type FakeCameraOptions } from './fakeCamera';
 
@@ -142,8 +143,7 @@ export async function resetSharedLobby(): Promise<void> {
   // backdrop then swallows the Start-hangout click (observed as an 88s
   // click hang). Flush call:* so each spec opens with a quiet gateway.
   try {
-    const { createClient } = await import('redis');
-    const redis = createClient({
+    const redis = createRedisClient({
       url: process.env.REDIS_URL ?? 'redis://localhost:16379',
     });
     redis.on('error', () => { /* handled by the catch below */ });

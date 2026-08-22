@@ -160,7 +160,20 @@ export async function buildResumeList(
         }
         if (!view) continue;
 
-        const otherClientIds = view.participantClientIds.filter((cid) => !myClientIds.has(cid));
+        // Liveness-filter the other participants: registrations from
+        // crashed/stale clients pass the not-mine check but nobody is
+        // actually there — resumable ghost calls popped modal dialogs
+        // over fresh pages for HOURS (4h state TTL). Three-state
+        // isClientLive: false = dead-local (drop), true/null = keep.
+        const liveFilter = (cid: string): boolean => {
+            const probe = (deps.messageRouter as { isClientLive?: (id: string) => boolean | null })
+                .isClientLive;
+            if (typeof probe !== 'function') return true;
+            try { return probe.call(deps.messageRouter, cid) !== false; } catch { return true; }
+        };
+        const otherClientIds = view.participantClientIds
+            .filter((cid) => !myClientIds.has(cid))
+            .filter(liveFilter);
         // Enforce the ≥1-other-participant rule. If the user is alone
         // we skip the call — rejoining nothing isn't worth a dialog.
         if (otherClientIds.length === 0) continue;
