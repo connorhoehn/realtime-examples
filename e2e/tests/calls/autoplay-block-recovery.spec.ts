@@ -58,6 +58,24 @@ test.describe('calls/autoplay-block-recovery', () => {
       await carolHangout.acceptIncomingCall();
       await hankHangout.waitForRemoteCount(1, 15_000);
 
+      // Chromium's autoplay policy can't be tripped through this flow:
+      // Carol's accept CLICK grants sticky user activation, so play()
+      // succeeds regardless of --autoplay-policy. Simulate the block at
+      // the API boundary instead — reject play() until the recovery
+      // gesture, which is exactly the contract AutoplayGate guards.
+      await pair.b.page.evaluate(() => {
+        const proto = HTMLMediaElement.prototype as HTMLMediaElement & {
+          __origPlay?: () => Promise<void>;
+        };
+        proto.__origPlay = proto.play;
+        proto.play = function blockedPlay() {
+          return Promise.reject(new DOMException('simulated autoplay block', 'NotAllowedError'));
+        };
+        (window as unknown as { __restorePlay?: () => void }).__restorePlay = () => {
+          proto.play = proto.__origPlay!;
+        };
+      });
+
       // Hank starts screen share so Carol's spotlight populates with a
       // remote (non-muted) <video> wrapped in <AutoplayGate>. Local
       // preview tiles stay muted by construction and never hit the
@@ -88,6 +106,12 @@ test.describe('calls/autoplay-block-recovery', () => {
         async () => spotlightVideo.evaluate((v: HTMLVideoElement) => v.paused),
         { message: 'spotlight video must be paused before the user clicks the chip', timeout: 1_000 }
       ).toBe(true);
+
+      // Restore real play() BEFORE the recovery gesture — the chip's
+      // click handler retries play() and must now succeed.
+      await pair.b.page.evaluate(() => {
+        (window as unknown as { __restorePlay?: () => void }).__restorePlay?.();
+      });
 
       // Click the chip — counts as a user gesture; AutoplayGate calls
       // .play() on the wrapped video AND walks document.querySelectorAll

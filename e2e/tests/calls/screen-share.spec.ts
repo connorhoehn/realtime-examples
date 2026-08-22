@@ -32,6 +32,18 @@ test.describe('calls/screen-share', () => {
       const hankHangout = new Hangout(pair.a.page);
       const carolHangout = new Hangout(pair.b.page);
 
+      await pair.a.page.evaluate(() => {
+        const w = window as unknown as { __pcs?: RTCPeerConnection[]; RTCPeerConnection: typeof RTCPeerConnection };
+        w.__pcs = [];
+        const Orig = w.RTCPeerConnection;
+        const Patched = function (this: RTCPeerConnection, ...args: ConstructorParameters<typeof RTCPeerConnection>) {
+          const pc = new Orig(...args);
+          w.__pcs!.push(pc);
+          return pc;
+        } as unknown as typeof RTCPeerConnection;
+        Patched.prototype = Orig.prototype;
+        w.RTCPeerConnection = Patched;
+      });
       await hankHangout.openHangout();
       await expect(carolHangout.acceptButton).toBeVisible({ timeout: 5_000 });
       await carolHangout.acceptIncomingCall();
@@ -59,7 +71,8 @@ test.describe('calls/screen-share', () => {
       // Base camera tiles for both peers still render (not replaced).
       // Carol's grid should still include a tile for Hank with hasVideo
       // (camera still on), separate from the spotlight.
-// The spotlight switch remounts the filmstrip tiles, briefly
+
+      // The spotlight switch remounts the filmstrip tiles, briefly
       // resetting videoWidth to 0 — poll instead of a one-shot read.
       await expect
         .poll(
