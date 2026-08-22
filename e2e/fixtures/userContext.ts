@@ -108,10 +108,67 @@ export async function createUser(
  * Two-user convenience: most call/hangout tests need exactly a caller +
  * a callee. Defaults to hank + carol.
  */
+/**
+ * Pre-spec lobby hygiene (2026-08-22). Every calls spec shares the
+ * `global-hangout` lobby and the same four dev users, and serial specs
+ * inherit the previous spec's smoldering call state — live SFU
+ * sessions, calls held open by the 30s rejoin grace, ghost invites.
+ * Specs that pass solo then flap in-suite. Hard-end any active
+ * global-hangout session on the SFU before a multi-user spec starts so
+ * each spec opens on a quiet lobby. Best-effort: if the SFU is
+ * unreachable the spec proceeds (and will fail on its own merits).
+ */
+export async function resetSharedLobby(): Promise<void> {
+  const sfu = process.env.SFU_BASE_URL ?? 'http://localhost:3901';
+  const admin = process.env.SFU_ADMIN_TOKEN ?? 'admin';
+  try {
+    const res = await fetch(`${sfu}/api/sessions/by-lobby/global-hangout`, {
+      headers: { Authorization: `Bearer ${admin}` },
+    });
+    if (!res.ok) return; // no active session — already quiet
+    const body = (await res.json()) as { sessionId?: string };
+    if (!body.sessionId) return;
+    await fetch(`${sfu}/api/sessions/${encodeURIComponent(body.sessionId)}/end`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${admin}` },
+      body: JSON.stringify({ hard: true, reason: 'e2e pre-spec lobby hygiene' }),
+    });
+  } catch {
+    /* SFU unreachable — proceed; the spec will surface it */
+  }
+  // Gateway-side call state: graced calls (30s rejoin window), invite
+  // registries, and lobby indexes survive the SFU session end and pop
+  // ResumeCallDialog MODALS over the next spec's pages — the modal
+  // backdrop then swallows the Start-hangout click (observed as an 88s
+  // click hang). Flush call:* so each spec opens with a quiet gateway.
+  try {
+    const { createClient } = await import('redis');
+    const redis = createClient({
+      url: process.env.REDIS_URL ?? 'redis://localhost:16379',
+    });
+    redis.on('error', () => { /* handled by the catch below */ });
+    await redis.connect();
+    try {
+      let cursor = '0';
+      do {
+        const res = await redis.scan(cursor, { MATCH: 'call:*', COUNT: 200 });
+        cursor = String((res as { cursor: unknown }).cursor);
+        const keys = (res as { keys: string[] }).keys;
+        if (keys.length > 0) await redis.del(keys);
+      } while (cursor !== '0');
+    } finally {
+      await redis.quit();
+    }
+  } catch {
+    /* Redis unreachable — proceed */
+  }
+}
+
 export async function createUserPair(
   browser: Browser,
   opts: { a?: CreateUserOptions; b?: CreateUserOptions } = {}
 ): Promise<{ a: UserHandle; b: UserHandle; disposeAll: () => Promise<void> }> {
+  await resetSharedLobby();
   const a = await createUser(browser, opts.a ?? { as: 'hank' });
   const b = await createUser(browser, opts.b ?? { as: 'carol' });
   return {
@@ -140,6 +197,7 @@ export async function createUserTrio(
   c: UserHandle;
   disposeAll: () => Promise<void>;
 }> {
+  await resetSharedLobby();
   const a = await createUser(browser, opts.a ?? { as: 'hank' });
   const b = await createUser(browser, opts.b ?? { as: 'carol' });
   const c = await createUser(browser, opts.c ?? { as: 'bob' });
