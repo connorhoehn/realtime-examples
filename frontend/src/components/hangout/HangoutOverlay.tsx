@@ -16,9 +16,11 @@
 import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import {
   CallWidget,
+  CircularIconToggle,
   ExpandableCallWidget,
   HangoutLayout,
   MediaControlsBar,
+  UserPlusIcon,
   type CallWidgetState,
   type CallWidgetParticipant,
   type CallWidgetMode,
@@ -1177,12 +1179,23 @@ function HangoutSessionBody({
     </ErrorBoundary>
   );
 
+  // Both call chromes are BLACK. The first cut of this used a generic
+  // ghost IconButton, which paints near-black ink (#0f172a) on that
+  // surface — the control was present, focusable, clickable, and
+  // completely invisible. DOM-level e2e passed it happily.
+  //
+  // CircularIconToggle is the primitive the other four controls in this
+  // chrome are built from, so the add-people button now matches them by
+  // construction rather than by hand-tuned colour.
   const inviteTrigger = (
-    <IconButton
-      aria-label="Add people to this call"
-      variant="ghost"
+    <CircularIconToggle
+      on={inviteOpen}
+      offTone="neutral"
       size="md"
-      icon="＋"
+      aria-label="Add people to this call"
+      title="Add people to this call"
+      iconOn={<UserPlusIcon size={18} />}
+      iconOff={<UserPlusIcon size={18} />}
       data-testid="invite-to-call-open"
       onClick={() => setInviteOpen(true)}
     />

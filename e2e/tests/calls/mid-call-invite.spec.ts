@@ -51,6 +51,38 @@ test.describe('calls/mid-call-invite', () => {
       const bobHangout = new Hangout(bob.page);
       await expect(bobHangout.acceptButton).toHaveCount(0);
 
+      // The control must be SEEN, not merely present. The first cut of
+      // this feature shipped a ghost IconButton that painted #0f172a ink
+      // on the widget's black surface: present in the DOM, focusable,
+      // clickable, and invisible to a human. toBeVisible() passed it.
+      // So compare the button's ink to what is actually behind it.
+      const contrast = await pair.a.page.evaluate(() => {
+        const el = document.querySelector('[data-testid="invite-to-call-open"]');
+        if (!el) return null;
+        const lum = (c: string) => {
+          const m = c.match(/\d+(\.\d+)?/g);
+          if (!m || m.length < 3) return null;
+          const [r, g, b] = m.slice(0, 3).map(Number);
+          return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+        };
+        // Walk up for the first non-transparent background.
+        let bg: string | null = null;
+        for (let node: Element | null = el; node; node = node.parentElement) {
+          const c = getComputedStyle(node).backgroundColor;
+          if (c && !/rgba\(0, 0, 0, 0\)|transparent/.test(c)) { bg = c; break; }
+        }
+        const fg = getComputedStyle(el).color;
+        const lf = lum(fg);
+        const lb = bg ? lum(bg) : null;
+        if (lf === null || lb === null) return null;
+        return Math.abs(lf - lb);
+      });
+      expect(
+        contrast,
+        'add-people control has no measurable contrast against the call chrome',
+      ).not.toBeNull();
+      expect(contrast!).toBeGreaterThan(0.25);
+
       // Hank's picker has to see Bob before he can be invited — presence
       // propagation is a round trip through the gateway.
       await expect(async () => {
