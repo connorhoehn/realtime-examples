@@ -301,6 +301,38 @@ export function HangoutDomainProvider({ children }: { children: ReactNode }) {
     const unregister = onMessage((msg) => {
       if ((msg as unknown as { type?: string }).type !== 'call') return;
       const m = msg as unknown as { type: string; action?: string; data?: Record<string, unknown> };
+
+      // `user-status` frames only tell us about joins/leaves that happen
+      // while we're connected. A tab that opens AFTER a call started
+      // missed every one of them, so it believed nobody was on a call —
+      // no in-call dots in the sidebar, no call chip in the header.
+      // ActiveCallDiscoveryController already asks "is a call running?"
+      // on every (re)connect; its reply carries the full participant
+      // list, so seed from that too. Live frames still own the updates
+      // from here on.
+      if (m.action === 'active-call') {
+        const d = m.data ?? {};
+        const lobbyName = typeof d.lobbyName === 'string' ? d.lobbyName : '';
+        const callId = typeof d.callId === 'string' ? d.callId : '';
+        const participantUserIds = Array.isArray(d.participantUserIds)
+          ? (d.participantUserIds as unknown[]).filter((u): u is string => typeof u === 'string')
+          : [];
+        if (!lobbyName) return;
+        setInCallUserIds((prev) => {
+          const next = new Map(prev);
+          // Drop this lobby's stale membership before re-seeding, so a
+          // call that ended (active:false) clears rather than lingering.
+          for (const [uid, call] of prev) {
+            if (call.lobbyName === lobbyName) next.delete(uid);
+          }
+          if (d.active === true && callId) {
+            for (const uid of participantUserIds) next.set(uid, { lobbyName, callId });
+          }
+          return next;
+        });
+        return;
+      }
+
       if (m.action !== 'user-status') return;
       const data = m.data ?? {};
       const targetUserId = typeof data.userId === 'string' ? data.userId : null;
