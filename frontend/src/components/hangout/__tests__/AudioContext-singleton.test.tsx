@@ -34,6 +34,8 @@ import type { GatewayMessage } from '../../../types/gateway';
 // renders. The mock surfaces the same data attributes the real banner
 // renders so downstream queue assertions still work.
 vi.mock('@connorhoehn/ui-components/video', () => ({
+  CircularIconToggle: () => null,
+  UserPlusIcon: () => null,
   CallStartedBanner: (props: {
     callerName: string;
     mode?: string;

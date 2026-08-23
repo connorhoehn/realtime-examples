@@ -15,6 +15,8 @@ import React from 'react';
 let lastSpotlight: React.ReactNode = null;
 
 vi.mock('@connorhoehn/ui-components/video', () => ({
+  CircularIconToggle: () => null,
+  UserPlusIcon: () => null,
   CallWidget: ({ layoutComponent, dataAttrs }: { layoutComponent?: React.ReactNode; dataAttrs?: Record<string, string> }) =>
     React.createElement('div', dataAttrs, layoutComponent),
   HangoutLayout: ({ spotlightContent }: { spotlightContent?: React.ReactNode }) => {

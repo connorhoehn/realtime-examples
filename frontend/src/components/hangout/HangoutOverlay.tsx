@@ -26,7 +26,7 @@ import {
   type CallWidgetMode,
   type HangoutLayoutParticipant,
 } from '@connorhoehn/ui-components/video';
-import { Banner, Button, EmptyState, IconButton } from '@connorhoehn/ui-components';
+import { Banner, Button, IconButton } from '@connorhoehn/ui-components';
 import { useVideoCall } from '../../hooks/useVideoCall';
 import { useRecordingState } from '../../hooks/useRecordingState';
 import { useHangoutMachine, callWidgetStateForPhase } from '../../hooks/useHangoutMachine';
@@ -290,7 +290,6 @@ function HangoutSessionBody({
   const [isMuted, setIsMuted] = useState(false);
   const [isCameraOn, setIsCameraOn] = useState(true);
   const [duration, setDuration] = useState(0);
-  const [inviteCopied, setInviteCopied] = useState(false);
 
   // Lifecycle guards for `leave()` + late-arriving setState during
   // teardown:
@@ -1208,6 +1207,9 @@ function HangoutSessionBody({
       onInvite={handleInvite}
       candidates={inviteCandidates}
       lobbyLabel={lobbyName}
+      shareLink={isRoom && roomSlug
+        ? `${window.location.origin}/?joinRoom=${roomSlug}`
+        : undefined}
     />
   );
 
@@ -1259,7 +1261,7 @@ function HangoutSessionBody({
       onToggleMute={handleToggleMute}
       onToggleCamera={handleToggleCamera}
       onToggleScreenShare={handleToggleScreenShare}
-      controlsExtras={inviteTrigger}
+      onOpenAddParticipant={() => setInviteOpen(true)}
       onMinimize={onToggleMinimize}
       minimized={minimized}
       onExpand={onClickExpand}
@@ -1301,72 +1303,14 @@ function HangoutSessionBody({
               show={isTargeted && remoteMembers.length === 0 && !calleeAccepted}
               label={ringingLabel || 'user'}
             />
-            {/* Room mode — empty-room placeholder. Persistent rooms have
-                no inherent "calling" state (nobody is being rung), so
-                a solo occupant gets a copy-the-invite-link affordance
-                instead of staring at their own tile in silence. Built
-                on ui-components <EmptyState>+<Button>; positioning
-                wrappers use Tailwind only (no inline styles).
-                Backdrop is fully-opaque so the card sits on a clean
-                surface — earlier `bg-black/40` left the user's mirrored
-                camera bleeding through the text. */}
-            {isRoom && isJoined && remoteMembers.length === 0 && (
-              <div
-                className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-[var(--color-surface,#0f172a)] p-6"
-                role="status"
-                aria-live="polite"
-              >
-                <div className="pointer-events-auto w-full max-w-md rounded-lg bg-[var(--color-surface-raised,#1e293b)] p-6 shadow-xl">
-                  <EmptyState
-                    icon={<span aria-hidden="true" className="text-3xl">👋</span>}
-                    title="Waiting for others to join"
-                    description={
-                      <span className="block">
-                        Share this link with anyone you want in the room.
-                        <span
-                          className="mt-3 block truncate rounded border border-white/10 bg-black/30 px-3 py-2 font-mono text-xs text-white/80"
-                          data-testid="hangout-invite-link"
-                          title={`${window.location.origin}/?joinRoom=${roomSlug}`}
-                        >
-                          {`${window.location.origin}/?joinRoom=${roomSlug}`}
-                        </span>
-                      </span>
-                    }
-                    action={
-                      <Button
-                        variant={inviteCopied ? 'secondary' : 'primary'}
-                        size="md"
-                        fullWidth
-                        data-testid="hangout-invite-copy"
-                        aria-live="polite"
-                        onClick={async () => {
-                          const url = `${window.location.origin}/?joinRoom=${roomSlug}`;
-                          try {
-                            await navigator.clipboard.writeText(url);
-                          } catch {
-                            // Older Safari / non-secure context — fall back to
-                            // a transient textarea + execCommand so the user
-                            // still gets a working copy on first click.
-                            const ta = document.createElement('textarea');
-                            ta.value = url;
-                            ta.style.position = 'fixed';
-                            ta.style.opacity = '0';
-                            document.body.appendChild(ta);
-                            ta.select();
-                            try { document.execCommand('copy'); } catch { /* noop */ }
-                            document.body.removeChild(ta);
-                          }
-                          setInviteCopied(true);
-                          window.setTimeout(() => setInviteCopied(false), 1500);
-                        }}
-                      >
-                        {inviteCopied ? '✓ Copied!' : 'Copy invite link'}
-                      </Button>
-                    }
-                  />
-                </div>
-              </div>
-            )}
+            {/* An empty room used to get a full-bleed "Waiting for others
+                to join" card with the join URL. In the docked widget that
+                covered the tiles — text smeared over the user's own
+                video, link clipped mid-URL — and it read as a rendering
+                bug rather than an affordance. The link now lives in the
+                add-people picker (InviteToCallDialog's `shareLink`),
+                which is where someone goes when they want more people
+                here, and the tiles stay visible. */}
             <MuteWhileTalkingToast show={showMuteNag} />
             <ReconnectingBanner show={phase === 'reconnecting'} />
             {/* Terminal failure banner — `connectionState === 'failed'` means

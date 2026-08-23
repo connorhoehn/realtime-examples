@@ -255,11 +255,16 @@ export class Hangout {
     );
   }
 
-  /** "Add people to this call" trigger. Both chromes (docked widget and
-   *  expanded stage) render one, and only one chrome is mounted at a
-   *  time — .first() is belt-and-braces for the transition frame. */
+  /** "Add people to this call" trigger. The two chromes reach it
+   *  differently: the docked widget renders CallControls' own in-row
+   *  button (`add-participant-button`, the library's testid), while the
+   *  expanded stage passes our own control into MediaControlsBar's
+   *  extras slot (`invite-to-call-open`). Only one chrome is mounted at
+   *  a time; .first() covers the transition frame. */
   get inviteOpenButton(): Locator {
-    return this.overlay.locator('[data-testid="invite-to-call-open"]').first();
+    return this.overlay
+      .locator('[data-testid="invite-to-call-open"], [data-testid="add-participant-button"]')
+      .first();
   }
 
   get inviteDialog(): Locator {

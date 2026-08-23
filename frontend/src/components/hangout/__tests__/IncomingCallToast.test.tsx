@@ -19,6 +19,8 @@ import type { GatewayMessage } from '../../../types/gateway';
 // to the .ts source paths, not the published dist). We don't need the real
 // banner UI for these tests — we just need a placeholder that doesn't crash.
 vi.mock('@connorhoehn/ui-components/video', () => ({
+  CircularIconToggle: () => null,
+  UserPlusIcon: () => null,
   CallStartedBanner: ({ onJoin, onDismiss, callerName }: { onJoin?: () => void; onDismiss?: () => void; callerName?: string }) => (
     <div data-testid="mock-call-banner">
       <span>{callerName}</span>

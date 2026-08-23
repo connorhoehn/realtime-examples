@@ -12,6 +12,8 @@ import { cleanup, render, screen } from '@testing-library/react';
 import React from 'react';
 
 vi.mock('@connorhoehn/ui-components/video', () => ({
+    CircularIconToggle: () => null,
+    UserPlusIcon: () => null,
     CallWidget: ({ layoutComponent, dataAttrs }: { layoutComponent?: React.ReactNode; dataAttrs?: Record<string, string> }) =>
         React.createElement('div', dataAttrs, layoutComponent),
     HangoutLayout: () => React.createElement('div', { 'data-testid': 'hangout-layout' }),
