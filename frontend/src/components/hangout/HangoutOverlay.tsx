@@ -24,7 +24,7 @@ import {
   type CallWidgetMode,
   type HangoutLayoutParticipant,
 } from '@connorhoehn/ui-components/video';
-import { Avatar, Banner, Button, EmptyState, IconButton } from '@connorhoehn/ui-components';
+import { Banner, Button, EmptyState, IconButton } from '@connorhoehn/ui-components';
 import { useVideoCall } from '../../hooks/useVideoCall';
 import { useRecordingState } from '../../hooks/useRecordingState';
 import { useHangoutMachine, callWidgetStateForPhase } from '../../hooks/useHangoutMachine';

@@ -13,7 +13,7 @@
 // WebSocketContext, IdentityContext, PresenceContext, Theme/Toast — remain
 // central in App.tsx; they are the security/connection boundary.
 
-import { useState, useRef, useEffect, lazy, Suspense } from 'react';
+import { useState, useRef, useEffect, useMemo, lazy, Suspense } from 'react';
 import { Outlet, useNavigate, useLocation } from 'react-router';
 import type { GatewayError } from '../types/gateway';
 import type { EphemeralReaction } from '../hooks/useReactions';
