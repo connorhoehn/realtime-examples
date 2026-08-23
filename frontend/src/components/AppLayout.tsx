@@ -23,7 +23,7 @@ import { useIdentityContext } from '../contexts/IdentityContext';
 import { usePresenceContext } from '../contexts/PresenceContext';
 
 import { ConnectionPill } from '@connorhoehn/ui-components/shared';
-import { ApiDegradedBanner } from '@connorhoehn/ui-components';
+import { ApiDegradedBanner, CallPresenceIndicator } from '@connorhoehn/ui-components';
 import { useApiHealth } from '../hooks/useApiHealth';
 import { useToast } from './shared/ToastProvider';
 import { CollapsibleSidebar } from './CollapsibleSidebar';
@@ -137,6 +137,7 @@ function AppLayoutInner({
     hangoutOpen,
     openHangout,
     inCallUserIds,
+    inCallUserCalls,
     hangoutRooms,
     subscribeRoomsIndex,
     roomParticipantId,
@@ -144,6 +145,44 @@ function AppLayoutInner({
     callUser,
     callUsers,
   } = useHangoutDomain();
+
+  // "Who's on a call right now" for the header. Rooms already answer
+  // this per row (HangoutRoomRow's face pile + count); ad-hoc calls —
+  // global-hangout and dm: lobbies — had no at-a-glance signal at all,
+  // so unless you were rung you had no idea a call was happening.
+  //
+  // The busiest lobby wins: with several calls running, the one most
+  // people are on is the one worth surfacing in a single chip.
+  const activeCall = useMemo(() => {
+    const byLobby = new Map<string, string[]>();
+    for (const [uid, call] of inCallUserCalls) {
+      if (!call.lobbyName) continue;
+      const bucket = byLobby.get(call.lobbyName);
+      if (bucket) bucket.push(uid);
+      else byLobby.set(call.lobbyName, [uid]);
+    }
+    let best: { lobbyName: string; userIds: string[] } | null = null;
+    for (const [lobbyName, userIds] of byLobby) {
+      if (!best || userIds.length > best.userIds.length) best = { lobbyName, userIds };
+    }
+    if (!best) return null;
+
+    // Names come from presence; anyone whose presence record hasn't
+    // arrived still counts toward the total (see the `count` prop) so
+    // the number never under-reports while names resolve.
+    const nameByUserId = new Map<string, string>();
+    for (const u of presenceUsers) {
+      const uid = u.metadata?.userId as string | undefined;
+      if (uid) nameByUserId.set(uid, (u.metadata?.displayName as string | undefined) ?? uid);
+    }
+    return {
+      lobbyName: best.lobbyName,
+      count: best.userIds.length,
+      participants: best.userIds
+        .filter((uid) => nameByUserId.has(uid))
+        .map((uid) => ({ userId: uid, name: nameByUserId.get(uid)! })),
+    };
+  }, [inCallUserCalls, presenceUsers]);
 
   // Surface a single, consolidated toast when the WebSocket retry budget is
   // exhausted. The hook silences per-attempt console noise and emits exactly
@@ -277,6 +316,14 @@ function AppLayoutInner({
               {userEmail}
             </span>
           )}
+          {activeCall && !hangoutOpen ? (
+            <CallPresenceIndicator
+              participants={activeCall.participants}
+              count={activeCall.count}
+              label={activeCall.lobbyName}
+              onClick={() => openHangout(activeCall.lobbyName, [], [], false, true /* isJoiner */)}
+            />
+          ) : null}
           <button
             onClick={() => openHangout()}
             disabled={hangoutOpen}

@@ -255,6 +255,40 @@ export class Hangout {
     );
   }
 
+  /** "Add people to this call" trigger. Both chromes (docked widget and
+   *  expanded stage) render one, and only one chrome is mounted at a
+   *  time — .first() is belt-and-braces for the transition frame. */
+  get inviteOpenButton(): Locator {
+    return this.overlay.locator('[data-testid="invite-to-call-open"]').first();
+  }
+
+  get inviteDialog(): Locator {
+    return this.page.locator('[data-testid="invite-to-call-dialog"]');
+  }
+
+  /** One row per invitable person, keyed by userId. */
+  inviteCandidate(userId: string): Locator {
+    return this.page.locator(
+      `[data-testid="invite-candidate"][data-user-id="${userId}"]`,
+    );
+  }
+
+  async openInviteDialog(): Promise<void> {
+    await this.inviteOpenButton.click({ timeout: 5_000 });
+    await this.inviteDialog.waitFor({ state: 'visible', timeout: 5_000 });
+  }
+
+  /** Opens the picker, selects each userId, and confirms. */
+  async invite(userIds: string[]): Promise<void> {
+    await this.openInviteDialog();
+    for (const userId of userIds) {
+      await this.inviteCandidate(userId).click({ timeout: 5_000 });
+    }
+    await this.page
+      .locator('[data-testid="invite-to-call-confirm"]')
+      .click({ timeout: 5_000 });
+  }
+
   /**
    * Returns the call-duration timer text (e.g. "00:42"). Returns null
    * when the timer element isn't mounted (call hasn't started yet).

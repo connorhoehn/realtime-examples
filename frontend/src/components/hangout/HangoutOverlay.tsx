@@ -53,9 +53,10 @@ import {
   type SessionMember,
 } from '@connorhoehn/lvs-react';
 import type { RosterParticipant } from '@connorhoehn/ui-components/video';
-import { InviteToCallDialog, IconButton } from '@connorhoehn/ui-components';
+import { InviteToCallDialog } from '@connorhoehn/ui-components';
 import { useIdentityContext } from '../../contexts/IdentityContext';
 import { usePresenceContextOptional } from '../../contexts/PresenceContext';
+import { useHangoutDomainOptional } from '../../providers/HangoutDomainProvider';
 import type { GatewayMessage } from '../../types/gateway';
 import { ErrorBoundary } from '../ErrorBoundary';
 
@@ -865,11 +866,15 @@ function HangoutSessionBody({
   // Candidates = the presence roster minus me. People already on the
   // call are kept but flagged, so the list reads as the full roster
   // rather than mysteriously omitting them.
+  //
+  // "Already here" comes from the call service's own user-status feed,
+  // NOT from the SFU roster: `remoteMembers[].userId` is an SFU
+  // participant identity (a UUID) while presence and call routing both
+  // key on the app userId (`dev-carol`). Comparing across those two
+  // namespaces silently never matches, which showed up as everyone on
+  // the call being offered as invitable.
+  const inCallUserCalls = useHangoutDomainOptional()?.inCallUserCalls;
   const inviteCandidates = useMemo(() => {
-    const onCall = new Set<string>();
-    for (const m of remoteMembers) {
-      if (m.userId) onCall.add(m.userId);
-    }
     const seen = new Set<string>();
     const out: Array<{ userId: string; name: string; alreadyInCall?: boolean }> = [];
     for (const u of presenceUsers) {
@@ -880,11 +885,11 @@ function HangoutSessionBody({
         userId: uid,
         name: (u.metadata?.displayName as string | undefined)
           ?? safeDisplayName(undefined, uid),
-        alreadyInCall: onCall.has(uid),
+        alreadyInCall: inCallUserCalls?.get(uid)?.lobbyName === lobbyName,
       });
     }
     return out;
-  }, [presenceUsers, remoteMembers, identityUserId]);
+  }, [presenceUsers, inCallUserCalls, lobbyName, identityUserId]);
 
   const handleInvite = useCallback((userIds: string[]) => {
     if (userIds.length === 0) return;

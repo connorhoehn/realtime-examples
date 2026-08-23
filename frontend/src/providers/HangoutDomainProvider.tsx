@@ -82,6 +82,12 @@ export interface HangoutDomainValue {
   openHangout: OpenHangout;
   /** W10 — userIds currently in a call (drives sidebar in-call indicators). */
   inCallUserIds: Set<string>;
+  /** Same population, but keeping WHICH call each person is on. The
+   *  mid-call invite picker needs the lobby to tell "already on THIS
+   *  call" (render disabled) from "busy on another one" — the SFU-side
+   *  participant ids on the call roster are a different namespace from
+   *  the presence/call-routing userIds, so they can't be compared. */
+  inCallUserCalls: Map<string, { lobbyName: string; callId: string }>;
   /** Persistent hangout rooms hook result — passed wholesale to the
    * <HangoutRoomsSection> composite as the `rooms` prop. */
   hangoutRooms: ReturnType<typeof useHangoutRooms>;
@@ -103,6 +109,14 @@ export function useHangoutDomain(): HangoutDomainValue {
   const ctx = useContext(HangoutDomainContext);
   if (!ctx) throw new Error('useHangoutDomain must be used within <HangoutDomainProvider>');
   return ctx;
+}
+
+/** Non-throwing variant. HangoutOverlay is also mounted outside this
+ *  provider (the doc-editor's VideoCallPanel, component tests), where
+ *  domain knowledge like "who else is in a call" is a nice-to-have
+ *  rather than a mount requirement. */
+export function useHangoutDomainOptional(): HangoutDomainValue | null {
+  return useContext(HangoutDomainContext);
 }
 
 // Internal context — full state for <HangoutDomainOverlays/>. Kept separate
@@ -380,6 +394,7 @@ export function HangoutDomainProvider({ children }: { children: ReactNode }) {
     hangoutOpen: hangout.open,
     openHangout,
     inCallUserIds: inCallUserIdSet,
+    inCallUserCalls: inCallUserIds,
     hangoutRooms,
     subscribeRoomsIndex: roomsSubscription.subscribeRoomsIndex,
     roomParticipantId,
@@ -390,6 +405,7 @@ export function HangoutDomainProvider({ children }: { children: ReactNode }) {
     hangout.open,
     openHangout,
     inCallUserIdSet,
+    inCallUserIds,
     hangoutRooms,
     roomsSubscription.subscribeRoomsIndex,
     roomParticipantId,
