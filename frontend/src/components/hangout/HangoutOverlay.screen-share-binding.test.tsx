@@ -47,6 +47,7 @@ vi.mock('@connorhoehn/ui-components/video', () => ({
 }));
 
 vi.mock('@connorhoehn/ui-components', () => ({
+  useToastOptional: () => null,
   Avatar: () => null,
   // Mid-call invite surface (2026-08-23). Stubbed: these tests assert
   // overlay phase/banner behaviour, not the picker.

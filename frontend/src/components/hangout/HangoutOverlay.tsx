@@ -53,7 +53,7 @@ import {
   type SessionMember,
 } from '@connorhoehn/lvs-react';
 import type { RosterParticipant } from '@connorhoehn/ui-components/video';
-import { InviteToCallDialog } from '@connorhoehn/ui-components';
+import { InviteToCallDialog, useToastOptional } from '@connorhoehn/ui-components';
 import { useIdentityContext } from '../../contexts/IdentityContext';
 import { usePresenceContextOptional } from '../../contexts/PresenceContext';
 import { useHangoutDomainOptional } from '../../providers/HangoutDomainProvider';
@@ -860,6 +860,9 @@ function HangoutSessionBody({
   // toast/Join path drops them into this same lobby (findOrCreate keys
   // on lobbyName, so they land in our SFU channel).
   const [inviteOpen, setInviteOpen] = useState(false);
+  // Optional: the overlay also mounts without a ToastProvider (doc-editor
+  // panel, component tests), where skipping the notification is fine.
+  const toastCtx = useToastOptional();
   const presenceCtx = usePresenceContextOptional();
   const presenceUsers = presenceCtx?.presenceUsers ?? [];
 
@@ -904,11 +907,25 @@ function HangoutSessionBody({
         callerName: displayName,
         targetUserIds: userIds,
       });
+      // Confirm the ring went out. Worth the noise: the way this
+      // feature failed before was SILENT — the invite was dropped
+      // server-side and the caller had a closed dialog and no ring to
+      // explain it. A caller who sees "Ringing Bob" and no answer knows
+      // to try something else.
+      const names = userIds.map((uid) =>
+        inviteCandidates.find((c) => c.userId === uid)?.name ?? 'them');
+      toastCtx?.toast(
+        names.length === 1
+          ? `Ringing ${names[0]}…`
+          : `Ringing ${names.length} people…`,
+        { type: 'info' },
+      );
     } catch (e) {
       console.warn('[HangoutSession] mid-call invite failed', e);
+      toastCtx?.toast('Could not send the invite', { type: 'error' });
     }
     setInviteOpen(false);
-  }, [sendMessage, callId, lobbyName, identityUserId, displayName]);
+  }, [sendMessage, callId, lobbyName, identityUserId, displayName, inviteCandidates, toastCtx]);
 
   // CallWidget still needs CallWidgetParticipant[] for its own controls
   // logic (mute/camera display, "X in call" count) — strip it down.
