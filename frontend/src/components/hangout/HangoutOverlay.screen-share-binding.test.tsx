@@ -48,6 +48,10 @@ vi.mock('@connorhoehn/ui-components/video', () => ({
 
 vi.mock('@connorhoehn/ui-components', () => ({
   Avatar: () => null,
+  // Mid-call invite surface (2026-08-23). Stubbed: these tests assert
+  // overlay phase/banner behaviour, not the picker.
+  InviteToCallDialog: () => null,
+  IconButton: () => null,
   EmptyState: ({ title }: { title?: string }) => React.createElement('div', null, title ?? null),
   IconButton: () => null,
 }));

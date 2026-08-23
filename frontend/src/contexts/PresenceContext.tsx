@@ -72,6 +72,18 @@ export function PresenceBridge({
 // Consumer hook
 // ---------------------------------------------------------------------------
 
+/**
+ * Non-throwing variant. The hangout overlay is mounted by consumers that
+ * do NOT sit under a PresenceProvider (the doc-editor's VideoCallPanel,
+ * and every component test that renders the overlay in isolation), but
+ * it still wants the roster when one happens to be available — for the
+ * mid-call invite picker. Returns null instead of throwing so presence
+ * stays a progressive enhancement rather than a mount requirement.
+ */
+export function usePresenceContextOptional(): PresenceContextValue | null {
+  return useContext(PresenceContext);
+}
+
 export function usePresenceContext(): PresenceContextValue {
   const ctx = useContext(PresenceContext);
   if (!ctx) {

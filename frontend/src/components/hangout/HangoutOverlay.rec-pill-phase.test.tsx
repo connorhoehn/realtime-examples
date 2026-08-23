@@ -28,6 +28,9 @@ vi.mock('@connorhoehn/ui-components/video', () => ({
 
 vi.mock('@connorhoehn/ui-components', () => ({
     Avatar: () => null,
+    // Mid-call invite surface (2026-08-23) — stubbed; these tests assert
+    // REC-pill phase gating, not the picker.
+    InviteToCallDialog: () => null,
     EmptyState: () => null,
     IconButton: () => null,
     Banner: ({ children, 'data-testid': testId }: { children?: React.ReactNode; 'data-testid'?: string }) =>

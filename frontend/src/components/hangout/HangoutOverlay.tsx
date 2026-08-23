@@ -53,7 +53,9 @@ import {
   type SessionMember,
 } from '@connorhoehn/lvs-react';
 import type { RosterParticipant } from '@connorhoehn/ui-components/video';
+import { InviteToCallDialog, IconButton } from '@connorhoehn/ui-components';
 import { useIdentityContext } from '../../contexts/IdentityContext';
+import { usePresenceContextOptional } from '../../contexts/PresenceContext';
 import type { GatewayMessage } from '../../types/gateway';
 import { ErrorBoundary } from '../ErrorBoundary';
 
@@ -841,6 +843,68 @@ function HangoutSessionBody({
       ? <AutoplayGate stream={remoteScreenStream} videoRef={spotlightVideoRef} />
       : undefined;
 
+  // One trigger, rendered into whichever chrome is active — the docked
+  // widget's `controlsExtras` and the expanded widget's MediaControlsBar
+  // `extras`. Same element, same testid, so the affordance does not move
+  // when the user expands.
+  // Rendered into MediaControlsBar's `extras` slot (its documented
+  // extension point for raise-hand / captions / settings-style actions),
+  // so the control strip stays a ui-components composite.
+  // ── Mid-call invite (2026-08-23) ────────────────────────────────────
+  //
+  // Starting a call had affordances and joining one had affordances, but
+  // there was NO way to pull a third person into a call already running.
+  // The signaling already supports it — `call.invite` carrying this
+  // call's callId + lobbyName rings the target, and their existing
+  // toast/Join path drops them into this same lobby (findOrCreate keys
+  // on lobbyName, so they land in our SFU channel).
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const presenceCtx = usePresenceContextOptional();
+  const presenceUsers = presenceCtx?.presenceUsers ?? [];
+
+  // Candidates = the presence roster minus me. People already on the
+  // call are kept but flagged, so the list reads as the full roster
+  // rather than mysteriously omitting them.
+  const inviteCandidates = useMemo(() => {
+    const onCall = new Set<string>();
+    for (const m of remoteMembers) {
+      if (m.userId) onCall.add(m.userId);
+    }
+    const seen = new Set<string>();
+    const out: Array<{ userId: string; name: string; alreadyInCall?: boolean }> = [];
+    for (const u of presenceUsers) {
+      const uid = u.metadata?.userId as string | undefined;
+      if (!uid || uid === identityUserId || seen.has(uid)) continue;
+      seen.add(uid);
+      out.push({
+        userId: uid,
+        name: (u.metadata?.displayName as string | undefined)
+          ?? safeDisplayName(undefined, uid),
+        alreadyInCall: onCall.has(uid),
+      });
+    }
+    return out;
+  }, [presenceUsers, remoteMembers, identityUserId]);
+
+  const handleInvite = useCallback((userIds: string[]) => {
+    if (userIds.length === 0) return;
+    try {
+      sendMessage({
+        service: 'call',
+        action: 'invite',
+        // THIS call — not a new one. The invitee joins our lobby.
+        callId,
+        lobbyName,
+        callerId: identityUserId,
+        callerName: displayName,
+        targetUserIds: userIds,
+      });
+    } catch (e) {
+      console.warn('[HangoutSession] mid-call invite failed', e);
+    }
+    setInviteOpen(false);
+  }, [sendMessage, callId, lobbyName, identityUserId, displayName]);
+
   // CallWidget still needs CallWidgetParticipant[] for its own controls
   // logic (mute/camera display, "X in call" count) — strip it down.
   const widgetLocal = useMemo<CallWidgetParticipant>(() => ({
@@ -1091,6 +1155,27 @@ function HangoutSessionBody({
     </ErrorBoundary>
   );
 
+  const inviteTrigger = (
+    <IconButton
+      aria-label="Add people to this call"
+      variant="ghost"
+      size="md"
+      icon="＋"
+      data-testid="invite-to-call-open"
+      onClick={() => setInviteOpen(true)}
+    />
+  );
+
+  const inviteDialog = (
+    <InviteToCallDialog
+      open={inviteOpen}
+      onClose={() => setInviteOpen(false)}
+      onInvite={handleInvite}
+      candidates={inviteCandidates}
+      lobbyLabel={lobbyName}
+    />
+  );
+
   // When expanded, render ExpandableCallWidget — it owns its own chrome
   // (header w/ mode buttons + controls strip + drag/resize handles +
   // Fullscreen API). Bypass the CallWidget chrome entirely.
@@ -1112,10 +1197,12 @@ function HangoutSessionBody({
             onToggleVideo={handleToggleCamera}
             onToggleScreenShare={handleToggleScreenShare}
             onLeave={handleEnd}
+            extras={inviteTrigger}
           />
         }
       >
         {innerLayout}
+        {inviteDialog}
       </ExpandableCallWidget>
     );
   }
@@ -1137,6 +1224,7 @@ function HangoutSessionBody({
       onToggleMute={handleToggleMute}
       onToggleCamera={handleToggleCamera}
       onToggleScreenShare={handleToggleScreenShare}
+      controlsExtras={inviteTrigger}
       onMinimize={onToggleMinimize}
       minimized={minimized}
       onExpand={onClickExpand}
@@ -1163,6 +1251,7 @@ function HangoutSessionBody({
       // way to End Call.
       layoutComponent={
         <ErrorBoundary name="HangoutOverlay.layout">
+        {inviteDialog}
         <div className="relative flex h-full w-full">
           <div className="relative min-w-0 flex-1">
             <HangoutLayout
