@@ -28,9 +28,16 @@ test.describe('rooms/room-created-propagation', () => {
     let slug: string | null = null;
     const rest = createRestClient().withUser('hank');
 
+    // Unique identities per run: room creation is limited to 5 per
+    // rolling HOUR per userId (hangoutRooms.ts CREATE_RATE_LIMIT_MAX —
+    // whose own comment predicts exactly this false-429 for e2e). The
+    // shared dev-hank budget was found exhausted after a day of testing;
+    // a fresh subject gets a fresh bucket, same pattern as the pipeline
+    // suite's useIsolatedIdentity.
+    const runId = Date.now().toString(36);
     const pair = await createUserPair(browser, {
-      a: { as: 'hank' },
-      b: { as: 'carol' },
+      a: { as: `roomprop-a-${runId}` },
+      b: { as: `roomprop-b-${runId}` },
     });
 
     try {
