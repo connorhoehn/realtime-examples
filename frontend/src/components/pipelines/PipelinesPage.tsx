@@ -691,10 +691,26 @@ export default function PipelinesPage() {
     navigate(`/pipelines/${def.id}`);
   };
 
-  const handleSelectTemplate = (template: PipelineTemplate) => {
-    const def = template.build(userId);
-    void savePipeline(def);
+  const handleSelectTemplate = async (template: PipelineTemplate) => {
+    // Spawning from a template is a CREATE, not an update. `savePipeline`
+    // forwards `def.version` as the `expectedVersion` optimistic lock, and the
+    // server reports a not-yet-stored pipeline as version 0 — so the create
+    // must declare version 0 ("no stored row yet"). Templates ship version 1
+    // as *template* metadata; carrying that onto a brand-new pipeline asserts
+    // a stored row that does not exist and the server correctly 409s.
+    // `createPipeline` and `duplicatePipeline` already use 0 for the same
+    // reason; this was the one spawn site that didn't.
+    const def: PipelineDefinition = { ...template.build(userId), version: 0 };
     setTemplatesModalOpen(false);
+    try {
+      await savePipeline(def);
+    } catch (err) {
+      // Never navigate to an editor for a pipeline the server refused — that
+      // is what made a failed create render as "✓ Saved".
+      toast(`Could not create "${def.name}": ${(err as Error).message}`, { type: 'error' });
+      return;
+    }
+    void refresh();
     navigate(`/pipelines/${def.id}`);
   };
 

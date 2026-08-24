@@ -171,6 +171,10 @@ export async function savePipeline(def: PipelineDefinition): Promise<PipelineDef
     version: (def.version ?? 0) + 1,
     updatedAt: toSend.updatedAt,
   };
+  // What the cache held before the optimistic write, so a server *rejection*
+  // (as opposed to an offline blip) can be rolled back instead of leaving a
+  // phantom definition that later reads back as "it saved".
+  const previous = loadPipelineLocal(def.id);
   cachePipelineLocally(localGuess);
 
   try {
@@ -179,6 +183,11 @@ export async function savePipeline(def: PipelineDefinition): Promise<PipelineDef
     return saved;
   } catch (err) {
     if (isNetworkError(err)) return localGuess;
+    // The server was reachable and said no (409, 400, 4xx). The optimistic
+    // local write is now a lie — undo it so nothing downstream mistakes the
+    // cache for a persisted pipeline.
+    if (previous) cachePipelineLocally(previous);
+    else deletePipelineLocal(def.id);
     throw err; // includes VersionConflictError (409) for the caller to handle
   }
 }

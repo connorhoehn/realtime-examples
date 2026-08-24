@@ -5,7 +5,8 @@
 //   2. Deep-clone the returned nodes/edges and regenerate every node/edge id so
 //      multiple spawns from the same template don't collide
 //   3. Reset the cloned def: name = "{Template name} (copy)", status='draft',
-//      version=1, createdAt=now, publishedVersion cleared
+//      version=0 (never persisted — the create precondition), createdAt=now,
+//      publishedVersion cleared
 //   4. Persist via savePipeline(def) (pipelineStorage)
 //   5. Close the modal and call onCreated(newPipelineId) so the caller can
 //      navigate to the editor
@@ -78,7 +79,10 @@ function cloneAndRegenerateIds(def: PipelineDefinition): PipelineDefinition {
     id: crypto.randomUUID(),
     name: `${def.name} (copy)`,
     status: 'draft',
-    version: 1,
+    // 0 = "never persisted". This is the create-precondition the remote
+    // savePipeline forwards as `expectedVersion`; a nonzero value here claims
+    // a stored row that does not exist yet and the server 409s the create.
+    version: 0,
     publishedVersion: undefined,
     publishedSnapshot: undefined,
     nodes,
