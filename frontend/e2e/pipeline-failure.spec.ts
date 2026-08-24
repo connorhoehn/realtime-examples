@@ -169,34 +169,24 @@ test.describe('Pipeline Failure States E2E', () => {
   });
 
   // ==========================================================================
-  // REAL PRODUCT BUG — skipped, not repaired. See the write-up below.
+  // REAL PRODUCT BUG — FIXED 2026-08-24, un-skipped.
   //
-  // "Retry from here" is rendered ONLY on a failed node, and the server
-  // refuses a retry for exactly that node:
+  // "Retry from here" is rendered ONLY on a failed node, and the server used
+  // to refuse a retry for exactly that node:
   //
   //   POST /api/pipelines/:pipelineId/runs/:runId/retry/:nodeId
-  //     -> 400 {"error":"Node <id> was not executed in run <runId>.
-  //              Cannot retry from a node that didn't run."}
+  //     -> 400 "Node <id> was not executed in run <runId>."
   //
-  // …while the SAME run record contains that node:
-  //
-  //   GET /api/pipelines/:pipelineId/runs/:runId
-  //     -> steps["<id>"] = { status: "failed",
-  //                          error: "Condition expression is not supported: …" }
-  //
-  // The endpoint's "was this node executed" guard evidently counts only
-  // successful steps, so the one control the UI offers on failure can never
-  // succeed. Verified out of browser: retrying from the TRIGGER of the very
-  // same run (status `completed`) returns 202 with a `newRunId`, so the
-  // endpoint itself works — it is the guard that is wrong. In the browser the
-  // click is fire-and-forget: the 400 is swallowed, no toast appears, and the
-  // node stays `failed`, so the feature fails silently.
-  //
-  // UN-SKIP WHEN: the retry guard treats a `failed` step as executed and
-  // `POST …/retry/<failed node>` returns 202. This test then asserts the click
-  // produces a new run server-side and moves the node off `failed`.
+  // Root cause was NOT the guard (a failed step IS executed — the guard is
+  // right to require execution): platform-api's RunPersistenceService only
+  // subscribed to pipeline:step:completed, so the PERSISTED run's
+  // stepsSummary — which the guard reads — contained only successful steps.
+  // The in-memory bridge run had the failed step; the DDB row did not.
+  // Fixed in platform-api runPersistence.ts: pipeline:step:failed now writes
+  // a failed StepSummary (and run:failed backfills it if the step event lost
+  // the cross-topic race). POST …/retry/<failed node> now returns 202.
   // ==========================================================================
-  test.skip('retrying from a failed node re-runs it', async ({ page, request }) => {
+  test('retrying from a failed node re-runs it', async ({ page, request }) => {
     test.setTimeout(120_000);
 
     const { id: pipelineId } = await createPipeline(page, 'E2E Retry Executes');

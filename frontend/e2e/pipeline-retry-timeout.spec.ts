@@ -21,7 +21,7 @@ import {
 // E2E: Retry policy and timeouts
 //
 //   1. A retryPolicy set in the editor is persisted on the node
-//      (…and is then ignored by the executor — see the skipped test)
+//      (…and honoured by the executor — see the backoff-floor test)
 //   2. The retry-policy editor describes the schedule it will produce
 //   3. An approval node's timeoutMs fires and applies its timeoutAction
 //   4. …in both directions — `approve` and `reject` are honoured, and the
@@ -44,14 +44,12 @@ import {
 //     asserting a feature the schema does not have; the real timeout is
 //     covered by tests 3 and 4.
 //
-//  c) RETRIES DO NOT HAPPEN AT ALL. Chasing "retry count indicator visible
-//     during retries" and "execution log shows timestamps with backoff
-//     intervals" turned up a real product bug: the executor ignores
-//     `retryPolicy` outright. The write-up and the measurements are on the
-//     skipped test below. Neither an indicator nor a backoff interval can
-//     exist while that is true, so those two tests have no subject; what does
-//     hold — the policy reaching the stored definition, and the editor
-//     describing the schedule — is asserted instead.
+//  c) RETRIES DID NOT HAPPEN AT ALL (fixed 2026-08-24). Chasing "retry count
+//     indicator visible during retries" and "execution log shows timestamps
+//     with backoff intervals" turned up a real product bug: the executor
+//     ignored `retryPolicy` on action nodes. The write-up is on the
+//     backoff-floor test below, which now asserts the fix; the old
+//     indicator/log-interval tests still have no UI subject and stay gone.
 //
 //  d) THE ASSERTIONS WERE OPTIONAL ANYWAY. Test 1 ended with
 //     `if (hasRetryEvidence) { expect(hasRetryEvidence).toBe(true) } else
@@ -72,36 +70,25 @@ test.describe('Pipeline Retry/Timeout E2E', () => {
   });
 
   // ==========================================================================
-  // REAL PRODUCT BUG — skipped, not repaired. See the write-up below.
+  // REAL PRODUCT BUG — FIXED 2026-08-24, un-skipped.
   //
-  // `retryPolicy` IS NOT HONOURED BY THE EXECUTOR. The editor offers a retry
-  // policy per node (RetryPolicyEditor, mounted by ActionConfig / LLMConfig /
-  // TransformConfig), computes and displays the backoff schedule it will
-  // produce, and the policy is persisted into the definition — and then the
-  // executor runs the step exactly once.
+  // `retryPolicy` was ignored on ACTION nodes. The executor's retry loops
+  // exist for action/llm/transform and DO read node.data.retryPolicy, but
+  // execAction gated retries on `retryUnknown === true` (which no caller
+  // sets) while llm/transform — and the RetryPolicy docs — default unknown
+  // errors to retryable. Compounding it, undici's fetch throws a bare
+  // "TypeError: fetch failed" (ECONNREFUSED hides on error.cause), which the
+  // classifier filed as 'unknown'. Net: a webhook to a dead host failed
+  // terminally on attempt 1 no matter what the author configured, in ~1s
+  // (measured: policy {maxAttempts:5, backoffMs:5000} mandates 20s of
+  // backoff; durations were indistinguishable from no policy).
   //
-  // Measured out of browser (six runs of a webhook action pointed at a
-  // refused port, three with `{maxAttempts: 5, backoffMs: 5000,
-  // backoffMultiplier: 1}` and three with no policy at all). That policy
-  // mandates four 5s waits, so a retried step cannot finish in under ~20s:
-  //
-  //   no policy   -> step durationMs 1417, 740, 823
-  //   5 x 5000ms  -> step durationMs  524, 870, 1608
-  //
-  // The two groups are indistinguishable; the spread is just how long a
-  // connection refusal takes. The step record also carries no `attempts[]`
-  // (types/pipeline.ts:822, hub#1280) and the audit log shows a single
-  // `pipeline.step.started` / `pipeline.step.failed` pair, so there is no
-  // second signal suggesting retries happen invisibly — they do not happen.
-  //
-  // Impact: a failure is terminal on the first attempt no matter what the
-  // author configured, and the UI actively tells them otherwise ("Retries up
-  // to 3× with delays: 1.0s, 2.0s").
-  //
-  // UN-SKIP WHEN: the executor applies retryPolicy. This test then measures
-  // the mandated backoff as an absolute floor on step duration.
+  // Fixed in distributed-core 0b4fd10e: execAction retries unknown errors by
+  // default (matching docs + siblings) and network failures classify as
+  // transient. This test measures the mandated backoff as an absolute floor
+  // on step duration — it cannot pass without real between-attempt waits.
   // ==========================================================================
-  test.skip('a retryPolicy actually retries, and the backoff shows up as elapsed time', async ({
+  test('a retryPolicy actually retries, and the backoff shows up as elapsed time', async ({
     page,
     request,
   }) => {
@@ -160,8 +147,8 @@ test.describe('Pipeline Retry/Timeout E2E', () => {
       backoffMultiplier: 2,
     });
 
-    // And the step still fails (the executor ignores the policy — see the
-    // skipped test above), which is what the run must report.
+    // And the step still fails — the target refuses every attempt, so after
+    // the retries are exhausted the run must report failure.
     const runId = await runPipeline(page, request, sub, pipelineId);
     const run = await waitForRunStatus(request, sub, pipelineId, runId, ['failed'], 60_000);
     expect(
