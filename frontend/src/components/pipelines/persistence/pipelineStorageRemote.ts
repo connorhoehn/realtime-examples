@@ -11,7 +11,7 @@
 // With SKIP_AUTH=true the backend sets req.user = { sub: 'dev-user' }
 // automatically — no Authorization header needed for local dev.
 
-import type { PipelineDefinition } from '../../../types/pipeline';
+import type { PipelineDefinition, ValidationIssue } from '../../../types/pipeline';
 import {
   cachePipelineLocally,
   deletePipeline as deletePipelineLocal,
@@ -19,6 +19,12 @@ import {
   loadPipeline as loadPipelineLocal,
   type PipelineIndexEntry,
 } from './pipelineStorage';
+import { validatePipeline } from '../validation/validatePipeline';
+import {
+  RateLimitedError,
+  checkResponseForRateLimit,
+  throwIfRateLimited,
+} from '../../../api/rateLimitGate';
 
 // ---------------------------------------------------------------------------
 // Base URL
@@ -35,11 +41,24 @@ const JSON_HEADERS = { 'Content-Type': 'application/json' };
 // Core API calls (no auth token needed with SKIP_AUTH=true)
 // ---------------------------------------------------------------------------
 
-export async function listPipelinesRemote(): Promise<PipelineIndexEntry[]> {
+/**
+ * One GET, full definitions. The list route has always returned complete
+ * `PipelineDefinition`s — callers that need more than index fields (e.g. the
+ * pipelines list page's node counts) should use this instead of issuing a
+ * per-id `loadPipeline` fan-out that burns the read budget (429 storm).
+ */
+export async function listPipelinesFullRemote(): Promise<PipelineDefinition[]> {
+  throwIfRateLimited();
   const res = await fetch(defsUrl('/'), { credentials: 'include' });
+  checkResponseForRateLimit(res);
   if (!res.ok) throw new Error(`listPipelinesRemote failed (${res.status})`);
   const body = (await res.json()) as { pipelines: PipelineDefinition[] };
-  return (body.pipelines ?? []).map((def): PipelineIndexEntry => ({
+  return body.pipelines ?? [];
+}
+
+export async function listPipelinesRemote(): Promise<PipelineIndexEntry[]> {
+  const defs = await listPipelinesFullRemote();
+  return defs.map((def): PipelineIndexEntry => ({
     id: def.id,
     name: def.name,
     status: def.status,
@@ -50,10 +69,12 @@ export async function listPipelinesRemote(): Promise<PipelineIndexEntry[]> {
 }
 
 export async function loadPipelineRemote(id: string): Promise<PipelineDefinition | null> {
+  throwIfRateLimited();
   const res = await fetch(defsUrl(`/${encodeURIComponent(id)}`), {
     credentials: 'include',
   });
   if (res.status === 404) return null;
+  checkResponseForRateLimit(res);
   if (!res.ok) throw new Error(`loadPipelineRemote failed (${res.status})`);
   return (await res.json()) as PipelineDefinition;
 }
@@ -116,6 +137,10 @@ export async function publishPipelineRemote(id: string): Promise<PipelineDefinit
 // ---------------------------------------------------------------------------
 
 function isNetworkError(err: unknown): boolean {
+  // Rate-limit suppression behaves exactly like a network failure from the
+  // caller's perspective: take the localStorage fallback, never crash the
+  // page. Backing off (the gate's cool-down) is what stops the cascade.
+  if (err instanceof RateLimitedError) return true;
   const msg = (err as Error).message || String(err);
   return (
     msg.includes('NetworkError') ||
@@ -135,6 +160,27 @@ export async function listPipelines(): Promise<PipelineIndexEntry[]> {
   } catch (err) {
     if (isNetworkError(err)) return listPipelinesLocal();
     throw err;
+  }
+}
+
+/**
+ * Full definitions in ONE request (remote), with a localStorage fallback.
+ * Also write-through caches each definition so subsequent `loadPipeline`
+ * calls are warm.
+ */
+export async function listPipelinesFull(): Promise<PipelineDefinition[]> {
+  try {
+    const defs = await listPipelinesFullRemote();
+    for (const def of defs) cachePipelineLocally(def);
+    return defs;
+  } catch (err) {
+    if (!isNetworkError(err)) throw err;
+    const out: PipelineDefinition[] = [];
+    for (const entry of listPipelinesLocal()) {
+      const def = loadPipelineLocal(entry.id);
+      if (def) out.push(def);
+    }
+    return out;
   }
 }
 
@@ -202,7 +248,32 @@ export async function deletePipeline(id: string): Promise<void> {
   }
 }
 
+/**
+ * Thrown when a publish is refused because the definition has blocking
+ * validation errors. The editor's Publish button already gates on
+ * `validatePipeline` — but the pipelines list page's bulk-publish used to
+ * call straight through to the API, letting empty-prompt (MISSING_CONFIG)
+ * pipelines go live. Every publish path now funnels through this gate.
+ */
+export class PublishBlockedError extends Error {
+  readonly issues: ValidationIssue[];
+  constructor(pipelineName: string, issues: ValidationIssue[]) {
+    super(
+      `'${pipelineName}' has ${issues.length} validation error${issues.length === 1 ? '' : 's'} — fix them before publishing`,
+    );
+    this.name = 'PublishBlockedError';
+    this.issues = issues;
+  }
+}
+
 export async function publishPipeline(id: string): Promise<PipelineDefinition | null> {
+  // Errors block publish (warnings do not) — same contract as the editor's
+  // Publish button (canPublish = !hasErrors, PipelineEditorPage).
+  const def = await loadPipeline(id);
+  if (def) {
+    const { errors } = validatePipeline(def);
+    if (errors.length > 0) throw new PublishBlockedError(def.name, errors);
+  }
   try {
     const published = await publishPipelineRemote(id);
     if (published) {

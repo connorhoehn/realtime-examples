@@ -36,11 +36,12 @@ import {
   type PipelineIndexEntry,
 } from './persistence/pipelineStorage';
 import {
-  listPipelines,
+  listPipelinesFull,
   loadPipeline,
   createPipeline,
   deletePipeline,
   publishPipeline,
+  PublishBlockedError,
   savePipeline,
 } from './persistence/pipelineStorageRemote';
 import TemplatesModal from './TemplatesModal';
@@ -55,6 +56,7 @@ import EmptyState from '../shared/EmptyState';
 import Modal from '../shared/Modal';
 
 import { useToast } from '../shared/ToastProvider';
+import { isRateLimited } from '../../api/rateLimitGate';
 import { useIdentityContext } from '../../contexts/IdentityContext';
 import {
   colors,
@@ -537,6 +539,7 @@ export default function PipelinesPage() {
   //                      ── Add tag           ──▶ addTagPopoverOpen = true
   //                      ── Remove tag        ──▶ removeTagPopoverOpen = true
   //                      ── Export all        ──▶ staggered downloadJSON loop
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [selectionMode, setSelectionMode] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
@@ -548,14 +551,26 @@ export default function PipelinesPage() {
   const selectAllRef = useRef<HTMLInputElement>(null);
 
   // Load / refresh from storage.
+  //
+  // ONE request: the defs list route returns full definitions, so the old
+  // per-id `loadPipeline` loop here was a 1+N fan-out (~95 extra GETs per
+  // visit) that helped exhaust the read budget. And a failure must become a
+  // rendered, retryable state — an unhandled rejection out of this effect
+  // used to be a PAGEERROR (`loadPipelineRemote failed (429)`).
   const refresh = useCallback(async () => {
-    const entries = await listPipelines();
-    const enriched: PipelineRow[] = [];
-    for (const e of entries) {
-      const def = await loadPipeline(e.id);
-      if (def) enriched.push(toRow(def, e.icon));
+    try {
+      const defs = await listPipelinesFull();
+      setRows(defs.map((def) => toRow(def)));
+      // `listPipelinesFull` silently serves the localStorage cache while the
+      // rate-limit cool-down is open — say so instead of looking empty/stale.
+      setLoadError(
+        isRateLimited()
+          ? 'API rate limit hit — showing cached pipelines. Retry in a minute.'
+          : null,
+      );
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : String(err));
     }
-    setRows(enriched);
   }, []);
 
   useEffect(() => { void refresh(); }, [refresh]);
@@ -833,6 +848,7 @@ export default function PipelinesPage() {
     if (ids.length === 0) return;
     let publishedCount = 0;
     let skippedCount = 0;
+    let blockedCount = 0;
     for (const id of ids) {
       const def = await loadPipeline(id);
       if (!def) continue;
@@ -840,21 +856,26 @@ export default function PipelinesPage() {
         skippedCount += 1;
         continue;
       }
-      const res = await publishPipeline(id);
-      if (res) publishedCount += 1;
+      try {
+        const res = await publishPipeline(id);
+        if (res) publishedCount += 1;
+      } catch (err) {
+        // Validation errors block publish here exactly as they do in the
+        // editor — an empty-prompt pipeline must not go live via bulk publish.
+        if (err instanceof PublishBlockedError) {
+          blockedCount += 1;
+          continue;
+        }
+        throw err;
+      }
     }
     void refresh();
-    if (skippedCount > 0) {
-      toast(
-        `Published ${publishedCount}; skipped ${skippedCount} already published`,
-        { type: 'success' },
-      );
-    } else {
-      toast(
-        `Published ${publishedCount} pipeline${publishedCount === 1 ? '' : 's'}`,
-        { type: 'success' },
-      );
+    const parts = [`Published ${publishedCount}`];
+    if (skippedCount > 0) parts.push(`skipped ${skippedCount} already published`);
+    if (blockedCount > 0) {
+      parts.push(`blocked ${blockedCount} with validation errors`);
     }
+    toast(parts.join('; '), { type: blockedCount > 0 ? 'warning' : 'success' });
   };
 
   const handleBulkArchive = async () => {
@@ -1017,6 +1038,38 @@ export default function PipelinesPage() {
         </div>
       </div>
 
+      {/* ── Load failure banner — rendered, retryable (never a PAGEERROR) ── */}
+      {loadError && (
+        <div
+          role="alert"
+          data-testid="pipelines-load-error"
+          style={{
+            flexShrink: 0, display: 'flex', alignItems: 'center',
+            justifyContent: 'space-between', gap: 12, padding: '8px 24px',
+            borderBottom: `1px solid ${colors.border}`,
+            background: colors.surface, color: '#dc2626',
+            fontSize: 13,
+          }}
+        >
+          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            Couldn&apos;t load pipelines: {loadError}
+          </span>
+          <button
+            type="button"
+            data-testid="pipelines-load-retry"
+            onClick={() => void refresh()}
+            style={{
+              padding: '4px 12px', fontSize: 12, fontWeight: 600,
+              background: colors.surface, color: colors.textSecondary,
+              border: `1px solid ${colors.borderField}`, borderRadius: 6,
+              cursor: 'pointer', fontFamily: 'inherit', flexShrink: 0,
+            }}
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
       {/* ── Filter bar (40px) ── */}
       {hasAnyPipelines && (
         <div
@@ -1136,7 +1189,14 @@ export default function PipelinesPage() {
           onClear={clearSelection}
           onExport={handleBulkExport}
           onExportAsJSON={handleBulkExportAsJSON}
-          onPublish={handleBulkPublish}
+          onPublish={() => {
+            handleBulkPublish().catch((err) => {
+              toast(
+                `Bulk publish failed: ${err instanceof Error ? err.message : String(err)}`,
+                { type: 'error' },
+              );
+            });
+          }}
           onArchive={handleBulkArchive}
           onAddTag={() => { setAddTagOpen(v => !v); setRemoveTagOpen(false); }}
           onRemoveTag={() => { setRemoveTagOpen(v => !v); setAddTagOpen(false); }}

@@ -5,6 +5,10 @@
 
 import type { PipelineRun } from '../types/pipeline';
 import type { PipelineRunDetailResponse } from '../types/pipeline-contracts';
+import {
+  checkResponseForRateLimit,
+  throwIfRateLimited,
+} from './rateLimitGate';
 
 export interface ListRunsResponse {
   runs: PipelineRun[];
@@ -33,6 +37,10 @@ export async function listPipelineRuns(
   const url = `/api/pipelines/${pipelineId}/runs${params.toString() ? `?${params}` : ''}`;
 
   try {
+    // Back off instead of cascading: once any pipeline fetch has seen a 429,
+    // skip the network entirely for the cool-down window (the caller's
+    // localStorage fallback kicks in via the empty result below).
+    throwIfRateLimited();
     const res = await fetch(url, {
       headers: {
         'Content-Type': 'application/json',
@@ -40,6 +48,7 @@ export async function listPipelineRuns(
       credentials: 'include', // Send cookies for auth
     });
 
+    checkResponseForRateLimit(res);
     if (!res.ok) {
       throw new Error(`Failed to list runs: ${res.status} ${res.statusText}`);
     }

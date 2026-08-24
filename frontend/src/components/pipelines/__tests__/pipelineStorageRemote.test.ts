@@ -251,3 +251,116 @@ describe('publishPipelineRemote', () => {
     await expect(publishPipelineRemote('x')).rejects.toThrow(/publishPipelineRemote failed \(502\)/);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Rate-limit backoff (429) — audit finding: a 429 out of any pipeline fetch
+// used to escape as an unhandled rejection (PAGEERROR on /pipelines) and
+// nothing backed off, so one page's fan-out cascaded into every other page.
+// ---------------------------------------------------------------------------
+
+import { listPipelines, listPipelinesFull, publishPipeline, PublishBlockedError } from '../persistence/pipelineStorageRemote';
+import { isRateLimited, resetRateLimitGate, RateLimitedError } from '../../../api/rateLimitGate';
+
+function mock429(retryAfter?: string): Response {
+  return {
+    ok: false,
+    status: 429,
+    headers: { get: (k: string) => (k.toLowerCase() === 'retry-after' ? retryAfter ?? null : null) },
+    json: async () => ({ error: 'rate_limited' }),
+  } as unknown as Response;
+}
+
+describe('429 handling — back off, fall back, never crash', () => {
+  beforeEach(() => {
+    resetRateLimitGate();
+    localStorage.clear();
+  });
+
+  test('loadPipelineRemote throws RateLimitedError (not a bare Error) on 429', async () => {
+    fetchSpy.mockResolvedValueOnce(mock429());
+    await expect(loadPipelineRemote('p-1')).rejects.toBeInstanceOf(RateLimitedError);
+  });
+
+  test('a 429 opens the cool-down window', async () => {
+    expect(isRateLimited()).toBe(false);
+    fetchSpy.mockResolvedValueOnce(mock429('30'));
+    await loadPipelineRemote('p-1').catch(() => undefined);
+    expect(isRateLimited()).toBe(true);
+  });
+
+  test('while cooling down, fetch helpers short-circuit without a network call', async () => {
+    fetchSpy.mockResolvedValueOnce(mock429());
+    await loadPipelineRemote('p-1').catch(() => undefined);
+    const callsAfterFirst = fetchSpy.mock.calls.length;
+    await expect(loadPipelineRemote('p-2')).rejects.toBeInstanceOf(RateLimitedError);
+    expect(fetchSpy.mock.calls.length).toBe(callsAfterFirst); // no new request
+  });
+
+  test('listPipelines falls back to localStorage on 429 instead of throwing (the /pipelines PAGEERROR)', async () => {
+    fetchSpy.mockResolvedValueOnce(mock429());
+    await expect(listPipelines()).resolves.toEqual([]);
+  });
+
+  test('listPipelinesFull falls back to localStorage cache on 429', async () => {
+    fetchSpy.mockResolvedValueOnce(mock429());
+    await expect(listPipelinesFull()).resolves.toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Publish validation gate — audit finding: bulk publish let pipelines with
+// blocking validation errors (empty prompt → MISSING_CONFIG) go live. Every
+// publish path now funnels through validatePipeline.
+// ---------------------------------------------------------------------------
+
+describe('publishPipeline — validation gate', () => {
+  beforeEach(() => {
+    resetRateLimitGate();
+    localStorage.clear();
+  });
+
+  const validDef = () =>
+    makeDef({
+      nodes: [
+        { id: 't1', type: 'trigger', position: { x: 0, y: 0 }, data: { type: 'trigger', triggerType: 'manual' } },
+      ],
+      edges: [],
+    } as Partial<PipelineDefinition>);
+
+  const invalidDef = () =>
+    makeDef({
+      nodes: [
+        { id: 't1', type: 'trigger', position: { x: 0, y: 0 }, data: { type: 'trigger', triggerType: 'manual' } },
+        {
+          id: 'llm1',
+          type: 'llm',
+          position: { x: 1, y: 0 },
+          // Empty prompts → MISSING_CONFIG errors → publish must be blocked.
+          data: { type: 'llm', provider: 'anthropic', model: 'claude', systemPrompt: '', userPromptTemplate: '' },
+        },
+      ],
+      edges: [{ id: 'e1', source: 't1', sourceHandle: 'out', target: 'llm1', targetHandle: 'in' }],
+    } as Partial<PipelineDefinition>);
+
+  test('refuses to publish a definition with blocking validation errors', async () => {
+    fetchSpy.mockResolvedValueOnce(mockFetchResponse(invalidDef())); // GET def
+    await expect(publishPipeline('pl-1')).rejects.toBeInstanceOf(PublishBlockedError);
+    // Crucially: the publish POST was never sent.
+    const postCalls = fetchSpy.mock.calls.filter(
+      (c) => (c[1] as RequestInit | undefined)?.method === 'POST',
+    );
+    expect(postCalls).toHaveLength(0);
+  });
+
+  test('publishes a valid definition (gate is not over-eager)', async () => {
+    const def = validDef();
+    fetchSpy.mockResolvedValueOnce(mockFetchResponse(def)); // GET def
+    fetchSpy.mockResolvedValueOnce(mockFetchResponse({ ...def, status: 'published' })); // POST publish
+    const published = await publishPipeline('pl-1');
+    expect(published?.status).toBe('published');
+    const postCalls = fetchSpy.mock.calls.filter(
+      (c) => (c[1] as RequestInit | undefined)?.method === 'POST',
+    );
+    expect(postCalls).toHaveLength(1);
+  });
+});

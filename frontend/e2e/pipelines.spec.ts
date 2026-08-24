@@ -334,6 +334,103 @@ test.describe('Pipelines E2E', () => {
   });
 
   // --------------------------------------------------------------------------
+  // Validation gate — LLM empty prompt (2026-08 audit).
+  //
+  // The agent node has always treated an empty prompt as MISSING_CONFIG;
+  // this pins the llm node to the same contract: empty systemPrompt /
+  // userPromptTemplate are ERRORS (checkLLM, validatePipeline.ts) and the
+  // Publish button must respond to them in both directions.
+  // --------------------------------------------------------------------------
+  test('validation gate: llm with empty prompts blocks publish (and recovers)', async ({ page }) => {
+    await createPipeline(page, 'E2E LLM Empty Prompt');
+
+    const llmId = await insertNodeViaBridge(page, 'llm');
+    const triggerId = await findNodeIdByType(page, 'trigger');
+    if (!triggerId) throw new Error('Trigger node missing after pipeline create');
+    await connectViaBridge(page, triggerId, llmId);
+
+    // Fresh llm nodes ship fully-populated defaults, so Publish starts enabled.
+    const publishBtn = page.getByTestId('publish-button');
+    await expect(publishBtn).toBeEnabled();
+
+    // Empty the prompts — MISSING_CONFIG errors must disable Publish.
+    await updateNodeDataViaBridge(page, llmId, {
+      type: 'llm',
+      provider: 'bedrock',
+      model: 'claude-sonnet-4-6',
+      systemPrompt: '',
+      userPromptTemplate: '',
+    });
+    await expect(page.getByTestId('validation-indicator')).toContainText(/error/i);
+    await expect(publishBtn).toBeDisabled();
+
+    // Restore the prompts — the gate must release.
+    await updateNodeDataViaBridge(page, llmId, {
+      type: 'llm',
+      provider: 'bedrock',
+      model: 'claude-sonnet-4-6',
+      systemPrompt: 'You are a helpful assistant.',
+      userPromptTemplate: '{{context.input}}',
+    });
+    await expect(publishBtn).toBeEnabled();
+  });
+
+  // --------------------------------------------------------------------------
+  // Bulk publish consumes validation errors (2026-08 audit).
+  //
+  // The editor's Publish button always gated on validatePipeline, but the
+  // list page's bulk-publish called the API directly — an empty-prompt
+  // pipeline could go live without ever passing validation. The storage
+  // layer now enforces the same gate (PublishBlockedError,
+  // pipelineStorageRemote.ts), and bulk publish reports blocked pipelines.
+  // --------------------------------------------------------------------------
+  test('bulk publish: pipeline with validation errors is blocked, stays draft', async ({ page, request }) => {
+    // Seed an INVALID pipeline via the API: trigger → llm with empty prompts.
+    const name = uniquePipelineName('E2E Bulk Blocked');
+    const seeded = await seedPipelineViaApi(request, identity, name, {
+      status: 'draft', // the helper defaults to 'published'
+      nodes: [
+        {
+          id: 'trg',
+          type: 'trigger',
+          position: { x: 40, y: 120 },
+          data: { type: 'trigger', triggerType: 'manual' },
+        },
+        {
+          id: 'llm1',
+          type: 'llm',
+          position: { x: 340, y: 120 },
+          data: {
+            type: 'llm',
+            provider: 'bedrock',
+            model: 'claude-sonnet-4-6',
+            systemPrompt: '',
+            userPromptTemplate: '',
+          },
+        },
+      ],
+      edges: [{ id: 'e1', source: 'trg', sourceHandle: 'out', target: 'llm1', targetHandle: 'in' }],
+    });
+
+    await page.goto('/pipelines');
+    await expect(page.getByTestId(`pipeline-card-${seeded.id}`)).toBeVisible();
+
+    // Select it and bulk-publish.
+    await page.getByTestId(`pipeline-card-${seeded.id}`).hover();
+    await page.getByTestId(`pipeline-select-${seeded.id}`).click();
+    await expect(page.getByTestId('bulk-action-bar')).toBeVisible();
+    await page.getByTestId('bulk-publish').click();
+
+    // The toast reports the block, and the SERVER still holds a draft.
+    await expect(page.getByText(/blocked 1 with validation errors/i)).toBeVisible({ timeout: 10_000 });
+    const stored = await fetchStoredDefinition(
+      { get: (url: string) => request.get(url, { headers: authHeaders(identity) }) },
+      seeded.id,
+    );
+    expect((stored.body as { status?: string } | null)?.status).not.toBe('published');
+  });
+
+  // --------------------------------------------------------------------------
   // Approval flow
   //
   // A pipeline with Trigger → Approval pauses at the approval node

@@ -56,6 +56,14 @@ vi.mock('../persistence/pipelineStorageRemote', async () => {
   const local = await import('../persistence/pipelineStorage');
   return {
     listPipelines: () => Promise.resolve(local.listPipelines()),
+    listPipelinesFull: () =>
+      Promise.resolve(
+        local
+          .listPipelines()
+          .map((e) => local.loadPipeline(e.id))
+          .filter((d): d is NonNullable<typeof d> => d !== null),
+      ),
+    PublishBlockedError: class PublishBlockedError extends Error {},
     loadPipeline: (id: string) => Promise.resolve(local.loadPipeline(id)),
     savePipeline: (def: Parameters<typeof local.savePipeline>[0]) => {
       local.savePipeline(def);
