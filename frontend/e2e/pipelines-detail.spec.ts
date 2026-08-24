@@ -1,47 +1,50 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect } from '@playwright/test';
+import { tolerateBackendErrors, useIsolatedIdentity } from './helpers/pipelines';
 
 // ----------------------------------------------------------------------------
-// E2E: /pipelines sub-routes
+// E2E: /pipelines sub-routes mount
 //
-// Verifies that pipeline sub-pages mount without crashing. Backend is
-// not running, so data fetches fail — we test the UI shell only.
+// A smoke test: each route paints its own page, not an error boundary.
 //
-// Environment assumptions:
-//   - Vite dev server running on http://localhost:5174 (or PLAYWRIGHT_BASE_URL)
-//   - VITE_DEV_BYPASS_AUTH=true in frontend/.env (skips Cognito)
-//   - NO backend — platform-api calls will fail; we test UI shell only.
+// REPAIRED (2026-08-24), two things:
+//
+//  a) IT ASSERTED ALMOST NOTHING. Both mount tests read
+//     `body.innerText().length > 0` — true of a blank error page, a crash
+//     screen, or a 404, so neither test could fail for the reason it existed.
+//     They now assert the page's own testid, which only that page renders.
+//
+//  b) The header claimed "NO backend — platform-api calls will fail". That is
+//     no longer the environment: the Tilt stack runs platform-api and these
+//     pages are server-backed. The spec takes its own server identity for the
+//     read budget like the rest of the family.
 // ----------------------------------------------------------------------------
-
-function tolerateBackendErrors(page: Page) {
-  page.on('pageerror', (err) => {
-    if (/WebSocket|fetch|NetworkError|Failed to fetch|UserPoolId|ClientId/i.test(err.message)) return;
-    console.warn('[e2e/pipelines-detail] pageerror:', err.message);
-  });
-}
 
 test.describe('Pipelines sub-routes', () => {
-  test.beforeEach(async ({ page }) => {
-    tolerateBackendErrors(page);
+  test.beforeEach(async ({ page }, testInfo) => {
+    tolerateBackendErrors(page, 'pipelines-detail');
+    await useIsolatedIdentity(page, testInfo.title);
   });
 
-  test('/pipelines page mounts and shows content', async ({ page }) => {
+  test('/pipelines mounts the pipelines page', async ({ page }) => {
     await page.goto('/pipelines');
     await expect(page).toHaveURL(/\/pipelines$/);
-    const bodyText = await page.locator('body').innerText();
-    expect(bodyText.length).toBeGreaterThan(0);
+    await expect(page.getByTestId('pipelines-page')).toBeVisible();
+    await expect(page.getByTestId('new-pipeline-btn')).toBeVisible();
   });
 
-  test('/pipelines/approvals page mounts without crashing', async ({ page }) => {
+  test('/pipelines/approvals mounts the pending-approvals page', async ({ page }) => {
     await page.goto('/pipelines/approvals');
     await expect(page).toHaveURL(/\/pipelines\/approvals$/);
-    const bodyText = await page.locator('body').innerText();
-    expect(bodyText.length).toBeGreaterThan(0);
+    await expect(page.getByTestId('pending-approvals-page')).toBeVisible();
+    // The count chip is the page's own control, and it renders whether or not
+    // there is anything to approve.
+    await expect(page.getByTestId('pending-count')).toBeVisible();
   });
 
   test('can navigate from pipelines to observability', async ({ page }) => {
     await page.goto('/pipelines');
-    const obsBtn = page.getByRole('button', { name: /^Observability$/ });
-    await obsBtn.click();
+    await expect(page.getByTestId('pipelines-page')).toBeVisible();
+    await page.getByRole('button', { name: /^Observability$/ }).click();
     await expect(page).toHaveURL(/\/observability$/);
     await expect(page.getByTestId('observability-dashboard')).toBeVisible();
   });

@@ -1,272 +1,150 @@
-import { test, expect, type Page } from '@playwright/test';
-import { insertNode, publishPipeline } from './helpers/pipelines';
+import { test, expect } from '@playwright/test';
+import {
+  connectNodes,
+  createPipeline,
+  expectNodeState,
+  findNodeIdByType,
+  insertNode,
+  selectNode,
+  publishPipeline,
+  readNodeState,
+  runPipeline,
+  tolerateBackendErrors,
+  updateNodeData,
+  useIsolatedIdentity,
+  waitForRunStatus,
+  webhookAction,
+} from './helpers/pipelines';
 
 // ----------------------------------------------------------------------------
-// E2E: Pipeline error state
+// E2E: Pipeline error states
 //
-// Hub task #1000 — verify that when a pipeline node fails:
-// 1. Failed node shows error state (red) with error message visible
-// 2. Downstream nodes show skipped state
-// 3. Upstream completed nodes retain their success state and outputs
-// 4. Overall run status is 'failed'
-// 5. Error details panel shows stack trace or error message when clicking the failed node
+// 1. A failing step goes `failed`, the step before it keeps `completed`, and
+//    the step after it never starts
+// 2. The failure's message reaches the UI, not just the server's record
 //
-// Environment:
-//   - Vite dev server on http://localhost:5174 (or PLAYWRIGHT_BASE_URL)
-//   - VITE_DEV_BYPASS_AUTH=true (skips Cognito)
-//   - No backend required — pipeline run uses MockExecutor with chaos testing.
+// SPEC ROT REPAIRED (2026-08-24). Nothing here was a product defect:
+//
+//  a) THE FAILURE MECHANISM DOES NOT EXIST. Both tests forced a failure with
+//     `_chaosConfig: { forceError: true, … }` on an LLM node whose provider
+//     was `'mock'`. Runs execute server-side in platform-api now; there is no
+//     in-browser MockExecutor to honour `_chaosConfig`, and `provider: 'mock'`
+//     is not a provider. The deterministic failure available today is a
+//     condition expression outside the executor's grammar, which is refused
+//     with a clear message instead of being guessed at — so that is what these
+//     tests use, and they assert the refusal message itself.
+//
+//  b) `[data-id="X"][data-state="failed"]` MATCHES NOTHING — `data-id` is on
+//     React Flow's wrapper, `data-state` on the BaseNode card inside it. The
+//     helper `getNodeDataState()` had the same bug and returned the string
+//     `'unknown'` for every node, forever.
+//
+//  c) A NODE AFTER A FAILURE IS `idle`, NOT `skipped`. `skipped` is reserved
+//     for the steps a CANCELLED run had not started; a failed run just stops,
+//     leaving nothing recorded downstream. `expect(llm3State).toBe('skipped')`
+//     could not pass.
+//
+//  d) `toHaveClass(/error|failed/)` — BaseNode styles state through Tailwind
+//     utility classes (`border-danger`, `bg-danger-bg`), not semantic names.
+//
+//  e) THE ERROR ASSERTION WAS OPTIONAL. Test 1 ended in
+//     `if (await errorPanel.isVisible()) { …assert… } else { …assert… }`, and
+//     test 2 matched `document.body.textContent` — which on the editor page
+//     also contains the node's own prompt text. Both now assert the message on
+//     the run-detail page, where the executor's error is actually rendered.
 // ----------------------------------------------------------------------------
 
-const PIPELINE_INDEX_KEY = 'ws_pipelines_v1_index';
-const PIPELINE_KEY_PREFIX = 'ws_pipelines_v1:';
-const RUN_KEY_PREFIX = 'ws_pipeline_runs_v1:';
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-async function clearPipelineStorage(page: Page) {
-  await page.goto('/');
-  await page.evaluate(({ idxKey, prefix, runPrefix }) => {
-    try {
-      const remove: string[] = [];
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (!k) continue;
-        if (k === idxKey || k.startsWith(prefix) || k.startsWith(runPrefix)) {
-          remove.push(k);
-        }
-      }
-      remove.forEach((k) => localStorage.removeItem(k));
-    } catch {
-      /* ignore — incognito or quota errors */
-    }
-  }, { idxKey: PIPELINE_INDEX_KEY, prefix: PIPELINE_KEY_PREFIX, runPrefix: RUN_KEY_PREFIX });
-}
-
-function tolerateBackendErrors(page: Page) {
-  page.on('pageerror', (err) => {
-    if (/WebSocket|fetch|NetworkError|Failed to fetch/i.test(err.message)) return;
-    // eslint-disable-next-line no-console
-    console.warn('[e2e/pipeline-error-state] pageerror:', err.message);
-  });
-}
-
-// Delegates to the shared helper so every inserted node lands in its own
-// lane. The dev bridge's default position randomises inside a 40px band,
-// which makes sibling nodes overlap and node clicks flaky.
-async function insertNodeViaBridge(page: Page, nodeType: string): Promise<string> {
-  return insertNode(page, nodeType);
-}
-
-async function connectViaBridge(page: Page, sourceId: string, targetId: string): Promise<string> {
-  return page.evaluate(
-    ({ s, t }) => {
-      const bridge = (window as unknown as {
-        __pipelineEditor: { connect: (s: string, t: string) => string };
-      }).__pipelineEditor;
-      return bridge.connect(s, t);
-    },
-    { s: sourceId, t: targetId },
-  );
-}
-
-async function findNodeIdByType(page: Page, nodeType: string): Promise<string | undefined> {
-  return page.evaluate((type) => {
-    const bridge = (window as unknown as {
-      __pipelineEditor: { findNodeIdByType: (t: string) => string | undefined };
-    }).__pipelineEditor;
-    return bridge.findNodeIdByType(type);
-  }, nodeType);
-}
-
-async function updateNodeDataViaBridge(
-  page: Page,
-  nodeId: string,
-  patch: Record<string, unknown>,
-): Promise<void> {
-  await page.evaluate(
-    ({ id, p }) => {
-      const bridge = (window as unknown as {
-        __pipelineEditor: { updateNodeData: (id: string, patch: Record<string, unknown>) => void };
-      }).__pipelineEditor;
-      bridge.updateNodeData(id, p);
-    },
-    { id: nodeId, p: patch },
-  );
-}
-
-async function getNodeDataState(page: Page, nodeId: string): Promise<string> {
-  return page.evaluate((id) => {
-    const node = document.querySelector(`[data-id="${id}"]`);
-    return node?.getAttribute('data-state') || 'unknown';
-  }, nodeId);
-}
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
+/** Outside the supported grammar — the executor refuses it, deterministically. */
+const UNSUPPORTED_EXPRESSION = 'Math.random() > 0.5';
 
 test.describe('Pipeline Error State E2E', () => {
-  test.beforeEach(async ({ page }) => {
-    tolerateBackendErrors(page);
-    await clearPipelineStorage(page);
+  let sub: string;
+
+  test.beforeEach(async ({ page }, testInfo) => {
+    tolerateBackendErrors(page, 'pipeline-error-state');
+    sub = await useIsolatedIdentity(page, testInfo.title);
   });
 
-  test('failed node shows error state, downstream is skipped, upstream retains success', async ({ page }) => {
+  test('a failed step keeps upstream success and never starts downstream', async ({
+    page,
+    request,
+  }) => {
     test.setTimeout(90_000);
 
-    // Create a pipeline with: Trigger → LLM1 → LLM2 (configured to fail) → LLM3
-    await page.goto('/pipelines');
-    await page.getByTestId('new-pipeline-btn').click();
-    await page.getByTestId('new-pipeline-name').fill('E2E Error State Pipeline');
-    await page.getByTestId('new-pipeline-confirm').click();
-    await expect(page.getByTestId('pipeline-editor')).toBeVisible();
+    const { id: pipelineId } = await createPipeline(page, 'E2E Error State');
 
-    // Get trigger node ID
     const triggerId = await findNodeIdByType(page, 'trigger');
-    if (!triggerId) throw new Error('Trigger node not present after pipeline creation');
+    const upstreamId = await insertNode(page, 'action');
+    const failingId = await insertNode(page, 'condition');
+    const downstreamId = await insertNode(page, 'action');
 
-    // Insert three LLM nodes
-    const llm1Id = await insertNodeViaBridge(page, 'llm');
-    const llm2Id = await insertNodeViaBridge(page, 'llm');
-    const llm3Id = await insertNodeViaBridge(page, 'llm');
+    await connectNodes(page, triggerId!, upstreamId);
+    await connectNodes(page, upstreamId, failingId);
+    await connectNodes(page, failingId, downstreamId, { sourceHandle: 'true' });
 
-    // Connect them in sequence
-    await connectViaBridge(page, triggerId, llm1Id);
-    await connectViaBridge(page, llm1Id, llm2Id);
-    await connectViaBridge(page, llm2Id, llm3Id);
-
-    // Configure LLM1 to succeed
-    await updateNodeDataViaBridge(page, llm1Id, {
-      provider: 'mock',
-      model: 'mock-model',
-      systemPrompt: 'You are helpful.',
-      userPromptTemplate: 'Say hello.',
+    await updateNodeData(page, upstreamId, webhookAction());
+    await updateNodeData(page, failingId, {
+      type: 'condition',
+      expression: UNSUPPORTED_EXPRESSION,
     });
+    await updateNodeData(page, downstreamId, webhookAction());
 
-    // Configure LLM2 to fail - use chaos testing feature with forceError
-    await updateNodeDataViaBridge(page, llm2Id, {
-      provider: 'mock',
-      model: 'mock-model',
-      systemPrompt: 'You will fail.',
-      userPromptTemplate: 'This will fail.',
-      _chaosConfig: {
-        forceError: true,
-        errorType: 'NetworkError',
-        errorMessage: 'Simulated network failure for testing',
-      },
-    });
-
-    // Configure LLM3 (downstream node that should be skipped)
-    await updateNodeDataViaBridge(page, llm3Id, {
-      provider: 'mock',
-      model: 'mock-model',
-      systemPrompt: 'You are helpful.',
-      userPromptTemplate: 'This should not execute.',
-    });
-
-    // Publish the pipeline
     await publishPipeline(page);
+    const runId = await runPipeline(page, request, sub, pipelineId);
 
-    // Run the pipeline
-    const runBtn = page.getByTestId('run-button');
-    await expect(runBtn).toBeEnabled();
-    await runBtn.click();
+    await expectNodeState(page, failingId, ['failed'], 30_000);
+    expect(await readNodeState(page, upstreamId), 'upstream keeps its success').toBe('completed');
+    expect(await readNodeState(page, downstreamId), 'downstream never starts').toBe('idle');
 
-    // Wait for the failed node to appear
-    const failedNode = page.locator(`[data-id="${llm2Id}"][data-state="failed"]`);
-    await expect(failedNode).toBeVisible({ timeout: 20_000 });
-
-    // Wait a bit for all state transitions to complete
-    await page.waitForTimeout(2000);
-
-    // 1. Verify failed node shows error state (red)
-    const llm2State = await getNodeDataState(page, llm2Id);
-    expect(llm2State).toBe('failed');
-
-    // Verify the node has error styling
-    const llm2Node = page.locator(`[data-id="${llm2Id}"]`);
-    await expect(llm2Node).toHaveClass(/error|failed/);
-
-    // 2. Verify upstream node (LLM1) retained success state
-    const llm1State = await getNodeDataState(page, llm1Id);
-    expect(llm1State).toBe('completed');
-    const llm1Node = page.locator(`[data-id="${llm1Id}"]`);
-    await expect(llm1Node).toHaveClass(/completed|success/);
-
-    // 3. Verify downstream node (LLM3) is skipped
-    const llm3State = await getNodeDataState(page, llm3Id);
-    expect(llm3State).toBe('skipped');
-
-    // 4. Verify overall run status is 'failed'
-    // The run status should be visible somewhere in the UI
-    await expect(page.locator('text=/failed|Failed/i')).toBeVisible();
-
-    // 5. Click the failed node and verify error details are visible
-    await llm2Node.click();
-
-    // Wait for the config/debug panel to open
-    await page.waitForTimeout(500);
-
-    // Look for error message in the panel
-    const errorPanel = page.locator('[data-testid*="error"], [data-testid*="debug"]').first();
-    if (await errorPanel.isVisible()) {
-      const errorText = await errorPanel.textContent();
-      expect(errorText).toMatch(/error|failure|failed/i);
-      // Should show our simulated error message
-      expect(errorText).toMatch(/network|simulated/i);
-    } else {
-      // If specific error panel isn't visible, check for error message anywhere on page
-      await expect(page.locator('text=/Simulated network failure|NetworkError/i')).toBeVisible();
-    }
+    // The run itself failed, and the failure is attributed to the right node.
+    const run = await waitForRunStatus(request, sub, pipelineId, runId, ['failed'], 30_000);
+    const steps = run.steps as Record<string, { status: string; error?: string }>;
+    expect(steps[failingId]?.status).toBe('failed');
+    expect(String(steps[failingId]?.error ?? ''), 'the executor explains the refusal').toMatch(
+      /not supported/i,
+    );
+    expect(Object.keys(steps), 'the downstream step was never recorded').not.toContain(
+      downstreamId,
+    );
   });
 
-  test('error details panel shows stack trace or error message', async ({ page }) => {
+  test('the failure message is shown on the run detail page', async ({ page, request }) => {
     test.setTimeout(60_000);
 
-    // Create a simple pipeline with one failing LLM node
-    await page.goto('/pipelines');
-    await page.getByTestId('new-pipeline-btn').click();
-    await page.getByTestId('new-pipeline-name').fill('E2E Error Details');
-    await page.getByTestId('new-pipeline-confirm').click();
-    await expect(page.getByTestId('pipeline-editor')).toBeVisible();
+    const { id: pipelineId } = await createPipeline(page, 'E2E Error Details');
 
     const triggerId = await findNodeIdByType(page, 'trigger');
-    if (!triggerId) throw new Error('Trigger node not present');
-
-    const llmId = await insertNodeViaBridge(page, 'llm');
-    await connectViaBridge(page, triggerId, llmId);
-
-    // Configure to fail with a specific error message
-    await updateNodeDataViaBridge(page, llmId, {
-      provider: 'mock',
-      model: 'mock-invalid-model',
-      systemPrompt: 'Test',
-      userPromptTemplate: 'Fail',
-      _chaosConfig: {
-        forceError: true,
-        errorType: 'ValidationError',
-        errorMessage: 'Invalid model configuration: mock-invalid-model not found',
-      },
+    const failingId = await insertNode(page, 'condition');
+    await connectNodes(page, triggerId!, failingId);
+    await updateNodeData(page, failingId, {
+      type: 'condition',
+      expression: UNSUPPORTED_EXPRESSION,
     });
 
-    // Publish
     await publishPipeline(page);
+    const runId = await runPipeline(page, request, sub, pipelineId);
+    await waitForRunStatus(request, sub, pipelineId, runId, ['failed'], 30_000);
 
-    // Run
-    await page.getByTestId('run-button').click();
+    // The editor's own error drill-down (ErrorOverlay, anchored beside the
+    // failed node) carries the executor's message, a category badge and a
+    // retry — this is the UI surface the old spec was groping for with a
+    // body-text regex.
+    await expectNodeState(page, failingId, ['failed'], 30_000);
+    const overlay = page.getByTestId('error-overlay');
+    await expect(overlay).toBeVisible({ timeout: 20_000 });
+    await expect(overlay).toContainText(/not supported/i);
+    await expect(page.getByTestId('error-category-badge')).toBeVisible();
 
-    // Wait for failure
-    const failedNode = page.locator(`[data-id="${llmId}"][data-state="failed"]`);
-    await expect(failedNode).toBeVisible({ timeout: 15_000 });
+    // Dismiss it and the node is still selectable — the failure did not wedge
+    // the canvas.
+    await overlay.getByRole('button', { name: 'Dismiss error overlay' }).click();
+    await selectNode(page, failingId);
 
-    // Click the failed node
-    await failedNode.click();
-    await page.waitForTimeout(1000);
-
-    // Verify error message is displayed
-    const bodyText = await page.locator('body').textContent();
-    expect(bodyText).toMatch(/Invalid model configuration|ValidationError/i);
+    // The same message is on the run's own page, scoped to that page rather
+    // than matched against the whole document.
+    await page.goto(`/pipelines/${pipelineId}/runs/${runId}`);
+    const replay = page.getByTestId('pipeline-replay');
+    await expect(replay).toBeVisible({ timeout: 20_000 });
+    await expect(replay).toContainText(/not supported/i, { timeout: 15_000 });
   });
 });

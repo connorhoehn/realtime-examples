@@ -1,289 +1,137 @@
-import { test, expect, type Page } from '@playwright/test';
-import { insertNode, publishPipeline } from './helpers/pipelines';
+import { test, expect } from '@playwright/test';
+import {
+  connectNodes,
+  createPipeline,
+  expectNodeState,
+  findNodeIdByType,
+  insertNode,
+  nodeCard,
+  publishPipeline,
+  readNodeState,
+  runPipeline,
+  tolerateBackendErrors,
+  updateNodeData,
+  useIsolatedIdentity,
+  waitForRunStatus,
+} from './helpers/pipelines';
 
 // ----------------------------------------------------------------------------
-// E2E: Live running indicators — pulsing dot + data-state transitions on canvas
+// E2E: Live running indicators
 //
-// Hub task #359.
+//   1. A running node pulses; a finished one stops
+//   2. Every node on the canvas carries a state before any run
 //
-// Builds a Trigger → LLM → Transform pipeline, publishes it, runs it via
-// MockExecutor, and asserts:
-//   1. Nodes transition through `data-state="running"` during execution.
-//   2. The pulsing dot animation is applied to running nodes.
-//   3. After the run completes, all non-trigger nodes show `data-state="completed"`.
+// SPEC ROT REPAIRED (2026-08-24):
 //
-// No backend required — MockExecutor drives state transitions in-process.
+//  a) THE RUN NEVER STARTED. The LLM node's prompt was
+//     `Summarize: {{ context.input }}`, and a `{{context.…}}` reference makes
+//     the Run button open the trigger-inputs modal instead of triggering
+//     (extractTriggerInputKeys, PipelineEditorPage.tsx:121). The spec clicked
+//     Run, a dialog opened, and it went on asserting against a canvas where
+//     nothing was happening.
 //
-// Environment:
-//   - Vite dev server on http://localhost:5174 (or PLAYWRIGHT_BASE_URL)
-//   - VITE_DEV_BYPASS_AUTH=true (skips Cognito)
+//  b) THE WHOLE ASSERTION BLOCK WAS INSIDE `try { … } catch { … }`. When the
+//     running state was never observed — which, given (a), was always — the
+//     catch pushed an annotation ("MockExecutor may not have fired") and the
+//     test passed. Inside the try there was a second escape hatch: the pulse
+//     check ran only `if (await pulsingDot.count())`, and if the computed
+//     animation was `none` it annotated instead of failing. Three nested ways
+//     to assert nothing, in one test.
+//
+//  c) `reducedMotion` WAS TREATED AS UNKNOWABLE. It is a Playwright context
+//     option; pinning it to `no-preference` makes the pulse assertion
+//     unconditional instead of "acceptable in CI".
 // ----------------------------------------------------------------------------
 
-const PIPELINE_INDEX_KEY = 'ws_pipelines_v1_index';
-const PIPELINE_KEY_PREFIX = 'ws_pipelines_v1:';
-
-// ---------------------------------------------------------------------------
-// Helpers (copied from pipelines.spec.ts — not exported there)
-// ---------------------------------------------------------------------------
-
-/** Wipe all pipeline-related localStorage keys for deterministic start state. */
-async function clearPipelineStorage(page: Page) {
-  await page.goto('/');
-  await page.evaluate(({ idxKey, prefix }) => {
-    try {
-      const remove: string[] = [];
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (!k) continue;
-        if (k === idxKey || k.startsWith(prefix)) remove.push(k);
-      }
-      remove.forEach((k) => localStorage.removeItem(k));
-    } catch {
-      /* ignore — incognito or quota errors */
-    }
-  }, { idxKey: PIPELINE_INDEX_KEY, prefix: PIPELINE_KEY_PREFIX });
-}
-
-/** Swallow network/WebSocket pageerrors expected when no backend is running. */
-function tolerateBackendErrors(page: Page) {
-  page.on('pageerror', (err) => {
-    if (/WebSocket|fetch|NetworkError|Failed to fetch/i.test(err.message)) return;
-    // eslint-disable-next-line no-console
-    console.warn('[e2e/pipeline-live-indicators] pageerror:', err.message);
-  });
-}
-
-/** Insert a node via the dev-only imperative bridge (useDevEditorBridge.ts). */
-// Delegates to the shared helper so every inserted node lands in its own
-// lane. The dev bridge's default position randomises inside a 40px band,
-// which makes sibling nodes overlap and node clicks flaky.
-async function insertNodeViaBridge(page: Page, nodeType: string): Promise<string> {
-  return insertNode(page, nodeType);
-}
-
-/** Connect two nodes via the dev-only imperative bridge. */
-async function connectViaBridge(page: Page, sourceId: string, targetId: string): Promise<string> {
-  return page.evaluate(
-    ({ s, t }) => {
-      const bridge = (window as unknown as {
-        __pipelineEditor: { connect: (s: string, t: string) => string };
-      }).__pipelineEditor;
-      return bridge.connect(s, t);
-    },
-    { s: sourceId, t: targetId },
-  );
-}
-
-/** Locate a node ID on the canvas by its pipeline node type. */
-async function findNodeIdByType(page: Page, nodeType: string): Promise<string | undefined> {
-  return page.evaluate((type) => {
-    const bridge = (window as unknown as {
-      __pipelineEditor: { findNodeIdByType: (t: string) => string | undefined };
-    }).__pipelineEditor;
-    return bridge.findNodeIdByType(type);
-  }, nodeType);
-}
-
-/** Patch node data via the dev-only imperative bridge. */
-async function updateNodeDataViaBridge(
-  page: Page,
-  nodeId: string,
-  patch: Record<string, unknown>,
-): Promise<void> {
-  await page.evaluate(
-    ({ id, p }) => {
-      const bridge = (window as unknown as {
-        __pipelineEditor: { updateNodeData: (id: string, patch: Record<string, unknown>) => void };
-      }).__pipelineEditor;
-      bridge.updateNodeData(id, p);
-    },
-    { id: nodeId, p: patch },
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
+// The pulse is the thing under test, so do not let the browser opt out of it.
+test.use({ reducedMotion: 'no-preference' });
 
 test.describe('Pipeline Live Running Indicators', () => {
-  test.beforeEach(async ({ page }) => {
-    tolerateBackendErrors(page);
-    await clearPipelineStorage(page);
+  let sub: string;
+
+  test.beforeEach(async ({ page }, testInfo) => {
+    tolerateBackendErrors(page, 'pipeline-live-indicators');
+    sub = await useIsolatedIdentity(page, testInfo.title);
   });
 
-  // --------------------------------------------------------------------------
-  // Core test: build Trigger → LLM → Transform, run, and assert live
-  // indicator behavior (pulsing dot + data-state transitions).
-  // --------------------------------------------------------------------------
-  test('running nodes show pulsing dot and transition through running → completed states', async ({ page }) => {
-    test.setTimeout(60_000);
+  test('a running node pulses and a finished one stops', async ({ page, request }) => {
+    test.setTimeout(120_000);
 
-    // -----------------------------------------------------------------------
-    // Step 1: Create a new pipeline through the UI.
-    // -----------------------------------------------------------------------
-    await page.goto('/pipelines');
-    await page.getByTestId('new-pipeline-btn').click();
-    await page.getByTestId('new-pipeline-name').fill('E2E Live Indicators');
-    await page.getByTestId('new-pipeline-confirm').click();
-    await expect(page.getByTestId('pipeline-editor')).toBeVisible();
+    const { id: pipelineId } = await createPipeline(page, 'E2E Live Indicators');
 
-    // -----------------------------------------------------------------------
-    // Step 2: Build Trigger → LLM chain via the dev-only imperative bridge
-    // (drag-drop is unreliable in headless mode).
-    // -----------------------------------------------------------------------
     const triggerId = await findNodeIdByType(page, 'trigger');
-    if (!triggerId) throw new Error('Trigger node not present after pipeline creation');
+    const llmId = await insertNode(page, 'llm');
+    await connectNodes(page, triggerId!, llmId);
+    await expect(page.locator('.react-flow__node')).toHaveCount(2);
 
-    const llmId = await insertNodeViaBridge(page, 'llm');
-
-    await connectViaBridge(page, triggerId, llmId);
-
-    const nodes = page.locator('.react-flow__node');
-    await expect(nodes).toHaveCount(2);
-
-    // -----------------------------------------------------------------------
-    // Step 3: Configure the LLM node with valid config so validation passes.
-    // -----------------------------------------------------------------------
-    await updateNodeDataViaBridge(page, llmId, {
+    // A fresh LLM node is already fully configured; replace only the
+    // `{{context.input}}` placeholder so Run triggers instead of prompting.
+    await updateNodeData(page, llmId, {
       type: 'llm',
-      provider: 'anthropic',
-      model: 'claude-sonnet-4-6',
-      systemPrompt: 'You are a helpful assistant.',
-      userPromptTemplate: 'Summarize: {{ context.input }}',
-      streaming: true,
+      userPromptTemplate: 'Reply with the single word: ok',
     });
 
-    // -----------------------------------------------------------------------
-    // Step 4: Verify the LLM node starts in idle state before we run.
-    // -----------------------------------------------------------------------
-    const llmNode = page.locator(`.react-flow__node[data-id="${llmId}"]`);
+    // Idle before the run, and its dot is not animating.
+    expect(await readNodeState(page, llmId)).toBe('idle');
+    expect(await animationOf(page, llmId)).toBe('none');
 
-    await expect(llmNode.locator('[data-state="idle"]')).toBeVisible();
-
-    // -----------------------------------------------------------------------
-    // Step 5: Publish the pipeline.
-    // -----------------------------------------------------------------------
     await publishPipeline(page);
 
-    // -----------------------------------------------------------------------
-    // Step 6: Click Run and observe live state transitions.
-    // -----------------------------------------------------------------------
-    const runBtn = page.getByTestId('run-button');
-    await expect(runBtn).toBeEnabled();
-    await runBtn.click();
-
-    // 6a. Assert that at least one node enters the "running" state during
-    // execution. MockExecutor drives Trigger → running → completed, then
-    // LLM → running → completed, etc. We poll for any [data-state="running"]
-    // to appear.
-    const anyRunningNode = page.locator('[data-state="running"]').first();
-    try {
-      await expect(anyRunningNode).toBeVisible({ timeout: 10_000 });
-
-      // 6b. While a node is running, verify the pulsing dot animation is
-      // active. BaseNode applies `animation: basenode-pulse 1500ms linear
-      // infinite` on the dot element (the <span> with the dot style) when
-      // state === 'running'. We check the computed animation-name.
-      //
-      // The dot is the last <span> inside the header row of the running node.
-      // We locate it via data-state="running" then find the status dot span
-      // (the one with aria-label matching "state:").
-      const runningNodeElement = page.locator('[data-state="running"]').first();
-      const pulsingDot = runningNodeElement.locator('span[aria-label^="state:"]');
-
-      if (await pulsingDot.count()) {
-        const animationName = await pulsingDot.evaluate((el) => {
-          return window.getComputedStyle(el).animationName;
-        });
-
-        // The pulsing animation should be "basenode-pulse" (not "none").
-        // Under prefers-reduced-motion it will be "none" — acceptable in CI.
-        if (animationName === 'none') {
-          test.info().annotations.push({
-            type: 'info',
-            description:
-              'Pulsing animation is "none" — likely prefers-reduced-motion is ' +
-              'active in headless Chromium. The color + border still convey state.',
-          });
-        } else {
-          expect(animationName).toBe('basenode-pulse');
+    // Catch the running state as it happens, and the dot's animation with it.
+    let pulseWhileRunning: string | null = null;
+    const sampling = (async () => {
+      const deadline = Date.now() + 100_000;
+      while (Date.now() < deadline) {
+        const state = await readNodeState(page, llmId).catch(() => null);
+        if (state === 'running' && pulseWhileRunning === null) {
+          pulseWhileRunning = await animationOf(page, llmId).catch(() => null);
         }
+        if (state === 'completed' || state === 'failed') return state;
+        await new Promise((r) => setTimeout(r, 120));
       }
-    } catch {
-      // If we never caught a running state, it may have transitioned too
-      // quickly. Check that we at least see completed/failed (the run did
-      // execute) and annotate for CI traceability.
-      const postRunNode = page.locator(
-        '[data-state="completed"], [data-state="failed"]',
-      ).first();
-      const sawPostRun = await postRunNode.isVisible().catch(() => false);
-      test.info().annotations.push({
-        type: 'info',
-        description: sawPostRun
-          ? 'Running state was too transient to catch, but post-run states are visible — run executed successfully.'
-          : 'No running or post-run states observed. MockExecutor may not have fired.',
-      });
-    }
+      return null;
+    })();
 
-    // -----------------------------------------------------------------------
-    // Step 7: Wait for the LLM node to reach a terminal state.
-    // -----------------------------------------------------------------------
-    const llmTerminal = llmNode.locator('[data-state="completed"], [data-state="failed"]');
-    await expect(llmTerminal).toBeVisible({ timeout: 15_000 });
+    const runId = await runPipeline(page, request, sub, pipelineId);
+    const terminal = await sampling;
 
-    const llmFinalState = await llmNode.locator('[data-state]').first().getAttribute('data-state');
-    const terminalStates = ['completed', 'failed'];
-    expect(terminalStates).toContain(llmFinalState);
+    expect(terminal, 'the LLM node should reach a terminal state').toBe('completed');
+    expect(
+      pulseWhileRunning,
+      'a running node must pulse (BaseNode animates the state dot while running)',
+    ).toBe('basenode-pulse');
 
-    // -----------------------------------------------------------------------
-    // Step 9: Verify that completed nodes do NOT have the pulsing animation
-    // (animation should stop once execution finishes).
-    // -----------------------------------------------------------------------
-    const completedNodes = page.locator('[data-state="completed"]');
-    const completedCount = await completedNodes.count();
+    // …and the pulse stops once the node is done.
+    await expectNodeState(page, llmId, ['completed'], 60_000);
+    expect(await animationOf(page, llmId), 'a completed node must not pulse').toBe('none');
+    expect(await animationOf(page, triggerId!), 'a completed node must not pulse').toBe('none');
 
-    for (let i = 0; i < completedCount; i++) {
-      const dot = completedNodes.nth(i).locator('span[aria-label^="state:"]');
-      if (await dot.count()) {
-        const animationName = await dot.evaluate((el) => {
-          return window.getComputedStyle(el).animationName;
-        });
-        // Completed nodes must not pulse — animation should be "none".
-        expect(animationName).toBe('none');
-      }
-    }
+    await waitForRunStatus(request, sub, pipelineId, runId, ['completed'], 60_000);
   });
 
-  // --------------------------------------------------------------------------
-  // Supplementary test: data-state attribute is present on all node types
-  // rendered on the canvas.
-  // --------------------------------------------------------------------------
-  test('all canvas nodes render with a data-state attribute', async ({ page }) => {
-    await page.goto('/pipelines');
-    await page.getByTestId('new-pipeline-btn').click();
-    await page.getByTestId('new-pipeline-name').fill('E2E State Attributes');
-    await page.getByTestId('new-pipeline-confirm').click();
-    await expect(page.getByTestId('pipeline-editor')).toBeVisible();
+  test('every canvas node carries an idle state before any run', async ({ page }) => {
+    await createPipeline(page, 'E2E State Attributes');
 
-    // Insert several node types to cover the palette.
     const triggerId = await findNodeIdByType(page, 'trigger');
-    if (!triggerId) throw new Error('Trigger node missing');
-
-    const llmId = await insertNodeViaBridge(page, 'llm');
-    const transformId = await insertNodeViaBridge(page, 'transform');
-    const conditionId = await insertNodeViaBridge(page, 'condition');
+    const llmId = await insertNode(page, 'llm');
+    const transformId = await insertNode(page, 'transform');
+    const conditionId = await insertNode(page, 'condition');
 
     await expect(page.locator('.react-flow__node')).toHaveCount(4);
 
-    // Every node on the canvas should have a [data-state] attribute rendered
-    // by BaseNode. Verify each inserted node has one.
-    for (const nodeId of [triggerId, llmId, transformId, conditionId]) {
-      const nodeEl = page.locator(`.react-flow__node[data-id="${nodeId}"]`);
-      const stateEl = nodeEl.locator('[data-state]').first();
-      await expect(stateEl).toBeVisible();
-      const stateValue = await stateEl.getAttribute('data-state');
-      // Before any run, all nodes should be in "idle" state.
-      expect(stateValue).toBe('idle');
+    for (const nodeId of [triggerId!, llmId, transformId, conditionId]) {
+      expect(await readNodeState(page, nodeId), `node ${nodeId} before any run`).toBe('idle');
+      await expect(nodeCard(page, nodeId).locator('span[aria-label="state: idle"]')).toBeVisible();
     }
   });
 });
+
+/** Computed animation-name of a node's state dot. */
+async function animationOf(
+  page: Parameters<typeof nodeCard>[0],
+  nodeId: string,
+): Promise<string> {
+  return nodeCard(page, nodeId)
+    .locator('span[aria-label^="state:"]')
+    .evaluate((el) => window.getComputedStyle(el).animationName);
+}

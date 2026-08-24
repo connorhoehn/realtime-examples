@@ -1,5 +1,9 @@
 import { test, expect } from '@playwright/test';
-import { fetchStoredDefinition, tolerateBackendErrors } from './helpers/pipelines';
+import {
+  fetchStoredDefinition,
+  tolerateBackendErrors,
+  useIsolatedIdentity,
+} from './helpers/pipelines';
 
 // ----------------------------------------------------------------------------
 // E2E: Pipeline templates
@@ -32,8 +36,14 @@ import { fetchStoredDefinition, tolerateBackendErrors } from './helpers/pipeline
 const MULTI_NODE_TEMPLATE = 'content-moderation';
 
 test.describe('Pipeline Templates', () => {
-  test.beforeEach(async ({ page }) => {
+  // Per-spec server identity: a private, empty pipeline list and this spec's
+  // own 200 GET/min read budget. Without it the whole family shares the single
+  // fallback `dev-user` bucket and the tail of a full run dies on 429s.
+  let sub: string;
+
+  test.beforeEach(async ({ page }, testInfo) => {
     tolerateBackendErrors(page, 'pipeline-templates');
+    sub = await useIsolatedIdentity(page, testInfo.title);
   });
 
   test('spawn a multi-node template and verify the canvas renders every node type', async ({
@@ -88,7 +98,7 @@ test.describe('Pipeline Templates', () => {
 
     // The spawn is a server write — read it back out of band so the local
     // write-through cache cannot make a failed save look successful.
-    const stored = await fetchStoredDefinition(request, pipelineId);
+    const stored = await fetchStoredDefinition(request, pipelineId, sub);
     expect(stored.status, `template spawn must persist to platform-api`).toBe(200);
     const def = stored.body as { nodes: unknown[]; edges: unknown[] };
     expect(def.nodes).toHaveLength(advertisedNodes);

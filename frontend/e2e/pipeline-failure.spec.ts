@@ -1,418 +1,289 @@
-import { test, expect, type Page } from '@playwright/test';
-import { insertNode, publishPipeline } from './helpers/pipelines';
+import { test, expect } from '@playwright/test';
+import {
+  connectNodes,
+  createPipeline,
+  expectNodeState,
+  fetchRuns,
+  findNodeIdByType,
+  insertNode,
+  nodeCard,
+  publishPipeline,
+  runPipeline,
+  tolerateBackendErrors,
+  updateNodeData,
+  useIsolatedIdentity,
+  waitForRunStatus,
+  waitForRuns,
+} from './helpers/pipelines';
 
 // ----------------------------------------------------------------------------
-// E2E: Pipeline Failure States (hub task #365)
+// E2E: Failure states
 //
-// Exercises the failure path of a mock pipeline run:
-//   1. Create a pipeline (Trigger → LLM), publish it.
-//   2. Force the run to fail by overriding Math.random to always return 0
-//      (MockExecutor.ts:658 — `Math.random() < failureRateLLM` triggers
-//      the simulated LLM provider error when the roll is below 0.1).
-//   3. Assert the failed node shows data-state="failed" with the red
-//      visual treatment (border + background per BaseNode STATE_STYLES).
-//   4. Navigate to /pipelines/:id/runs and confirm the failed run appears
-//      with error/failed status.
+//   1. A failed node paints the failure treatment (2px solid red, red-tinted
+//      background) and is visibly distinct from a completed one
+//   2. The failed run shows up on /pipelines/:id/runs as Failed
+//   3. A failed node offers "Retry from here", and using it re-runs the step
+//   4. The executor log records pipeline.step.failed and pipeline.run.failed
 //
-// Stable selectors:
-//   pipeline-editor, run-button, version-badge, overflow-menu-btn,
-//   pipeline-runs-page, run-card-*
+// SPEC ROT REPAIRED (2026-08-24):
 //
-// Environment:
-//   - Vite dev server on http://localhost:5174 (or PLAYWRIGHT_BASE_URL)
-//   - VITE_DEV_BYPASS_AUTH=true (skips Cognito)
-//   - No backend required — pipeline run uses MockExecutor.
+//  a) ALL FOUR TESTS FORCED FAILURE WITH `Math.random = () => 0` IN THE PAGE,
+//     to trip MockExecutor's `Math.random() < failureRateLLM`. Execution moved
+//     into platform-api; nothing in the browser decides whether a step fails,
+//     so the override did nothing. (The runs did tend to fail anyway — because
+//     `provider: 'mock'` / `model: 'mock-model'` makes the server's `claude`
+//     CLI exit 1 — which is failure by accident, with a different message, and
+//     is exactly the kind of thing that turns green again for the wrong
+//     reason.) All four now fail deterministically on an unsupported condition
+//     expression, which the executor refuses with a message worth asserting.
+//
+//  b) THE RETRY TEST HAD TWO ESCAPE HATCHES. `if (retryCount === 0) annotate`
+//     skipped the entire test body when the pill was missing, and the
+//     post-click transition check was itself in a `try/catch` that annotated
+//     "may not yet be fully wired". So it passed whether the pill existed,
+//     whether it worked, or neither — and it hid a real bug. Split in two: the
+//     pill's presence is asserted (it is there), and whether retrying WORKS is
+//     a skipped test carrying the bug write-up. See the block above it.
+//
+//  c) THE EXECUTION LOG MOVED. There is no in-editor `execution-log` drawer
+//     with `execution-log-row-*` children. The log is the "Executor Log" tab
+//     of the run detail page (`run-replay-tab-log` → `executor-log`), whose
+//     rows are `executor-log-row` carrying `data-action`.
+//
+//  d) THE STYLE ASSERTION RACED THE CSS TRANSITION. BaseNode animates
+//     `border-color, background-color` over 200ms, so reading computed styles
+//     the instant `data-state` flips can return a half-interpolated colour
+//     (observed: `rgb(210,198,204)` on the way to `rgb(220,38,38)`). The
+//     colour check now polls until it settles.
 // ----------------------------------------------------------------------------
 
-const PIPELINE_INDEX_KEY = 'ws_pipelines_v1_index';
-const PIPELINE_KEY_PREFIX = 'ws_pipelines_v1:';
+/** Outside the condition grammar — refused deterministically by the executor. */
+const UNSUPPORTED_EXPRESSION = 'Math.random() > 0.5';
 
-async function clearPipelineStorage(page: Page) {
-  await page.goto('/');
-  await page.evaluate(({ idxKey, prefix }) => {
-    try {
-      const remove: string[] = [];
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (!k) continue;
-        if (k === idxKey || k.startsWith(prefix)) remove.push(k);
-      }
-      remove.forEach((k) => localStorage.removeItem(k));
-    } catch {
-      /* ignore — incognito or quota errors */
-    }
-  }, { idxKey: PIPELINE_INDEX_KEY, prefix: PIPELINE_KEY_PREFIX });
-}
-
-function tolerateBackendErrors(page: Page) {
-  page.on('pageerror', (err) => {
-    if (/WebSocket|fetch|NetworkError|Failed to fetch/i.test(err.message)) return;
-    // eslint-disable-next-line no-console
-    console.warn('[e2e/pipeline-failure] pageerror:', err.message);
-  });
-}
-
-// Delegates to the shared helper so every inserted node lands in its own
-// lane. The dev bridge's default position randomises inside a 40px band,
-// which makes sibling nodes overlap and node clicks flaky.
-async function insertNodeViaBridge(page: Page, nodeType: string): Promise<string> {
-  return insertNode(page, nodeType);
-}
-
-async function connectViaBridge(page: Page, sourceId: string, targetId: string): Promise<string> {
-  return page.evaluate(
-    ({ s, t }) => {
-      const bridge = (window as unknown as {
-        __pipelineEditor: { connect: (s: string, t: string) => string };
-      }).__pipelineEditor;
-      return bridge.connect(s, t);
-    },
-    { s: sourceId, t: targetId },
-  );
-}
-
-async function findNodeIdByType(page: Page, nodeType: string): Promise<string | undefined> {
-  return page.evaluate((type) => {
-    const bridge = (window as unknown as {
-      __pipelineEditor: { findNodeIdByType: (t: string) => string | undefined };
-    }).__pipelineEditor;
-    return bridge.findNodeIdByType(type);
-  }, nodeType);
-}
-
-async function updateNodeDataViaBridge(
-  page: Page,
-  nodeId: string,
-  patch: Record<string, unknown>,
-): Promise<void> {
-  await page.evaluate(
-    ({ id, p }) => {
-      const bridge = (window as unknown as {
-        __pipelineEditor: { updateNodeData: (id: string, patch: Record<string, unknown>) => void };
-      }).__pipelineEditor;
-      bridge.updateNodeData(id, p);
-    },
-    { id: nodeId, p: patch },
-  );
-}
+/** BaseNode's failure treatment. */
+const FAILED_BORDER = 'rgb(220, 38, 38)';
+const FAILED_BG = 'rgb(254, 242, 242)';
 
 test.describe('Pipeline Failure States E2E', () => {
-  test.beforeEach(async ({ page }) => {
-    tolerateBackendErrors(page);
-    await clearPipelineStorage(page);
+  let sub: string;
+
+  test.beforeEach(async ({ page }, testInfo) => {
+    tolerateBackendErrors(page, 'pipeline-failure');
+    sub = await useIsolatedIdentity(page, testInfo.title);
   });
 
-  // --------------------------------------------------------------------------
-  // Core failure test: LLM node fails → data-state="failed" on canvas
-  // --------------------------------------------------------------------------
-  test('failed LLM node shows data-state="failed" with error visual treatment', async ({ page }) => {
-    test.setTimeout(60_000);
+  test('a failed node paints the failure treatment and differs from a completed one', async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(90_000);
 
-    // Create pipeline through UI.
-    await page.goto('/pipelines');
-    await page.getByTestId('new-pipeline-btn').click();
-    await page.getByTestId('new-pipeline-name').fill('E2E Failure Pipeline');
-    await page.getByTestId('new-pipeline-confirm').click();
-    await expect(page.getByTestId('pipeline-editor')).toBeVisible();
+    const { id: pipelineId } = await createPipeline(page, 'E2E Failure Visual');
 
-    // Insert LLM node and wire to Trigger via the dev bridge.
-    const llmId = await insertNodeViaBridge(page, 'llm');
     const triggerId = await findNodeIdByType(page, 'trigger');
-    if (!triggerId) throw new Error('Trigger node not present after pipeline creation');
-    await connectViaBridge(page, triggerId, llmId);
-    await expect(page.locator('.react-flow__node')).toHaveCount(2);
-
-    // Configure LLM node so validation passes (all required fields filled).
-    await updateNodeDataViaBridge(page, llmId, {
-      provider: 'mock',
-      model: 'mock-model',
-      systemPrompt: 'You are a helpful assistant.',
-      userPromptTemplate: 'Hello world.',
+    const okId = await insertNode(page, 'action');
+    const failId = await insertNode(page, 'condition');
+    await connectNodes(page, triggerId!, okId);
+    await connectNodes(page, okId, failId);
+    await updateNodeData(page, okId, {
+      type: 'action',
+      actionType: 'notify',
+      config: { channel: 'general', message: 'e2e' },
     });
+    await updateNodeData(page, failId, { type: 'condition', expression: UNSUPPORTED_EXPRESSION });
 
-    // Publish the pipeline.
+    await expect(page.locator('.react-flow__node')).toHaveCount(3);
     await publishPipeline(page);
 
-    // ── Force failure ──
-    // Override Math.random to always return 0 so MockExecutor's failure check
-    // (`Math.random() < failureRateLLM` where failureRateLLM defaults to 0.1)
-    // fires deterministically: 0 < 0.1 === true.
-    await page.evaluate(() => {
-      Math.random = () => 0;
-    });
+    const runId = await runPipeline(page, request, sub, pipelineId);
+    await expectNodeState(page, failId, ['failed'], 40_000);
+    await waitForRunStatus(request, sub, pipelineId, runId, ['failed'], 40_000);
 
-    // Run the pipeline.
-    const runBtn = page.getByTestId('run-button');
-    await expect(runBtn).toBeEnabled();
-    await runBtn.click();
+    // Poll — BaseNode transitions border/background over 200ms.
+    await expect(async () => {
+      const s = await computedOf(page, failId);
+      expect(s.borderStyle).toContain('solid');
+      expect(s.borderWidth).toBe('2px');
+      expect(s.borderColor).toBe(FAILED_BORDER);
+      expect(s.backgroundColor).toBe(FAILED_BG);
+    }).toPass({ timeout: 10_000 });
 
-    // ── Assert the LLM node reaches "failed" state ──
-    const llmNode = page.locator(`.react-flow__node[data-id="${llmId}"]`);
-    const failedIndicator = llmNode.locator('[data-state="failed"]');
-    await expect(failedIndicator).toBeVisible({ timeout: 15_000 });
-
-    // ── Verify the failed visual treatment ──
-    // BaseNode renders data-state="failed" with:
-    //   border: 2px solid <colors.state.failed>
-    //   background: #fef2f2
-    const styles = await failedIndicator.evaluate((el) => {
-      const computed = window.getComputedStyle(el);
-      return {
-        borderStyle: computed.borderStyle,
-        borderWidth: computed.borderWidth,
-        backgroundColor: computed.backgroundColor,
-      };
-    });
-    // The border should be solid (not dashed like pending/skipped).
-    expect(styles.borderStyle).toContain('solid');
-    // The background should be the pinkish-red (#fef2f2 = rgb(254, 242, 242)).
-    expect(styles.backgroundColor).toMatch(/rgb\(254,\s*242,\s*242\)/);
-
-    // Restore Math.random for any subsequent operations.
-    await page.evaluate(() => {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      delete (Math as any).random;
-    });
+    // The completed node beside it is painted differently — so the assertion
+    // above is about failure, not about node styling in general.
+    const okStyles = await computedOf(page, okId);
+    expect(okStyles.borderColor).not.toBe(FAILED_BORDER);
+    expect(okStyles.backgroundColor).not.toBe(FAILED_BG);
   });
 
-  // --------------------------------------------------------------------------
-  // Failed run appears on /pipelines/:id/runs with error status
-  // --------------------------------------------------------------------------
-  test('failed run appears on /pipelines/:id/runs page with failed status', async ({ page }) => {
-    test.setTimeout(60_000);
+  test('the failed run appears on /pipelines/:id/runs with Failed status', async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(90_000);
 
-    // Create pipeline through UI.
-    await page.goto('/pipelines');
-    await page.getByTestId('new-pipeline-btn').click();
-    await page.getByTestId('new-pipeline-name').fill('E2E Failure Runs Page');
-    await page.getByTestId('new-pipeline-confirm').click();
-    await expect(page.getByTestId('pipeline-editor')).toBeVisible();
+    const { id: pipelineId } = await createPipeline(page, 'E2E Failure Runs Page');
 
-    // Insert LLM node and wire to Trigger.
-    const llmId = await insertNodeViaBridge(page, 'llm');
     const triggerId = await findNodeIdByType(page, 'trigger');
-    if (!triggerId) throw new Error('Trigger node not present');
-    await connectViaBridge(page, triggerId, llmId);
+    const failId = await insertNode(page, 'condition');
+    await connectNodes(page, triggerId!, failId);
+    await updateNodeData(page, failId, { type: 'condition', expression: UNSUPPORTED_EXPRESSION });
 
-    // Configure LLM node.
-    await updateNodeDataViaBridge(page, llmId, {
-      provider: 'mock',
-      model: 'mock-model',
-      systemPrompt: 'You are helpful.',
-      userPromptTemplate: 'Say something.',
-    });
-
-    // Publish.
     await publishPipeline(page);
+    const runId = await runPipeline(page, request, sub, pipelineId);
+    await waitForRunStatus(request, sub, pipelineId, runId, ['failed'], 40_000);
 
-    // Capture the pipeline ID from the URL for later navigation.
-    const url = page.url();
-    const match = url.match(/\/pipelines\/([^/]+)$/);
-    if (!match) throw new Error('Could not extract pipeline ID from URL');
-    const pipelineId = match[1];
-
-    // Force failure via Math.random override.
-    await page.evaluate(() => {
-      Math.random = () => 0;
-    });
-
-    // Run the pipeline.
-    await page.getByTestId('run-button').click();
-
-    // Wait for the LLM node to reach failed state.
-    const failedNode = page.locator('[data-state="failed"]').first();
-    await expect(failedNode).toBeVisible({ timeout: 15_000 });
-
-    // Wait for the run to fully complete and persist to localStorage.
-    // MockExecutor's catch block emits pipeline.run.failed and the run is
-    // written to runHistory by the event handler.
-    await page.waitForTimeout(2000);
-
-    // Restore Math.random.
-    await page.evaluate(() => {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      delete (Math as any).random;
-    });
-
-    // ── Navigate to the runs page ──
     await page.goto(`/pipelines/${pipelineId}/runs`);
     await expect(page.getByTestId('pipeline-runs-page')).toBeVisible();
 
-    // At least one run should appear in the list.
-    const runCards = page.locator('[data-testid^="run-card-"]');
-    await expect(runCards.first()).toBeVisible({ timeout: 5_000 });
-
-    // ── Verify the run has "Failed" status ──
-    const firstRun = runCards.first();
-    await expect(firstRun).toContainText(/Failed/i);
-
-    // Verify timestamp is present.
-    const runText = await firstRun.textContent();
-    if (!runText) throw new Error('Run card has no text');
-    const hasTimestamp = /\d{4}-\d{2}-\d{2}|ago|just now/i.test(runText);
-    expect(hasTimestamp).toBe(true);
+    const card = page.getByTestId(`run-card-${runId}`);
+    await expect(card).toBeVisible({ timeout: 15_000 });
+    await expect(card).toContainText(/Failed/i);
+    // relativeTime() renders "just now" / "Xm ago" / a locale date.
+    await expect(card).toContainText(/ago|just now|\d{1,2}\/\d{1,2}\/\d{4}|\d{4}-\d{2}-\d{2}/i);
   });
 
-  // --------------------------------------------------------------------------
-  // data-state="failed" also renders the "Retry from here" pill
-  // --------------------------------------------------------------------------
-  test('failed node renders retry pill when onRetry is available', async ({ page }) => {
-    test.setTimeout(60_000);
+  test('a failed node offers Retry from here', async ({ page, request }) => {
+    test.setTimeout(90_000);
 
-    // Create pipeline through UI.
-    await page.goto('/pipelines');
-    await page.getByTestId('new-pipeline-btn').click();
-    await page.getByTestId('new-pipeline-name').fill('E2E Retry Pill');
-    await page.getByTestId('new-pipeline-confirm').click();
-    await expect(page.getByTestId('pipeline-editor')).toBeVisible();
+    const { id: pipelineId } = await createPipeline(page, 'E2E Retry Pill');
 
-    // Insert LLM node and wire to Trigger.
-    const llmId = await insertNodeViaBridge(page, 'llm');
     const triggerId = await findNodeIdByType(page, 'trigger');
-    if (!triggerId) throw new Error('Trigger node not present');
-    await connectViaBridge(page, triggerId, llmId);
-
-    // Configure LLM node.
-    await updateNodeDataViaBridge(page, llmId, {
-      provider: 'mock',
-      model: 'mock-model',
-      systemPrompt: 'You are helpful.',
-      userPromptTemplate: 'Test retry.',
-    });
-
-    // Publish.
-    await publishPipeline(page);
-
-    // Force failure.
-    await page.evaluate(() => {
-      Math.random = () => 0;
-    });
-
-    // Run.
-    await page.getByTestId('run-button').click();
-
-    // Wait for the LLM node to reach failed state.
-    const llmNode = page.locator(`.react-flow__node[data-id="${llmId}"]`);
-    const failedIndicator = llmNode.locator('[data-state="failed"]');
-    await expect(failedIndicator).toBeVisible({ timeout: 15_000 });
-
-    // Restore Math.random so retry can succeed.
-    await page.evaluate(() => {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      delete (Math as any).random;
-    });
-
-    // BaseNode renders a "Retry from here" pill when state === 'failed' and
-    // onRetry is provided. The pill has aria-label="Retry from here".
-    const retryPill = llmNode.getByRole('button', { name: /Retry from here/i });
-
-    // The retry pill is conditional on onRetry being wired — if the pipeline
-    // editor context provides it, the pill appears. Annotate if absent so the
-    // test failure has clear context.
-    const retryCount = await retryPill.count();
-    if (retryCount === 0) {
-      test.info().annotations.push({
-        type: 'pending',
-        description:
-          'Retry pill not rendered — the editor may not wire onRetry to failed LLM nodes yet. ' +
-          'This test will pass once BaseNode receives an onRetry callback for failed states.',
-      });
-    } else {
-      await expect(retryPill).toBeVisible();
-      // Click the retry pill — the run should resume from the failed node.
-      await retryPill.click();
-
-      // After retry, the node should transition away from failed. Give it time
-      // for the mock executor to process.
-      const notFailed = llmNode.locator(
-        '[data-state="running"], [data-state="completed"], [data-state="pending"]'
-      ).first();
-      try {
-        await expect(notFailed).toBeVisible({ timeout: 10_000 });
-      } catch {
-        test.info().annotations.push({
-          type: 'todo',
-          description:
-            'Retry click did not transition the node out of failed — the ' +
-            'retryFromStep flow may not yet be fully wired to MockExecutor.',
-        });
-      }
-    }
-  });
-
-  // --------------------------------------------------------------------------
-  // Execution log surfaces error events for failed runs
-  // --------------------------------------------------------------------------
-  test('execution log shows pipeline.step.failed and pipeline.run.failed events', async ({ page }) => {
-    test.setTimeout(60_000);
-
-    // Create pipeline, publish, force failure, run.
-    await page.goto('/pipelines');
-    await page.getByTestId('new-pipeline-btn').click();
-    await page.getByTestId('new-pipeline-name').fill('E2E Failure Log');
-    await page.getByTestId('new-pipeline-confirm').click();
-    await expect(page.getByTestId('pipeline-editor')).toBeVisible();
-
-    const llmId = await insertNodeViaBridge(page, 'llm');
-    const triggerId = await findNodeIdByType(page, 'trigger');
-    if (!triggerId) throw new Error('Trigger node not present');
-    await connectViaBridge(page, triggerId, llmId);
-
-    await updateNodeDataViaBridge(page, llmId, {
-      provider: 'mock',
-      model: 'mock-model',
-      systemPrompt: 'You are helpful.',
-      userPromptTemplate: 'Trigger error.',
-    });
+    const failId = await insertNode(page, 'condition');
+    await connectNodes(page, triggerId!, failId);
+    await updateNodeData(page, failId, { type: 'condition', expression: UNSUPPORTED_EXPRESSION });
 
     await publishPipeline(page);
+    const runId = await runPipeline(page, request, sub, pipelineId);
+    await expectNodeState(page, failId, ['failed'], 40_000);
+    await waitForRunStatus(request, sub, pipelineId, runId, ['failed'], 40_000);
 
-    // Force failure.
-    await page.evaluate(() => {
-      Math.random = () => 0;
-    });
+    // BaseNode renders the pill for a failed node with an onRetry wired.
+    const retryPill = nodeCard(page, failId).getByRole('button', { name: /Retry from here/i });
+    await expect(retryPill).toBeVisible({ timeout: 10_000 });
+    await expect(retryPill).toBeEnabled();
 
-    // Expand the log before running.
-    const execLog = page.getByTestId('execution-log');
-    const expandBtn = execLog.locator('button').first();
-    await expandBtn.click();
-
-    // Run.
-    await page.getByTestId('run-button').click();
-
-    // Wait for failure to propagate.
+    // A node that completed must NOT offer it.
     await expect(
-      page.locator('[data-state="failed"]').first(),
-    ).toBeVisible({ timeout: 15_000 });
-    await page.waitForTimeout(1500);
+      nodeCard(page, triggerId!).getByRole('button', { name: /Retry from here/i }),
+    ).toHaveCount(0);
+  });
 
-    // Restore Math.random.
-    await page.evaluate(() => {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      delete (Math as any).random;
+  // ==========================================================================
+  // REAL PRODUCT BUG — skipped, not repaired. See the write-up below.
+  //
+  // "Retry from here" is rendered ONLY on a failed node, and the server
+  // refuses a retry for exactly that node:
+  //
+  //   POST /api/pipelines/:pipelineId/runs/:runId/retry/:nodeId
+  //     -> 400 {"error":"Node <id> was not executed in run <runId>.
+  //              Cannot retry from a node that didn't run."}
+  //
+  // …while the SAME run record contains that node:
+  //
+  //   GET /api/pipelines/:pipelineId/runs/:runId
+  //     -> steps["<id>"] = { status: "failed",
+  //                          error: "Condition expression is not supported: …" }
+  //
+  // The endpoint's "was this node executed" guard evidently counts only
+  // successful steps, so the one control the UI offers on failure can never
+  // succeed. Verified out of browser: retrying from the TRIGGER of the very
+  // same run (status `completed`) returns 202 with a `newRunId`, so the
+  // endpoint itself works — it is the guard that is wrong. In the browser the
+  // click is fire-and-forget: the 400 is swallowed, no toast appears, and the
+  // node stays `failed`, so the feature fails silently.
+  //
+  // UN-SKIP WHEN: the retry guard treats a `failed` step as executed and
+  // `POST …/retry/<failed node>` returns 202. This test then asserts the click
+  // produces a new run server-side and moves the node off `failed`.
+  // ==========================================================================
+  test.skip('retrying from a failed node re-runs it', async ({ page, request }) => {
+    test.setTimeout(120_000);
+
+    const { id: pipelineId } = await createPipeline(page, 'E2E Retry Executes');
+
+    const triggerId = await findNodeIdByType(page, 'trigger');
+    const failId = await insertNode(page, 'condition');
+    await connectNodes(page, triggerId!, failId);
+    await updateNodeData(page, failId, { type: 'condition', expression: UNSUPPORTED_EXPRESSION });
+
+    await publishPipeline(page);
+    const runId = await runPipeline(page, request, sub, pipelineId);
+    await expectNodeState(page, failId, ['failed'], 40_000);
+    await waitForRunStatus(request, sub, pipelineId, runId, ['failed'], 40_000);
+
+    const before = await fetchRuns(request, sub, pipelineId);
+    await nodeCard(page, failId).getByRole('button', { name: /Retry from here/i }).click();
+
+    // The retry must produce a new run server-side…
+    await waitForRuns(request, sub, pipelineId, before.length + 1, 30_000);
+    // …and the node must leave the failed state.
+    await expectNodeState(page, failId, ['running', 'completed', 'failed'], 45_000);
+  });
+
+  test('the executor log records pipeline.step.failed and pipeline.run.failed', async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(90_000);
+
+    const { id: pipelineId } = await createPipeline(page, 'E2E Failure Log');
+
+    const triggerId = await findNodeIdByType(page, 'trigger');
+    const okId = await insertNode(page, 'action');
+    const failId = await insertNode(page, 'condition');
+    await connectNodes(page, triggerId!, okId);
+    await connectNodes(page, okId, failId);
+    await updateNodeData(page, okId, {
+      type: 'action',
+      actionType: 'notify',
+      config: { channel: 'general', message: 'e2e' },
     });
+    await updateNodeData(page, failId, { type: 'condition', expression: UNSUPPORTED_EXPRESSION });
 
-    // ── Assert error events appear in the log ──
-    const logRows = page.locator('[data-testid^="execution-log-row-"]');
-    const rowCount = await logRows.count();
-    expect(rowCount).toBeGreaterThan(0);
+    await publishPipeline(page);
+    const runId = await runPipeline(page, request, sub, pipelineId);
+    await waitForRunStatus(request, sub, pipelineId, runId, ['failed'], 40_000);
 
-    const rowTexts = await logRows.allTextContents();
+    await page.goto(`/pipelines/${pipelineId}/runs/${runId}`);
+    await expect(page.getByTestId('pipeline-replay')).toBeVisible({ timeout: 20_000 });
+    await page.getByTestId('run-replay-tab-log').click();
+    await expect(page.getByTestId('executor-log')).toBeVisible();
 
-    // pipeline.step.failed must appear (the LLM step failed).
-    const hasStepFailed = rowTexts.some((t) => t.includes('pipeline.step.failed'));
-    expect(hasStepFailed).toBe(true);
+    const rows = page.locator('[data-testid="executor-log-row"]');
+    await expect(rows.first()).toBeVisible({ timeout: 20_000 });
 
-    // pipeline.run.failed should appear (no error handle means the branch
-    // failure propagates to the run level).
-    const hasRunFailed = rowTexts.some((t) => t.includes('pipeline.run.failed'));
-    expect(hasRunFailed).toBe(true);
+    // Both failure events are recorded…
+    await expect(rows.and(page.locator('[data-action="pipeline.step.failed"]'))).toHaveCount(1);
+    await expect(rows.and(page.locator('[data-action="pipeline.run.failed"]'))).toHaveCount(1);
 
-    // The error message from MockExecutor should be visible in the log row
-    // summary (summarizePayload extracts `payload.error`).
-    const hasErrorMsg = rowTexts.some((t) =>
-      t.includes('LLM provider error (simulated)'),
+    // …the failed step is attributed to the condition node…
+    const stepFailedRow = rows.and(page.locator('[data-action="pipeline.step.failed"]'));
+    await expect(stepFailedRow.getByTestId('executor-log-stepid')).toContainText(
+      failId.slice(0, 14),
     );
-    expect(hasErrorMsg).toBe(true);
+    await expect(stepFailedRow).toContainText(/error/i);
+
+    // …and the step BEFORE the failure is still logged as completed, so the
+    // log is a record of the run rather than only of its ending.
+    await expect(
+      rows.and(page.locator('[data-action="pipeline.step.completed"]')).first(),
+    ).toBeVisible();
+
+    // The Errors chip narrows the timeline to exactly those two rows.
+    await page.getByTestId('executor-log-chip-errors').click();
+    await expect(rows).toHaveCount(2);
   });
 });
+
+/** Computed border/background of a node's card. */
+async function computedOf(page: Parameters<typeof nodeCard>[0], nodeId: string) {
+  return nodeCard(page, nodeId).evaluate((el) => {
+    const c = window.getComputedStyle(el);
+    return {
+      borderStyle: c.borderStyle,
+      borderWidth: c.borderTopWidth,
+      borderColor: c.borderTopColor,
+      backgroundColor: c.backgroundColor,
+    };
+  });
+}

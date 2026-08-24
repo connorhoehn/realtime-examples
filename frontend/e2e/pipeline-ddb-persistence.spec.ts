@@ -1,258 +1,184 @@
-import { test, expect, type Page } from '@playwright/test';
-import { insertNode } from './helpers/pipelines';
+import { test, expect, type Browser, type Page } from '@playwright/test';
+import {
+  connectNodes,
+  createPipeline,
+  expectNodeState,
+  findNodeIdByType,
+  insertNode,
+  mintDevIdentity,
+  publishPipeline,
+  runPipeline,
+  tolerateBackendErrors,
+  updateNodeData,
+  useIsolatedIdentity,
+  waitForRunStatus,
+} from './helpers/pipelines';
 
 // ----------------------------------------------------------------------------
-// E2E: DynamoDB Persistence (hub task #998)
+// E2E: Run history is PERSISTED, not just remembered by the tab that made it
 //
-// Verify that completed runs persist to DynamoDB and appear in the runs list.
-// Test the full lifecycle: run → persist → navigate to history → verify data →
-// replay → verify both runs appear.
+// 1. A completed run survives into a brand-new browser context — runs list and
+//    run detail both render it with its metadata
+// 2. A failed run survives with its error message intact
+//
+// This is the only spec in the family that opens a second browser context, and
+// that is the point: everything else asserts against the session that created
+// the run, where a purely in-memory or localStorage-backed history would look
+// identical to a durable one. A fresh context has empty storage, so anything
+// still visible came back from the server.
+//
+// SPEC ROT REPAIRED (2026-08-24). The old version was written against an
+// editor UI that no longer exists and could not get past its third line:
+//
+//  a) THE PUBLISH PATH IS GONE. `pipeline-menu-btn` → `Publish` →
+//     `publish-confirm-btn` was the old overflow-menu-plus-modal flow. Publish
+//     is one always-visible button now (`publishPipeline()` knows the shape).
+//     Both tests timed out here, 60s each, before asserting anything.
+//
+//  b) NEITHER DID ANY OF THE REST OF THE SELECTORS. `run-pipeline-btn` (it is
+//     `run-button`), `[data-run-status]` (does not exist), `run-card` (cards
+//     are `run-card-<id>`), `run-timestamp` / `run-duration` (not emitted),
+//     `pipeline-run-replay-page` (it is `pipeline-replay`), `[data-node-id]`
+//     (React Flow uses `data-id`), `replay-run-btn` (it is `rerun-button`),
+//     and `__pipelineEditor.getPipelineId()` (not on the bridge — the id is in
+//     the URL).
+//
+//  c) THE FAILURE IT PROVOKED CANNOT HAPPEN. Test 2 gave a transform node
+//     `expression: 'invalid.nonexistent.property'` and waited for the run to
+//     fail. Transform nodes are SIMULATED: they ignore their config entirely
+//     and return `{transformed: true, simulated: true, ignoredConfig: {…}}`,
+//     so that pipeline completes. The deterministic failure available today is
+//     a condition expression outside the executor's grammar.
 // ----------------------------------------------------------------------------
 
-const PIPELINE_INDEX_KEY = 'ws_pipelines_v1_index';
-const PIPELINE_KEY_PREFIX = 'ws_pipelines_v1:';
+/** Outside the condition grammar — the executor refuses it with a message. */
+const UNSUPPORTED_EXPRESSION = "context.branch !== 'yes'";
 
-async function clearPipelineStorage(page: Page) {
-  await page.goto('/');
-  await page.evaluate(({ idxKey, prefix }) => {
-    try {
-      const remove: string[] = [];
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (!k) continue;
-        if (k === idxKey || k.startsWith(prefix)) remove.push(k);
+/**
+ * A second browser context carrying the same server identity but NO storage.
+ * Anything it can still see was persisted server-side.
+ */
+async function freshSession(browser: Browser, sub: string): Promise<Page> {
+  const { token, email } = mintDevIdentity(sub);
+  const ctx = await browser.newContext({
+    viewport: { width: 1920, height: 900 },
+    extraHTTPHeaders: { Authorization: `Bearer ${token}` },
+  });
+  await ctx.addInitScript(
+    ({ t, e }) => {
+      try {
+        sessionStorage.setItem('dev_identity', JSON.stringify({ token: t, email: e }));
+      } catch {
+        /* ignore */
       }
-      remove.forEach((k) => localStorage.removeItem(k));
-    } catch {
-      /* ignore */
-    }
-  }, { idxKey: PIPELINE_INDEX_KEY, prefix: PIPELINE_KEY_PREFIX });
-}
-
-function tolerateBackendErrors(page: Page) {
-  page.on('pageerror', (err) => {
-    if (/WebSocket|fetch|NetworkError|Failed to fetch/i.test(err.message)) return;
-    // eslint-disable-next-line no-console
-    console.warn('[e2e/pipeline-ddb-persistence] pageerror:', err.message);
-  });
-}
-
-// Delegates to the shared helper so every inserted node lands in its own
-// lane. The dev bridge's default position randomises inside a 40px band,
-// which makes sibling nodes overlap and node clicks flaky.
-async function insertNodeViaBridge(page: Page, nodeType: string): Promise<string> {
-  return insertNode(page, nodeType);
-}
-
-async function connectViaBridge(page: Page, sourceId: string, targetId: string): Promise<string> {
-  return page.evaluate(
-    ({ s, t }) => {
-      const bridge = (window as unknown as {
-        __pipelineEditor: { connect: (s: string, t: string) => string };
-      }).__pipelineEditor;
-      return bridge.connect(s, t);
     },
-    { s: sourceId, t: targetId },
+    { t: token, e: email },
   );
+  return ctx.newPage();
 }
 
-async function findNodeIdByType(page: Page, nodeType: string): Promise<string | undefined> {
-  return page.evaluate((type) => {
-    const bridge = (window as unknown as {
-      __pipelineEditor: { findNodeIdByType: (t: string) => string | undefined };
-    }).__pipelineEditor;
-    return bridge.findNodeIdByType(type);
-  }, nodeType);
-}
+test.describe('Pipeline Run Persistence E2E', () => {
+  let sub: string;
 
-async function updateNodeDataViaBridge(
-  page: Page,
-  nodeId: string,
-  patch: Record<string, unknown>,
-): Promise<void> {
-  await page.evaluate(
-    ({ id, p }) => {
-      const bridge = (window as unknown as {
-        __pipelineEditor: { updateNodeData: (id: string, patch: Record<string, unknown>) => void };
-      }).__pipelineEditor;
-      bridge.updateNodeData(id, p);
-    },
-    { id: nodeId, p: patch },
-  );
-}
-
-async function runPipelineViaBridge(page: Page): Promise<string> {
-  return page.evaluate(() => {
-    const bridge = (window as unknown as {
-      __pipelineEditor: { runPipeline: () => string };
-    }).__pipelineEditor;
-    return bridge.runPipeline();
-  });
-}
-
-test.describe('Pipeline DynamoDB Persistence E2E', () => {
-  test.beforeEach(async ({ page }) => {
-    tolerateBackendErrors(page);
-    await clearPipelineStorage(page);
+  test.beforeEach(async ({ page }, testInfo) => {
+    tolerateBackendErrors(page, 'pipeline-ddb-persistence');
+    sub = await useIsolatedIdentity(page, testInfo.title);
   });
 
-  test('completed run persists and appears in runs list with correct metadata', async ({ page }) => {
-    test.setTimeout(60_000);
+  test('a completed run is readable from a brand-new browser session', async ({
+    page,
+    request,
+    browser,
+  }) => {
+    test.setTimeout(120_000);
 
-    // 1. Create a simple pipeline: Trigger → LLM → Transform
-    await page.goto('/pipelines');
-    await page.getByTestId('new-pipeline-btn').click();
-    await page.getByTestId('new-pipeline-name').fill('E2E DDB Persistence Test');
-    await page.getByTestId('new-pipeline-confirm').click();
-    await expect(page.getByTestId('pipeline-editor')).toBeVisible();
+    const { id: pipelineId } = await createPipeline(page, 'E2E Persistence');
 
-    // Insert nodes
     const triggerId = await findNodeIdByType(page, 'trigger');
-    const llmId = await insertNodeViaBridge(page, 'llm');
-    const transformId = await insertNodeViaBridge(page, 'transform');
-
-    // Connect: Trigger → LLM → Transform
-    await connectViaBridge(page, triggerId!, llmId);
-    await connectViaBridge(page, llmId, transformId);
-
-    // Configure LLM node with minimal prompt
-    await updateNodeDataViaBridge(page, llmId, {
+    const llmId = await insertNode(page, 'llm');
+    const transformId = await insertNode(page, 'transform');
+    await connectNodes(page, triggerId!, llmId);
+    await connectNodes(page, llmId, transformId);
+    await updateNodeData(page, llmId, {
+      type: 'llm',
       systemPrompt: 'You are a test assistant.',
-      userPromptTemplate: 'Say "test complete"',
-      model: 'claude-sonnet-4',
+      userPromptTemplate: 'Reply with the single word: ok',
       maxTokens: 50,
     });
+    // Transform is simulated and ignores this; it is here to make the run
+    // multi-step, not to transform anything.
+    await updateNodeData(page, transformId, { type: 'transform', expression: 'output.text' });
 
-    // Configure Transform node
-    await updateNodeDataViaBridge(page, transformId, {
-      expression: 'output.text',
-    });
+    await publishPipeline(page);
+    const runId = await runPipeline(page, request, sub, pipelineId);
+    await expectNodeState(page, transformId, ['completed'], 90_000);
 
-    // Publish pipeline
-    await page.getByTestId('pipeline-menu-btn').click();
-    await page.getByText('Publish').click();
-    await page.getByTestId('publish-confirm-btn').click();
+    // The server's record carries the metadata the runs page renders.
+    const run = await waitForRunStatus(request, sub, pipelineId, runId, ['completed'], 60_000);
+    expect(run.startedAt, 'run should record a start time').toBeTruthy();
+    expect(Number(run.durationMs), 'run should record a duration').toBeGreaterThan(0);
+    const steps = run.steps as Record<string, { status: string; output?: unknown }>;
+    expect(steps[llmId]?.status).toBe('completed');
+    expect(steps[llmId]?.output, 'the LLM step output should be persisted').toBeTruthy();
 
-    // 2. Run the pipeline
-    await page.getByTestId('run-pipeline-btn').click();
+    // Now the real test: a session that has never seen this pipeline.
+    const fresh = await freshSession(browser, sub);
+    try {
+      await fresh.goto(`/pipelines/${pipelineId}/runs`);
+      await expect(fresh.getByTestId('pipeline-runs-page')).toBeVisible({ timeout: 20_000 });
+      await expect(fresh.getByTestId(`run-card-${runId}`)).toBeVisible({ timeout: 20_000 });
+      await expect(fresh.getByTestId(`run-card-${runId}`)).toContainText(/completed/i);
+      await expect(fresh.getByText(/\d+ runs? persisted/)).toBeVisible();
 
-    // Wait for completion (MockExecutor should complete in <5s)
-    await page.waitForSelector('[data-run-status="completed"]', { timeout: 10_000 });
-
-    // 3. Navigate to runs list
-    const pipelineId = await page.evaluate(() => {
-      const bridge = (window as unknown as {
-        __pipelineEditor: { getPipelineId: () => string };
-      }).__pipelineEditor;
-      return bridge.getPipelineId();
-    });
-
-    await page.goto(`/pipelines/${pipelineId}/runs`);
-    await expect(page.getByTestId('pipeline-runs-page')).toBeVisible();
-
-    // 4. Verify run appears in list with correct metadata
-    const runCard = page.getByTestId('run-card').first();
-    await expect(runCard).toBeVisible();
-
-    // Check status chip shows "completed"
-    await expect(runCard.getByText(/completed/i)).toBeVisible();
-
-    // Check timestamp is visible
-    await expect(runCard.getByTestId('run-timestamp')).toBeVisible();
-
-    // Check duration is visible
-    await expect(runCard.getByTestId('run-duration')).toBeVisible();
-
-    // 5. Click into the run to view details
-    await runCard.click();
-    await expect(page.getByTestId('pipeline-run-replay-page')).toBeVisible();
-
-    // Verify nodes are visible on canvas
-    await expect(page.getByTestId('pipeline-canvas')).toBeVisible();
-
-    // Verify we can see nodes with their terminal states
-    const llmNode = page.locator(`[data-node-id="${llmId}"]`).first();
-    await expect(llmNode).toBeVisible();
-
-    // Click node to inspect output
-    await llmNode.click();
-    const configPanel = page.getByTestId('config-panel');
-    await expect(configPanel).toBeVisible();
-
-    // Verify output data is preserved
-    await expect(configPanel.getByText(/output/i)).toBeVisible();
-
-    // 6. Test replay functionality
-    await page.getByTestId('replay-run-btn').click();
-
-    // Should trigger new run
-    await page.waitForSelector('[data-run-status="running"]', { timeout: 5_000 });
-    await page.waitForSelector('[data-run-status="completed"]', { timeout: 10_000 });
-
-    // 7. Navigate back to runs list
-    await page.goto(`/pipelines/${pipelineId}/runs`);
-
-    // Verify both runs now appear
-    const runCards = page.getByTestId('run-card');
-    await expect(runCards).toHaveCount(2);
+      // …and the run's own page rehydrates its steps.
+      await fresh.goto(`/pipelines/${pipelineId}/runs/${runId}`);
+      await expect(fresh.getByTestId('pipeline-replay')).toBeVisible({ timeout: 20_000 });
+      await expect(fresh.getByTestId('pipeline-replay-missing')).toHaveCount(0);
+      await expect(fresh.getByTestId('run-replay-tabs')).toBeVisible();
+      await expect(fresh.getByTestId('pipeline-replay')).toContainText(/Llm|LLM/i);
+    } finally {
+      await fresh.context().close();
+    }
   });
 
-  test('failed run persists with error details visible', async ({ page }) => {
-    test.setTimeout(60_000);
+  test('a failed run is readable from a brand-new browser session, error and all', async ({
+    page,
+    request,
+    browser,
+  }) => {
+    test.setTimeout(120_000);
 
-    // Create pipeline with a node that will fail
-    await page.goto('/pipelines');
-    await page.getByTestId('new-pipeline-btn').click();
-    await page.getByTestId('new-pipeline-name').fill('E2E Failure Persistence Test');
-    await page.getByTestId('new-pipeline-confirm').click();
-    await expect(page.getByTestId('pipeline-editor')).toBeVisible();
+    const { id: pipelineId } = await createPipeline(page, 'E2E Persistence Failure');
 
     const triggerId = await findNodeIdByType(page, 'trigger');
-    const transformId = await insertNodeViaBridge(page, 'transform');
-
-    await connectViaBridge(page, triggerId!, transformId);
-
-    // Configure transform with invalid expression to force failure
-    await updateNodeDataViaBridge(page, transformId, {
-      expression: 'invalid.nonexistent.property',
+    const failingId = await insertNode(page, 'condition');
+    await connectNodes(page, triggerId!, failingId);
+    await updateNodeData(page, failingId, {
+      type: 'condition',
+      expression: UNSUPPORTED_EXPRESSION,
     });
 
-    // Publish and run
-    await page.getByTestId('pipeline-menu-btn').click();
-    await page.getByText('Publish').click();
-    await page.getByTestId('publish-confirm-btn').click();
-    await page.getByTestId('run-pipeline-btn').click();
+    await publishPipeline(page);
+    const runId = await runPipeline(page, request, sub, pipelineId);
+    const run = await waitForRunStatus(request, sub, pipelineId, runId, ['failed'], 60_000);
+    const steps = run.steps as Record<string, { status: string; error?: string }>;
+    expect(steps[failingId]?.status).toBe('failed');
+    expect(String(steps[failingId]?.error ?? '')).toMatch(/not supported/i);
 
-    // Wait for failure
-    await page.waitForSelector('[data-run-status="failed"]', { timeout: 10_000 });
+    const fresh = await freshSession(browser, sub);
+    try {
+      await fresh.goto(`/pipelines/${pipelineId}/runs`);
+      await expect(fresh.getByTestId(`run-card-${runId}`)).toBeVisible({ timeout: 20_000 });
+      await expect(fresh.getByTestId(`run-card-${runId}`)).toContainText(/failed/i);
 
-    // Navigate to runs list
-    const pipelineId = await page.evaluate(() => {
-      const bridge = (window as unknown as {
-        __pipelineEditor: { getPipelineId: () => string };
-      }).__pipelineEditor;
-      return bridge.getPipelineId();
-    });
-
-    await page.goto(`/pipelines/${pipelineId}/runs`);
-
-    // Verify failed run appears with "failed" status
-    const runCard = page.getByTestId('run-card').first();
-    await expect(runCard).toBeVisible();
-    await expect(runCard.getByText(/failed/i)).toBeVisible();
-
-    // Click into failed run
-    await runCard.click();
-    await expect(page.getByTestId('pipeline-run-replay-page')).toBeVisible();
-
-    // Click failed node to see error details
-    const transformNode = page.locator(`[data-node-id="${transformId}"]`).first();
-    await transformNode.click();
-
-    const configPanel = page.getByTestId('config-panel');
-    await expect(configPanel).toBeVisible();
-
-    // Verify error message is displayed
-    await expect(configPanel.getByText(/error|fail/i)).toBeVisible();
+      // The error survived the round trip, not just the status.
+      await fresh.goto(`/pipelines/${pipelineId}/runs/${runId}`);
+      await expect(fresh.getByTestId('pipeline-replay')).toBeVisible({ timeout: 20_000 });
+      await expect(fresh.getByTestId('pipeline-replay')).toContainText(/not supported/i, {
+        timeout: 15_000,
+      });
+    } finally {
+      await fresh.context().close();
+    }
   });
 });

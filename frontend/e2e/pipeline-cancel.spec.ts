@@ -1,184 +1,116 @@
-import { test, expect, type Page } from '@playwright/test';
-import { insertNode, publishPipeline } from './helpers/pipelines';
+import { test, expect } from '@playwright/test';
+import {
+  approvalNode,
+  connectNodes,
+  createPipeline,
+  expectNodeState,
+  findNodeIdByType,
+  insertNode,
+  publishPipeline,
+  readNodeState,
+  runPipeline,
+  tolerateBackendErrors,
+  updateNodeData,
+  useIsolatedIdentity,
+  waitForApprovalPending,
+  waitForRunStatus,
+  webhookAction,
+} from './helpers/pipelines';
 
 // ----------------------------------------------------------------------------
-// E2E: Pipeline run cancellation (hub task #368)
+// E2E: Cancelling a run (hub task #368)
 //
-// Build Trigger → Approval pipeline, publish, run, wait for the approval
-// node to block (data-state="awaiting"), then cancel the run via the Run
-// button (which becomes "Cancel" when a run is active). Assert the run
-// transitions to cancelled state.
+// Build Trigger → Approval → Action, run it, let it block at the approval
+// gate, then stop it from the toolbar. The run must end as cancelled and the
+// node past the gate must never execute.
+//
+// SPEC ROT REPAIRED (2026-08-24):
+//
+//  a) THERE IS NO "CANCEL" BUTTON. The run control is a single button that
+//     relabels itself: `⏹ Stop` while a run is active, `↻ Re-run` afterwards
+//     (PipelineEditorPage.tsx:1305-1308). The spec asserted
+//     `toContainText(/Cancel/i)` before clicking and
+//     `not.toContainText(/Cancel/i)` after — the first could never pass.
+//
+//  b) THE CENTRAL ASSERTION WAS OPTIONAL. Waiting for
+//     `data-state="cancelled"` sat inside a `try { … } catch { … }` whose
+//     catch branch checked the button label and, if it had changed, pushed a
+//     TODO annotation and carried on. So the test reported success whether or
+//     not cancellation did anything, and the annotation blamed "MockExecutor",
+//     which no longer exists. The run's server-side status is the authority
+//     now and it is asserted unconditionally.
+//
+//  c) THE TAIL WAS WRAPPED IN `if (match)`. The runs-page check only ran when
+//     a URL regex matched, and silently vanished when it did not.
+//
+//  d) `cancelled` IS NOT A CANVAS STATE. Cancelling marks the steps that had
+//     not started as `skipped` (StepStatus, types/pipeline.ts:773-780) and
+//     leaves the gate node where it was; nothing on the canvas reads
+//     `cancelled`. The spec asserts what the canvas does show — the node past
+//     the gate went `skipped`, never `running` or `completed` — and takes the
+//     verdict on the run itself from the server.
 // ----------------------------------------------------------------------------
-
-const PIPELINE_INDEX_KEY = 'ws_pipelines_v1_index';
-const PIPELINE_KEY_PREFIX = 'ws_pipelines_v1:';
-
-async function clearPipelineStorage(page: Page) {
-  await page.goto('/');
-  await page.evaluate(({ idxKey, prefix }) => {
-    try {
-      const remove: string[] = [];
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (!k) continue;
-        if (k === idxKey || k.startsWith(prefix)) remove.push(k);
-      }
-      remove.forEach((k) => localStorage.removeItem(k));
-    } catch {
-      /* ignore */
-    }
-  }, { idxKey: PIPELINE_INDEX_KEY, prefix: PIPELINE_KEY_PREFIX });
-}
-
-function tolerateBackendErrors(page: Page) {
-  page.on('pageerror', (err) => {
-    if (/WebSocket|fetch|NetworkError|Failed to fetch/i.test(err.message)) return;
-    // eslint-disable-next-line no-console
-    console.warn('[e2e/pipeline-cancel] pageerror:', err.message);
-  });
-}
-
-// Delegates to the shared helper so every inserted node lands in its own
-// lane. The dev bridge's default position randomises inside a 40px band,
-// which makes sibling nodes overlap and node clicks flaky.
-async function insertNodeViaBridge(page: Page, nodeType: string): Promise<string> {
-  return insertNode(page, nodeType);
-}
-
-async function connectViaBridge(page: Page, sourceId: string, targetId: string): Promise<string> {
-  return page.evaluate(
-    ({ s, t }) => {
-      const bridge = (window as unknown as {
-        __pipelineEditor: { connect: (s: string, t: string) => string };
-      }).__pipelineEditor;
-      return bridge.connect(s, t);
-    },
-    { s: sourceId, t: targetId },
-  );
-}
-
-async function findNodeIdByType(page: Page, nodeType: string): Promise<string | undefined> {
-  return page.evaluate((type) => {
-    const bridge = (window as unknown as {
-      __pipelineEditor: { findNodeIdByType: (t: string) => string | undefined };
-    }).__pipelineEditor;
-    return bridge.findNodeIdByType(type);
-  }, nodeType);
-}
-
-async function updateNodeDataViaBridge(
-  page: Page,
-  nodeId: string,
-  patch: Record<string, unknown>,
-): Promise<void> {
-  await page.evaluate(
-    ({ id, p }) => {
-      const bridge = (window as unknown as {
-        __pipelineEditor: { updateNodeData: (id: string, patch: Record<string, unknown>) => void };
-      }).__pipelineEditor;
-      bridge.updateNodeData(id, p);
-    },
-    { id: nodeId, p: patch },
-  );
-}
 
 test.describe('Pipeline Cancel E2E', () => {
-  test.beforeEach(async ({ page }) => {
-    tolerateBackendErrors(page);
-    await clearPipelineStorage(page);
+  let sub: string;
+
+  test.beforeEach(async ({ page }, testInfo) => {
+    tolerateBackendErrors(page, 'pipeline-cancel');
+    sub = await useIsolatedIdentity(page, testInfo.title);
   });
 
-  test('cancel run while blocked at approval node', async ({ page }) => {
-    test.setTimeout(60_000);
+  test('cancelling a run blocked at an approval node ends it as cancelled', async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(90_000);
 
-    // Create pipeline through UI.
-    await page.goto('/pipelines');
-    await page.getByTestId('new-pipeline-btn').click();
-    await page.getByTestId('new-pipeline-name').fill('E2E Cancel Pipeline');
-    await page.getByTestId('new-pipeline-confirm').click();
-    await expect(page.getByTestId('pipeline-editor')).toBeVisible();
+    const { id: pipelineId } = await createPipeline(page, 'E2E Cancel');
 
-    // Locate the pre-placed Trigger node.
     const triggerId = await findNodeIdByType(page, 'trigger');
-    if (!triggerId) throw new Error('Trigger node not present after pipeline creation');
+    const approvalId = await insertNode(page, 'approval');
+    const afterGateId = await insertNode(page, 'action');
+    await connectNodes(page, triggerId!, approvalId);
+    await connectNodes(page, approvalId, afterGateId, { sourceHandle: 'approved' });
+    await updateNodeData(page, approvalId, approvalNode());
+    await updateNodeData(page, afterGateId, webhookAction());
 
-    // Insert Approval node and wire to Trigger.
-    const approvalId = await insertNodeViaBridge(page, 'approval');
-    await connectViaBridge(page, triggerId, approvalId);
-
-    // Configure approval node with approvers so it passes validation.
-    await updateNodeDataViaBridge(page, approvalId, {
-      type: 'approval',
-      approvers: [{ type: 'user', value: 'e2e-tester' }],
-      requiredCount: 1,
-    });
-
-    // Verify nodes: trigger + approval = 2.
-    await expect(page.locator('.react-flow__node')).toHaveCount(2);
-
-    // Publish the pipeline.
+    await expect(page.locator('.react-flow__node')).toHaveCount(3);
     await publishPipeline(page);
 
-    // Run the pipeline. Approval node should block execution indefinitely.
+    const runId = await runPipeline(page, request, sub, pipelineId);
+    await expectNodeState(page, approvalId, ['awaiting'], 40_000);
+    await waitForApprovalPending(request, sub, pipelineId, runId, approvalId);
+
+    // While a run is active the run control reads "Stop".
     const runBtn = page.getByTestId('run-button');
-    await expect(runBtn).toBeEnabled();
+    await expect(runBtn).toContainText(/Stop/i, { timeout: 10_000 });
     await runBtn.click();
 
-    // Assert approval node enters data-state="awaiting".
-    const approvalNode = page.locator(`.react-flow__node[data-id="${approvalId}"]`);
-    const awaitingState = approvalNode.locator('[data-state="awaiting"]');
-    await expect(awaitingState).toBeVisible({ timeout: 10_000 });
+    // The server is the authority on the outcome.
+    const run = await waitForRunStatus(
+      request,
+      sub,
+      pipelineId,
+      runId,
+      ['cancelled', 'canceled'],
+      40_000,
+    );
+    expect(String(run.status)).toMatch(/cancell?ed/);
 
-    // The Run button becomes "Cancel" when a run is active
-    // (PipelineEditorPage.tsx:823 — runBtnLabel = '⏹ Cancel').
-    // Click the run-button (which is now "Cancel") to cancel the run.
-    const cancelBtn = page.getByTestId('run-button');
-    await expect(cancelBtn).toContainText(/Cancel/i);
-    await cancelBtn.click();
-
-    // Assert the approval node transitions to cancelled state.
-    const cancelledState = approvalNode.locator('[data-state="cancelled"]');
-    try {
-      await expect(cancelledState).toBeVisible({ timeout: 10_000 });
-    } catch {
-      // Cancelled state may not propagate to individual nodes — check if the
-      // run button reverts to non-cancel state (indicating run ended).
-      const runBtnAfter = page.getByTestId('run-button');
-      const btnText = await runBtnAfter.textContent();
-      if (btnText && !/cancel/i.test(btnText)) {
-        // Run did end — button reverted. Annotate that node-level cancelled
-        // state is not reflected.
-        test.info().annotations.push({
-          type: 'todo',
-          description:
-            'Cancellation ended the run (button reverted from Cancel) but the ' +
-            'approval node did not transition to data-state="cancelled". ' +
-            'MockExecutor may not propagate cancelled state to individual nodes.',
-        });
-      } else {
-        throw new Error(
-          'Cancel button did not revert and approval node did not show cancelled state.',
-        );
-      }
-    }
-
-    // Verify the run button is no longer in cancel mode (run ended).
-    await expect(page.getByTestId('run-button')).not.toContainText(/Cancel/i, {
-      timeout: 5_000,
-    });
-
-    // Navigate to runs page and verify the run shows cancelled status.
-    const url = page.url();
-    const match = url.match(/\/pipelines\/([^/]+)$/);
-    if (match) {
-      const pipelineId = match[1];
-      await page.goto(`/pipelines/${pipelineId}/runs`);
-      await expect(page.getByTestId('pipeline-runs-page')).toBeVisible();
-
-      const runCards = page.locator('[data-testid^="run-card-"]');
-      const firstRun = runCards.first();
-      await expect(firstRun).toBeVisible({ timeout: 5_000 });
-      await expect(firstRun).toContainText(/cancelled/i);
-    }
+    // The button leaves its active state…
+    await expect(runBtn).not.toContainText(/Stop/i, { timeout: 15_000 });
+    // …and the step past the gate never ran, on the canvas or on the server.
+    expect(
+      await readNodeState(page, afterGateId),
+      'cancelling marks the un-started step skipped, never run',
+    ).toBe('skipped');
+    const afterGateStep = (run.steps as Record<string, { status?: string } | undefined>)[
+      afterGateId
+    ];
+    expect(
+      afterGateStep?.status ?? 'absent',
+      'the step past the gate must never have completed',
+    ).not.toBe('completed');
   });
 });

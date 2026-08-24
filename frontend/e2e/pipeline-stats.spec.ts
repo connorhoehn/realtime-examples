@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { useIsolatedIdentity } from './helpers/pipelines';
 
 // ----------------------------------------------------------------------------
 // E2E: Pipeline stats page (hub task #367)
@@ -6,6 +7,25 @@ import { test, expect, type Page } from '@playwright/test';
 // Seeds demo data via window.__pipelineDemo.seed(), navigates to the stats
 // page for the first pipeline, and asserts the KPI cards, charts, and
 // metrics containers render correctly.
+//
+// WHY `__pipelineDemo.seed()` STILL WORKS HERE. As of c9cd1eb0 the stats page
+// resolves both the definition and the run history from platform-api FIRST and
+// treats localStorage as an offline/optimistic fallback
+// (PipelineStatsPage.tsx:354). The demo seeder writes only localStorage, so
+// what these tests exercise is that fallback path — the KPI/chart rendering
+// given a body of runs — not the server path. The server path has its own
+// spec, `pipeline-stats-remote.spec.ts`. Specs that need the page to read the
+// SERVER must seed with `seedPipelineViaApi`, never with the demo seeder.
+//
+// REPAIRED (2026-08-24):
+//  - added `useIsolatedIdentity()` so this spec draws on its own 200 GET/min
+//    read budget instead of the shared `dev-user` bucket that made whole-family
+//    runs die on 429s;
+//  - the range-selector test guarded BOTH of its comparisons behind
+//    `if (countMatch)` / `if (allMatch && countMatch)`, so a success-rate
+//    string that stopped containing `<done>/<total>` would have silently
+//    skipped the only two assertions the test exists for. The match is now
+//    asserted first and the comparisons run unconditionally.
 // ----------------------------------------------------------------------------
 
 const PIPELINE_INDEX_KEY = 'ws_pipelines_v1_index';
@@ -37,8 +57,9 @@ function tolerateBackendErrors(page: Page) {
 }
 
 test.describe('Pipeline Stats E2E', () => {
-  test.beforeEach(async ({ page }) => {
+  test.beforeEach(async ({ page }, testInfo) => {
     tolerateBackendErrors(page);
+    await useIsolatedIdentity(page, testInfo.title);
     await clearPipelineStorage(page);
   });
 
@@ -143,10 +164,10 @@ test.describe('Pipeline Stats E2E', () => {
     expect(filteredText).toBeTruthy();
     // The total count in filtered view should be <= 10.
     const countMatch = filteredText?.match(/(\d+)\/(\d+)/);
-    if (countMatch) {
-      const total = parseInt(countMatch[2], 10);
-      expect(total).toBeLessThanOrEqual(10);
-    }
+    expect(countMatch, `"Last 10" success rate should read <done>/<total>, got ${filteredText}`)
+      .toBeTruthy();
+    const filteredTotal = parseInt(countMatch![2], 10);
+    expect(filteredTotal, '"Last 10" must not count more than 10 runs').toBeLessThanOrEqual(10);
 
     // Switch to "All" range.
     await rangeSelector.getByText('All').click();
@@ -155,11 +176,12 @@ test.describe('Pipeline Stats E2E', () => {
     expect(allText).toBeTruthy();
     // "All" should show at least as many runs as "Last 10".
     const allMatch = allText?.match(/(\d+)\/(\d+)/);
-    if (allMatch && countMatch) {
-      const allTotal = parseInt(allMatch[2], 10);
-      const filteredTotal = parseInt(countMatch[2], 10);
-      expect(allTotal).toBeGreaterThanOrEqual(filteredTotal);
-    }
+    expect(allMatch, `"All" success rate should read <done>/<total>, got ${allText}`).toBeTruthy();
+    const allTotal = parseInt(allMatch![2], 10);
+    expect(allTotal, '"All" must cover at least as many runs as "Last 10"').toBeGreaterThanOrEqual(
+      filteredTotal,
+    );
+    expect(initialText, 'the default range should have rendered a rate too').toBeTruthy();
   });
 
   test('stats page shows empty state for pipeline with no runs', async ({ page }) => {

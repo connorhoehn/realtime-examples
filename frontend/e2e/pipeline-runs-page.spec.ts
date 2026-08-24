@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { insertNode, publishPipeline } from './helpers/pipelines';
+import { insertNode, publishPipeline, useIsolatedIdentity } from './helpers/pipelines';
 
 // ----------------------------------------------------------------------------
 // E2E: Pipeline runs page (/pipelines/:id/runs)
@@ -8,10 +8,15 @@ import { insertNode, publishPipeline } from './helpers/pipelines';
 // with correct status, metadata, and that the count increments after
 // subsequent runs.
 //
+// REPAIRED (2026-08-24): added `useIsolatedIdentity()` for a private read
+// budget, dropped the dead `provider: 'mock'` LLM config, and un-wrapped the
+// "N runs persisted" check from an `if (headerText)` that let a missing header
+// pass silently.
+//
 // Environment:
-//   - Vite dev server on http://localhost:5174 (or PLAYWRIGHT_BASE_URL)
+//   - Vite dev server on http://localhost:15174 (or PLAYWRIGHT_BASE_URL)
 //   - VITE_DEV_BYPASS_AUTH=true (skips Cognito)
-//   - No backend required — pipeline run uses MockExecutor.
+//   - REQUIRES the Tilt stack: runs execute server-side in platform-api.
 // ----------------------------------------------------------------------------
 
 const PIPELINE_INDEX_KEY = 'ws_pipelines_v1_index';
@@ -110,12 +115,13 @@ async function createAndPublishPipeline(page: Page, name: string): Promise<strin
   if (!triggerId) throw new Error('Trigger node not present after pipeline creation');
   await connectViaBridge(page, triggerId, llmId);
 
-  // Configure LLM node so it passes validation.
+  // Configure the LLM node. `provider: 'mock'` / `model: 'mock-model'` used to
+  // live here; there is no in-browser MockExecutor any more, so a mock model
+  // name just makes the server-side step fail with "claude exited 1". A fresh
+  // LLM node is already valid — only the prompt is worth setting.
   await updateNodeDataViaBridge(page, llmId, {
-    provider: 'mock',
-    model: 'mock-model',
     systemPrompt: 'You are helpful.',
-    userPromptTemplate: 'Say hello.',
+    userPromptTemplate: 'Reply with the single word: ok',
   });
 
   // Publish.
@@ -154,8 +160,9 @@ async function runPipelineToCompletion(page: Page): Promise<void> {
 // ---------------------------------------------------------------------------
 
 test.describe('Pipeline Runs Page E2E', () => {
-  test.beforeEach(async ({ page }) => {
+  test.beforeEach(async ({ page }, testInfo) => {
     tolerateBackendErrors(page);
+    await useIsolatedIdentity(page, testInfo.title);
     await clearPipelineStorage(page);
   });
 
@@ -236,11 +243,13 @@ test.describe('Pipeline Runs Page E2E', () => {
       await expect(runCards.nth(i)).toContainText(/Completed|Failed|Running/i);
     }
 
-    // The header summary should reflect the total persisted count.
-    const headerText = await page.locator('text=/\\d+ runs? persisted/').textContent();
-    if (headerText) {
-      const persistedCount = parseInt(headerText.match(/(\d+)/)?.[1] ?? '0', 10);
-      expect(persistedCount).toBeGreaterThanOrEqual(countAfterSecondRun);
-    }
+    // The header summary should reflect the total persisted count. This was
+    // wrapped in `if (headerText)`, so a missing header silently skipped the
+    // assertion; the header is now required to be there.
+    const header = page.locator('text=/\\d+ runs? persisted/');
+    await expect(header).toBeVisible();
+    const headerText = (await header.textContent()) ?? '';
+    const persistedCount = parseInt(headerText.match(/(\d+)/)?.[1] ?? '0', 10);
+    expect(persistedCount).toBeGreaterThanOrEqual(countAfterSecondRun);
   });
 });

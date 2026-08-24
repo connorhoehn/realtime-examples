@@ -1,243 +1,191 @@
 import { test, expect } from '@playwright/test';
-import { insertNode, publishPipeline } from './helpers/pipelines';
+import {
+  connectNodes,
+  createPipeline,
+  expectNodeState,
+  findNodeIdByType,
+  insertNode,
+  publishPipeline,
+  readNodeState,
+  runPipeline,
+  tolerateBackendErrors,
+  updateNodeData,
+  useIsolatedIdentity,
+  waitForRealtime,
+  waitForRunStatus,
+  webhookAction,
+} from './helpers/pipelines';
 
 // ----------------------------------------------------------------------------
-// E2E: Pipeline execution with live status transitions
+// E2E: Live execution status
 //
-// Tests real-time node status updates during pipeline execution. Verifies:
-//   1. Nodes transition through pending → running → success states
-//   2. Progress indicators appear and update
-//   3. Elapsed time shows on running nodes
-//   4. Run completes with all nodes in success state
-//   5. WebSocket events arrive (verified via event listeners)
+//   1. Nodes move idle → running → completed while a run is in flight
+//   2. The toolbar's run-status indicator shows step progress and elapsed time
+//   3. The step/run lifecycle really arrives over the WebSocket
 //
-// Stable selectors (data-testid):
-//   pipeline-editor, run-button, node-[id], progress-indicator
+// SPEC ROT REPAIRED (2026-08-24):
 //
-// Data attributes for state:
-//   [data-state="pending|running|completed|failed"]
+//  a) `.react-flow__node[data-state]` MATCHES NOTHING — `data-state` lives on
+//     the BaseNode card inside the wrapper. The completion wait was
+//     `completed === total && total >= 3` with `total` computed from that
+//     selector, i.e. `0 === 0 && 0 >= 3` — permanently false, so the test
+//     could only ever time out.
 //
-// Environment:
-//   - Vite dev server on http://localhost:5174
-//   - VITE_DEV_BYPASS_AUTH=true
-//   - Uses MockExecutor (no backend required)
+//  b) `progress-indicator` DOES NOT EXIST, AND NEITHER DOES A PER-NODE TIMER.
+//     Progress and elapsed time are one toolbar chip,
+//     `run-status-indicator`, which reads
+//     `Running (<done>/<total> steps) · <n>s` while active and
+//     `Completed in <n>s` after (PipelineEditorPage.tsx:1310-1336). "Elapsed
+//     time appears on running NODES" was describing a UI that never shipped.
+//
+//  c) THE ELAPSED-TIME TEST ASSERTED NOTHING. It was
+//     `if (hasElapsedTime) { expect(hasElapsedTime).toBe(true) } else { … }` —
+//     a tautology guarded by its own precondition, with a fallback that
+//     scraped node text for `\d+ms|\d+s`.
+//
+//  d) THE WEBSOCKET TEST WATCHED console.log. It collected any console line
+//     containing "pipeline" plus one of "event"/"step"/"run" and asserted the
+//     count was > 0, which a single unrelated debug line satisfies. It now
+//     reads the actual socket frames.
+//
+//  e) LLM CONFIG WAS TYPED INTO `locator('select, input').filter({hasText})`,
+//     which matches no form control (inputs have no text content), behind an
+//     `if (isVisible)`. A freshly inserted LLM node is fully pre-filled
+//     anyway (PipelineEditorContext.tsx:97-107), so the whole dance was inert.
 // ----------------------------------------------------------------------------
 
 test.describe('Pipeline Execution Status', () => {
-  test.beforeEach(async ({ page }) => {
-    page.on('pageerror', (err) => {
-      if (/WebSocket|fetch|NetworkError|Failed to fetch/i.test(err.message)) return;
-      console.warn('[e2e/pipeline-execution-status] pageerror:', err.message);
-    });
+  let sub: string;
 
-    // Clear pipeline storage
-    await page.goto('/');
-    await page.evaluate(() => {
-      const keys: string[] = [];
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (k && (k === 'ws_pipelines_v1_index' || k.startsWith('ws_pipelines_v1:'))) {
-          keys.push(k);
-        }
-      }
-      keys.forEach((k) => localStorage.removeItem(k));
-    });
+  test.beforeEach(async ({ page }, testInfo) => {
+    tolerateBackendErrors(page, 'pipeline-execution-status');
+    sub = await useIsolatedIdentity(page, testInfo.title);
   });
 
-  test('nodes transition through pending → running → completed during execution', async ({ page }) => {
-    test.setTimeout(90_000);
+  test('nodes move idle → running → completed during execution', async ({ page, request }) => {
+    test.setTimeout(120_000);
 
-    // Create a pipeline with trigger → LLM → action
-    await page.goto('/pipelines');
-    await page.getByTestId('new-pipeline-btn').click();
-    await page.getByTestId('new-pipeline-name').fill('Status Test Pipeline');
-    await page.getByTestId('new-pipeline-confirm').click();
+    const { id: pipelineId } = await createPipeline(page, 'E2E Status Transitions');
 
-    await expect(page).toHaveURL(/\/pipelines\/[^/]+$/);
-    await expect(page.getByTestId('pipeline-editor')).toBeVisible();
-
-    // Wait for dev bridge to be ready
-    await page.waitForFunction(() => Boolean((window as any).__pipelineEditor));
-
-    // Insert LLM node and action node
+    const triggerId = await findNodeIdByType(page, 'trigger');
     const llmId = await insertNode(page, 'llm');
     const actionId = await insertNode(page, 'action');
-
-    // Find trigger node
-    const triggerId = await page.evaluate(() => (window as any).__pipelineEditor.findNodeIdByType('trigger'));
-
-    // Connect: trigger → LLM → action
-    await page.evaluate(({ s, t }) => (window as any).__pipelineEditor.connect(s, t), { s: triggerId, t: llmId });
-    await page.evaluate(({ s, t }) => (window as any).__pipelineEditor.connect(s, t), { s: llmId, t: actionId });
-
-    // Configure LLM node
-    const llmNode = page.locator(`.react-flow__node[data-id="${llmId}"]`);
-    await llmNode.click();
-
-    // Fill in LLM config
-    await page.getByTestId('config-panel').waitFor({ state: 'visible' });
-
-    // Set model
-    const modelField = page.locator('select, input[type="text"]').filter({ hasText: /model/i }).first();
-    if (await modelField.isVisible().catch(() => false)) {
-      await modelField.fill('claude-sonnet-4-6');
-    }
-
-    // Set prompts (find contenteditable or textarea)
-    const systemPrompt = page.locator('[contenteditable="true"], textarea').first();
-    if (await systemPrompt.isVisible().catch(() => false)) {
-      await systemPrompt.fill('You are a helpful assistant.');
-    }
-
-    // Publish the pipeline
-    await publishPipeline(page);
-
-    // Click Run
-    const runButton = page.getByTestId('run-button');
-    await expect(runButton).toBeVisible();
-    await runButton.click();
-
-    // Progress indicator should appear
-    const progressIndicator = page.getByTestId('progress-indicator').or(page.locator('[role="progressbar"]'));
-    await expect(progressIndicator.first()).toBeVisible({ timeout: 5_000 });
-
-    // Verify nodes show state transitions
-    // All nodes should start or transition through states
-    const nodes = page.locator('.react-flow__node[data-state]');
-    await expect(nodes.first()).toBeVisible();
-
-    // Wait for at least one node to reach running state
-    const runningNode = page.locator('[data-state="running"]');
-    await expect(runningNode.first()).toBeVisible({ timeout: 30_000 });
-
-    // Wait for execution to complete - all nodes should reach completed state
-    await page.waitForFunction(
-      () => {
-        const completed = document.querySelectorAll('[data-state="completed"]').length;
-        const total = document.querySelectorAll('.react-flow__node[data-state]').length;
-        return completed === total && total >= 3; // trigger + LLM + action
-      },
-      { timeout: 60_000 },
-    );
-
-    // Verify all nodes are in completed state
-    const completedNodes = page.locator('[data-state="completed"]');
-    const completedCount = await completedNodes.count();
-    expect(completedCount).toBeGreaterThanOrEqual(3);
-
-    // Take screenshot of final state
-    await page.screenshot({ path: 'test-results/pipeline-execution-completed.png', fullPage: true });
-  });
-
-  test('elapsed time appears on running nodes', async ({ page }) => {
-    test.setTimeout(90_000);
-
-    // Create simple pipeline
-    await page.goto('/pipelines');
-    await page.getByTestId('new-pipeline-btn').click();
-    await page.getByTestId('new-pipeline-name').fill('Elapsed Time Test');
-    await page.getByTestId('new-pipeline-confirm').click();
-
-    await expect(page.getByTestId('pipeline-editor')).toBeVisible();
-    await page.waitForFunction(() => Boolean((window as any).__pipelineEditor));
-
-    // Insert LLM node with slow execution
-    const llmId = await insertNode(page, 'llm');
-    const triggerId = await page.evaluate(() => (window as any).__pipelineEditor.findNodeIdByType('trigger'));
-    await page.evaluate(({ s, t }) => (window as any).__pipelineEditor.connect(s, t), { s: triggerId, t: llmId });
-
-    // Configure and publish
-    const llmNode = page.locator(`.react-flow__node[data-id="${llmId}"]`);
-    await llmNode.click();
-    await page.getByTestId('config-panel').waitFor({ state: 'visible' });
-
-    const systemPrompt = page.locator('[contenteditable="true"], textarea').first();
-    if (await systemPrompt.isVisible().catch(() => false)) {
-      await systemPrompt.fill('You are helpful.');
-    }
+    await connectNodes(page, triggerId!, llmId);
+    await connectNodes(page, llmId, actionId);
+    // A fresh LLM node arrives fully configured; only clear the placeholder so
+    // Run does not stop to ask for trigger inputs.
+    await updateNodeData(page, llmId, {
+      type: 'llm',
+      userPromptTemplate: 'Reply with the single word: ok',
+    });
+    await updateNodeData(page, actionId, webhookAction());
 
     await publishPipeline(page);
 
-    // Run
-    await page.getByTestId('run-button').click();
-
-    // Wait for a node to enter running state
-    const runningNode = page.locator('[data-state="running"]').first();
-    await expect(runningNode).toBeVisible({ timeout: 30_000 });
-
-    // Check for elapsed time display (common patterns: "2.1s", "elapsed: 1.5s", etc)
-    const hasElapsedTime = await page
-      .locator('text=/\\d+\\.?\\d*s/')
-      .first()
-      .isVisible()
-      .catch(() => false);
-
-    // Elapsed time may be in a badge, tooltip, or node content
-    if (hasElapsedTime) {
-      expect(hasElapsedTime).toBe(true);
-    } else {
-      // Alternative: check if duration is tracked in node data
-      const hasDurationData = await page.evaluate(() => {
-        const nodes = document.querySelectorAll('[data-state="running"], [data-state="completed"]');
-        return Array.from(nodes).some((n) => {
-          const text = n.textContent || '';
-          return /\d+ms|\d+s/.test(text);
-        });
-      });
-      expect(hasDurationData).toBe(true);
+    // Every node starts idle.
+    for (const id of [llmId, actionId]) {
+      expect(await readNodeState(page, id), `node ${id} before the run`).toBe('idle');
     }
-  });
 
-  test('WebSocket events fire during execution (verified via console logs)', async ({ page }) => {
-    test.setTimeout(90_000);
-
-    const eventTypes: string[] = [];
-
-    // Listen to console logs for pipeline events
-    page.on('console', (msg) => {
-      const text = msg.text();
-      if (text.includes('pipeline') && (text.includes('event') || text.includes('step') || text.includes('run'))) {
-        eventTypes.push(text);
+    // Sample the canvas while the run is in flight so `running` is observed,
+    // not inferred. The LLM step shells out to the `claude` CLI, so there is
+    // real wall-clock time to catch it in.
+    const seen = new Set<string>();
+    const sampling = (async () => {
+      const deadline = Date.now() + 100_000;
+      while (Date.now() < deadline) {
+        const s = await readNodeState(page, llmId).catch(() => null);
+        if (s) seen.add(s);
+        if (seen.has('completed') || seen.has('failed')) return;
+        await new Promise((r) => setTimeout(r, 150));
       }
+    })();
+
+    const runId = await runPipeline(page, request, sub, pipelineId);
+    await sampling;
+
+    expect([...seen], 'the LLM node should have been observed running').toContain('running');
+    await expectNodeState(page, llmId, ['completed'], 90_000);
+    await expectNodeState(page, actionId, ['completed'], 60_000);
+
+    const run = await waitForRunStatus(request, sub, pipelineId, runId, ['completed'], 60_000);
+    expect(Object.keys(run.steps as Record<string, unknown>)).toEqual(
+      expect.arrayContaining([llmId, actionId]),
+    );
+  });
+
+  test('the toolbar shows step progress while running and a duration when done', async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(120_000);
+
+    const { id: pipelineId } = await createPipeline(page, 'E2E Status Indicator');
+
+    const triggerId = await findNodeIdByType(page, 'trigger');
+    const llmId = await insertNode(page, 'llm');
+    await connectNodes(page, triggerId!, llmId);
+    await updateNodeData(page, llmId, {
+      type: 'llm',
+      userPromptTemplate: 'Reply with the single word: ok',
+    });
+    await publishPipeline(page);
+
+    const indicator = page.getByTestId('run-status-indicator');
+
+    // Collect the indicator's text while the run is in flight.
+    const texts: string[] = [];
+    const sampling = (async () => {
+      const deadline = Date.now() + 100_000;
+      while (Date.now() < deadline) {
+        const t = await indicator.textContent().catch(() => null);
+        if (t) texts.push(t);
+        if (texts.some((x) => /Completed in/i.test(x))) return;
+        await new Promise((r) => setTimeout(r, 150));
+      }
+    })();
+
+    const runId = await runPipeline(page, request, sub, pipelineId);
+    await waitForRunStatus(request, sub, pipelineId, runId, ['completed'], 90_000);
+    await sampling;
+
+    // `Running (0/1 steps) · 1.4s` — progress AND elapsed seconds.
+    expect(
+      texts.some((t) => /Running \(\d+\/\d+ steps\) · \d+\.\d+s/.test(t)),
+      `run-status-indicator never showed progress; saw: ${JSON.stringify(texts.slice(0, 8))}`,
+    ).toBe(true);
+    // …and it settles on a duration.
+    await expect(indicator).toContainText(/Completed in \d+(\.\d+)?s/, { timeout: 20_000 });
+  });
+
+  test('the step and run lifecycle arrives over the WebSocket', async ({ page, request }) => {
+    test.setTimeout(120_000);
+
+    // Watch the real socket, not console.log.
+    const frames: string[] = [];
+    page.on('websocket', (ws) => {
+      ws.on('framereceived', (f) => {
+        const payload = typeof f.payload === 'string' ? f.payload : f.payload.toString('utf8');
+        if (payload.includes('pipeline.')) frames.push(payload);
+      });
     });
 
-    // Create and run a simple pipeline
-    await page.goto('/pipelines');
-    await page.getByTestId('new-pipeline-btn').click();
-    await page.getByTestId('new-pipeline-name').fill('WebSocket Test');
-    await page.getByTestId('new-pipeline-confirm').click();
+    const { id: pipelineId } = await createPipeline(page, 'E2E Status WS');
+    await waitForRealtime(page);
 
-    await expect(page.getByTestId('pipeline-editor')).toBeVisible();
-    await page.waitForFunction(() => Boolean((window as any).__pipelineEditor));
-
-    const llmId = await insertNode(page, 'llm');
-    const triggerId = await page.evaluate(() => (window as any).__pipelineEditor.findNodeIdByType('trigger'));
-    await page.evaluate(({ s, t }) => (window as any).__pipelineEditor.connect(s, t), { s: triggerId, t: llmId });
-
-    // Quick config
-    const llmNode = page.locator(`.react-flow__node[data-id="${llmId}"]`);
-    await llmNode.click();
-    const prompt = page.locator('[contenteditable="true"], textarea').first();
-    if (await prompt.isVisible().catch(() => false)) {
-      await prompt.fill('test');
-    }
-
-    // Publish and run
+    const triggerId = await findNodeIdByType(page, 'trigger');
+    const actionId = await insertNode(page, 'action');
+    await connectNodes(page, triggerId!, actionId);
+    await updateNodeData(page, actionId, webhookAction());
     await publishPipeline(page);
-    await page.getByTestId('run-button').click();
 
-    // Wait for execution to complete
-    await page.waitForFunction(
-      () => {
-        const completed = document.querySelectorAll('[data-state="completed"]').length;
-        const total = document.querySelectorAll('.react-flow__node[data-state]').length;
-        return completed >= 2 && completed === total;
-      },
-      { timeout: 60_000 },
-    );
+    const runId = await runPipeline(page, request, sub, pipelineId);
+    await waitForRunStatus(request, sub, pipelineId, runId, ['completed'], 60_000);
+    await expectNodeState(page, actionId, ['completed'], 30_000);
 
-    // Verify events were logged (even if just from MockExecutor)
-    // In mock mode, events come from EventStreamContext
-    expect(eventTypes.length).toBeGreaterThan(0);
+    const joined = frames.join('\n');
+    expect(joined, 'no pipeline frames arrived on the socket').toMatch(/pipeline\.step\./);
+    expect(joined).toMatch(/pipeline\.run\.(completed|finished)/);
+    expect(joined, 'frames should be about THIS run').toContain(runId);
   });
 });

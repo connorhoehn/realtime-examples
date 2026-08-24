@@ -29,6 +29,30 @@
 //     `insertNode()` here hands the bridge a deterministic lane position so
 //     nodes never overlap. This is a spec-side fix: the bridge already accepts
 //     a position, the specs just never passed one.
+//
+// Carrying the same repair to the other seventeen specs turned up four more
+// causes, each of which had broken several files at once. Each has its own
+// section below; in short:
+//
+//  4. `data-state` IS NOT ON THE `[data-id]` ELEMENT. Roughly half the family
+//     read it off React Flow's wrapper, where it is always `null`. See
+//     "Canvas: node state" — use `readNodeState()` / `expectNodeState()`.
+//
+//  5. A NODE'S CENTRE IS NOT ALWAYS CLICKABLE. React Flow auto-fits, so a
+//     sparse canvas renders at ~2x zoom and a node's right half slides under
+//     the editor sidebar; a failed run also anchors an `error-overlay` beside
+//     the node. Use `selectNode()`.
+//
+//  6. THE CANVAS IS LIVE-EVENTS-ONLY. Node states arrive over the WebSocket and
+//     are NOT rehydrated on reload (verified: reloading a finished run repaints
+//     every node `idle`). A run triggered before the app's pipeline `subscribe`
+//     frame is registered loses its events irrecoverably. `runPipeline()` gates
+//     on that; see "Realtime readiness".
+//
+//  7. THE SERVER IS THE AUTHORITY ON A RUN. The canvas mirrors it. Where a spec
+//     needs to know what actually happened — a branch decision, a failure, an
+//     approval, a duration — read `waitForRunStatus()` / `fetchRuns()`, which
+//     no amount of stale UI can fool.
 
 import { expect, type Page } from '@playwright/test';
 
@@ -93,6 +117,7 @@ export async function useIsolatedIdentity(page: Page, label: string): Promise<st
     .toString(36)
     .slice(2, 7)}`;
   const { token, email } = mintDevIdentity(sub);
+  watchPipelineSubscribe(page);
   await page.context().setExtraHTTPHeaders({ Authorization: `Bearer ${token}` });
   await page.addInitScript(
     ({ t, e }) => {
@@ -330,6 +355,208 @@ export async function canPublish(page: Page): Promise<boolean> {
 }
 
 // ---------------------------------------------------------------------------
+// Canvas: node state
+// ---------------------------------------------------------------------------
+//
+// WHERE `data-state` ACTUALLY LIVES. React Flow renders the positioned wrapper
+// `.react-flow__node[data-id="<id>"]`; the state attribute is on the CARD
+// INSIDE it — ui-components' BaseNode emits
+// `data-state` / `data-node-state` / `data-pipeline-node="true"` on its own
+// root div (dist/pipelines.js, the BaseNode render). So
+//
+//     page.locator(`[data-id="${id}"][data-state="completed"]`)   // never matches
+//     document.querySelector(`[data-id="${id}"]`).getAttribute('data-state')  // null
+//
+// are both spec rot, not product defects: the compound selector asks for one
+// element carrying both attributes and no such element exists. Roughly half
+// this family was written that way and therefore either timed out or read
+// `null` and compared it against a string. Always go through the helpers below.
+//
+// THE STATE VOCABULARY (types/pipeline.ts StepStatus, plus `idle` for a node
+// with no step at all):
+//   idle       — no step was ever recorded for this node. THIS is what an
+//                untaken condition/approval branch shows; it is NOT `skipped`.
+//   running / completed / failed / awaiting — the ordinary lifecycle.
+//   skipped    — set deliberately when a run is CANCELLED: the steps that had
+//                not started are marked skipped rather than left idle.
+// `pending` never reaches the canvas. Specs that expected `skipped` for an
+// untaken branch, or `pending` for a not-yet-started node, were wrong on both
+// counts.
+
+/** The React Flow wrapper for a node id (position + selection live here). */
+export function nodeLocator(page: Page, nodeId: string) {
+  return page.locator(`.react-flow__node[data-id="${nodeId}"]`);
+}
+
+/** The BaseNode card inside a node — this is what carries `data-state`. */
+export function nodeCard(page: Page, nodeId: string) {
+  return page.locator(`.react-flow__node[data-id="${nodeId}"] [data-pipeline-node="true"]`);
+}
+
+/** Read a node's current canvas state, or null if the node is not rendered. */
+export async function readNodeState(page: Page, nodeId: string): Promise<string | null> {
+  return page.evaluate((id) => {
+    const wrapper = document.querySelector(`.react-flow__node[data-id="${id}"]`);
+    const card = wrapper?.querySelector('[data-pipeline-node="true"]');
+    return card?.getAttribute('data-state') ?? null;
+  }, nodeId);
+}
+
+/** Wait until a node's card reports one of `states`. */
+export async function expectNodeState(
+  page: Page,
+  nodeId: string,
+  states: string[],
+  timeoutMs = 30_000,
+): Promise<void> {
+  await expect(async () => {
+    const actual = await readNodeState(page, nodeId);
+    expect(states, `node ${nodeId} state`).toContain(actual);
+  }).toPass({ timeout: timeoutMs });
+}
+
+/** Wait until every node in the map reports one of its allowed states. */
+export async function expectNodeStates(
+  page: Page,
+  wanted: Record<string, string[]>,
+  timeoutMs = 30_000,
+): Promise<void> {
+  await expect(async () => {
+    const actual: Record<string, string | null> = {};
+    for (const id of Object.keys(wanted)) actual[id] = await readNodeState(page, id);
+    for (const [id, allowed] of Object.entries(wanted)) {
+      expect(allowed, `node ${id} state (all: ${JSON.stringify(actual)})`).toContain(actual[id]);
+    }
+  }).toPass({ timeout: timeoutMs });
+}
+
+/**
+ * Select a node on the canvas and open its config panel.
+ *
+ * WHY THIS IS NOT JUST `.click()`. React Flow auto-fits the view, so a canvas
+ * with two or three nodes renders them at ~2x zoom — a 200px BaseNode becomes
+ * 400px wide — and the rightmost node's CENTRE can land underneath the editor's
+ * right sidebar (`right-sidebar`, ~350px). Playwright happily clicks the
+ * geometric centre, the sidebar swallows it, nothing is selected, and the spec
+ * fails on a missing `config-panel` as though the panel were broken. It is
+ * pure layout, and it moves with the node count.
+ *
+ * So: find a point that is genuinely inside the node's own card
+ * (`document.elementFromPoint` agrees), then click that.
+ *
+ * The editor also parks the sidebar on its Runs tab after a trigger
+ * (PipelineEditorPage.tsx `setSidebarTab('runs')`), so this switches back to
+ * Config when the tab row is showing.
+ */
+export async function selectNode(page: Page, nodeId: string): Promise<void> {
+  const card = nodeCard(page, nodeId);
+  await expect(card).toBeVisible({ timeout: 10_000 });
+  // Near the top-left corner, NOT the centre. Two things sit over a node's
+  // middle: the right sidebar (a zoomed-in node's right half slides under it)
+  // and, after a failed run, the `error-overlay` drill-down the editor anchors
+  // beside the failed node. Both silently eat a centre click.
+  await card.click({ position: { x: 24, y: 16 } });
+  const tab = page.getByTestId('sidebar-tab-config');
+  if (await tab.count()) await tab.click();
+  await expect(page.getByTestId('config-panel')).toBeVisible({ timeout: 5_000 });
+}
+
+// ---------------------------------------------------------------------------
+// Running a pipeline
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// Realtime readiness — the cold-start race that makes a first test flake
+// ---------------------------------------------------------------------------
+//
+// Step transitions reach the canvas ONLY over the WebSocket. The canvas is
+// live-events-only: reloading the editor on a finished run repaints every node
+// `idle` (verified), so a missed event is not recoverable — the spec just sits
+// there watching an idle node until it times out.
+//
+// Two gates have to be open before a run is triggered:
+//   1. the socket is connected (AppLayout swaps the testid to
+//      `connected-indicator` at that point, AppLayout.tsx:270), and
+//   2. the app has SENT its `{service:'pipeline', action:'subscribe'}` frame
+//      for the run channel (WebSocketEventAdapter.ts:106) AND the gateway has
+//      registered it.
+//
+// (1) does not imply (2): the subscribe is fired from a React effect that runs
+// after the connection state flips, so there is a window in which the page
+// looks connected and is not yet listening. On a cold start — first navigation
+// of a session, Vite still compiling — that window is wide enough to swallow a
+// whole run's events. That is what made the first test of a whole-family run
+// fail intermittently while passing alone.
+//
+// `useIsolatedIdentity()` installs the frame watcher below before any
+// navigation; `waitForRealtime()` waits for both gates.
+
+/** Pages whose outbound pipeline `subscribe` frame has been seen. */
+const pipelineSubscribed = new WeakMap<Page, { sent: boolean }>();
+
+function watchPipelineSubscribe(page: Page): void {
+  if (pipelineSubscribed.has(page)) return;
+  const flag = { sent: false };
+  pipelineSubscribed.set(page, flag);
+  page.on('websocket', (ws) => {
+    ws.on('framesent', (f) => {
+      const payload = typeof f.payload === 'string' ? f.payload : f.payload.toString('utf8');
+      if (payload.includes('"service":"pipeline"') && payload.includes('"action":"subscribe"')) {
+        flag.sent = true;
+      }
+    });
+  });
+}
+
+/**
+ * Wait until the app's realtime socket is up.
+ *
+ * ALWAYS do this before clicking Run when the assertion is about the CANVAS.
+ * Step transitions reach the canvas over the WebSocket; a run triggered before
+ * the socket attaches executes fine server-side but its early
+ * `pipeline.step.*` events land on nobody, so nodes sit at `idle` forever and
+ * the spec fails looking like a product bug. It is a cold-start race — the
+ * first navigation in a session pays Vite's compile — and it is why the first
+ * test of a freshly-edited file can fail once and then pass on every rerun.
+ *
+ * AppLayout swaps the testid to `connected-indicator` only when the connection
+ * state is actually `connected` (AppLayout.tsx:270).
+ */
+export async function waitForRealtime(page: Page, timeoutMs = 30_000): Promise<void> {
+  await expect(page.getByTestId('connected-indicator')).toBeVisible({ timeout: timeoutMs });
+  const flag = pipelineSubscribed.get(page);
+  if (!flag) return; // spec did not go through useIsolatedIdentity
+  await expect(async () => {
+    expect(flag.sent, 'the app has not sent its pipeline subscribe frame yet').toBe(true);
+  }).toPass({ timeout: timeoutMs });
+  // The frame is on the wire; give the gateway a beat to register the channel
+  // before anything starts emitting into it.
+  await page.waitForTimeout(250);
+}
+
+/**
+ * Click Run and return the run id platform-api recorded.
+ *
+ * The run button doubles as the stop control while a run is in flight
+ * ("Run" -> "Stop" -> "Re-run"); there is no separate Cancel button. The
+ * authoritative outcome is the server's, so callers should follow up with
+ * `waitForRunStatus` rather than trusting the canvas alone.
+ */
+export async function runPipeline(
+  page: Page,
+  request: ApiRequest,
+  sub: string,
+  pipelineId: string,
+  opts: { previousRuns?: number } = {},
+): Promise<string> {
+  const before = opts.previousRuns ?? (await fetchRuns(request, sub, pipelineId)).length;
+  await waitForRealtime(page);
+  await page.getByTestId('run-button').click();
+  const runs = await waitForRuns(request, sub, pipelineId, before + 1);
+  return runs[0].id;
+}
+
+// ---------------------------------------------------------------------------
 // List page
 // ---------------------------------------------------------------------------
 
@@ -422,12 +649,30 @@ export function approvalNode(
 // Out-of-browser verification (the gate that localStorage cannot fool)
 // ---------------------------------------------------------------------------
 
-/** Fetch a stored definition straight from platform-api. */
+/**
+ * Fetch a stored definition straight from platform-api.
+ *
+ * PASS `sub` WHENEVER THE SPEC USES `useIsolatedIdentity()`. Definitions are
+ * stored per user, so an unauthenticated read resolves to the fallback
+ * `dev-user` and returns 404 for a pipeline the spec's own identity owns —
+ * which looks exactly like "the save never landed".
+ */
 export async function fetchStoredDefinition(
-  request: { get: (url: string) => Promise<{ status: () => number; json: () => Promise<unknown> }> },
+  request: {
+    get: (
+      url: string,
+      opts?: { headers?: Record<string, string> },
+    ) => Promise<{ status: () => number; json: () => Promise<unknown> }>;
+  },
   pipelineId: string,
+  sub?: string,
 ) {
-  const res = await request.get(`${PLATFORM_API}/api/pipelines/defs/${pipelineId}`);
+  const res = await getWithRetry(() =>
+    request.get(
+      `${PLATFORM_API}/api/pipelines/defs/${pipelineId}`,
+      sub ? { headers: authHeaders(sub) } : undefined,
+    ),
+  );
   return { status: res.status(), body: res.status() === 200 ? await res.json() : null };
 }
 
@@ -441,6 +686,36 @@ export async function fetchStoredDefinition(
 // built on that seeder counts zero cards. Seed through the API instead —
 // combined with `useIsolatedIdentity()` the spec knows the list holds exactly
 // what it put there.
+
+/**
+ * GET with a couple of retries on TRANSPORT failures only.
+ *
+ * The dev stack recycles keep-alive connections (and Tilt restarts
+ * platform-api on edit), so an out-of-browser read occasionally rejects with
+ * `apiRequestContext.get: socket hang up` before any HTTP status exists. That
+ * is the harness losing a socket, not the product answering wrongly — twice in
+ * one whole-family run, in two unrelated specs. Retrying the transport keeps
+ * the family's verdict about the PRODUCT.
+ *
+ * Only a thrown error is retried. A real HTTP response — 404, 429, 500 — is
+ * returned untouched, so nothing the server actually says is ever hidden.
+ */
+async function getWithRetry<T>(
+  fn: () => Promise<T>,
+  attempts = 3,
+  delayMs = 400,
+): Promise<T> {
+  let lastErr: unknown;
+  for (let i = 0; i < attempts; i++) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastErr = err;
+      if (i < attempts - 1) await new Promise((r) => setTimeout(r, delayMs));
+    }
+  }
+  throw lastErr;
+}
 
 /** Minimal Playwright `APIRequestContext` surface these helpers need. */
 export interface ApiRequest {
@@ -507,9 +782,11 @@ export async function fetchRuns(
   sub: string,
   pipelineId: string,
 ): Promise<Array<{ id: string; status: string; steps: Record<string, unknown> }>> {
-  const res = await request.get(`${PLATFORM_API}/api/pipelines/${pipelineId}/runs`, {
-    headers: authHeaders(sub),
-  });
+  const res = await getWithRetry(() =>
+    request.get(`${PLATFORM_API}/api/pipelines/${pipelineId}/runs`, {
+      headers: authHeaders(sub),
+    }),
+  );
   if (res.status() !== 200) return [];
   // The list route keys runs by `runId` while the single-run route uses `id`
   // (platform-api pipelineTriggers.ts). The app normalises the same way at its
@@ -534,11 +811,59 @@ export async function waitForRuns(
   const deadline = Date.now() + timeoutMs;
   let runs: Array<{ id: string; status: string; steps: Record<string, unknown> }> = [];
   while (Date.now() < deadline) {
-    runs = await fetchRuns(request, sub, pipelineId);
-    if (runs.length >= min) return runs;
+    try {
+      runs = await fetchRuns(request, sub, pipelineId);
+      if (runs.length >= min) return runs;
+    } catch {
+      /* transport blip — keep polling until the deadline */
+    }
     await new Promise((r) => setTimeout(r, 400));
   }
   throw new Error(`pipeline ${pipelineId} recorded ${runs.length} runs, expected >= ${min}`);
+}
+
+/**
+ * Wait until the SERVER agrees a run is parked at a given approval node.
+ *
+ * Do this before POSTing a decision. The canvas paints `awaiting` from the
+ * step event, which can arrive fractionally before platform-api has registered
+ * the pending approval — and `POST /api/pipelines/:runId/approvals` answers
+ * 204 whether or not it recognised the run, so a decision sent a beat too
+ * early is silently dropped and the run then never completes. Gating on the
+ * server's own view removes the race.
+ */
+export async function waitForApprovalPending(
+  request: ApiRequest,
+  sub: string,
+  pipelineId: string,
+  runId: string,
+  stepId: string,
+  timeoutMs = 30_000,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  let seen: unknown;
+  while (Date.now() < deadline) {
+    try {
+      const res = await request.get(
+        `${PLATFORM_API}/api/pipelines/${pipelineId}/runs/${runId}`,
+        { headers: authHeaders(sub) },
+      );
+      if (res.status() === 200) {
+        const run = (await res.json()) as {
+          status?: string;
+          steps?: Record<string, { status?: string }>;
+        };
+        seen = { run: run.status, step: run.steps?.[stepId]?.status };
+        if (run.steps?.[stepId]?.status === 'awaiting') return;
+      }
+    } catch {
+      /* transport blip — keep polling */
+    }
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  throw new Error(
+    `run ${runId} never reported step ${stepId} as awaiting — last saw ${JSON.stringify(seen)}`,
+  );
 }
 
 /**
@@ -559,12 +884,16 @@ export async function waitForRunStatus(
   const deadline = Date.now() + timeoutMs;
   let last: Record<string, unknown> = {};
   while (Date.now() < deadline) {
-    const res = await request.get(`${PLATFORM_API}/api/pipelines/${pipelineId}/runs/${runId}`, {
-      headers: authHeaders(sub),
-    });
-    if (res.status() === 200) {
-      last = (await res.json()) as Record<string, unknown>;
-      if (statuses.includes(String(last.status))) return last;
+    try {
+      const res = await request.get(`${PLATFORM_API}/api/pipelines/${pipelineId}/runs/${runId}`, {
+        headers: authHeaders(sub),
+      });
+      if (res.status() === 200) {
+        last = (await res.json()) as Record<string, unknown>;
+        if (statuses.includes(String(last.status))) return last;
+      }
+    } catch {
+      /* transport blip — keep polling until the deadline */
     }
     await new Promise((r) => setTimeout(r, 400));
   }

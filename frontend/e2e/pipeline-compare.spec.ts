@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { useIsolatedIdentity } from './helpers/pipelines';
 
 // ----------------------------------------------------------------------------
 // E2E: Pipeline run comparison page (hub task #366)
@@ -7,6 +8,20 @@ import { test, expect, type Page } from '@playwright/test';
 // two runIds from localStorage, navigates to the compare route, and asserts
 // the comparison page renders with the expected testids (run-compare,
 // run-compare-table, run-compare-row-*, run-compare-cost-delta).
+//
+// THE localStorage SEEDER IS CORRECT HERE. `PipelineRunComparePage` still
+// reads both runs straight out of the localStorage runHistory
+// (PipelineRunComparePage.tsx:9/17) — it has not been moved to the API the way
+// the runs and stats pages were — so `__pipelineDemo.seed()` is genuinely this
+// page's data source. Contrast the list and editor specs, where the same
+// seeder was invisible to a server-backed page and had to be replaced with
+// `seedPipelineViaApi`. If the compare page ever moves to the API, this spec
+// will start failing on an empty page and that is the signal to convert it.
+//
+// REPAIRED (2026-08-24): added `useIsolatedIdentity()` for this spec's own
+// 200 GET/min read budget, and replaced a bare `expect(costText).toBeTruthy()`
+// — which any non-empty string satisfies — with a check that the delta is
+// actually a formatted cost.
 // ----------------------------------------------------------------------------
 
 const PIPELINE_INDEX_KEY = 'ws_pipelines_v1_index';
@@ -38,8 +53,9 @@ function tolerateBackendErrors(page: Page) {
 }
 
 test.describe('Pipeline Run Compare E2E', () => {
-  test.beforeEach(async ({ page }) => {
+  test.beforeEach(async ({ page }, testInfo) => {
     tolerateBackendErrors(page);
+    await useIsolatedIdentity(page, testInfo.title);
     await clearPipelineStorage(page);
   });
 
@@ -96,9 +112,8 @@ test.describe('Pipeline Run Compare E2E', () => {
     // Assert the cost delta element is visible.
     const costDelta = page.getByTestId('run-compare-cost-delta');
     await expect(costDelta).toBeVisible();
-    // Cost delta should contain dollar sign or dash (non-empty content).
-    const costText = await costDelta.textContent();
-    expect(costText).toBeTruthy();
+    // A formatted cost delta, not merely a non-empty string.
+    await expect(costDelta).toHaveText(/[$\u2212+-]?\s*\$?\d/);
 
     // Assert run summary cards for both runs.
     await expect(page.getByTestId('run-a-summary')).toBeVisible();

@@ -1,328 +1,180 @@
-import { test, expect, type Page } from '@playwright/test';
-import { insertNode, publishPipeline } from './helpers/pipelines';
+import { test, expect } from '@playwright/test';
+import {
+  connectNodes,
+  createPipeline,
+  expectNodeState,
+  findNodeIdByType,
+  insertNode,
+  publishPipeline,
+  runPipeline,
+  tolerateBackendErrors,
+  updateNodeData,
+  useIsolatedIdentity,
+  waitForRunStatus,
+  webhookAction,
+} from './helpers/pipelines';
 
 // ----------------------------------------------------------------------------
-// E2E: Fork → Join pipeline (hub task #364)
+// E2E: Fork / Join
 //
-// Build Trigger → Fork → [LLM-A, LLM-B] → Join, publish, run, and assert
-// that both branches execute and the Join node transitions through its
-// lifecycle. MockExecutor drives all state transitions in-process.
+//   1. Trigger → Fork → two LLM branches → Join: both branches run, Join
+//      completes after them
+//   2. A 3-branch fork runs its branches CONCURRENTLY and the Join waits for
+//      every one of them
+//
+// SPEC ROT REPAIRED (2026-08-24):
+//
+//  a) THE RUNS NEVER STARTED (test 1). Both LLM prompts embedded
+//     `{{ context.input }}`, which makes Run open the trigger-inputs modal
+//     instead of triggering (PipelineEditorPage.tsx:121/971). A fresh LLM node
+//     is already fully configured, so the prompts only needed the placeholder
+//     removed.
+//
+//  b) `document.querySelector('[data-id=…]').getAttribute('data-state')`
+//     RETURNS null (test 2) — `data-state` is on the BaseNode card inside the
+//     wrapper. So `sawConcurrent` could only resolve through its
+//     `.catch(() => false)`, and `toHaveAttribute('data-state', 'completed')`
+//     on the wrapper could never pass.
+//
+//  c) CONCURRENCY WAS TESTED BY POLLING THE DOM for two nodes showing
+//     `running` in the same animation frame. Even with the selector fixed that
+//     is a race against the executor: three webhook steps finish in
+//     milliseconds and a 120ms poll will usually miss the overlap, so the test
+//     would have been flaky in the direction of false failure. Concurrency is
+//     now proved from the server's own step timings — the branches' start/end
+//     intervals must actually overlap — which is the claim being made and is
+//     not sensitive to poll timing.
 // ----------------------------------------------------------------------------
 
-const PIPELINE_INDEX_KEY = 'ws_pipelines_v1_index';
-const PIPELINE_KEY_PREFIX = 'ws_pipelines_v1:';
-
-async function clearPipelineStorage(page: Page) {
-  await page.goto('/');
-  await page.evaluate(({ idxKey, prefix }) => {
-    try {
-      const remove: string[] = [];
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (!k) continue;
-        if (k === idxKey || k.startsWith(prefix)) remove.push(k);
-      }
-      remove.forEach((k) => localStorage.removeItem(k));
-    } catch {
-      /* ignore */
-    }
-  }, { idxKey: PIPELINE_INDEX_KEY, prefix: PIPELINE_KEY_PREFIX });
+interface StepRecord {
+  status: string;
+  startedAt?: string;
+  completedAt?: string;
 }
 
-function tolerateBackendErrors(page: Page) {
-  page.on('pageerror', (err) => {
-    if (/WebSocket|fetch|NetworkError|Failed to fetch/i.test(err.message)) return;
-    // eslint-disable-next-line no-console
-    console.warn('[e2e/pipeline-fork-join] pageerror:', err.message);
-  });
-}
-
-// Delegates to the shared helper so every inserted node lands in its own
-// lane. The dev bridge's default position randomises inside a 40px band,
-// which makes sibling nodes overlap and node clicks flaky.
-async function insertNodeViaBridge(page: Page, nodeType: string): Promise<string> {
-  return insertNode(page, nodeType);
-}
-
-async function connectViaBridge(page: Page, sourceId: string, targetId: string): Promise<string> {
-  return page.evaluate(
-    ({ s, t }) => {
-      const bridge = (window as unknown as {
-        __pipelineEditor: { connect: (s: string, t: string) => string };
-      }).__pipelineEditor;
-      return bridge.connect(s, t);
-    },
-    { s: sourceId, t: targetId },
-  );
-}
-
-async function findNodeIdByType(page: Page, nodeType: string): Promise<string | undefined> {
-  return page.evaluate((type) => {
-    const bridge = (window as unknown as {
-      __pipelineEditor: { findNodeIdByType: (t: string) => string | undefined };
-    }).__pipelineEditor;
-    return bridge.findNodeIdByType(type);
-  }, nodeType);
-}
-
-async function updateNodeDataViaBridge(
-  page: Page,
-  nodeId: string,
-  patch: Record<string, unknown>,
-): Promise<void> {
-  await page.evaluate(
-    ({ id, p }) => {
-      const bridge = (window as unknown as {
-        __pipelineEditor: { updateNodeData: (id: string, patch: Record<string, unknown>) => void };
-      }).__pipelineEditor;
-      bridge.updateNodeData(id, p);
-    },
-    { id: nodeId, p: patch },
-  );
-}
+const ms = (iso?: string) => (iso ? new Date(iso).getTime() : NaN);
 
 test.describe('Pipeline Fork-Join E2E', () => {
-  test.beforeEach(async ({ page }) => {
-    tolerateBackendErrors(page);
-    await clearPipelineStorage(page);
+  let sub: string;
+
+  test.beforeEach(async ({ page }, testInfo) => {
+    tolerateBackendErrors(page, 'pipeline-fork-join');
+    sub = await useIsolatedIdentity(page, testInfo.title);
   });
 
-  test('fork-join: both LLM branches execute and Join completes', async ({ page }) => {
-    test.setTimeout(60_000);
+  test('fork-join: both LLM branches execute and Join completes', async ({ page, request }) => {
+    test.setTimeout(120_000);
 
-    // Create pipeline through UI.
-    await page.goto('/pipelines');
-    await page.getByTestId('new-pipeline-btn').click();
-    await page.getByTestId('new-pipeline-name').fill('E2E Fork-Join Pipeline');
-    await page.getByTestId('new-pipeline-confirm').click();
-    await expect(page.getByTestId('pipeline-editor')).toBeVisible();
+    const { id: pipelineId } = await createPipeline(page, 'E2E Fork-Join');
 
-    // Locate the pre-placed Trigger node.
     const triggerId = await findNodeIdByType(page, 'trigger');
-    if (!triggerId) throw new Error('Trigger node not present after pipeline creation');
+    const forkId = await insertNode(page, 'fork');
+    const llmAId = await insertNode(page, 'llm');
+    const llmBId = await insertNode(page, 'llm');
+    const joinId = await insertNode(page, 'join');
 
-    // Insert Fork node and connect to Trigger.
-    const forkId = await insertNodeViaBridge(page, 'fork');
-    await connectViaBridge(page, triggerId, forkId);
+    await connectNodes(page, triggerId!, forkId);
+    await connectNodes(page, forkId, llmAId, { sourceHandle: 'branch-0' });
+    await connectNodes(page, forkId, llmBId, { sourceHandle: 'branch-1' });
+    await connectNodes(page, llmAId, joinId, { targetHandle: 'in-0' });
+    await connectNodes(page, llmBId, joinId, { targetHandle: 'in-1' });
 
-    // Insert two LLM nodes (branch A and branch B).
-    const llmAId = await insertNodeViaBridge(page, 'llm');
-    const llmBId = await insertNodeViaBridge(page, 'llm');
-
-    // Connect Fork branches → LLMs (Fork uses branch-0, branch-1 handles).
-    await page.evaluate(
-      ({ s, t }) => (window as any).__pipelineEditor.connect(s, t, { sourceHandle: 'branch-0' }),
-      { s: forkId, t: llmAId },
-    );
-    await page.evaluate(
-      ({ s, t }) => (window as any).__pipelineEditor.connect(s, t, { sourceHandle: 'branch-1' }),
-      { s: forkId, t: llmBId },
-    );
-
-    // Insert Join node and connect both LLMs → Join (Join uses in-0, in-1 handles).
-    const joinId = await insertNodeViaBridge(page, 'join');
-    await page.evaluate(
-      ({ s, t }) => (window as any).__pipelineEditor.connect(s, t, { targetHandle: 'in-0' }),
-      { s: llmAId, t: joinId },
-    );
-    await page.evaluate(
-      ({ s, t }) => (window as any).__pipelineEditor.connect(s, t, { targetHandle: 'in-1' }),
-      { s: llmBId, t: joinId },
-    );
-
-    // Configure Fork with branchCount ≥ 2.
-    await updateNodeDataViaBridge(page, forkId, {
-      type: 'fork',
-      branchCount: 2,
-    });
-
-    // Configure Join with mode + mergeStrategy.
-    await updateNodeDataViaBridge(page, joinId, {
-      type: 'join',
-      mode: 'all',
-      mergeStrategy: 'merge',
-    });
-
-    // Configure both LLM nodes with valid config.
-    await updateNodeDataViaBridge(page, llmAId, {
+    await updateNodeData(page, forkId, { type: 'fork', branchCount: 2 });
+    await updateNodeData(page, joinId, { type: 'join', mode: 'all', mergeStrategy: 'merge' });
+    await updateNodeData(page, llmAId, {
       type: 'llm',
-      provider: 'anthropic',
-      model: 'claude-sonnet-4-6',
-      systemPrompt: 'You are branch A assistant.',
-      userPromptTemplate: 'Branch A: summarize {{ context.input }}',
+      systemPrompt: 'You are branch A.',
+      userPromptTemplate: 'Reply with the single word: alpha',
     });
-
-    await updateNodeDataViaBridge(page, llmBId, {
+    await updateNodeData(page, llmBId, {
       type: 'llm',
-      provider: 'anthropic',
-      model: 'claude-sonnet-4-6',
-      systemPrompt: 'You are branch B assistant.',
-      userPromptTemplate: 'Branch B: analyze {{ context.input }}',
+      systemPrompt: 'You are branch B.',
+      userPromptTemplate: 'Reply with the single word: beta',
     });
 
-    await page.waitForTimeout(500);
-
-    // Verify all nodes are present: trigger + fork + llm-a + llm-b + join = 5.
-    const nodes = page.locator('.react-flow__node');
-    await expect(nodes).toHaveCount(5);
-
-    // Publish the pipeline.
+    await expect(page.locator('.react-flow__node')).toHaveCount(5);
     await publishPipeline(page);
 
-    // Run the pipeline.
-    const runBtn = page.getByTestId('run-button');
-    await expect(runBtn).toBeEnabled();
-    await runBtn.click();
+    const runId = await runPipeline(page, request, sub, pipelineId);
 
-    // Assert both LLM branches show running or completed state.
-    const llmANode = page.locator(`.react-flow__node[data-id="${llmAId}"]`);
-    const llmBNode = page.locator(`.react-flow__node[data-id="${llmBId}"]`);
-    const joinNode = page.locator(`.react-flow__node[data-id="${joinId}"]`);
+    await expectNodeState(page, llmAId, ['completed'], 90_000);
+    await expectNodeState(page, llmBId, ['completed'], 90_000);
+    await expectNodeState(page, joinId, ['completed'], 60_000);
 
-    // Both LLM branches should transition out of idle.
-    const branchATransitioned = llmANode.locator(
-      '[data-state="running"], [data-state="completed"], [data-state="pending"]',
+    const run = await waitForRunStatus(request, sub, pipelineId, runId, ['completed'], 60_000);
+    const steps = run.steps as Record<string, StepRecord>;
+    for (const id of [forkId, llmAId, llmBId, joinId]) {
+      expect(steps[id]?.status, `step ${id}`).toBe('completed');
+    }
+    // The Join cannot FINISH before both branches have. (Its `startedAt` is
+    // stamped when the step is entered, before it blocks on its remaining
+    // inputs, so `startedAt` legitimately precedes the last branch's end —
+    // measured at ~200ms early. `completedAt` is the barrier being claimed.)
+    expect(ms(steps[joinId].completedAt)).toBeGreaterThanOrEqual(
+      Math.max(ms(steps[llmAId].completedAt), ms(steps[llmBId].completedAt)),
     );
-    const branchBTransitioned = llmBNode.locator(
-      '[data-state="running"], [data-state="completed"], [data-state="pending"]',
-    );
-
-    await expect(branchATransitioned).toBeVisible({ timeout: 15_000 });
-    await expect(branchBTransitioned).toBeVisible({ timeout: 15_000 });
-
-    // Join node should eventually reach completed (after both branches finish).
-    const joinTransitioned = joinNode.locator(
-      '[data-state="pending"], [data-state="running"], [data-state="completed"]',
-    );
-    await expect(joinTransitioned).toBeVisible({ timeout: 15_000 });
-
-    // Wait for terminal state on Join.
-    const joinTerminal = joinNode.locator(
-      '[data-state="completed"], [data-state="failed"]',
-    );
-    await expect(joinTerminal).toBeVisible({ timeout: 15_000 });
   });
 
-  test('fork with 3 branches: all run concurrently and join waits for all', async ({ page }) => {
-    test.setTimeout(90_000);
+  test('a 3-branch fork runs its branches concurrently and the join waits for all', async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(120_000);
 
-    // Create pipeline with 3 parallel branches
-    await page.goto('/pipelines');
-    await page.getByTestId('new-pipeline-btn').click();
-    await page.getByTestId('new-pipeline-name').fill('3-Branch Fork-Join');
-    await page.getByTestId('new-pipeline-confirm').click();
-    await expect(page.getByTestId('pipeline-editor')).toBeVisible();
+    const { id: pipelineId } = await createPipeline(page, 'E2E Fork-Join x3');
 
     const triggerId = await findNodeIdByType(page, 'trigger');
-    if (!triggerId) throw new Error('Trigger node not present');
+    const forkId = await insertNode(page, 'fork');
+    const branchIds = [
+      await insertNode(page, 'action'),
+      await insertNode(page, 'action'),
+      await insertNode(page, 'action'),
+    ];
+    const joinId = await insertNode(page, 'join');
 
-    // Insert fork with 3 branches
-    const forkId = await insertNodeViaBridge(page, 'fork');
-    await connectViaBridge(page, triggerId, forkId);
+    await connectNodes(page, triggerId!, forkId);
+    for (const [i, id] of branchIds.entries()) {
+      await connectNodes(page, forkId, id, { sourceHandle: `branch-${i}` });
+      await connectNodes(page, id, joinId, { targetHandle: `in-${i}` });
+      await updateNodeData(page, id, webhookAction());
+    }
+    await updateNodeData(page, forkId, { type: 'fork', branchCount: 3 });
+    await updateNodeData(page, joinId, { type: 'join', mode: 'all', mergeStrategy: 'merge' });
 
-    // Insert 3 action nodes for the branches
-    const action1Id = await insertNodeViaBridge(page, 'action');
-    const action2Id = await insertNodeViaBridge(page, 'action');
-    const action3Id = await insertNodeViaBridge(page, 'action');
-
-    // Connect fork → actions
-    await page.evaluate(
-      ({ s, t }) => (window as any).__pipelineEditor.connect(s, t, { sourceHandle: 'branch-0' }),
-      { s: forkId, t: action1Id },
-    );
-    await page.evaluate(
-      ({ s, t }) => (window as any).__pipelineEditor.connect(s, t, { sourceHandle: 'branch-1' }),
-      { s: forkId, t: action2Id },
-    );
-    await page.evaluate(
-      ({ s, t }) => (window as any).__pipelineEditor.connect(s, t, { sourceHandle: 'branch-2' }),
-      { s: forkId, t: action3Id },
-    );
-
-    // Insert join
-    const joinId = await insertNodeViaBridge(page, 'join');
-    await page.evaluate(
-      ({ s, t }) => (window as any).__pipelineEditor.connect(s, t, { targetHandle: 'in-0' }),
-      { s: action1Id, t: joinId },
-    );
-    await page.evaluate(
-      ({ s, t }) => (window as any).__pipelineEditor.connect(s, t, { targetHandle: 'in-1' }),
-      { s: action2Id, t: joinId },
-    );
-    await page.evaluate(
-      ({ s, t }) => (window as any).__pipelineEditor.connect(s, t, { targetHandle: 'in-2' }),
-      { s: action3Id, t: joinId },
-    );
-
-    // Configure fork with 3 branches
-    await updateNodeDataViaBridge(page, forkId, {
-      type: 'fork',
-      branchCount: 3,
-    });
-
-    // Configure join
-    await updateNodeDataViaBridge(page, joinId, {
-      type: 'join',
-      mode: 'all',
-      mergeStrategy: 'merge',
-    });
-
-    // Publish
+    await expect(page.locator('.react-flow__node')).toHaveCount(6);
     await publishPipeline(page);
 
-    // Run
-    await page.getByTestId('run-button').click();
+    const runId = await runPipeline(page, request, sub, pipelineId);
+    for (const id of branchIds) await expectNodeState(page, id, ['completed'], 60_000);
+    await expectNodeState(page, joinId, ['completed'], 60_000);
 
-    // Verify concurrent execution: check if multiple branches are running simultaneously
-    // Poll for a moment when at least 2 branches show running state at the same time
-    const sawConcurrent = await page.waitForFunction(
-      ({ a1, a2, a3 }) => {
-        const node1 = document.querySelector(`[data-id="${a1}"]`);
-        const node2 = document.querySelector(`[data-id="${a2}"]`);
-        const node3 = document.querySelector(`[data-id="${a3}"]`);
+    const run = await waitForRunStatus(request, sub, pipelineId, runId, ['completed'], 60_000);
+    const steps = run.steps as Record<string, StepRecord>;
+    for (const id of branchIds) expect(steps[id]?.status, `branch ${id}`).toBe('completed');
+    expect(steps[joinId]?.status).toBe('completed');
 
-        const runningCount = [node1, node2, node3].filter(
-          (n) => n?.getAttribute('data-state') === 'running' || n?.getAttribute('data-state') === 'pending'
-        ).length;
-
-        // At some point, at least 2 should be running/pending simultaneously
-        return runningCount >= 2;
-      },
-      { action1Id, action2Id, action3Id },
-      { timeout: 30_000 }
-    ).catch(() => false);
-
-    // Verify concurrent execution happened (not strictly sequential)
-    expect(sawConcurrent).toBeTruthy();
-
-    // Verify join waits for all branches - join should not complete until all branches complete
-    await page.waitForFunction(
-      ({ a1, a2, a3, join }) => {
-        const completed = [a1, a2, a3].every((id) => {
-          const node = document.querySelector(`[data-id="${id}"]`);
-          return node?.getAttribute('data-state') === 'completed';
-        });
-        const joinNode = document.querySelector(`[data-id="${join}"]`);
-        const joinState = joinNode?.getAttribute('data-state');
-
-        // All branches completed, join should now be running or completed
-        return completed && (joinState === 'running' || joinState === 'completed');
-      },
-      { action1Id, action2Id, action3Id, joinId },
-      { timeout: 60_000 }
+    // CONCURRENT, not sequential: at least one pair of branches has
+    // overlapping [startedAt, completedAt] intervals. Sequential execution
+    // would give three disjoint intervals.
+    const intervals = branchIds.map((id) => [
+      ms(steps[id].startedAt),
+      ms(steps[id].completedAt),
+    ]);
+    const overlaps = intervals.some(([aStart, aEnd], i) =>
+      intervals.some(([bStart, bEnd], j) => j !== i && aStart <= bEnd && bStart <= aEnd),
     );
+    expect(
+      overlaps,
+      `fork branches ran sequentially; intervals were ${JSON.stringify(
+        branchIds.map((id) => [steps[id].startedAt, steps[id].completedAt]),
+      )}`,
+    ).toBe(true);
 
-    // Final verification: all branches completed, join completed
-    const action1Node = page.locator(`[data-id="${action1Id}"]`);
-    const action2Node = page.locator(`[data-id="${action2Id}"]`);
-    const action3Node = page.locator(`[data-id="${action3Id}"]`);
-    const joinNode = page.locator(`[data-id="${joinId}"]`);
-
-    await expect(action1Node).toHaveAttribute('data-state', 'completed');
-    await expect(action2Node).toHaveAttribute('data-state', 'completed');
-    await expect(action3Node).toHaveAttribute('data-state', 'completed');
-    await expect(joinNode).toHaveAttribute('data-state', 'completed');
-
-    await page.screenshot({ path: 'test-results/fork-join-3-branches.png', fullPage: true });
+    // …and the join did not FINISH until the last branch had. (A join's
+    // `startedAt` is stamped when it is first entered and before it blocks on
+    // its outstanding inputs, so it can precede the last branch's end; the
+    // barrier the join promises is on completion.)
+    const lastBranchEnd = Math.max(...branchIds.map((id) => ms(steps[id].completedAt)));
+    expect(ms(steps[joinId].completedAt)).toBeGreaterThanOrEqual(lastBranchEnd);
   });
 });

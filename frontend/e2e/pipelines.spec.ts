@@ -12,6 +12,7 @@ import {
   tolerateBackendErrors,
   uniquePipelineName,
   useIsolatedIdentity,
+  waitForRealtime,
   waitForRuns,
   waitForRunStatus,
 } from './helpers/pipelines';
@@ -36,6 +37,15 @@ import {
 //
 // Consequences: absolute list assertions are legitimate again, and specs may
 // run alone, in any order, or as a full file with the same result.
+//
+// ONE MORE GATE, ADDED 2026-08-24 while repairing the sibling specs. The canvas
+// learns about step transitions ONLY from the WebSocket and does not rehydrate
+// them on reload, so a run triggered before the app's pipeline `subscribe`
+// frame is registered leaves every node at `idle` for good. That window is
+// widest on the first navigation of a session (Vite still compiling) and it
+// made the first test of a whole-family run fail intermittently. Every Run
+// click here is now preceded by `waitForRealtime(page)`, which waits for the
+// connected indicator AND for the subscribe frame to be on the wire.
 //
 // Environment:
 //   - Vite dev server on http://localhost:15174 (or PLAYWRIGHT_BASE_URL)
@@ -353,6 +363,7 @@ test.describe('Pipelines E2E', () => {
     await publishPipeline(page);
 
     // Run. Approval node should enter `awaiting` state.
+    await waitForRealtime(page);
     await page.getByTestId('run-button').click();
     await expect(
       page.locator(`.react-flow__node[data-id="${approvalId}"] [data-state="awaiting"]`),
@@ -408,6 +419,7 @@ test.describe('Pipelines E2E', () => {
     });
 
     await publishPipeline(page);
+    await waitForRealtime(page);
     await page.getByTestId('run-button').click();
 
     // The server owns the run's outcome; wait on it, not on the canvas.
@@ -525,6 +537,7 @@ test.describe('Pipelines E2E', () => {
     });
 
     await publishPipeline(page);
+    await waitForRealtime(page);
     await page.getByTestId('run-button').click();
 
     // Wait for the run to reach a terminal state ON THE SERVER, then let the
@@ -576,6 +589,7 @@ test.describe('Pipelines E2E', () => {
     });
 
     await publishPipeline(page);
+    await waitForRealtime(page);
     await page.getByTestId('run-button').click();
 
     const actionNode = page.locator(`.react-flow__node[data-id="${actionId}"]`);
@@ -627,6 +641,7 @@ test.describe('Pipelines E2E', () => {
     });
 
     await publishPipeline(page);
+    await waitForRealtime(page);
     await page.getByTestId('run-button').click();
 
     // Run parks on the approval node.
@@ -679,6 +694,7 @@ test.describe('Pipelines E2E', () => {
     });
 
     await publishPipeline(page);
+    await waitForRealtime(page);
     await page.getByTestId('run-button').click();
 
     // The node paints failed…
@@ -746,6 +762,7 @@ test.describe('Pipelines E2E', () => {
     }
 
     await publishPipeline(page);
+    await waitForRealtime(page);
     await page.getByTestId('run-button').click();
 
     // False branch runs to completion…

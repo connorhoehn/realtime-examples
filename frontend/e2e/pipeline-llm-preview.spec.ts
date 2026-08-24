@@ -1,283 +1,222 @@
-import { test, expect } from '@playwright/test';
-import { insertNode } from './helpers/pipelines';
+import { test, expect, type Page } from '@playwright/test';
+import {
+  connectNodes,
+  createPipeline,
+  expectNodeState,
+  findNodeIdByType,
+  insertNode,
+  publishPipeline,
+  runPipeline,
+  selectNode,
+  tolerateBackendErrors,
+  updateNodeData,
+  useIsolatedIdentity,
+  waitForRunStatus,
+} from './helpers/pipelines';
 
 // ----------------------------------------------------------------------------
-// E2E: LLM node preview with streaming output
+// E2E: LLM node preview
 //
-// Tests the preview feature that lets users see LLM output before running
-// a full pipeline. Verifies:
-//   1. Preview button appears in LLM config panel
-//   2. Clicking preview triggers streaming output
-//   3. Text grows over time (streaming, not all-at-once)
-//   4. Closing panel cancels the stream
-//   5. No lingering network requests after cancellation
-//   6. No console errors during preview
+//   1. "Preview with sample context" resolves the prompt templates
+//   2. Unknown placeholders are left alone rather than blanked
+//   3. The live output panel carries the model's tokens during a real run
+//   4. No unexpected console errors across the preview lifecycle
 //
-// Stable selectors (data-testid):
-//   config-panel, preview-button, preview-output, preview-close
+// WHAT THIS SPEC USED TO CLAIM, AND WHY NONE OF IT COULD PASS (2026-08-24):
 //
-// Environment:
-//   - Vite dev server on http://localhost:5174
-//   - VITE_DEV_BYPASS_AUTH=true
-//   - Backend with LLM client configured (or mock mode)
+//  a) THERE IS NO STREAMING PREVIEW. Every test drove a `preview-button` /
+//     `preview-output` pair and asserted that the output text GREW between two
+//     samples 2s apart. The LLM node's preview is a template resolver: a
+//     "Preview with sample context" disclosure that renders the system and
+//     user prompts with `{{context.…}}` substituted from a fixed SAMPLE_CONTEXT
+//     (LLMConfig.tsx:54-65, 230-292). It makes no request, streams nothing, and
+//     has nothing to cancel. Token streaming happens during a RUN, in
+//     `live-output-panel` — which is what test 3 now exercises.
+//
+//  b) SO "closing config panel cancels preview stream" HAD NO SUBJECT. It is
+//     replaced by (2), a property of the resolver that can actually be wrong.
+//
+//  c) TWO TESTS WERE ENTIRELY OPTIONAL. Both bodies were wrapped in
+//     `if (await previewButton.isVisible().catch(() => false)) { … }` against a
+//     testid that does not exist — so they did nothing and passed. The error
+//     test's payoff was `expect(hasError || !hasOutput).toBe(true)`, which is
+//     satisfied by "no output", i.e. by the feature being absent.
+//
+//  d) THE PROMPT FIELDS WERE NEVER FILLED. `locator('textarea').filter({
+//     hasText: /system/i })` matches nothing — a textarea's value is not text
+//     content — and the fill was itself behind an `isVisible()` guard. Prompts
+//     go in through the dev bridge now.
 // ----------------------------------------------------------------------------
+
+/** Keys LLMConfig's preview knows how to substitute (LLMConfig.tsx:54). */
+const SAMPLE_TITLE = 'Sample Document Title';
+
+/**
+ * The two `<pre>` blocks the open preview renders — resolved system prompt
+ * first, resolved user prompt second (LLMConfig.tsx:249-289). They are the
+ * only `<pre>`s in the panel, which the callers assert before indexing.
+ */
+function resolvedBlocks(panel: ReturnType<Page['getByTestId']>) {
+  const pres = panel.locator('pre');
+  return { pres, system: pres.nth(0), user: pres.nth(1) };
+}
 
 test.describe('LLM Node Preview', () => {
-  test.beforeEach(async ({ page }) => {
-    page.on('pageerror', (err) => {
-      if (/WebSocket|fetch|NetworkError|Failed to fetch/i.test(err.message)) return;
-      console.warn('[e2e/pipeline-llm-preview] pageerror:', err.message);
-    });
+  let sub: string;
 
-    // Clear storage
-    await page.goto('/');
-    await page.evaluate(() => {
-      const keys: string[] = [];
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (k && (k === 'ws_pipelines_v1_index' || k.startsWith('ws_pipelines_v1:'))) {
-          keys.push(k);
-        }
-      }
-      keys.forEach((k) => localStorage.removeItem(k));
-    });
+  test.beforeEach(async ({ page }, testInfo) => {
+    tolerateBackendErrors(page, 'pipeline-llm-preview');
+    sub = await useIsolatedIdentity(page, testInfo.title);
   });
 
-  test('LLM preview shows streaming output incrementally', async ({ page }) => {
-    test.setTimeout(90_000);
-
-    // Create pipeline
-    await page.goto('/pipelines');
-    await page.getByTestId('new-pipeline-btn').click();
-    await page.getByTestId('new-pipeline-name').fill('LLM Preview Test');
-    await page.getByTestId('new-pipeline-confirm').click();
-
-    await expect(page.getByTestId('pipeline-editor')).toBeVisible();
-    await page.waitForFunction(() => Boolean((window as any).__pipelineEditor));
-
-    // Insert LLM node
-    const llmId = await insertNode(page, 'llm');
-
-    // Click LLM node to open config
-    const llmNode = page.locator(`.react-flow__node[data-id="${llmId}"]`);
-    await llmNode.click();
-
-    const configPanel = page.getByTestId('config-panel');
-    await expect(configPanel).toBeVisible();
-
-    // Fill in LLM configuration
-    const systemPrompt = configPanel.locator('[contenteditable="true"], textarea').filter({ hasText: /system/i }).first();
-    if (await systemPrompt.isVisible().catch(() => false)) {
-      await systemPrompt.fill('You are a helpful assistant.');
-    }
-
-    const userPrompt = configPanel.locator('[contenteditable="true"], textarea').filter({ hasText: /user|prompt/i }).first();
-    if (await userPrompt.isVisible().catch(() => false)) {
-      await userPrompt.fill('Say hello in 3 sentences');
-    }
-
-    // Look for preview button
-    const previewButton = configPanel.getByTestId('preview-button').or(
-      configPanel.getByRole('button', { name: /preview/i }),
-    );
-
-    await expect(previewButton.first()).toBeVisible({ timeout: 5_000 });
-    await previewButton.first().click();
-
-    // Wait for preview output area to appear
-    const previewOutput = configPanel.getByTestId('preview-output').or(
-      configPanel.locator('[role="region"]').filter({ hasText: /preview|output/i }),
-    );
-
-    await expect(previewOutput.first()).toBeVisible({ timeout: 10_000 });
-
-    // Verify streaming - content should grow over time
-    let initialLength = 0;
-    let finalLength = 0;
-
-    await page.waitForTimeout(1000);
-    const initialText = await previewOutput.first().textContent();
-    initialLength = initialText?.length || 0;
-
-    // Wait for more content to stream in
-    await page.waitForTimeout(2000);
-    const finalText = await previewOutput.first().textContent();
-    finalLength = finalText?.length || 0;
-
-    // Verify content grew (streaming behavior)
-    expect(finalLength).toBeGreaterThan(initialLength);
-    expect(finalLength).toBeGreaterThan(10); // Should have some substantial content
-
-    // Take screenshot of preview
-    await page.screenshot({ path: 'test-results/llm-preview-streaming.png', fullPage: true });
-  });
-
-  test('closing config panel cancels preview stream', async ({ page }) => {
-    test.setTimeout(90_000);
-
-    // Track network requests
-    const requests: string[] = [];
-    page.on('request', (req) => {
-      if (req.url().includes('llm') || req.url().includes('preview') || req.url().includes('anthropic') || req.url().includes('bedrock')) {
-        requests.push(req.url());
-      }
-    });
-
-    // Create pipeline with LLM node
-    await page.goto('/pipelines');
-    await page.getByTestId('new-pipeline-btn').click();
-    await page.getByTestId('new-pipeline-name').fill('Cancel Preview Test');
-    await page.getByTestId('new-pipeline-confirm').click();
-
-    await expect(page.getByTestId('pipeline-editor')).toBeVisible();
-    await page.waitForFunction(() => Boolean((window as any).__pipelineEditor));
-
-    const llmId = await insertNode(page, 'llm');
-    const llmNode = page.locator(`.react-flow__node[data-id="${llmId}"]`);
-    await llmNode.click();
-
-    const configPanel = page.getByTestId('config-panel');
-    await expect(configPanel).toBeVisible();
-
-    // Configure
-    const systemPrompt = configPanel.locator('[contenteditable="true"], textarea').first();
-    if (await systemPrompt.isVisible().catch(() => false)) {
-      await systemPrompt.fill('You are helpful.');
-    }
-
-    // Start preview
-    const previewButton = configPanel.getByTestId('preview-button').or(
-      configPanel.getByRole('button', { name: /preview/i }),
-    );
-    await previewButton.first().click({ timeout: 5_000 });
-
-    // Wait for preview to start
-    const previewOutput = configPanel.getByTestId('preview-output').or(
-      configPanel.locator('[role="region"]'),
-    );
-    await expect(previewOutput.first()).toBeVisible({ timeout: 10_000 });
-
-    const requestCountBeforeClose = requests.length;
-
-    // Close config panel (click outside or press Escape)
-    await page.keyboard.press('Escape');
-
-    // Or click close button if exists
-    const closeButton = configPanel.getByTestId('config-panel-close').or(
-      configPanel.getByRole('button', { name: /close|×/i }),
-    );
-    if (await closeButton.isVisible().catch(() => false)) {
-      await closeButton.click();
-    }
-
-    // Config panel should close
-    await expect(configPanel).not.toBeVisible({ timeout: 5_000 });
-
-    // Wait a moment to ensure no new requests fire
-    await page.waitForTimeout(2000);
-
-    const requestCountAfterClose = requests.length;
-
-    // Verify stream was cancelled - no flood of new requests after close
-    const newRequestsAfterClose = requestCountAfterClose - requestCountBeforeClose;
-    expect(newRequestsAfterClose).toBeLessThan(5); // Allow a few trailing requests but not continuous streaming
-  });
-
-  test('preview handles errors gracefully with user-friendly message', async ({ page }) => {
+  test('preview resolves prompt templates against the sample context', async ({ page }) => {
     test.setTimeout(60_000);
 
-    // Create pipeline
-    await page.goto('/pipelines');
-    await page.getByTestId('new-pipeline-btn').click();
-    await page.getByTestId('new-pipeline-name').fill('Error Preview Test');
-    await page.getByTestId('new-pipeline-confirm').click();
-
-    await expect(page.getByTestId('pipeline-editor')).toBeVisible();
-    await page.waitForFunction(() => Boolean((window as any).__pipelineEditor));
-
+    await createPipeline(page, 'E2E LLM Preview');
     const llmId = await insertNode(page, 'llm');
-    const llmNode = page.locator(`.react-flow__node[data-id="${llmId}"]`);
-    await llmNode.click();
+    await updateNodeData(page, llmId, {
+      type: 'llm',
+      systemPrompt: 'You summarise {{context.doc.title}}.',
+      userPromptTemplate: 'Summarise this: {{context.doc.body}}',
+    });
 
-    const configPanel = page.getByTestId('config-panel');
+    await selectNode(page, llmId);
+    const panel = page.getByTestId('config-panel');
 
-    // Set invalid configuration (e.g., empty prompts or invalid model)
-    const modelField = configPanel.locator('select, input').filter({ hasText: /model/i }).first();
-    if (await modelField.isVisible().catch(() => false)) {
-      await modelField.fill('invalid-model-xyz');
-    }
+    const previewToggle = panel.getByRole('button', { name: /Preview with sample context/i });
+    await expect(previewToggle).toBeVisible();
 
-    // Try to preview with invalid config
-    const previewButton = configPanel.getByTestId('preview-button').or(
-      configPanel.getByRole('button', { name: /preview/i }),
-    );
+    // Collapsed by default — the resolved text is not on screen yet.
+    await expect(panel.getByText(/Resolved system prompt/i)).toHaveCount(0);
 
-    if (await previewButton.isVisible().catch(() => false)) {
-      await previewButton.click();
+    await previewToggle.click();
+    await expect(panel.getByText(/Resolved system prompt/i)).toBeVisible();
+    await expect(panel.getByText(/Resolved user prompt/i)).toBeVisible();
 
-      // Should show error message (not crash)
-      const errorMessage = configPanel.locator('text=/error|failed|invalid/i').first();
+    // Scope to the RESOLVED blocks. The panel as a whole legitimately still
+    // shows `{{context.doc.title}}` — in the insert pills and in the
+    // "Sample values:" legend — so asserting over `panel.innerText()` would be
+    // asserting about the wrong text.
+    const { pres, system: resolvedSystem, user: resolvedUser } = resolvedBlocks(panel);
+    await expect(pres).toHaveCount(2);
+    await expect(resolvedSystem).toContainText(SAMPLE_TITLE);
+    await expect(resolvedUser).toContainText('Lorem ipsum dolor sit amet');
+    expect(
+      await resolvedSystem.innerText(),
+      'the placeholder itself must not survive resolution',
+    ).not.toContain('{{context.doc.title}}');
 
-      // Either an error message appears, or preview just doesn't start
-      const hasError = await errorMessage.isVisible({ timeout: 10_000 }).catch(() => false);
-      const hasOutput = await configPanel.getByTestId('preview-output').isVisible({ timeout: 5_000 }).catch(() => false);
-
-      // One of these should be true: either error shown, or no output (graceful handling)
-      expect(hasError || !hasOutput).toBe(true);
-    }
+    // Toggling back hides it again.
+    await previewToggle.click();
+    await expect(panel.getByText(/Resolved system prompt/i)).toHaveCount(0);
   });
 
-  test('no console errors during preview lifecycle', async ({ page }) => {
-    test.setTimeout(90_000);
+  test('preview leaves unknown placeholders visible instead of blanking them', async ({ page }) => {
+    test.setTimeout(60_000);
+
+    await createPipeline(page, 'E2E LLM Preview Unknown');
+    const llmId = await insertNode(page, 'llm');
+    await updateNodeData(page, llmId, {
+      type: 'llm',
+      systemPrompt: 'System.',
+      userPromptTemplate: 'Known: {{context.doc.title}} / Unknown: {{context.nope.missing}}',
+    });
+
+    await selectNode(page, llmId);
+    const panel = page.getByTestId('config-panel');
+    await panel.getByRole('button', { name: /Preview with sample context/i }).click();
+    await expect(panel.getByText(/Resolved user prompt/i)).toBeVisible();
+
+    const { pres, user: resolvedUser } = resolvedBlocks(panel);
+    await expect(pres).toHaveCount(2);
+    // A key the sample context knows is substituted…
+    await expect(resolvedUser).toContainText(SAMPLE_TITLE);
+    // …and one it does not know is left as-is, so the author can see what is
+    // unresolved rather than getting a silently empty prompt.
+    await expect(resolvedUser).toContainText('{{context.nope.missing}}');
+  });
+
+  test('the live output panel carries the model output during a run', async ({ page, request }) => {
+    test.setTimeout(120_000);
+
+    const { id: pipelineId } = await createPipeline(page, 'E2E LLM Live Output');
+    const triggerId = await findNodeIdByType(page, 'trigger');
+    const llmId = await insertNode(page, 'llm');
+    await connectNodes(page, triggerId!, llmId);
+    await updateNodeData(page, llmId, {
+      type: 'llm',
+      streaming: true,
+      systemPrompt: 'You are terse.',
+      userPromptTemplate: 'Reply with exactly: hello from the pipeline',
+    });
+    await publishPipeline(page);
+
+    // The panel is mounted only while a run is active, so watch for it.
+    const panel = page.getByTestId('live-output-panel');
+    let sawPanel = false;
+    const sampling = (async () => {
+      const deadline = Date.now() + 100_000;
+      while (Date.now() < deadline) {
+        if (!sawPanel && (await panel.count())) sawPanel = true;
+        const state = await page
+          .evaluate((id) => {
+            const c = document
+              .querySelector(`.react-flow__node[data-id="${id}"]`)
+              ?.querySelector('[data-pipeline-node="true"]');
+            return c?.getAttribute('data-state') ?? null;
+          }, llmId)
+          .catch(() => null);
+        if (state === 'completed' || state === 'failed') return;
+        await new Promise((r) => setTimeout(r, 120));
+      }
+    })();
+
+    const runId = await runPipeline(page, request, sub, pipelineId);
+    await sampling;
+
+    expect(sawPanel, 'the live output panel should mount while a run is active').toBe(true);
+    await expectNodeState(page, llmId, ['completed'], 60_000);
+
+    // The model really produced output, and it is on the server's step record.
+    const run = await waitForRunStatus(request, sub, pipelineId, runId, ['completed'], 60_000);
+    const step = (run.steps as Record<string, { output?: unknown }>)[llmId];
+    expect(step?.output, 'the LLM step should record its output').toBeTruthy();
+    expect(JSON.stringify(step.output).length, 'output should not be empty').toBeGreaterThan(10);
+  });
+
+  test('no unexpected console errors across the preview lifecycle', async ({ page }) => {
+    test.setTimeout(60_000);
 
     const consoleErrors: string[] = [];
     page.on('console', (msg) => {
-      if (msg.type() === 'error') {
-        const text = msg.text();
-        // Filter out expected network errors
-        if (!/WebSocket|fetch|NetworkError|Failed to fetch/i.test(text)) {
-          consoleErrors.push(text);
-        }
-      }
+      if (msg.type() !== 'error') return;
+      const text = msg.text();
+      if (/WebSocket|fetch|NetworkError|Failed to fetch|ERR_/i.test(text)) return;
+      consoleErrors.push(text);
     });
 
-    // Create and configure pipeline
-    await page.goto('/pipelines');
-    await page.getByTestId('new-pipeline-btn').click();
-    await page.getByTestId('new-pipeline-name').fill('Console Check');
-    await page.getByTestId('new-pipeline-confirm').click();
-
-    await expect(page.getByTestId('pipeline-editor')).toBeVisible();
-    await page.waitForFunction(() => Boolean((window as any).__pipelineEditor));
-
+    await createPipeline(page, 'E2E LLM Preview Console');
     const llmId = await insertNode(page, 'llm');
-    const llmNode = page.locator(`.react-flow__node[data-id="${llmId}"]`);
-    await llmNode.click();
+    await updateNodeData(page, llmId, {
+      type: 'llm',
+      systemPrompt: 'System {{context.doc.title}}',
+      userPromptTemplate: 'User {{context.doc.body}}',
+    });
 
-    const configPanel = page.getByTestId('config-panel');
-    const prompt = configPanel.locator('[contenteditable="true"], textarea').first();
-    if (await prompt.isVisible().catch(() => false)) {
-      await prompt.fill('Test prompt');
-    }
-
-    // Trigger preview
-    const previewButton = configPanel.getByTestId('preview-button').or(
-      configPanel.getByRole('button', { name: /preview/i }),
-    );
-    if (await previewButton.isVisible().catch(() => false)) {
-      await previewButton.click();
-
-      // Wait for preview
-      await page.waitForTimeout(3000);
-
-      // Close panel
-      await page.keyboard.press('Escape');
-    }
-
-    // Wait for any deferred errors
+    // Open the panel, open the preview, close the preview, deselect. The old
+    // version wrapped all of this in `if (previewButton.isVisible())`, so the
+    // assertion below was reached with nothing having happened.
+    await selectNode(page, llmId);
+    const panel = page.getByTestId('config-panel');
+    const previewToggle = panel.getByRole('button', { name: /Preview with sample context/i });
+    await previewToggle.click();
+    await expect(panel.getByText(/Resolved system prompt/i)).toBeVisible();
+    await previewToggle.click();
+    await page.keyboard.press('Escape');
     await page.waitForTimeout(1000);
 
-    // Verify no unexpected console errors
-    expect(consoleErrors).toHaveLength(0);
+    expect(consoleErrors, `unexpected console errors: ${consoleErrors.join(' | ')}`).toHaveLength(
+      0,
+    );
   });
 });

@@ -1,357 +1,169 @@
-import { test, expect, type Page } from '@playwright/test';
-import { insertNode, publishPipeline } from './helpers/pipelines';
+import { test, expect } from '@playwright/test';
+import {
+  connectNodes,
+  createPipeline,
+  findNodeIdByType,
+  insertNode,
+  publishPipeline,
+  runPipeline,
+  tolerateBackendErrors,
+  updateNodeData,
+  useIsolatedIdentity,
+  waitForRunStatus,
+  webhookAction,
+} from './helpers/pipelines';
 
 // ----------------------------------------------------------------------------
-// E2E: Pipeline Execution Log (hub task #361)
+// E2E: The run's event log (hub task #361)
 //
-// Exercises the ExecutionLog bottom strip during a mock pipeline run:
-//   1. Create a pipeline (Trigger → LLM), publish and run it.
-//   2. Expand the collapsed ExecutionLog strip (40px → 240px).
-//   3. Assert pipeline lifecycle events appear in the log rows.
-//   4. Test the event filter dropdown (all / errors / lifecycle / llm).
-//   5. Assert autoscroll — the log pins to bottom by default and surfaces
-//      a "Jump to latest" pill when the user scrolls up.
+//   1. A completed run's lifecycle shows up in the log, in order, attributed
+//      to the right steps
+//   2. The action chips and the actor box narrow the timeline
 //
-// Stable selectors:
-//   execution-log, execution-log-row-*, execution-log-fullscreen-btn,
-//   execution-log-fullscreen-close, exec-log-fullscreen
+// WHERE THIS SPEC USED TO POINT. It drove `ExecutionLog`, the collapsed 40px
+// strip along the bottom of the EDITOR that expanded to 240px, with rows
+// `execution-log-row-<id>`, an event-filter `<select>` and a "Jump to latest"
+// autoscroll pill. `src/components/pipelines/canvas/ExecutionLog.tsx` still
+// exists on disk but NOTHING IMPORTS IT — it is dead code, like
+// `replay/Scrubber.tsx` before it. The live surface is the "Executor Log" tab
+// of the run detail page (`run-replay-tab-log` → `executor-log`,
+// PipelineRunReplayPage.tsx:692), which is audit-backed: rows are
+// `executor-log-row` carrying `data-action`, filtering is by action chips
+// (`executor-log-chip-steps`, `-run-lifecycle`, `-errors`, …), a time preset
+// and an actor box.
 //
-// Environment:
-//   - Vite dev server on http://localhost:5174 (or PLAYWRIGHT_BASE_URL)
-//   - VITE_DEV_BYPASS_AUTH=true (skips Cognito)
-//   - No backend required — pipeline run uses MockExecutor.
+// So tests 1 and 2 are rewritten against the replacement — same claims, real
+// surface. The third test is NOT carried over: it asserted the collapsed strip
+// auto-scrolled and surfaced a "Jump to latest" pill on scroll-up, and the
+// replacement has no such affordance (it is a newest-first timeline with a
+// "Load more"). There is nothing left to assert, and a test whose subject was
+// deleted is worse than no test. Failure-side log coverage
+// (`pipeline.step.failed` / `pipeline.run.failed` and the Errors chip) lives
+// in pipeline-failure.spec.ts.
 // ----------------------------------------------------------------------------
-
-const PIPELINE_INDEX_KEY = 'ws_pipelines_v1_index';
-const PIPELINE_KEY_PREFIX = 'ws_pipelines_v1:';
-
-async function clearPipelineStorage(page: Page) {
-  await page.goto('/');
-  await page.evaluate(({ idxKey, prefix }) => {
-    try {
-      const remove: string[] = [];
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (!k) continue;
-        if (k === idxKey || k.startsWith(prefix)) remove.push(k);
-      }
-      remove.forEach((k) => localStorage.removeItem(k));
-    } catch {
-      /* ignore — incognito or quota errors */
-    }
-  }, { idxKey: PIPELINE_INDEX_KEY, prefix: PIPELINE_KEY_PREFIX });
-}
-
-function tolerateBackendErrors(page: Page) {
-  page.on('pageerror', (err) => {
-    if (/WebSocket|fetch|NetworkError|Failed to fetch/i.test(err.message)) return;
-    // eslint-disable-next-line no-console
-    console.warn('[e2e/pipeline-execution-log] pageerror:', err.message);
-  });
-}
-
-// Delegates to the shared helper so every inserted node lands in its own
-// lane. The dev bridge's default position randomises inside a 40px band,
-// which makes sibling nodes overlap and node clicks flaky.
-async function insertNodeViaBridge(page: Page, nodeType: string): Promise<string> {
-  return insertNode(page, nodeType);
-}
-
-async function connectViaBridge(page: Page, sourceId: string, targetId: string): Promise<string> {
-  return page.evaluate(
-    ({ s, t }) => {
-      const bridge = (window as unknown as {
-        __pipelineEditor: { connect: (s: string, t: string) => string };
-      }).__pipelineEditor;
-      return bridge.connect(s, t);
-    },
-    { s: sourceId, t: targetId },
-  );
-}
-
-async function findNodeIdByType(page: Page, nodeType: string): Promise<string | undefined> {
-  return page.evaluate((type) => {
-    const bridge = (window as unknown as {
-      __pipelineEditor: { findNodeIdByType: (t: string) => string | undefined };
-    }).__pipelineEditor;
-    return bridge.findNodeIdByType(type);
-  }, nodeType);
-}
-
-async function updateNodeDataViaBridge(
-  page: Page,
-  nodeId: string,
-  patch: Record<string, unknown>,
-): Promise<void> {
-  await page.evaluate(
-    ({ id, p }) => {
-      const bridge = (window as unknown as {
-        __pipelineEditor: { updateNodeData: (id: string, patch: Record<string, unknown>) => void };
-      }).__pipelineEditor;
-      bridge.updateNodeData(id, p);
-    },
-    { id: nodeId, p: patch },
-  );
-}
 
 test.describe('Pipeline Execution Log E2E', () => {
-  test.beforeEach(async ({ page }) => {
-    tolerateBackendErrors(page);
-    await clearPipelineStorage(page);
+  let sub: string;
+
+  test.beforeEach(async ({ page }, testInfo) => {
+    tolerateBackendErrors(page, 'pipeline-execution-log');
+    sub = await useIsolatedIdentity(page, testInfo.title);
   });
 
-  // --------------------------------------------------------------------------
-  // Core flow: expand the log strip and verify lifecycle events appear
-  // --------------------------------------------------------------------------
-  test('execution log shows pipeline events after a run and expands from 40px to 240px', async ({ page }) => {
-    test.setTimeout(60_000);
-
-    // Create pipeline through UI.
-    await page.goto('/pipelines');
-    await page.getByTestId('new-pipeline-btn').click();
-    await page.getByTestId('new-pipeline-name').fill('E2E Exec Log Pipeline');
-    await page.getByTestId('new-pipeline-confirm').click();
-    await expect(page.getByTestId('pipeline-editor')).toBeVisible();
-
-    // Insert LLM node and wire to Trigger via the dev bridge.
-    const llmId = await insertNodeViaBridge(page, 'llm');
+  /** Trigger → action → action, run to completion. Returns ids. */
+  async function runThreeStepPipeline(
+    page: Parameters<typeof createPipeline>[0],
+    request: Parameters<typeof runPipeline>[1],
+    name: string,
+  ) {
+    const { id: pipelineId } = await createPipeline(page, name);
     const triggerId = await findNodeIdByType(page, 'trigger');
-    if (!triggerId) throw new Error('Trigger node not present after pipeline creation');
-    await connectViaBridge(page, triggerId, llmId);
-    await expect(page.locator('.react-flow__node')).toHaveCount(2);
-
-    // Configure LLM node so validation passes.
-    await updateNodeDataViaBridge(page, llmId, {
-      provider: 'mock',
-      model: 'mock-model',
-      systemPrompt: 'You are a helpful assistant.',
-      userPromptTemplate: 'Summarize: {{ context.input }}',
-    });
-
-    // Publish.
+    const firstId = await insertNode(page, 'action');
+    const secondId = await insertNode(page, 'action');
+    await connectNodes(page, triggerId!, firstId);
+    await connectNodes(page, firstId, secondId);
+    await updateNodeData(page, firstId, webhookAction());
+    await updateNodeData(page, secondId, webhookAction());
     await publishPipeline(page);
+    const runId = await runPipeline(page, request, sub, pipelineId);
+    await waitForRunStatus(request, sub, pipelineId, runId, ['completed'], 60_000);
+    return { pipelineId, runId, triggerId: triggerId!, firstId, secondId };
+  }
 
-    // ── Verify the execution log is present and collapsed ──
-    const execLog = page.getByTestId('execution-log');
-    await expect(execLog).toBeVisible();
+  test('a completed run’s lifecycle appears in the executor log', async ({ page, request }) => {
+    test.setTimeout(90_000);
 
-    // Collapsed height is 40px.
-    const collapsedHeight = await execLog.evaluate((el) => el.getBoundingClientRect().height);
-    expect(collapsedHeight).toBeLessThanOrEqual(42); // allow 2px tolerance for border
-
-    // ── Run the pipeline ──
-    const runBtn = page.getByTestId('run-button');
-    await expect(runBtn).toBeEnabled();
-    await runBtn.click();
-
-    // Wait for mock execution to produce events — at least one node transitions.
-    const transitionedNode = page.locator(
-      '[data-state="running"], [data-state="completed"], [data-state="failed"]'
-    ).first();
-    await expect(transitionedNode).toBeVisible({ timeout: 15_000 });
-
-    // Give MockExecutor a moment to emit more events and finish the run.
-    await page.waitForTimeout(2000);
-
-    // ── Expand the execution log ──
-    // The chevron button is the first button inside the log bar.
-    const expandBtn = execLog.locator('button').first();
-    await expandBtn.click();
-
-    // After expansion, height should increase from the collapsed 40px.
-    const expandedHeight = await execLog.evaluate((el) => el.getBoundingClientRect().height);
-    expect(expandedHeight).toBeGreaterThan(40);
-
-    // ── Assert lifecycle events appear as rows ──
-    const logRows = page.locator('[data-testid^="execution-log-row-"]');
-    const rowCount = await logRows.count();
-    expect(rowCount).toBeGreaterThan(0);
-
-    // Collect all event types from the visible rows.
-    const rowTexts = await logRows.allTextContents();
-
-    // pipeline.run.started and pipeline.step.started must appear.
-    const hasRunStarted = rowTexts.some((t) => t.includes('pipeline.run.started'));
-    const hasStepStarted = rowTexts.some((t) => t.includes('pipeline.step.started'));
-    expect(hasRunStarted).toBe(true);
-    expect(hasStepStarted).toBe(true);
-
-    // At least one terminal event (completed or failed at run or step level).
-    const hasTerminal = rowTexts.some(
-      (t) =>
-        t.includes('pipeline.run.completed') ||
-        t.includes('pipeline.run.failed') ||
-        t.includes('pipeline.step.completed') ||
-        t.includes('pipeline.step.failed'),
+    const { pipelineId, runId, firstId } = await runThreeStepPipeline(
+      page,
+      request,
+      'E2E Exec Log',
     );
-    expect(hasTerminal).toBe(true);
+
+    await page.goto(`/pipelines/${pipelineId}/runs/${runId}`);
+    await expect(page.getByTestId('pipeline-replay')).toBeVisible({ timeout: 20_000 });
+    await page.getByTestId('run-replay-tab-log').click();
+
+    const log = page.getByTestId('executor-log');
+    await expect(log).toBeVisible();
+    await expect(page.getByTestId('executor-log-timeline')).toBeVisible();
+
+    const rows = page.locator('[data-testid="executor-log-row"]');
+    await expect(rows.first()).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId('executor-log-empty')).toHaveCount(0);
+
+    const actions = await rows.evaluateAll((els) =>
+      els.map((e) => e.getAttribute('data-action') ?? ''),
+    );
+    // The run was triggered, steps started and completed, and the run finished.
+    expect(actions).toContain('pipeline.trigger');
+    expect(actions).toContain('pipeline.step.started');
+    expect(actions).toContain('pipeline.step.completed');
+    expect(actions.some((a) => /^pipeline\.run\./.test(a))).toBe(true);
+    // Two action nodes ran, so there are at least two of each step event.
+    expect(actions.filter((a) => a === 'pipeline.step.completed').length).toBeGreaterThanOrEqual(2);
+
+    // Rows are attributed to the steps they describe.
+    const stepIds = await page
+      .getByTestId('executor-log-stepid')
+      .evaluateAll((els) => els.map((e) => e.textContent ?? ''));
+    expect(stepIds.join(' ')).toContain(firstId.slice(0, 14));
+
+    // Newest first — the trigger is the oldest event, so it is last.
+    expect(actions[actions.length - 1]).toBe('pipeline.trigger');
   });
 
-  // --------------------------------------------------------------------------
-  // Event filtering via the dropdown
-  // --------------------------------------------------------------------------
-  test('event filter dropdown restricts visible log rows', async ({ page }) => {
-    test.setTimeout(60_000);
+  test('the action chips and actor box narrow the timeline', async ({ page, request }) => {
+    test.setTimeout(90_000);
 
-    // Bootstrap pipeline, publish, and run.
-    await page.goto('/pipelines');
-    await page.getByTestId('new-pipeline-btn').click();
-    await page.getByTestId('new-pipeline-name').fill('E2E Filter Log');
-    await page.getByTestId('new-pipeline-confirm').click();
-    await expect(page.getByTestId('pipeline-editor')).toBeVisible();
+    const { pipelineId, runId } = await runThreeStepPipeline(page, request, 'E2E Exec Log Filter');
 
-    const llmId = await insertNodeViaBridge(page, 'llm');
-    const triggerId = await findNodeIdByType(page, 'trigger');
-    if (!triggerId) throw new Error('Trigger node not present');
-    await connectViaBridge(page, triggerId, llmId);
+    await page.goto(`/pipelines/${pipelineId}/runs/${runId}`);
+    await expect(page.getByTestId('pipeline-replay')).toBeVisible({ timeout: 20_000 });
+    await page.getByTestId('run-replay-tab-log').click();
 
-    await updateNodeDataViaBridge(page, llmId, {
-      provider: 'mock',
-      model: 'mock-model',
-      systemPrompt: 'You are helpful.',
-      userPromptTemplate: 'Say hello.',
-    });
+    const rows = page.locator('[data-testid="executor-log-row"]');
+    await expect(rows.first()).toBeVisible({ timeout: 20_000 });
+    const total = await rows.count();
+    expect(total).toBeGreaterThan(2);
 
-    await publishPipeline(page);
-
-    await page.getByTestId('run-button').click();
-
-    // Wait for execution to produce events.
-    await page.locator(
-      '[data-state="running"], [data-state="completed"], [data-state="failed"]'
-    ).first().waitFor({ timeout: 15_000 });
-    await page.waitForTimeout(2000);
-
-    // Expand the log.
-    const execLog = page.getByTestId('execution-log');
-    const expandBtn = execLog.locator('button').first();
-    await expandBtn.click();
-
-    const logRows = page.locator('[data-testid^="execution-log-row-"]');
-    const allRowCount = await logRows.count();
-    expect(allRowCount).toBeGreaterThan(0);
-
-    // ── Switch filter to "Lifecycle" ──
-    // The filter dropdown button shows "All ▾" by default.
-    const filterBtn = execLog.locator('button', { hasText: /All/ });
-    await filterBtn.click();
-
-    // The dropdown renders filter options as buttons.
-    const lifecycleOption = page.getByRole('button', { name: /^Lifecycle$/ });
-    await expect(lifecycleOption).toBeVisible();
-    await lifecycleOption.click();
-
-    // After filtering to Lifecycle, all visible rows should contain lifecycle
-    // event types (pipeline.run.*, pipeline.step.started/completed/skipped/cancelled).
-    const filteredTexts = await logRows.allTextContents();
-    for (const text of filteredTexts) {
-      const isLifecycle =
-        text.includes('pipeline.run.') ||
-        text.includes('pipeline.step.started') ||
-        text.includes('pipeline.step.completed') ||
-        text.includes('pipeline.step.skipped') ||
-        text.includes('pipeline.step.cancelled') ||
-        text.includes('pipeline.step.failed');
-      expect(isLifecycle).toBe(true);
-    }
-
-    // ── Switch filter to "LLM" ──
-    const currentFilterBtn = execLog.locator('button', { hasText: /Lifecycle/ });
-    await currentFilterBtn.click();
-    const llmOption = page.getByRole('button', { name: /^LLM$/ });
-    await expect(llmOption).toBeVisible();
-    await llmOption.click();
-
-    const llmRowTexts = await logRows.allTextContents();
-    // LLM filter shows only pipeline.llm.* events.
-    for (const text of llmRowTexts) {
-      expect(text).toContain('pipeline.llm.');
-    }
-
-    // ── Switch back to "All" — row count should restore ──
-    const llmFilterBtn = execLog.locator('button', { hasText: /LLM/ });
-    await llmFilterBtn.click();
-    const allOption = page.getByRole('button', { name: /^All$/ });
-    await allOption.click();
-
-    const restoredCount = await logRows.count();
-    expect(restoredCount).toBe(allRowCount);
-  });
-
-  // --------------------------------------------------------------------------
-  // Autoscroll behavior — pinned by default, detaches on scroll-up
-  // --------------------------------------------------------------------------
-  test('execution log auto-scrolls to bottom and shows Jump to latest on scroll-up', async ({ page }) => {
-    test.setTimeout(60_000);
-
-    // Bootstrap pipeline, publish, and run.
-    await page.goto('/pipelines');
-    await page.getByTestId('new-pipeline-btn').click();
-    await page.getByTestId('new-pipeline-name').fill('E2E Autoscroll Log');
-    await page.getByTestId('new-pipeline-confirm').click();
-    await expect(page.getByTestId('pipeline-editor')).toBeVisible();
-
-    const llmId = await insertNodeViaBridge(page, 'llm');
-    const triggerId = await findNodeIdByType(page, 'trigger');
-    if (!triggerId) throw new Error('Trigger node not present');
-    await connectViaBridge(page, triggerId, llmId);
-
-    await updateNodeDataViaBridge(page, llmId, {
-      provider: 'mock',
-      model: 'mock-model',
-      systemPrompt: 'You are helpful.',
-      userPromptTemplate: 'Write a long essay about testing.',
-    });
-
-    await publishPipeline(page);
-
-    // Expand the log BEFORE running so we can observe autoscroll in action.
-    const execLog = page.getByTestId('execution-log');
-    const expandBtn = execLog.locator('button').first();
-    await expandBtn.click();
-
-    // Run the pipeline.
-    await page.getByTestId('run-button').click();
-
-    // Wait for events to accumulate.
-    const logRows = page.locator('[data-testid^="execution-log-row-"]');
-    await expect(logRows.first()).toBeVisible({ timeout: 15_000 });
-    await page.waitForTimeout(2000);
-
-    // The list container is the scrollable div inside the expanded log.
-    // By default the log is pinned to bottom (autoscroll).
-    // "Jump to latest" pill should NOT be visible when pinned.
-    const jumpPill = page.getByRole('button', { name: /Jump to latest/i });
-
-    // Only test scroll-detach when we have enough events to overflow.
-    const rowCount = await logRows.count();
-    if (rowCount >= 3) {
-      // Scroll the list container up to detach from autoscroll.
-      // The scrollable list is the sibling div after the bar inside the
-      // execution-log wrapper.
-      const scrollableList = execLog.locator('div').nth(1);
-      // Scroll to top to detach.
-      await scrollableList.evaluate((el) => {
-        el.scrollTop = 0;
-      });
-
-      // After scrolling up, the "Jump to latest" pill may appear if we're far
-      // enough from the bottom (distanceFromBottom > 8px).
-      // Give the scroll handler a tick to process.
-      await page.waitForTimeout(200);
-
-      // Check if the list is actually scrollable (content exceeds viewport).
-      const isScrollable = await scrollableList.evaluate(
-        (el) => el.scrollHeight > el.clientHeight + 16,
+    // "Steps" leaves only pipeline.step.* rows, and fewer than the full set.
+    const stepsChip = page.getByTestId('executor-log-chip-steps');
+    await stepsChip.click();
+    await expect(stepsChip).toHaveAttribute('aria-pressed', 'true');
+    await expect(async () => {
+      const shown = await rows.evaluateAll((els) =>
+        els.map((e) => e.getAttribute('data-action') ?? ''),
       );
+      expect(shown.length).toBeGreaterThan(0);
+      expect(shown.every((a) => a.startsWith('pipeline.step.'))).toBe(true);
+      expect(shown.length).toBeLessThan(total);
+    }).toPass({ timeout: 5_000 });
 
-      if (isScrollable) {
-        await expect(jumpPill).toBeVisible({ timeout: 2_000 });
+    // "Run lifecycle" instead leaves only pipeline.run.* / trigger rows.
+    await stepsChip.click();
+    const lifecycleChip = page.getByTestId('executor-log-chip-run-lifecycle');
+    await lifecycleChip.click();
+    await expect(async () => {
+      const shown = await rows.evaluateAll((els) =>
+        els.map((e) => e.getAttribute('data-action') ?? ''),
+      );
+      expect(shown.length).toBeGreaterThan(0);
+      expect(
+        shown.every((a) => a.startsWith('pipeline.run.') || a === 'pipeline.trigger'),
+      ).toBe(true);
+    }).toPass({ timeout: 5_000 });
 
-        // Click the pill — it should scroll back to bottom and disappear.
-        await jumpPill.click();
-        await expect(jumpPill).toBeHidden({ timeout: 2_000 });
-      }
-    }
+    // Clearing the chip restores every row.
+    await lifecycleChip.click();
+    await expect(rows).toHaveCount(total);
+
+    // An actor that matches nothing empties the timeline and says so — the
+    // filter really filters rather than merely re-rendering the same list.
+    await page.getByTestId('executor-log-actor-input').fill('nobody-by-this-name');
+    await expect(page.getByTestId('executor-log-no-matches')).toBeVisible({ timeout: 5_000 });
+    await expect(rows).toHaveCount(0);
+
+    await page.getByTestId('executor-log-actor-input').fill('');
+    await expect(rows).toHaveCount(total);
   });
 });

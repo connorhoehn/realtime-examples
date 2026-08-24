@@ -1,263 +1,223 @@
 import { test, expect } from '@playwright/test';
-import { insertNode, publishPipeline } from './helpers/pipelines';
+import {
+  connectNodes,
+  createPipeline,
+  expectNodeState,
+  findNodeIdByType,
+  insertNode,
+  publishPipeline,
+  readNodeState,
+  runPipeline,
+  tolerateBackendErrors,
+  updateNodeData,
+  useIsolatedIdentity,
+  waitForRealtime,
+  waitForRunStatus,
+} from './helpers/pipelines';
 
 // ----------------------------------------------------------------------------
 // E2E: Condition node branching
 //
-// Tests conditional logic in pipelines with true/false path execution. Verifies:
-//   1. Condition node with true-path input: only true branch executes
-//   2. False-branch nodes remain skipped/pending
-//   3. Condition node with false-path input: only false branch executes
-//   4. True-branch nodes remain skipped when condition is false
-//   5. Downstream nodes after branches execute correctly
+//   1. A condition that evaluates TRUE runs the `true` branch only
+//   2. A condition that evaluates FALSE runs the `false` branch only
+//   3. A node downstream of both branches still runs after the taken one
 //
-// Stable selectors (data-testid):
-//   pipeline-editor, config-panel, run-button
+// SPEC ROT REPAIRED (2026-08-24). Three stale assumptions, no product defect:
 //
-// Data attributes:
-//   [data-state="completed|skipped|pending"]
+//  a) THE EXPRESSIONS WERE NOT REAL. `1 === 1`, `1 === 2` and `true` are all
+//     outside the executor's grammar, which is
+//     `context.<path> === <string|number|boolean literal>`. An unsupported
+//     expression now FAILS the step deterministically rather than being
+//     guessed at, so these three tests were asking for branch outcomes the
+//     executor would never produce.
 //
-// Environment:
-//   - Vite dev server on http://localhost:5174
-//   - VITE_DEV_BYPASS_AUTH=true
-//   - Uses MockExecutor
+//  b) THE EXPRESSION WAS NEVER SET ANYWAY. It was typed into
+//     `configPanel.locator('textarea, input[type=text]').first()` behind
+//     `if (await field.isVisible())` — when that locator missed, the whole
+//     configuration step was silently skipped and the test ran an unconfigured
+//     condition node. The expression goes in through the dev bridge now, where
+//     a wrong field is a hard failure.
+//
+//  c) AN UNTAKEN BRANCH IS `idle`, NOT `skipped` OR `pending`. `pending` never
+//     reaches the canvas, and `skipped` is what cancelling a run marks its
+//     un-started steps — neither describes a branch the condition simply did
+//     not choose. Combined with reading `data-state` off the React Flow
+//     wrapper (which never carries it — the BaseNode card inside does), the
+//     old `expect(['skipped','pending']).toContain(state)` was comparing
+//     against `null` and could never fail.
+//
+// HOW A TRUE BRANCH IS PRODUCED. A manual run from the toolbar sends no
+// payload, so any `context.x === …` comparison is deterministically false —
+// which is exactly what test 2 uses. To get a genuine TRUE, the pipeline has
+// to declare a trigger input: a `{{context.branch}}` reference in a transform
+// expression makes the editor prompt for `branch` before running
+// (extractTriggerInputKeys, PipelineEditorPage.tsx:121), and the submitted
+// value lands at `context.trigger.branch`
+// (handleTriggerInputSubmit, PipelineEditorPage.tsx:1004).
 // ----------------------------------------------------------------------------
 
 test.describe('Condition Node Branching', () => {
-  test.beforeEach(async ({ page }) => {
-    page.on('pageerror', (err) => {
-      if (/WebSocket|fetch|NetworkError|Failed to fetch/i.test(err.message)) return;
-      console.warn('[e2e/pipeline-condition-branching] pageerror:', err.message);
-    });
+  let sub: string;
 
-    await page.goto('/');
-    await page.evaluate(() => {
-      const keys: string[] = [];
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (k && (k === 'ws_pipelines_v1_index' || k.startsWith('ws_pipelines_v1:'))) {
-          keys.push(k);
-        }
-      }
-      keys.forEach((k) => localStorage.removeItem(k));
-    });
+  test.beforeEach(async ({ page }, testInfo) => {
+    tolerateBackendErrors(page, 'pipeline-condition-branching');
+    sub = await useIsolatedIdentity(page, testInfo.title);
   });
 
-  test('condition true: true-branch executes, false-branch skipped', async ({ page }) => {
+  const notifyAction = {
+    type: 'action',
+    actionType: 'notify',
+    config: { channel: 'general', message: 'e2e' },
+  };
+
+  test('condition true: true-branch executes, false-branch stays idle', async ({
+    page,
+    request,
+  }) => {
     test.setTimeout(90_000);
 
-    // Create pipeline: trigger → condition → [true: action1, false: action2]
-    await page.goto('/pipelines');
-    await page.getByTestId('new-pipeline-btn').click();
-    await page.getByTestId('new-pipeline-name').fill('Condition True Test');
-    await page.getByTestId('new-pipeline-confirm').click();
+    const { id: pipelineId } = await createPipeline(page, 'E2E Condition True');
 
-    await expect(page.getByTestId('pipeline-editor')).toBeVisible();
-    await page.waitForFunction(() => Boolean((window as any).__pipelineEditor));
-
-    // Insert nodes
+    const triggerId = await findNodeIdByType(page, 'trigger');
     const conditionId = await insertNode(page, 'condition');
-    const action1Id = await insertNode(page, 'action');
-    const action2Id = await insertNode(page, 'action');
-    const triggerId = await page.evaluate(() => (window as any).__pipelineEditor.findNodeIdByType('trigger'));
+    const trueBranchId = await insertNode(page, 'action');
+    const falseBranchId = await insertNode(page, 'action');
+    // Declares the `branch` trigger input, which is what makes a TRUE
+    // comparison reachable from a toolbar run at all.
+    const inputDeclaringId = await insertNode(page, 'transform');
 
-    // Connect: trigger → condition
-    await page.evaluate(({ s, t }) => (window as any).__pipelineEditor.connect(s, t), { s: triggerId, t: conditionId });
+    await connectNodes(page, triggerId!, inputDeclaringId);
+    await connectNodes(page, inputDeclaringId, conditionId);
+    await connectNodes(page, conditionId, trueBranchId, { sourceHandle: 'true' });
+    await connectNodes(page, conditionId, falseBranchId, { sourceHandle: 'false' });
 
-    // Connect: condition --true--> action1
-    await page.evaluate(({ s, t }) => (window as any).__pipelineEditor.connect(s, t, { sourceHandle: 'true' }), {
-      s: conditionId,
-      t: action1Id,
+    await updateNodeData(page, inputDeclaringId, {
+      type: 'transform',
+      expression: '{{context.branch}}',
     });
-
-    // Connect: condition --false--> action2
-    await page.evaluate(({ s, t }) => (window as any).__pipelineEditor.connect(s, t, { sourceHandle: 'false' }), {
-      s: conditionId,
-      t: action2Id,
+    await updateNodeData(page, conditionId, {
+      type: 'condition',
+      expression: "context.trigger.branch === 'yes'",
     });
+    await updateNodeData(page, trueBranchId, notifyAction);
+    await updateNodeData(page, falseBranchId, notifyAction);
 
-    // Configure condition node with expression that evaluates to true
-    const conditionNode = page.locator(`.react-flow__node[data-id="${conditionId}"]`);
-    await conditionNode.click();
-
-    const configPanel = page.getByTestId('config-panel');
-    await expect(configPanel).toBeVisible();
-
-    // Set condition expression to always true (e.g., "1 === 1" or "true")
-    const expressionField = configPanel.locator('textarea, input[type="text"], [contenteditable="true"]').filter({ hasText: /expression|condition/i }).first();
-    if (await expressionField.isVisible().catch(() => false)) {
-      await expressionField.fill('1 === 1');
-    } else {
-      // Try any text input
-      const anyInput = configPanel.locator('textarea, input[type="text"], [contenteditable="true"]').first();
-      if (await anyInput.isVisible().catch(() => false)) {
-        await anyInput.fill('1 === 1');
-      }
-    }
-
-    // Publish
     await publishPipeline(page);
 
-    // Run
+    // The Run button opens the trigger-inputs modal because the definition
+    // references `{{context.branch}}`. Wait for the socket first — step events
+    // reach the canvas over it and a run started before it attaches leaves
+    // every node at `idle`.
+    await waitForRealtime(page);
     await page.getByTestId('run-button').click();
+    const modal = page.getByRole('dialog').filter({ hasText: 'Trigger inputs' });
+    await expect(modal).toBeVisible({ timeout: 10_000 });
+    await modal.locator('textarea').first().fill('yes');
+    await modal.getByRole('button', { name: 'Run', exact: true }).click();
 
-    // Wait for execution to complete
-    await page.waitForFunction(
-      ({ cond, a1, a2 }) => {
-        const condNode = document.querySelector(`[data-id="${cond}"]`);
-        const a1Node = document.querySelector(`[data-id="${a1}"]`);
-        const a2Node = document.querySelector(`[data-id="${a2}"]`);
-        return (
-          condNode?.getAttribute('data-state') === 'completed' &&
-          a1Node?.getAttribute('data-state') === 'completed' &&
-          (a2Node?.getAttribute('data-state') === 'skipped' || a2Node?.getAttribute('data-state') === 'pending')
-        );
-      },
-      { conditionId, action1Id, action2Id },
-      { timeout: 60_000 },
-    );
+    await expectNodeState(page, trueBranchId, ['completed'], 40_000);
+    await expectNodeState(page, conditionId, ['completed'], 10_000);
+    expect(
+      await readNodeState(page, falseBranchId),
+      'the untaken branch must stay idle',
+    ).toBe('idle');
 
-    // Verify: condition completed, true-branch (action1) completed, false-branch (action2) skipped
-    const condNode = page.locator(`[data-id="${conditionId}"]`);
-    const a1Node = page.locator(`[data-id="${action1Id}"]`);
-    const a2Node = page.locator(`[data-id="${action2Id}"]`);
-
-    await expect(condNode).toHaveAttribute('data-state', 'completed');
-    await expect(a1Node).toHaveAttribute('data-state', 'completed');
-
-    const a2State = await a2Node.getAttribute('data-state');
-    expect(['skipped', 'pending']).toContain(a2State);
-
-    await page.screenshot({ path: 'test-results/condition-true-branch.png', fullPage: true });
+    // The server's record, not just the canvas: only the taken branch has a step.
+    const runs = await waitForRunStatusForPipeline(request, sub, pipelineId);
+    expect(Object.keys(runs.steps)).toContain(trueBranchId);
+    expect(Object.keys(runs.steps)).not.toContain(falseBranchId);
   });
 
-  test('condition false: false-branch executes, true-branch skipped', async ({ page }) => {
+  test('condition false: false-branch executes, true-branch stays idle', async ({
+    page,
+    request,
+  }) => {
     test.setTimeout(90_000);
 
-    // Create pipeline with same structure
-    await page.goto('/pipelines');
-    await page.getByTestId('new-pipeline-btn').click();
-    await page.getByTestId('new-pipeline-name').fill('Condition False Test');
-    await page.getByTestId('new-pipeline-confirm').click();
+    const { id: pipelineId } = await createPipeline(page, 'E2E Condition False');
 
-    await expect(page.getByTestId('pipeline-editor')).toBeVisible();
-    await page.waitForFunction(() => Boolean((window as any).__pipelineEditor));
-
+    const triggerId = await findNodeIdByType(page, 'trigger');
     const conditionId = await insertNode(page, 'condition');
-    const action1Id = await insertNode(page, 'action');
-    const action2Id = await insertNode(page, 'action');
-    const triggerId = await page.evaluate(() => (window as any).__pipelineEditor.findNodeIdByType('trigger'));
+    const trueBranchId = await insertNode(page, 'action');
+    const falseBranchId = await insertNode(page, 'action');
 
-    await page.evaluate(({ s, t }) => (window as any).__pipelineEditor.connect(s, t), { s: triggerId, t: conditionId });
-    await page.evaluate(({ s, t }) => (window as any).__pipelineEditor.connect(s, t, { sourceHandle: 'true' }), {
-      s: conditionId,
-      t: action1Id,
+    await connectNodes(page, triggerId!, conditionId);
+    await connectNodes(page, conditionId, trueBranchId, { sourceHandle: 'true' });
+    await connectNodes(page, conditionId, falseBranchId, { sourceHandle: 'false' });
+
+    // No trigger payload on a manual run, so `context.branch` is undefined and
+    // the comparison is deterministically false — a real evaluation, not a guess.
+    await updateNodeData(page, conditionId, {
+      type: 'condition',
+      expression: "context.branch === 'yes'",
     });
-    await page.evaluate(({ s, t }) => (window as any).__pipelineEditor.connect(s, t, { sourceHandle: 'false' }), {
-      s: conditionId,
-      t: action2Id,
-    });
+    await updateNodeData(page, trueBranchId, notifyAction);
+    await updateNodeData(page, falseBranchId, notifyAction);
 
-    // Configure condition to false
-    const conditionNode = page.locator(`.react-flow__node[data-id="${conditionId}"]`);
-    await conditionNode.click();
-
-    const configPanel = page.getByTestId('config-panel');
-    const expressionField = configPanel.locator('textarea, input[type="text"], [contenteditable="true"]').first();
-    if (await expressionField.isVisible().catch(() => false)) {
-      await expressionField.fill('1 === 2'); // Always false
-    }
-
-    // Publish and run
     await publishPipeline(page);
-    await page.getByTestId('run-button').click();
+    const runId = await runPipeline(page, request, sub, pipelineId);
 
-    // Wait for execution
-    await page.waitForFunction(
-      ({ cond, a1, a2 }) => {
-        const condNode = document.querySelector(`[data-id="${cond}"]`);
-        const a1Node = document.querySelector(`[data-id="${a1}"]`);
-        const a2Node = document.querySelector(`[data-id="${a2}"]`);
-        return (
-          condNode?.getAttribute('data-state') === 'completed' &&
-          (a1Node?.getAttribute('data-state') === 'skipped' || a1Node?.getAttribute('data-state') === 'pending') &&
-          a2Node?.getAttribute('data-state') === 'completed'
-        );
-      },
-      { conditionId, action1Id, action2Id },
-      { timeout: 60_000 },
+    await expectNodeState(page, falseBranchId, ['completed'], 40_000);
+    await expectNodeState(page, conditionId, ['completed'], 10_000);
+    expect(await readNodeState(page, trueBranchId), 'the untaken branch must stay idle').toBe(
+      'idle',
     );
 
-    // Verify: condition completed, false-branch (action2) completed, true-branch (action1) skipped
-    const condNode = page.locator(`[data-id="${conditionId}"]`);
-    const a1Node = page.locator(`[data-id="${action1Id}"]`);
-    const a2Node = page.locator(`[data-id="${action2Id}"]`);
-
-    await expect(condNode).toHaveAttribute('data-state', 'completed');
-    await expect(a2Node).toHaveAttribute('data-state', 'completed');
-
-    const a1State = await a1Node.getAttribute('data-state');
-    expect(['skipped', 'pending']).toContain(a1State);
-
-    await page.screenshot({ path: 'test-results/condition-false-branch.png', fullPage: true });
+    const run = await waitForRunStatus(request, sub, pipelineId, runId, ['completed'], 40_000);
+    const steps = run.steps as Record<string, unknown>;
+    expect(Object.keys(steps)).toContain(falseBranchId);
+    expect(Object.keys(steps)).not.toContain(trueBranchId);
   });
 
-  test('downstream nodes after branches execute correctly', async ({ page }) => {
+  test('a node downstream of both branches runs after the taken branch', async ({
+    page,
+    request,
+  }) => {
     test.setTimeout(90_000);
 
-    // Create pipeline: trigger → condition → [true: action1, false: action2] → joinAction
-    await page.goto('/pipelines');
-    await page.getByTestId('new-pipeline-btn').click();
-    await page.getByTestId('new-pipeline-name').fill('Condition Downstream Test');
-    await page.getByTestId('new-pipeline-confirm').click();
+    const { id: pipelineId } = await createPipeline(page, 'E2E Condition Downstream');
 
-    await expect(page.getByTestId('pipeline-editor')).toBeVisible();
-    await page.waitForFunction(() => Boolean((window as any).__pipelineEditor));
-
+    const triggerId = await findNodeIdByType(page, 'trigger');
     const conditionId = await insertNode(page, 'condition');
-    const action1Id = await insertNode(page, 'action');
-    const action2Id = await insertNode(page, 'action');
-    const joinActionId = await insertNode(page, 'action');
-    const triggerId = await page.evaluate(() => (window as any).__pipelineEditor.findNodeIdByType('trigger'));
+    const trueBranchId = await insertNode(page, 'action');
+    const falseBranchId = await insertNode(page, 'action');
+    const downstreamId = await insertNode(page, 'action');
 
-    await page.evaluate(({ s, t }) => (window as any).__pipelineEditor.connect(s, t), { s: triggerId, t: conditionId });
-    await page.evaluate(({ s, t }) => (window as any).__pipelineEditor.connect(s, t, { sourceHandle: 'true' }), {
-      s: conditionId,
-      t: action1Id,
+    await connectNodes(page, triggerId!, conditionId);
+    await connectNodes(page, conditionId, trueBranchId, { sourceHandle: 'true' });
+    await connectNodes(page, conditionId, falseBranchId, { sourceHandle: 'false' });
+    await connectNodes(page, trueBranchId, downstreamId);
+    await connectNodes(page, falseBranchId, downstreamId);
+
+    await updateNodeData(page, conditionId, {
+      type: 'condition',
+      expression: "context.branch === 'yes'",
     });
-    await page.evaluate(({ s, t }) => (window as any).__pipelineEditor.connect(s, t, { sourceHandle: 'false' }), {
-      s: conditionId,
-      t: action2Id,
-    });
-
-    // Connect both branches to joinAction
-    await page.evaluate(({ s, t }) => (window as any).__pipelineEditor.connect(s, t), { s: action1Id, t: joinActionId });
-    await page.evaluate(({ s, t }) => (window as any).__pipelineEditor.connect(s, t), { s: action2Id, t: joinActionId });
-
-    // Configure condition to true
-    const conditionNode = page.locator(`.react-flow__node[data-id="${conditionId}"]`);
-    await conditionNode.click();
-    const expressionField = page.getByTestId('config-panel').locator('textarea, input, [contenteditable="true"]').first();
-    if (await expressionField.isVisible().catch(() => false)) {
-      await expressionField.fill('true');
+    for (const id of [trueBranchId, falseBranchId, downstreamId]) {
+      await updateNodeData(page, id, notifyAction);
     }
 
-    // Publish and run
     await publishPipeline(page);
-    await page.getByTestId('run-button').click();
+    const runId = await runPipeline(page, request, sub, pipelineId);
 
-    // Wait for execution - joinAction should execute after true branch completes
-    await page.waitForFunction(
-      ({ join }) => {
-        const joinNode = document.querySelector(`[data-id="${join}"]`);
-        return joinNode?.getAttribute('data-state') === 'completed';
-      },
-      { joinActionId },
-      { timeout: 60_000 },
-    );
+    // The false branch is taken; the node after it still runs.
+    await expectNodeState(page, downstreamId, ['completed'], 40_000);
+    expect(await readNodeState(page, falseBranchId)).toBe('completed');
+    expect(await readNodeState(page, trueBranchId), 'untaken branch').toBe('idle');
 
-    // Verify downstream node executed
-    const joinNode = page.locator(`[data-id="${joinActionId}"]`);
-    await expect(joinNode).toHaveAttribute('data-state', 'completed');
+    const run = await waitForRunStatus(request, sub, pipelineId, runId, ['completed'], 40_000);
+    expect(Object.keys(run.steps as Record<string, unknown>)).toContain(downstreamId);
   });
 });
+
+/** Latest run for a pipeline, once it has settled. */
+async function waitForRunStatusForPipeline(
+  request: Parameters<typeof waitForRunStatus>[0],
+  sub: string,
+  pipelineId: string,
+): Promise<{ steps: Record<string, unknown> }> {
+  const { waitForRuns } = await import('./helpers/pipelines');
+  const runs = await waitForRuns(request, sub, pipelineId, 1, 30_000);
+  const run = await waitForRunStatus(request, sub, pipelineId, runs[0].id, ['completed'], 40_000);
+  return { steps: run.steps as Record<string, unknown> };
+}
