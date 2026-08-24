@@ -13,8 +13,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { useParams, useNavigate, Navigate } from 'react-router';
-import { loadPipeline } from './persistence/pipelineStorage';
+import { loadPipeline } from './persistence/pipelineStorageRemote';
+import { loadPipeline as loadPipelineLocal } from './persistence/pipelineStorage';
 import { listRuns } from './persistence/runHistory';
+import { listPipelineRuns } from '../../api/pipelineRuns';
 import {
   aggregateCost,
   costByNode,
@@ -22,6 +24,7 @@ import {
   type NodeCostRow,
 } from './cost/llmPricing';
 import EmptyState from '../shared/EmptyState';
+import SkeletonCard from '../shared/SkeletonCard';
 import { BarChart, LineChart, type LineSeries } from '../shared/Chart';
 import { colors } from '../../constants/styles';
 import type { PipelineDefinition, PipelineRun, StepExecution } from '../../types/pipeline';
@@ -336,6 +339,8 @@ const chartTitleStyle: CSSProperties = {
 
 type RangeSel = '10' | '50' | 'all';
 
+const MAX_RUNS_PER_PIPELINE = Number(import.meta.env.VITE_MAX_RUNS_PER_PIPELINE) || 20;
+
 export default function PipelineStatsPage() {
   const { pipelineId } = useParams<{ pipelineId: string }>();
   const navigate = useNavigate();
@@ -343,11 +348,53 @@ export default function PipelineStatsPage() {
   const [def, setDef] = useState<PipelineDefinition | null>(null);
   const [runs, setRuns] = useState<PipelineRun[]>([]);
   const [range, setRange] = useState<RangeSel>('50');
+  const [loadState, setLoadState] = useState<'loading' | 'ready' | 'missing'>('loading');
 
+  // Same contract as PipelineRunsPage: the API is the source of truth for
+  // BOTH the definition and the runs, and localStorage is only an
+  // offline/optimistic fallback. Reading locally first meant a fresh browser
+  // — cold cache, data sitting on the server — was told the pipeline did not
+  // exist. "Pipeline not found" must mean the server said so.
   useEffect(() => {
     if (!pipelineId) return;
-    setDef(loadPipeline(pipelineId));
-    setRuns(listRuns(pipelineId));
+    let cancelled = false;
+    setLoadState('loading');
+
+    void (async () => {
+      try {
+        const remoteDef = await loadPipeline(pipelineId);
+        if (cancelled) return;
+        if (!remoteDef) {
+          setDef(null);
+          setRuns([]);
+          setLoadState('missing');
+          return;
+        }
+        setDef(remoteDef);
+
+        // listPipelineRuns swallows transport errors and yields []; an empty
+        // server answer falls back to the editor's optimistic cache, never
+        // the other way round.
+        const { runs: remoteRuns } = await listPipelineRuns(pipelineId, {
+          limit: MAX_RUNS_PER_PIPELINE,
+        });
+        if (cancelled) return;
+        setRuns(remoteRuns.length > 0 ? remoteRuns : listRuns(pipelineId));
+        setLoadState('ready');
+      } catch {
+        if (cancelled) return;
+        // Reachable server that refused (429/4xx), or a dead network with no
+        // cache. Show whatever is cached rather than claiming it is gone.
+        const cached = loadPipelineLocal(pipelineId);
+        setDef(cached);
+        setRuns(cached ? listRuns(pipelineId) : []);
+        setLoadState(cached ? 'ready' : 'missing');
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
   }, [pipelineId]);
 
   const visibleRuns = useMemo(() => {
@@ -381,6 +428,14 @@ export default function PipelineStatsPage() {
   );
 
   if (!pipelineId) return <Navigate to="/pipelines" replace />;
+  if (loadState === 'loading') {
+    return (
+      <div style={{ padding: 32 }} data-testid="pipeline-stats-loading">
+        <SkeletonCard height={32} />
+        <SkeletonCard height={48} />
+      </div>
+    );
+  }
   if (!def) {
     return (
       <div style={{ padding: 32 }}>
