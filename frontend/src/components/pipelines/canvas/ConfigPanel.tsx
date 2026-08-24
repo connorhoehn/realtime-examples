@@ -28,6 +28,7 @@ import { PipelineRunsContext } from '../context/PipelineRunsContext';
 import { formatDuration } from '../utils/formatTime';
 import TriggerConfig from '../nodes/trigger/TriggerConfig';
 import LLMConfig from '../nodes/llm/LLMConfig';
+import AgentConfig from '../nodes/agent/AgentConfig';
 import TransformConfig from '../nodes/transform/TransformConfig';
 import ConditionConfig from '../nodes/condition/ConditionConfig';
 import ActionConfig from '../nodes/action/ActionConfig';
@@ -78,6 +79,11 @@ const TYPE_META: Record<NodeType, { icon: string; name: string; docs: string }> 
     icon: '🧠',
     name: 'LLM',
     docs: 'Calls an LLM model with a system + user prompt. Supports variable substitution from pipeline context (e.g. {{context.document.body}}).',
+  },
+  agent: {
+    icon: '🤖',
+    name: 'Agent',
+    docs: 'Runs a real Claude agent loop — multiple turns with tool use — instead of a single completion. Tools are DEFAULT-DENY: with an empty allowlist the agent gets no tools at all and the step is just an expensive LLM call. Bounded by maxTurns and timeoutMs; a breach fails the step rather than hanging.',
   },
   transform: {
     icon: '🔧',
@@ -414,6 +420,7 @@ type AnyConfig = (props: {
 const CONFIGS: Record<NodeType, AnyConfig> = {
   trigger: TriggerConfig as unknown as AnyConfig,
   llm: LLMConfig as unknown as AnyConfig,
+  agent: AgentConfig as unknown as AnyConfig,
   transform: TransformConfig as unknown as AnyConfig,
   condition: ConditionConfig as unknown as AnyConfig,
   action: ActionConfig as unknown as AnyConfig,

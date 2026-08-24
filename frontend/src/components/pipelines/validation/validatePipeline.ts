@@ -5,6 +5,7 @@
 // No side effects, no React — callable from hooks or tests.
 
 import type {
+  AgentNodeData,
   ApprovalNodeData,
   ActionNodeData,
   ConditionNodeData,
@@ -70,6 +71,7 @@ export function validatePipeline(def: PipelineDefinition): ValidationResult {
   warnings.push(...lintScheduledDraft(def));
   warnings.push(...lintUnreachableAfterConditionFalse(def));
   warnings.push(...lintForkWithoutMatchingJoin(def));
+  warnings.push(...lintAgentNoTools(def));
 
   return {
     errors,
@@ -160,6 +162,9 @@ function checkNodeConfigs(nodes: PipelineNode[], errors: ValidationIssue[]): voi
     switch (node.data.type) {
       case 'llm':
         checkLLM(node.id, node.data, errors);
+        break;
+      case 'agent':
+        checkAgent(node.id, node.data, errors);
         break;
       case 'transform':
         checkTransform(node.id, node.data, errors);
@@ -261,6 +266,39 @@ function checkLLM(nodeId: string, data: LLMNodeData, errors: ValidationIssue[]):
   }
   if (!data.userPromptTemplate || !data.userPromptTemplate.trim()) {
     missingConfig(errors, nodeId, 'userPromptTemplate');
+  }
+}
+
+/**
+ * Agent nodes. `prompt` is the only required field — everything else has a
+ * server-side default (see the agent-step contract). An empty prompt raises
+ * MISSING_CONFIG exactly the way an empty LLM userPromptTemplate does.
+ *
+ * `allowedTools` is deliberately NOT required: absent/empty is a legal,
+ * default-deny configuration. It draws a warning instead (checkTooless-
+ * AgentStep, below) because the step still runs — just without tools.
+ */
+function checkAgent(nodeId: string, data: AgentNodeData, errors: ValidationIssue[]): void {
+  if (!data.prompt || !data.prompt.trim()) {
+    missingConfig(errors, nodeId, 'prompt');
+  }
+  if (data.maxTurns != null && (!Number.isInteger(data.maxTurns) || data.maxTurns < 1)) {
+    errors.push({
+      code: 'MISSING_CONFIG',
+      severity: 'error',
+      message: 'maxTurns must be a whole number of at least 1.',
+      nodeId,
+      field: 'maxTurns',
+    });
+  }
+  if (data.timeoutMs != null && (!Number.isFinite(data.timeoutMs) || data.timeoutMs < 1000)) {
+    errors.push({
+      code: 'MISSING_CONFIG',
+      severity: 'error',
+      message: 'timeoutMs must be at least 1000ms.',
+      nodeId,
+      field: 'timeoutMs',
+    });
   }
 }
 
@@ -706,6 +744,8 @@ function nodeLabel(node: PipelineNode): string {
   switch (node.data.type) {
     case 'llm':
       return node.data.model || 'llm';
+    case 'agent':
+      return node.data.model || 'agent';
     case 'trigger':
       return node.data.triggerType || 'trigger';
     case 'action':
@@ -814,7 +854,7 @@ function lintNoErrorHandler(def: PipelineDefinition): ValidationIssue[] {
   }
 
   for (const node of def.nodes) {
-    if (node.data.type !== 'llm' && node.data.type !== 'action') continue;
+    if (node.data.type !== 'llm' && node.data.type !== 'action' && node.data.type !== 'agent') continue;
     const hasErrorEdge = def.edges.some(
       (e) => e.source === node.id && e.sourceHandle === 'error',
     );
@@ -846,6 +886,32 @@ function lintLLMNoMaxTokens(def: PipelineDefinition): ValidationIssue[] {
         message: `LLM node '${nodeLabel(node)}' has no maxTokens — responses could run long / expensive.`,
         nodeId: node.id,
         field: 'maxTokens',
+      });
+    }
+  }
+  return issues;
+}
+
+/**
+ * AGENT_NO_TOOLS — an agent node whose allowlist is absent or empty.
+ *
+ * This is NOT an error: default-deny is the contract, and an author may
+ * legitimately want a bounded multi-turn loop with no tool access. But it
+ * is the single most likely way to accidentally pay agent prices for llm
+ * behaviour, so the editor says it out loud.
+ */
+function lintAgentNoTools(def: PipelineDefinition): ValidationIssue[] {
+  const issues: ValidationIssue[] = [];
+  for (const node of def.nodes) {
+    if (node.data.type !== 'agent') continue;
+    const tools = node.data.allowedTools;
+    if (!Array.isArray(tools) || tools.length === 0) {
+      issues.push({
+        code: 'AGENT_NO_TOOLS',
+        severity: 'warning',
+        message: `Agent '${nodeLabel(node)}' has no allowed tools — it will run with no tools at all, which is just an expensive LLM step.`,
+        nodeId: node.id,
+        field: 'allowedTools',
       });
     }
   }

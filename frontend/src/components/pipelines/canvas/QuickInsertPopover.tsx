@@ -52,6 +52,7 @@ interface QuickInsertItem {
 const ITEMS: QuickInsertItem[] = [
   { type: 'trigger',   icon: '⚡', name: 'Trigger',   description: 'Starts the pipeline' },
   { type: 'llm',       icon: '🧠', name: 'LLM',       description: 'Call an LLM model' },
+  { type: 'agent',     icon: '🤖', name: 'Agent',     description: 'Run a Claude agent loop — multi-turn, tool use' },
   { type: 'transform', icon: '🔧', name: 'Transform', description: 'Reshape the context' },
   { type: 'condition', icon: '🔀', name: 'Condition', description: 'Branch on an expression' },
   { type: 'fork',      icon: '🍴', name: 'Fork',      description: 'Split into parallel branches' },

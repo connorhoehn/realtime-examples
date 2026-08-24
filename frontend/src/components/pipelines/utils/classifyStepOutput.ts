@@ -9,12 +9,26 @@
 // zod / runtime validators isn't justified. If a new shape is added,
 // extend the union here and add a test below.
 
-export type StepOutputKind = 'judgment' | 'vision' | 'unknown';
+export type StepOutputKind = 'judgment' | 'vision' | 'agent' | 'unknown';
 
 export function classifyStepOutput(
   output: Record<string, unknown> | undefined | null,
 ): StepOutputKind {
   if (!output) return 'unknown';
+
+  // AgentStepOutput — the `agent` node's persisted result (agent-step
+  // contract v1). Discriminated on `toolCalls` + `turns` + `text`, the
+  // three-field combination no other step output carries. Note `toolless`
+  // is NOT the discriminator: it is legitimately true on the outputs we
+  // most want to render honestly, so a toolless agent step must still
+  // classify as 'agent'.
+  if (
+    Array.isArray((output as { toolCalls?: unknown }).toolCalls) &&
+    typeof (output as { turns?: unknown }).turns === 'number' &&
+    typeof (output as { text?: unknown }).text === 'string'
+  ) {
+    return 'agent';
+  }
 
   // JudgmentResult — the discriminator is `judgmentId` + the per-criterion
   // array. (See platform-api/src/pipeline/judge/types.ts.)

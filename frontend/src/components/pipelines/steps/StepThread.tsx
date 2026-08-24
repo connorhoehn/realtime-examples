@@ -6,6 +6,8 @@ import { StepSection } from './StepSection';
 import { codeBlockStyle, proseBlockStyle, thStyle, tdStyle, eventChipStyle } from './stepStyles';
 import { classifyStepOutput } from '../utils/classifyStepOutput';
 import { imageDisplayUrl } from '../../../lib/imageUpload';
+import { AgentTraceSection } from './AgentTraceSection';
+import { isAgentStepOutput } from './agentTrace';
 
 export interface StepThreadProps {
   stepId: string;
@@ -290,6 +292,16 @@ export function StepThread({ stepId, step, index, nodeType, nodeConfig, onRetryF
                 {llmResponse ?? llmData?.response}
               </div>
             </StepSection>
+          ) : isAgentStepOutput(output) ? (
+            // `agent` steps get the tool-call waterfall + an honest header
+            // instead of a JSON dump — this is the first real trace data
+            // the project produces. See AgentTraceSection.
+            <AgentTraceSection
+              stepId={stepId}
+              output={output}
+              startedAt={step.startedAt}
+              completedAt={step.completedAt}
+            />
           ) : (() => {
             // image:vision-analyze pipelines deserve the structured
             // VisionResultViewer composite — caption + tags + extracted

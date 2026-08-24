@@ -66,6 +66,28 @@ const docsContent: Record<NodeType, ReactNode> = {
   ),
 
   // -------------------------------------------------------------------------
+  // Agent
+  // -------------------------------------------------------------------------
+  agent: (
+    <>
+      <h4>What it does</h4>
+      <p>Runs a real Claude agent loop — several turns, with tool use — rather than the single completion an <code>LLM</code> node performs.</p>
+
+      <h4>Tools are default-deny</h4>
+      <p>An empty <code>allowedTools</code> list grants the agent <strong>no tools at all</strong>. That is a legal configuration, but the loop then degenerates to one expensive completion and the step output is marked <code>toolless</code>. Tick tools deliberately, one at a time.</p>
+
+      <h4>Bounds</h4>
+      <p><code>maxTurns</code> (default 8) and <code>timeoutMs</code> (default 120000) are always enforced. On breach the step <em>fails</em> with <code>stopReason</code> set to <code>max_turns</code> or <code>timeout</code> — it never hangs, and the text it produced is partial.</p>
+
+      <h4>What you see afterwards</h4>
+      <p>The run detail renders every tool call as a waterfall — name, duration, and whether it succeeded — plus the turn count, token usage, and how the loop stopped.</p>
+
+      <h4>Errors</h4>
+      <p>The <code>error</code> handle routes downstream on failure, including bound breaches.</p>
+    </>
+  ),
+
+  // -------------------------------------------------------------------------
   // Transform
   // -------------------------------------------------------------------------
   transform: (

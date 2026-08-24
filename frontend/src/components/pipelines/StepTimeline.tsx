@@ -49,6 +49,7 @@ const IMAGE_GEN_LIGHT     = '#7dd3fc';
 const NODE_TYPE_COLORS: Record<NodeType, string> = {
   trigger:                '#6b7280', // gray
   llm:                    '#2563eb', // blue
+  agent:                  '#4f46e5', // indigo — model-backed like llm, but agentic
   transform:              '#16a34a', // green
   condition:              '#ca8a04', // yellow
   action:                 '#7c3aed', // purple
@@ -87,6 +88,7 @@ const NODE_TYPE_COLORS: Record<NodeType, string> = {
 const NODE_TYPE_COLORS_LIGHT: Record<NodeType, string> = {
   trigger:                '#d1d5db',
   llm:                    '#93c5fd',
+  agent:                  '#a5b4fc',
   transform:              '#86efac',
   condition:              '#fde047',
   action:                 '#c4b5fd',

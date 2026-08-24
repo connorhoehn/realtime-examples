@@ -25,6 +25,7 @@
 import {
   TriggerNode,
   LLMNode,
+  AgentNode,
   TransformNode,
   ConditionNode,
   ActionNode,
@@ -57,6 +58,7 @@ import {
 export {
   TriggerNode,
   LLMNode,
+  AgentNode,
   TransformNode,
   ConditionNode,
   ActionNode,
@@ -91,6 +93,7 @@ export { BaseNode, type NodeExecutionState } from '@connorhoehn/ui-components/pi
 export const nodeTypes = {
   trigger:                      TriggerNode,
   llm:                          LLMNode,
+  agent:                        AgentNode,
   transform:                    TransformNode,
   condition:                    ConditionNode,
   action:                       ActionNode,

@@ -18,6 +18,10 @@ import type { PipelineRunSummary } from './pipeline-contracts';
 export type NodeType =
   | 'trigger'
   | 'llm'
+  // Agentic step — a real Claude agent loop (multi-turn, tool use) run via
+  // `claude -p`. Distinct from `llm`, which is a single completion. See the
+  // shared agent-step contract v1 (AgentNodeData / AgentStepOutput below).
+  | 'agent'
   | 'transform'
   | 'condition'
   | 'action'
@@ -88,6 +92,74 @@ export interface LLMNodeData {
   maxTokens?: number;
   streaming: boolean;
   retryPolicy?: RetryPolicy;
+}
+
+// ---------------------------------------------------------------------------
+// Agent step — shared contract v1.
+//
+// Mirrors `agent-step-contract.md`, which platform-api (backend) and
+// distributed-core (executor) also code against. Keep the three in sync;
+// changing a field here without changing the contract file is drift.
+// ---------------------------------------------------------------------------
+
+/** Turn ceiling applied when the author leaves `maxTurns` unset. */
+export const AGENT_DEFAULT_MAX_TURNS = 8;
+/** Wall-clock ceiling applied when the author leaves `timeoutMs` unset. */
+export const AGENT_DEFAULT_TIMEOUT_MS = 120_000;
+
+export interface AgentNodeData {
+  type: 'agent';
+  /** The task. Supports the same {{ context.x }} interpolation as `llm`. */
+  prompt: string;
+  systemPrompt?: string;
+  /** Friendly alias ('sonnet' | 'opus' | 'haiku') or explicit id. */
+  model?: string;
+  /**
+   * Tools the agent may use. DEFAULT-DENY: absent or empty means the agent
+   * runs with NO tools and is equivalent to a plain `llm` step. Never widen
+   * this implicitly — the UI has to make the empty case legible, because a
+   * toolless agent step is just an expensive completion.
+   */
+  allowedTools?: string[];
+  /** Hard ceiling on agent turns. Default AGENT_DEFAULT_MAX_TURNS. */
+  maxTurns?: number;
+  /** Wall-clock ceiling for the whole step. Default AGENT_DEFAULT_TIMEOUT_MS. */
+  timeoutMs?: number;
+}
+
+/** One tool invocation inside an agent loop, as persisted on the step output. */
+export interface AgentToolCall {
+  name: string;
+  input?: unknown;
+  output?: unknown;
+  ok: boolean;
+  /** ISO timestamp. */
+  startedAt: string;
+  /** ISO timestamp; absent while the call is still in flight. */
+  endedAt?: string;
+  /** Present when `ok === false`. */
+  error?: string;
+}
+
+export type AgentStopReason =
+  | 'complete'
+  | 'max_turns'
+  | 'timeout'
+  | 'error'
+  | 'cancelled';
+
+/** `step.output` shape for an `agent` node. */
+export interface AgentStepOutput {
+  /** Final assistant text. */
+  text: string;
+  turns: number;
+  toolCalls: AgentToolCall[];
+  model: string;
+  tokensIn: number;
+  tokensOut: number;
+  stopReason: AgentStopReason;
+  /** True when the step ran with no tools allowed (see `allowedTools`). */
+  toolless: boolean;
 }
 
 export type TransformType = 'jsonpath' | 'template' | 'javascript';
@@ -624,6 +696,7 @@ export interface ImageSourceNodeData {
 export type NodeData =
   | TriggerNodeData
   | LLMNodeData
+  | AgentNodeData
   | TransformNodeData
   | ConditionNodeData
   | ActionNodeData
@@ -1265,7 +1338,13 @@ export type ValidationCode =
   | 'LOW_TEMPERATURE_NON_DETERMINISTIC_PROMPT'
   | 'NO_PUBLISHED_VERSION_BUT_TRIGGER_SCHEDULED'
   | 'UNREACHABLE_AFTER_CONDITION_FALSE'
-  | 'FORK_WITHOUT_MATCHING_JOIN';
+  | 'FORK_WITHOUT_MATCHING_JOIN'
+  /**
+   * An `agent` node with no `allowedTools`. Legal (default-deny is the
+   * contract) but worth saying out loud: with no tools the agent loop
+   * degenerates to a single expensive completion, so `llm` is cheaper.
+   */
+  | 'AGENT_NO_TOOLS';
 
 export interface ValidationIssue {
   code: ValidationCode;

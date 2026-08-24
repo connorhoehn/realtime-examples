@@ -27,6 +27,10 @@ import type {
   PipelineNode,
 } from '../../../types/pipeline';
 import {
+  AGENT_DEFAULT_MAX_TURNS,
+  AGENT_DEFAULT_TIMEOUT_MS,
+} from '../../../types/pipeline';
+import {
   savePipelinePositionsOnly,
 } from '../persistence/pipelineStorage';
 import {
@@ -104,6 +108,20 @@ function defaultNodeData(type: NodeType): NodeData {
         temperature: 0.7,
         maxTokens: 4096,
         streaming: true,
+      };
+    case 'agent':
+      // DEFAULT-DENY: `allowedTools` is deliberately an empty array, not a
+      // starter allowlist. A freshly-dropped agent node runs with no tools
+      // (i.e. degenerates to a plain completion) until the author opts in
+      // per tool — see the agent-step contract, non-negotiable #1.
+      return {
+        type: 'agent',
+        prompt: '',
+        systemPrompt: '',
+        model: 'sonnet',
+        allowedTools: [],
+        maxTurns: AGENT_DEFAULT_MAX_TURNS,
+        timeoutMs: AGENT_DEFAULT_TIMEOUT_MS,
       };
     case 'transform':
       return { type: 'transform', transformType: 'jsonpath', expression: '' };

@@ -14,6 +14,9 @@ import type { NodeType } from '../../../types/pipeline';
 const OUTPUT_HANDLES: Record<NodeType, readonly string[] | 'fork'> = {
   trigger: ['out'],
   llm: ['out', 'error'],
+  // Agent steps fail like LLM steps do — bounded-breach (max_turns/timeout)
+  // and hard errors both take the `error` path.
+  agent: ['out', 'error'],
   transform: ['out'],
   condition: ['true', 'false'],
   action: ['out', 'error'],
@@ -55,6 +58,7 @@ const OUTPUT_HANDLES: Record<NodeType, readonly string[] | 'fork'> = {
 const INPUT_HANDLES: Record<NodeType, readonly string[] | 'join' | null> = {
   trigger: null, // Trigger has no inputs — never a target
   llm: ['in'],
+  agent: ['in'],
   transform: ['in'],
   condition: ['in'],
   action: ['in'],
