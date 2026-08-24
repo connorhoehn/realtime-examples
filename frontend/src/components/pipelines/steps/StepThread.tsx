@@ -67,6 +67,13 @@ export function StepThread({ stepId, step, index, nodeType, nodeConfig, onRetryF
         onClick={() => setExpanded(!expanded)}
         aria-expanded={expanded}
         role="button"
+        // Stable handle for the disclosure. Without it a spec has to match
+        // this row by its text, and `getByRole('button', { name: /agent/i })`
+        // matches the SIDEBAR's pipeline link first whenever the pipeline's
+        // own name contains the word — clicking it navigates away and the
+        // step panel never opens, which reads as "the trace is broken".
+        data-testid={`step-row-${stepId}`}
+        data-node-type={nodeType}
         tabIndex={0}
         onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setExpanded(!expanded); } }}
         style={{

@@ -40,23 +40,29 @@ test.describe('agent step — a real run renders as a trace', () => {
   // A live agent loop is slower than a mocked one; it still must not hang.
   test.setTimeout(180_000);
 
-  // SKIPPED — the SERVER half of this passes; the UI half does not, and the
-  // cause is not yet identified. Established so far, against a real run:
-  //   * the agent genuinely used its tool — run detail returns
-  //     { text, turns: 2, toolCalls: [{name:'Read', ok:true}], toolless: false }
-  //   * that payload satisfies `isAgentStepOutput` (toolCalls array + numeric
-  //     turns + string text), so the duck-type seam is not the problem
-  //   * the run-detail route DOES render the agent step row (status,
-  //     duration, tokens) — so it has step data
-  //   * `agent-trace` never appears, i.e. StepThread is not taking the agent
-  //     branch for this step
-  // Ruled out: that the live-vs-fetched merge in PipelineRunReplayPage was
-  // discarding the fetched `output` (probed by preferring whichever side
-  // carries output — the spec still failed).
-  // Next step: instrument what StepThread actually receives as `output` for
-  // this step, rather than guessing at the layer above it.
-  // UN-SKIP when the agent trace renders for a real run.
-  test.skip('a tool-using agent run paints its tool call in run detail', async ({ page, request }) => {
+  // ROOT CAUSE, for the record — this was skipped as "the UI half does not
+  // work, cause unidentified", with the hypothesis that StepThread was not
+  // taking the agent branch. That hypothesis was wrong, and the evidence
+  // that looked like a broken trace was a selector fault in this file.
+  //
+  // The step row was addressed as
+  //     page.getByRole('button', { name: /agent/i }).first()
+  // The SIDEBAR lists the pipeline by name, and this spec's id begins
+  // "agent-live-", so that query matched the sidebar's pipeline link first.
+  // `.first()` clicked it, the browser navigated away from the run, and
+  // `agent-trace` — correctly — never appeared on the page it landed on.
+  //
+  // Verified directly against a real run before un-skipping: on the
+  // run-detail route, clicking the agent's own step row yields
+  // `agent-trace` = 1, `agent-summary` = 1, no toolless badge, trace text
+  // "Tool calls / agent loop · 2 turns / Read", and `agent-text` carrying
+  // the pod hostname the agent actually read. StepThread takes the agent
+  // branch exactly as designed.
+  //
+  // The durable fix is `data-testid="step-row-<stepId>"` +
+  // `data-node-type` on StepThread's disclosure row (added with this
+  // change), so no spec has to text-match a step row again.
+  test('a tool-using agent run paints its tool call in run detail', async ({ page, request }) => {
     tolerateBackendErrors(page, 'agent-trace-live');
     const sub = await useIsolatedIdentity(page, 'agent-trace-live');
     const name = uniquePipelineName('Agent Trace Live');
@@ -132,15 +138,36 @@ test.describe('agent step — a real run renders as a trace', () => {
 
     // Step rows start collapsed; the thread (and the trace) is behind the
     // row's disclosure button.
-    const stepRow = page.getByRole('button', { name: /agent/i }).first();
+    //
+    // Address the row by its stable testid, NOT by
+    // `getByRole('button', { name: /agent/i }).first()`. The sidebar lists
+    // the pipeline by name, and this spec's pipeline id starts with
+    // "agent-live-", so that role query matches the SIDEBAR LINK first — the
+    // click navigates away from the run and the trace never appears, which
+    // looks exactly like a broken trace. The step id is the node id ('a').
+    await expect(page.getByTestId('pipeline-replay')).toBeVisible({ timeout: 20_000 });
+    const stepRow = page.getByTestId('step-row-a');
     await expect(stepRow, 'the agent step row never rendered').toBeVisible({ timeout: 20_000 });
+    // Belt and braces: prove we are opening the AGENT step, not some other
+    // row that happens to sit at this position.
+    await expect(stepRow).toHaveAttribute('data-node-type', 'agent');
     await stepRow.click();
 
     const trace = page.getByTestId('agent-trace');
     await expect(trace, 'the real agent trace did not render').toBeVisible({ timeout: 20_000 });
-    await expect(page.getByTestId('agent-toolcall-count')).toBeVisible();
+    await expect(page.getByTestId('agent-toolcall-count')).toHaveText('1 tool call');
     // A toolless badge here would mean the UI disagrees with the server.
     await expect(page.getByTestId('agent-toolless-badge')).toHaveCount(0);
+    await expect(page.getByTestId('agent-stop-reason')).toHaveText('complete');
+
+    // The tool name must appear INSIDE the waterfall — scoping to `trace`
+    // is what makes this an assertion about the span row rather than about
+    // the word "Read" appearing somewhere on a large page.
     await expect(trace.getByText('Read', { exact: false }).first()).toBeVisible();
+    // The root span reports the real turn count the server recorded.
+    await expect(trace).toContainText(/agent loop · \d+ turns?/);
+
+    // And the agent's actual answer is painted, not just its trace.
+    await expect(page.getByTestId('agent-text')).not.toBeEmpty();
   });
 });
