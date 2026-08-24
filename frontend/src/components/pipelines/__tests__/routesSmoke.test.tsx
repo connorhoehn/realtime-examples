@@ -103,7 +103,9 @@ describe('Route smoke tests', () => {
     expect(screen.getAllByText(/approval/i).length).toBeGreaterThan(0);
   });
 
-  test('PipelineRunsPage for a missing pipeline shows "Pipeline not found"', () => {
+  // The page now resolves the definition from platform-api, so "not found" is
+  // an async verdict (server 404 / unreachable + no cache), not a sync read.
+  test('PipelineRunsPage for a missing pipeline shows "Pipeline not found"', async () => {
     render(
       <MemoryRouter initialEntries={['/pipelines/missing/runs']}>
         <Providers>
@@ -113,7 +115,7 @@ describe('Route smoke tests', () => {
         </Providers>
       </MemoryRouter>,
     );
-    expect(screen.getByText(/Pipeline not found/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Pipeline not found/i)).toBeInTheDocument();
   });
 
   test('ObservabilityLayout mounts its provider and renders children', () => {

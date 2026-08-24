@@ -15,10 +15,13 @@
 
 import { useEffect, useMemo, useState, useCallback } from 'react';
 import { useParams, useNavigate, Navigate, useSearchParams } from 'react-router';
-import { loadPipeline } from './persistence/pipelineStorage';
+import { loadPipeline } from './persistence/pipelineStorageRemote';
+import { loadPipeline as loadPipelineLocal } from './persistence/pipelineStorage';
 import { listRuns, clearRuns, appendRun } from './persistence/runHistory';
+import { listPipelineRuns } from '../../api/pipelineRuns';
 import { aggregateCost, formatUsd } from './cost/llmPricing';
 import EmptyState from '../shared/EmptyState';
+import SkeletonCard from '../shared/SkeletonCard';
 import Banner from '../shared/Banner';
 import ConfirmDialog from '../shared/ConfirmDialog';
 import RunsFilterBar from './RunsFilterBar';
@@ -47,6 +50,23 @@ export {
   parseFilterParams,
 } from './runsUtils';
 
+/** Matches PipelineRunsContext's page size so both views ask for the same window. */
+const MAX_RUNS_PER_PIPELINE = Number(import.meta.env.VITE_MAX_RUNS_PER_PIPELINE) || 20;
+
+/**
+ * What the *server* told us about this pipeline. `missing` means platform-api
+ * answered 404 — never "my localStorage happens to be cold", which is what the
+ * old localStorage-only load could not distinguish.
+ */
+type LoadState = 'loading' | 'ready' | 'missing' | 'error';
+
+// Statuses that settle on their own. `awaiting_approval` / `paused_at_breakpoint`
+// are deliberately excluded — they only move when a human acts, so polling them
+// would just burn the read budget.
+const NON_TERMINAL_STATUSES = new Set<PipelineRun['status']>(['pending', 'running']);
+const SETTLE_POLL_MS = 1_500;
+const MAX_SETTLE_POLLS = 4;
+
 export default function PipelineRunsPage() {
   const { pipelineId } = useParams<{ pipelineId: string }>();
   const navigate = useNavigate();
@@ -54,6 +74,9 @@ export default function PipelineRunsPage() {
 
   const [runs, setRuns] = useState<PipelineRun[]>([]);
   const [def, setDef] = useState<PipelineDefinition | null>(null);
+  const [loadState, setLoadState] = useState<LoadState>('loading');
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [refreshAttempt, setRefreshAttempt] = useState(0);
   // Compare-pair (cap of 2) — kept separate from `selected` so the user can
   // bulk-act on many runs without clobbering an in-progress compare pick.
   const [comparePair, setComparePair] = useState<string[]>([]);
@@ -136,11 +159,89 @@ export default function PipelineRunsPage() {
     });
   };
 
+  // The API is the source of truth for BOTH the definition and the run
+  // history. localStorage is only an offline/optimistic fallback: a fresh
+  // browser (cold cache) must still render everything the server has.
   useEffect(() => {
     if (!pipelineId) return;
-    setDef(loadPipeline(pipelineId));
-    setRuns(listRuns(pipelineId));
+    let cancelled = false;
+    setLoadState('loading');
+    setLoadError(null);
+    setRefreshAttempt(0);
+
+    void (async () => {
+      try {
+        // Remote-first with a local fallback already baked in
+        // (pipelineStorageRemote.loadPipeline). null here means the server
+        // returned 404 *and* nothing is cached — a genuine "not found".
+        const remoteDef = await loadPipeline(pipelineId);
+        if (cancelled) return;
+        if (!remoteDef) {
+          setDef(null);
+          setRuns([]);
+          setLoadState('missing');
+          return;
+        }
+        setDef(remoteDef);
+
+        // listPipelineRuns swallows transport errors and yields []; treat an
+        // empty server answer as "maybe offline" and fall back to whatever the
+        // editor optimistically cached, never the other way round.
+        const { runs: remoteRuns } = await listPipelineRuns(pipelineId, {
+          limit: MAX_RUNS_PER_PIPELINE,
+        });
+        if (cancelled) return;
+        setRuns(remoteRuns.length > 0 ? remoteRuns : listRuns(pipelineId));
+        setLoadState('ready');
+      } catch (err) {
+        if (cancelled) return;
+        // The definitions endpoint was reachable and refused (429/4xx), or the
+        // network died with no cache. Show the cached copy if there is one,
+        // otherwise say "couldn't load" — do NOT claim the pipeline is gone.
+        const cached = loadPipelineLocal(pipelineId);
+        if (cached) {
+          setDef(cached);
+          setRuns(listRuns(pipelineId));
+          setLoadState('ready');
+          return;
+        }
+        setLoadError(err instanceof Error ? err.message : String(err));
+        setLoadState('error');
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
   }, [pipelineId]);
+
+  // The stored run row settles a beat after the WS "run completed" signal, so a
+  // navigation straight off a finishing run can land on a still-"Running" list.
+  // Re-poll a bounded number of times while anything is non-terminal, then stop.
+  // (Bounded on purpose — this page has no live subscription and must not turn
+  // into an open-ended poller.)
+  useEffect(() => {
+    if (!pipelineId || loadState !== 'ready') return;
+    if (!runs.some((r) => NON_TERMINAL_STATUSES.has(r.status))) return;
+    if (refreshAttempt >= MAX_SETTLE_POLLS) return;
+
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      void (async () => {
+        const { runs: fresh } = await listPipelineRuns(pipelineId, {
+          limit: MAX_RUNS_PER_PIPELINE,
+        });
+        if (cancelled) return;
+        if (fresh.length > 0) setRuns(fresh);
+        setRefreshAttempt((n) => n + 1);
+      })();
+    }, SETTLE_POLL_MS);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [pipelineId, loadState, runs, refreshAttempt]);
 
   const filtered = useMemo(
     () => filterRuns(runs, { query, statuses, triggerKinds, range }),
@@ -173,6 +274,10 @@ export default function PipelineRunsPage() {
     return out;
   }, [filtered, modelByNodeId]);
 
+  // NOTE: there is no server-side run-delete endpoint, so this only prunes the
+  // local cache and the in-memory list. Drive the UI from `remaining` rather
+  // than re-reading localStorage — the displayed runs come from the API and
+  // are not all present in the cache.
   const bulkDeleteConfirmed = () => {
     if (!pipelineId) return;
     setBulkDeleteOpen(false);
@@ -182,7 +287,7 @@ export default function PipelineRunsPage() {
     for (const r of [...remaining].sort((a, b) => a.startedAt.localeCompare(b.startedAt))) {
       appendRun(pipelineId, r);
     }
-    setRuns(listRuns(pipelineId));
+    setRuns(remaining);
     setSelected(new Set());
     setComparePair((p) => p.filter((id) => !ids.includes(id)));
   };
@@ -203,10 +308,38 @@ export default function PipelineRunsPage() {
   };
 
   if (!pipelineId) return <Navigate to="/pipelines" replace />;
-  if (!def) {
+
+  if (loadState === 'loading') {
     return (
-      <div style={{ padding: 32 }}>
+      <div data-testid="pipeline-runs-loading" style={pageContainerStyle}>
+        <SkeletonCard height={32} />
+        <SkeletonCard height={48} />
+        <SkeletonCard height={220} />
+      </div>
+    );
+  }
+
+  if (loadState === 'error') {
+    return (
+      <div style={pageContainerStyle}>
         <EmptyState
+          testId="pipeline-runs-error"
+          icon="⚠️"
+          title="Couldn’t load run history"
+          body={loadError ?? 'The server did not answer. Try again in a moment.'}
+          actionLabel="Back to pipelines"
+          onAction={() => navigate('/pipelines')}
+        />
+      </div>
+    );
+  }
+
+  // `missing` only ever comes from a 404 on GET /api/pipelines/defs/:id.
+  if (loadState === 'missing' || !def) {
+    return (
+      <div style={pageContainerStyle}>
+        <EmptyState
+          testId="pipeline-runs-not-found"
           icon="🔍"
           title="Pipeline not found"
           body="It may have been deleted. Go back to the pipelines list."
@@ -354,6 +487,7 @@ export default function PipelineRunsPage() {
 
       {filtered.length === 0 ? (
         <EmptyState
+          testId={runs.length === 0 ? 'pipeline-runs-empty' : 'pipeline-runs-no-match'}
           icon="📜"
           title={runs.length === 0 ? 'No runs yet' : 'No runs match these filters'}
           body={

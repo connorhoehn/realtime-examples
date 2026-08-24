@@ -11,6 +11,13 @@ export interface ListRunsResponse {
   nextCursor?: string;
 }
 
+/** completedAt - startedAt, or undefined when the run has not finished. */
+function deriveDurationMs(r: Record<string, unknown>): number | undefined {
+  if (typeof r.startedAt !== 'string' || typeof r.completedAt !== 'string') return undefined;
+  const ms = new Date(r.completedAt).getTime() - new Date(r.startedAt).getTime();
+  return Number.isFinite(ms) && ms >= 0 ? ms : undefined;
+}
+
 /**
  * Fetch pipeline run history from the backend API.
  * Falls back gracefully when the endpoint is unavailable.
@@ -44,6 +51,11 @@ export async function listPipelineRuns(
         .map((r: Record<string, unknown>) => ({
           ...r,
           id: r.id ?? r.runId,
+          // The list route omits the run-level `durationMs` that the WS
+          // `pipeline.run.completed` event carries, so an API-loaded run used
+          // to render its duration as "--". Derive it from the timestamps the
+          // route DOES return, at the same boundary that maps runId -> id.
+          durationMs: r.durationMs ?? deriveDurationMs(r),
         }))
         .sort((a: Record<string, unknown>, b: Record<string, unknown>) => {
           const aT = a.startedAt ? new Date(a.startedAt as string).getTime() : 0;

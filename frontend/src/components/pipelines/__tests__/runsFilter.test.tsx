@@ -45,14 +45,33 @@ function makeRun(
   };
 }
 
-function renderPage(pipelineId: string, search = '') {
-  return render(
+// The page is API-first now (pipelineStorageRemote for the definition,
+// api/pipelineRuns for the history). These tests are about the *filter UX*, so
+// stub the network at the module boundary and let the page fall back to the
+// localStorage fixtures each test seeds. Mirrors the mocking style used by the
+// other PipelineEditor tests in this directory.
+vi.mock('../persistence/pipelineStorageRemote', async () => {
+  const local = await vi.importActual<typeof import('../persistence/pipelineStorage')>(
+    '../persistence/pipelineStorage',
+  );
+  return { loadPipeline: async (id: string) => local.loadPipeline(id) };
+});
+vi.mock('../../../api/pipelineRuns', () => ({
+  // Empty server answer → the page falls back to the seeded local cache.
+  listPipelineRuns: async () => ({ runs: [] }),
+}));
+
+/** Render and wait for the async definition/history load to settle. */
+async function renderPage(pipelineId: string, search = '') {
+  const result = render(
     <MemoryRouter initialEntries={[`/pipelines/${pipelineId}/runs${search}`]}>
       <Routes>
         <Route path="/pipelines/:pipelineId/runs" element={<PipelineRunsPage />} />
       </Routes>
     </MemoryRouter>,
   );
+  await screen.findByTestId('pipeline-runs-page');
+  return result;
 }
 
 function clearStorage() {
@@ -238,12 +257,12 @@ describe('filterRuns', () => {
 describe('<PipelineRunsPage/> filter UX', () => {
   beforeEach(() => clearStorage());
 
-  test('search input filters table rows live', () => {
+  test('search input filters table rows live', async () => {
     const def = createPipeline({ name: 'P', createdBy: 'u' });
     appendRun(def.id, makeRun(def.id, 'apple-1111'));
     appendRun(def.id, makeRun(def.id, 'banana-2222'));
 
-    renderPage(def.id, '?range=all');
+    await renderPage(def.id, '?range=all');
 
     expect(screen.getByText('apple-11')).toBeInTheDocument();
     expect(screen.getByText('banana-2')).toBeInTheDocument();
@@ -255,25 +274,25 @@ describe('<PipelineRunsPage/> filter UX', () => {
     expect(screen.queryByText('banana-2')).not.toBeInTheDocument();
   });
 
-  test('toggling a status chip writes the URL param and persists across remounts', () => {
+  test('toggling a status chip writes the URL param and persists across remounts', async () => {
     const def = createPipeline({ name: 'P', createdBy: 'u' });
     appendRun(def.id, makeRun(def.id, 'a-1111', { status: 'completed' }));
     appendRun(def.id, makeRun(def.id, 'b-2222', { status: 'failed' }));
 
     // Initial mount with `status=failed` already in the URL — only the failed
     // run should be visible. This exercises the URL -> state direction.
-    const { unmount } = renderPage(def.id, '?status=failed&range=all');
+    const { unmount } = await renderPage(def.id, '?status=failed&range=all');
     expect(screen.queryByText('a-1111'.slice(0, 8))).not.toBeInTheDocument();
     expect(screen.getByText('b-2222'.slice(0, 8))).toBeInTheDocument();
     unmount();
 
     // Re-mount with a different param to confirm the URL is the source of truth.
-    renderPage(def.id, '?status=completed&range=all');
+    await renderPage(def.id, '?status=completed&range=all');
     expect(screen.getByText('a-1111'.slice(0, 8))).toBeInTheDocument();
     expect(screen.queryByText('b-2222'.slice(0, 8))).not.toBeInTheDocument();
   });
 
-  test('trigger chip "document" filters down to document.* runs', () => {
+  test('trigger chip "document" filters down to document.* runs', async () => {
     const def = createPipeline({ name: 'P', createdBy: 'u' });
     appendRun(
       def.id,
@@ -288,17 +307,17 @@ describe('<PipelineRunsPage/> filter UX', () => {
       }),
     );
 
-    renderPage(def.id, '?trigger=document&range=all');
+    await renderPage(def.id, '?trigger=document&range=all');
     expect(screen.queryByText('man-1111'.slice(0, 8))).not.toBeInTheDocument();
     expect(screen.getByText('doc-2222'.slice(0, 8))).toBeInTheDocument();
   });
 
-  test('bulk-select all + Export JSON triggers a download with the right filename', () => {
+  test('bulk-select all + Export JSON triggers a download with the right filename', async () => {
     const def = createPipeline({ name: 'P', createdBy: 'u' });
     appendRun(def.id, makeRun(def.id, 'a-1111'));
     appendRun(def.id, makeRun(def.id, 'b-2222'));
 
-    renderPage(def.id, '?range=all');
+    await renderPage(def.id, '?range=all');
 
     fireEvent.click(screen.getByTestId('runs-select-all'));
     expect(screen.getByTestId('runs-bulk-toolbar')).toBeInTheDocument();
@@ -340,7 +359,7 @@ describe('<PipelineRunsPage/> filter UX', () => {
     appendRun(def.id, makeRun(def.id, 'keep-1111'));
     appendRun(def.id, makeRun(def.id, 'drop-2222'));
 
-    renderPage(def.id, '?range=all');
+    await renderPage(def.id, '?range=all');
 
     // Pick only the "drop" row.
     fireEvent.click(screen.getByTestId('run-select-drop-2222'));
@@ -360,12 +379,12 @@ describe('<PipelineRunsPage/> filter UX', () => {
     expect(screen.queryByText('drop-222')).not.toBeInTheDocument();
   });
 
-  test('bulk Delete is a no-op when the user cancels the confirm prompt', () => {
+  test('bulk Delete is a no-op when the user cancels the confirm prompt', async () => {
     const def = createPipeline({ name: 'P', createdBy: 'u' });
     appendRun(def.id, makeRun(def.id, 'a-1111'));
     appendRun(def.id, makeRun(def.id, 'b-2222'));
 
-    renderPage(def.id, '?range=all');
+    await renderPage(def.id, '?range=all');
 
     fireEvent.click(screen.getByTestId('runs-select-all'));
     // Opens the ConfirmDialog modal; cancel it.
@@ -375,13 +394,13 @@ describe('<PipelineRunsPage/> filter UX', () => {
     expect(listRuns(def.id).length).toBe(2);
   });
 
-  test('Compare picker and bulk-select are independent', () => {
+  test('Compare picker and bulk-select are independent', async () => {
     const def = createPipeline({ name: 'P', createdBy: 'u' });
     appendRun(def.id, makeRun(def.id, 'a-1111'));
     appendRun(def.id, makeRun(def.id, 'b-2222'));
     appendRun(def.id, makeRun(def.id, 'c-3333'));
 
-    renderPage(def.id, '?range=all');
+    await renderPage(def.id, '?range=all');
 
     // Bulk-select two rows.
     fireEvent.click(screen.getByTestId('run-select-a-1111'));
