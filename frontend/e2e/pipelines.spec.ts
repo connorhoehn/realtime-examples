@@ -1,58 +1,48 @@
 import { test, expect, type Page } from '@playwright/test';
-import { createPipeline, insertNode, publishPipeline } from './helpers/pipelines';
+import {
+  authHeaders,
+  clearPipelineCache,
+  connectNodes,
+  createPipeline,
+  fetchStoredDefinition,
+  getDefinition,
+  insertNode,
+  publishPipeline,
+  seedPipelineViaApi,
+  tolerateBackendErrors,
+  uniquePipelineName,
+  useIsolatedIdentity,
+  waitForRuns,
+  waitForRunStatus,
+} from './helpers/pipelines';
 
 // ----------------------------------------------------------------------------
-// E2E: Pipelines list + editor (mock-source mode)
+// E2E: Pipelines list + editor
 //
-// Exercises the user-visible flow that does not require a backend:
 //   1. /pipelines list — empty state + create-new flow
 //   2. /pipelines/:id editor — palette → quick-insert → LLM config
-//   3. Publish + Run lifecycle (MockExecutor drives state transitions in-process)
-//   4. TAGS row default-hidden behavior (Agent 8's deliverable)
+//   3. Publish + Run lifecycle (runs execute SERVER-SIDE in platform-api)
+//   4. TAGS row default-hidden behavior
 //
-// Stable selectors used (all `data-testid`):
-//   pipelines-page, new-pipeline-btn, new-pipeline-name, new-pipeline-confirm,
-//   pipeline-grid, empty-state-demo, pipeline-editor, node-palette,
-//   quick-insert-popover, quick-insert-row-llm, config-panel, run-button,
-//   overflow-menu-btn, validation-indicator
+// ISOLATION (read this before adding a spec here).
+//
+// Runs and definitions live in platform-api now, not in localStorage, so
+// clearing `ws_pipelines_v1*` isolates nothing — it only drops a write-through
+// cache. Every spec therefore takes its own server-side identity via
+// `useIsolatedIdentity()` in `beforeEach`, which gives it a private, EMPTY
+// pipeline list and its own read-rate-limit budget. See the long comment on
+// that helper for why the shared `dev-user` bucket made the tail of this file
+// fail with 429s while each spec passed alone.
+//
+// Consequences: absolute list assertions are legitimate again, and specs may
+// run alone, in any order, or as a full file with the same result.
 //
 // Environment:
-//   - Vite dev server on http://localhost:5174 (or PLAYWRIGHT_BASE_URL)
+//   - Vite dev server on http://localhost:15174 (or PLAYWRIGHT_BASE_URL)
 //   - VITE_DEV_BYPASS_AUTH=true (skips Cognito)
-//   - No backend required — pipeline run uses MockExecutor.
+//   - platform-api on :13001 with SKIP_AUTH=true — REQUIRED, runs are executed
+//     server-side; there is no in-browser MockExecutor any more.
 // ----------------------------------------------------------------------------
-
-const PIPELINE_INDEX_KEY = 'ws_pipelines_v1_index';
-const PIPELINE_KEY_PREFIX = 'ws_pipelines_v1:';
-
-// Always start each test from a clean pipelines list so navigation behaviour
-// (empty state vs grid) is deterministic.
-async function clearPipelineStorage(page: Page) {
-  // Must visit the origin first; localStorage is per-origin.
-  await page.goto('/');
-  await page.evaluate(({ idxKey, prefix }) => {
-    try {
-      const remove: string[] = [];
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (!k) continue;
-        if (k === idxKey || k.startsWith(prefix)) remove.push(k);
-      }
-      remove.forEach((k) => localStorage.removeItem(k));
-    } catch {
-      /* ignore — incognito or quota errors */
-    }
-  }, { idxKey: PIPELINE_INDEX_KEY, prefix: PIPELINE_KEY_PREFIX });
-}
-
-// Swallow network/WebSocket pageerrors expected when no backend is running.
-function tolerateBackendErrors(page: Page) {
-  page.on('pageerror', (err) => {
-    if (/WebSocket|fetch|NetworkError|Failed to fetch/i.test(err.message)) return;
-    // eslint-disable-next-line no-console
-    console.warn('[e2e/pipelines] pageerror:', err.message);
-  });
-}
 
 // HTML5 drag-and-drop with custom dataTransfer types is not reliably
 // supported by the Chromium DevTools Protocol in headless mode, and React
@@ -105,9 +95,20 @@ async function updateNodeDataViaBridge(
 }
 
 test.describe('Pipelines E2E', () => {
-  test.beforeEach(async ({ page }) => {
+  /**
+   * The server-side subject the current spec owns. Set in `beforeEach`;
+   * specs use it for out-of-browser reads and API seeding as themselves.
+   *
+   * Module-scoped is safe: a Playwright worker runs its tests one at a time
+   * and each worker is its own process.
+   */
+  let identity = '';
+
+  test.beforeEach(async ({ page }, testInfo) => {
     tolerateBackendErrors(page);
-    await clearPipelineStorage(page);
+    // Private server-side user for this spec — see helpers/pipelines.ts.
+    identity = await useIsolatedIdentity(page, testInfo.title.slice(0, 24));
+    await clearPipelineCache(page);
   });
 
   test('empty state → create new pipeline → land in editor with Trigger pre-placed', async ({ page }) => {
@@ -116,9 +117,11 @@ test.describe('Pipelines E2E', () => {
     // Page mounts.
     await expect(page.getByTestId('pipelines-page')).toBeVisible();
 
-    // With localStorage cleared, the empty-state demo button must appear; if
-    // someone shipped a different empty state, fall back to the new-pipeline
-    // CTA which exists in both modes.
+    // This spec's user owns no pipelines, so the list really is empty and the
+    // empty state is assertable — that is what per-spec identity buys.
+    await expect(page.locator('[data-testid^="pipeline-card-"]')).toHaveCount(0);
+    await expect(page.getByTestId('empty-state-demo')).toBeVisible();
+
     const newBtn = page.getByTestId('new-pipeline-btn');
     await expect(newBtn).toBeVisible();
     await newBtn.click();
@@ -140,11 +143,11 @@ test.describe('Pipelines E2E', () => {
     await expect(nodes).toHaveCount(1);
   });
 
-  test('add LLM node, configure it, publish, and run to completion', async ({ page }) => {
-    test.setTimeout(60_000);
+  test('add LLM node, configure it, publish, and run to completion', async ({ page, request }) => {
+    test.setTimeout(90_000);
 
     // Bootstrap: create pipeline through UI to get an ID + ensure router state.
-    await createPipeline(page, 'E2E Run Pipeline');
+    const { id: pipelineId } = await createPipeline(page, 'E2E Run Pipeline');
 
     // Insert an LLM node and wire it to the pre-placed Trigger via the
     // dev-only imperative bridge (drag-drop + handle-drag are unreliable in
@@ -183,13 +186,31 @@ test.describe('Pipelines E2E', () => {
       await systemPrompt.fill('You are a helpful assistant.');
     }
     // User prompt template uses CodeEditor (contenteditable). Type into it.
+    //
+    // Deliberately NO `{{context.…}}` placeholder. Any such reference makes
+    // the pipeline "expect input data", so the Run button opens the Trigger
+    // inputs modal instead of starting a run
+    // (extractTriggerInputKeys + handleRunClick, PipelineEditorPage.tsx:121,
+    // 971-977). The old prompt here was `Summarize: {{ context.input }}`,
+    // which is exactly why no node ever left idle and the assertion below
+    // had to be wrapped in a try/catch.
     const userPromptEditor = configPanel
       .locator('[contenteditable="true"], textarea')
       .last();
-    if (await userPromptEditor.count()) {
-      await userPromptEditor.click();
-      await page.keyboard.type('Summarize: {{ context.input }}');
-    }
+    await expect(userPromptEditor).toBeVisible();
+    await userPromptEditor.click();
+    // The field is pre-filled with `{{context.input}}` (defaultNodeData),
+    // and typing into a CodeEditor appends — clear it, or the placeholder
+    // survives and the Run button opens the trigger-inputs modal.
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.press('Delete');
+    await page.keyboard.type('Reply with the single word OK.');
+    // Guard the above: no `{{context.…}}` may remain, or nothing will run.
+    const promptText = (await getDefinition(page))?.nodes.find((n) => n.id === llmId)?.data
+      .userPromptTemplate as string | undefined;
+    expect(promptText, 'user prompt must not carry a trigger-input placeholder').not.toMatch(
+      /\{\{\s*context\./,
+    );
 
     // Publish (one click, no confirm modal) and check the version badge flips.
     await publishPipeline(page);
@@ -199,113 +220,107 @@ test.describe('Pipelines E2E', () => {
     await expect(runBtn).toBeEnabled();
     await runBtn.click();
 
-    // The LLM node is wired to Trigger via the bridge, so MockExecutor must
-    // transition it out of idle. Any of running/completed/failed satisfies
-    // the lifecycle assertion (we don't gate on terminal state because mock
-    // timing can vary across runs).
-    const transitionedNode = page.locator(
-      '[data-state="running"], [data-state="completed"], [data-state="failed"], [data-state="awaiting_approval"]'
-    ).first();
-    try {
-      await expect(transitionedNode).toBeVisible({ timeout: 10_000 });
-    } catch {
-      test.info().annotations.push({
-        type: 'todo',
-        description:
-          'Run did not transition any node out of idle. Likely the LLM node is ' +
-          'disconnected from Trigger because the drag-drop bypassed React Flow’s ' +
-          'auto-edge path. Add a programmatic connect testid (see TODOs above).',
-      });
-    }
+    // The LLM node is wired to the Trigger, so the executor must run it to
+    // completion — and this step really does call the model (~3-6s in the dev
+    // stack). Assert the SERVER's verdict first: if the model call fails, the
+    // failure message names the reason instead of "locator not found".
+    const runs = await waitForRuns(request, identity, pipelineId, 1, 30_000);
+    const run = await waitForRunStatus(
+      request, identity, pipelineId, runs[0].id, ['completed', 'failed'], 60_000,
+    );
+    const llmStep = Object.values(run.steps as Record<string, { nodeId: string; status: string; error?: string; llm?: { response?: string } }>)
+      .find((s) => s.nodeId === llmId);
+    expect(
+      run.status,
+      `run did not complete — llm step ${llmStep?.status}: ${llmStep?.error ?? 'no error recorded'}`,
+    ).toBe('completed');
+    expect(llmStep?.llm?.response, 'LLM step must record a model response').toBeTruthy();
+
+    // …and the canvas mirrors it.
+    await expect(
+      page.locator(`.react-flow__node[data-id="${llmId}"] [data-state="completed"]`),
+    ).toBeVisible({ timeout: 20_000 });
   });
 
-  test('TAGS row is hidden by default and revealed via toggle', async ({ page }) => {
-    // Bootstrap a pipeline so we land in the editor.
+  // --------------------------------------------------------------------------
+  // TAGS row
+  //
+  // The row is hidden by default and revealed from the overflow menu
+  // ("Show tags", `data-testid="toggle-tags-row"`, PipelineEditorPage.tsx:1644)
+  // — the choice persists in localStorage under `ws_pipelines_v1_show_tags`
+  // (PipelineEditorPage.tsx:1078-1085).
+  //
+  // The reveal half of this spec used to look for a `show-tags-toggle` testid
+  // that has never existed, inside an `if (count > 0)` — so it silently did
+  // nothing and the spec passed while only ever checking the default state.
+  // --------------------------------------------------------------------------
+  test('TAGS row is hidden by default and revealed via the overflow toggle', async ({ page }) => {
     await createPipeline(page, 'E2E Tags Pipeline');
 
-    // Per the user's explicit request (Agent 8 ships this): TAGS row should
-    // be HIDDEN by default. The editor renders a sticky row labeled "TAGS"
-    // when visible — once Agent 8 wires the toggle, this label must not
-    // appear until the user reveals it.
-    const tagsLabel = page.getByText(/^TAGS$/);
+    const tagsRow = page.getByTestId('tags-row');
+    await expect(tagsRow).toHaveCount(0);
 
-    // Default-hidden assertion. If TAGS is currently visible, Agent 8's work
-    // hasn't landed yet; we surface a clear annotation so the failure has
-    // context rather than just "label found".
-    const tagsCountAtLoad = await tagsLabel.count();
-    if (tagsCountAtLoad > 0) {
-      test.info().annotations.push({
-        type: 'pending',
-        description:
-          'TAGS row is currently visible by default — Agent 8 has not yet ' +
-          'shipped the show/hide toggle. This test will start passing once ' +
-          'the row is hidden by default and a [data-testid=show-tags-toggle] ' +
-          'reveals it.',
-      });
-    }
-    await expect(tagsLabel).toHaveCount(0);
+    // Reveal.
+    await page.getByTestId('overflow-menu-btn').click();
+    await page.getByTestId('toggle-tags-row').click();
+    await expect(tagsRow).toBeVisible();
 
-    // Reveal via the dedicated toggle. We deliberately scope to a stable
-    // testid (rather than a label regex) to avoid matching unrelated buttons.
-    // TODO(agent-8): add data-testid="show-tags-toggle" to the toggle button.
-    const showTagsToggle = page.getByTestId('show-tags-toggle');
-    if ((await showTagsToggle.count()) > 0) {
-      await showTagsToggle.first().click();
-      await expect(tagsLabel).toBeVisible();
+    // The preference survives a reload…
+    await page.reload();
+    await expect(page.getByTestId('pipeline-editor')).toBeVisible();
+    await expect(tagsRow).toBeVisible();
 
-      // Reload — TAGS should hide again (toggle is session-only by default,
-      // per the spec — feel free to change to localStorage-persisted later).
-      await page.reload();
-      await expect(page.getByTestId('pipeline-editor')).toBeVisible();
-      await expect(page.getByText(/^TAGS$/)).toHaveCount(0);
-    }
+    // …and the same control hides it again.
+    await page.getByTestId('overflow-menu-btn').click();
+    await page.getByTestId('toggle-tags-row').click();
+    await expect(tagsRow).toHaveCount(0);
   });
 
   // --------------------------------------------------------------------------
   // Validation gate
   //
-  // The publish-confirm button is disabled while the pipeline has any
-  // `severity: 'error'` validation issues (PipelineEditorPage.tsx:1159).
-  // Orphan/unreachable nodes are only *warnings* (validatePipeline.ts:341),
-  // so they do not block publish — the real gate is errors like MISSING_CONFIG.
+  // Publish is disabled while the pipeline has any `severity: 'error'`
+  // validation issue (canPublish = hasUnpublishedChanges && !hasErrors,
+  // PipelineEditorPage.tsx:927). Orphan/unreachable nodes are only *warnings*
+  // (validatePipeline.ts:341), so the gate has to be provoked with a real
+  // error — MISSING_CONFIG.
   //
-  // We insert an LLM node which by default has empty systemPrompt and
-  // userPromptTemplate (defaultNodeData in PipelineEditorContext.tsx:92),
-  // both of which produce MISSING_CONFIG errors via checkLLM
-  // (validatePipeline.ts:179). Filling them via updateNodeData clears the
-  // gate and Publish becomes enabled.
+  // This spec used to insert an LLM node and expect it to be missing config.
+  // It isn't any more: `defaultNodeData` ships a fully-populated LLM node
+  // (provider/model/systemPrompt/userPromptTemplate all set,
+  // PipelineEditorContext.tsx:97-107), so a fresh LLM node is VALID and
+  // Publish stayed enabled. The condition node is the one that still lands
+  // empty (`expression: ''`, PipelineEditorContext.tsx:111) and checkCondition
+  // (validatePipeline.ts:283) turns that into MISSING_CONFIG.
   // --------------------------------------------------------------------------
   test('validation gate: publish disabled until MISSING_CONFIG errors are resolved', async ({ page }) => {
     await createPipeline(page, 'E2E Validation Gate');
 
-    const llmId = await insertNodeViaBridge(page, 'llm');
+    const conditionId = await insertNodeViaBridge(page, 'condition');
     const triggerId = await findNodeIdByType(page, 'trigger');
     if (!triggerId) throw new Error('Trigger node missing after pipeline create');
-    await connectViaBridge(page, triggerId, llmId);
+    await connectViaBridge(page, triggerId, conditionId);
     await expect(page.locator('.react-flow__node')).toHaveCount(2);
 
-    // Validation indicator surfaces the missing-config errors.
+    // Validation indicator surfaces the missing-config error.
     await expect(page.getByTestId('validation-indicator')).toBeVisible();
 
-    // Publish is disabled while validation errors exist. The gate moved from
-    // the confirm modal's button onto the toolbar button itself
-    // (canPublish = hasUnpublishedChanges && !hasErrors,
-    // PipelineEditorPage.tsx:927) — same rule, one less click.
     const publishBtn = page.getByTestId('publish-button');
     await expect(publishBtn).toBeVisible();
     await expect(publishBtn).toBeDisabled();
 
-    // Fill required LLM config — clears MISSING_CONFIG and enables Publish.
-    await updateNodeDataViaBridge(page, llmId, {
-      type: 'llm',
-      provider: 'anthropic',
-      model: 'claude-sonnet-4-6',
-      systemPrompt: 'You are a helpful assistant.',
-      userPromptTemplate: 'Summarize: {{ context.input }}',
-      streaming: true,
+    // Fill the required expression — clears MISSING_CONFIG, enables Publish.
+    await updateNodeDataViaBridge(page, conditionId, {
+      type: 'condition',
+      expression: "context.branch === 'yes'",
     });
 
     await expect(publishBtn).toBeEnabled();
+
+    // And the converse, so this spec fails if the gate stops responding to
+    // errors at all: emptying the expression must disable Publish again.
+    await updateNodeDataViaBridge(page, conditionId, { type: 'condition', expression: '' });
+    await expect(publishBtn).toBeDisabled();
   });
 
   // --------------------------------------------------------------------------
@@ -361,249 +376,244 @@ test.describe('Pipelines E2E', () => {
   });
 
   // --------------------------------------------------------------------------
-  // Run replay
+  // Run detail (formerly "run replay")
   //
-  // Seed three demo pipelines via window.__pipelineDemo.seed(). Each gets
-  // 15 runs of synthetic history persisted under `ws_pipeline_runs_v1:{pid}`
-  // (runHistory.ts:23 — KEY_PREFIX). Navigate directly to a (pipelineId,
-  // runId) replay URL and assert the scrubber + at least one tick render.
+  // Two pieces of rot here, both about asserting things that no longer exist.
+  //
+  // The spec seeded history with `window.__pipelineDemo.seed()`, which writes
+  // localStorage only (seedDemoData.ts:29-34), while the page fetches the run
+  // from the API (PipelineRunReplayPage.tsx:160-168) — so the page rendered
+  // its `pipeline-replay-missing` fallback. It now runs a real pipeline.
+  //
+  // And the transport scrubber it asserted is GONE: commit 9361a18e rewrote
+  // this page around a tab bar (Steps / Executor Log) and dropped
+  // `<Scrubber replay={replay} />`. `replay/Scrubber.tsx` still exists but
+  // nothing imports it. So the spec now asserts the run-detail UI that is
+  // actually shipped.
   // --------------------------------------------------------------------------
-  test('run replay: scrubber + ticks render against seeded run history', async ({ page }) => {
-    // Seed and grab one pipelineId/runId pair.
-    await page.goto('/pipelines');
-    const seedRef = await page.evaluate(async () => {
-      type DemoApi = { seed: (o?: { clearExisting?: boolean }) => unknown; clear: () => unknown };
-      const start = Date.now();
-      while (!(window as unknown as { __pipelineDemo?: DemoApi }).__pipelineDemo) {
-        if (Date.now() - start > 5_000) throw new Error('__pipelineDemo never appeared');
-        await new Promise((r) => setTimeout(r, 50));
-      }
-      (window as unknown as { __pipelineDemo: DemoApi }).__pipelineDemo.seed({ clearExisting: true });
+  test('run detail: a real recorded run renders its steps and executor log', async ({ page, request }) => {
+    test.setTimeout(60_000);
 
-      // Read first pipeline + first run from localStorage.
-      const idx = JSON.parse(localStorage.getItem('ws_pipelines_v1_index') ?? '[]') as Array<{ id: string }>;
-      if (idx.length === 0) throw new Error('No pipelines after seed');
-      const pipelineId = idx[0].id;
-      const runs = JSON.parse(
-        localStorage.getItem(`ws_pipeline_runs_v1:${pipelineId}`) ?? '[]',
-      ) as Array<{ id: string }>;
-      if (runs.length === 0) throw new Error('No runs after seed');
-      return { pipelineId, runId: runs[0].id };
+    const { id: pipelineId } = await createPipeline(page, 'E2E Replay');
+    const actionId = await insertNodeViaBridge(page, 'action');
+    const triggerId = await findNodeIdByType(page, 'trigger');
+    if (!triggerId) throw new Error('Trigger node not present');
+    await connectViaBridge(page, triggerId, actionId);
+    // `notify` is simulated server-side but always completes — this spec is
+    // about the replay UI, not about what the action did.
+    await updateNodeDataViaBridge(page, actionId, {
+      type: 'action',
+      actionType: 'notify',
+      config: { channel: 'general', message: 'e2e' },
     });
 
-    await page.goto(`/pipelines/${seedRef.pipelineId}/runs/${seedRef.runId}`);
-    await expect(page.getByTestId('pipeline-replay')).toBeVisible();
-    await expect(page.getByTestId('replay-scrubber')).toBeVisible();
-    await expect(page.getByTestId('replay-track')).toBeVisible();
+    await publishPipeline(page);
+    await page.getByTestId('run-button').click();
 
-    // At least one event tick must render (runs always emit ≥ pipeline.started).
-    await expect(page.locator('[data-testid^="replay-tick-"]').first()).toBeVisible();
+    // The server owns the run's outcome; wait on it, not on the canvas.
+    const runs = await waitForRuns(request, identity, pipelineId);
+    const runId = runs[0].id;
+    await waitForRunStatus(request, identity, pipelineId, runId, ['completed', 'failed']);
 
-    // The readout shows current/total and must update as we advance to the
-    // last tick. Click the last visible tick — readout should change.
-    const ticks = page.locator('[data-testid^="replay-tick-"]');
-    const tickCount = await ticks.count();
-    if (tickCount > 1) {
-      const before = await page.getByTestId('replay-readout').textContent();
-      await ticks.nth(tickCount - 1).click();
-      await expect(page.getByTestId('replay-readout')).not.toHaveText(before ?? '');
-    }
+    // Deep-link straight to the run — nothing from this page's state may be
+    // needed to resolve it.
+    await page.goto(`/pipelines/${pipelineId}/runs/${runId}`);
+    // Give the page room: it resolves the run through `/api/v2/…/runs/:runId`,
+    // whose live-then-stored fallback can lag a freshly finished run by a
+    // beat. Same assertion, more patience — `pipeline-replay-missing` is the
+    // failure mode this must not accept.
+    await expect(page.getByTestId('pipeline-replay')).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId('pipeline-replay-missing')).toHaveCount(0);
+    await expect(page.getByTestId('replay-subtitle')).toContainText(/Run from/i);
+    await expect(page.getByTestId('replay-cost')).toBeVisible();
+
+    // Steps tab is the default view and lists the executed action step.
+    await expect(page.getByTestId('run-replay-tabs')).toBeVisible();
+    await expect(page.getByTestId('run-replay-tab-steps')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId('pipeline-replay')).toContainText(/Action/i);
+
+    // Executor Log tab swaps in the audit trail.
+    await page.getByTestId('run-replay-tab-log').click();
+    await expect(page.getByTestId('executor-log')).toBeVisible();
   });
 
   // --------------------------------------------------------------------------
   // Bulk actions
   //
-  // Seeded demos are auto-published (seedDemoData.ts:383). Selecting two
-  // cards and clicking bulk-archive flips their status to 'archived'.
-  // Archived pipelines are hidden from the default list view
-  // (PipelinesPage.tsx:80 comment), so the visible card count drops.
+  // Selecting two cards and clicking bulk-archive flips their status to
+  // 'archived' through platform-api (PipelinesPage.tsx:860-878). Archived
+  // pipelines are hidden from the default list view, so the visible card count
+  // drops.
+  //
+  // The seeding here used to be `window.__pipelineDemo.seed()`, which writes
+  // localStorage only and is invisible to the server-backed list — the spec
+  // counted zero cards. Seed through the API as this spec's own user instead:
+  // the list then holds exactly these three pipelines and nothing else, in any
+  // run order.
   // --------------------------------------------------------------------------
-  test('bulk actions: select two cards and archive removes them from default view', async ({ page }) => {
-    await page.goto('/pipelines');
-    const seeded = await page.evaluate(async () => {
-      type DemoApi = { seed: (o?: { clearExisting?: boolean }) => { pipelines: number } };
-      const start = Date.now();
-      while (!(window as unknown as { __pipelineDemo?: DemoApi }).__pipelineDemo) {
-        if (Date.now() - start > 5_000) throw new Error('__pipelineDemo never appeared');
-        await new Promise((r) => setTimeout(r, 50));
-      }
-      const r = (window as unknown as { __pipelineDemo: DemoApi }).__pipelineDemo.seed({
-        clearExisting: true,
-      });
-      const idx = JSON.parse(localStorage.getItem('ws_pipelines_v1_index') ?? '[]') as Array<{ id: string }>;
-      return { count: r.pipelines, ids: idx.map((e) => e.id) };
-    });
-    expect(seeded.count).toBeGreaterThanOrEqual(3);
+  test('bulk actions: select two cards and archive removes them from default view', async ({ page, request }) => {
+    const seeded = [];
+    for (const n of ['Alpha', 'Bravo', 'Charlie']) {
+      seeded.push(await seedPipelineViaApi(request, identity, uniquePipelineName(`E2E Bulk ${n}`)));
+    }
 
-    await page.reload();
+    await page.goto('/pipelines');
     await expect(page.getByTestId('pipelines-page')).toBeVisible();
-    const cardsBefore = page.locator('[data-testid^="pipeline-card-"]');
-    await expect(cardsBefore).toHaveCount(seeded.count);
+    const cards = page.locator('[data-testid^="pipeline-card-"]');
+    await expect(cards).toHaveCount(3);
 
     // Select the first two pipelines via their checkboxes. The checkbox is
     // only rendered when the card is hovered, selected, or any other card is
     // selected (PipelinesPage.tsx:251 — checkboxVisible). Hover first.
-    const [a, b] = seeded.ids;
-    await page.getByTestId(`pipeline-card-${a}`).hover();
-    await page.getByTestId(`pipeline-select-${a}`).click();
-    await page.getByTestId(`pipeline-card-${b}`).hover();
-    await page.getByTestId(`pipeline-select-${b}`).click();
+    const [a, b] = seeded;
+    await page.getByTestId(`pipeline-card-${a.id}`).hover();
+    await page.getByTestId(`pipeline-select-${a.id}`).click();
+    await page.getByTestId(`pipeline-card-${b.id}`).hover();
+    await page.getByTestId(`pipeline-select-${b.id}`).click();
 
     // Bulk action bar appears with count = 2.
     await expect(page.getByTestId('bulk-action-bar')).toBeVisible();
     await expect(page.getByTestId('bulk-count')).toContainText('2');
 
-    // Archive selected. Archived pipelines are hidden by default → visible
-    // card count drops by 2.
+    // Archive selected. Archived pipelines are hidden by default → only the
+    // untouched third pipeline remains visible.
     await page.getByTestId('bulk-archive').click();
-    await expect(cardsBefore).toHaveCount(seeded.count - 2);
+    await expect(cards).toHaveCount(1);
+    await expect(page.getByTestId(`pipeline-card-${seeded[2].id}`)).toBeVisible();
+
+    // And the archive landed on the SERVER, not just in the browser.
+    const stored = await fetchStoredDefinition(
+      { get: (url: string) => request.get(url, { headers: authHeaders(identity) }) },
+      a.id,
+    );
+    expect((stored.body as { status?: string } | null)?.status).toBe('archived');
   });
 
   // --------------------------------------------------------------------------
   // Run history display
   //
-  // Create a pipeline, run it to completion via MockExecutor, then navigate
-  // to /pipelines/:id/runs and verify the completed run appears in the list
-  // with correct status and metadata.
+  // Create a pipeline, run it to completion, then navigate to
+  // /pipelines/:id/runs and verify the completed run appears in the list with
+  // status and a timestamp.
+  //
+  // NOTE ON SCOPE: this asserts the SAME-SESSION path. `PipelineRunsPage`
+  // reads localStorage only (PipelineRunsPage.tsx:18-19), and it is
+  // `PipelineRunsContext` — mounted by the editor — that writes terminal runs
+  // there (PipelineRunsContext.tsx:248-265). Opening the runs page in a fresh
+  // browser shows nothing even though platform-api has the run; that gap is
+  // written up as a product bug, not silently absorbed here.
   // --------------------------------------------------------------------------
-  test('completed run appears on /pipelines/:id/runs page with status and metadata', async ({ page }) => {
+  test('completed run appears on /pipelines/:id/runs page with status and metadata', async ({ page, request }) => {
     test.setTimeout(60_000);
 
-    // Create pipeline through UI.
-    await createPipeline(page, 'E2E Runs Page Test');
+    const { id: pipelineId } = await createPipeline(page, 'E2E Runs Page Test');
 
-    // Insert LLM node and wire to Trigger.
-    const llmId = await insertNodeViaBridge(page, 'llm');
+    // An `action`/`notify` step: fast and deterministic. The subject here is
+    // the runs page, so this deliberately does NOT depend on a model call —
+    // LLM execution has its own spec. (The old config, `provider: 'mock'` +
+    // `model: 'mock-model'`, is dead: the in-browser MockExecutor is gone and
+    // the server shells out to the `claude` CLI, which fails with "claude
+    // exited 1" on a mock model name.)
+    const actionId = await insertNodeViaBridge(page, 'action');
     const triggerId = await findNodeIdByType(page, 'trigger');
     if (!triggerId) throw new Error('Trigger node not present');
-    await connectViaBridge(page, triggerId, llmId);
-
-    // Configure LLM node.
-    await updateNodeDataViaBridge(page, llmId, {
-      provider: 'mock',
-      model: 'mock-model',
-      systemPrompt: 'You are helpful.',
-      userPromptTemplate: 'Say hello.',
+    await connectViaBridge(page, triggerId, actionId);
+    await updateNodeDataViaBridge(page, actionId, {
+      type: 'action',
+      actionType: 'notify',
+      config: { channel: 'general', message: 'e2e' },
     });
 
-    // Publish the pipeline.
     await publishPipeline(page);
+    await page.getByTestId('run-button').click();
 
-    // Capture the pipeline ID from the URL.
-    const url = page.url();
-    const match = url.match(/\/pipelines\/([^/]+)$/);
-    if (!match) throw new Error('Could not extract pipeline ID from URL');
-    const pipelineId = match[1];
+    // Wait for the run to reach a terminal state ON THE SERVER, then let the
+    // page settle so PipelineRunsContext has persisted it.
+    const runs = await waitForRuns(request, identity, pipelineId);
+    await waitForRunStatus(request, identity, pipelineId, runs[0].id, ['completed']);
+    await expect(
+      page.locator(`.react-flow__node[data-id="${actionId}"] [data-state="completed"]`),
+    ).toBeVisible({ timeout: 20_000 });
 
-    // Run the pipeline via MockExecutor.
-    const runBtn = page.getByTestId('run-button');
-    await runBtn.click();
-
-    // Wait for at least one node to transition (MockExecutor completing).
-    const transitionedNode = page.locator(
-      '[data-state="running"], [data-state="completed"], [data-state="failed"]'
-    ).first();
-    await expect(transitionedNode).toBeVisible({ timeout: 10_000 });
-
-    // Wait a moment for run to fully complete and persist to localStorage.
-    await page.waitForTimeout(1000);
-
-    // Navigate to the runs page.
     await page.goto(`/pipelines/${pipelineId}/runs`);
     await expect(page.getByTestId('pipeline-runs-page')).toBeVisible();
 
-    // At least one run should appear in the list.
     const runCards = page.locator('[data-testid^="run-card-"]');
-    await expect(runCards.first()).toBeVisible({ timeout: 5_000 });
-
-    // Verify run metadata is visible (timestamp, status).
+    await expect(runCards).toHaveCount(1);
     const firstRun = runCards.first();
-    await expect(firstRun).toContainText(/completed|failed/i);
+    await expect(firstRun).toContainText(/completed/i);
 
-    // Verify timestamp is present (looks for ISO-like date or relative time).
-    const runText = await firstRun.textContent();
-    if (!runText) throw new Error('Run card has no text');
-    const hasTimestamp = /\d{4}-\d{2}-\d{2}|ago|just now/i.test(runText);
-    expect(hasTimestamp).toBe(true);
+    // Timestamp present (ISO-like date or relative time).
+    const runText = (await firstRun.textContent()) ?? '';
+    expect(runText, `run card text: ${runText}`).toMatch(/\d{4}-\d{2}-\d{2}|ago|just now|\d{2}:\d{2}/i);
   });
 
   // --------------------------------------------------------------------------
   // Live execution indicators
   //
-  // Verify nodes transition through data-state values (pending → running →
-  // completed) during pipeline execution, with visual indicators (pulsing
-  // animation, border colors) updating correctly.
+  // The canvas must mirror the server's step lifecycle: the node leaves `idle`
+  // while the run is in flight and lands on `completed` when the step
+  // succeeds. The states a node can carry are idle | running | completed |
+  // failed | awaiting (nodeComponents.test.tsx:124-129) — there is no
+  // 'pending', which is why the old selector list included a value the app
+  // never renders.
   // --------------------------------------------------------------------------
-  test('live running indicators: data-state transitions and visual feedback', async ({ page }) => {
+  test('live running indicators: data-state transitions and visual feedback', async ({ page, request }) => {
     test.setTimeout(60_000);
 
-    // Create and configure pipeline.
-    await createPipeline(page, 'E2E State Transitions Test');
+    const { id: pipelineId } = await createPipeline(page, 'E2E State Transitions Test');
 
-    // Insert LLM node and wire to Trigger.
-    const llmId = await insertNodeViaBridge(page, 'llm');
+    // `action`/`notify` is a fast, deterministic server-side step, so the
+    // running→completed transition is observable without waiting on a model.
+    const actionId = await insertNodeViaBridge(page, 'action');
     const triggerId = await findNodeIdByType(page, 'trigger');
     if (!triggerId) throw new Error('Trigger node not present');
-    await connectViaBridge(page, triggerId, llmId);
-
-    // Configure LLM.
-    await updateNodeDataViaBridge(page, llmId, {
-      provider: 'mock',
-      model: 'mock-model',
-      systemPrompt: 'Test',
-      userPromptTemplate: 'Test prompt',
+    await connectViaBridge(page, triggerId, actionId);
+    await updateNodeDataViaBridge(page, actionId, {
+      type: 'action',
+      actionType: 'notify',
+      config: { channel: 'general', message: 'e2e' },
     });
 
-    // Publish.
     await publishPipeline(page);
-
-    // Run pipeline.
     await page.getByTestId('run-button').click();
 
-    // Node should transition out of idle (initial state).
-    const llmNode = page.locator(`.react-flow__node[data-id="${llmId}"]`);
+    const actionNode = page.locator(`.react-flow__node[data-id="${actionId}"]`);
 
-    // Assert node shows pending or running state (transition from idle).
-    const runningOrCompleted = llmNode.locator('[data-state="pending"], [data-state="running"], [data-state="completed"]');
-    await expect(runningOrCompleted).toBeVisible({ timeout: 10_000 });
+    // Out of idle, then all the way to completed.
+    await expect(
+      actionNode.locator('[data-state="running"], [data-state="completed"]'),
+    ).toBeVisible({ timeout: 15_000 });
+    await expect(actionNode.locator('[data-state="completed"]')).toBeVisible({ timeout: 20_000 });
 
-    // Check if running state appears (may be transient).
-    const runningState = llmNode.locator('[data-state="running"]');
-    const isRunning = await runningState.isVisible().catch(() => false);
+    // The toolbar chip reports the finished run too.
+    await expect(page.getByTestId('run-status-indicator')).toContainText(/Completed/i);
 
-    if (isRunning) {
-      // Verify visual indicators for running state exist (pulsing animation container).
-      // BaseNode.tsx renders a pulsing-dot indicator when data-state="running".
-      const pulsingIndicator = llmNode.locator('[class*="pulse"], [data-indicator="running"]');
-      await expect(pulsingIndicator.first()).toBeVisible({ timeout: 2_000 }).catch(() => {
-        // Pulsing dot may use inline styles or CSS class - just verify node has running state.
-      });
-    }
-
-    // Eventually node should reach completed or failed.
-    const terminalState = llmNode.locator('[data-state="completed"], [data-state="failed"]');
-    await expect(terminalState).toBeVisible({ timeout: 10_000 });
-
-    // Verify border color change (completed = green border in BaseNode styles).
-    const completedNode = llmNode.locator('[data-state="completed"]');
-    if (await completedNode.isVisible()) {
-      // Completed nodes have green border per BaseNode.tsx styling.
-      const styles = await completedNode.getAttribute('style');
-      // Just verify node reached completed state - visual assertion is fragile.
-      expect(await completedNode.getAttribute('data-state')).toBe('completed');
-    }
+    // …and the server agrees, so a green canvas cannot come from stale UI.
+    const runs = await waitForRuns(request, identity, pipelineId);
+    const run = await waitForRunStatus(request, identity, pipelineId, runs[0].id, ['completed']);
+    expect(run.status).toBe('completed');
   });
 
   // --------------------------------------------------------------------------
   // Run cancellation
   //
-  // Build a pipeline with an approval node that blocks execution, cancel the
-  // run while paused, and verify the run transitions to cancelled state.
+  // Park a run on an approval node, stop it, and check the run is actually
+  // cancelled.
+  //
+  // Two pieces of the old spec were stale. The stop control is the run button
+  // itself, which reads "⏹ Stop" while a run is active and "↻ Re-run"
+  // afterwards (PipelineEditorPage.tsx:1305-1309) — there is no button
+  // labelled "Cancel", so the old text match fell into a branch that annotated
+  // and returned without asserting anything. And a cancelled run leaves no
+  // `data-state` on the node: the canvas renders only idle | running |
+  // completed | failed | awaiting, so the old post-cancel selector could never
+  // match. The run's status on the server is the honest signal.
   // --------------------------------------------------------------------------
-  test('pipeline run cancellation stops execution and shows cancelled state', async ({ page }) => {
+  test('pipeline run cancellation stops execution and the run is cancelled', async ({ page, request }) => {
     test.setTimeout(60_000);
 
-    await createPipeline(page, 'E2E Cancellation Test');
+    const { id: pipelineId } = await createPipeline(page, 'E2E Cancellation Test');
 
     const approvalId = await insertNodeViaBridge(page, 'approval');
     const triggerId = await findNodeIdByType(page, 'trigger');
@@ -617,167 +627,147 @@ test.describe('Pipelines E2E', () => {
     });
 
     await publishPipeline(page);
-
     await page.getByTestId('run-button').click();
 
-    // Approval node should enter awaiting state. Use a broader selector as
-    // fallback — the node may stay in running briefly before reaching awaiting.
+    // Run parks on the approval node.
     const approvalNode = page.locator(`.react-flow__node[data-id="${approvalId}"]`);
-    const awaitingOrRunning = approvalNode.locator(
-      '[data-state="awaiting"], [data-state="running"]',
-    );
-    await expect(awaitingOrRunning).toBeVisible({ timeout: 15_000 });
+    await expect(approvalNode.locator('[data-state="awaiting"]')).toBeVisible({ timeout: 20_000 });
 
-    // If the run-button label changes to "Cancel" while a run is active, use that.
-    // Otherwise look for a cancel button in the toolbar or overflow menu.
+    const runs = await waitForRuns(request, identity, pipelineId);
+    const runId = runs[0].id;
+
+    // Stop it: the run button doubles as the stop control while a run is live.
     const runBtn = page.getByTestId('run-button');
-    const runBtnText = await runBtn.textContent() ?? '';
+    await expect(runBtn).toContainText(/Stop/i);
+    await runBtn.click();
 
-    if (/cancel/i.test(runBtnText)) {
-      await runBtn.click();
-    } else {
-      const cancelBtn = page.getByRole('button', { name: /cancel/i }).first();
-      if (await cancelBtn.isVisible({ timeout: 2_000 }).catch(() => false)) {
-        await cancelBtn.click();
-      } else {
-        test.info().annotations.push({
-          type: 'todo',
-          description:
-            'No cancel UI found. Cancel button may not be wired yet. ' +
-            'The awaiting state was verified successfully.',
-        });
-        return;
-      }
-    }
-
-    // After cancel, node should transition to cancelled or idle.
-    const postCancel = approvalNode.locator(
-      '[data-state="cancelled"], [data-state="idle"], [data-state="failed"]',
-    );
-    await expect(postCancel).toBeVisible({ timeout: 10_000 });
+    // The button falls back to its idle affordance…
+    await expect(runBtn).toContainText(/Run/i, { timeout: 15_000 });
+    // …and the run really is cancelled server-side.
+    const run = await waitForRunStatus(request, identity, pipelineId, runId, ['cancelled']);
+    expect(run.status).toBe('cancelled');
   });
 
   // --------------------------------------------------------------------------
   // Run failure
   //
-  // Create a pipeline with a misconfigured node that fails during execution,
-  // verify the failed node shows data-state="failed" with red border, and
-  // check that the run status reflects failure.
+  // Create a pipeline with a node that fails during execution, verify the
+  // failed node shows data-state="failed", and check that the run status
+  // reflects failure.
+  //
+  // The old spec asked MockExecutor for a scripted failure via a magic
+  // `fail-model` name and, when nothing failed, annotated a TODO and passed —
+  // green with no assertion. There is a real deterministic failure now: the
+  // executor refuses a condition expression outside its supported grammar
+  // (`context.<path> === <literal>`) instead of guessing a branch
+  // (PipelineExecutor.ts:2016-2023).
   // --------------------------------------------------------------------------
-  test('pipeline run failure shows error state on failed node', async ({ page }) => {
+  test('pipeline run failure shows error state on failed node', async ({ page, request }) => {
     test.setTimeout(60_000);
 
-    // Create pipeline.
-    await createPipeline(page, 'E2E Failure Test');
+    const { id: pipelineId } = await createPipeline(page, 'E2E Failure Test');
 
-    // Insert LLM node with intentionally invalid/empty config to trigger failure.
-    const llmId = await insertNodeViaBridge(page, 'llm');
+    const conditionId = await insertNodeViaBridge(page, 'condition');
     const triggerId = await findNodeIdByType(page, 'trigger');
     if (!triggerId) throw new Error('Trigger node not present');
-    await connectViaBridge(page, triggerId, llmId);
+    await connectViaBridge(page, triggerId, conditionId);
 
-    // Set minimal config that passes validation but may fail at runtime.
-    // MockExecutor can be configured to simulate failures.
-    await updateNodeDataViaBridge(page, llmId, {
-      provider: 'mock',
-      model: 'fail-model', // Special model name that MockExecutor treats as failure.
-      systemPrompt: 'Test',
-      userPromptTemplate: 'Fail intentionally',
+    // Passes client-side validation (non-empty), rejected by the executor.
+    await updateNodeDataViaBridge(page, conditionId, {
+      type: 'condition',
+      expression: 'someUnsupported() && true',
     });
 
-    // Publish.
     await publishPipeline(page);
-
-    const url = page.url();
-    const match = url.match(/\/pipelines\/([^/]+)$/);
-    const pipelineId = match?.[1];
-
-    // Run pipeline.
     await page.getByTestId('run-button').click();
 
-    // Wait for node to reach failed state (or any terminal state if mock doesn't fail).
-    const llmNode = page.locator(`.react-flow__node[data-id="${llmId}"]`);
-    const terminalState = llmNode.locator('[data-state="failed"], [data-state="completed"]');
-    await expect(terminalState).toBeVisible({ timeout: 10_000 });
+    // The node paints failed…
+    const conditionNode = page.locator(`.react-flow__node[data-id="${conditionId}"]`);
+    await expect(conditionNode.locator('[data-state="failed"]')).toBeVisible({ timeout: 20_000 });
 
-    // Check if failed state was reached.
-    const failedNode = llmNode.locator('[data-state="failed"]');
-    const hasFailed = await failedNode.isVisible().catch(() => false);
+    // …the server records a failed run with the reason…
+    const runs = await waitForRuns(request, identity, pipelineId);
+    const run = await waitForRunStatus(request, identity, pipelineId, runs[0].id, ['failed']);
+    expect(JSON.stringify(run)).toContain('not supported');
 
-    if (hasFailed) {
-      // Verify failed node styling (red border per BaseNode.tsx).
-      const dataState = await failedNode.getAttribute('data-state');
-      expect(dataState).toBe('failed');
-
-      // Navigate to runs page and verify failure is reflected.
-      if (pipelineId) {
-        await page.goto(`/pipelines/${pipelineId}/runs`);
-        await expect(page.getByTestId('pipeline-runs-page')).toBeVisible();
-
-        const runCards = page.locator('[data-testid^="run-card-"]');
-        const firstRun = runCards.first();
-        await expect(firstRun).toBeVisible();
-        await expect(firstRun).toContainText(/failed/i);
-      }
-    } else {
-      // MockExecutor may not simulate failures - annotate for future enhancement.
-      test.info().annotations.push({
-        type: 'todo',
-        description:
-          'MockExecutor does not currently simulate node failures. To fully test ' +
-          'the error path, MockExecutor needs failure mode support.',
-      });
-    }
+    // …and the runs page reflects it.
+    await page.goto(`/pipelines/${pipelineId}/runs`);
+    await expect(page.getByTestId('pipeline-runs-page')).toBeVisible();
+    const runCards = page.locator('[data-testid^="run-card-"]');
+    await expect(runCards).toHaveCount(1);
+    await expect(runCards.first()).toContainText(/failed/i);
   });
 
   // --------------------------------------------------------------------------
   // Condition node branching
   //
-  // Build a pipeline with Condition node that splits into true/false branches,
-  // run it, and verify only one branch executes while the other is skipped.
+  // Trigger → Condition, with an action on each of the condition's `true` and
+  // `false` source handles. Exactly one branch must execute.
+  //
+  // The expression matters. `true` — what this spec used to assert a branch
+  // from — is OUTSIDE the executor's grammar, and an unsupported expression
+  // now fails the step outright rather than being resolved by `Math.random()`
+  // (PipelineExecutor.ts:2016-2023, covered by the failure spec above). The
+  // supported form is `context.<path> === <string|number|boolean literal>`.
+  //
+  // Run context is the trigger payload plus a `steps` slot
+  // (PipelineExecutor.ts:506-509), and a manual run from the toolbar sends no
+  // payload, so `context.branch` is undefined and the comparison is
+  // deterministically FALSE. That makes the false branch the taken one — a
+  // real branch decision, evaluated, not guessed.
   // --------------------------------------------------------------------------
-  test('condition node branching (true path executes, false path stays idle)', async ({ page }) => {
+  test('condition node branching: the taken branch executes, the other stays idle', async ({ page, request }) => {
     test.setTimeout(60_000);
 
-    await createPipeline(page, 'E2E Condition Branch Test');
+    const { id: pipelineId } = await createPipeline(page, 'E2E Condition Branch Test');
 
     const triggerId = await findNodeIdByType(page, 'trigger');
     if (!triggerId) throw new Error('Trigger node not present');
 
     const conditionId = await insertNodeViaBridge(page, 'condition');
-    const llmTrueId = await insertNodeViaBridge(page, 'llm');
+    const trueBranchId = await insertNodeViaBridge(page, 'action');
+    const falseBranchId = await insertNodeViaBridge(page, 'action');
 
     await connectViaBridge(page, triggerId, conditionId);
-    // Condition node exposes 'true'/'false' source handles, not 'out'.
-    await page.evaluate(
-      ({ s, t }) => (window as any).__pipelineEditor.connect(s, t, { sourceHandle: 'true' }),
-      { s: conditionId, t: llmTrueId },
-    );
+    // Condition nodes expose 'true'/'false' source handles, not 'out'.
+    await connectNodes(page, conditionId, trueBranchId, { sourceHandle: 'true' });
+    await connectNodes(page, conditionId, falseBranchId, { sourceHandle: 'false' });
 
     await updateNodeDataViaBridge(page, conditionId, {
       type: 'condition',
-      expression: 'true',
+      expression: "context.branch === 'yes'",
     });
-
-    await updateNodeDataViaBridge(page, llmTrueId, {
-      type: 'llm',
-      provider: 'anthropic',
-      model: 'claude-sonnet-4-6',
-      systemPrompt: 'True branch',
-      userPromptTemplate: 'True path: {{ context.input }}',
-      streaming: true,
-    });
-
-    await page.waitForTimeout(500);
+    for (const id of [trueBranchId, falseBranchId]) {
+      await updateNodeDataViaBridge(page, id, {
+        type: 'action',
+        actionType: 'notify',
+        config: { channel: 'general', message: 'e2e' },
+      });
+    }
 
     await publishPipeline(page);
-
     await page.getByTestId('run-button').click();
 
-    const llmNode = page.locator(`.react-flow__node[data-id="${llmTrueId}"]`);
-    const llmTerminal = llmNode.locator(
-      '[data-state="completed"], [data-state="failed"], [data-state="running"]',
-    );
-    await expect(llmTerminal).toBeVisible({ timeout: 15_000 });
+    // False branch runs to completion…
+    await expect(
+      page.locator(`.react-flow__node[data-id="${falseBranchId}"] [data-state="completed"]`),
+    ).toBeVisible({ timeout: 20_000 });
+
+    // …the condition itself completed…
+    await expect(
+      page.locator(`.react-flow__node[data-id="${conditionId}"] [data-state="completed"]`),
+    ).toBeVisible();
+
+    // …and the true branch was never entered.
+    await expect(
+      page.locator(`.react-flow__node[data-id="${trueBranchId}"] [data-state="idle"]`),
+    ).toBeVisible();
+
+    // The server's own record: only the taken branch has a step.
+    const runs = await waitForRuns(request, identity, pipelineId);
+    const run = await waitForRunStatus(request, identity, pipelineId, runs[0].id, ['completed']);
+    const steps = run.steps as Record<string, unknown>;
+    expect(Object.keys(steps)).toContain(falseBranchId);
+    expect(Object.keys(steps)).not.toContain(trueBranchId);
   });
 });

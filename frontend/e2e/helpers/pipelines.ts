@@ -35,6 +35,83 @@ import { expect, type Page } from '@playwright/test';
 /** platform-api origin, for out-of-browser verification reads. */
 export const PLATFORM_API = process.env.PLATFORM_API_URL ?? 'http://localhost:13001';
 
+// ---------------------------------------------------------------------------
+// Per-spec identity — the real isolation primitive
+// ---------------------------------------------------------------------------
+//
+// THIS is what unique names could not buy. Two facts about the dev stack:
+//
+//  * Pipeline definitions are stored PER USER. `GET /api/pipelines/defs` is
+//    `definitionsRepo.list(req.user.sub)` — a caller the server has never seen
+//    gets `{"pipelines":[]}`. So a spec that owns its own user identity owns
+//    an empty, private list and may assert absolute counts again.
+//
+//  * Pipeline READS are rate-limited per user: 200 GET/min, token bucket,
+//    keyed on `req.user?.sub` (platform-api middleware/rateLimit.ts:279,
+//    mounted in app.ts:105). `pipelineStorageRemote.ts` sends NO
+//    Authorization header, so every browser in the dev stack authenticates as
+//    the single fallback identity `dev-user` and they all draw on ONE bucket.
+//    A full-file run burns 200 GETs long before the last spec starts and the
+//    tail of the file fails with `loadPipelineRemote failed (429)` while the
+//    same specs pass alone. That — not stale state — was the order dependence.
+//
+// `useIsolatedIdentity()` mints a per-spec dev subject and makes every request
+// from that browser context carry it, two ways because the app uses two paths:
+//   1. `extraHTTPHeaders` — covers the headerless fetches in
+//      pipelineStorageRemote.ts (definitions CRUD).
+//   2. sessionStorage `dev_identity` — the shape `useAuth.ts:118` reads, so
+//      the app's own `idToken` (run triggers, metrics) is the SAME subject.
+// Both are the documented dev-auth path: with SKIP_AUTH=true platform-api
+// decodes the bearer and trusts its `sub` (middleware/auth.ts:35-52).
+
+/** Mint an unsigned dev JWT the SKIP_AUTH path accepts. Mirrors useAuth.ts. */
+export function mintDevIdentity(sub: string): { token: string; email: string } {
+  const email = `${sub}@local.dev`;
+  const payload = Buffer.from(
+    JSON.stringify({ sub, email, given_name: 'E2E', family_name: 'Tester', exp: 9999999999 }),
+  )
+    .toString('base64')
+    .replace(/=/g, '');
+  return { token: `eyJhbGciOiJub25lIn0.${payload}.dev`, email };
+}
+
+/**
+ * Give this spec its own server-side user.
+ *
+ * Call it FIRST in the spec (or in `beforeEach`), before any `page.goto`.
+ * Returns the subject so the caller can do out-of-browser verification reads
+ * as the same user.
+ *
+ * Consequences the specs rely on:
+ *   - the pipelines list starts EMPTY, so the empty state and absolute card
+ *     counts are assertable again;
+ *   - nothing another spec created is visible, in any order;
+ *   - this spec has its own 200 GET/min budget.
+ */
+export async function useIsolatedIdentity(page: Page, label: string): Promise<string> {
+  const sub = `e2e-${label.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}-${Date.now().toString(36)}-${Math.random()
+    .toString(36)
+    .slice(2, 7)}`;
+  const { token, email } = mintDevIdentity(sub);
+  await page.context().setExtraHTTPHeaders({ Authorization: `Bearer ${token}` });
+  await page.addInitScript(
+    ({ t, e }) => {
+      try {
+        sessionStorage.setItem('dev_identity', JSON.stringify({ token: t, email: e }));
+      } catch {
+        /* ignore */
+      }
+    },
+    { t: token, e: email },
+  );
+  return sub;
+}
+
+/** Authorization header for out-of-browser reads as a given dev subject. */
+export function authHeaders(sub: string): Record<string, string> {
+  return { Authorization: `Bearer ${mintDevIdentity(sub).token}` };
+}
+
 /** Legacy localStorage keys — a write-through cache, NOT the source of truth. */
 const PIPELINE_INDEX_KEY = 'ws_pipelines_v1_index';
 const PIPELINE_KEY_PREFIX = 'ws_pipelines_v1:';
@@ -352,4 +429,146 @@ export async function fetchStoredDefinition(
 ) {
   const res = await request.get(`${PLATFORM_API}/api/pipelines/defs/${pipelineId}`);
   return { status: res.status(), body: res.status() === 200 ? await res.json() : null };
+}
+
+// ---------------------------------------------------------------------------
+// Server-side seeding (the replacement for `window.__pipelineDemo.seed()`)
+// ---------------------------------------------------------------------------
+//
+// `seedDemoData` writes to localStorage ONLY (seedDemoData.ts:29-34 imports
+// the local `pipelineStorage` / `runHistory` helpers). The list page reads
+// platform-api, so demo-seeded pipelines are invisible to it and any spec
+// built on that seeder counts zero cards. Seed through the API instead —
+// combined with `useIsolatedIdentity()` the spec knows the list holds exactly
+// what it put there.
+
+/** Minimal Playwright `APIRequestContext` surface these helpers need. */
+export interface ApiRequest {
+  get: (
+    url: string,
+    opts?: { headers?: Record<string, string> },
+  ) => Promise<{ status: () => number; json: () => Promise<unknown>; text: () => Promise<string> }>;
+  put: (
+    url: string,
+    opts: { headers?: Record<string, string>; data?: unknown },
+  ) => Promise<{ status: () => number; ok: () => boolean; text: () => Promise<string> }>;
+}
+
+/**
+ * Write a pipeline straight into platform-api as `sub`.
+ *
+ * The default body is a published, trigger-only pipeline — enough to show up
+ * as a card on the list page. Pass `nodes`/`edges` for anything richer.
+ */
+export async function seedPipelineViaApi(
+  request: ApiRequest,
+  sub: string,
+  name: string,
+  overrides: Record<string, unknown> = {},
+): Promise<{ id: string; name: string }> {
+  const id = randomUuid();
+  const now = new Date().toISOString();
+  const def = {
+    id,
+    name,
+    tags: [],
+    icon: '🧪',
+    version: 1,
+    status: 'published',
+    nodes: [
+      {
+        id: randomUuid(),
+        type: 'trigger',
+        position: { x: 40, y: 120 },
+        data: { type: 'trigger', triggerType: 'manual' },
+      },
+    ],
+    edges: [],
+    createdAt: now,
+    updatedAt: now,
+    ...overrides,
+  };
+  const res = await request.put(`${PLATFORM_API}/api/pipelines/defs/${id}`, {
+    headers: { 'Content-Type': 'application/json', ...authHeaders(sub) },
+    data: def,
+  });
+  expect(res.ok(), `seed ${name} -> ${res.status()} ${await res.text()}`).toBe(true);
+  return { id, name };
+}
+
+function randomUuid(): string {
+  // Node 18+ has randomUUID on globalThis.crypto.
+  return (globalThis.crypto as { randomUUID: () => string }).randomUUID();
+}
+
+/** Runs recorded server-side for a pipeline, newest first. */
+export async function fetchRuns(
+  request: ApiRequest,
+  sub: string,
+  pipelineId: string,
+): Promise<Array<{ id: string; status: string; steps: Record<string, unknown> }>> {
+  const res = await request.get(`${PLATFORM_API}/api/pipelines/${pipelineId}/runs`, {
+    headers: authHeaders(sub),
+  });
+  if (res.status() !== 200) return [];
+  // The list route keys runs by `runId` while the single-run route uses `id`
+  // (platform-api pipelineTriggers.ts). The app normalises the same way at its
+  // own boundary (api/pipelineRuns.ts:41-46).
+  const body = (await res.json()) as {
+    runs?: Array<{ id?: string; runId?: string; status: string; steps: Record<string, unknown> }>;
+  };
+  return (body.runs ?? []).map((r) => ({
+    ...r,
+    id: (r.id ?? r.runId) as string,
+  }));
+}
+
+/** Wait until platform-api has recorded at least `min` runs for a pipeline. */
+export async function waitForRuns(
+  request: ApiRequest,
+  sub: string,
+  pipelineId: string,
+  min = 1,
+  timeoutMs = 20_000,
+): Promise<Array<{ id: string; status: string; steps: Record<string, unknown> }>> {
+  const deadline = Date.now() + timeoutMs;
+  let runs: Array<{ id: string; status: string; steps: Record<string, unknown> }> = [];
+  while (Date.now() < deadline) {
+    runs = await fetchRuns(request, sub, pipelineId);
+    if (runs.length >= min) return runs;
+    await new Promise((r) => setTimeout(r, 400));
+  }
+  throw new Error(`pipeline ${pipelineId} recorded ${runs.length} runs, expected >= ${min}`);
+}
+
+/**
+ * Wait until platform-api reports a run in one of `statuses`.
+ *
+ * The server is the authority on a run's outcome — the canvas only mirrors it
+ * — so this is the assertion to reach for when a spec needs to know what
+ * actually happened rather than what the UI painted.
+ */
+export async function waitForRunStatus(
+  request: ApiRequest,
+  sub: string,
+  pipelineId: string,
+  runId: string,
+  statuses: string[],
+  timeoutMs = 30_000,
+): Promise<Record<string, unknown>> {
+  const deadline = Date.now() + timeoutMs;
+  let last: Record<string, unknown> = {};
+  while (Date.now() < deadline) {
+    const res = await request.get(`${PLATFORM_API}/api/pipelines/${pipelineId}/runs/${runId}`, {
+      headers: authHeaders(sub),
+    });
+    if (res.status() === 200) {
+      last = (await res.json()) as Record<string, unknown>;
+      if (statuses.includes(String(last.status))) return last;
+    }
+    await new Promise((r) => setTimeout(r, 400));
+  }
+  throw new Error(
+    `run ${runId} never reached ${statuses.join('|')} — last status ${String(last.status)}`,
+  );
 }
