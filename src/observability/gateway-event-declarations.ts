@@ -294,7 +294,11 @@ const WS_FRAME_DECLARATIONS: any[] = [
             eventType: { type: 'string', description: 'distributed-core BusEvent canonical name' },
             seq: { type: 'number' },
             sourceNodeId: { type: 'string' },
-            emittedAt: { type: 'string' },
+            // Epoch milliseconds. The bridge sends Date.now() — declaring
+            // this as string made outbound validation warn on EVERY
+            // pipeline:event frame (warn-only enforcement, so it never
+            // failed anything; it just buried real warnings in noise).
+            emittedAt: { type: 'number' },
             payload: { type: 'object', additionalProperties: true },
         }),
         transport: 'signal',

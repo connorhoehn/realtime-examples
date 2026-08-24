@@ -1,7 +1,7 @@
 {
   "_meta": {
     "producer": "websocket-gateway",
-    "eventCatalogVersion": "0.3.58",
+    "eventCatalogVersion": "0.3.59",
     "count": 24
   },
   "produced": [
@@ -10,7 +10,7 @@
       "transport": "signal",
       "namespace": "ws",
       "producer": [
-        "realtime-examples"
+        "websocket-gateway"
       ],
       "schemaFingerprint": "153ffe4348c0731ba08e23c6eda1d2bf94df1c0606a72beefc77c5586d89936c"
     },
@@ -19,7 +19,7 @@
       "transport": "signal",
       "namespace": "ws",
       "producer": [
-        "realtime-examples"
+        "websocket-gateway"
       ],
       "schemaFingerprint": "dd9dfb1e128b8c3baadfd0d9cb465f370e30c21e432ff80e43513b02a54a3935"
     },
@@ -28,7 +28,7 @@
       "transport": "both",
       "namespace": "activity",
       "producer": [
-        "realtime-examples"
+        "websocket-gateway"
       ],
       "schemaFingerprint": "947bfedd2544225ad999e845083ca2db3f34828a3b154ae5074e8680bd781053"
     },
@@ -37,7 +37,7 @@
       "transport": "signal",
       "namespace": "ws",
       "producer": [
-        "realtime-examples"
+        "websocket-gateway"
       ],
       "schemaFingerprint": "8528058df984c8cc7dde5731cfb4d52eda76bb785fe5a8e28cf9d377daccb5f8"
     },
@@ -46,7 +46,7 @@
       "transport": "signal",
       "namespace": "ws",
       "producer": [
-        "realtime-examples"
+        "websocket-gateway"
       ],
       "schemaFingerprint": "a624cd19290fad03f77d3273fae8bfa6cc3a7f4a21ffbff44f2f0ac31a9c25c3"
     },
@@ -55,7 +55,7 @@
       "transport": "signal",
       "namespace": "ws",
       "producer": [
-        "realtime-examples"
+        "websocket-gateway"
       ],
       "schemaFingerprint": "c3e49d9fb0d4dcede5c016ac072c0757aa9b604f9673d76e28d984eef27f8772"
     },
@@ -64,7 +64,7 @@
       "transport": "signal",
       "namespace": "ws",
       "producer": [
-        "realtime-examples"
+        "websocket-gateway"
       ],
       "schemaFingerprint": "8010847bd241caac12d7f13690646e43f1f67ad5b0fcb5dcc31fc68e65205b04"
     },
@@ -73,7 +73,7 @@
       "transport": "signal",
       "namespace": "ws",
       "producer": [
-        "realtime-examples"
+        "websocket-gateway"
       ],
       "schemaFingerprint": "27a886bde4e0b9493c3c4afbac51b5ae170242cf5f253fde60e813b54418c67e"
     },
@@ -82,7 +82,7 @@
       "transport": "signal",
       "namespace": "ws",
       "producer": [
-        "realtime-examples"
+        "websocket-gateway"
       ],
       "schemaFingerprint": "e3baa103f7a1dff1866c68bea897d51d1f408dd1fd7655729e6cf68f4952a57e"
     },
@@ -91,7 +91,7 @@
       "transport": "signal",
       "namespace": "ws",
       "producer": [
-        "realtime-examples"
+        "websocket-gateway"
       ],
       "schemaFingerprint": "c04d837d50002e9261e7fd781e15ea04f19f6d6abeb519801ff8f6f16d5769f3"
     },
@@ -100,7 +100,7 @@
       "transport": "signal",
       "namespace": "ws",
       "producer": [
-        "realtime-examples"
+        "websocket-gateway"
       ],
       "schemaFingerprint": "441b8c3e6ab0da206ae92a94945cd1183271acf90f6ec406a843c6ece924a459"
     },
@@ -109,7 +109,7 @@
       "transport": "signal",
       "namespace": "ws",
       "producer": [
-        "realtime-examples"
+        "websocket-gateway"
       ],
       "schemaFingerprint": "d7454b9cceb75b778cacef666095204e106c4b8792994a1fdd9cacdef2024d18"
     },
@@ -118,7 +118,7 @@
       "transport": "signal",
       "namespace": "ws",
       "producer": [
-        "realtime-examples"
+        "websocket-gateway"
       ],
       "schemaFingerprint": "91f37d72c982b9a0eba495b6c23e3eaf1b6025b69681eab50a70cac5632bca7a"
     },
@@ -127,7 +127,7 @@
       "transport": "signal",
       "namespace": "ws",
       "producer": [
-        "realtime-examples"
+        "websocket-gateway"
       ],
       "schemaFingerprint": "4d344336ee757a3572b4edc9f7bc0bfda401f932fd5a458482b2969520e9e1b5"
     },
@@ -136,7 +136,7 @@
       "transport": "signal",
       "namespace": "ws",
       "producer": [
-        "realtime-examples"
+        "websocket-gateway"
       ],
       "schemaFingerprint": "0b9e94952d63c3f38b19d70a1da67b342cd65052897e653e42e1fdd9bc164760"
     },
@@ -145,7 +145,7 @@
       "transport": "signal",
       "namespace": "ws",
       "producer": [
-        "realtime-examples"
+        "websocket-gateway"
       ],
       "schemaFingerprint": "16bd965d1f8779b440b4ec7a5f7f70b7df4b3cf38ebede00e462b8bf125fa2e4"
     },
@@ -154,7 +154,7 @@
       "transport": "signal",
       "namespace": "ws",
       "producer": [
-        "realtime-examples"
+        "websocket-gateway"
       ],
       "schemaFingerprint": "3699d11c9d5025b1439350c9e3794fbc83f2e9788c93239f06de5be13bc5f908"
     },
@@ -163,7 +163,7 @@
       "transport": "signal",
       "namespace": "ws",
       "producer": [
-        "realtime-examples"
+        "websocket-gateway"
       ],
       "schemaFingerprint": "b906702ee2073ac2b770104f04d1e1424ed754dd72ef53970c98fbd6c952d00c"
     },
@@ -172,16 +172,16 @@
       "transport": "signal",
       "namespace": "ws",
       "producer": [
-        "realtime-examples"
+        "websocket-gateway"
       ],
-      "schemaFingerprint": "6a2ca932672b10dc769c475232d54f50fb2cca50db5e0f3b02e2b637317d93fc"
+      "schemaFingerprint": "1f6a26d4862638c969b65384231297a5e7f88cbd4c48b6780fad7fe332108f87"
     },
     {
       "name": "pipeline:history",
       "transport": "signal",
       "namespace": "ws",
       "producer": [
-        "realtime-examples"
+        "websocket-gateway"
       ],
       "schemaFingerprint": "29d62176ca8c2e9b2cdb5c6ee6468c12624682cd56dc5b8d154877bf57cbc024"
     },
@@ -190,7 +190,7 @@
       "transport": "signal",
       "namespace": "ws",
       "producer": [
-        "realtime-examples"
+        "websocket-gateway"
       ],
       "schemaFingerprint": "6e9823e0191b1c731f4f704a81b2c82b4fc6f842230c89d063e40d1b0ca2e0b0"
     },
@@ -199,7 +199,7 @@
       "transport": "signal",
       "namespace": "ws",
       "producer": [
-        "realtime-examples"
+        "websocket-gateway"
       ],
       "schemaFingerprint": "fa8b90396a2df657c274d5036e14eb9e8d99454753318a4443babf0cd1ba6e4a"
     },
@@ -208,7 +208,7 @@
       "transport": "signal",
       "namespace": "ws",
       "producer": [
-        "realtime-examples"
+        "websocket-gateway"
       ],
       "schemaFingerprint": "2ee1ca6b1263e1f022fada3bd3467baeb0da4fadf54e45590e1cf043edf4ceaa"
     },
@@ -217,7 +217,7 @@
       "transport": "signal",
       "namespace": "ws",
       "producer": [
-        "realtime-examples"
+        "websocket-gateway"
       ],
       "schemaFingerprint": "8ab3a38e223744abfc6b32aa70ca3fc35d5191bcdf92cabd558c24960522c194"
     }
