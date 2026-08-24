@@ -107,7 +107,34 @@ export interface PipelineRunsListQuery {
 export interface PipelineRunSummary {
   runId: string;
   pipelineId: string;
-  status: 'running' | 'succeeded' | 'failed' | 'canceled' | 'interrupted';
+  /**
+   * Canonical run status — the same vocabulary as `RunStatus` in
+   * `./pipeline.ts`, which every comparison site in the app already uses.
+   *
+   * This used to read `'running' | 'succeeded' | 'failed' | 'canceled' |
+   * 'interrupted'`, a second dialect that no component ever compared against.
+   * The runs list endpoint really did serve `succeeded` while the detail
+   * endpoint served `completed` for the same run, and because
+   * `pipelineRuns.ts` casts the wire shape straight to `PipelineRun` without
+   * translating status, that alias reached the UI — where the status filter
+   * (`runsUtils.ts`) silently dropped it and the stats page never counted it.
+   * Backend now serves canonical spellings from both endpoints.
+   *
+   * `interrupted` is a platform-api-only lifecycle state (orphan scan) that
+   * is not part of `RunStatus`, so it stays spelled out here.
+   *
+   * Note: the backend can also emit `stuck` (StuckRunDetector), which neither
+   * this union nor `RunStatus` models yet — see the note in `pipeline.ts`.
+   */
+  status:
+    | 'pending'
+    | 'running'
+    | 'awaiting_approval'
+    | 'paused_at_breakpoint'
+    | 'completed'
+    | 'failed'
+    | 'cancelled'
+    | 'interrupted';
   startedAt: string;
   completedAt?: string;
   triggeredBy: {
