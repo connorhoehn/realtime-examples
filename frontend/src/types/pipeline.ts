@@ -927,6 +927,16 @@ export interface StepExecution {
     /** Set on `pipeline:image:vision:failed`. */
     failure?: { reason: string; error: string };
   };
+  // Agent-specific (agent step). Live-accumulating tool-call trace folded
+  // from `pipeline.step.agent.tool` events — the streaming counterpart of
+  // the persisted `AgentStepOutput.toolCalls[]`, mirroring how `vision`
+  // accumulates token deltas. Sparse-by-callIndex is normalised at fold
+  // time; entries never carry tool input/output (events don't either).
+  // Once the step completes, the persisted output (`step.output`) is the
+  // source of truth and this slot is only a fallback.
+  agentLive?: {
+    toolCalls: AgentToolCall[];
+  };
   /**
    * Image previews produced by steps that emit `pipeline:step:image:produced`
    * events (e.g. CropNode). Each entry carries an imageId that resolves
@@ -1138,6 +1148,23 @@ export type PipelineEventMap = {
     height: number;
     mimeType: string;
     bbox?: { x: number; y: number; width: number; height: number };
+    at: string;
+  };
+
+  // Agent tool-loop progress (platform-api AgentStepHandler, colon-form
+  // `pipeline:step:agent:tool` on the bus; the gateway bridge canonicalises
+  // to this dot-form on the wire). One event per tool-call phase transition.
+  // Tool input/output are deliberately NOT on the event — they can be large
+  // and belong in the persisted AgentStepOutput only. `callIndex` is the
+  // correlation key against `AgentStepOutput.toolCalls[]`.
+  'pipeline.step.agent.tool': {
+    runId: string;
+    stepId: string;
+    callIndex: number;
+    name: string;
+    phase: 'start' | 'end';
+    /** Present on phase 'end' only. */
+    ok?: boolean;
     at: string;
   };
 

@@ -7,7 +7,7 @@ import { codeBlockStyle, proseBlockStyle, thStyle, tdStyle, eventChipStyle } fro
 import { classifyStepOutput } from '../utils/classifyStepOutput';
 import { imageDisplayUrl } from '../../../lib/imageUpload';
 import { AgentTraceSection } from './AgentTraceSection';
-import { isAgentStepOutput } from './agentTrace';
+import { isAgentStepOutput, liveAgentOutputFromCalls } from './agentTrace';
 
 export interface StepThreadProps {
   stepId: string;
@@ -308,6 +308,20 @@ export function StepThread({ stepId, step, index, nodeType, nodeConfig, onRetryF
               output={output}
               startedAt={step.startedAt}
               completedAt={step.completedAt}
+            />
+          ) : step.status === 'running' && (step.agentLive || nodeType === 'agent') ? (
+            // LIVE agent trace: the step has no persisted output yet, but
+            // `pipeline.step.agent.tool` events have been streaming into
+            // `step.agentLive` (or the agent step just started and no tool
+            // has fired). Render the same section in live mode so the
+            // waterfall grows as calls happen instead of appearing only
+            // after completion. When `step.output` lands, the branch above
+            // takes over with the persisted truth.
+            <AgentTraceSection
+              stepId={stepId}
+              output={liveAgentOutputFromCalls(step.agentLive?.toolCalls ?? [])}
+              startedAt={step.startedAt}
+              live
             />
           ) : (() => {
             // image:vision-analyze pipelines deserve the structured

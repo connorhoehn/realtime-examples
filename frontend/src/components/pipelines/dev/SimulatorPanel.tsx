@@ -45,6 +45,7 @@ const EVENT_TYPES = [
   // Scatter / per-arm image production
   'pipeline.step.fanout',
   'pipeline.step.image.produced',
+  'pipeline.step.agent.tool',
   // Step context mutations
   'pipeline.step.context.patched',
   'pipeline.step.context.patched-unvalidated',
@@ -197,6 +198,8 @@ function skeletonFor(eventType: EventKey): Record<string, unknown> {
         bbox: { x: 0, y: 0, width: 256, height: 256 },
         at: isoNow(),
       };
+    case 'pipeline.step.agent.tool':
+      return { runId: 'run-sim-1', stepId: 'agent-1', callIndex: 0, name: 'Read', phase: 'start', at: isoNow() };
     case 'pipeline.llm.prompt':
       return { runId: 'run-sim-1', stepId: 'step-1', model: 'claude-opus-4', prompt: 'Hello', at: isoNow() };
     case 'pipeline.llm.token':

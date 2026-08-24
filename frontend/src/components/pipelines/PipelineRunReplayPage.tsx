@@ -174,13 +174,74 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
     if (!live && !fetched) return undefined;
     if (!live) return fetched ?? undefined;
     if (!fetched) return live;
-    const liveStepCount = Object.keys(live.steps).length;
-    const fetchedStepCount = Object.keys(fetched.steps).length;
-    if (liveStepCount >= fetchedStepCount) return live;
-    return { ...fetched, status: live.status, currentStepIds: live.currentStepIds };
+    // PER-STEP DEEP MERGE. The two sources have complementary blind spots:
+    //   - `fetched` is a point-in-time snapshot from mount — it carries
+    //     persistence-only fields (step input, attempts) but its statuses
+    //     FREEZE at fetch time, so with events flowing it goes stale.
+    //   - `live` is the event-folded fresh state — statuses, streamed slots
+    //     (agentLive, vision), and outputs arrive here first, but it can
+    //     miss steps whose events fired before the WS subscribed.
+    // The old all-or-nothing rule ("more steps wins") let the stale snapshot
+    // pin a completed step at 'running' forever (the live agent badge never
+    // cleared). Union the steps instead: fetched as the base, live fields
+    // overlaid, and a status-rank guard so a stale snapshot can never
+    // REGRESS a step's progress in either direction.
+    const rank = (s: string | undefined): number =>
+      s === 'completed' || s === 'failed' || s === 'skipped' ? 3
+      : s === 'running' ? 2
+      : s === 'pending' ? 1
+      : 0;
+    const steps = { ...fetched.steps };
+    for (const [sid, ls] of Object.entries(live.steps)) {
+      const fs = steps[sid];
+      if (!fs) {
+        steps[sid] = ls;
+        continue;
+      }
+      const merged = { ...fs, ...ls };
+      if (rank(fs.status) > rank(ls.status)) merged.status = fs.status;
+      // Spread semantics keep fetched-only fields (input, attempts) since
+      // live folds simply don't set them; output present on either side
+      // survives because absent keys don't clobber.
+      steps[sid] = merged;
+    }
+    return {
+      ...fetched,
+      status: live.status,
+      currentStepIds: live.currentStepIds,
+      ...(live.completedAt ? { completedAt: live.completedAt } : {}),
+      ...(live.durationMs != null ? { durationMs: live.durationMs } : {}),
+      ...(live.error ? { error: live.error } : {}),
+      steps,
+    };
   }, [runs.runs, runId, fetchedRun]);
 
   usePipelineRunChannelSubscription(runId);
+
+  // Freshness net for the merge above. Two jobs:
+  //  - while the run is non-terminal, re-poll the API every few seconds so a
+  //    page that missed events (opened mid-run, WS blip) still converges;
+  //  - on the terminal flip, do ONE reconciliation fetch so the rendered
+  //    view is the persisted truth (step outputs, durations) rather than
+  //    only what happened to stream.
+  const runStatus = run?.status;
+  useEffect(() => {
+    if (!runStatus) return;
+    const doFetch = () => {
+      import('../../api/pipelineRuns').then(({ getPipelineRun }) => {
+        getPipelineRun(pipelineId, runId).then((r) => {
+          if (r) setFetchedRun(r);
+        });
+      });
+    };
+    const terminal = runStatus === 'completed' || runStatus === 'failed' || runStatus === 'cancelled';
+    if (terminal) {
+      doFetch();
+      return;
+    }
+    const t = setInterval(doFetch, 4000);
+    return () => clearInterval(t);
+  }, [runStatus, pipelineId, runId]);
 
   const runCost = useRunCost(run ?? null);
 

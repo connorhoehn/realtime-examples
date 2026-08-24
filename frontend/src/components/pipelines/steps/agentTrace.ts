@@ -65,6 +65,34 @@ export interface AgentTraceBounds {
   completedAt?: string;
   /** Injectable clock, so in-flight spans are testable. Defaults to Date.now. */
   now?: number;
+  /**
+   * The step is still executing and `output` is a streamed partial: the
+   * root span is open-ended (status 'unset', measured to `now`) and named
+   * as running rather than pretending a stop reason exists yet.
+   */
+  live?: boolean;
+}
+
+/**
+ * Synthesizes a partial `AgentStepOutput` from the live tool-call stream
+ * (`StepExecution.agentLive.toolCalls`) so the same trace adapter and
+ * section component render mid-run. The filler fields are deliberately
+ * neutral: no text yet, turns unknown (0), and `stopReason: 'cancelled'`
+ * is never shown — the live UI replaces the stop-reason badge entirely.
+ * On completion the persisted output replaces this synthesis; `callIndex`
+ * (array position) is the correlation key, so the two views agree.
+ */
+export function liveAgentOutputFromCalls(toolCalls: AgentToolCall[]): AgentStepOutput {
+  return {
+    text: '',
+    turns: 0,
+    toolCalls,
+    model: '',
+    tokensIn: 0,
+    tokensOut: 0,
+    stopReason: 'cancelled',
+    toolless: false,
+  };
 }
 
 /**
@@ -91,7 +119,12 @@ export function traceFromAgentStepOutput(
   const stepEnd = ms(bounds.completedAt);
 
   const start = Math.min(...[stepStart, ...callStarts].filter((n): n is number => n != null), now);
-  const end = Math.max(...[stepEnd, ...callEnds].filter((n): n is number => n != null), start);
+  // Live traces are open-ended: the root keeps growing toward `now` even
+  // when every tool call so far has already closed (the agent is thinking).
+  const end = Math.max(
+    ...[stepEnd, ...callEnds, bounds.live ? now : null].filter((n): n is number => n != null),
+    start,
+  );
   const totalDurationMs = Math.max(end - start, 0);
 
   const traceId = `agent-${stepId}`;
@@ -100,13 +133,16 @@ export function traceFromAgentStepOutput(
   const rootSpan: TraceSpan = {
     traceId,
     spanId: rootSpanId,
-    name: `agent loop · ${output.turns} turn${output.turns === 1 ? '' : 's'}`,
+    name: bounds.live
+      ? 'agent loop · running'
+      : `agent loop · ${output.turns} turn${output.turns === 1 ? '' : 's'}`,
     kind: 'agent',
     startTime: new Date(start).toISOString(),
     endTime: new Date(end).toISOString(),
     durationMs: totalDurationMs,
     status:
-      output.stopReason === 'complete' ? 'ok'
+      bounds.live ? 'unset'
+      : output.stopReason === 'complete' ? 'ok'
       : output.stopReason === 'cancelled' ? 'unset'
       : 'error',
     attributes: {

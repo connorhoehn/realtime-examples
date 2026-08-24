@@ -20,7 +20,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { render } from '@testing-library/react';
-import { traceFromAgentStepOutput, isAgentStepOutput } from '../steps/agentTrace';
+import { traceFromAgentStepOutput, isAgentStepOutput, liveAgentOutputFromCalls } from '../steps/agentTrace';
 import { AgentTraceSection } from '../steps/AgentTraceSection';
 import type { AgentStepOutput } from '../../../types/pipeline';
 
@@ -239,5 +239,61 @@ describe('AgentTraceSection', () => {
     expect(getByTestId('agent-text').textContent).toBe(
       'I found 3 TODOs and grouped them by file.',
     );
+  });
+});
+
+// ---------------------------------------------------------------------------
+// LIVE mode — the streamed half (pipeline.step.agent.tool → agentLive)
+// ---------------------------------------------------------------------------
+
+describe('AgentTraceSection — live (mid-run) rendering', () => {
+  it('a live section shows the running badge and NO stop-reason badge', () => {
+    const output = liveAgentOutputFromCalls([
+      { name: 'Read', ok: true, startedAt: ms(100), endedAt: ms(200) },
+    ]);
+    const { getByTestId, queryByTestId } = render(
+      <AgentTraceSection stepId="step-1" output={output} startedAt={T0} live />,
+    );
+    expect(getByTestId('agent-live-badge').textContent).toMatch(/running/i);
+    expect(queryByTestId('agent-stop-reason')).toBeNull();
+    expect(getByTestId('agent-toolcall-count').textContent).toBe('1 tool call');
+    // The waterfall itself is painted — the tool name is inside the trace.
+    expect(getByTestId('agent-trace').textContent).toContain('Read');
+  });
+
+  it('an in-flight call (no endedAt) is painted while live', () => {
+    const output = liveAgentOutputFromCalls([
+      { name: 'Read', ok: false, startedAt: ms(100) },
+    ]);
+    const { getByTestId } = render(
+      <AgentTraceSection stepId="step-1" output={output} startedAt={T0} live />,
+    );
+    expect(getByTestId('agent-trace').textContent).toContain('Read');
+  });
+
+  it('live with zero calls says the agent is thinking, not "nothing to trace"', () => {
+    const output = liveAgentOutputFromCalls([]);
+    const { getByTestId } = render(
+      <AgentTraceSection stepId="step-1" output={output} startedAt={T0} live />,
+    );
+    expect(getByTestId('agent-trace').textContent).toMatch(/No tool calls yet/i);
+    // A live empty trace must NOT wear the toolless badge — that verdict
+    // belongs to the persisted output only.
+    expect(getByTestId('agent-toolcall-count').textContent).toBe('0 tool calls');
+  });
+
+  it('the live root span is open-ended: named running, status unset, measured to now', () => {
+    const calls = [{ name: 'Read', ok: true, startedAt: ms(100), endedAt: ms(200) }];
+    const now = Date.parse(T0) + 5000;
+    const trace = traceFromAgentStepOutput('step-1', liveAgentOutputFromCalls(calls), {
+      startedAt: T0,
+      now,
+      live: true,
+    });
+    const root = trace.spans.find((s) => s.spanId === trace.rootSpanId)!;
+    expect(root.name).toBe('agent loop · running');
+    expect(root.status).toBe('unset');
+    // Root keeps growing toward `now` even though the only call closed at +200ms.
+    expect(root.durationMs).toBe(5000);
   });
 });

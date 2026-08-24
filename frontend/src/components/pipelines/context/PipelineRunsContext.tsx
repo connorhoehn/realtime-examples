@@ -446,7 +446,22 @@ export function PipelineRunsProvider({ children }: PipelineRunsProviderProps) {
         const nextStepCount = Object.keys(run.steps).length;
         if (prevStepCount >= nextStepCount) return prev;
       }
-      return { ...prev, [run.id]: run };
+      // Polled snapshots don't carry the WS-only streamed slots — preserve
+      // the live agent tool-call trace on steps that haven't produced their
+      // persisted output yet, so a poll can't blank a growing trace.
+      let merged = run;
+      if (existing) {
+        let touched = false;
+        const steps = { ...run.steps };
+        for (const [sid, prevStep] of Object.entries(existing.steps)) {
+          if (prevStep.agentLive && steps[sid] && !steps[sid].agentLive && !steps[sid].output) {
+            steps[sid] = { ...steps[sid], agentLive: prevStep.agentLive };
+            touched = true;
+          }
+        }
+        if (touched) merged = { ...run, steps };
+      }
+      return { ...prev, [run.id]: merged };
     });
   }, []);
 
@@ -942,6 +957,67 @@ export function reduceEvent(
     // The underlying step.* lifecycle events (pipeline.step.started/
     // completed/failed) still fire from DC for the executor's outer
     // bookkeeping — these vision events carry the domain payload.
+    case 'pipeline.step.agent.tool': {
+      // Live agent tool-loop progress (platform-api AgentStepHandler).
+      // phase 'start' opens an in-flight call at `callIndex`; phase 'end'
+      // closes it with `ok`. The events carry NO tool input/output by
+      // design — those live only in the persisted AgentStepOutput. The
+      // fold is idempotent under gateway re-delivery: re-applying a
+      // 'start' over an existing entry preserves it, and an 'end' merge
+      // is a plain overwrite of endedAt/ok.
+      const ev = p as {
+        stepId: string;
+        callIndex: number;
+        name: string;
+        phase: 'start' | 'end';
+        ok?: boolean;
+        at: string;
+      };
+      if (
+        typeof ev.stepId !== 'string' ||
+        typeof ev.callIndex !== 'number' ||
+        !Number.isInteger(ev.callIndex) ||
+        ev.callIndex < 0 ||
+        // Sanity ceiling: a corrupt callIndex must not allocate a huge array.
+        ev.callIndex > 10_000 ||
+        typeof ev.name !== 'string' ||
+        (ev.phase !== 'start' && ev.phase !== 'end')
+      ) {
+        return state;
+      }
+      const run = state[runId];
+      if (!run) return state;
+      const next = withStep(run, ev.stepId, (prev) => {
+        const calls = [...(prev.agentLive?.toolCalls ?? [])];
+        const existing = calls[ev.callIndex];
+        if (ev.phase === 'start') {
+          calls[ev.callIndex] = existing ?? {
+            name: ev.name,
+            ok: false,
+            startedAt: ev.at,
+          };
+        } else {
+          calls[ev.callIndex] = {
+            // An 'end' can beat its 'start' on a reconnect replay —
+            // synthesize the start bound from the end timestamp so the
+            // bar still renders instead of being dropped.
+            name: existing?.name ?? ev.name,
+            startedAt: existing?.startedAt ?? ev.at,
+            endedAt: ev.at,
+            ok: ev.ok === true,
+          };
+        }
+        // Normalise sparse holes (missed events) into zero-length markers
+        // so downstream `.map` renders don't trip on `undefined` entries.
+        for (let i = 0; i < calls.length; i++) {
+          if (!calls[i]) {
+            calls[i] = { name: '(missed)', ok: false, startedAt: ev.at, endedAt: ev.at };
+          }
+        }
+        return { ...prev, nodeId: ev.stepId, agentLive: { toolCalls: calls } };
+      });
+      return { ...state, [runId]: next };
+    }
     case 'pipeline.image.vision.started': {
       const ev = p as { stepId: string; imageId: string; visionModel: string; hasSchema: boolean };
       if (typeof ev.stepId !== 'string') return state;
