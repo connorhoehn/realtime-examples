@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { insertNode, publishPipeline } from './helpers/pipelines';
 
 // ----------------------------------------------------------------------------
 // E2E: Pipeline retry/timeout behavior
@@ -51,14 +52,11 @@ function tolerateBackendErrors(page: Page) {
   });
 }
 
+// Delegates to the shared helper so every inserted node lands in its own
+// lane. The dev bridge's default position randomises inside a 40px band,
+// which makes sibling nodes overlap and node clicks flaky.
 async function insertNodeViaBridge(page: Page, nodeType: string): Promise<string> {
-  await page.waitForFunction(() => Boolean((window as unknown as { __pipelineEditor?: unknown }).__pipelineEditor));
-  return page.evaluate((type) => {
-    const bridge = (window as unknown as {
-      __pipelineEditor: { insertNode: (t: string) => string };
-    }).__pipelineEditor;
-    return bridge.insertNode(type);
-  }, nodeType);
+  return insertNode(page, nodeType);
 }
 
 async function connectViaBridge(page: Page, sourceId: string, targetId: string): Promise<string> {
@@ -143,10 +141,7 @@ test.describe('Pipeline Retry/Timeout E2E', () => {
     });
 
     // Publish the pipeline
-    await page.getByTestId('overflow-menu-btn').click();
-    await page.getByRole('button', { name: /^Publish…$/ }).click();
-    await page.getByRole('button', { name: /^Publish$/ }).click();
-    await expect(page.getByTestId('version-badge')).toContainText(/Published/i);
+    await publishPipeline(page);
 
     // Open execution log to observe retry events
     const execLog = page.getByTestId('execution-log');
@@ -220,10 +215,7 @@ test.describe('Pipeline Retry/Timeout E2E', () => {
     });
 
     // Publish
-    await page.getByTestId('overflow-menu-btn').click();
-    await page.getByRole('button', { name: /^Publish…$/ }).click();
-    await page.getByRole('button', { name: /^Publish$/ }).click();
-    await expect(page.getByTestId('version-badge')).toContainText(/Published/i);
+    await publishPipeline(page);
 
     // Run
     await page.getByTestId('run-button').click();
@@ -276,10 +268,7 @@ test.describe('Pipeline Retry/Timeout E2E', () => {
     });
 
     // Publish
-    await page.getByTestId('overflow-menu-btn').click();
-    await page.getByRole('button', { name: /^Publish…$/ }).click();
-    await page.getByRole('button', { name: /^Publish$/ }).click();
-    await expect(page.getByTestId('version-badge')).toContainText(/Published/i);
+    await publishPipeline(page);
 
     // Run
     await page.getByTestId('run-button').click();
@@ -340,10 +329,7 @@ test.describe('Pipeline Retry/Timeout E2E', () => {
     });
 
     // Publish
-    await page.getByTestId('overflow-menu-btn').click();
-    await page.getByRole('button', { name: /^Publish…$/ }).click();
-    await page.getByRole('button', { name: /^Publish$/ }).click();
-    await expect(page.getByTestId('version-badge')).toContainText(/Published/i);
+    await publishPipeline(page);
 
     // Open execution log before running
     const execLog = page.getByTestId('execution-log');

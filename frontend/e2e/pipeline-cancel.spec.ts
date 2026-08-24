@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { insertNode, publishPipeline } from './helpers/pipelines';
 
 // ----------------------------------------------------------------------------
 // E2E: Pipeline run cancellation (hub task #368)
@@ -37,14 +38,11 @@ function tolerateBackendErrors(page: Page) {
   });
 }
 
+// Delegates to the shared helper so every inserted node lands in its own
+// lane. The dev bridge's default position randomises inside a 40px band,
+// which makes sibling nodes overlap and node clicks flaky.
 async function insertNodeViaBridge(page: Page, nodeType: string): Promise<string> {
-  await page.waitForFunction(() => Boolean((window as unknown as { __pipelineEditor?: unknown }).__pipelineEditor));
-  return page.evaluate((type) => {
-    const bridge = (window as unknown as {
-      __pipelineEditor: { insertNode: (t: string) => string };
-    }).__pipelineEditor;
-    return bridge.insertNode(type);
-  }, nodeType);
+  return insertNode(page, nodeType);
 }
 
 async function connectViaBridge(page: Page, sourceId: string, targetId: string): Promise<string> {
@@ -119,13 +117,7 @@ test.describe('Pipeline Cancel E2E', () => {
     await expect(page.locator('.react-flow__node')).toHaveCount(2);
 
     // Publish the pipeline.
-    await page.getByTestId('overflow-menu-btn').click();
-    await page.getByRole('button', { name: /^Publish…$/ }).click();
-    const publishConfirm = page.getByRole('button', { name: /^Publish$/ });
-    await expect(publishConfirm).toBeVisible();
-    await expect(publishConfirm).toBeEnabled();
-    await publishConfirm.click();
-    await expect(page.getByTestId('version-badge')).toContainText(/Published/i);
+    await publishPipeline(page);
 
     // Run the pipeline. Approval node should block execution indefinitely.
     const runBtn = page.getByTestId('run-button');

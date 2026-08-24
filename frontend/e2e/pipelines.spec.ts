@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { createPipeline, insertNode, publishPipeline } from './helpers/pipelines';
 
 // ----------------------------------------------------------------------------
 // E2E: Pipelines list + editor (mock-source mode)
@@ -59,14 +60,11 @@ function tolerateBackendErrors(page: Page) {
 // deterministic, we drive the editor through the dev-only imperative bridge
 // exposed at `window.__pipelineEditor` (see useDevEditorBridge.ts). The
 // bridge is stripped from production builds via import.meta.env.DEV.
+// Delegates to the shared helper so every inserted node lands in its own
+// lane. The dev bridge's default position randomises inside a 40px band,
+// which makes sibling nodes overlap and node clicks flaky.
 async function insertNodeViaBridge(page: Page, nodeType: string): Promise<string> {
-  await page.waitForFunction(() => Boolean((window as unknown as { __pipelineEditor?: unknown }).__pipelineEditor));
-  return page.evaluate((type) => {
-    const bridge = (window as unknown as {
-      __pipelineEditor: { insertNode: (t: string) => string };
-    }).__pipelineEditor;
-    return bridge.insertNode(type);
-  }, nodeType);
+  return insertNode(page, nodeType);
 }
 
 async function connectViaBridge(page: Page, sourceId: string, targetId: string): Promise<string> {
@@ -146,11 +144,7 @@ test.describe('Pipelines E2E', () => {
     test.setTimeout(60_000);
 
     // Bootstrap: create pipeline through UI to get an ID + ensure router state.
-    await page.goto('/pipelines');
-    await page.getByTestId('new-pipeline-btn').click();
-    await page.getByTestId('new-pipeline-name').fill('E2E Run Pipeline');
-    await page.getByTestId('new-pipeline-confirm').click();
-    await expect(page.getByTestId('pipeline-editor')).toBeVisible();
+    await createPipeline(page, 'E2E Run Pipeline');
 
     // Insert an LLM node and wire it to the pre-placed Trigger via the
     // dev-only imperative bridge (drag-drop + handle-drag are unreliable in
@@ -197,20 +191,8 @@ test.describe('Pipelines E2E', () => {
       await page.keyboard.type('Summarize: {{ context.input }}');
     }
 
-    // Open the overflow menu and click Publish.
-    await page.getByTestId('overflow-menu-btn').click();
-    const publishMenuItem = page.getByRole('button', { name: /^Publish…$/ });
-    await expect(publishMenuItem).toBeVisible();
-    await publishMenuItem.click();
-
-    // Publish-confirm modal: click Publish to confirm.
-    const publishConfirm = page.getByRole('button', { name: /^Publish$/ });
-    await expect(publishConfirm).toBeVisible();
-    await expect(publishConfirm).toBeEnabled();
-    await publishConfirm.click();
-
-    // The version badge should flip to "Published".
-    await expect(page.getByTestId('version-badge')).toContainText(/Published/i);
+    // Publish (one click, no confirm modal) and check the version badge flips.
+    await publishPipeline(page);
 
     // Click Run.
     const runBtn = page.getByTestId('run-button');
@@ -239,11 +221,7 @@ test.describe('Pipelines E2E', () => {
 
   test('TAGS row is hidden by default and revealed via toggle', async ({ page }) => {
     // Bootstrap a pipeline so we land in the editor.
-    await page.goto('/pipelines');
-    await page.getByTestId('new-pipeline-btn').click();
-    await page.getByTestId('new-pipeline-name').fill('E2E Tags Pipeline');
-    await page.getByTestId('new-pipeline-confirm').click();
-    await expect(page.getByTestId('pipeline-editor')).toBeVisible();
+    await createPipeline(page, 'E2E Tags Pipeline');
 
     // Per the user's explicit request (Agent 8 ships this): TAGS row should
     // be HIDDEN by default. The editor renders a sticky row labeled "TAGS"
@@ -298,11 +276,7 @@ test.describe('Pipelines E2E', () => {
   // gate and Publish becomes enabled.
   // --------------------------------------------------------------------------
   test('validation gate: publish disabled until MISSING_CONFIG errors are resolved', async ({ page }) => {
-    await page.goto('/pipelines');
-    await page.getByTestId('new-pipeline-btn').click();
-    await page.getByTestId('new-pipeline-name').fill('E2E Validation Gate');
-    await page.getByTestId('new-pipeline-confirm').click();
-    await expect(page.getByTestId('pipeline-editor')).toBeVisible();
+    await createPipeline(page, 'E2E Validation Gate');
 
     const llmId = await insertNodeViaBridge(page, 'llm');
     const triggerId = await findNodeIdByType(page, 'trigger');
@@ -313,13 +287,13 @@ test.describe('Pipelines E2E', () => {
     // Validation indicator surfaces the missing-config errors.
     await expect(page.getByTestId('validation-indicator')).toBeVisible();
 
-    // Publish-confirm is disabled while errors exist.
-    await page.getByTestId('overflow-menu-btn').click();
-    await page.getByRole('button', { name: /^Publish…$/ }).click();
-    const publishConfirm = page.getByRole('button', { name: /^Publish$/ });
-    await expect(publishConfirm).toBeVisible();
-    await expect(publishConfirm).toBeDisabled();
-    await page.keyboard.press('Escape');
+    // Publish is disabled while validation errors exist. The gate moved from
+    // the confirm modal's button onto the toolbar button itself
+    // (canPublish = hasUnpublishedChanges && !hasErrors,
+    // PipelineEditorPage.tsx:927) — same rule, one less click.
+    const publishBtn = page.getByTestId('publish-button');
+    await expect(publishBtn).toBeVisible();
+    await expect(publishBtn).toBeDisabled();
 
     // Fill required LLM config — clears MISSING_CONFIG and enables Publish.
     await updateNodeDataViaBridge(page, llmId, {
@@ -331,9 +305,7 @@ test.describe('Pipelines E2E', () => {
       streaming: true,
     });
 
-    await page.getByTestId('overflow-menu-btn').click();
-    await page.getByRole('button', { name: /^Publish…$/ }).click();
-    await expect(publishConfirm).toBeEnabled();
+    await expect(publishBtn).toBeEnabled();
   });
 
   // --------------------------------------------------------------------------
@@ -348,11 +320,7 @@ test.describe('Pipelines E2E', () => {
   test('approval flow: run blocks at approval node, /pipelines/approvals resolves it', async ({ page }) => {
     test.setTimeout(60_000);
 
-    await page.goto('/pipelines');
-    await page.getByTestId('new-pipeline-btn').click();
-    await page.getByTestId('new-pipeline-name').fill('E2E Approval Flow');
-    await page.getByTestId('new-pipeline-confirm').click();
-    await expect(page.getByTestId('pipeline-editor')).toBeVisible();
+    await createPipeline(page, 'E2E Approval Flow');
 
     const approvalId = await insertNodeViaBridge(page, 'approval');
     // Approval requires at least one approver to pass validation
@@ -367,12 +335,7 @@ test.describe('Pipelines E2E', () => {
     await connectViaBridge(page, triggerId, approvalId);
 
     // Publish.
-    await page.getByTestId('overflow-menu-btn').click();
-    await page.getByRole('button', { name: /^Publish…$/ }).click();
-    const publishConfirm = page.getByRole('button', { name: /^Publish$/ });
-    await expect(publishConfirm).toBeEnabled();
-    await publishConfirm.click();
-    await expect(page.getByTestId('version-badge')).toContainText(/Published/i);
+    await publishPipeline(page);
 
     // Run. Approval node should enter `awaiting` state.
     await page.getByTestId('run-button').click();
@@ -507,11 +470,7 @@ test.describe('Pipelines E2E', () => {
     test.setTimeout(60_000);
 
     // Create pipeline through UI.
-    await page.goto('/pipelines');
-    await page.getByTestId('new-pipeline-btn').click();
-    await page.getByTestId('new-pipeline-name').fill('E2E Runs Page Test');
-    await page.getByTestId('new-pipeline-confirm').click();
-    await expect(page.getByTestId('pipeline-editor')).toBeVisible();
+    await createPipeline(page, 'E2E Runs Page Test');
 
     // Insert LLM node and wire to Trigger.
     const llmId = await insertNodeViaBridge(page, 'llm');
@@ -528,12 +487,7 @@ test.describe('Pipelines E2E', () => {
     });
 
     // Publish the pipeline.
-    await page.getByTestId('overflow-menu-btn').click();
-    const publishMenuItem = page.getByRole('button', { name: /^Publish…$/ });
-    await publishMenuItem.click();
-    const publishConfirm = page.getByRole('button', { name: /^Publish$/ });
-    await publishConfirm.click();
-    await expect(page.getByTestId('version-badge')).toContainText(/Published/i);
+    await publishPipeline(page);
 
     // Capture the pipeline ID from the URL.
     const url = page.url();
@@ -584,11 +538,7 @@ test.describe('Pipelines E2E', () => {
     test.setTimeout(60_000);
 
     // Create and configure pipeline.
-    await page.goto('/pipelines');
-    await page.getByTestId('new-pipeline-btn').click();
-    await page.getByTestId('new-pipeline-name').fill('E2E State Transitions Test');
-    await page.getByTestId('new-pipeline-confirm').click();
-    await expect(page.getByTestId('pipeline-editor')).toBeVisible();
+    await createPipeline(page, 'E2E State Transitions Test');
 
     // Insert LLM node and wire to Trigger.
     const llmId = await insertNodeViaBridge(page, 'llm');
@@ -605,10 +555,7 @@ test.describe('Pipelines E2E', () => {
     });
 
     // Publish.
-    await page.getByTestId('overflow-menu-btn').click();
-    await page.getByRole('button', { name: /^Publish…$/ }).click();
-    await page.getByRole('button', { name: /^Publish$/ }).click();
-    await expect(page.getByTestId('version-badge')).toContainText(/Published/i);
+    await publishPipeline(page);
 
     // Run pipeline.
     await page.getByTestId('run-button').click();
@@ -656,11 +603,7 @@ test.describe('Pipelines E2E', () => {
   test('pipeline run cancellation stops execution and shows cancelled state', async ({ page }) => {
     test.setTimeout(60_000);
 
-    await page.goto('/pipelines');
-    await page.getByTestId('new-pipeline-btn').click();
-    await page.getByTestId('new-pipeline-name').fill('E2E Cancellation Test');
-    await page.getByTestId('new-pipeline-confirm').click();
-    await expect(page.getByTestId('pipeline-editor')).toBeVisible();
+    await createPipeline(page, 'E2E Cancellation Test');
 
     const approvalId = await insertNodeViaBridge(page, 'approval');
     const triggerId = await findNodeIdByType(page, 'trigger');
@@ -673,12 +616,7 @@ test.describe('Pipelines E2E', () => {
       requiredCount: 1,
     });
 
-    await page.getByTestId('overflow-menu-btn').click();
-    await page.getByRole('button', { name: /^Publish…$/ }).click();
-    const publishBtn = page.getByRole('button', { name: /^Publish$/ });
-    await expect(publishBtn).toBeEnabled({ timeout: 5_000 });
-    await publishBtn.click();
-    await expect(page.getByTestId('version-badge')).toContainText(/Published/i);
+    await publishPipeline(page);
 
     await page.getByTestId('run-button').click();
 
@@ -730,11 +668,7 @@ test.describe('Pipelines E2E', () => {
     test.setTimeout(60_000);
 
     // Create pipeline.
-    await page.goto('/pipelines');
-    await page.getByTestId('new-pipeline-btn').click();
-    await page.getByTestId('new-pipeline-name').fill('E2E Failure Test');
-    await page.getByTestId('new-pipeline-confirm').click();
-    await expect(page.getByTestId('pipeline-editor')).toBeVisible();
+    await createPipeline(page, 'E2E Failure Test');
 
     // Insert LLM node with intentionally invalid/empty config to trigger failure.
     const llmId = await insertNodeViaBridge(page, 'llm');
@@ -752,10 +686,7 @@ test.describe('Pipelines E2E', () => {
     });
 
     // Publish.
-    await page.getByTestId('overflow-menu-btn').click();
-    await page.getByRole('button', { name: /^Publish…$/ }).click();
-    await page.getByRole('button', { name: /^Publish$/ }).click();
-    await expect(page.getByTestId('version-badge')).toContainText(/Published/i);
+    await publishPipeline(page);
 
     const url = page.url();
     const match = url.match(/\/pipelines\/([^/]+)$/);
@@ -808,11 +739,7 @@ test.describe('Pipelines E2E', () => {
   test('condition node branching (true path executes, false path stays idle)', async ({ page }) => {
     test.setTimeout(60_000);
 
-    await page.goto('/pipelines');
-    await page.getByTestId('new-pipeline-btn').click();
-    await page.getByTestId('new-pipeline-name').fill('E2E Condition Branch Test');
-    await page.getByTestId('new-pipeline-confirm').click();
-    await expect(page.getByTestId('pipeline-editor')).toBeVisible();
+    await createPipeline(page, 'E2E Condition Branch Test');
 
     const triggerId = await findNodeIdByType(page, 'trigger');
     if (!triggerId) throw new Error('Trigger node not present');
@@ -843,12 +770,7 @@ test.describe('Pipelines E2E', () => {
 
     await page.waitForTimeout(500);
 
-    await page.getByTestId('overflow-menu-btn').click();
-    await page.getByRole('button', { name: /^Publish…$/ }).click();
-    const publishConfirmBtn = page.getByRole('button', { name: /^Publish$/ });
-    await expect(publishConfirmBtn).toBeEnabled({ timeout: 10_000 });
-    await publishConfirmBtn.click();
-    await expect(page.getByTestId('version-badge')).toContainText(/Published/i);
+    await publishPipeline(page);
 
     await page.getByTestId('run-button').click();
 

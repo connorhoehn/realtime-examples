@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { insertNode as sharedInsertNode } from './helpers/pipelines';
 
 // ----------------------------------------------------------------------------
 // E2E MEGA: Pipeline interactivity — 100+ steps
@@ -38,9 +39,12 @@ async function waitForBridge(page: Page): Promise<void> {
   );
 }
 
+// Delegates to the shared helper so every inserted node lands in its own lane.
+// The dev bridge's default position randomises inside a 40px band, which makes
+// sibling nodes overlap and node clicks flaky.
 async function insertNode(page: Page, nodeType: string): Promise<string> {
   await waitForBridge(page);
-  return page.evaluate((type) => (window as any).__pipelineEditor.insertNode(type), nodeType);
+  return sharedInsertNode(page, nodeType);
 }
 
 async function connectNodes(
@@ -68,13 +72,12 @@ async function getDefinition(page: Page): Promise<any> {
   return page.evaluate(() => (window as any).__pipelineEditor.getDefinition());
 }
 
+// Publish moved out of the overflow menu ("Publish…" + confirm modal) onto a
+// single always-visible toolbar button. See e2e/helpers/pipelines.ts.
 async function publishPipeline(page: Page): Promise<void> {
-  await page.getByTestId('overflow-menu-btn').click();
-  await page.getByRole('button', { name: /^Publish…$/ }).click();
-  const confirm = page.getByRole('button', { name: /^Publish$/ });
-  await expect(confirm).toBeVisible();
-  await expect(confirm).toBeEnabled({ timeout: 10_000 });
-  await confirm.click();
+  const publishBtn = page.getByTestId('publish-button');
+  await expect(publishBtn).toBeEnabled({ timeout: 10_000 });
+  await publishBtn.click();
   await expect(page.getByTestId('version-badge')).toContainText(/Published/i);
 }
 
@@ -199,13 +202,16 @@ test.describe('Pipeline Mega E2E', () => {
     await pNameInput.press('Enter');
     await expect(pName).toContainText('E2E Mega Renamed');
 
+    // 26–27: Publish and Export are top-level toolbar buttons now — they used
+    // to live in the overflow menu as "Publish…" and "Export JSON".
+    await expect(page.getByTestId('publish-button')).toBeVisible();
+    await expect(page.getByTestId('export-button')).toBeVisible();
+
     // 25: Open overflow menu.
     await page.getByTestId('overflow-menu-btn').click();
 
-    // 26–29: All menu items present.
+    // 28–29: The destructive/less-common actions that stayed in the menu.
     await expect(page.getByRole('button', { name: 'Duplicate' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Export JSON' })).toBeVisible();
-    await expect(page.getByRole('button', { name: /^Publish…$/ })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Delete' })).toBeVisible();
 
     // 30: Toggle tags row.

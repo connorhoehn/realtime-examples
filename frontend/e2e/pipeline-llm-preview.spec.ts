@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { insertNode } from './helpers/pipelines';
 
 // ----------------------------------------------------------------------------
 // E2E: LLM node preview with streaming output
@@ -55,7 +56,7 @@ test.describe('LLM Node Preview', () => {
     await page.waitForFunction(() => Boolean((window as any).__pipelineEditor));
 
     // Insert LLM node
-    const llmId = await page.evaluate(() => (window as any).__pipelineEditor.insertNode('llm'));
+    const llmId = await insertNode(page, 'llm');
 
     // Click LLM node to open config
     const llmNode = page.locator(`.react-flow__node[data-id="${llmId}"]`);
@@ -131,7 +132,7 @@ test.describe('LLM Node Preview', () => {
     await expect(page.getByTestId('pipeline-editor')).toBeVisible();
     await page.waitForFunction(() => Boolean((window as any).__pipelineEditor));
 
-    const llmId = await page.evaluate(() => (window as any).__pipelineEditor.insertNode('llm'));
+    const llmId = await insertNode(page, 'llm');
     const llmNode = page.locator(`.react-flow__node[data-id="${llmId}"]`);
     await llmNode.click();
 
@@ -194,7 +195,7 @@ test.describe('LLM Node Preview', () => {
     await expect(page.getByTestId('pipeline-editor')).toBeVisible();
     await page.waitForFunction(() => Boolean((window as any).__pipelineEditor));
 
-    const llmId = await page.evaluate(() => (window as any).__pipelineEditor.insertNode('llm'));
+    const llmId = await insertNode(page, 'llm');
     const llmNode = page.locator(`.react-flow__node[data-id="${llmId}"]`);
     await llmNode.click();
 
@@ -249,7 +250,7 @@ test.describe('LLM Node Preview', () => {
     await expect(page.getByTestId('pipeline-editor')).toBeVisible();
     await page.waitForFunction(() => Boolean((window as any).__pipelineEditor));
 
-    const llmId = await page.evaluate(() => (window as any).__pipelineEditor.insertNode('llm'));
+    const llmId = await insertNode(page, 'llm');
     const llmNode = page.locator(`.react-flow__node[data-id="${llmId}"]`);
     await llmNode.click();
 

@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { insertNode, publishPipeline } from './helpers/pipelines';
 
 // ----------------------------------------------------------------------------
 // E2E: Approval node pauses execution and resumes on operator action
@@ -56,9 +57,9 @@ test.describe('Approval Node', () => {
     await page.waitForFunction(() => Boolean((window as any).__pipelineEditor));
 
     // Insert nodes
-    const action1Id = await page.evaluate(() => (window as any).__pipelineEditor.insertNode('action'));
-    const approvalId = await page.evaluate(() => (window as any).__pipelineEditor.insertNode('approval'));
-    const action2Id = await page.evaluate(() => (window as any).__pipelineEditor.insertNode('action'));
+    const action1Id = await insertNode(page, 'action');
+    const approvalId = await insertNode(page, 'approval');
+    const action2Id = await insertNode(page, 'action');
     const triggerId = await page.evaluate(() => (window as any).__pipelineEditor.findNodeIdByType('trigger'));
 
     // Connect: trigger → action1 → approval → action2
@@ -115,10 +116,7 @@ test.describe('Approval Node', () => {
     }, { id: action2Id });
 
     // Publish
-    await page.getByTestId('overflow-menu-btn').click();
-    await page.getByRole('button', { name: /^Publish/i }).click();
-    await page.getByRole('button', { name: /^Publish$/i }).click({ timeout: 10_000 });
-    await expect(page.getByTestId('version-badge')).toContainText(/Published/i, { timeout: 10_000 });
+    await publishPipeline(page);
 
     // Run
     await page.getByTestId('run-button').click();
@@ -213,9 +211,9 @@ test.describe('Approval Node', () => {
     await expect(page.getByTestId('pipeline-editor')).toBeVisible();
     await page.waitForFunction(() => Boolean((window as any).__pipelineEditor));
 
-    const action1Id = await page.evaluate(() => (window as any).__pipelineEditor.insertNode('action'));
-    const approvalId = await page.evaluate(() => (window as any).__pipelineEditor.insertNode('approval'));
-    const action2Id = await page.evaluate(() => (window as any).__pipelineEditor.insertNode('action'));
+    const action1Id = await insertNode(page, 'action');
+    const approvalId = await insertNode(page, 'approval');
+    const action2Id = await insertNode(page, 'action');
     const triggerId = await page.evaluate(() => (window as any).__pipelineEditor.findNodeIdByType('trigger'));
 
     await page.evaluate(({ s, t }) => (window as any).__pipelineEditor.connect(s, t), { s: triggerId, t: action1Id });
@@ -237,9 +235,7 @@ test.describe('Approval Node', () => {
     }, { a1: action1Id, approval: approvalId, a2: action2Id });
 
     // Publish and run
-    await page.getByTestId('overflow-menu-btn').click();
-    await page.getByRole('button', { name: /^Publish/i }).click();
-    await page.getByRole('button', { name: /^Publish$/i }).click({ timeout: 10_000 });
+    await publishPipeline(page);
     await page.getByTestId('run-button').click();
 
     // Wait for approval node to reach pending state
@@ -310,7 +306,7 @@ test.describe('Approval Node', () => {
     await expect(page.getByTestId('pipeline-editor')).toBeVisible();
     await page.waitForFunction(() => Boolean((window as any).__pipelineEditor));
 
-    const approvalId = await page.evaluate(() => (window as any).__pipelineEditor.insertNode('approval'));
+    const approvalId = await insertNode(page, 'approval');
     const triggerId = await page.evaluate(() => (window as any).__pipelineEditor.findNodeIdByType('trigger'));
 
     await page.evaluate(({ s, t }) => (window as any).__pipelineEditor.connect(s, t), { s: triggerId, t: approvalId });
@@ -326,9 +322,7 @@ test.describe('Approval Node', () => {
     }, { id: approvalId });
 
     // Publish and run
-    await page.getByTestId('overflow-menu-btn').click();
-    await page.getByRole('button', { name: /^Publish/i }).click();
-    await page.getByRole('button', { name: /^Publish$/i }).click({ timeout: 10_000 });
+    await publishPipeline(page);
     await page.getByTestId('run-button').click();
 
     // Wait for pending-approval

@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { insertNode, publishPipeline } from './helpers/pipelines';
 
 // ----------------------------------------------------------------------------
 // E2E: Pipeline runs page (/pipelines/:id/runs)
@@ -48,14 +49,11 @@ function tolerateBackendErrors(page: Page) {
   });
 }
 
+// Delegates to the shared helper so every inserted node lands in its own
+// lane. The dev bridge's default position randomises inside a 40px band,
+// which makes sibling nodes overlap and node clicks flaky.
 async function insertNodeViaBridge(page: Page, nodeType: string): Promise<string> {
-  await page.waitForFunction(() => Boolean((window as unknown as { __pipelineEditor?: unknown }).__pipelineEditor));
-  return page.evaluate((type) => {
-    const bridge = (window as unknown as {
-      __pipelineEditor: { insertNode: (t: string) => string };
-    }).__pipelineEditor;
-    return bridge.insertNode(type);
-  }, nodeType);
+  return insertNode(page, nodeType);
 }
 
 async function connectViaBridge(page: Page, sourceId: string, targetId: string): Promise<string> {
@@ -121,12 +119,7 @@ async function createAndPublishPipeline(page: Page, name: string): Promise<strin
   });
 
   // Publish.
-  await page.getByTestId('overflow-menu-btn').click();
-  const publishMenuItem = page.getByRole('button', { name: /^Publish…$/ });
-  await publishMenuItem.click();
-  const publishConfirm = page.getByRole('button', { name: /^Publish$/ });
-  await publishConfirm.click();
-  await expect(page.getByTestId('version-badge')).toContainText(/Published/i);
+  await publishPipeline(page);
 
   // Extract pipeline ID from the URL.
   const url = page.url();

@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { insertNode, publishPipeline } from './helpers/pipelines';
 
 // ----------------------------------------------------------------------------
 // E2E: Condition node branching
@@ -55,9 +56,9 @@ test.describe('Condition Node Branching', () => {
     await page.waitForFunction(() => Boolean((window as any).__pipelineEditor));
 
     // Insert nodes
-    const conditionId = await page.evaluate(() => (window as any).__pipelineEditor.insertNode('condition'));
-    const action1Id = await page.evaluate(() => (window as any).__pipelineEditor.insertNode('action'));
-    const action2Id = await page.evaluate(() => (window as any).__pipelineEditor.insertNode('action'));
+    const conditionId = await insertNode(page, 'condition');
+    const action1Id = await insertNode(page, 'action');
+    const action2Id = await insertNode(page, 'action');
     const triggerId = await page.evaluate(() => (window as any).__pipelineEditor.findNodeIdByType('trigger'));
 
     // Connect: trigger → condition
@@ -95,10 +96,7 @@ test.describe('Condition Node Branching', () => {
     }
 
     // Publish
-    await page.getByTestId('overflow-menu-btn').click();
-    await page.getByRole('button', { name: /^Publish/i }).click();
-    await page.getByRole('button', { name: /^Publish$/i }).click({ timeout: 10_000 });
-    await expect(page.getByTestId('version-badge')).toContainText(/Published/i, { timeout: 10_000 });
+    await publishPipeline(page);
 
     // Run
     await page.getByTestId('run-button').click();
@@ -145,9 +143,9 @@ test.describe('Condition Node Branching', () => {
     await expect(page.getByTestId('pipeline-editor')).toBeVisible();
     await page.waitForFunction(() => Boolean((window as any).__pipelineEditor));
 
-    const conditionId = await page.evaluate(() => (window as any).__pipelineEditor.insertNode('condition'));
-    const action1Id = await page.evaluate(() => (window as any).__pipelineEditor.insertNode('action'));
-    const action2Id = await page.evaluate(() => (window as any).__pipelineEditor.insertNode('action'));
+    const conditionId = await insertNode(page, 'condition');
+    const action1Id = await insertNode(page, 'action');
+    const action2Id = await insertNode(page, 'action');
     const triggerId = await page.evaluate(() => (window as any).__pipelineEditor.findNodeIdByType('trigger'));
 
     await page.evaluate(({ s, t }) => (window as any).__pipelineEditor.connect(s, t), { s: triggerId, t: conditionId });
@@ -171,9 +169,7 @@ test.describe('Condition Node Branching', () => {
     }
 
     // Publish and run
-    await page.getByTestId('overflow-menu-btn').click();
-    await page.getByRole('button', { name: /^Publish/i }).click();
-    await page.getByRole('button', { name: /^Publish$/i }).click({ timeout: 10_000 });
+    await publishPipeline(page);
     await page.getByTestId('run-button').click();
 
     // Wait for execution
@@ -218,10 +214,10 @@ test.describe('Condition Node Branching', () => {
     await expect(page.getByTestId('pipeline-editor')).toBeVisible();
     await page.waitForFunction(() => Boolean((window as any).__pipelineEditor));
 
-    const conditionId = await page.evaluate(() => (window as any).__pipelineEditor.insertNode('condition'));
-    const action1Id = await page.evaluate(() => (window as any).__pipelineEditor.insertNode('action'));
-    const action2Id = await page.evaluate(() => (window as any).__pipelineEditor.insertNode('action'));
-    const joinActionId = await page.evaluate(() => (window as any).__pipelineEditor.insertNode('action'));
+    const conditionId = await insertNode(page, 'condition');
+    const action1Id = await insertNode(page, 'action');
+    const action2Id = await insertNode(page, 'action');
+    const joinActionId = await insertNode(page, 'action');
     const triggerId = await page.evaluate(() => (window as any).__pipelineEditor.findNodeIdByType('trigger'));
 
     await page.evaluate(({ s, t }) => (window as any).__pipelineEditor.connect(s, t), { s: triggerId, t: conditionId });
@@ -247,9 +243,7 @@ test.describe('Condition Node Branching', () => {
     }
 
     // Publish and run
-    await page.getByTestId('overflow-menu-btn').click();
-    await page.getByRole('button', { name: /^Publish/i }).click();
-    await page.getByRole('button', { name: /^Publish$/i }).click({ timeout: 10_000 });
+    await publishPipeline(page);
     await page.getByTestId('run-button').click();
 
     // Wait for execution - joinAction should execute after true branch completes

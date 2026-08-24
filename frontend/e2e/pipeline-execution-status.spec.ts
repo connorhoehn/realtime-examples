@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { insertNode, publishPipeline } from './helpers/pipelines';
 
 // ----------------------------------------------------------------------------
 // E2E: Pipeline execution with live status transitions
@@ -59,8 +60,8 @@ test.describe('Pipeline Execution Status', () => {
     await page.waitForFunction(() => Boolean((window as any).__pipelineEditor));
 
     // Insert LLM node and action node
-    const llmId = await page.evaluate(() => (window as any).__pipelineEditor.insertNode('llm'));
-    const actionId = await page.evaluate(() => (window as any).__pipelineEditor.insertNode('action'));
+    const llmId = await insertNode(page, 'llm');
+    const actionId = await insertNode(page, 'action');
 
     // Find trigger node
     const triggerId = await page.evaluate(() => (window as any).__pipelineEditor.findNodeIdByType('trigger'));
@@ -89,13 +90,7 @@ test.describe('Pipeline Execution Status', () => {
     }
 
     // Publish the pipeline
-    await page.getByTestId('overflow-menu-btn').click();
-    await page.getByRole('button', { name: /^Publish/i }).click();
-    const publishConfirm = page.getByRole('button', { name: /^Publish$/i });
-    await publishConfirm.click({ timeout: 10_000 });
-
-    // Wait for publish to complete
-    await expect(page.getByTestId('version-badge')).toContainText(/Published/i, { timeout: 10_000 });
+    await publishPipeline(page);
 
     // Click Run
     const runButton = page.getByTestId('run-button');
@@ -147,7 +142,7 @@ test.describe('Pipeline Execution Status', () => {
     await page.waitForFunction(() => Boolean((window as any).__pipelineEditor));
 
     // Insert LLM node with slow execution
-    const llmId = await page.evaluate(() => (window as any).__pipelineEditor.insertNode('llm'));
+    const llmId = await insertNode(page, 'llm');
     const triggerId = await page.evaluate(() => (window as any).__pipelineEditor.findNodeIdByType('trigger'));
     await page.evaluate(({ s, t }) => (window as any).__pipelineEditor.connect(s, t), { s: triggerId, t: llmId });
 
@@ -161,10 +156,7 @@ test.describe('Pipeline Execution Status', () => {
       await systemPrompt.fill('You are helpful.');
     }
 
-    await page.getByTestId('overflow-menu-btn').click();
-    await page.getByRole('button', { name: /^Publish/i }).click();
-    await page.getByRole('button', { name: /^Publish$/i }).click({ timeout: 10_000 });
-    await expect(page.getByTestId('version-badge')).toContainText(/Published/i, { timeout: 10_000 });
+    await publishPipeline(page);
 
     // Run
     await page.getByTestId('run-button').click();
@@ -218,7 +210,7 @@ test.describe('Pipeline Execution Status', () => {
     await expect(page.getByTestId('pipeline-editor')).toBeVisible();
     await page.waitForFunction(() => Boolean((window as any).__pipelineEditor));
 
-    const llmId = await page.evaluate(() => (window as any).__pipelineEditor.insertNode('llm'));
+    const llmId = await insertNode(page, 'llm');
     const triggerId = await page.evaluate(() => (window as any).__pipelineEditor.findNodeIdByType('trigger'));
     await page.evaluate(({ s, t }) => (window as any).__pipelineEditor.connect(s, t), { s: triggerId, t: llmId });
 
@@ -231,9 +223,7 @@ test.describe('Pipeline Execution Status', () => {
     }
 
     // Publish and run
-    await page.getByTestId('overflow-menu-btn').click();
-    await page.getByRole('button', { name: /^Publish/i }).click();
-    await page.getByRole('button', { name: /^Publish$/i }).click({ timeout: 10_000 });
+    await publishPipeline(page);
     await page.getByTestId('run-button').click();
 
     // Wait for execution to complete

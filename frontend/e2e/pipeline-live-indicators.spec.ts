@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { insertNode, publishPipeline } from './helpers/pipelines';
 
 // ----------------------------------------------------------------------------
 // E2E: Live running indicators — pulsing dot + data-state transitions on canvas
@@ -53,14 +54,11 @@ function tolerateBackendErrors(page: Page) {
 }
 
 /** Insert a node via the dev-only imperative bridge (useDevEditorBridge.ts). */
+// Delegates to the shared helper so every inserted node lands in its own
+// lane. The dev bridge's default position randomises inside a 40px band,
+// which makes sibling nodes overlap and node clicks flaky.
 async function insertNodeViaBridge(page: Page, nodeType: string): Promise<string> {
-  await page.waitForFunction(() => Boolean((window as unknown as { __pipelineEditor?: unknown }).__pipelineEditor));
-  return page.evaluate((type) => {
-    const bridge = (window as unknown as {
-      __pipelineEditor: { insertNode: (t: string) => string };
-    }).__pipelineEditor;
-    return bridge.insertNode(type);
-  }, nodeType);
+  return insertNode(page, nodeType);
 }
 
 /** Connect two nodes via the dev-only imperative bridge. */
@@ -165,17 +163,7 @@ test.describe('Pipeline Live Running Indicators', () => {
     // -----------------------------------------------------------------------
     // Step 5: Publish the pipeline.
     // -----------------------------------------------------------------------
-    await page.getByTestId('overflow-menu-btn').click();
-    const publishMenuItem = page.getByRole('button', { name: /^Publish…$/ });
-    await expect(publishMenuItem).toBeVisible();
-    await publishMenuItem.click();
-
-    const publishConfirm = page.getByRole('button', { name: /^Publish$/ });
-    await expect(publishConfirm).toBeVisible();
-    await expect(publishConfirm).toBeEnabled();
-    await publishConfirm.click();
-
-    await expect(page.getByTestId('version-badge')).toContainText(/Published/i);
+    await publishPipeline(page);
 
     // -----------------------------------------------------------------------
     // Step 6: Click Run and observe live state transitions.
