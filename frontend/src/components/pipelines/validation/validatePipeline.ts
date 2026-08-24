@@ -47,31 +47,39 @@ export function validatePipeline(def: PipelineDefinition): ValidationResult {
     nodeById.set(node.id, node);
   }
 
+  // Nodes with a missing/malformed `data` payload are a VALIDATION ERROR,
+  // not a crash. Every check below that dereferences `node.data` runs on the
+  // well-formed subset only; structural checks (trigger count, cycles, edge
+  // handles) still see every node because they only read top-level fields.
+  const wellFormed = nodes.filter((n) => isWellFormedNode(n));
+  const wellFormedDef: PipelineDefinition = { ...def, nodes: wellFormed };
+
   // --- Errors ------------------------------------------------------------
+  checkMalformedNodes(nodes, errors);
   checkTriggerCount(nodes, errors);
   checkCycles(nodes, edges, errors);
   checkEdgeHandles(edges, nodeById, errors);
-  checkNodeConfigs(nodes, errors);
+  checkNodeConfigs(wellFormed, errors);
   checkJoinInputs(nodes, edges, errors);
 
   // --- Warnings ----------------------------------------------------------
   checkOrphans(nodes, edges, warnings);
-  checkDeadEnds(nodes, edges, warnings);
-  checkUnusedForkBranches(nodes, edges, warnings);
-  checkUnusedConditionBranches(nodes, edges, warnings);
+  checkDeadEnds(wellFormed, edges, warnings);
+  checkUnusedForkBranches(wellFormed, edges, warnings);
+  checkUnusedConditionBranches(wellFormed, edges, warnings);
 
   // --- Advisory lints (design-quality, non-blocking) ---------------------
-  warnings.push(...lintNoErrorHandler(def));
-  warnings.push(...lintLLMNoMaxTokens(def));
-  warnings.push(...lintUnguardedApprovalTimeout(def));
-  warnings.push(...lintLargeFork(def));
-  warnings.push(...lintDeepChain(def));
-  warnings.push(...lintDuplicateNodeName(def));
-  warnings.push(...lintLowTemperatureNonDeterministicPrompt(def));
-  warnings.push(...lintScheduledDraft(def));
-  warnings.push(...lintUnreachableAfterConditionFalse(def));
-  warnings.push(...lintForkWithoutMatchingJoin(def));
-  warnings.push(...lintAgentNoTools(def));
+  warnings.push(...lintNoErrorHandler(wellFormedDef));
+  warnings.push(...lintLLMNoMaxTokens(wellFormedDef));
+  warnings.push(...lintUnguardedApprovalTimeout(wellFormedDef));
+  warnings.push(...lintLargeFork(wellFormedDef));
+  warnings.push(...lintDeepChain(wellFormedDef));
+  warnings.push(...lintDuplicateNodeName(wellFormedDef));
+  warnings.push(...lintLowTemperatureNonDeterministicPrompt(wellFormedDef));
+  warnings.push(...lintScheduledDraft(wellFormedDef));
+  warnings.push(...lintUnreachableAfterConditionFalse(wellFormedDef));
+  warnings.push(...lintForkWithoutMatchingJoin(wellFormedDef));
+  warnings.push(...lintAgentNoTools(wellFormedDef));
 
   return {
     errors,
@@ -84,6 +92,33 @@ export function validatePipeline(def: PipelineDefinition): ValidationResult {
 // ---------------------------------------------------------------------------
 // Error checks
 // ---------------------------------------------------------------------------
+
+/**
+ * A node is well-formed when `data` is an object carrying a string `type`
+ * discriminator. Anything else (undefined data from an unknown palette type,
+ * a hand-edited import, a stale stored definition) must degrade to a
+ * MALFORMED_NODE error instead of a TypeError.
+ */
+function isWellFormedNode(node: PipelineNode): boolean {
+  const data = node.data as unknown;
+  return (
+    !!data &&
+    typeof data === 'object' &&
+    typeof (data as { type?: unknown }).type === 'string'
+  );
+}
+
+function checkMalformedNodes(nodes: PipelineNode[], errors: ValidationIssue[]): void {
+  for (const node of nodes) {
+    if (isWellFormedNode(node)) continue;
+    errors.push({
+      code: 'MALFORMED_NODE',
+      severity: 'error',
+      message: `Node '${node.type ?? node.id}' has no configuration data — remove it and re-insert a supported node type.`,
+      nodeId: node.id,
+    });
+  }
+}
 
 function checkTriggerCount(nodes: PipelineNode[], errors: ValidationIssue[]): void {
   const triggers = nodes.filter((n) => n.type === 'trigger');
@@ -159,6 +194,13 @@ function checkEdgeHandles(
 
 function checkNodeConfigs(nodes: PipelineNode[], errors: ValidationIssue[]): void {
   for (const node of nodes) {
+    // Defense in depth: `validatePipeline` pre-filters malformed nodes, but
+    // this function must never throw even when called directly with one —
+    // `node.data.type` on undefined data used to crash the whole editor.
+    if (!isWellFormedNode(node)) {
+      checkMalformedNodes([node], errors);
+      continue;
+    }
     switch (node.data.type) {
       case 'llm':
         checkLLM(node.id, node.data, errors);

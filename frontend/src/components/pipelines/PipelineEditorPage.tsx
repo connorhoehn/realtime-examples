@@ -23,6 +23,7 @@ import { Navigate, useNavigate, useParams } from 'react-router';
 import { useClickOutside } from './hooks/useClickOutside';
 
 import {
+  EXECUTABLE_NODE_TYPES,
   PipelineEditorProvider,
   usePipelineEditor,
 } from './context/PipelineEditorContext';
@@ -479,6 +480,10 @@ export default function PipelineEditorPage() {
           getImageUrl: imageDisplayUrl,
           uploadImage: (input) =>
             input instanceof File ? uploadImage(input) : uploadImageFromUrl(input.url),
+          // Palette types outside this set render with a "preview" badge and
+          // are refused by addNode — this host has no executor (or even a
+          // NodeData factory) for them. See EXECUTABLE_NODE_TYPES.
+          executableNodeTypes: EXECUTABLE_NODE_TYPES,
         }}
       >
         <PipelineEditorProvider pipelineId={pipelineId}>

@@ -544,3 +544,69 @@ describe('validatePipeline — isValid / canPublish', () => {
     expect(result.errors).toHaveLength(0);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Malformed nodes — a node with missing/undefined data is a VALIDATION ERROR,
+// never a crash. Regression: inserting any palette type without a
+// defaultNodeData factory (knowledge-base, graph-query, memory, guardrail,
+// policy) created `data: undefined` and `checkNodeConfigs` threw
+// `TypeError: Cannot read properties of undefined (reading 'type')`,
+// killing the whole editor via the ErrorBoundary.
+// ---------------------------------------------------------------------------
+
+describe('validatePipeline — malformed nodes', () => {
+  const malformedNode = (id: string, type: string): PipelineNode =>
+    ({ id, type, position: { x: 3, y: 0 } } as unknown as PipelineNode); // no data at all
+
+  it('does not throw on a node whose data is undefined', () => {
+    const pipeline = def({
+      nodes: [triggerNode(), malformedNode('kb1', 'knowledge-base')],
+      edges: [],
+    });
+    expect(() => validatePipeline(pipeline)).not.toThrow();
+  });
+
+  it('reports MALFORMED_NODE as a blocking error', () => {
+    const pipeline = def({
+      nodes: [triggerNode(), malformedNode('kb1', 'knowledge-base')],
+      edges: [],
+    });
+    const result = validatePipeline(pipeline);
+    const malformed = result.errors.filter((e) => e.code === 'MALFORMED_NODE');
+    expect(malformed).toHaveLength(1);
+    expect(malformed[0].nodeId).toBe('kb1');
+    expect(result.canPublish).toBe(false);
+  });
+
+  it('reports one MALFORMED_NODE per broken node (all five audited types)', () => {
+    const types = ['knowledge-base', 'graph-query', 'memory', 'guardrail', 'policy'];
+    const pipeline = def({
+      nodes: [triggerNode(), ...types.map((t, i) => malformedNode(`bad-${i}`, t))],
+      edges: [],
+    });
+    const result = validatePipeline(pipeline);
+    expect(result.errors.filter((e) => e.code === 'MALFORMED_NODE')).toHaveLength(5);
+  });
+
+  it('treats data without a `type` discriminator as malformed too', () => {
+    const node = {
+      id: 'x1',
+      type: 'llm',
+      position: { x: 3, y: 0 },
+      data: {} as never,
+    } as PipelineNode;
+    const result = validatePipeline(def({ nodes: [triggerNode(), node], edges: [] }));
+    expect(result.errors.some((e) => e.code === 'MALFORMED_NODE' && e.nodeId === 'x1')).toBe(true);
+  });
+
+  it('still validates the well-formed remainder of the pipeline', () => {
+    const pipeline = def({
+      nodes: [triggerNode(), llmNode('llm1', /* partial= */ true), malformedNode('kb1', 'memory')],
+      edges: [edge('e1', 't1', 'llm1')],
+    });
+    const result = validatePipeline(pipeline);
+    // Malformed error AND the llm's MISSING_CONFIG errors coexist.
+    expect(result.errors.some((e) => e.code === 'MALFORMED_NODE')).toBe(true);
+    expect(result.errors.some((e) => e.code === 'MISSING_CONFIG' && e.nodeId === 'llm1')).toBe(true);
+  });
+});

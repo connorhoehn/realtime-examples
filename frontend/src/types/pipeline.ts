@@ -1349,6 +1349,13 @@ export type ValidationCode =
   | 'CYCLE_DETECTED'
   | 'INVALID_HANDLE'
   | 'MISSING_CONFIG'
+  /**
+   * A node whose `data` payload is missing or has no `type` discriminator.
+   * Historically this crashed `checkNodeConfigs` (TypeError on
+   * `node.data.type`) and took the whole editor down via the ErrorBoundary.
+   * A malformed node is a VALIDATION ERROR, never a crash.
+   */
+  | 'MALFORMED_NODE'
   | 'APPROVAL_NO_APPROVERS'
   | 'JOIN_INSUFFICIENT_INPUTS'
   | 'ORPHAN_NODE'

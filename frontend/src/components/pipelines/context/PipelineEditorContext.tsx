@@ -94,6 +94,64 @@ export interface PipelineEditorValue {
 // Default NodeData factories — keep the discriminated union valid on insert
 // ---------------------------------------------------------------------------
 
+/**
+ * Every node type THIS host can instantiate AND execute. Single source of
+ * truth for two consumers:
+ *
+ *   1. `addNode` refuses types outside this set. The ui-components palette
+ *      ships a superset of node types (knowledge-base, graph-query, memory,
+ *      guardrail, policy, …) that this host has no `defaultNodeData` factory
+ *      or executor for — inserting one used to create a node with
+ *      `data: undefined` and crash the entire editor inside validation.
+ *   2. `PipelineEditorServicesProvider`'s `executableNodeTypes` — the palette
+ *      marks everything outside this set with a "preview" badge so authors
+ *      see up front that the type has no executor in this deployment.
+ *
+ * Promoting a preview type (see how `agent` was wired): add it here, give it
+ * a `defaultNodeData` case below, and a config panel in ConfigPanel.tsx.
+ */
+export const EXECUTABLE_NODE_TYPES: readonly NodeType[] = [
+  'trigger',
+  'llm',
+  'agent',
+  'transform',
+  'condition',
+  'action',
+  'mcp-tool',
+  'fork',
+  'join',
+  'approval',
+  'scatter',
+  'image-source',
+  'image:vision-analyze',
+  'image:crop',
+  'image:adjust-bw',
+  'image:adjust-layer',
+  'image:save',
+  'image:resize',
+  'image:transform',
+  'image:format-convert',
+  'image:sharpen',
+  'image:watermark',
+  'image:generate',
+  'image:variation',
+  'image:edit-prompt',
+  'image:upscale',
+  'image:dimensions',
+  'image:vision-classify',
+  'image:vision-describe',
+  'image:vision-tag',
+  'image:vision-extract-text',
+];
+
+const INSTANTIABLE_TYPES = new Set<string>(EXECUTABLE_NODE_TYPES);
+
+/** Runtime guard: the palette hands us raw strings (drag payloads), not the
+ * compile-time `NodeType` union — reject anything without a data factory. */
+export function isInstantiableNodeType(type: string): type is NodeType {
+  return INSTANTIABLE_TYPES.has(type);
+}
+
 function defaultNodeData(type: NodeType): NodeData {
   switch (type) {
     case 'trigger':
@@ -438,6 +496,15 @@ export function PipelineEditorProvider({
 
   const addNode = useCallback(
     (type: NodeType, position: { x: number; y: number }): string => {
+      // The drag/drop path delivers arbitrary strings from the palette's
+      // superset of node types. Types without a defaultNodeData factory MUST
+      // NOT be inserted — a node with undefined data crashed the editor.
+      if (!isInstantiableNodeType(type)) {
+        console.warn(
+          `[pipeline-editor] refused to insert node type '${type}' — no executor in this deployment (palette marks it as preview)`,
+        );
+        return '';
+      }
       const id = genId();
       commit((def) => ({
         ...def,
@@ -634,7 +701,12 @@ export function PipelineEditorProvider({
       const published = await publishPipelineStorage(defId);
       if (published) setDefinition(published);
     };
-    void doPublish();
+    doPublish().catch((err) => {
+      // The Publish button is already validation-gated, but the storage layer
+      // now enforces the same gate (PublishBlockedError) — surface refusals
+      // in the console instead of an unhandled rejection PAGEERROR.
+      console.warn('[pipeline-editor] publish failed:', err);
+    });
   }, [definition, dirty, pipelineId]);
 
   const revert = useCallback((): void => {
