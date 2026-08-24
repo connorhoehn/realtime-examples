@@ -74,7 +74,8 @@ const docsContent: Record<NodeType, ReactNode> = {
       <p>Runs a real Claude agent loop — several turns, with tool use — rather than the single completion an <code>LLM</code> node performs.</p>
 
       <h4>Tools are default-deny</h4>
-      <p>An empty <code>allowedTools</code> list grants the agent <strong>no tools at all</strong>. That is a legal configuration, but the loop then degenerates to one expensive completion and the step output is marked <code>toolless</code>. Tick tools deliberately, one at a time.</p>
+      <p>With an empty <code>allowedTools</code> list the agent is started with an <strong>empty tool set</strong> — the executor passes <code>--tools ""</code> — so it genuinely cannot read, write, or run anything. That is a legal configuration, but the loop then degenerates to one expensive completion and the step output records <code>toolless: true</code>. Tick tools deliberately, one at a time.</p>
+      <p>Granting a tool only makes it <em>available</em>. The permission layer applied on top can narrow what a granted tool may touch; it never widens the set.</p>
 
       <h4>Bounds</h4>
       <p><code>maxTurns</code> (default 8) and <code>timeoutMs</code> (default 120000) are always enforced. On breach the step <em>fails</em> with <code>stopReason</code> set to <code>max_turns</code> or <code>timeout</code> — it never hangs, and the text it produced is partial.</p>

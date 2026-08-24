@@ -76,7 +76,7 @@ export function AgentTraceSection({
         </span>
         {output.toolless ? (
           <span data-testid="agent-toolless-badge" style={badgeStyle('#fef3c7', '#92400e')}>
-            no tools — ran as a plain completion
+            no tools — ran as a plain completion (toolless)
           </span>
         ) : (
           <span data-testid="agent-toolcall-count" style={badgeStyle(colors.surfaceHover, colors.textSecondary)}>

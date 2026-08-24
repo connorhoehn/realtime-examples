@@ -909,7 +909,7 @@ function lintAgentNoTools(def: PipelineDefinition): ValidationIssue[] {
       issues.push({
         code: 'AGENT_NO_TOOLS',
         severity: 'warning',
-        message: `Agent '${nodeLabel(node)}' has no allowed tools — it will run with no tools at all, which is just an expensive LLM step.`,
+        message: `Agent '${nodeLabel(node)}' has no tools selected — it will run as a plain completion (toolless: true), which is just an expensive LLM step.`,
         nodeId: node.id,
         field: 'allowedTools',
       });

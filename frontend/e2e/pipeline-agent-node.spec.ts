@@ -7,11 +7,14 @@ import {
   getDefinition,
   insertNode,
   nodeCard,
+  publishPipeline,
+  runPipeline,
   seedPipelineViaApi,
   selectNode,
   tolerateBackendErrors,
   updateNodeData,
   useIsolatedIdentity,
+  waitForRunStatus,
 } from './helpers/pipelines';
 
 // ----------------------------------------------------------------------------
@@ -63,10 +66,37 @@ interface AgentNodeShape {
   };
 }
 
+interface EdgeShape {
+  source: string;
+  target: string;
+  sourceHandle?: string;
+  targetHandle?: string;
+}
+
 /** The agent node inside a definition body, whatever shape it arrived in. */
 function agentNodeOf(body: unknown): AgentNodeShape | undefined {
   const nodes = (body as { nodes?: AgentNodeShape[] } | null)?.nodes ?? [];
   return nodes.find((n) => n.type === 'agent');
+}
+
+function edgesOf(body: unknown): EdgeShape[] {
+  return (body as { edges?: EdgeShape[] } | null)?.edges ?? [];
+}
+
+/**
+ * Contract-shaped `AgentStepOutput`, as GET /runs/:runId returns it.
+ * Loosened to `unknown` fields so a WRONG shape fails an assertion rather
+ * than a cast.
+ */
+interface AgentStepOutputShape {
+  text?: unknown;
+  turns?: unknown;
+  toolCalls?: unknown;
+  model?: unknown;
+  stopReason?: unknown;
+  toolless?: unknown;
+  tokensIn?: unknown;
+  tokensOut?: unknown;
 }
 
 /**
@@ -146,9 +176,12 @@ test.describe('Pipeline editor — agent node authoring', () => {
     await expect(page.getByTestId('agent-tools')).toContainText('Allowed tools (0)');
 
     // …and the panel says what that MEANS, not merely that the list is empty.
+    // …and the panel says what that MEANS, in the same vocabulary the run
+    // detail will use later (`toolless`), not merely that the list is empty.
     const notice = page.getByTestId('agent-tools-notice');
-    await expect(notice).toContainText('Default-deny');
-    await expect(notice).toContainText('NO tools');
+    await expect(notice).toContainText(/No tools selected/i);
+    await expect(notice).toContainText(/plain completion/i);
+    await expect(notice).toContainText('toolless: true');
     await expect(notice).toContainText(/expensive LLM step/i);
 
     // Every tool starts denied.
@@ -214,8 +247,9 @@ test.describe('Pipeline editor — agent node authoring', () => {
 
     // The alarm copy is gone — this is no longer a toolless agent.
     const notice = page.getByTestId('agent-tools-notice');
-    await expect(notice).toContainText(/only the ticked tools are granted/i);
-    await expect(notice).not.toContainText('NO tools');
+    await expect(notice).toContainText(/only the ticked tools are available/i);
+    await expect(notice).not.toContainText(/No tools selected/i);
+    await expect(notice).not.toContainText(/toolless/i);
 
     // Grant a second one; the first must survive. Implicit widening (or
     // replacement) is the failure this catches.
@@ -306,6 +340,124 @@ test.describe('Pipeline editor — agent node authoring', () => {
     await updateNodeData(page, agentId, { prompt: 'Audit the changelog for gaps.' });
     await expect(page.getByTestId('agent-prompt-error')).toHaveCount(0);
     await expect(page.getByTestId('publish-button')).toBeEnabled({ timeout: 10_000 });
+  });
+
+  // ──────────────────────────────────────────────────────────────────────
+  // THE SILENT SKIP
+  //
+  // platform-api dispatches to the agent step handler only when `node.type`
+  // is EXACTLY "agent", and the executor only walks an edge that carries
+  // `sourceHandle: "out"` / `targetHandle: "in"`. Miss any of the three and
+  // the run still reports COMPLETED — it just never executed the node. The
+  // backend hit this twice: two live triggers "completed" in 64ms having
+  // run nothing.
+  //
+  // That makes "the run completed" worthless as a gate; it is the failure
+  // mode itself. The two tests below split the job: one pins the three
+  // preconditions deterministically at author time, the other proves the
+  // step actually produced a trace at run time.
+  // ──────────────────────────────────────────────────────────────────────
+
+  test('the editor emits the exact node.type and handles the executor dispatches on', async ({
+    page,
+    request,
+  }) => {
+    const { id } = await createPipeline(page, 'Agent dispatch preconditions');
+    const triggerId = await findNodeIdByType(page, 'trigger');
+    const agentId = await insertNode(page, 'agent');
+    await connectNodes(page, triggerId!, agentId);
+    await updateNodeData(page, agentId, { prompt: 'Say something.' });
+
+    await expect(page.getByTestId('save-status')).toContainText('Saved', { timeout: 15_000 });
+    const stored = await fetchStoredDefinition(request, id, sub);
+    expect(stored.status).toBe(200);
+
+    const node = agentNodeOf(stored.body);
+    expect(node, 'the stored definition should contain an agent node').toBeTruthy();
+
+    // Exactly "agent" — not "Agent", not "agent-step", not "llm". A `toBe`
+    // on the literal, because a substring or case-insensitive match would
+    // pass for precisely the strings that break dispatch.
+    expect(node!.type).toBe('agent');
+    expect(node!.data.type).toBe('agent');
+
+    // The edge feeding it must carry both handles explicitly. An edge with
+    // `sourceHandle: undefined` is the other half of the silent skip.
+    const edge = edgesOf(stored.body).find((e) => e.target === node!.id);
+    expect(edge, 'the agent node should have an incoming edge').toBeTruthy();
+    expect(edge!.sourceHandle).toBe('out');
+    expect(edge!.targetHandle).toBe('in');
+  });
+
+  test('a live run actually EXECUTES the agent step and records a trace', async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(120_000);
+
+    const { id: pipelineId } = await createPipeline(page, 'Agent live trace');
+    const triggerId = await findNodeIdByType(page, 'trigger');
+    const agentId = await insertNode(page, 'agent');
+    await connectNodes(page, triggerId!, agentId);
+
+    // A prompt whose correct answer is a token nothing else in the system
+    // emits. If this word comes back, a model really ran — a stub, a cached
+    // response, or a skipped node cannot produce it.
+    const TOKEN = 'PINEAPPLE';
+    await updateNodeData(page, agentId, {
+      prompt: `Reply with exactly the word ${TOKEN} and nothing else.`,
+      model: 'haiku',
+      allowedTools: [],
+      maxTurns: 2,
+      timeoutMs: 60_000,
+    });
+    await publishPipeline(page);
+
+    const runId = await runPipeline(page, request, sub, pipelineId);
+    const run = await waitForRunStatus(request, sub, pipelineId, runId, ['completed', 'failed'], 90_000);
+
+    expect(run.status, `run finished ${String(run.status)}`).toBe('completed');
+
+    // ── The assertion the coordinator asked for ────────────────────────
+    // A skipped agent node leaves NO step record at all, while the run
+    // still reads green. So the step's EXISTENCE is the first gate, ahead
+    // of anything about its contents.
+    const steps = run.steps as Record<string, { status?: string; output?: AgentStepOutputShape }>;
+    expect(
+      Object.keys(steps),
+      'the agent node produced no step record — the run went green without executing it',
+    ).toContain(agentId);
+
+    const step = steps[agentId];
+    expect(step.status).toBe('completed');
+
+    // ── …and it produced a real AgentStepOutput, not an empty object ───
+    const out = step.output;
+    expect(out, 'the agent step recorded no output').toBeTruthy();
+
+    // turns >= 1 is the load-bearing one: a node that was dispatched but
+    // never ran the loop would report 0.
+    expect(typeof out!.turns).toBe('number');
+    expect(out!.turns as number).toBeGreaterThanOrEqual(1);
+
+    expect(typeof out!.text).toBe('string');
+    expect((out!.text as string).length).toBeGreaterThan(0);
+    expect(out!.text as string).toContain(TOKEN);
+
+    expect(Array.isArray(out!.toolCalls), 'toolCalls must be an array, even when empty').toBe(true);
+    expect(typeof out!.model).toBe('string');
+    expect((out!.model as string).length).toBeGreaterThan(0);
+    expect(out!.stopReason).toBe('complete');
+
+    // Default-deny reached the executor: an empty allowlist really did
+    // start the agent with an empty tool set, and the step says so.
+    expect(out!.toolless, 'an empty allowlist must record toolless: true').toBe(true);
+    expect(out!.toolCalls as unknown[]).toHaveLength(0);
+
+    // The canvas agrees with the server.
+    await expect(nodeCard(page, agentId)).toHaveAttribute('data-state', 'completed', {
+      timeout: 15_000,
+    });
   });
 
   test('a server-seeded agent pipeline opens with its allowlist intact', async ({

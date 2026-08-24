@@ -34,10 +34,14 @@ describe('AgentConfig — default-deny tool allowlist', () => {
       <AgentConfig data={baseData({ allowedTools: [] })} onChange={vi.fn()} />,
     );
     const notice = getByTestId('agent-tools-notice');
-    // The specific claim, not just "some text is present": a reader must be
-    // told the step degenerates, not merely that the list is empty.
-    expect(notice.textContent).toMatch(/Default-deny/i);
-    expect(notice.textContent).toMatch(/NO tools/);
+    // The specific claims, not just "some text is present":
+    //   - what the step DEGENERATES into, not merely that the list is empty;
+    //   - the exact field a reader will later see on the run (`toolless`),
+    //     so the panel and the run detail use one vocabulary;
+    //   - and the consequence in plain words.
+    expect(notice.textContent).toMatch(/No tools selected/i);
+    expect(notice.textContent).toMatch(/plain completion/i);
+    expect(notice.textContent).toMatch(/toolless: true/);
     expect(notice.textContent).toMatch(/expensive LLM step/i);
   });
 
@@ -47,7 +51,7 @@ describe('AgentConfig — default-deny tool allowlist', () => {
     const { getByTestId } = render(
       <AgentConfig data={baseData({ allowedTools: undefined })} onChange={vi.fn()} />,
     );
-    expect(getByTestId('agent-tools-notice').textContent).toMatch(/NO tools/);
+    expect(getByTestId('agent-tools-notice').textContent).toMatch(/No tools selected/i);
   });
 
   it('drops the alarm copy once at least one tool is granted', () => {
@@ -55,8 +59,12 @@ describe('AgentConfig — default-deny tool allowlist', () => {
       <AgentConfig data={baseData({ allowedTools: ['Read'] })} onChange={vi.fn()} />,
     );
     const notice = getByTestId('agent-tools-notice');
-    expect(notice.textContent).toMatch(/only the ticked tools are granted/i);
-    expect(notice.textContent).not.toMatch(/NO tools/);
+    expect(notice.textContent).toMatch(/only the ticked tools are available/i);
+    expect(notice.textContent).not.toMatch(/No tools selected/i);
+    expect(notice.textContent).not.toMatch(/toolless/i);
+    // Granting is availability, not authority — the panel must not imply the
+    // allowlist can widen what a tool may reach.
+    expect(notice.textContent).toMatch(/never widen/i);
   });
 
   it('shows a live count of granted tools in the section header', () => {

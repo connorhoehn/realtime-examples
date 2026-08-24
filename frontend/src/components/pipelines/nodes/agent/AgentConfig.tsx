@@ -10,11 +10,23 @@
 // whole reason this node type exists:
 //
 //   DEFAULT-DENY. An empty allowlist is a legal, saveable configuration
-//   that grants the agent NO tools — at which point the loop degenerates
-//   to a single expensive completion. That is exactly the failure mode an
-//   author cannot see from a checkbox grid alone, so the panel states it
-//   in words and keeps a live count in the section header. Never widen the
-//   allowlist implicitly (contract non-negotiable #1).
+//   that leaves the agent with NO tools — at which point the loop
+//   degenerates to a single expensive completion and the step records
+//   `toolless: true`. That is exactly the failure mode an author cannot
+//   see from a checkbox grid alone, so the panel states it in words and
+//   keeps a live count in the section header.
+//
+// HOW THE DENY IS ACTUALLY ENFORCED (platform-api 71e075f, probed live
+// against CLI 2.1.197). `--allowedTools` is NOT default-deny: with no
+// allowlist flag the CLI happily invoked Read, and `--tools Bash` still
+// let it invoke Bash. The real gate is `--tools`, which controls tool
+// AVAILABILITY — the backend now always passes `--tools ""` when the
+// allowlist is empty, so the agent starts with a genuinely empty tool set.
+// With an allowlist it passes both, and the permission layer can only
+// NARROW an already-available tool, never grant one.
+//
+// So the copy below is a statement of fact, not an aspiration — which is
+// why it names the recorded `toolless: true` rather than hedging.
 
 import { useState } from 'react';
 import type { CSSProperties } from 'react';
@@ -163,8 +175,8 @@ export default function AgentConfig({ data, onChange }: AgentConfigProps) {
           }}
         >
           {toolless
-            ? 'Default-deny: no tools are allowed. This agent will run with NO tools — a multi-turn loop that can only talk, which is just an expensive LLM step. Tick a tool to grant it.'
-            : 'Default-deny: only the ticked tools are granted. Everything else is denied.'}
+            ? 'No tools selected — this step runs as a plain completion (toolless: true). The agent starts with an empty tool set, so it can only talk: no reading, writing, or running anything. That makes it an expensive LLM step. Tick a tool to grant it.'
+            : 'Only the ticked tools are available to the agent. Everything else is unavailable — the permission layer can narrow this set, never widen it.'}
         </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
