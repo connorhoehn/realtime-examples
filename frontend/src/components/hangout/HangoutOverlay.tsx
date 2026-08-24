@@ -278,6 +278,9 @@ function HangoutSessionBody({
   const startScreenShare = hangoutResult?.startScreenShare ?? (async () => {});
   const stopScreenShare = hangoutResult?.stopScreenShare ?? (() => {});
   const leave = hangoutResult?.leave ?? (() => {});
+  // lvs-react >= 0.5.1. Older builds don't have it; the no-op fallback
+  // means the tile simply falls back to the slow SFU-driven eviction.
+  const evictMemberByUserId = hangoutResult?.evictMemberByUserId ?? (() => 0);
 
   // `members` is the canonical SessionMember[] from lvs-react 0.5.0 — read
   // directly. Each member carries memberId, userId, isSelf, isOwner,
@@ -615,6 +618,62 @@ function HangoutSessionBody({
     });
     return unregister;
   }, [onMessage, callId, isRoom]);
+
+  // Fast tile eviction (2026-08-24). The SFU is the LAST thing in the
+  // system to find out that somebody left. When a peer's process dies
+  // (crash, kill, sleep, network drop) their WHIP transport stays alive
+  // until ICE consent expires — measured at ~45s against the local SFU —
+  // and only then does `participant.left` fan out. Until it does, the
+  // departed peer's last decoded frame sits frozen in everyone's grid.
+  //
+  // The gateway's call service already knows. It sees the socket close
+  // and fans out `call.user-status: left` carrying the departed APP user
+  // id — measured at +13ms after the process died, against +46,505ms for
+  // the SFU's own participant.left. Same fact, 3,500x sooner.
+  //
+  // What made this hard is that the two sides speak different id
+  // namespaces: the gateway says `dev-carol`, the roster is keyed on a
+  // memberId UUID (uuidv5 of `${channelArn}#${userId}`). Comparing them
+  // directly silently never matches. The SFU now stamps the token's `sub`
+  // onto producer.added, lvs-client records it, and evictMemberByUserId
+  // does the lookup — no name matching, no id guessing.
+  //
+  // Deliberately NOT wired to anything else:
+  //  - a `:screen` departure never produces this envelope, so stopping a
+  //    screen share still can't remove the sharer;
+  //  - a camera-off unpublish/republish never produces it either;
+  //  - a refreshing peer is genuinely gone for a moment, and comes back
+  //    on the next producer.added (the gateway's own rejoin grace keeps
+  //    the CALL alive meanwhile — this only drops the TILE).
+  useEffect(() => {
+    if (!onMessage) return;
+    const unregister = onMessage((msg) => {
+      if (!mountedRef.current) return;
+      const m = msg as unknown as { type?: string; action?: string; data?: Record<string, unknown> };
+      if (m.type !== 'call' || m.action !== 'user-status') return;
+      const data = m.data ?? {};
+      // Strictly the departure verb. The same action also carries
+      // `inCall: true|false` presence pings with no `status` field —
+      // those must not evict anyone.
+      if (data.status !== 'left') return;
+      const departedUserId = typeof data.userId === 'string' ? data.userId : null;
+      // The cross-node envelope can arrive with a null userId (the peer's
+      // node knew the client id but not the identity). Nothing to match
+      // on — let the SFU handle that one.
+      if (!departedUserId) return;
+      if (departedUserId === identityUserId) return;
+      const callIdMatches = typeof data.callId === 'string' && data.callId === callId;
+      const lobbyMatches = typeof data.lobbyName === 'string' && data.lobbyName === lobbyName;
+      if (!callIdMatches && !lobbyMatches) return;
+      const removed = evictMemberByUserId(departedUserId);
+      if (removed > 0) {
+        console.info('[HangoutOverlay] evicted departed peer on gateway signal', {
+          userId: departedUserId, tiles: removed, reason: data.reason,
+        });
+      }
+    });
+    return unregister;
+  }, [onMessage, callId, lobbyName, identityUserId, evictMemberByUserId]);
 
   // Targeted-call ringing timeout. For targeted (1:1 or group) calls only,
   // if no callee has joined within 60s, auto-end so the caller's "Calling X…"
@@ -1847,6 +1906,7 @@ export function HangoutOverlay({
     });
     return unregister;
   }, [onMessage, callId, lobbyName, handleEnd, identityUserId, isRoom]);
+
 
   if (!open) return null;
 
