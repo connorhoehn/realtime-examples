@@ -261,6 +261,7 @@ class DistributedWebSocketServer {
     // wave20-d2: AdmissionGate backpressure — limits concurrent in-flight
     // WS upgrade + auth operations so a thundering-herd storm of new
     // connections cannot saturate the server before it can respond.
+    _livenessInterval: any = null;
     _connectionGate: AdmissionGate;
     // EKS finding #18 — connection-saturation readiness tier. Stateful
     // hysteresis machine consulted by the readiness-probe check: when the live
@@ -1793,6 +1794,41 @@ class DistributedWebSocketServer {
             },
         });
 
+        // Server-side liveness. The client's 15s JSON ping is ECHOED here but
+        // nothing ever checked that it kept arriving, and the server sent no
+        // WS-protocol pings of its own — so a silently-dead socket (network
+        // loss, no FIN) stayed readyState OPEN until the kernel's TCP timeout,
+        // measured at ~54s. Downstream, that meant a departed peer's tile sat
+        // frozen in every survivor's call grid for the same ~54s even though
+        // the eviction chain fires within ~200ms of the gateway noticing.
+        //
+        // WS-protocol pings, deliberately NOT JSON-ping bookkeeping: browsers
+        // throttle JS timers in backgrounded tabs (the 15s JSON ping can
+        // stretch to minutes) but answer protocol pings from the network
+        // stack unthrottled — a JSON-based sweep would false-kill every
+        // backgrounded tab (see e2e backgrounded-tab.spec.ts).
+        //
+        // terminate() fires the socket's 'close' handler, so the entire
+        // normal teardown chain runs: CallService drop → user-status: left →
+        // peers evict the tile. Worst-case detection = 2× the interval.
+        const livenessIntervalMs = parseInt(process.env.WS_LIVENESS_PING_INTERVAL_MS || '10000', 10);
+        if (livenessIntervalMs > 0) {
+            this._livenessInterval = setInterval(() => {
+                this.wss.clients.forEach((client: any) => {
+                    if (client.isAlive === false) {
+                        this.logger.info('Liveness sweep terminating unresponsive socket', {
+                            clientId: client.clientId || 'pre-session',
+                        });
+                        try { client.terminate(); } catch (_) { /* already gone */ }
+                        return;
+                    }
+                    client.isAlive = false;
+                    try { client.ping(); } catch (_) { /* closing */ }
+                });
+            }, livenessIntervalMs);
+            if (typeof this._livenessInterval.unref === 'function') this._livenessInterval.unref();
+        }
+
         this.httpServer.on('upgrade', async (request: any, socket: any, head: any) => {
             const clientIp = request.socket.remoteAddress;
 
@@ -1894,6 +1930,14 @@ class DistributedWebSocketServer {
                 },
             });
             ws.on('message', (message: any) => preSessionFrames.offer(message));
+
+            // Liveness sweep bookkeeping (see setupWebSocketServer). A pong
+            // answers our ping; any inbound frame also proves the socket, so
+            // a client mid-burst never eats a redundant terminate if one
+            // pong frame is lost.
+            ws.isAlive = true;
+            ws.on('pong', () => { ws.isAlive = true; });
+            ws.on('message', () => { ws.isAlive = true; });
 
             try {
                 const resolved = await resolveReconnection(
@@ -3492,6 +3536,11 @@ class DistributedWebSocketServer {
 
     async shutdown(): Promise<void> {
         this.logger.info('🛑 Shutting down WebSocket server...');
+
+        if (this._livenessInterval) {
+            try { clearInterval(this._livenessInterval); } catch (_) { /* noop */ }
+            this._livenessInterval = null;
+        }
 
         try {
             if (this._pipelineEventBusSubscriber) {
