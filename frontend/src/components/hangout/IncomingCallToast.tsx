@@ -209,12 +209,19 @@ export function IncomingCallToast({ onMessage, sendMessage, localUserId, onJoin 
 
   return (
     <div
+      // Shared testid kept for spec compat; the inner wrapper carries a
+      // DISTINCT id per toast kind (UX audit finding 5: the targeted
+      // "X is calling" invite and the broadcast "X started a hangout"
+      // notification were indistinguishable to tests + tooling).
       data-testid="incoming-call-toast"
       data-call-id={current.callId}
       data-caller-id={current.callerId}
       data-targeted={current.targeted ? 'true' : 'false'}
       className="fixed right-4 top-4 z-[10000] max-w-[360px]"
     >
+      <div
+        data-testid={current.targeted ? 'incoming-call-invite-toast' : 'hangout-started-toast'}
+      >
       <CallStartedBanner
         // Key by callId: the banner keeps internal visible=false state
         // after a dismiss, so WITHOUT a remount the next queued invite
@@ -254,6 +261,7 @@ export function IncomingCallToast({ onMessage, sendMessage, localUserId, onJoin 
         }}
         onDismiss={handleDismiss}
       />
+      </div>
     </div>
   );
 }

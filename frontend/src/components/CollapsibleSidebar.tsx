@@ -585,6 +585,7 @@ export function CollapsibleSidebar({
                   {canCall && (
                     <button
                       type="button"
+                      data-testid={`presence-call-${targetUserId}`}
                       onClick={() => onCallUser!(targetUserId!, name)}
                       title={targetUserId && inCallUserIds?.has(targetUserId) ? `Join ${name}'s call` : `Call ${name}`}
                       aria-label={targetUserId && inCallUserIds?.has(targetUserId) ? `Join ${name}'s call` : `Call ${name}`}

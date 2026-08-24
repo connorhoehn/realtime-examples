@@ -20,6 +20,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { ActiveCallBanner } from '@connorhoehn/ui-components';
 import { useIncomingCalls } from '../../hooks/useIncomingCalls';
+import { isRawId } from '../../utils/identityDisplay';
 import type { GatewayMessage } from '../../types/gateway';
 
 /** The one broadcast lobby the app's header call button uses. DM and
@@ -40,11 +41,6 @@ interface ActiveCallInfo {
   participantUserIds: string[];
 }
 
-const _UUID_RX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
-function safeName(id: string): string {
-  return _UUID_RX.test(id) ? 'Someone' : id;
-}
-
 export function ActiveCallDiscoveryController({
   connectionState,
   sendMessage,
@@ -52,6 +48,7 @@ export function ActiveCallDiscoveryController({
   localUserId,
   openHangout,
   hangoutOpen,
+  resolveDisplayName,
 }: {
   connectionState: string;
   sendMessage: (msg: Record<string, unknown>) => void;
@@ -65,7 +62,22 @@ export function ActiveCallDiscoveryController({
     isJoiner?: boolean,
   ) => void;
   hangoutOpen: boolean;
+  /** Presence-backed userId → displayName lookup (UX audit 2026-08-24:
+   *  the banner face pile derived initials from raw dev ids — "De De").
+   *  Null result falls through to the raw-id suppression below. */
+  resolveDisplayName?: (userId: string) => string | null;
 }) {
+  // Raw machine ids (UUIDs, dev-*, long hex) must never render — the
+  // face pile builds initials from these names.
+  const safeName = (id: string): string => {
+    if (resolveDisplayName) {
+      try {
+        const resolved = resolveDisplayName(id);
+        if (resolved) return resolved;
+      } catch { /* fall through */ }
+    }
+    return isRawId(id) ? 'Someone' : id;
+  };
   const [activeCall, setActiveCall] = useState<ActiveCallInfo | null>(null);
   // While an incoming-call toast is ringing, the banner is redundant —
   // and its "Join call" button sits in the same accessibility tree as

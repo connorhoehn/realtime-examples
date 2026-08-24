@@ -4,21 +4,36 @@
 // AppLayout in Wave C3 (hangout domain extraction). Keeps the hook +
 // dialog binding in one place. The controller doesn't render anything
 // when there's no resumable call, so it's safe to mount unconditionally.
+//
+// UX audit 2026-08-24 identity hardening:
+//   - SELF-FILTER: the participant list and the "You were in a call
+//     with X" caller label must never name the local user (the audit
+//     caught "You were in a call with Hank Anderson" shown to Hank —
+//     he was the caller, and callerName was blindly used).
+//   - NAME RESOLUTION: raw dev ids (`dev-carol`) rendered as chips.
+//     Presence metadata carries displayName; the parent passes a
+//     resolver and we prefer it over whatever the resume API scraped.
+//     Anything that still looks like a raw id/UUID collapses to
+//     "Someone" — raw identifiers never render.
 
 import { ResumeCallDialog } from '@connorhoehn/ui-components';
 import { useActiveCallResume } from '../../hooks/useActiveCallResume';
+import { safeDisplayLabel } from '../../utils/identityDisplay';
 import type { GatewayMessage } from '../../types/gateway';
 
 export function ResumeCallController({
   idToken,
   userId,
   onMessage,
+  sendMessage,
   openHangout,
   hangoutOpen,
+  resolveDisplayName,
 }: {
   idToken: string | null;
   userId: string | null;
   onMessage: (handler: (msg: GatewayMessage) => void) => () => void;
+  sendMessage: (msg: Record<string, unknown>) => void;
   openHangout: (
     lobbyName?: string,
     targetUserIds?: string[],
@@ -27,32 +42,47 @@ export function ResumeCallController({
     isJoiner?: boolean,
   ) => void;
   hangoutOpen: boolean;
+  /** Presence-backed userId → displayName lookup. Null/undefined result
+   *  falls through to the resume API's own name fields. */
+  resolveDisplayName?: (userId: string) => string | null;
 }) {
-  const { activeCall, durationMs, dismiss } = useActiveCallResume({
+  const { activeCall, durationMs, dismiss, suppress } = useActiveCallResume({
     idToken,
     localUserId: userId,
     onMessage,
+    sendMessage,
   });
 
-  // Resolve a friendly caller label using the same UUID-suppression rule
-  // HangoutOverlay applies elsewhere — never leak a raw cognitoSub into
-  // the dialog body. Inlined here (vs lifting to ui-components) because
-  // the UUID heuristic is gateway-FE specific; the dialog itself accepts
-  // already-resolved names.
-  const callerLabel = safeResumeName(activeCall?.callerName, activeCall?.callerId);
+  const resolve = (uid: string): string | null => {
+    if (!resolveDisplayName) return null;
+    try { return resolveDisplayName(uid) ?? null; } catch { return null; }
+  };
 
-  // Build participant list — index-paired userIds + names from the API.
-  // Filter out any names that look like raw UUIDs (defensive — the
-  // gateway should already have done this; this is belt-and-suspenders).
+  // Build participant list — index-paired userIds + names from the API,
+  // minus SELF (the server should filter, but the audit proved it can
+  // leak the caller's own row), names resolved via presence first.
   const participants = activeCall
-    ? activeCall.participantUserIds.map((uid, i) => {
-        const rawName = activeCall.participantNames?.[i] ?? uid;
-        return {
+    ? activeCall.participantUserIds
+        .map((uid, i) => ({ uid, rawName: activeCall.participantNames?.[i] ?? uid }))
+        .filter(({ uid }) => !userId || uid !== userId)
+        .map(({ uid, rawName }) => ({
           userId: uid,
-          name: safeResumeName(rawName, uid),
-        };
-      })
+          name: resolve(uid) ?? safeDisplayLabel(rawName, uid),
+        }))
     : [];
+
+  // Caller label for the dialog body. When the LOCAL user was the
+  // caller, "You were in a call with <you>" is nonsense — describe the
+  // OTHER side instead (first other participants' names).
+  let callerLabel: string;
+  if (activeCall && userId && activeCall.callerId === userId) {
+    callerLabel = composeNames(participants.map((p) => p.name));
+  } else {
+    callerLabel = activeCall
+      ? (resolve(activeCall.callerId)
+          ?? safeDisplayLabel(activeCall.callerName, activeCall.callerId))
+      : 'Someone';
+  }
 
   // Suppress the dialog while the hangout overlay is already open (e.g.
   // the user accepted via toast before the fetch settled).
@@ -68,7 +98,10 @@ export function ResumeCallController({
         // openHangout(lobbyName, [], [], false, isJoiner=true) so we
         // land in the SAME SFU channel as the surviving peer.
         openHangout(activeCall.lobbyName, [], [], false, true);
-        dismiss();
+        // Session-only hide. NOT the durable dismiss(): rejoining must
+        // leave the server-side resume index intact so a refresh
+        // mid-call can offer resume again.
+        suppress();
       }}
       callerName={callerLabel}
       lobbyName={activeCall?.lobbyName ?? ''}
@@ -78,14 +111,13 @@ export function ResumeCallController({
   );
 }
 
-/**
- * Mirror of HangoutOverlay.safeDisplayName, scoped to resume-dialog
- * use. Suppresses raw UUIDs in favor of a "Someone" fallback so the
- * dialog body never reads "You were in a call with 7f3e2a1b-...".
- */
-const _RESUME_UUID_RX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
-function safeResumeName(name: string | null | undefined, fallbackId: string | null | undefined): string {
-  if (name && !_RESUME_UUID_RX.test(name)) return name;
-  if (fallbackId && !_RESUME_UUID_RX.test(fallbackId)) return fallbackId;
-  return 'Someone';
+/** "Alice", "Alice & Bob", "Alice, Bob & 2 others" — for the caller
+ *  label when the local user originated the call. */
+function composeNames(names: string[]): string {
+  const clean = names.filter(Boolean);
+  if (clean.length === 0) return 'others';
+  if (clean.length === 1) return clean[0]!;
+  if (clean.length === 2) return `${clean[0]} & ${clean[1]}`;
+  return `${clean[0]}, ${clean[1]} & ${clean.length - 2} other${clean.length - 2 > 1 ? 's' : ''}`;
 }
+

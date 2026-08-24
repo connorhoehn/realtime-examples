@@ -15,11 +15,28 @@
 //                       startedAt (ISO), durationMs, participantUserIds,
 //                       participantNames }] }
 //
+// UX audit 2026-08-24 — two hard rules added after stale resume dialogs
+// repeatedly click-shielded the whole app:
+//
+//   1. VALIDATE BEFORE SHOW. The resume endpoint reads a durable
+//      userId→callId index with a 4h TTL; entries from crashed sessions
+//      pass its liveness filter when the router can't prove death. So
+//      before surfacing the dialog we ask CallService's `status` query
+//      verb whether the call's lobby REALLY has this call live. Anything
+//      other than "active with the same callId" is treated as stale:
+//      durably dismissed (see rule 2) and never shown. A missing reply
+//      (WS down) fails CLOSED — no dialog. The server side reaps dead
+//      index entries on the same status query, so one validation heals
+//      the index for every future session too.
+//
+//   2. DISMISSAL IS DURABLE. Dismissed callIds are persisted to
+//      localStorage (so the same stale call can't re-pop after reload)
+//      AND reported to the server via the `forget` verb (so a fresh
+//      browser/profile doesn't resurrect it either).
+//
 // Reconnect dispatch: reuses the existing openHangout(lobbyName, [], [],
 // false, true /* isJoiner */) shape from AppLayout — same call site as
-// the IncomingCallToast Join button. We deliberately do NOT mint a
-// parallel call-join path; the dialog is a thin alternate entry point
-// into the same overlay flow.
+// the IncomingCallToast Join button.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { GatewayMessage } from '../types/gateway';
@@ -47,13 +64,18 @@ export interface UseActiveCallResumeOptions {
     localUserId: string | null;
     /** Stable callback registrar — gateway message bus. */
     onMessage: (handler: (msg: GatewayMessage) => void) => () => void;
+    /** Gateway send fn — drives the pre-show `status` validation and the
+     *  durable server-side `forget` on dismissal. */
+    sendMessage: (msg: Record<string, unknown>) => void;
     /**
-     * Override the default 8s debounce-after-mount before the initial
+     * Override the default debounce-after-mount before the initial
      * fetch fires. Lower in tests so reload→dialog happens faster.
      * Default 800ms — covers the typical WS-reconnect window so we don't
      * race CallService's invite-replay path.
      */
     initialDelayMs?: number;
+    /** Override the status-validation reply budget (ms). Default 3500. */
+    validateTimeoutMs?: number;
 }
 
 export interface UseActiveCallResumeReturn {
@@ -65,13 +87,51 @@ export interface UseActiveCallResumeReturn {
     /** Snapshot millis since the call started. Component reads this once
      *  for the dialog's elapsedMs prop and re-derives the live tick. */
     durationMs: number;
-    /** Hide the dialog without rejoining. Subsequent fetches don't
-     *  re-surface the same callId for the session lifetime. */
+    /** Hide the dialog without rejoining. Durable: persisted to
+     *  localStorage AND reported to the server (`forget` verb), so the
+     *  same callId can never re-surface — not this session, not after a
+     *  reload, not in a fresh browser. */
     dismiss: () => void;
+    /** Hide the dialog for THIS session only (no durable memory, no
+     *  server forget). Used by the Reconnect path: the user is rejoining
+     *  the call, so a later refresh must still be able to offer resume
+     *  for the same callId. */
+    suppress: () => void;
     /** True while a resume fetch is in flight (initial mount). */
     loading: boolean;
     /** Manual re-trigger — useful after auth refresh or explicit retry. */
     refetch: () => void;
+}
+
+// ---------------------------------------------------------------------------
+// Durable dismissal storage
+// ---------------------------------------------------------------------------
+
+const DISMISSED_STORAGE_KEY = 'calls:resume-dismissed:v1';
+/** Anything older than the server's 4h call TTL can't resurface anyway —
+ *  prune at 6h so the map never grows unbounded. */
+const DISMISSED_MAX_AGE_MS = 6 * 60 * 60 * 1000;
+
+function loadDismissedFromStorage(): Map<string, number> {
+    const out = new Map<string, number>();
+    try {
+        const raw = window.localStorage?.getItem(DISMISSED_STORAGE_KEY);
+        if (!raw) return out;
+        const parsed = JSON.parse(raw) as Record<string, number>;
+        const cutoff = Date.now() - DISMISSED_MAX_AGE_MS;
+        for (const [callId, ts] of Object.entries(parsed)) {
+            if (typeof ts === 'number' && ts > cutoff) out.set(callId, ts);
+        }
+    } catch { /* corrupted / unavailable storage — start clean */ }
+    return out;
+}
+
+function persistDismissed(map: Map<string, number>): void {
+    try {
+        const obj: Record<string, number> = {};
+        for (const [k, v] of map) obj[k] = v;
+        window.localStorage?.setItem(DISMISSED_STORAGE_KEY, JSON.stringify(obj));
+    } catch { /* best-effort */ }
 }
 
 function getGatewayHttpBase(): string | null {
@@ -90,19 +150,63 @@ export function useActiveCallResume({
     idToken,
     localUserId,
     onMessage,
+    sendMessage,
     initialDelayMs = 800,
+    validateTimeoutMs = 3500,
 }: UseActiveCallResumeOptions): UseActiveCallResumeReturn {
     const [activeCall, setActiveCall] = useState<ResumableCall | null>(null);
     const [loading, setLoading] = useState<boolean>(false);
     const [refetchTick, setRefetchTick] = useState<number>(0);
-    // Dismissed callIds — never re-surface within this session.
-    const dismissedRef = useRef<Set<string>>(new Set());
+    // Dismissed callIds — never re-surface. Seeded from localStorage so
+    // the memory survives reloads; every add is persisted back.
+    const dismissedRef = useRef<Map<string, number> | null>(null);
+    if (dismissedRef.current === null) {
+        dismissedRef.current = loadDismissedFromStorage();
+    }
+    // Session-scoped suppressions — "don't re-surface this tab-lifetime"
+    // WITHOUT durable memory. Used for the accepted-echo path: the user
+    // JOINED the call, so hiding the prompt is right, but a later
+    // refresh mid-call must still be able to offer resume for the same
+    // callId (durable dismissal would kill the resume-after-refresh
+    // journey outright).
+    const sessionDismissedRef = useRef<Set<string>>(new Set());
     const tokenRef = useRef<string | null>(idToken);
     useEffect(() => { tokenRef.current = idToken; }, [idToken]);
+    const sendRef = useRef(sendMessage);
+    useEffect(() => { sendRef.current = sendMessage; }, [sendMessage]);
+    const onMessageRef = useRef(onMessage);
+    useEffect(() => { onMessageRef.current = onMessage; }, [onMessage]);
+    const localUserIdRef = useRef(localUserId);
+    useEffect(() => { localUserIdRef.current = localUserId; }, [localUserId]);
+
+    /** Mark a callId dismissed everywhere it can resurrect from: local
+     *  memory, localStorage, and the server's durable resume index. */
+    const dismissDurably = useCallback((callId: string) => {
+        const map = dismissedRef.current!;
+        if (!map.has(callId)) {
+            map.set(callId, Date.now());
+            persistDismissed(map);
+        }
+        try {
+            sendRef.current({
+                service: 'call',
+                action: 'forget',
+                callId,
+                ...(localUserIdRef.current ? { callerId: localUserIdRef.current } : {}),
+            });
+        } catch { /* fire-and-forget */ }
+    }, []);
 
     const dismiss = useCallback(() => {
         setActiveCall((prev) => {
-            if (prev) dismissedRef.current.add(prev.callId);
+            if (prev) dismissDurably(prev.callId);
+            return null;
+        });
+    }, [dismissDurably]);
+
+    const suppress = useCallback(() => {
+        setActiveCall((prev) => {
+            if (prev) sessionDismissedRef.current.add(prev.callId);
             return null;
         });
     }, []);
@@ -110,6 +214,50 @@ export function useActiveCallResume({
     const refetch = useCallback(() => {
         setRefetchTick((n) => n + 1);
     }, []);
+
+    /**
+     * Validate a resume candidate against live server truth. Sends a
+     * `status` query for the call's lobby and waits for the `active-call`
+     * reply. Resolves:
+     *   'live'    — lobby active AND same callId → safe to show
+     *   'stale'   — reply arrived, but the call is gone (inactive lobby
+     *               or a different call now owns it) → durably dismiss
+     *   'unknown' — no reply within budget (WS down?) → fail closed,
+     *               don't show, don't burn the dismissal (a later
+     *               refetch retries)
+     */
+    const validateCandidate = useCallback((call: ResumableCall): Promise<'live' | 'stale' | 'unknown'> => {
+        return new Promise((resolve) => {
+            let settled = false;
+            const timers: Array<ReturnType<typeof setTimeout>> = [];
+            const finish = (verdict: 'live' | 'stale' | 'unknown') => {
+                if (settled) return;
+                settled = true;
+                for (const t of timers) clearTimeout(t);
+                try { unregister(); } catch { /* */ }
+                resolve(verdict);
+            };
+            const unregister = onMessageRef.current((msg: GatewayMessage) => {
+                const m = msg as unknown as { type?: string; action?: string; data?: Record<string, unknown> };
+                if (m.type !== 'call' || m.action !== 'active-call') return;
+                const d = m.data ?? {};
+                if (d.lobbyName !== call.lobbyName) return;
+                if (d.active === true && d.callId === call.callId) finish('live');
+                else finish('stale');
+            });
+            const query = () => {
+                try {
+                    sendRef.current({ service: 'call', action: 'status', lobbyName: call.lobbyName });
+                } catch { /* socket not ready — retries below cover it */ }
+            };
+            query();
+            // The WS may still be handshaking right after a reload —
+            // re-send a couple of times inside the budget.
+            timers.push(setTimeout(query, 1200));
+            timers.push(setTimeout(query, 2400));
+            timers.push(setTimeout(() => finish('unknown'), validateTimeoutMs));
+        });
+    }, [validateTimeoutMs]);
 
     // Fetch on mount + on token / refetch changes.
     useEffect(() => {
@@ -142,9 +290,31 @@ export function useActiveCallResume({
                 // reconnect both progress to the next via the next
                 // mount or refetch cycle.
                 const next = body.calls.find(
-                    (c) => c && c.callId && !dismissedRef.current.has(c.callId),
+                    (c) => c && c.callId
+                        && !dismissedRef.current!.has(c.callId)
+                        && !sessionDismissedRef.current.has(c.callId),
                 );
-                if (next) setActiveCall(next);
+                if (!next) return;
+                // Rule 1 — validate before show. Stale index entries must
+                // die here, silently; only a verified-live call may render
+                // a modal over the app.
+                const verdict = await validateCandidate(next);
+                if (cancelled) return;
+                if (verdict === 'live') {
+                    setActiveCall(next);
+                } else if (verdict === 'stale') {
+                    console.info('[useActiveCallResume] dropping stale resumable call', {
+                        callId: next.callId, lobbyName: next.lobbyName,
+                    });
+                    // The server-side status reap already cleared the
+                    // lobby/user indexes when it answered inactive; the
+                    // extra `forget` covers the different-callId case.
+                    dismissDurably(next.callId);
+                } else {
+                    console.info('[useActiveCallResume] resume validation timed out — failing closed', {
+                        callId: next.callId,
+                    });
+                }
             } catch (_err) {
                 // Swallow — the dialog just doesn't appear. Logging would
                 // spam the console on every reconnect for users with no
@@ -164,13 +334,15 @@ export function useActiveCallResume({
             clearTimeout(timer);
             controller?.abort();
         };
-    }, [idToken, refetchTick, initialDelayMs]);
+    }, [idToken, refetchTick, initialDelayMs, validateCandidate, dismissDurably]);
 
     // Subscribe to WS `call/accepted` from self — when the user joins via
     // the normal IncomingCallToast path (or auto-resumes via the dialog),
     // the gateway echoes accepted back to all of the user's tabs. We use
     // that as the signal to dismiss the resume dialog so a successful
     // join doesn't leave the prompt floating on top of the overlay.
+    // Deliberately NOT a server-side forget: the user is IN the call —
+    // only the local surface should hide.
     useEffect(() => {
         if (!localUserId) return;
         const unregister = onMessage((msg: GatewayMessage) => {
@@ -184,23 +356,23 @@ export function useActiveCallResume({
             setActiveCall((prev) => {
                 if (!prev) return prev;
                 if (callId && prev.callId === callId) {
-                    dismissedRef.current.add(prev.callId);
+                    sessionDismissedRef.current.add(prev.callId);
                     return null;
                 }
                 // Looser match: accepted involving the prev call's
                 // caller — handles the case where the accepted echo
                 // arrives without a callId field.
                 if (callerId && (callerId === prev.callerId || callerId === localUserId)) {
-                    dismissedRef.current.add(prev.callId);
+                    sessionDismissedRef.current.add(prev.callId);
                     return null;
                 }
                 return prev;
             });
         });
         return unregister;
-    }, [onMessage, localUserId]);
+    }, [onMessage, localUserId, dismissDurably]);
 
     const durationMs = activeCall ? activeCall.durationMs : 0;
 
-    return { activeCall, durationMs, dismiss, loading, refetch };
+    return { activeCall, durationMs, dismiss, suppress, loading, refetch };
 }

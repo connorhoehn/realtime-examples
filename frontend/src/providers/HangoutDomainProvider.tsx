@@ -22,6 +22,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { joinRoom as apiJoinRoom, RoomApiError, useHangoutRooms } from '@connorhoehn/realtime-modules/client/hangout-rooms';
 import { useWebSocketContext } from '../contexts/WebSocketContext';
 import { useIdentityContext } from '../contexts/IdentityContext';
+import { usePresenceContextOptional } from '../contexts/PresenceContext';
 import { useToast } from '../components/shared/ToastProvider';
 import { useRoomsSubscription, type UseRoomsSubscriptionResult } from '../hooks/useRoomsSubscription';
 import { PLATFORM_API_URL } from '../utils/platformApi';
@@ -133,7 +134,7 @@ const HangoutInternalContext = createContext<HangoutInternalValue | null>(null);
 // ---------------------------------------------------------------------------
 
 export function HangoutDomainProvider({ children }: { children: ReactNode }) {
-  const { onMessage } = useWebSocketContext();
+  const { onMessage, sendMessage } = useWebSocketContext();
   const { userId, idToken } = useIdentityContext();
   const { toast } = useToast();
 
@@ -248,11 +249,36 @@ export function HangoutDomainProvider({ children }: { children: ReactNode }) {
   // createRoom, archiveRoom, joinRoom } — passed wholesale to the
   // <HangoutRoomsSection> composite as the `rooms` prop. `ws` wires
   // gateway-pushed lifecycle events into the local list.
-  const hangoutRooms = useHangoutRooms({
+  const hangoutRoomsRaw = useHangoutRooms({
     baseUrl: PLATFORM_API_URL,
     getAuthToken: () => idToken ?? '',
     ws: roomsSubscription.subscribeRoomEvents,
   });
+
+  // UX audit 2026-08-24 (finding 4) — a newly-created room was invisible
+  // to every OTHER user's sidebar until reload: platform-api's REST
+  // create has no push channel to the gateway. Close the loop from the
+  // creating client: after the REST mutation succeeds, relay the
+  // lifecycle event over WS (`room.announce`) so the gateway fans a
+  // `room.created`/`room.archived` frame to all rooms:index subscribers
+  // (useHangoutRooms merges it into their lists live). Announcement
+  // only — REST stays the source of truth.
+  const hangoutRooms = useMemo<typeof hangoutRoomsRaw>(() => ({
+    ...hangoutRoomsRaw,
+    createRoom: async (input) => {
+      const room = await hangoutRoomsRaw.createRoom(input);
+      try {
+        sendMessage({ service: 'room', action: 'announce', event: 'created', slug: room.slug, room });
+      } catch { /* best-effort relay */ }
+      return room;
+    },
+    archiveRoom: async (slug: string) => {
+      await hangoutRoomsRaw.archiveRoom(slug);
+      try {
+        sendMessage({ service: 'room', action: 'announce', event: 'archived', slug });
+      } catch { /* best-effort relay */ }
+    },
+  }), [hangoutRoomsRaw, sendMessage]);
 
   // W10 — track which userIds are currently in a call. HangoutSession
   // broadcasts call.user-status when joining/leaving; we accumulate
@@ -386,11 +412,50 @@ export function HangoutDomainProvider({ children }: { children: ReactNode }) {
     }
   }, [idToken, openHangout, toast]);
 
+  // UX audit 2026-08-24 (finding 3 root cause) — verify a lobby really
+  // has a live call before treating "target is in a call" as truth.
+  // The inCallUserIds map accumulates from `user-status` frames whose
+  // `inCall:false` counterpart is LOST when the peer crashes, and from
+  // `active-call` seeding that can carry ghost calls. A stale entry
+  // silently hijacked presence-list calls into the join-in-progress
+  // path (targetUserIds=[] → no CallingStatusPill, no ring, no decline
+  // possible — the caller sat in an empty lobby with zero feedback).
+  // One `status` round-trip settles it; timeout counts as NOT live so
+  // the fallback is always the visible targeted-ring path.
+  const verifyLobbyActive = useCallback((lobbyName: string): Promise<boolean> => {
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = (v: boolean) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        try { unregister(); } catch { /* */ }
+        resolve(v);
+      };
+      const unregister = onMessage((msg) => {
+        const m = msg as unknown as { type?: string; action?: string; data?: Record<string, unknown> };
+        if (m.type !== 'call' || m.action !== 'active-call') return;
+        if (m.data?.lobbyName !== lobbyName) return;
+        finish(m.data?.active === true);
+      });
+      const timer = setTimeout(() => finish(false), 1500);
+      try {
+        sendMessage({ service: 'call', action: 'status', lobbyName });
+      } catch {
+        finish(false);
+      }
+    });
+  }, [onMessage, sendMessage]);
+
   const callUser = useCallback((targetUserId: string, targetName: string) => {
     // Both ends compute the same deterministic lobby name so
     // findOrCreate puts them in the same SFU channel.
     const me = userId;
     if (!me) return;
+    const ringFresh = () => {
+      const lobbyName = `dm:${[me, targetUserId].sort().join(':')}`;
+      openHangout(lobbyName, [targetUserId], [targetName]);
+    };
     // W10 — if the target is already in a call, jump into
     // THEIR lobby instead of computing a fresh dm: one.
     // Lets you "join Alice's call in progress" with one
@@ -401,13 +466,27 @@ export function HangoutDomainProvider({ children }: { children: ReactNode }) {
     // the call) gets a fresh "Incoming call" toast and the
     // in-call tab rings for a call it's already in.
     const inCall = inCallUserIds.get(targetUserId);
-    if (inCall) {
-      openHangout(inCall.lobbyName, [], [], false, true /* isJoiner */);
+    if (inCall && inCall.lobbyName) {
+      void verifyLobbyActive(inCall.lobbyName).then((live) => {
+        if (live) {
+          openHangout(inCall.lobbyName, [], [], false, true /* isJoiner */);
+          return;
+        }
+        console.info('[HangoutDomain] stale in-call entry for', targetUserId, '— ringing instead');
+        // Heal the map so the sidebar dot stops lying too.
+        setInCallUserIds((prev) => {
+          const next = new Map(prev);
+          for (const [uid, call] of prev) {
+            if (call.lobbyName === inCall.lobbyName) next.delete(uid);
+          }
+          return next;
+        });
+        ringFresh();
+      });
       return;
     }
-    const lobbyName = `dm:${[me, targetUserId].sort().join(':')}`;
-    openHangout(lobbyName, [targetUserId], [targetName]);
-  }, [userId, inCallUserIds, openHangout]);
+    ringFresh();
+  }, [userId, inCallUserIds, openHangout, verifyLobbyActive]);
 
   const callUsers = useCallback((targets: Array<{ userId: string; displayName: string }>) => {
     // Group call from the multi-select pill. Deterministic lobby
@@ -477,6 +556,21 @@ export function HangoutDomainOverlays() {
   const { sendMessage, onMessage, connectionState } = useWebSocketContext();
   const { userId, idToken } = useIdentityContext();
   const { toast } = useToast();
+  // UX audit 2026-08-24 (finding 2) — presence metadata is the app's
+  // displayName source of truth. Both the resume dialog and the
+  // discovery banner receive this resolver so raw ids (`dev-carol`,
+  // UUIDs) never render as chips or face-pile initials.
+  const presenceCtx = usePresenceContextOptional();
+  const presenceUsers = presenceCtx?.presenceUsers;
+  const resolveDisplayName = useMemo(() => {
+    const byUserId = new Map<string, string>();
+    for (const u of presenceUsers ?? []) {
+      const uid = u.metadata?.userId as string | undefined;
+      const name = u.metadata?.displayName as string | undefined;
+      if (uid && name) byUserId.set(uid, name);
+    }
+    return (uid: string): string | null => byUserId.get(uid) ?? null;
+  }, [presenceUsers]);
 
   return (
     <>
@@ -531,8 +625,10 @@ export function HangoutDomainOverlays() {
         idToken={idToken}
         userId={userId}
         onMessage={onMessage}
+        sendMessage={sendMessage}
         openHangout={openHangout}
         hangoutOpen={hangout.open}
+        resolveDisplayName={resolveDisplayName}
       />
 
       {/* F3 — active-call discovery for non-participants. On connect,
@@ -547,6 +643,7 @@ export function HangoutDomainOverlays() {
         localUserId={userId}
         openHangout={openHangout}
         hangoutOpen={hangout.open}
+        resolveDisplayName={resolveDisplayName}
       />
     </>
   );

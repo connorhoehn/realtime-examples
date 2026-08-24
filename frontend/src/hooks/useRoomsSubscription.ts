@@ -106,7 +106,7 @@ export interface UseRoomsSubscriptionResult {
  * `useRoomOccupancy(slug, { subscribeRoomsIndex })` via the composite.
  */
 export function useRoomsSubscription(): UseRoomsSubscriptionResult {
-  const { sendMessage, onMessage } = useWebSocketContext();
+  const { sendMessage, onMessage, connectionState } = useWebSocketContext();
 
   // Sets of currently-registered handlers, keyed by category. Refs so
   // the dispatch path in `onMessage` doesn't churn each render and the
@@ -119,17 +119,30 @@ export function useRoomsSubscription(): UseRoomsSubscriptionResult {
 
   // ---- Index-stream lifecycle ----------------------------------------------
 
+  // UX audit 2026-08-24 (finding 4 root cause) — the original version
+  // sent subscribe-index exactly ONCE at mount. The WS is virtually
+  // never OPEN at provider-mount time (auth/token bootstrap races it),
+  // sendMessage silently no-ops on a non-open socket, and the gateway
+  // does NOT replay subscribe-index on session restore — so most
+  // sessions were never index subscribers at all: every room badge sat
+  // at 0 forever ("data-room-active-count" 0 on BOTH sidebars while two
+  // users were in the room call). Keying the effect on the CONNECTED
+  // state fixes both the boot race and reconnects: each transition to
+  // 'connected' (re)sends subscribe-index (the gateway replies with a
+  // full occupancy snapshot, so we also self-heal any missed deltas)
+  // and re-arms every per-slug member subscription.
   useEffect(() => {
-    // Tell the gateway to start streaming this client the aggregated
-    // occupancy snapshot + debounced deltas.
+    if (connectionState !== 'connected') return;
     try {
       sendMessage({ service: 'room', action: 'subscribe-index' });
-    } catch {
-      // Connection not yet ready — the gateway sweeps subscribe-index on
-      // reconnect via its session restore; we can't usefully retry here
-      // without additional plumbing. Failures are logged inside useWebSocket.
+    } catch { /* logged inside useWebSocket */ }
+    // Re-arm per-slug member subscriptions after a reconnect — the
+    // gateway's subscriber sets are per-connection.
+    for (const slug of memberHandlersRef.current.keys()) {
+      try {
+        sendMessage({ service: 'room', action: 'subscribe', slug });
+      } catch { /* best effort */ }
     }
-
     return () => {
       try {
         sendMessage({ service: 'room', action: 'unsubscribe-index' });
@@ -137,7 +150,7 @@ export function useRoomsSubscription(): UseRoomsSubscriptionResult {
         // Best effort — socket may already be closing.
       }
     };
-  }, [sendMessage]);
+  }, [connectionState, sendMessage]);
 
   // ---- Frame dispatch -------------------------------------------------------
 
