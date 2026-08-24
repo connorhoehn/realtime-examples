@@ -60,6 +60,10 @@ export interface UseRecordingStateOptions {
 
 /** @internal — exported for unit tests. */
 export interface RecordingStateChangedPayload {
+  /** Canonical wire field per the sfu.recording.state.changed contract
+   *  (LVS event-declarations.js): boolean recording-active flag. */
+  isRecording?: boolean;
+  /** Legacy pre-contract shape — some early emitters sent a string state. */
   state?: string;
   recordingId?: string;
   channelArn?: string;
@@ -69,12 +73,22 @@ export interface RecordingStateChangedPayload {
 
 /**
  * Derive a RecordingState snapshot from a `recording.state.changed` payload.
- * "recording" state = active; every other state = not recording.
+ *
+ * The wire contract (sfu.recording.state.changed, required
+ * `{channelArn, isRecording}`) carries a BOOLEAN `isRecording` — LVS
+ * RecordingManager._emitStateChange sends `{isRecording, recordingId,
+ * startedAt}`. This parser previously read a nonexistent `state` string,
+ * so every push parsed as "not recording" and the REC pill never lit
+ * (and a push actively cleared the correct poll-seeded state).
+ * Accept the contract field first; keep the legacy string as fallback.
  */
 export function recordingStateFromPayload(
   payload: RecordingStateChangedPayload,
 ): RecordingState {
-  const active = payload.state === 'recording';
+  const active =
+    typeof payload.isRecording === 'boolean'
+      ? payload.isRecording
+      : payload.state === 'recording';
   return {
     isRecording: active,
     recordingId: active ? (payload.recordingId ?? null) : null,

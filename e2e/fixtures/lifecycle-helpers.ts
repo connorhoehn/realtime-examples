@@ -21,9 +21,12 @@
 //     call open for N ms and then ends both sides. Used by the recording
 //     specs that need the SFU to flush a segment.
 
-import type { Page } from '@playwright/test';
+import type { Browser, Page } from '@playwright/test';
+import { expect } from '@playwright/test';
 import { WsClient } from '../clients/wsClient';
 import { TEST_USERS } from './dataSeeds';
+import { createUserPair } from './userContext';
+import { Hangout } from '../page-objects';
 
 /**
  * Tell the page's WebSocket to drop. Requires the dev-only
@@ -207,6 +210,116 @@ export async function holdDmCallInLobby(
   await new Promise((resolve) => setTimeout(resolve, opts.holdMs));
   await endDmCall(opts.callerWs, opts.calleeWs, seeded.callId, seeded.lobbyName);
   return seeded;
+}
+
+/**
+ * Dismiss any incoming-call toasts already showing on a page. The shared
+ * dev gateway replays active invites (30s window) to reconnecting users
+ * and this suite reuses the same identities across specs, so a spec that
+ * needs a CLEAN ringer (its own invite at the queue head) must drain
+ * leftovers first — the toast queue is FIFO, and a foreign invite at the
+ * head means an "accept" joins the wrong (usually dead) call.
+ *
+ * Best-effort: clicks decline/dismiss/close up to `maxDismissals` times,
+ * then gives up quietly (the caller's own assertions will say the rest).
+ */
+export async function drainIncomingCallToasts(
+  page: Page,
+  maxDismissals = 5,
+): Promise<number> {
+  let dismissed = 0;
+  for (let i = 0; i < maxDismissals; i++) {
+    const toast = page.locator('[data-testid="incoming-call-toast"]').first();
+    if ((await toast.count()) === 0) break;
+    const dismissBtn = toast.getByRole('button', {
+      name: /(decline|dismiss|ignore|close|✕|x)/i,
+    });
+    const clicked = await dismissBtn
+      .first()
+      .click({ timeout: 2_000 })
+      .then(() => true)
+      .catch(() => false);
+    if (!clicked) break;
+    dismissed += 1;
+    await page.waitForTimeout(250);
+  }
+  return dismissed;
+}
+
+/**
+ * Drive a REAL two-browser DM call end-to-end: the caller clicks the
+ * presence-list 📞 button for the callee (HangoutDomainProvider.callUser →
+ * `dm:<sorted userIds>` lobby, targeted invite), the callee accepts the
+ * toast, both publish real (fake-camera) media through the SFU for
+ * `holdMs`, then both hang up cleanly.
+ *
+ * This exists because the WS-only `holdDmCallInLobby` seeds SIGNALING
+ * only — no WHIP session ever exists on the SFU, so no recording can be
+ * produced. Recording specs MUST use this helper (or an equivalent real
+ * browser flow).
+ *
+ * Returns the deterministic dm: lobbyName so callers can correlate
+ * recordings. NOTE: the lobby name is stable across runs (sorted user
+ * ids, no timestamp) — recording assertions must therefore filter for
+ * rows created AFTER the call started, not just "any row for the lobby".
+ */
+export interface RealDmCallResult {
+  lobbyName: string;
+  /** Wall-clock ms just before the call was initiated. */
+  startedAtMs: number;
+}
+
+export async function runRealDmCall(
+  browser: Browser,
+  opts: {
+    callerKey: 'hank' | 'carol' | 'bob' | 'alice';
+    calleeKey: 'hank' | 'carol' | 'bob' | 'alice';
+    holdMs: number;
+  },
+): Promise<RealDmCallResult> {
+  const caller = TEST_USERS[opts.callerKey];
+  const callee = TEST_USERS[opts.calleeKey];
+  const lobbyName = `dm:${[caller.userId, callee.userId].sort().join(':')}`;
+  const startedAtMs = Date.now();
+
+  const pair = await createUserPair(browser, {
+    a: { as: opts.callerKey },
+    b: { as: opts.calleeKey },
+  });
+  try {
+    const callerHangout = new Hangout(pair.a.page);
+    const calleeHangout = new Hangout(pair.b.page);
+
+    // The presence row's 📞 button (CollapsibleSidebar) carries
+    // aria-label `Call <name>` — or `Join <name>'s call` when the callee
+    // already shows in-call (leftover presence from a prior spec; the
+    // join path lands in THEIR lobby which for a fresh pair is the same
+    // dm: lobby).
+    const callButton = pair.a.page
+      .getByRole('button', { name: new RegExp(`^(Call ${callee.name}|Join ${callee.name})`) })
+      .first();
+    await callButton.waitFor({ state: 'visible', timeout: 15_000 });
+    await callButton.click();
+
+    // Callee accepts the targeted invite.
+    await expect(calleeHangout.acceptButton).toBeVisible({ timeout: 15_000 });
+    await calleeHangout.acceptIncomingCall();
+
+    // Both sides see the other's tile — media is genuinely flowing.
+    await callerHangout.waitForRemoteCount(1, 20_000);
+    await calleeHangout.waitForRemoteCount(1, 20_000);
+
+    // Hold so the SFU's per-peer recording writes real segment bytes.
+    await pair.a.page.waitForTimeout(opts.holdMs);
+
+    // Clean hang-up from both sides → recording finalize + compose runs.
+    await callerHangout.hangUp();
+    await calleeHangout.hangUp();
+  } finally {
+    await pair.disposeAll();
+  }
+
+  return { lobbyName, startedAtMs };
 }
 
 /**

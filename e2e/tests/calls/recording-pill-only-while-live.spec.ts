@@ -37,10 +37,14 @@ test.describe('calls/recording-pill-only-while-live', () => {
 
     try {
       // Stub the recording status poll to always return active:true.
-      // The poll URL pattern matches useRecordingState's request shape;
-      // matching loosely on `recording` keeps the test resilient to
-      // route-shape evolutions in platform-api.
-      await hank.page.route(/\/recordings?\/(state|status|active)/i, async (route) => {
+      // useRecordingState's one-shot poll hits
+      //   GET /api/video/sessions/:sessionId/recording?lobbyName=...
+      // (useRecordingState.ts:119). The stage-WS push path only fires
+      // when LVS RecordingManager emits recording.state.changed — no
+      // recording runs in this solo hangout, so the seeded poll state
+      // is never overwritten and the pill's visibility is governed
+      // purely by the phase gate under test.
+      await hank.page.route(/\/api\/video\/sessions\/[^/?]+\/recording(\?|$)/i, async (route) => {
         await route.fulfill({
           status: 200,
           contentType: 'application/json',
@@ -50,17 +54,38 @@ test.describe('calls/recording-pill-only-while-live', () => {
 
       const startBtn = hank.page.getByRole('button', { name: /start hangout/i });
       await startBtn.waitFor({ state: 'visible', timeout: 15_000 });
+
+      // Ordering probe: on a fast local rig the joining phase can be
+      // <1s, so a wall-clock "sample for 1.5s and expect no pill" race
+      // false-fails the moment the machine is quick. Instead record the
+      // FIRST time the pill mounts vs the FIRST time the local tile
+      // mounts (local tile ≈ isJoined ≈ phase 'live'). The regression
+      // under test — pill painting during the joining phase — shows up
+      // as pillFirstSeen < tileFirstSeen regardless of how fast the
+      // join is. 25ms sampling catches even a brief flash.
+      await hank.page.evaluate(() => {
+        const w = window as unknown as {
+          __pillProbe?: { pillAt: number | null; tileAt: number | null; stop: () => void };
+        };
+        const probe = { pillAt: null as number | null, tileAt: null as number | null, stop: () => {} };
+        const t0 = performance.now();
+        const timer = setInterval(() => {
+          if (probe.pillAt === null &&
+              document.querySelector('[data-testid="hangout-recording-pill"]')) {
+            probe.pillAt = performance.now() - t0;
+          }
+          if (probe.tileAt === null &&
+              document.querySelector('[data-testid="local-tile"]')) {
+            probe.tileAt = performance.now() - t0;
+          }
+        }, 25);
+        probe.stop = () => clearInterval(timer);
+        w.__pillProbe = probe;
+      });
+
       await startBtn.click();
 
-      // Pill MUST be absent during the joining phase. Sample for ~1.5s
-      // — long enough that a regression where the pill flashes during
-      // joining would be caught, short enough that we exit the joining
-      // window before media negotiates.
       const pill = hank.page.locator('[data-testid="hangout-recording-pill"]');
-      for (let i = 0; i < 3; i++) {
-        await expect(pill).toHaveCount(0);
-        await hank.page.waitForTimeout(500);
-      }
 
       // Wait for the local tile to mount — proxy for isJoined === true.
       // The local tile appears once useLVSHangout reports a participant
@@ -69,19 +94,44 @@ test.describe('calls/recording-pill-only-while-live', () => {
       const localTile = hank.page.locator('[data-testid="local-tile"]');
       await localTile.waitFor({ state: 'attached', timeout: 30_000 }).catch(() => {
         /* If WHIP can't establish in this environment (no LVS reachable),
-           don't fail the spec — the joining-phase assertion above is the
-           regression gate. The connected-phase assertion is the
-           positive-case proof that the gate doesn't permanently hide
-           the pill. */
+           don't fail the spec — the ordering assertion below still
+           catches a pill that painted with no tile at all. */
       });
 
-      // If we reached the connected phase, assert the pill DOES appear.
-      // Gate this on local-tile presence so we don't false-fail in
-      // environments without LVS reachability.
-      if ((await localTile.count()) > 0) {
-        await expect(pill).toBeVisible({ timeout: 10_000 });
-        expect((await pill.textContent())?.toUpperCase()).toContain('REC');
+      // Joining-phase gate: the pill must never have appeared BEFORE the
+      // local tile. (pillAt === null is fine here — the connected-phase
+      // assertion below demands it eventually shows.)
+      const probeResult = await hank.page.evaluate(() => {
+        const w = window as unknown as {
+          __pillProbe?: { pillAt: number | null; tileAt: number | null; stop: () => void };
+        };
+        w.__pillProbe?.stop();
+        return { pillAt: w.__pillProbe?.pillAt ?? null, tileAt: w.__pillProbe?.tileAt ?? null };
+      });
+      if (probeResult.pillAt !== null) {
+        expect(
+          probeResult.tileAt,
+          `REC pill mounted at ${probeResult.pillAt}ms but the local tile never mounted — ` +
+            'pill painted during the joining phase',
+        ).not.toBeNull();
+        expect(
+          probeResult.pillAt,
+          `REC pill mounted at ${probeResult.pillAt}ms, before the local tile at ` +
+            `${probeResult.tileAt}ms — the phase === 'live' gate regressed`,
+        ).toBeGreaterThanOrEqual(probeResult.tileAt as number);
       }
+
+      // Connected phase: the pill MUST appear. LVS is a hard dependency
+      // of this suite (the SFU verifier gates other specs on it), so a
+      // missing local tile is a real failure, not an environment quirk —
+      // the old `if (tile) { assert }` guard let the whole positive case
+      // pass vacuously when the join never completed.
+      expect(
+        await localTile.count(),
+        'local tile never attached — WHIP join failed; the connected-phase pill assertion cannot run',
+      ).toBeGreaterThan(0);
+      await expect(pill).toBeVisible({ timeout: 10_000 });
+      expect((await pill.textContent())?.toUpperCase()).toContain('REC');
     } finally {
       await hank.dispose();
     }

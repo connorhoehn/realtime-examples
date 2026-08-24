@@ -61,15 +61,25 @@ test.describe('calls/ring-timeout', () => {
 
       // Wait through both TTL windows. The poll's inner timeout (70s) is
       // enough margin past useIncomingCalls' default 60s TTL.
+      //
+      // Count ONLY the toast for OUR callId: the shared dev gateway
+      // replays active invites to reconnecting users, and this suite
+      // reuses the same identities across specs — a leftover broadcast
+      // invite from an earlier spec can sit in bob's FIFO queue and keep
+      // the bare toast count non-zero forever (observed in a full-suite
+      // run: count stuck at 2, one of them foreign). The gate is "OUR
+      // ring times out", not "bob's queue is globally empty".
       await expect
         .poll(
           async () =>
-            bob.page.locator('[data-testid="incoming-call-toast"]').count(),
+            bob.page
+              .locator(`[data-testid="incoming-call-toast"][data-call-id="${callId}"]`)
+              .count(),
           {
             timeout: 70_000,
             intervals: [2_000, 5_000, 10_000],
             message:
-              "Bob's toast should auto-dismiss after the useIncomingCalls TTL elapses",
+              "Bob's toast for THIS call should auto-dismiss after the useIncomingCalls TTL elapses",
           },
         )
         .toBe(0);

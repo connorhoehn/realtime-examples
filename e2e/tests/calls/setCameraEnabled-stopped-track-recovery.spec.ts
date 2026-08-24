@@ -61,16 +61,16 @@ test.describe('calls/setCameraEnabled-stopped-track-recovery', () => {
         .poll(
           async () =>
             pair.b.page.evaluate(() => {
-              const overlay = document.querySelector(
-                '[data-testid="hangout-overlay"]',
-              );
-              if (!overlay) return 0;
+              // Measure REMOTE tiles by testid — `videos.slice(1)` assumed
+              // the first <video> is the local PiP, but grid order is not
+              // deterministic (observed live 2026-08-24: local rendered
+              // second, so slice(1) measured Bob's own PiP).
               const videos = Array.from(
-                overlay.querySelectorAll('video'),
+                document.querySelectorAll(
+                  '[data-testid="hangout-overlay"] [data-testid="remote-tile"] video',
+                ),
               ) as HTMLVideoElement[];
-              return videos
-                .slice(1)
-                .reduce((max, v) => Math.max(max, v.videoWidth || 0), 0);
+              return videos.reduce((max, v) => Math.max(max, v.videoWidth || 0), 0);
             }),
           {
             timeout: 20_000,
@@ -81,11 +81,14 @@ test.describe('calls/setCameraEnabled-stopped-track-recovery', () => {
 
       // Snapshot Hank's CURRENT local video track id (pre-kill).
       const originalTrackId = await pair.a.page.evaluate(() => {
-        const overlay = document.querySelector(
-          '[data-testid="hangout-overlay"]',
-        );
-        if (!overlay) return null;
-        const local = overlay.querySelector('video') as HTMLVideoElement | null;
+        // The LOCAL tile by testid — `overlay.querySelector('video')`
+        // grabbed whichever tile rendered first, and when the remote tile
+        // led the grid this spec killed BOB'S incoming receiver track
+        // instead of Hank's camera (observed live 2026-08-24), silently
+        // testing a different scenario per run.
+        const local = document.querySelector(
+          '[data-testid="hangout-overlay"] [data-testid="local-tile"] video',
+        ) as HTMLVideoElement | null;
         if (!local || !local.srcObject) return null;
         const stream = local.srcObject as MediaStream;
         return stream.getVideoTracks()[0]?.id ?? null;
@@ -106,11 +109,9 @@ test.describe('calls/setCameraEnabled-stopped-track-recovery', () => {
           // Fallback: walk the DOM and stop the first <video>'s tracks
           // directly. This still exercises the recovery path because
           // setCameraEnabled re-checks track.readyState before replace.
-          const overlay = document.querySelector(
-            '[data-testid="hangout-overlay"]',
-          );
-          if (!overlay) return false;
-          const local = overlay.querySelector('video') as HTMLVideoElement | null;
+          const local = document.querySelector(
+            '[data-testid="hangout-overlay"] [data-testid="local-tile"] video',
+          ) as HTMLVideoElement | null;
           if (!local || !local.srcObject) return false;
           const stream = local.srcObject as MediaStream;
           for (const t of stream.getVideoTracks()) {
@@ -157,12 +158,8 @@ test.describe('calls/setCameraEnabled-stopped-track-recovery', () => {
         .poll(
           async () => {
             return pair.a.page.evaluate(() => {
-              const overlay = document.querySelector(
-                '[data-testid="hangout-overlay"]',
-              );
-              if (!overlay) return null;
-              const local = overlay.querySelector(
-                'video',
+              const local = document.querySelector(
+                '[data-testid="hangout-overlay"] [data-testid="local-tile"] video',
               ) as HTMLVideoElement | null;
               if (!local || !local.srcObject) return null;
               const stream = local.srcObject as MediaStream;
@@ -182,9 +179,9 @@ test.describe('calls/setCameraEnabled-stopped-track-recovery', () => {
         });
 
       const newTrackInfo = await pair.a.page.evaluate(() => {
-        const overlay = document.querySelector('[data-testid="hangout-overlay"]');
-        if (!overlay) return null;
-        const local = overlay.querySelector('video') as HTMLVideoElement | null;
+        const local = document.querySelector(
+          '[data-testid="hangout-overlay"] [data-testid="local-tile"] video',
+        ) as HTMLVideoElement | null;
         if (!local || !local.srcObject) return null;
         const stream = local.srcObject as MediaStream;
         return stream.getVideoTracks()[0]?.id ?? null;
@@ -200,21 +197,20 @@ test.describe('calls/setCameraEnabled-stopped-track-recovery', () => {
         .poll(
           async () =>
             pair.b.page.evaluate(() => {
-              const overlay = document.querySelector(
-                '[data-testid="hangout-overlay"]',
-              );
-              if (!overlay) return 0;
               const videos = Array.from(
-                overlay.querySelectorAll('video'),
+                document.querySelectorAll(
+                  '[data-testid="hangout-overlay"] [data-testid="remote-tile"] video',
+                ),
               ) as HTMLVideoElement[];
-              return videos
-                .slice(1)
-                .reduce((max, v) => Math.max(max, v.videoWidth || 0), 0);
+              return videos.reduce((max, v) => Math.max(max, v.videoWidth || 0), 0);
             }),
           {
-            timeout: 5_000,
+            // 10s: camera-off→on is a full unpublish → audio-only
+            // republish → full republish dance; Bob resubscribes twice
+            // (measured ~2.5s locally; headroom for slower machines).
+            timeout: 10_000,
             message:
-              "Bob's view of Hank should show non-zero videoWidth within 5s of camera recovery",
+              "Bob's view of Hank should show non-zero videoWidth within 10s of camera recovery",
           },
         )
         .toBeGreaterThan(0);

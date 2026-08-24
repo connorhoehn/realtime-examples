@@ -92,6 +92,19 @@ function installProbe(sampleMs: number) {
 test.describe('calls/diag-join-choppiness', () => {
   test.setTimeout(120_000);
 
+  // MEASUREMENT RIG, not a gate — run explicitly with DIAG=1:
+  //   DIAG=1 npx playwright test tests/calls/diag-join-choppiness.spec.ts
+  // It asserts nothing; it samples decode continuity + inbound-rtp and
+  // prints a timeline for correlating join-time freezes (the fixed
+  // behavior: loss-triggered PLI rescue in LVS whep.js, commit 0fc7ade —
+  // freezes ≤2s, clean by ~16s). In a full suite run its 22s sampling
+  // window reads as a "failing"/slow spec and poisons the pass/fail
+  // signal, so it is opt-in.
+  test.skip(
+    !process.env.DIAG,
+    'diagnostic measurement rig — set DIAG=1 to run; not a regression gate',
+  );
+
   test('sample decode continuity for 22s after a peer joins', async ({ browser }) => {
     const pair = await createUserPair(browser, { a: { as: 'hank' }, b: { as: 'carol' } });
 

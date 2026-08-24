@@ -16,6 +16,7 @@
 import { expect, test } from '@playwright/test';
 import { createUserPair } from '../../fixtures';
 import { TEST_USERS } from '../../fixtures/dataSeeds';
+import { drainIncomingCallToasts } from '../../fixtures/lifecycle-helpers';
 import { Hangout } from '../../page-objects';
 
 test.describe('calls/resume-after-refresh', () => {
@@ -32,6 +33,17 @@ test.describe('calls/resume-after-refresh', () => {
         try {
             const hankHangout = new Hangout(pair.a.page);
             const bobHangout = new Hangout(pair.b.page);
+
+            // 0. Drain leftover toasts on Bob's page — the gateway
+            //    replays active invites (30s window) and the suite
+            //    reuses identities, so a foreign invite from an earlier
+            //    spec can sit at Bob's FIFO queue head; accepting it
+            //    joins a dead call and the resume flow never starts
+            //    (observed in full-suite runs).
+            const drained = await drainIncomingCallToasts(pair.b.page);
+            if (drained > 0) {
+                console.log(`[resume-after-refresh] drained ${drained} leftover toast(s) on bob`);
+            }
 
             // 1. Hank opens the hangout overlay.
             await hankHangout.openHangout();

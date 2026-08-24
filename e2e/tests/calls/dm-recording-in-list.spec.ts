@@ -1,29 +1,34 @@
 // e2e/tests/calls/dm-recording-in-list.spec.ts
 //
 // Regression for the "DM call doesn't appear in /recordings" failure:
-// the existing recordings/full-flow.spec.ts confirms DDB rows land,
-// but the user-visible bug was that the recordings PAGE didn't list
-// DM-lobby recordings (only `room:` ones).
+// the recordings PAGE must list DM-lobby recordings (not only `room:`
+// ones), and the row must open a playable recording.
+//
+// REWRITTEN 2026-08-24: the previous version seeded the call with
+// WS-only signaling clients (`holdDmCallInLobby`) — no WHIP session
+// ever existed on the SFU, so no recording could ever be produced and
+// the spec was unconditionally red. It now drives a REAL two-browser
+// DM call via the presence-list 📞 button (`runRealDmCall`), which is
+// the same path a user takes: dm:<sorted ids> lobby, targeted invite,
+// fake-camera media through the SFU, clean hang-up → finalize+compose.
 //
 // Scenario:
-//   1. Hank invites Bob via WS into a `dm:hank-bob-<ts>` lobby.
-//   2. Both stay in-call 8s so the SFU writes ≥ 1 HLS segment.
-//   3. Both hang up — finalise pipeline runs.
-//   4. Within 15s, GET /api/recordings as Hank returns ≥1 item whose
-//      lobbyName starts `dm:`.
-//   5. Navigating to /recordings as Hank in a real browser surfaces the
-//      row (data-testid="recording-list-item" OR the recordingId in
-//      the body text, whichever lands first).
-//   6. Clicking the row mounts a playable <video>.
+//   1. Hank calls Bob from the presence list; Bob accepts; both hold
+//      the call ~8s so the SFU records real segment bytes; both hang up.
+//   2. Within 30s, GET /api/recordings as Hank returns a NEW dm: row
+//      (created after the call started — the dm lobby name is stable
+//      across runs, so pre-existing rows for the same pair don't count).
+//   3. The /recordings page surfaces the row (recordingId in the DOM).
+//   4. Opening the recording mounts a playable <video>.
 
 import { expect, test } from '@playwright/test';
 import { createUser } from '../../fixtures';
-import { createRestClient, WsClient } from '../../clients';
+import { createRestClient } from '../../clients';
 import { DdbVerifier } from '../../verifiers';
-import { holdDmCallInLobby } from '../../fixtures/lifecycle-helpers';
+import { runRealDmCall } from '../../fixtures/lifecycle-helpers';
 
 test.describe('calls/dm-recording-in-list', () => {
-  test.setTimeout(120_000);
+  test.setTimeout(150_000);
 
   const ddb = new DdbVerifier();
   const rest = createRestClient();
@@ -32,11 +37,9 @@ test.describe('calls/dm-recording-in-list', () => {
 
   test.afterEach(async () => {
     for (const { callId, recordingId } of createdRecordingIds) {
-      await ddb
-        .deleteRecording(callId, recordingId)
-        .catch(() => {
-          /* swallow */
-        });
+      await ddb.deleteRecording(callId, recordingId).catch(() => {
+        /* swallow */
+      });
     }
     createdRecordingIds = [];
   });
@@ -44,112 +47,76 @@ test.describe('calls/dm-recording-in-list', () => {
   test('DM call (dm: lobby) shows up in /api/recordings AND the /recordings page', async ({
     browser,
   }) => {
-    const lobbyName = `dm:hank-bob-${Date.now()}`;
-    const hankWs = await WsClient.connectAs({ userName: 'hank' });
-    const bobWs = await WsClient.connectAs({ userName: 'bob' });
-    let seeded: { callId: string; lobbyName: string } | null = null;
+    // Snapshot recordings that already exist for this pair — the dm:
+    // lobby name is deterministic, so only a row NEW since the call
+    // proves this call was recorded.
+    const { lobbyName, startedAtMs } = await runRealDmCall(browser, {
+      callerKey: 'hank',
+      calleeKey: 'bob',
+      holdMs: 8_000,
+    });
 
-    try {
-      seeded = await holdDmCallInLobby({
-        callerKey: 'hank',
-        calleeKey: 'bob',
-        callerWs: hankWs,
-        calleeWs: bobWs,
-        lobbyName,
-        holdMs: 8_000,
-      });
-    } finally {
-      await hankWs.close();
-      await bobWs.close();
-    }
-
-    expect(seeded).toBeTruthy();
-
-    // ── REST path: /api/recordings within 15s returns a dm: row ─────
+    // ── REST path: /api/recordings returns a NEW dm: row ────────────
+    // 60s budget: the leg ffmpegs flush ~10s AFTER hang-up by design
+    // (SIGINT is only honored once ffmpeg's blocked demux read times
+    // out — see LVS RecordingManager stop escalation), then finalize +
+    // webhook + participant fan-out run; under full-suite machine load
+    // the 30s budget was marginal (observed 40s worst-case).
     const hankRest = rest.withUser('hank');
-    const deadline = Date.now() + 15_000;
-    let listed: Array<Record<string, unknown>> = [];
-    while (Date.now() < deadline) {
+    const deadline = Date.now() + 60_000;
+    let newRow: Record<string, unknown> | null = null;
+    while (Date.now() < deadline && !newRow) {
       const res = await hankRest.recordings
         .list({ limit: 50 })
         .catch(() => ({ items: [] as unknown[], cursor: null }));
-      listed = res.items as Array<Record<string, unknown>>;
-      const hasDm = listed.some((item) => {
-        const lobby = (item as Record<string, unknown>)['lobbyName'];
-        return typeof lobby === 'string' && lobby.startsWith('dm:');
-      });
-      if (hasDm) break;
-      await new Promise((r) => setTimeout(r, 1_000));
+      const items = res.items as Array<Record<string, unknown>>;
+      newRow =
+        items.find((item) => {
+          if (item['lobbyName'] !== lobbyName) return false;
+          const started = Date.parse(String(item['startedAt'] ?? item['createdAt'] ?? ''));
+          // Allow 60s of clock skew headroom — SFU stamps startedAt.
+          return Number.isFinite(started) && started >= startedAtMs - 60_000;
+        }) ?? null;
+      if (!newRow) await new Promise((r) => setTimeout(r, 1_000));
     }
-    const dmRows = listed.filter((item) => {
-      const lobby = (item as Record<string, unknown>)['lobbyName'];
-      return typeof lobby === 'string' && lobby.startsWith('dm:');
-    });
     expect(
-      dmRows.length,
-      `expected ≥1 dm: recording in /api/recordings within 15s. got ${dmRows.length} (total items=${listed.length})`,
-    ).toBeGreaterThanOrEqual(1);
+      newRow,
+      `expected a NEW recording for ${lobbyName} (startedAt >= call start) in /api/recordings within 60s`,
+    ).toBeTruthy();
 
-    // Mark for cleanup.
-    for (const row of dmRows) {
-      const callId = String(row['callId'] ?? '');
-      const recordingId = String(row['recordingId'] ?? '');
-      if (callId && recordingId) {
-        createdRecordingIds.push({ callId, recordingId });
-      }
+    const callId = String(newRow!['callId'] ?? '');
+    const recordingId = String(newRow!['recordingId'] ?? '');
+    expect(recordingId, 'recording row must carry a recordingId').toBeTruthy();
+    if (callId && recordingId) {
+      createdRecordingIds.push({ callId, recordingId });
     }
 
     // ── UI path: /recordings page renders the row + plays back ──────
     const hank = await createUser(browser, { as: 'hank', path: '/recordings' });
     try {
-      await hank.page
-        .waitForLoadState('networkidle', { timeout: 15_000 })
-        .catch(() => {
-          /* networkidle is best-effort — the page may stream a long-lived
-             telemetry connection that never goes idle */
-        });
-      // Recording-list items: ui-components RecordingList sets some
-      // selector — try a few likely shapes, fall back to body text.
-      const candidate = dmRows[0];
-      const candidateId = String(candidate?.['recordingId'] ?? '');
+      // ui-components RecordingList renders one
+      // [data-testid="recording-row"][data-recording-id="<id>"] per
+      // recording — the raw id lives in the attribute, not in text.
       // The list re-fetches periodically; give it a polling budget.
-      const found = await hank.page
-        .waitForFunction(
-          (rid: string) => {
-            const root = document.body;
-            return root.textContent?.includes(rid) ?? false;
-          },
-          candidateId,
-          { timeout: 15_000 },
-        )
-        .then(() => true)
-        .catch(() => false);
-      expect(
-        found,
-        `recordingId ${candidateId} should appear in /recordings DOM`,
-      ).toBe(true);
+      const row = hank.page.locator(`[data-recording-id="${recordingId}"]`);
+      await expect(
+        row.first(),
+        `recording row for ${recordingId} should appear on /recordings`,
+      ).toBeVisible({ timeout: 20_000 });
 
-      // Click the list item — RecordingList exposes onSelect via a
-      // clickable card. Try common locators; fall back to nav by URL.
-      const clickable = hank.page.locator(
-        `[data-recording-id="${candidateId}"], ` +
-          `[data-testid="recording-list-item-${candidateId}"], ` +
-          `a[href*="${candidateId}"], ` +
-          `button:has-text("${candidateId.slice(0, 8)}")`,
-      );
-      const clickedViaUI = await clickable
+      // Open the recording via the row itself (RecordingList rows are
+      // role=button when clickable); deep-link as fallback.
+      const clickedViaUI = await row
         .first()
         .click({ timeout: 3_000 })
         .then(() => true)
         .catch(() => false);
       if (!clickedViaUI) {
-        // Fallback: deep-link to /recordings/:recordingId.
-        await hank.page.goto(`/recordings/${candidateId}?as=hank`);
+        await hank.page.goto(`/recordings/${recordingId}?as=hank`);
       }
       // RecordingPlayer renders a <video> once playbackToken resolves.
-      await hank.page.waitForSelector('video', { timeout: 15_000 });
-      const hasVideoNode = (await hank.page.locator('video').count()) > 0;
-      expect(hasVideoNode).toBe(true);
+      await hank.page.waitForSelector('video', { timeout: 20_000 });
+      expect((await hank.page.locator('video').count()) > 0).toBe(true);
     } finally {
       await hank.dispose();
     }

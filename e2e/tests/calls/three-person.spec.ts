@@ -13,6 +13,7 @@
 import { expect, test } from '@playwright/test';
 import { createUserTrio } from '../../fixtures';
 import { TEST_USERS } from '../../fixtures/dataSeeds';
+import { drainIncomingCallToasts } from '../../fixtures/lifecycle-helpers';
 import { Hangout } from '../../page-objects';
 import { expectVideoIsRendering, SfuVerifier } from '../../verifiers';
 
@@ -33,6 +34,14 @@ test.describe('calls/three-person', () => {
       const hankHangout = new Hangout(trio.a.page);
       const carolHangout = new Hangout(trio.b.page);
       const bobHangout = new Hangout(trio.c.page);
+
+      // Leftover-broadcast-invite guard: the gateway replays active
+      // invites (30s window) and identities are shared across specs, so
+      // a foreign toast can sit at the FIFO head of a callee's queue —
+      // accepting it would join the wrong call. Drain BEFORE our invite
+      // goes out so ours lands at the head.
+      await drainIncomingCallToasts(trio.b.page).catch(() => 0);
+      await drainIncomingCallToasts(trio.c.page).catch(() => 0);
 
       // Hank opens a broadcast hangout (empty targetUserIds → all online
       // peers can join via the hangout button / toast).

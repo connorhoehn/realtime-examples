@@ -93,7 +93,15 @@ test.describe('calls/autoplay-block-recovery', () => {
 
       // Without a prior user gesture, the spotlight <video>.play()
       // should have been rejected → AutoplayGate renders the chip.
-      const chip = pair.b.page.locator('[data-testid="autoplay-gate-chip"]');
+      // Scope to the SPOTLIGHT's chip: when the blocked screen-share is
+      // also rendered as a grid tile, BOTH mounts show a chip and a bare
+      // page-level locator trips Playwright's strict mode (observed in a
+      // full-suite run: spotlight chip + remote-tile chip). The click
+      // handler resumes every paused <video> on the page, so one chip is
+      // both necessary and sufficient to exercise recovery.
+      const chip = pair.b.page
+        .locator('[data-testid="hangout-spotlight"] [data-testid="autoplay-gate-chip"]')
+        .first();
       await expect(chip).toBeVisible({ timeout: 2_000 });
 
       // Spotlight <video> must currently be paused (the bug class this

@@ -1,38 +1,36 @@
 // e2e/tests/calls/recording-composed-playback.spec.ts
 //
 // Regression for the "compose-on-end produces a single playable file"
-// contract. After a call ends, the LVS webhook pipeline writes a
-// `composedUrl` (or `playlistUrl`) to the DDB recording row so
-// /recordings can play it back as ONE timeline.
+// contract. After a call ends, the LVS finalize pipeline composes the
+// per-peer legs into one timeline and platform-api's playback-token
+// response carries a `composedUrl` (or `playlistUrl`) so /recordings can
+// play back the call as ONE stream.
+//
+// REWRITTEN 2026-08-24: the previous version seeded the call with
+// WS-only signaling clients (`holdDmCallInLobby`) — no WHIP session, no
+// media, no legs, nothing to compose, so the spec was structurally
+// unable to pass. It now drives a REAL two-browser DM call
+// (`runRealDmCall`) and asserts against the recording that call
+// actually produced.
 //
 // What we assert:
-//   A. The playback-token response carries either a `composedUrl` field
-//      OR a `playlistUrl` (hard assertion — the LVS single-publisher
-//      recording-list bug is fixed as of lvs#6243480).
-//   B. The resolved stream plays back with `duration > 5s` AND
-//      `videoWidth > 0` in a browser <video>. If metadata never loads
-//      within the timeout (e.g. compose pipeline is slow in CI), the
-//      test skips with a pointer so the CI failure is diagnostic rather
-//      than a hard red.
+//   A. A NEW recording row lands in DDB for the dm: lobby (created
+//      after the call started — the lobby name is deterministic and
+//      reused across runs).
+//   B. The playback-token response carries `composedUrl` OR
+//      `playlistUrl` (hard assertion — compose-on-end is the product
+//      default for dm-shaped lobbies).
+//   C. /recordings/:id plays back with duration > 5s AND videoWidth > 0
+//      (we held the call ~8s; 3s trim slack).
 
 import { expect, test } from '@playwright/test';
 import { createUser } from '../../fixtures';
-import { createRestClient, WsClient } from '../../clients';
+import { createRestClient } from '../../clients';
 import { DdbVerifier } from '../../verifiers';
-import { holdDmCallInLobby } from '../../fixtures/lifecycle-helpers';
-
-// Used only for the "playable metadata never resolved" path below —
-// the earlier hard-skip on missing composedUrl/playlistUrl was removed
-// when the LVS single-publisher recording-list bug was fixed (lvs#6243480).
-const SKIPPED_PENDING_COMMIT =
-  'composedUrl / playlistUrl is present but playable metadata never resolved ' +
-  'within the timeout (compose pipeline may be slow in CI). ' +
-  'lvs#6243480 fixed the single-publisher recording-list bug; if this skip ' +
-  'fires, investigate compose-on-end pipeline latency rather than the ' +
-  'recording-list itself.';
+import { runRealDmCall } from '../../fixtures/lifecycle-helpers';
 
 test.describe('calls/recording-composed-playback', () => {
-  test.setTimeout(120_000);
+  test.setTimeout(150_000);
 
   const ddb = new DdbVerifier();
   const rest = createRestClient();
@@ -40,11 +38,9 @@ test.describe('calls/recording-composed-playback', () => {
 
   test.afterEach(async () => {
     for (const { callId, recordingId } of cleanupIds) {
-      await ddb
-        .deleteRecording(callId, recordingId)
-        .catch(() => {
-          /* swallow */
-        });
+      await ddb.deleteRecording(callId, recordingId).catch(() => {
+        /* swallow */
+      });
     }
     cleanupIds = [];
   });
@@ -52,70 +48,96 @@ test.describe('calls/recording-composed-playback', () => {
   test('DM call playback exposes a composed single-stream (composedUrl or playlistUrl)', async ({
     browser,
   }) => {
-    const lobbyName = `dm:hank-bob-compose-${Date.now()}`;
-    const hankWs = await WsClient.connectAs({ userName: 'hank' });
-    const bobWs = await WsClient.connectAs({ userName: 'bob' });
+    const { lobbyName, startedAtMs } = await runRealDmCall(browser, {
+      callerKey: 'hank',
+      calleeKey: 'bob',
+      holdMs: 8_000,
+    });
 
-    try {
-      await holdDmCallInLobby({
-        callerKey: 'hank',
-        calleeKey: 'bob',
-        callerWs: hankWs,
-        calleeWs: bobWs,
-        lobbyName,
-        holdMs: 8_000,
-      });
-    } finally {
-      await hankWs.close();
-      await bobWs.close();
-    }
-
-    // Resolve the recordingId from DDB (lobbyName → bindings → recording).
-    const rec = await ddb.waitForRecordingByLobby(lobbyName, 30_000);
-    cleanupIds.push({ callId: rec.callId, recordingId: rec.recordingId });
-
-    // Fetch playback-token — this is where compose-on-end would surface
-    // a `composedUrl` field. Use the REST client's raw call so we can
-    // inspect the response body shape directly (the typed client only
-    // promises playlistUrl + token).
+    // Resolve the NEW recording via /api/recordings (participant fan-out
+    // listByUser) — filter on lobbyName + startedAt so a leftover row for
+    // the same (deterministic) dm lobby can't satisfy the assertion.
+    //
+    // NOT resolved via DdbVerifier.listRecordingsByLobby: that helper
+    // walks call-session-bindings.lobbyName-index, and the bindings
+    // table doesn't exist in the local stack (the gateway logs
+    // `persistCallBinding failed ... non-existent table` on every call),
+    // so the DDB lobby resolution always returns [].
+    // 60s: legs flush ~10s after hang-up by design (ffmpeg's blocked
+    // demux read must time out before SIGINT is honored); finalize +
+    // webhook + fan-out follow. 30s was marginal under full-suite load.
     const hankRest = rest.withUser('hank');
+    const deadline = Date.now() + 60_000;
+    let rec: { callId: string; recordingId: string } | null = null;
+    while (Date.now() < deadline && !rec) {
+      const res = await hankRest.recordings
+        .list({ limit: 50 })
+        .catch(() => ({ items: [] as unknown[], cursor: null }));
+      const items = res.items as Array<Record<string, unknown>>;
+      const fresh = items.find((item) => {
+        if (item['lobbyName'] !== lobbyName) return false;
+        const started = Date.parse(String(item['startedAt'] ?? item['createdAt'] ?? ''));
+        return Number.isFinite(started) && started >= startedAtMs - 60_000;
+      });
+      if (fresh) {
+        rec = {
+          callId: String(fresh['callId'] ?? ''),
+          recordingId: String(fresh['recordingId'] ?? ''),
+        };
+      } else {
+        await new Promise((r) => setTimeout(r, 1_000));
+      }
+    }
+    expect(
+      rec,
+      `a NEW recording for ${lobbyName} should appear in /api/recordings within 60s`,
+    ).toBeTruthy();
+    expect(rec!.recordingId, 'recording row must carry a recordingId').toBeTruthy();
+    cleanupIds.push(rec!);
+
+    // Fetch playback-token — this is where compose-on-end surfaces
+    // `composedUrl`. Raw fetch so we can inspect the body shape (the
+    // typed client only promises playlistUrl + token).
     const idToken = hankRest.currentUser?.idToken;
     expect(idToken, 'hank should have an idToken').toBeTruthy();
-    const playbackUrl = `${hankRest.baseUrls.platformApi}/api/recordings/${encodeURIComponent(rec.recordingId)}/playback-token`;
-    const playbackResp = await fetch(playbackUrl, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${idToken}`,
-        'Content-Type': 'application/json',
-      },
-      body: '{}',
-    });
-    expect(playbackResp.ok, `playback-token call failed ${playbackResp.status}`).toBe(true);
-    const body = (await playbackResp.json()) as Record<string, unknown>;
+    const playbackUrl = `${hankRest.baseUrls.platformApi}/api/recordings/${encodeURIComponent(rec!.recordingId)}/playback-token`;
 
-    const composedUrl = body['composedUrl'] ?? body['composed_playlist_url'];
-    const playlistUrl = body['playlistUrl'];
-
-    // The LVS single-publisher recording-list bug is fixed (lvs#6243480) —
-    // composedUrl or playlistUrl MUST be present within 30 s of call end.
-    // This is now a hard assertion, not a conditional skip.
+    // Compose runs async after finalize — poll the playback-token
+    // endpoint until composedUrl/playlistUrl lands (30s budget).
+    let composedUrl: unknown = null;
+    let playlistUrl: unknown = null;
+    const composeDeadline = Date.now() + 30_000;
+    while (Date.now() < composeDeadline) {
+      const resp = await fetch(playbackUrl, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${idToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: '{}',
+      });
+      if (resp.ok) {
+        const body = (await resp.json()) as Record<string, unknown>;
+        composedUrl = body['composedUrl'] ?? body['composed_playlist_url'] ?? null;
+        playlistUrl = body['playlistUrl'] ?? null;
+        if (composedUrl || playlistUrl) break;
+      }
+      await new Promise((r) => setTimeout(r, 1_000));
+    }
     expect(
       composedUrl ?? playlistUrl,
-      'playback-token response must carry composedUrl or playlistUrl — ' +
-        'if this fails, check LVS recording-list regression near lvs#6243480',
+      'playback-token response must carry composedUrl or playlistUrl within 30s of call end',
     ).toBeTruthy();
 
-    // Open /recordings/:id as Hank — RecordingPlayer mounts a <video>
-    // and sets src/srcObject. We measure duration + videoWidth post-
-    // metadata-load to verify the playable stream is real.
+    // Open /recordings/:id as Hank — RecordingPlayer mounts a <video>.
+    // Assert real playable metadata: duration + videoWidth.
     const hank = await createUser(browser, {
       as: 'hank',
-      path: `/recordings/${rec.recordingId}`,
+      path: `/recordings/${rec!.recordingId}`,
     });
     try {
       const video = hank.page.locator('video').first();
-      await video.waitFor({ state: 'attached', timeout: 15_000 });
-      // Force play (may be blocked by autoplay policy in headless).
+      await video.waitFor({ state: 'attached', timeout: 20_000 });
       await hank.page
         .evaluate(() => {
           const v = document.querySelector('video') as HTMLVideoElement | null;
@@ -123,8 +145,12 @@ test.describe('calls/recording-composed-playback', () => {
         })
         .catch(() => {});
 
-      // Wait for metadata to flush — `duration` is NaN until then.
-      const playable = await hank.page
+      // Wait for metadata to flush — `duration` is NaN until then. This
+      // is a HARD assertion now: composition is verified working as a
+      // product (two-person call → legs + composed.mp4 h264+aac), so a
+      // recording that never exposes playable metadata is a regression,
+      // not an environment quirk.
+      const playable = (await hank.page
         .waitForFunction(
           () => {
             const v = document.querySelector('video') as HTMLVideoElement | null;
@@ -134,35 +160,14 @@ test.describe('calls/recording-composed-playback', () => {
             return { duration: v.duration, width: v.videoWidth };
           },
           null,
-          { timeout: 20_000, polling: 500 },
+          { timeout: 30_000, polling: 500 },
         )
-        .then((handle) =>
-          handle.jsonValue() as Promise<{ duration: number; width: number }>,
-        )
-        .catch(() => null);
+        .then((handle) => handle.jsonValue())) as { duration: number; width: number };
 
-      if (!playable) {
-        test.skip(
-          true,
-          `${SKIPPED_PENDING_COMMIT} (playable metadata never resolved — ` +
-            `playlistUrl may not be a composed mux yet)`,
-        );
-        return;
-      }
-
-      // The compose-on-end contract: duration ≥ 5s (we held the call
-      // for 8s, allow 3s of trim slack) AND videoWidth > 0.
+      // Compose-on-end contract: duration ≥ 5s (8s hold, 3s trim slack)
+      // AND real pixels.
       expect(playable.duration).toBeGreaterThan(5);
       expect(playable.width).toBeGreaterThan(0);
-
-      // Sanity that we're playing back content for OUR call: page also
-      // shows the lobbyName (we surfaced `room:dm:...` if the legacy
-      // path; or just `dm:...` for the new shape).
-      const bodyText = await hank.page.locator('body').innerText();
-      expect(bodyText).toContain(rec.recordingId);
-      // The lobbyName MAY or MAY NOT appear depending on the layout;
-      // we don't hard-assert because that's covered by
-      // dm-recording-in-list.spec.ts.
     } finally {
       await hank.dispose();
     }
