@@ -75,6 +75,11 @@ export function RecordingsPage() {
   const [items, setItems] = useState<RecordingSummary[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
+  // Bumped by the Retry button — re-runs the list fetch effect. Without it a
+  // failed fetch was terminal: bare "Failed to fetch" text, no way back
+  // short of a full reload. Mirrors the rooms page's Retry pattern.
+  const [listReloadTick, setListReloadTick] = useState(0);
+  const retryList = useCallback(() => setListReloadTick((t) => t + 1), []);
   const [playback, setPlayback] = useState<PlaybackResponse | null>(null);
   const [playbackError, setPlaybackError] = useState<string | null>(null);
   const [currentTimeMs, setCurrentTimeMs] = useState<number | null>(null);
@@ -107,7 +112,7 @@ export function RecordingsPage() {
         if (!cancelled) setIsLoading(false);
       });
     return () => { cancelled = true; };
-  }, [idToken, roomSlug]);
+  }, [idToken, roomSlug, listReloadTick]);
 
   // Auto-select the route's recordingId, else first item.
   const selectedId = useMemo(() => {
@@ -297,6 +302,25 @@ export function RecordingsPage() {
       </div>
       <div className="flex-1 flex min-h-0">
         <aside className="w-[340px] shrink-0 overflow-y-auto px-4 py-4 border-r border-[var(--color-border)]">
+          {listError && !isLoading && (
+            <div
+              role="alert"
+              data-testid="recordings-list-error"
+              className="mb-3 px-3 py-2 text-sm text-rose-500 bg-rose-500/10 border border-rose-500/30 rounded-md flex items-center justify-between gap-3"
+            >
+              <span className="truncate">
+                Couldn&apos;t load recordings: {listError}
+              </span>
+              <button
+                type="button"
+                data-testid="recordings-list-retry"
+                onClick={retryList}
+                className="text-rose-400 hover:text-rose-300 underline text-xs"
+              >
+                Retry
+              </button>
+            </div>
+          )}
           <RecordingList
             recordings={listShape}
             selectedId={selectedId ?? undefined}
@@ -304,7 +328,7 @@ export function RecordingsPage() {
             loading={isLoading}
             emptyState={
               listError ? (
-                <span className="text-red-400">{listError}</span>
+                <span className="text-red-400">Recordings unavailable — use Retry above.</span>
               ) : (
                 'No recordings yet. End a call and check back here.'
               )
