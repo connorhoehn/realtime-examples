@@ -635,7 +635,13 @@ export function CollapsibleSidebar({
               left: 0,
               right: 0,
               height: 32,
-              background: 'linear-gradient(to bottom, rgba(255,255,255,0), rgba(255,255,255,1))',
+              // Must fade INTO the sidebar's own surface, not into white:
+              // the literal white smeared a light band across the activity
+              // list in dark mode. `color-mix` gives the same colour at 0%
+              // alpha for the transparent stop, so the ramp stays neutral
+              // instead of washing through grey on a dark surface.
+              background:
+                'linear-gradient(to bottom, color-mix(in srgb, var(--color-surface-panel) 0%, transparent), var(--color-surface-panel))',
               pointerEvents: 'none',
               zIndex: 1,
             }} />
