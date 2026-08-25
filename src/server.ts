@@ -79,6 +79,7 @@ import {
 import { ChatService } from '@connorhoehn/realtime-modules/chat';
 import {
     ChannelAwareChatStore,
+    DdbConversationsStore,
     OwnershipGatedChatStore,
 } from './realtime-fanout/chat/adapters';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -242,6 +243,7 @@ class DistributedWebSocketServer {
     // Per-channel ChatStore router — allows operator-supplied tableName from
     // ChatRoom CRDs to override the global DYNAMODB_CHAT_TABLE default.
     _channelAwareChatStore: ChannelAwareChatStore | null;
+    _conversationsStore: DdbConversationsStore | null;
     // PR-W2.2: late-bound RoomOwnershipService handle. The CRDT snapshot
     // gate consults this via a closure; it stays null until the singleton
     // resolves in `_attachPeerMessagingWhenReady`, at which point all
@@ -326,6 +328,7 @@ class DistributedWebSocketServer {
         this._capabilityService = null; // wired in initialize() once messageRouter is ready
         this._controlPlane = null; // DC v0.36.0: started in initialize() after pubSub is ready
         this._channelAwareChatStore = null; // initialized in _initializeServices when chat is enabled
+        this._conversationsStore = null;     // initialized alongside the chat service
 
         // HTTP server and WebSocket server
         this.httpServer = null;
@@ -726,6 +729,13 @@ class DistributedWebSocketServer {
                 logger: this.logger,
             });
             this._channelAwareChatStore = channelAwareChatStore;
+            // DM conversations index — written from the ChatService
+            // onDmMessage seam, read by GET /api/chat/conversations.
+            this._conversationsStore = new DdbConversationsStore({
+                ddbClient: this.dynamoClient,
+                tableName: tableName(process.env.DYNAMODB_CHAT_CONVERSATIONS_TABLE || 'chat-conversations'),
+                logger: this.logger,
+            });
             // PR-W2.9: wrap the per-channel router with the ownership gate.
             // `ChatService.handleSendMessage` fires `chatStore.putMessage`
             // on whichever gateway node received the inbound WS frame; under
@@ -772,6 +782,43 @@ class DistributedWebSocketServer {
                 defaultHistoryLimit: CHAT_DEFAULT_HISTORY_LIMIT,
                 joinHistoryLimit: CHAT_JOIN_HISTORY_LIMIT,
                 cacheCleanupIntervalMs: CHAT_CACHE_CLEANUP_INTERVAL_MS,
+                // DM support (realtime-modules >= 0.23.0):
+                //   identityResolver — stamps first-class userId on every
+                //     message from the connection's authenticated context
+                //     (same registry lookup the call-service spoof guard
+                //     uses) and drives chat:dm:* membership enforcement.
+                //   onDmMessage — maintains the per-user conversations
+                //     index and pushes a notification to the OTHER members
+                //     (sender excluded), which lights unread badges.
+                identityResolver: (clientId: string) => {
+                    const entry: any = (this.messageRouter as any).localClients?.get?.(clientId);
+                    const ctx = entry?.metadata?.userContext;
+                    if (!ctx?.userId) return null;
+                    return {
+                        userId: ctx.userId as string,
+                        displayName: (ctx.displayName ?? ctx.name ?? undefined) as string | undefined,
+                    };
+                },
+                onDmMessage: (info: { channel: string; members: string[]; message: any }) => {
+                    void this._conversationsStore?.recordMessage(info).catch(() => { /* logged inside */ });
+                    const sender = info.message?.userId as string | undefined;
+                    const senderName = (info.message?.metadata as any)?.displayName ?? sender ?? 'Someone';
+                    const preview = String(info.message?.message ?? '').slice(0, 120);
+                    const notificationService: any = this.services?.get?.('notification');
+                    if (!notificationService?.notifyUser) return;
+                    for (const member of info.members) {
+                        if (!member || member === sender) continue;
+                        void Promise.resolve(notificationService.notifyUser(member, {
+                            type: 'chat',
+                            title: senderName,
+                            body: preview,
+                            channel: info.channel,
+                            payload: { fromUserId: sender ?? null, channel: info.channel },
+                        })).catch((err: any) => {
+                            this.logger.warn('dm notification failed', { member, error: err?.message });
+                        });
+                    }
+                },
             });
             this.services.set('chat', chatService);
 
@@ -1657,6 +1704,14 @@ class DistributedWebSocketServer {
                 // WS `presence:subscribed` reply ships, so the client
                 // can reuse the same merge code on either path.
                 this.handlePresenceChannelSnapshot(req, res, urlPathOnly);
+            } else if ((req.method === 'GET' || req.method === 'OPTIONS') && urlPathOnly === '/api/chat/conversations') {
+                // Browser-facing DM conversations inbox (bearer JWT,
+                // self-scoped). Distinct from the HMAC'd /api/chat/:channel
+                // dispatcher family.
+                this.handleChatConversations(req, res);
+            } else if ((req.method === 'GET' || req.method === 'OPTIONS') && urlPathOnly.startsWith('/api/chat/channel/')) {
+                // Browser-facing chat history with dm-membership authz.
+                this.handleChatChannelHistorySnapshot(req, res, urlPathOnly);
             } else if ((req.method === 'GET' || req.method === 'OPTIONS') && urlPathOnly === '/api/calls/active') {
                 // Resume-call-on-refresh data source. Browser-facing
                 // (bearer JWT, not HMAC service-auth) and strictly
@@ -3181,6 +3236,132 @@ class DistributedWebSocketServer {
                 res.writeHead(500, { 'Content-Type': 'application/json', ...corsHeaders });
                 res.end(JSON.stringify({ error: { code: 'INTERNAL_ERROR', message: 'failed to read active calls' } }));
             }
+        }
+    }
+
+    /**
+     * Shared browser-route plumbing: CORS + OPTIONS short-circuit + bearer
+     * auth via the fake-WS-protocol trick (see handlePresenceChannelSnapshot).
+     * Responds and returns null on any failure; returns the authenticated
+     * userId on success.
+     */
+    private async _authBrowserRoute(req: any, res: any): Promise<{ userId: string; corsHeaders: Record<string, string> } | null> {
+        const origin = (req.headers && (req.headers.origin || req.headers.Origin)) as string | undefined;
+        const corsHeaders: Record<string, string> = {
+            'Access-Control-Allow-Origin': origin || '*',
+            'Access-Control-Allow-Methods': 'GET, OPTIONS',
+            'Access-Control-Allow-Headers': 'Authorization, Content-Type',
+            'Access-Control-Allow-Credentials': 'true',
+            'Vary': 'Origin',
+        };
+        if (req.method === 'OPTIONS') {
+            res.writeHead(204, corsHeaders);
+            res.end();
+            return null;
+        }
+        const authHeader = (req.headers && (req.headers['authorization'] || req.headers['Authorization'])) as string | undefined;
+        const bearerMatch = typeof authHeader === 'string' ? authHeader.match(/^Bearer\s+(.+)$/i) : null;
+        const bearer = bearerMatch ? bearerMatch[1] : null;
+        if (!bearer && process.env.SKIP_AUTH !== 'true') {
+            res.writeHead(401, { 'Content-Type': 'application/json', ...corsHeaders });
+            res.end(JSON.stringify({ error: { code: 'AUTH_TOKEN_MISSING', message: 'Bearer token required' } }));
+            return null;
+        }
+        try {
+            const fakeReq: any = {
+                headers: {
+                    'sec-websocket-protocol': bearer ? `bearer-token-v1, ${bearer}` : '',
+                },
+                url: req.url,
+            };
+            const userContext = await this.authMiddleware.validateToken(fakeReq);
+            return { userId: userContext.userId, corsHeaders };
+        } catch (err: any) {
+            const status = (err && err.statusCode) || 401;
+            const code = (err && err.code) || 'AUTH_FAILED';
+            const message = (err && err.message) || 'Authentication failed';
+            res.writeHead(status, { 'Content-Type': 'application/json', ...corsHeaders });
+            res.end(JSON.stringify({ error: { code, message } }));
+            return null;
+        }
+    }
+
+    /**
+     * GET /api/chat/conversations — the authed user's DM threads, newest
+     * activity first (peers, preview, lastMessageAt). Backed by the
+     * chat-conversations index the ChatService onDmMessage seam maintains.
+     * Browser-facing (bearer JWT) and strictly self-scoped: the userId is
+     * ALWAYS the authenticated subject, never a query param.
+     */
+    async handleChatConversations(req: any, res: any): Promise<void> {
+        const auth = await this._authBrowserRoute(req, res);
+        if (!auth) return;
+        const store = this._conversationsStore;
+        if (!store) {
+            res.writeHead(503, { 'Content-Type': 'application/json', ...auth.corsHeaders });
+            res.end(JSON.stringify({ error: { code: 'SERVICE_UNAVAILABLE', message: 'conversations index not available' } }));
+            return;
+        }
+        try {
+            const items = await store.listForUser(auth.userId);
+            res.writeHead(200, { 'Content-Type': 'application/json', ...auth.corsHeaders });
+            res.end(JSON.stringify({ items }));
+        } catch (err: any) {
+            this.logger.error('[chat-conversations] read failed', { error: err && err.message });
+            res.writeHead(500, { 'Content-Type': 'application/json', ...auth.corsHeaders });
+            res.end(JSON.stringify({ error: { code: 'INTERNAL_ERROR', message: 'failed to read conversations' } }));
+        }
+    }
+
+    /**
+     * GET /api/chat/channel/:channel/history?limit=N — browser-facing chat
+     * history (the legacy /api/chat/:channel/history is HMAC service-auth
+     * only). Authz: `chat:dm:*` channels require the authed user to be a
+     * member (parsed from the channel name); other channels need only a
+     * valid login. Delegates to ChatService.getChannelHistory (LRU → DDB).
+     */
+    async handleChatChannelHistorySnapshot(req: any, res: any, urlPathOnly: string): Promise<void> {
+        const auth = await this._authBrowserRoute(req, res);
+        if (!auth) return;
+        const PREFIX = '/api/chat/channel/';
+        const rest = urlPathOnly.slice(PREFIX.length).replace(/\/history\/?$/, '');
+        let channel: string;
+        try {
+            channel = decodeURIComponent(rest);
+        } catch {
+            res.writeHead(400, { 'Content-Type': 'application/json', ...auth.corsHeaders });
+            res.end(JSON.stringify({ error: { code: 'BAD_REQUEST', message: 'invalid channel encoding' } }));
+            return;
+        }
+        if (!channel) {
+            res.writeHead(400, { 'Content-Type': 'application/json', ...auth.corsHeaders });
+            res.end(JSON.stringify({ error: { code: 'BAD_REQUEST', message: 'channel is required' } }));
+            return;
+        }
+        if (channel.startsWith('chat:dm:')) {
+            const members = channel.split(':').slice(2);
+            if (!members.includes(auth.userId)) {
+                res.writeHead(403, { 'Content-Type': 'application/json', ...auth.corsHeaders });
+                res.end(JSON.stringify({ error: { code: 'CHAT_DM_FORBIDDEN', message: 'not a member of this conversation' } }));
+                return;
+            }
+        }
+        const chatService: any = this.services && this.services.get ? this.services.get('chat') : null;
+        if (!chatService || typeof chatService.getChannelHistory !== 'function') {
+            res.writeHead(503, { 'Content-Type': 'application/json', ...auth.corsHeaders });
+            res.end(JSON.stringify({ error: { code: 'SERVICE_UNAVAILABLE', message: 'chat service not available' } }));
+            return;
+        }
+        try {
+            const q = new URL(req.url ?? '', 'http://x').searchParams;
+            const limit = Math.min(Math.max(parseInt(q.get('limit') ?? '50', 10) || 50, 1), 200);
+            const messages = await chatService.getChannelHistory(channel, limit);
+            res.writeHead(200, { 'Content-Type': 'application/json', ...auth.corsHeaders });
+            res.end(JSON.stringify({ channel, messages }));
+        } catch (err: any) {
+            this.logger.error('[chat-history-snapshot] read failed', { channel, error: err && err.message });
+            res.writeHead(500, { 'Content-Type': 'application/json', ...auth.corsHeaders });
+            res.end(JSON.stringify({ error: { code: 'INTERNAL_ERROR', message: 'failed to read history' } }));
         }
     }
 

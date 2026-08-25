@@ -25,10 +25,19 @@ import { cleanup, render, screen } from '@testing-library/react';
 // renders our reconnecting banner OUTSIDE these components (it lives
 // directly in HangoutOverlay's JSX), so the stubs can be trivial.
 import React from 'react';
+// In-call chat rides the app useChat adapter -> library GatewayContext,
+// which these focused tests don't mount. Stub the adapter.
+vi.mock('../../hooks/useChat', () => ({
+  useChat: () => ({ messages: [], send: () => {} }),
+}));
+
 vi.mock('@connorhoehn/ui-components/video', () => ({
+
   CircularIconToggle: () => null,
   SparklesIcon: () => null,
   CallSettingsDialog: () => null,
+  CallSidePanel: () => null,
+  ChatBubbleIcon: () => null,
   UserPlusIcon: () => null,
   CallWidget: ({ layoutComponent, dataAttrs }: { layoutComponent?: React.ReactNode; dataAttrs?: Record<string, string> }) =>
     React.createElement('div', dataAttrs, layoutComponent),
@@ -53,6 +62,7 @@ vi.mock('@connorhoehn/ui-components', () => ({
   // overlay phase/banner behaviour, not the picker.
   InviteToCallDialog: () => null,
   InviteCandidateList: () => null,
+  ChatPanel: () => null,
   IconButton: () => null,
   EmptyState: ({ title }: { title?: string }) => React.createElement('div', null, title ?? null),
   IconButton: () => null,

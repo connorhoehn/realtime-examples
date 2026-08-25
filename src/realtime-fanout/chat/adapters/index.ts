@@ -13,3 +13,6 @@ export type {
     OwnershipGatedChatStoreOpts,
     IsLocalFn as ChatStoreIsLocalFn,
 } from './OwnershipGatedChatStore';
+
+export { DdbConversationsStore } from './DdbConversationsStore';
+export type { DdbConversationsStoreOptions, ConversationRow } from './DdbConversationsStore';

@@ -16,7 +16,9 @@
 import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import {
   CallSettingsDialog,
+  CallSidePanel,
   CallWidget,
+  ChatBubbleIcon,
   CircularIconToggle,
   ExpandableCallWidget,
   HangoutLayout,
@@ -58,7 +60,8 @@ import {
   type SessionMember,
 } from '@connorhoehn/lvs-react';
 import type { RosterParticipant } from '@connorhoehn/ui-components/video';
-import { InviteCandidateList, useToastOptional } from '@connorhoehn/ui-components';
+import { ChatPanel, InviteCandidateList, useToastOptional } from '@connorhoehn/ui-components';
+import { useChat as useCallChat } from '../../hooks/useChat';
 import { useIdentityContext } from '../../contexts/IdentityContext';
 import { useMediaEffectsContextOptional } from '../../contexts/MediaEffectsContext';
 import { usePresenceContextOptional } from '../../contexts/PresenceContext';
@@ -325,6 +328,40 @@ function HangoutSessionBody({
       }
     });
   }, [effectsForSwap?.outputTrack, isJoined, replaceLocalVideoTrack]);
+
+  // ── In-call chat ─────────────────────────────────────────────────────
+  // Every call gets a chat thread on `chat:call:<lobbyName>` — the same
+  // gateway chat service as everywhere else, joined only once we're in
+  // the call. Long lobby names (multi-party dm: groups) are hashed to
+  // stay inside the 100-char channel-name cap. The channel is also where
+  // live-caption lines will land, so captions and chat share a surface.
+  const callChatChannel = useMemo(() => {
+    const plain = `chat:call:${lobbyName}`;
+    if (plain.length <= 100) return plain;
+    let h = 0;
+    for (let i = 0; i < lobbyName.length; i++) h = ((h * 31) + lobbyName.charCodeAt(i)) | 0;
+    return `chat:call:${lobbyName.slice(0, 60)}-${Math.abs(h).toString(36)}`;
+  }, [lobbyName]);
+  const [chatOpen, setChatOpen] = useState(false);
+  const chatRegistrar = useCallback(
+    (handler: (msg: GatewayMessage) => void) => (onMessage ? onMessage(handler) : () => {}),
+    [onMessage],
+  );
+  const callChat = useCallChat({
+    sendMessage,
+    onMessage: chatRegistrar,
+    // Join only while in the call; '' maps to the adapter's noop sentinel.
+    currentChannel: isJoined ? callChatChannel : '',
+    // Static: the overlay unmounts with the call; ws reconnects mid-call
+    // re-join via the call-resume machinery re-mounting this tree.
+    connectionState: 'connected',
+    displayName,
+  });
+  const callChatPanel = (
+    <div className="flex h-full min-h-0 flex-col" data-testid="call-chat-panel">
+      <ChatPanel messages={callChat.messages} onSend={callChat.send} />
+    </div>
+  );
 
   // `members` is the canonical SessionMember[] from lvs-react 0.5.0 — read
   // directly. Each member carries memberId, userId, isSelf, isOwner,
@@ -1332,13 +1369,28 @@ function HangoutSessionBody({
     />
   ) : null;
 
-  const settingsOpen = inviteOpen || effectsOpen;
+  const chatTrigger = (
+    <CircularIconToggle
+      on={chatOpen}
+      offTone="neutral"
+      size="md"
+      aria-label="Call chat"
+      title="Call chat"
+      iconOn={<ChatBubbleIcon size={18} />}
+      iconOff={<ChatBubbleIcon size={18} />}
+      data-testid="call-chat-open"
+      onClick={() => setChatOpen((v) => !v)}
+    />
+  );
+
+  const settingsOpen = inviteOpen || effectsOpen || (chatOpen && !widgetExpanded);
   const settingsDialog = (
     <CallSettingsDialog
       open={settingsOpen}
-      onClose={() => { setInviteOpen(false); setEffectsOpen(false); }}
+      onClose={() => { setInviteOpen(false); setEffectsOpen(false); setChatOpen(false); }}
       previewStream={localMember?.streams[0] ?? null}
-      initialTab={effectsOpen ? 'effects' : 'people'}
+      initialTab={chatOpen && !widgetExpanded ? 'chat' : effectsOpen ? 'effects' : 'people'}
+      chatContent={<div className="h-80">{callChatPanel}</div>}
       effectsContent={effectsForSwap ? (
         <WrappedMediaEffectsTray controller={effectsForSwap} />
       ) : undefined}
@@ -1386,11 +1438,20 @@ function HangoutSessionBody({
             onToggleVideo={handleToggleCamera}
             onToggleScreenShare={handleToggleScreenShare}
             onLeave={handleEnd}
-            extras={<>{inviteTrigger}{effectsTrigger}</>}
+            extras={<>{inviteTrigger}{effectsTrigger}{chatTrigger}</>}
           />
         }
       >
-        {innerLayout}
+        <div className="flex h-full min-h-0">
+          <div className="min-w-0 flex-1">{innerLayout}</div>
+          <CallSidePanel
+            open={chatOpen}
+            onClose={() => setChatOpen(false)}
+            title="Chat"
+          >
+            {callChatPanel}
+          </CallSidePanel>
+        </div>
         {settingsDialog}
       </ExpandableCallWidget>
     );
@@ -1414,7 +1475,7 @@ function HangoutSessionBody({
       onToggleCamera={handleToggleCamera}
       onToggleScreenShare={handleToggleScreenShare}
       onOpenAddParticipant={() => setInviteOpen(true)}
-      controlsExtras={effectsTrigger}
+      controlsExtras={<>{effectsTrigger}{chatTrigger}</>}
       onMinimize={onToggleMinimize}
       minimized={minimized}
       onExpand={onClickExpand}

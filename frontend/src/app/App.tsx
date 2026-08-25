@@ -100,6 +100,7 @@ const PipelineDemoPage = lazy(() => import('../pages/PipelineDemoPage').then(m =
 const HangoutDemoPage = lazy(() => import('../pages/HangoutDemoPage').then(m => ({ default: m.HangoutDemoPage })));
 const LvsPortHangoutRoom = lazy(() => import('../components/hangout/lvs-port/HangoutRoom').then(m => ({ default: m.HangoutRoom })));
 const RecordingsPage = lazy(() => import('../pages/RecordingsPage').then(m => ({ default: m.RecordingsPage })));
+const MessagesPage = lazy(() => import('../pages/MessagesPage').then(m => ({ default: m.MessagesPage })));
 const RoomsPage = lazy(() => import('../pages/RoomsPage').then(m => ({ default: m.RoomsPage })));
 const RoomAdminPage = lazy(() => import('../pages/RoomAdminPage').then(m => ({ default: m.RoomAdminPage })));
 
@@ -729,6 +730,11 @@ function GatewayDemo({
               <Route path="/rooms/:slug/admin" element={
                 <ErrorBoundary name="RoomAdmin">
                   <RoomAdminPage />
+                </ErrorBoundary>
+              } />
+              <Route path="/messages" element={
+                <ErrorBoundary name="Messages">
+                  <MessagesPage />
                 </ErrorBoundary>
               } />
               <Route path="/recordings" element={

@@ -14,7 +14,8 @@ import {
 
 export type AppView =
   | 'panels' | 'social' | 'dashboard' | 'doc-editor' | 'doc-types'
-  | 'field-types' | 'pipelines' | 'ingest' | 'observability' | 'recordings';
+  | 'field-types' | 'pipelines' | 'ingest' | 'observability' | 'recordings'
+  | 'messages';
 
 export function AppMenu({
   activeView,

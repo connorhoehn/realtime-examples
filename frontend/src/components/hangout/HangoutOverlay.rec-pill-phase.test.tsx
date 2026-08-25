@@ -11,10 +11,19 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
 import React from 'react';
 
+// In-call chat rides the app useChat adapter -> library GatewayContext,
+// which these focused tests don't mount. Stub the adapter.
+vi.mock('../../hooks/useChat', () => ({
+  useChat: () => ({ messages: [], send: () => {} }),
+}));
+
 vi.mock('@connorhoehn/ui-components/video', () => ({
+
     CircularIconToggle: () => null,
     SparklesIcon: () => null,
     CallSettingsDialog: () => null,
+  CallSidePanel: () => null,
+  ChatBubbleIcon: () => null,
     UserPlusIcon: () => null,
     CallWidget: ({ layoutComponent, dataAttrs }: { layoutComponent?: React.ReactNode; dataAttrs?: Record<string, string> }) =>
         React.createElement('div', dataAttrs, layoutComponent),
@@ -37,6 +46,7 @@ vi.mock('@connorhoehn/ui-components', () => ({
     // REC-pill phase gating, not the picker.
     InviteToCallDialog: () => null,
   InviteCandidateList: () => null,
+  ChatPanel: () => null,
     EmptyState: () => null,
     IconButton: () => null,
     Banner: ({ children, 'data-testid': testId }: { children?: React.ReactNode; 'data-testid'?: string }) =>

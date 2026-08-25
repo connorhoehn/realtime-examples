@@ -80,6 +80,13 @@ ct --table-name "${PREFIX}chat-messages" \
    --attribute-definitions AttributeName=channelId,AttributeType=S AttributeName=messageId,AttributeType=S \
    --key-schema AttributeName=channelId,KeyType=HASH AttributeName=messageId,KeyType=RANGE
 
+# Per-user DM conversations index — written on every chat:dm:* send, read
+# by GET /api/chat/conversations. PK userId / SK channel; lastMessage*
+# attrs; 90d rolling TTL matching chat-messages.
+ct --table-name "${PREFIX}chat-conversations" \
+   --attribute-definitions AttributeName=userId,AttributeType=S AttributeName=channel,AttributeType=S \
+   --key-schema AttributeName=userId,KeyType=HASH AttributeName=channel,KeyType=RANGE
+
 ct --table-name "${PREFIX}document-video-sessions" \
    --attribute-definitions AttributeName=documentId,AttributeType=S AttributeName=sessionId,AttributeType=S \
    --key-schema AttributeName=documentId,KeyType=HASH AttributeName=sessionId,KeyType=RANGE

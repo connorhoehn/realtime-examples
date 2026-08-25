@@ -21,6 +21,7 @@ import type { LogEntry } from './TabbedEventLog';
 import { useWebSocketContext } from '../contexts/WebSocketContext';
 import { useIdentityContext } from '../contexts/IdentityContext';
 import { usePresenceContext } from '../contexts/PresenceContext';
+import { useNotifications } from '@connorhoehn/realtime-modules/client';
 
 import { ConnectionPill } from '@connorhoehn/ui-components/shared';
 import { ApiDegradedBanner, CallPresenceIndicator } from '@connorhoehn/ui-components';
@@ -178,11 +179,22 @@ function AppLayoutInner({
     location.pathname.startsWith('/ingest') ? 'ingest' :
     location.pathname.startsWith('/observability') ? 'observability' :
     location.pathname.startsWith('/recordings') ? 'recordings' :
+    location.pathname.startsWith('/messages') ? 'messages' :
     location.pathname.startsWith('/documents') ? 'doc-editor' :
     location.pathname.startsWith('/social') ? 'social' :
     location.pathname.startsWith('/dashboard') ? 'dashboard' :
     location.pathname.startsWith('/document-types') ? 'doc-types' :
     location.pathname.startsWith('/field-types') ? 'field-types' : 'panels';
+
+  // Unread DM count for the Messages tab badge. Gateway pushes
+  // `notification:new` frames (type 'chat') on every DM message whose
+  // recipient isn't the sender; read-state clears when the thread opens
+  // (MessagesPage) and persists in localStorage across reloads.
+  const { notifications: chatNotifications } = useNotifications();
+  const unreadChatCount = useMemo(
+    () => chatNotifications.filter((n) => !n.read && (n.type as string) === 'chat').length,
+    [chatNotifications],
+  );
 
   const [showDevTools, setShowDevTools] = useState(false);
   const [showNewDocModal, setShowNewDocModal] = useState(false);
@@ -500,6 +512,7 @@ function AppLayoutInner({
                     ['/documents', 'doc-editor', 'Documents'],
                     ['/pipelines', 'pipelines', 'Pipelines'],
                     ['/ingest', 'ingest', 'Ingest'],
+                    ['/messages', 'messages', 'Messages'],
                     ['/recordings', 'recordings', 'Recordings'],
                     ['/observability', 'observability', 'Observability'],
                   ] as const).map(([path, view, label]) => {
@@ -528,6 +541,18 @@ function AppLayoutInner({
                         }}
                       >
                         {label}
+                        {view === 'messages' && unreadChatCount > 0 && (
+                          <span
+                            data-testid="messages-unread-badge"
+                            style={{
+                              marginLeft: 6, padding: '1px 6px', borderRadius: 9999,
+                              background: '#ef4444', color: '#fff',
+                              fontSize: 10, fontWeight: 700, verticalAlign: 'middle',
+                            }}
+                          >
+                            {unreadChatCount > 99 ? '99+' : unreadChatCount}
+                          </span>
+                        )}
                       </button>
                     );
                   })}
