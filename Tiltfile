@@ -45,6 +45,9 @@ HOST_PORT_PLATFORM_API = 13001
 HOST_PORT_REDIS = 16379
 HOST_PORT_DYNAMODB = 18000
 HOST_PORT_MNS = 18001
+# Host-facing forward of the in-cluster message-queue. Needed by the
+# transcription-worker-host local_resource (host process → MQ long-poll).
+HOST_PORT_MQ = 13910
 
 # Hostpath that LVS RecordingManager writes per-peer mp4 + transcript.json
 # files to. Referenced both by the lvs-sfu local_resource (further down)
@@ -164,24 +167,17 @@ k8s_resource('managed-nosql-store',
 # CPU-only — colima/k3d has no GPU passthrough on macOS. Expect ~3-5x
 # real-time on a 4-vCPU pod for distil-large-v3. Resource limits sized
 # for the int8 model footprint plus ffmpeg headroom.
-docker_build(
-    'transcription-worker',
-    os.getenv('HOME', '/root') + '/Projects/live-video-streaming/services/transcription-worker',
-    dockerfile=os.getenv('HOME', '/root') + '/Projects/live-video-streaming/services/transcription-worker/Dockerfile',
-    ignore=[
-        '.git',
-        '__pycache__',
-        '*.pyc',
-        '*.pyo',
-        '.pytest_cache',
-        '.mypy_cache',
-        'models',   # the model cache is volume-mounted in-cluster, not in the image context
-        '.venv',
-        'venv',
-    ],
-)
+#
+# OPT-IN since 2026-08-24: the whole pod path (image build included) is
+# gated on TRANSCRIPTION_POD_REPLICAS != '0'. Default dev consumer is
+# the transcription-worker-host local_resource further down
+# (OpenSuperWhisper/Metal engine). Skipping the build by default matters:
+# the model-bake image is ~2.5GB and its rebuilds are what pushed the
+# colima VM into kubelet disk-pressure (which is ALSO how the pod's
+# image got GC'd and the deployment stuck in ImagePullBackOff).
+TRANSCRIPTION_POD_REPLICAS = os.getenv('TRANSCRIPTION_POD_REPLICAS', '0')
 
-k8s_yaml(blob('''
+TRANSCRIPTION_POD_YAML = '''
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -190,7 +186,15 @@ metadata:
   labels:
     app: transcription-worker
 spec:
-  replicas: 1
+  # Default 0: the host-side worker (transcription-worker-host
+  # local_resource below, OpenSuperWhisper/Metal engine) is the dev
+  # consumer. MQ gives at-most-once delivery per message (visibility
+  # timeout), so running both would not double-process a message — but
+  # it WOULD make the producing engine nondeterministic per recording.
+  # Flip via `TRANSCRIPTION_POD_REPLICAS=1 tilt up` to use the
+  # in-cluster faster-whisper path instead (first flip pays the
+  # ~2.5GB model-bake image rebuild).
+  replicas: ''' + TRANSCRIPTION_POD_REPLICAS + '''
   selector:
     matchLabels:
       app: transcription-worker
@@ -248,16 +252,34 @@ spec:
           hostPath:
             path: ''' + LVS_RECORDINGS_DIR + '''
             type: DirectoryOrCreate
-'''))
+'''
 
-k8s_resource('transcription-worker',
-    labels=['app'],
-    # mq must be up before we long-poll receive; managed-nosql-store
-    # isn't strictly required (worker doesn't read DDB) but we sequence
-    # it for clean startup ordering after the dependency cascade fix
-    # for managed-nosql-store landed.
-    resource_deps=['mq-message-queue'],
-)
+if TRANSCRIPTION_POD_REPLICAS != '0':
+    docker_build(
+        'transcription-worker',
+        os.getenv('HOME', '/root') + '/Projects/live-video-streaming/services/transcription-worker',
+        dockerfile=os.getenv('HOME', '/root') + '/Projects/live-video-streaming/services/transcription-worker/Dockerfile',
+        ignore=[
+            '.git',
+            '__pycache__',
+            '*.pyc',
+            '*.pyo',
+            '.pytest_cache',
+            '.mypy_cache',
+            'models',   # the model cache is volume-mounted in-cluster, not in the image context
+            '.venv',
+            'venv',
+        ],
+    )
+    k8s_yaml(blob(TRANSCRIPTION_POD_YAML))
+    k8s_resource('transcription-worker',
+        labels=['app'],
+        # mq must be up before we long-poll receive; managed-nosql-store
+        # isn't strictly required (worker doesn't read DDB) but we sequence
+        # it for clean startup ordering after the dependency cascade fix
+        # for managed-nosql-store landed.
+        resource_deps=['mq-message-queue'],
+    )
 
 # --- Bedrock-mode auto-detect ---
 # Touch ~/.tilt-claude-bedrock on a Bedrock machine to opt the
@@ -402,6 +424,14 @@ k8s_yaml(helm(
         'persistence.enabled=false',
     ],
 ))
+
+# Host port-forward so host processes (transcription-worker-host, ad-hoc
+# curl debugging of queue depths) can reach the MQ HTTP API. In-cluster
+# consumers keep using the Service DNS name; this only adds a host route.
+k8s_resource('mq-message-queue',
+    port_forwards=[str(HOST_PORT_MQ) + ':3000'],
+    labels=['infra'],
+)
 
 # --- LVS SFU runs on the host (Tilt local_resource), not in colima ---
 # The SFU used to be a k8s Deployment inside colima with hostPort exposes
@@ -662,6 +692,13 @@ local_resource(
         'RECORDING_DIR=' + LVS_RECORDINGS_DIR,
         'RECORDING_MIN_FREE_GB=0.5',
         'WEBHOOK_FORMAT=bare',
+        # 2026-08-24 — dev opt-in: the `dm` recording profile ships
+        # transcribe:false, so DM calls never queued transcription jobs.
+        # This flag makes LVS apply the profile's sanctioned
+        # `transcribe` override for dm: lobbies so DM recordings get
+        # transcripts (the operator-requested feature; the e2e gate
+        # dm-recording-transcript.spec.ts depends on it).
+        'LVS_DM_TRANSCRIBE=true',
         'node src/server.js',
     ]),
     deps=[
@@ -681,6 +718,50 @@ local_resource(
         initial_delay_secs=1,
         http_get=http_get_action(host='localhost', port=3901, path='/api/health'),
     ),
+)
+
+# --- Transcription worker as host process (OpenSuperWhisper engine) ---
+# Mirrors the lvs-sfu local_resource pattern: same Python worker code the
+# k8s Deployment runs, but as a host process so it can shell out to the
+# operator's OpenSuperWhisper.app (Metal-accelerated whisper.cpp,
+# ggml-large-v3-turbo — ~18s/leg vs minutes for CPU faster-whisper).
+#
+# Engine seam: TRANSCRIPTION_ENGINE=opensuperwhisper selects the host
+# binary; the k8s pod (replicas 0 by default, above) stays on
+# faster-whisper. IMPORTANT: OPENSUPERWHISPER_BIN must be the full
+# app-bundle path — the brew shim at /opt/homebrew/bin/opensuperwhisper
+# is broken (bundle resources don't resolve → contextInitializationFailed).
+#
+# The venv holds only the light worker deps (httpx/structlog/ulid —
+# faster-whisper is lazily imported and never needed on this path).
+# Bootstrap is idempotent and runs inside serve_cmd so a fresh checkout
+# self-heals.
+TRANSCRIPTION_WORKER_DIR = os.getenv('HOME', '/root') + '/Projects/live-video-streaming/services/transcription-worker'
+local_resource(
+    'transcription-worker-host',
+    serve_cmd=' '.join([
+        'cd', TRANSCRIPTION_WORKER_DIR,
+        '&&', '([ -x .venv/bin/python ] || python3 -m venv .venv)',
+        '&&', '.venv/bin/pip install -q httpx==0.27.2 structlog==24.4.0 python-ulid==3.0.0',
+        '&&',
+        'MQ_URL=http://localhost:' + str(HOST_PORT_MQ),
+        'RECORDING_DESTINATION=local',
+        'RECORDING_DIR=' + LVS_RECORDINGS_DIR,
+        'LVS_BASE_URL=http://localhost:3901',
+        'LVS_ADMIN_TOKEN=admin',
+        'TRANSCRIPTION_ENGINE=opensuperwhisper',
+        'OPENSUPERWHISPER_BIN=/Applications/OpenSuperWhisper.app/Contents/MacOS/opensuperwhisper',
+        'LOG_LEVEL=INFO',
+        '.venv/bin/python -m src.worker',
+    ]),
+    deps=[
+        TRANSCRIPTION_WORKER_DIR + '/src',
+    ],
+    labels=['app'],
+    # MQ port-forward must be live before the long-poll loop starts;
+    # lvs-sfu ordering keeps startup logs sane (jobs only exist after
+    # recordings finalize anyway).
+    resource_deps=['mq-message-queue'],
 )
 
 # --- Frontend dev server (runs locally, not in K8s) ---
