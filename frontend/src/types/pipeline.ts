@@ -1356,6 +1356,14 @@ export type ValidationCode =
    * A malformed node is a VALIDATION ERROR, never a crash.
    */
   | 'MALFORMED_NODE'
+  /**
+   * A condition expression the executor cannot evaluate. The executor's
+   * grammar is deliberately narrow (`context.<path> === <literal>`) and it
+   * fails the step loudly at run time rather than guessing — so anything
+   * outside that grammar must be a blocking error at AUTHOR time, not a
+   * runtime surprise.
+   */
+  | 'UNSUPPORTED_CONDITION_EXPRESSION'
   | 'APPROVAL_NO_APPROVERS'
   | 'JOIN_INSUFFICIENT_INPUTS'
   | 'ORPHAN_NODE'

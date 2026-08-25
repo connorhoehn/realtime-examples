@@ -355,6 +355,29 @@ function checkTransform(
   }
 }
 
+/**
+ * The executor's condition grammar, mirrored VERBATIM from
+ * distributed-core src/applications/pipeline/PipelineExecutor.ts
+ * (`evaluateCondition`, §8.4). The executor deliberately fails a step
+ * loudly when an expression falls outside this grammar instead of
+ * guessing — so the editor must reject the same expressions at AUTHOR
+ * time. If the executor regex ever changes, change this one to match
+ * (drift here re-opens the "publishes fine, fails at run time" trap).
+ */
+export const EXECUTOR_CONDITION_EXPRESSION_PATTERN =
+  /^\s*context\.([a-zA-Z0-9_.]+)\s*===\s*(?:'([^']*)'|"([^"]*)"|(-?\d+(?:\.\d+)?)|(true|false))\s*$/;
+
+/** Teaching message shown wherever an unsupported expression is flagged. */
+export const CONDITION_GRAMMAR_HELP =
+  'Supported grammar: context.<path> === <string|number|boolean literal> — ' +
+  'e.g. context.kind === "approved", context.count === 3, context.ok === true. ' +
+  'Only strict equality (===) against a single literal is evaluated.';
+
+/** True when the executor can evaluate `expression` (see pattern above). */
+export function isSupportedConditionExpression(expression: string): boolean {
+  return EXECUTOR_CONDITION_EXPRESSION_PATTERN.test(expression);
+}
+
 function checkCondition(
   nodeId: string,
   data: ConditionNodeData,
@@ -362,6 +385,18 @@ function checkCondition(
 ): void {
   if (!data.expression || !data.expression.trim()) {
     missingConfig(errors, nodeId, 'expression');
+    return;
+  }
+  if (!isSupportedConditionExpression(data.expression)) {
+    errors.push({
+      code: 'UNSUPPORTED_CONDITION_EXPRESSION',
+      severity: 'error',
+      message:
+        `Condition expression ${JSON.stringify(data.expression)} is not supported by the executor. ` +
+        CONDITION_GRAMMAR_HELP,
+      nodeId,
+      field: 'expression',
+    });
   }
 }
 

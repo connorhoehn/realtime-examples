@@ -256,9 +256,14 @@ export function createDemoPipeline(createdBy: string): PipelineDefinition {
     streaming: true,
   };
 
+  // Expression must satisfy the executor grammar
+  // (`context.<path> === <literal>`, PipelineExecutor.evaluateCondition) or
+  // the editor now blocks publish with UNSUPPORTED_CONDITION_EXPRESSION.
+  // Note UUID node ids can't appear in the path (the grammar's charset has
+  // no hyphen), so the demo branches on a trigger-context field instead.
   const conditionData: ConditionNodeData = {
     type: 'condition',
-    expression: `context.steps.${llmId}.llm.tokensOut > 200`,
+    expression: 'context.trigger.summaryLength === "long"',
     label: 'Long summary?',
   };
 

@@ -274,7 +274,9 @@ function buildContentModeration(createdBy: string): PipelineDefinition {
 
   const triggerId = crypto.randomUUID();
   const classifyId = crypto.randomUUID();
+  const normalizeSafetyId = crypto.randomUUID();
   const safeConditionId = crypto.randomUUID();
+  const normalizeDecisionId = crypto.randomUUID();
   const postSafeId = crypto.randomUUID();
   const flagId = crypto.randomUUID();
   const approvalId = crypto.randomUUID();
@@ -298,9 +300,19 @@ function buildContentModeration(createdBy: string): PipelineDefinition {
     streaming: false,
   };
 
+  // The executor condition grammar (`context.<path> === <literal>`) can't
+  // address UUID node ids (no hyphens in its path charset), so classifier
+  // output is normalized to a friendly key first — support-triage pattern.
+  const normalizeSafety: TransformNodeData = {
+    type: 'transform',
+    transformType: 'jsonpath',
+    expression: `$.steps.${classifyId}.output`,
+    outputKey: 'safety',
+  };
+
   const safeCondition: ConditionNodeData = {
     type: 'condition',
-    expression: `context.steps.${classifyId}.output.safe === true`,
+    expression: 'context.safety.safe === true',
     label: 'Safe?',
   };
 
@@ -332,9 +344,16 @@ function buildContentModeration(createdBy: string): PipelineDefinition {
     message: 'This comment was flagged by the safety classifier. Approve to post, reject to delete.',
   };
 
+  const normalizeDecision: TransformNodeData = {
+    type: 'transform',
+    transformType: 'jsonpath',
+    expression: `$.steps.${approvalId}.output`,
+    outputKey: 'review',
+  };
+
   const approvedCondition: ConditionNodeData = {
     type: 'condition',
-    expression: `context.steps.${approvalId}.output.decision === 'approve'`,
+    expression: "context.review.decision === 'approve'",
     label: 'Approved?',
   };
 
@@ -358,22 +377,26 @@ function buildContentModeration(createdBy: string): PipelineDefinition {
   const nodes: PipelineNode[] = [
     { id: triggerId,           type: 'trigger',   position: { x: col(0), y: row(0) }, data: triggerData },
     { id: classifyId,          type: 'llm',       position: { x: col(1), y: row(0) }, data: classify },
-    { id: safeConditionId,     type: 'condition', position: { x: col(2), y: row(0) }, data: safeCondition },
-    { id: postSafeId,          type: 'action',    position: { x: col(3), y: row(0) - ROW_H / 2 }, data: postSafe },
-    { id: flagId,              type: 'action',    position: { x: col(3), y: row(0) + ROW_H / 2 }, data: flag },
-    { id: approvalId,          type: 'approval',  position: { x: col(4), y: row(0) + ROW_H / 2 }, data: approval },
-    { id: approvedConditionId, type: 'condition', position: { x: col(5), y: row(0) + ROW_H / 2 }, data: approvedCondition },
-    { id: postApprovedId,      type: 'action',    position: { x: col(6), y: row(0)        }, data: postApproved },
-    { id: deleteId,            type: 'action',    position: { x: col(6), y: row(0) + ROW_H }, data: del },
+    { id: normalizeSafetyId,   type: 'transform', position: { x: col(2), y: row(0) }, data: normalizeSafety },
+    { id: safeConditionId,     type: 'condition', position: { x: col(3), y: row(0) }, data: safeCondition },
+    { id: postSafeId,          type: 'action',    position: { x: col(4), y: row(0) - ROW_H / 2 }, data: postSafe },
+    { id: flagId,              type: 'action',    position: { x: col(4), y: row(0) + ROW_H / 2 }, data: flag },
+    { id: approvalId,          type: 'approval',  position: { x: col(5), y: row(0) + ROW_H / 2 }, data: approval },
+    { id: normalizeDecisionId, type: 'transform', position: { x: col(6), y: row(0) + ROW_H / 2 }, data: normalizeDecision },
+    { id: approvedConditionId, type: 'condition', position: { x: col(7), y: row(0) + ROW_H / 2 }, data: approvedCondition },
+    { id: postApprovedId,      type: 'action',    position: { x: col(8), y: row(0)        }, data: postApproved },
+    { id: deleteId,            type: 'action',    position: { x: col(8), y: row(0) + ROW_H }, data: del },
   ];
 
   const edges: PipelineEdge[] = [
     edge(triggerId, 'out', classifyId),
-    edge(classifyId, 'out', safeConditionId),
+    edge(classifyId, 'out', normalizeSafetyId),
+    edge(normalizeSafetyId, 'out', safeConditionId),
     edge(safeConditionId, 'true', postSafeId),
     edge(safeConditionId, 'false', flagId),
     edge(flagId, 'out', approvalId),
-    edge(approvalId, 'approved', approvedConditionId),
+    edge(approvalId, 'approved', normalizeDecisionId),
+    edge(normalizeDecisionId, 'out', approvedConditionId),
     edge(approvalId, 'rejected', deleteId),
     edge(approvedConditionId, 'true', postApprovedId),
     edge(approvedConditionId, 'false', deleteId),
@@ -778,6 +801,7 @@ function buildIncidentResponse(createdBy: string): PipelineDefinition {
 
   const triggerId = crypto.randomUUID();
   const classifyId = crypto.randomUUID();
+  const normalizeId = crypto.randomUUID();
   const conditionId = crypto.randomUUID();
   const pageOnCallId = crypto.randomUUID();
   const postMortemApprovalId = crypto.randomUUID();
@@ -801,9 +825,20 @@ function buildIncidentResponse(createdBy: string): PipelineDefinition {
     streaming: false,
   };
 
+  // The executor's condition grammar (`context.<path> === <literal>`) has no
+  // hyphens in its path charset, so a UUID node id can never be referenced
+  // directly from a condition. Normalize the classify output to a friendly
+  // context key first — same pattern as the support-triage template.
+  const normalize: TransformNodeData = {
+    type: 'transform',
+    transformType: 'jsonpath',
+    expression: `$.steps.${classifyId}.output`,
+    outputKey: 'incident',
+  };
+
   const condition: ConditionNodeData = {
     type: 'condition',
-    expression: `context.steps.${classifyId}.output.severity === 'critical'`,
+    expression: `context.incident.severity === 'critical'`,
     label: 'Critical?',
   };
 
@@ -846,15 +881,17 @@ function buildIncidentResponse(createdBy: string): PipelineDefinition {
   const nodes: PipelineNode[] = [
     { id: triggerId,             type: 'trigger',   position: { x: col(0), y: row(0)              }, data: triggerData },
     { id: classifyId,            type: 'llm',       position: { x: col(1), y: row(0)              }, data: classify },
-    { id: conditionId,           type: 'condition', position: { x: col(2), y: row(0)              }, data: condition },
-    { id: pageOnCallId,          type: 'action',    position: { x: col(3), y: row(0) - ROW_H / 2 }, data: pageOnCall },
-    { id: postMortemApprovalId,  type: 'approval',  position: { x: col(4), y: row(0) - ROW_H / 2 }, data: postMortemApproval },
-    { id: fileTicketId,          type: 'action',    position: { x: col(3), y: row(0) + ROW_H / 2 }, data: fileTicket },
+    { id: normalizeId,           type: 'transform', position: { x: col(2), y: row(0)              }, data: normalize },
+    { id: conditionId,           type: 'condition', position: { x: col(3), y: row(0)              }, data: condition },
+    { id: pageOnCallId,          type: 'action',    position: { x: col(4), y: row(0) - ROW_H / 2 }, data: pageOnCall },
+    { id: postMortemApprovalId,  type: 'approval',  position: { x: col(5), y: row(0) - ROW_H / 2 }, data: postMortemApproval },
+    { id: fileTicketId,          type: 'action',    position: { x: col(4), y: row(0) + ROW_H / 2 }, data: fileTicket },
   ];
 
   const edges: PipelineEdge[] = [
     edge(triggerId, 'out', classifyId),
-    edge(classifyId, 'out', conditionId),
+    edge(classifyId, 'out', normalizeId),
+    edge(normalizeId, 'out', conditionId),
     edge(conditionId, 'true', pageOnCallId),
     edge(pageOnCallId, 'out', postMortemApprovalId),
     edge(conditionId, 'false', fileTicketId),
@@ -1039,6 +1076,7 @@ function buildContentModerationPublishGate(createdBy: string): PipelineDefinitio
 
   const triggerId = crypto.randomUUID();
   const classifyId = crypto.randomUUID();
+  const normalizeId = crypto.randomUUID();
   const cleanConditionId = crypto.randomUUID();
   const publishId = crypto.randomUUID();
   const modReviewId = crypto.randomUUID();
@@ -1060,9 +1098,19 @@ function buildContentModerationPublishGate(createdBy: string): PipelineDefinitio
     streaming: false,
   };
 
+  // See buildIncidentResponse: the executor condition grammar can't address
+  // UUID node ids, so classify output is normalized to `context.moderation`
+  // before the branch (support-triage pattern).
+  const normalize: TransformNodeData = {
+    type: 'transform',
+    transformType: 'jsonpath',
+    expression: `$.steps.${classifyId}.output`,
+    outputKey: 'moderation',
+  };
+
   const cleanCondition: ConditionNodeData = {
     type: 'condition',
-    expression: `context.steps.${classifyId}.output.category === 'clean'`,
+    expression: `context.moderation.category === 'clean'`,
     label: 'Clean?',
   };
 
@@ -1086,14 +1134,16 @@ function buildContentModerationPublishGate(createdBy: string): PipelineDefinitio
   const nodes: PipelineNode[] = [
     { id: triggerId,         type: 'trigger',   position: { x: col(0), y: row(0)              }, data: triggerData },
     { id: classifyId,        type: 'llm',       position: { x: col(1), y: row(0)              }, data: classify },
-    { id: cleanConditionId,  type: 'condition', position: { x: col(2), y: row(0)              }, data: cleanCondition },
-    { id: publishId,         type: 'action',    position: { x: col(3), y: row(0) - ROW_H / 2 }, data: publish },
-    { id: modReviewId,       type: 'approval',  position: { x: col(3), y: row(0) + ROW_H / 2 }, data: modReview },
+    { id: normalizeId,       type: 'transform', position: { x: col(2), y: row(0)              }, data: normalize },
+    { id: cleanConditionId,  type: 'condition', position: { x: col(3), y: row(0)              }, data: cleanCondition },
+    { id: publishId,         type: 'action',    position: { x: col(4), y: row(0) - ROW_H / 2 }, data: publish },
+    { id: modReviewId,       type: 'approval',  position: { x: col(4), y: row(0) + ROW_H / 2 }, data: modReview },
   ];
 
   const edges: PipelineEdge[] = [
     edge(triggerId, 'out', classifyId),
-    edge(classifyId, 'out', cleanConditionId),
+    edge(classifyId, 'out', normalizeId),
+    edge(normalizeId, 'out', cleanConditionId),
     edge(cleanConditionId, 'true', publishId),
     edge(cleanConditionId, 'false', modReviewId),
   ];
@@ -1890,14 +1940,14 @@ function buildDocumentClassifierRouter(createdBy: string): PipelineDefinition {
   // First branch: docType === 'invoice' → invoice store.
   const conditionInvoiceData: ConditionNodeData = {
     type: 'condition',
-    expression: 'page.docType === "invoice"',
+    expression: 'context.page.docType === "invoice"',
   };
 
   // Second branch (on the 'false' path of the first condition):
   // docType === 'contract' → contract store. Otherwise: unfiled.
   const conditionContractData: ConditionNodeData = {
     type: 'condition',
-    expression: 'page.docType === "contract"',
+    expression: 'context.page.docType === "contract"',
   };
 
   const actionInvoiceData: ActionNodeData = {

@@ -327,6 +327,28 @@ test.describe('Pipelines E2E', () => {
 
     await expect(publishBtn).toBeEnabled();
 
+    // Grammar gate (2026-08 screenshot bug): `1 === 1` used to publish fine
+    // and then FAIL at run time with the executor's "Condition expression is
+    // not supported" step error. The editor now mirrors the executor grammar,
+    // so an out-of-grammar expression must block Publish at AUTHOR time and
+    // the validation popover must TEACH the grammar.
+    await updateNodeDataViaBridge(page, conditionId, {
+      type: 'condition',
+      expression: '1 === 1',
+    });
+    await expect(publishBtn).toBeDisabled();
+    await page.getByTestId('validation-indicator').click();
+    await expect(page.getByText('UNSUPPORTED_CONDITION_EXPRESSION')).toBeVisible();
+    await expect(page.getByText(/Supported grammar/)).toBeVisible();
+    await page.getByTestId('validation-indicator').click(); // close popover
+
+    // Back to a grammar-conforming expression — the gate must release.
+    await updateNodeDataViaBridge(page, conditionId, {
+      type: 'condition',
+      expression: "context.branch === 'yes'",
+    });
+    await expect(publishBtn).toBeEnabled();
+
     // And the converse, so this spec fails if the gate stops responding to
     // errors at all: emptying the expression must disable Publish again.
     await updateNodeDataViaBridge(page, conditionId, { type: 'condition', expression: '' });

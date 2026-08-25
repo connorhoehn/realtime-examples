@@ -9,6 +9,10 @@ import type { CSSProperties } from 'react';
 import type { ConditionNodeData } from '../../../../types/pipeline';
 import { fieldStyle, saveBtnStyle, colors } from '../../../../constants/styles';
 import CodeEditor from '../../../shared/CodeEditor';
+import {
+  isSupportedConditionExpression,
+  CONDITION_GRAMMAR_HELP,
+} from '../../validation/validatePipeline';
 
 export interface ConditionConfigProps {
   data: ConditionNodeData;
@@ -25,6 +29,11 @@ const CONDITION_VARIABLES = ['context.trigger', 'context.steps'];
 
 export default function ConditionConfig({ data, onChange }: ConditionConfigProps) {
   const expressionMissing = !data.expression?.trim();
+  // Author-time mirror of the executor grammar. Anything the executor
+  // would reject at run time ("Condition expression is not supported…")
+  // is flagged inline here, exactly like the agent node's prompt error.
+  const expressionUnsupported =
+    !expressionMissing && !isSupportedConditionExpression(data.expression);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12, padding: '12px 16px' }}>
@@ -41,7 +50,14 @@ export default function ConditionConfig({ data, onChange }: ConditionConfigProps
         </div>
         {expressionMissing
           ? <div style={errorStyle}>Expression is required.</div>
-          : <div style={helpStyle}>e.g. context.llm.response.length &gt; 500</div>
+          : expressionUnsupported
+            ? (
+              <div data-testid="condition-expression-error" style={errorStyle}>
+                This expression is not supported by the executor and would fail
+                at run time. {CONDITION_GRAMMAR_HELP}
+              </div>
+            )
+            : <div style={helpStyle}>e.g. context.steps.classify.output.kind === "approved"</div>
         }
       </div>
 

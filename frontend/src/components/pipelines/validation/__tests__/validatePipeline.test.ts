@@ -70,7 +70,9 @@ function conditionNode(id = 'cond1'): PipelineNode {
     id,
     type: 'condition',
     position: { x: 2, y: 0 },
-    data: { type: 'condition', expression: '{{output}} === "yes"' },
+    // Must satisfy the executor grammar (context.<path> === <literal>) —
+    // unsupported expressions are now a blocking validation error.
+    data: { type: 'condition', expression: 'context.output === "yes"' },
   };
 }
 
@@ -238,6 +240,65 @@ describe('validatePipeline — Condition config', () => {
     const result = validatePipeline(pipeline);
     expect(codes(result.errors)).toContain('MISSING_CONFIG');
   });
+});
+
+// ---------------------------------------------------------------------------
+// Condition expression grammar — author-time mirror of the executor.
+//
+// The executor (distributed-core PipelineExecutor.evaluateCondition) only
+// evaluates `context.<path> === <string|number|boolean literal>` and FAILS
+// the step loudly for anything else. Publishing an expression outside that
+// grammar used to surface only as a runtime step failure ("Condition
+// expression is not supported: ..."); it must be a blocking error at
+// authoring time instead.
+// ---------------------------------------------------------------------------
+
+describe('validatePipeline — Condition expression grammar', () => {
+  function condWith(expression: string): PipelineNode {
+    return {
+      id: 'c1', type: 'condition', position: { x: 0, y: 0 },
+      data: { type: 'condition', expression },
+    };
+  }
+
+  function validateExpr(expression: string) {
+    return validatePipeline(def({ nodes: [triggerNode(), condWith(expression)] }));
+  }
+
+  const unsupported = [
+    '1 === 1',               // the operator's screenshot case — no context path
+    "context.x == 'y'",      // double equals, not strict ===
+    "foo === 'bar'",         // path does not start with context.
+    'context.llm.response.length > 500', // comparison operator outside grammar
+  ];
+  for (const expr of unsupported) {
+    it(`blocks unsupported expression ${JSON.stringify(expr)}`, () => {
+      const result = validateExpr(expr);
+      const issue = result.errors.find(
+        (e) => e.code === 'UNSUPPORTED_CONDITION_EXPRESSION' && e.nodeId === 'c1',
+      );
+      expect(issue).toBeDefined();
+      expect(issue!.field).toBe('expression');
+      // The message must TEACH the grammar, not just reject.
+      expect(issue!.message).toContain('Supported grammar');
+      expect(issue!.message).toContain('context.<path> ===');
+      expect(result.canPublish).toBe(false);
+    });
+  }
+
+  const supported = [
+    'context.kind === "x"',
+    'context.n === 3',
+    'context.ok === true',
+    "context.steps.classify.output.safe === 'yes'", // nested path, single quotes
+    '  context.n === -1.5  ',                        // whitespace + negative float
+  ];
+  for (const expr of supported) {
+    it(`accepts supported expression ${JSON.stringify(expr)}`, () => {
+      const result = validateExpr(expr);
+      expect(codes(result.errors)).not.toContain('UNSUPPORTED_CONDITION_EXPRESSION');
+    });
+  }
 });
 
 describe('validatePipeline — Action config', () => {

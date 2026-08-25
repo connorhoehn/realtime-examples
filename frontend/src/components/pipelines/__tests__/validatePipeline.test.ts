@@ -94,7 +94,9 @@ function validTransform(id = 'x1'): PipelineNode {
 }
 
 function validCondition(id = 'c1'): PipelineNode {
-  const data: ConditionNodeData = { type: 'condition', expression: '$.score > 0.5' };
+  // Must match the executor grammar (context.<path> === <literal>) —
+  // unsupported expressions are a blocking UNSUPPORTED_CONDITION_EXPRESSION.
+  const data: ConditionNodeData = { type: 'condition', expression: 'context.score === 1' };
   return makeNode(id, data);
 }
 
