@@ -69,6 +69,7 @@ test.describe('calls/recording-composed-playback', () => {
     const hankRest = rest.withUser('hank');
     const deadline = Date.now() + 60_000;
     let rec: { callId: string; recordingId: string } | null = null;
+    let freshRow: Record<string, unknown> | null = null;
     while (Date.now() < deadline && !rec) {
       const res = await hankRest.recordings
         .list({ limit: 50 })
@@ -80,6 +81,7 @@ test.describe('calls/recording-composed-playback', () => {
         return Number.isFinite(started) && started >= startedAtMs - 60_000;
       });
       if (fresh) {
+        freshRow = fresh;
         rec = {
           callId: String(fresh['callId'] ?? ''),
           recordingId: String(fresh['recordingId'] ?? ''),
@@ -94,6 +96,16 @@ test.describe('calls/recording-composed-playback', () => {
     ).toBeTruthy();
     expect(rec!.recordingId, 'recording row must carry a recordingId').toBeTruthy();
     cleanupIds.push(rec!);
+
+    // D (2026-08 screenshot bug). participantCount must reflect the legs
+    // that were RECORDED, not the live roster at webhook time. This was a
+    // real two-person call, so anything less than 2 means the webhook
+    // counted the shrunken roster again ("3 tiles, captioned 1
+    // participant"). lvsWebhooks derives the count from tracks[] ∪ roster.
+    expect(
+      Number(freshRow!['participantCount']),
+      'recording row participantCount must equal the number of recorded legs (2)',
+    ).toBe(2);
 
     // Fetch playback-token — this is where compose-on-end surfaces
     // `composedUrl`. Raw fetch so we can inspect the body shape (the
