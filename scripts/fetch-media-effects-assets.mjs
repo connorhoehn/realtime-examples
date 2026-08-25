@@ -33,8 +33,10 @@ const modelsOut = join(outDir, 'models');
 
 const MODELS = [
   {
-    name: 'selfie_segmenter.tflite',
-    url: 'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/1/selfie_segmenter.tflite',
+    // Landscape variant — the video-call model (16:9, temporally stable
+    // contours). Matches DEFAULT_SEGMENTER_MODEL_URL in realtime-modules.
+    name: 'selfie_segmenter_landscape.tflite',
+    url: 'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter_landscape/float16/1/selfie_segmenter_landscape.tflite',
     minBytes: 100_000, // ~244 KB real; guard against truncated downloads
   },
   {

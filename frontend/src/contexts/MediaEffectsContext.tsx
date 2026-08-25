@@ -28,7 +28,7 @@ const MediaEffectsCtx = createContext<MediaEffectsController | null>(null);
 /** Local (vendored) MediaPipe assets — see scripts/fetch-media-effects-assets.mjs. */
 const LOCAL_ASSETS = {
   wasmBase: '/media-effects/wasm',
-  segmenterModelUrl: '/media-effects/models/selfie_segmenter.tflite',
+  segmenterModelUrl: '/media-effects/models/selfie_segmenter_landscape.tflite',
   faceLandmarkerModelUrl: '/media-effects/models/face_landmarker.task',
 };
 
