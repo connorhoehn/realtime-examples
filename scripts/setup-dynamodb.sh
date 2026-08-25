@@ -133,6 +133,17 @@ ct --table-name "${PREFIX}video-call-recording-participants" \
    --attribute-definitions AttributeName=userId,AttributeType=S AttributeName=startedAtRecordingId,AttributeType=S \
    --key-schema AttributeName=userId,KeyType=HASH AttributeName=startedAtRecordingId,KeyType=RANGE
 
+# In-call emoji reactions — drained by platform-api's call-reaction-consumer
+# from the durable `call:reaction.recorded` event (producer: websocket-gateway).
+# SK `sk` = `${at}#${reactionId}` (ISO timestamp prefix → time-ordered,
+# reactionId suffix → idempotent redelivery overwrite). Non-key attributes:
+# reactionId, channel, userId, displayName, emoji, effect, at, ttl (90d).
+# Queried by lobbyName over a recording's [startedAt, endedAt] window for
+# playback + transcript injection ("Connor reacted with 👍").
+ct --table-name "${PREFIX}call-reactions" \
+   --attribute-definitions AttributeName=lobbyName,AttributeType=S AttributeName=sk,AttributeType=S \
+   --key-schema AttributeName=lobbyName,KeyType=HASH AttributeName=sk,KeyType=RANGE
+
 # W13 — Recording share-links. shareToken (24-byte base64url) is the
 # key — public access via /recordings/share/:shareToken so consumers
 # don't need a Cognito JWT. TTL on `ttl` field (epoch s).
