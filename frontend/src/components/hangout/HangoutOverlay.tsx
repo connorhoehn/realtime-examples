@@ -1348,6 +1348,7 @@ function HangoutSessionBody({
             candidates={inviteCandidates}
             onInvite={handleInvite}
             resetKey={settingsOpen}
+            tone="dark"
             data-testid="invite-to-call-dialog"
           />
           {isRoom && roomSlug && (
