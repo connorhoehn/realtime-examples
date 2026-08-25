@@ -15,6 +15,8 @@
 // changes (signed dev tokens, different alg, claim renames) update both
 // sides together.
 
+import { isolatedAs } from './runIdentity';
+
 /** Result of minting one dev identity. */
 export interface DevIdentity {
   /** The full `eyJ...` token to ship in Authorization / sec-websocket-protocol. */
@@ -72,15 +74,29 @@ function base64UrlEncodeJson(value: unknown): string {
  *   // idToken === 'eyJhbGciOiJub25lIn0.<base64-payload>.dev'
  *   // sub === 'dev-hank'
  */
-export function mintDevJwt(userName: string): DevIdentity {
+export function mintDevJwt(
+  userName: string,
+  opts: { isolated?: boolean } = {},
+): DevIdentity {
   const key = userName.trim().toLowerCase();
+  // Identity isolation (2026-08-25): the 8 base personas resolve to
+  // per-run isolated subjects (`dev-e2e-<base>-<nonce>`) — the SAME
+  // transform userContext applies to `?as=` — so a WS/REST client
+  // minted as 'hank' and a browser fixture 'hank' share one sub, and
+  // neither collides with the shared dev identities a human uses.
+  // Friendly claims come from the BASE persona either way. An already-
+  // isolated name (`e2e-hank-x`) resolves its base for the same claims.
+  const baseKey = /^e2e-([a-z]+)(?:-[a-z0-9]+)*$/.exec(key)?.[1] ?? key;
   const fallback = {
-    first: key.charAt(0).toUpperCase() + key.slice(1),
+    first: baseKey.charAt(0).toUpperCase() + baseKey.slice(1),
     last: 'User',
   };
-  const { first, last } = KNOWN_DEV_NAMES[key] ?? fallback;
+  const { first, last } = KNOWN_DEV_NAMES[baseKey] ?? fallback;
 
-  const sub = `dev-${key}`;
+  // opts.isolated === false forces the legacy SHARED subject (dev-<key>)
+  // regardless of policy — for specs that must act as a real dev user
+  // (e.g. asserting test artifacts are INVISIBLE to them).
+  const sub = opts.isolated === false ? `dev-${key}` : `dev-${isolatedAs(key)}`;
   const email = `${first.toLowerCase()}.${last.toLowerCase()}@local.dev`;
   const displayName = `${first} ${last}`.trim();
 

@@ -138,6 +138,25 @@ function getDevIdentity(): { token: string; email: string } {
       sessionStorage.setItem(KEY, JSON.stringify(id));
       return id;
     }
+    // e2e ISOLATED identities: `?as=e2e-<base>-<nonce>` mints a synthetic
+    // per-run subject (`dev-e2e-<base>-<nonce>`) while keeping the BASE
+    // persona's friendly display name — so multi-user specs still render
+    // "Hank Anderson" on tiles, but their recordings / presence rows /
+    // rate-limit buckets never collide with the eight shared dev
+    // identities a human uses in this browser. Test artifacts (e.g. call
+    // recordings, which are participant-gated) therefore stay invisible
+    // to real dev users. Dev-bypass-only code path, like everything here.
+    const e2e = /^e2e-([a-z]+)(?:-[a-z0-9]+)*$/.exec(lower);
+    if (e2e) {
+      const base = DEV_NAMES.find((n) => n.first.toLowerCase() === e2e[1]);
+      const id = mintDevIdentitySub(
+        `dev-${lower}`,
+        base?.first ?? 'E2E',
+        base?.last ?? 'Tester',
+      );
+      sessionStorage.setItem(KEY, JSON.stringify(id));
+      return id;
+    }
   }
 
   // 2) Previously-stored identity for THIS tab (sessionStorage).
@@ -159,10 +178,17 @@ function getDevIdentity(): { token: string; email: string } {
 }
 
 function mintDevIdentity(first: string, last: string): { token: string; email: string } {
-  const userId = `dev-${first.toLowerCase()}`;
+  return mintDevIdentitySub(`dev-${first.toLowerCase()}`, first, last);
+}
+
+function mintDevIdentitySub(
+  sub: string,
+  first: string,
+  last: string,
+): { token: string; email: string } {
   const email = `${first.toLowerCase()}.${last.toLowerCase()}@local.dev`;
   const payload = btoa(JSON.stringify({
-    sub: userId,
+    sub,
     email,
     given_name: first,
     family_name: last,

@@ -94,8 +94,11 @@ test.describe('chat/cross-replica-message', () => {
 
       // Sanity: TEST_USERS exists / is correctly imported (this also
       // keeps the import live for future cross-user assertions when
-      // gateway echoes userContext on the broadcast).
-      expect(TEST_USERS.hank.userId).toBe('dev-hank');
+      // gateway echoes userContext on the broadcast). Under the isolated
+      // identity policy the sub is `dev-e2e-hank-<nonce>`; legacy shared
+      // mode (E2E_KNOWN_IDENTITIES=1) yields `dev-hank` — both start
+      // with `dev-` and embed the persona.
+      expect(TEST_USERS.hank.userId).toMatch(/^dev-(e2e-)?hank/);
     } finally {
       await hank.close();
       await bob.close();

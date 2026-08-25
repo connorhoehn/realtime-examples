@@ -212,7 +212,10 @@ export interface AdminSubClient {
 
 export interface RestClient {
   /** Returns a new client bound to the given dev user — original is unchanged. */
-  withUser(userName: string): RestClient;
+  /** opts.isolated:false forces the legacy SHARED dev subject (dev-<name>)
+   *  regardless of the run-identity policy — for asserting what a REAL
+   *  dev user can(not) see. */
+  withUser(userName: string, opts?: { isolated?: boolean }): RestClient;
   /** The active dev identity (or null if unauthenticated). */
   readonly currentUser: DevIdentity | null;
   readonly baseUrls: RestClientBaseUrls;
@@ -248,8 +251,8 @@ class RestClientImpl implements RestClient {
     this.currentUser = currentUser;
   }
 
-  withUser(userName: string): RestClient {
-    const identity = mintDevJwt(userName);
+  withUser(userName: string, opts?: { isolated?: boolean }): RestClient {
+    const identity = mintDevJwt(userName, opts);
     return new RestClientImpl(
       {
         baseUrls: this.baseUrls,

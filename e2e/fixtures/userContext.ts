@@ -1,6 +1,7 @@
 import { createClient as createRedisClient } from 'redis';
 import type { Browser, BrowserContext, Page } from '@playwright/test';
 import { installFakeCamera, type FakeCameraOptions } from './fakeCamera';
+import { isolatedAs } from './runIdentity';
 
 /**
  * Canonical pre-seeded dev users. Each name corresponds to a `?as=<first>`
@@ -37,11 +38,24 @@ export interface CreateUserOptions {
   camera?: FakeCameraOptions;
   /** Skip waiting for the app shell to render (default false). */
   skipReadyWait?: boolean;
+  /** Run as the REAL shared dev identity (`dev-<as>`) instead of the
+   *  default per-run isolated one (`dev-e2e-<as>-<nonce>`). Only for
+   *  specs that genuinely need a shared identity's persistent state. */
+  knownIdentity?: boolean;
 }
 
 export interface UserHandle {
-  /** Friendly name (matches the ?as= param). */
+  /** Friendly base persona (the `as` the spec asked for, e.g. 'hank'). */
   as: string;
+  /** The effective `?as=` value in use (e.g. `e2e-hank-x3k9p2`). Use for
+   *  mid-spec page.goto() reloads that must keep the same identity. */
+  asParam: string;
+  /** Canonical subject the app minted (e.g. `dev-e2e-hank-x3k9p2`, or
+   *  `dev-hank` with knownIdentity). Use THIS wherever a spec needs a
+   *  userId — invite targets, redis keys, recording participants. */
+  userId: string;
+  /** Friendly display name the persona renders with (e.g. 'Hank Anderson'). */
+  displayName: string;
   /** The isolated browser context — destroy via dispose(). */
   context: BrowserContext;
   /** The single page open in this context. Tests should drive UI through here. */
@@ -49,6 +63,23 @@ export interface UserHandle {
   /** Tears down the context. Safe to call multiple times. */
   dispose: () => Promise<void>;
 }
+
+/** Friendly names the app's dev-auth mints for each base persona —
+ *  mirrors DEV_NAMES in frontend/src/hooks/useAuth.ts. */
+const DISPLAY_NAMES: Record<string, string> = {
+  alice: 'Alice Chen',
+  bob: 'Bob Martinez',
+  carol: 'Carol Johnson',
+  dave: 'Dave Williams',
+  eve: 'Eve Thompson',
+  frank: 'Frank Davis',
+  grace: 'Grace Wilson',
+  hank: 'Hank Anderson',
+};
+
+// Identity isolation policy — see fixtures/runIdentity.ts (single source
+// shared with identity.ts + dataSeeds so browser and WS/REST identities
+// resolve to the SAME per-run subject).
 
 const DEFAULT_BASE_URL =
   process.env.PLAYWRIGHT_BASE_URL ?? 'http://localhost:15174';
@@ -66,6 +97,13 @@ export async function createUser(
   const path = opts.path ?? '/';
   const label = opts.camera?.label ?? opts.as.toUpperCase();
 
+  // Identity resolution: known base personas default to ISOLATED per-run
+  // subjects; a caller-supplied custom string (not in KNOWN_USERS) is
+  // passed through untouched.
+  const effectiveAs = opts.knownIdentity ? opts.as : isolatedAs(opts.as);
+  const userId = `dev-${effectiveAs}`;
+  const displayName = DISPLAY_NAMES[opts.as] ?? opts.as;
+
   const context = await browser.newContext({
     // Each user gets isolated cookies + localStorage so they don't trample
     // each other's dev_identity sessionStorage / auth_id_token.
@@ -82,7 +120,7 @@ export async function createUser(
 
   const page = await context.newPage();
 
-  const url = buildUrl(baseUrl, path, opts.as);
+  const url = buildUrl(baseUrl, path, effectiveAs);
   await page.goto(url);
 
   if (!opts.skipReadyWait) {
@@ -91,6 +129,9 @@ export async function createUser(
 
   const handle: UserHandle = {
     as: opts.as,
+    asParam: effectiveAs,
+    userId,
+    displayName,
     context,
     page,
     dispose: async () => {

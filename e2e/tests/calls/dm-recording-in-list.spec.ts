@@ -112,7 +112,10 @@ test.describe('calls/dm-recording-in-list', () => {
         .then(() => true)
         .catch(() => false);
       if (!clickedViaUI) {
-        await hank.page.goto(`/recordings/${recordingId}?as=hank`);
+        // Keep the SAME (isolated) identity on the direct-URL fallback —
+        // a bare ?as=hank would re-mint the shared dev-hank subject and
+        // the participant-gated recording would 403.
+        await hank.page.goto(`/recordings/${recordingId}?as=${hank.asParam}`);
       }
       // RecordingPlayer renders a <video> once playbackToken resolves.
       await hank.page.waitForSelector('video', { timeout: 20_000 });

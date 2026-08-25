@@ -11,6 +11,7 @@
 
 import type { RestClient, Room } from '../clients/restClient';
 import { RestClientError } from '../clients/restClient';
+import { subFor } from './runIdentity';
 
 // ---------------------------------------------------------------------------
 // Users — mirrors mintDevJwt + KNOWN_USERS in fixtures/identity.ts +
@@ -27,11 +28,14 @@ export interface TestUser {
   userId: string;
 }
 
+// userIds derive from the run-identity policy (fixtures/runIdentity.ts):
+// isolated per-run subjects by default, the legacy shared dev ids under
+// E2E_KNOWN_IDENTITIES=1. Always equals mintDevJwt(key).sub.
 export const TEST_USERS: Record<TestUser['key'], TestUser> = {
-  hank: { key: 'hank', name: 'Hank Anderson', userId: 'dev-hank' },
-  carol: { key: 'carol', name: 'Carol Johnson', userId: 'dev-carol' },
-  bob: { key: 'bob', name: 'Bob Martinez', userId: 'dev-bob' },
-  alice: { key: 'alice', name: 'Alice Chen', userId: 'dev-alice' },
+  hank: { key: 'hank', name: 'Hank Anderson', userId: subFor('hank') },
+  carol: { key: 'carol', name: 'Carol Johnson', userId: subFor('carol') },
+  bob: { key: 'bob', name: 'Bob Martinez', userId: subFor('bob') },
+  alice: { key: 'alice', name: 'Alice Chen', userId: subFor('alice') },
 };
 
 // ---------------------------------------------------------------------------
