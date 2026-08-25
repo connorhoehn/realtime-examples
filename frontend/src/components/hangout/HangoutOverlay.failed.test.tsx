@@ -15,6 +15,8 @@ const onEndOuter = vi.fn();
 
 vi.mock('@connorhoehn/ui-components/video', () => ({
   CircularIconToggle: () => null,
+  SparklesIcon: () => null,
+  CallSettingsDialog: () => null,
   UserPlusIcon: () => null,
   CallWidget: ({ layoutComponent, dataAttrs }: { layoutComponent?: React.ReactNode; dataAttrs?: Record<string, string> }) =>
     React.createElement('div', dataAttrs, layoutComponent),
@@ -42,6 +44,7 @@ vi.mock('@connorhoehn/ui-components', () => ({
   // Mid-call invite surface (2026-08-23). Stubbed: these tests assert
   // overlay phase/banner behaviour, not the picker.
   InviteToCallDialog: () => null,
+  InviteCandidateList: () => null,
   IconButton: () => null,
   EmptyState: ({ title }: { title?: string }) => React.createElement('div', null, title ?? null),
   IconButton: () => null,

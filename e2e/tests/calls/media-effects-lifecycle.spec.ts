@@ -49,7 +49,6 @@ async function waitSpread(page: Page, sel: string, ok: (s: number) => boolean, w
 const GRAY = (s: number) => s < 8;
 const COLOR = (s: number) => s > 25;
 const REMOTE = '[data-testid="remote-tile"]';
-const LOCAL = '[data-testid="local-tile"]';
 
 function collectErrors(page: Page, sink: string[], tag: string) {
   page.on('pageerror', (e) => sink.push(`[${tag}] pageerror: ${String(e).slice(0, 200)}`));
@@ -138,6 +137,9 @@ test.describe('diag/media-effects-audit', () => {
       await pair.a.page.locator('[data-testid="media-effects-open"]').first().click();
       await pair.a.page.locator('[data-testid="effects-filter-bw"]').first().click();
       await waitSpread(pair.b.page, REMOTE, GRAY, 'bw before toggles');
+      // Close the settings modal — its backdrop (correctly) blocks the
+      // call controls while open.
+      await pair.a.page.keyboard.press('Escape');
 
       // Camera OFF → ON. Whatever the path (mute vs reacquire), the
       // filter must survive.
@@ -238,6 +240,8 @@ test.describe('diag/media-effects-audit', () => {
       await pair.a.page.locator('[data-testid="media-effects-open"]').first().click();
       await pair.a.page.locator('[data-testid="effects-filter-bw"]').first().click();
       await waitSpread(pair.b.page, REMOTE, GRAY, 'bw in call 1');
+      // Close the settings modal so the hang-up control is clickable.
+      await pair.a.page.keyboard.press('Escape');
 
       await hank.hangUp();
       await pair.a.page.waitForTimeout(2000);
@@ -273,7 +277,7 @@ test.describe('diag/media-effects-audit', () => {
       await hank.openHangout();
       await carol.acceptIncomingCall();
       await hank.waitForRemoteCount(1, 20_000);
-      await hank.invite(['dev-alice']);
+      await hank.invite([trio.c.userId]);
       await alice.acceptIncomingCall();
       await hank.waitForRemoteCount(2, 25_000);
       await carol.waitForRemoteCount(2, 25_000);

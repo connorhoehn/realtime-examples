@@ -268,7 +268,13 @@ export class Hangout {
   }
 
   get inviteDialog(): Locator {
-    return this.page.locator('[data-testid="invite-to-call-dialog"]');
+    // 2026-08-25: the invite surface moved into CallSettingsDialog's
+    // People tab (the invite trigger opens it there); the standalone
+    // InviteToCallDialog testid is kept for any legacy mounts. The
+    // candidate rows + confirm button keep their testids either way.
+    return this.page
+      .locator('[data-testid="invite-to-call-dialog"], [data-testid="call-settings-dialog"]')
+      .first();
   }
 
   /** One row per invitable person, keyed by userId. */

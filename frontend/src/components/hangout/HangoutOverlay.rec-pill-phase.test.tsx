@@ -13,6 +13,8 @@ import React from 'react';
 
 vi.mock('@connorhoehn/ui-components/video', () => ({
     CircularIconToggle: () => null,
+    SparklesIcon: () => null,
+    CallSettingsDialog: () => null,
     UserPlusIcon: () => null,
     CallWidget: ({ layoutComponent, dataAttrs }: { layoutComponent?: React.ReactNode; dataAttrs?: Record<string, string> }) =>
         React.createElement('div', dataAttrs, layoutComponent),
@@ -34,6 +36,7 @@ vi.mock('@connorhoehn/ui-components', () => ({
     // Mid-call invite surface (2026-08-23) — stubbed; these tests assert
     // REC-pill phase gating, not the picker.
     InviteToCallDialog: () => null,
+  InviteCandidateList: () => null,
     EmptyState: () => null,
     IconButton: () => null,
     Banner: ({ children, 'data-testid': testId }: { children?: React.ReactNode; 'data-testid'?: string }) =>

@@ -14,6 +14,7 @@ import type { ReactNode } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import {
+  CallSettingsDialog,
   CircularIconToggle,
   HangoutLayout,
   HangoutPreJoinShell,
@@ -441,38 +442,47 @@ function InCallBody({
         )}
       </div>
 
-      <div className="relative">
-        {effects && effectsOpen && (
-          <div
-            data-testid="media-effects-panel"
-            className="absolute inset-x-4 bottom-full z-30 mx-auto mb-2 max-w-xl rounded-xl shadow-xl"
-          >
-            <WrappedMediaEffectsTray controller={effects} compact />
-          </div>
-        )}
-        <MediaControlsBar
-          audioOn={audioOn}
-          videoOn={hangout.isCameraEnabled}
-          screenSharing={hangout.isScreenSharing}
-          onToggleAudio={handleToggleAudio}
-          onToggleVideo={handleToggleVideo}
-          onToggleScreenShare={handleToggleScreenShare}
-          onLeave={handleLeave}
-          extras={effects ? (
-            <CircularIconToggle
-              on={effectsOpen}
-              offTone="neutral"
-              size="md"
-              aria-label="Camera effects"
-              title="Camera effects"
-              iconOn={<SparklesIcon size={18} />}
-              iconOff={<SparklesIcon size={18} />}
-              data-testid="media-effects-open"
-              onClick={() => setEffectsOpen((v) => !v)}
-            />
-          ) : undefined}
+      {/* Centered split-layout settings dialog — live preview of the
+          PUBLISHED stream + the effects tray with real estate (the old
+          floating tray covered the tiles). Opening pre-warms MediaPipe
+          so the first selection doesn't hitch. */}
+      {effects && (
+        <CallSettingsDialog
+          open={effectsOpen}
+          onClose={() => setEffectsOpen(false)}
+          previewStream={
+            hangout.members.find((m) => m.isSelf)?.streams[0] ?? null
+          }
+          initialTab="effects"
+          effectsContent={<WrappedMediaEffectsTray controller={effects} />}
+          title={`Call settings — ${channelName}`}
         />
-      </div>
+      )}
+      <MediaControlsBar
+        audioOn={audioOn}
+        videoOn={hangout.isCameraEnabled}
+        screenSharing={hangout.isScreenSharing}
+        onToggleAudio={handleToggleAudio}
+        onToggleVideo={handleToggleVideo}
+        onToggleScreenShare={handleToggleScreenShare}
+        onLeave={handleLeave}
+        extras={effects ? (
+          <CircularIconToggle
+            on={effectsOpen}
+            offTone="neutral"
+            size="md"
+            aria-label="Camera effects"
+            title="Camera effects"
+            iconOn={<SparklesIcon size={18} />}
+            iconOff={<SparklesIcon size={18} />}
+            data-testid="media-effects-open"
+            onClick={() => {
+              if (!effectsOpen) effects.warmup?.('all');
+              setEffectsOpen((v) => !v);
+            }}
+          />
+        ) : undefined}
+      />
     </div>
   );
 }

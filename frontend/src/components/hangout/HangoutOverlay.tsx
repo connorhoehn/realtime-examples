@@ -15,6 +15,7 @@
 
 import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import {
+  CallSettingsDialog,
   CallWidget,
   CircularIconToggle,
   ExpandableCallWidget,
@@ -57,7 +58,7 @@ import {
   type SessionMember,
 } from '@connorhoehn/lvs-react';
 import type { RosterParticipant } from '@connorhoehn/ui-components/video';
-import { InviteToCallDialog, useToastOptional } from '@connorhoehn/ui-components';
+import { InviteCandidateList, useToastOptional } from '@connorhoehn/ui-components';
 import { useIdentityContext } from '../../contexts/IdentityContext';
 import { useMediaEffectsContextOptional } from '../../contexts/MediaEffectsContext';
 import { usePresenceContextOptional } from '../../contexts/PresenceContext';
@@ -1302,13 +1303,21 @@ function HangoutSessionBody({
     />
   );
 
-  // ── Camera effects tray (filters / background / face FX) ────────────
-  // Trigger mirrors inviteTrigger: same element into whichever chrome is
-  // active (docked CallWidget `controlsExtras`, expanded MediaControlsBar
-  // `extras`). The panel floats above the controls; selections take
-  // effect live via the outputTrack swap effect above. Hidden entirely
-  // when no MediaEffectsProvider is mounted (doc-panel tests etc.).
+  // ── Call settings dialog (People / camera effects) ───────────────────
+  // Both the add-people and effects triggers open ONE centered
+  // split-layout dialog (CallSettingsDialog: live self-preview on the
+  // left, tabbed People/Effects on the right) — the previous floating
+  // tray covered the docked widget's tiles and the invite modal was a
+  // separate cramped surface (operator feedback 2026-08-25). The
+  // preview renders the PUBLISHED stream (localMember.streams[0]), so
+  // what you see is exactly what peers get — filters included.
+  // Opening the effects tab pre-warms the MediaPipe models so the first
+  // selection doesn't hitch the call.
   const [effectsOpen, setEffectsOpen] = useState(false);
+  const openEffects = useCallback(() => {
+    effectsForSwap?.warmup?.('all');
+    setEffectsOpen(true);
+  }, [effectsForSwap]);
   const effectsTrigger = effectsForSwap ? (
     <CircularIconToggle
       on={effectsOpen}
@@ -1319,28 +1328,39 @@ function HangoutSessionBody({
       iconOn={<SparklesIcon size={18} />}
       iconOff={<SparklesIcon size={18} />}
       data-testid="media-effects-open"
-      onClick={() => setEffectsOpen((v) => !v)}
+      onClick={() => (effectsOpen ? setEffectsOpen(false) : openEffects())}
     />
   ) : null;
-  const effectsPanel = effectsForSwap && effectsOpen ? (
-    <div
-      data-testid="media-effects-panel"
-      className="pointer-events-auto absolute inset-x-2 bottom-2 z-30 mx-auto max-h-[70%] max-w-xl overflow-y-auto rounded-xl shadow-xl"
-    >
-      <WrappedMediaEffectsTray controller={effectsForSwap} compact />
-    </div>
-  ) : null;
 
-  const inviteDialog = (
-    <InviteToCallDialog
-      open={inviteOpen}
-      onClose={() => setInviteOpen(false)}
-      onInvite={handleInvite}
-      candidates={inviteCandidates}
-      lobbyLabel={lobbyName}
-      shareLink={isRoom && roomSlug
-        ? `${window.location.origin}/?joinRoom=${roomSlug}`
-        : undefined}
+  const settingsOpen = inviteOpen || effectsOpen;
+  const settingsDialog = (
+    <CallSettingsDialog
+      open={settingsOpen}
+      onClose={() => { setInviteOpen(false); setEffectsOpen(false); }}
+      previewStream={localMember?.streams[0] ?? null}
+      initialTab={effectsOpen ? 'effects' : 'people'}
+      effectsContent={effectsForSwap ? (
+        <WrappedMediaEffectsTray controller={effectsForSwap} />
+      ) : undefined}
+      peopleContent={(
+        <div className="flex flex-col gap-3">
+          <InviteCandidateList
+            candidates={inviteCandidates}
+            onInvite={handleInvite}
+            resetKey={settingsOpen}
+            data-testid="invite-to-call-dialog"
+          />
+          {isRoom && roomSlug && (
+            <div className="text-xs text-white/60">
+              Share link:{' '}
+              <span className="select-all font-mono">
+                {`${window.location.origin}/?joinRoom=${roomSlug}`}
+              </span>
+            </div>
+          )}
+        </div>
+      )}
+      title={lobbyName ? `Call settings — ${isRoom ? roomSlug : ringingLabel || lobbyName}` : 'Call settings'}
     />
   );
 
@@ -1370,8 +1390,7 @@ function HangoutSessionBody({
         }
       >
         {innerLayout}
-        {inviteDialog}
-        {effectsPanel}
+        {settingsDialog}
       </ExpandableCallWidget>
     );
   }
@@ -1421,8 +1440,7 @@ function HangoutSessionBody({
       // way to End Call.
       layoutComponent={
         <ErrorBoundary name="HangoutOverlay.layout">
-        {inviteDialog}
-        {effectsPanel}
+        {settingsDialog}
         <div className="relative flex h-full w-full">
           <div className="relative min-w-0 flex-1">
             <HangoutLayout
