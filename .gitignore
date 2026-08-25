@@ -181,3 +181,7 @@ coverage-tmp/
 .tilt-pipeline-images/
 # Compiled output of scripts/create-scenario.ts — run via tsx, not the .js.
 scripts/create-scenario.js
+# Vendored MediaPipe wasm+models for camera media effects (blur / face FX).
+# Populated by scripts/fetch-media-effects-assets.mjs (frontend predev);
+# binaries stay out of git.
+frontend/public/media-effects/

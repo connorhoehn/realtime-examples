@@ -20,12 +20,14 @@ import {
   ExpandableCallWidget,
   HangoutLayout,
   MediaControlsBar,
+  SparklesIcon,
   UserPlusIcon,
   type CallWidgetState,
   type CallWidgetParticipant,
   type CallWidgetMode,
   type HangoutLayoutParticipant,
 } from '@connorhoehn/ui-components/video';
+import { WrappedMediaEffectsTray } from '@connorhoehn/ui-components/integrations/realtime-modules';
 import { Banner, Button, IconButton } from '@connorhoehn/ui-components';
 import { useVideoCall } from '../../hooks/useVideoCall';
 import { useRecordingState } from '../../hooks/useRecordingState';
@@ -57,6 +59,7 @@ import {
 import type { RosterParticipant } from '@connorhoehn/ui-components/video';
 import { InviteToCallDialog, useToastOptional } from '@connorhoehn/ui-components';
 import { useIdentityContext } from '../../contexts/IdentityContext';
+import { useMediaEffectsContextOptional } from '../../contexts/MediaEffectsContext';
 import { usePresenceContextOptional } from '../../contexts/PresenceContext';
 import { useHangoutDomainOptional } from '../../providers/HangoutDomainProvider';
 import type { GatewayMessage } from '../../types/gateway';
@@ -215,6 +218,21 @@ function HangoutSession(props: HangoutSessionProps) {
     }
     return tok;
   }, []);
+  // Camera media effects (filters / background blur / face FX). The shared
+  // engine attaches to the raw camera track at publish time; when no effect
+  // is active attach() is identity — the publish path is byte-identical to
+  // pre-effects behavior (join-smoothness gate depends on that). Optional:
+  // the overlay also mounts in trees without the provider (tests), where
+  // the transform is a no-op passthrough. On unmount the pipeline is
+  // detached so the canvas track never outlives the call.
+  const effectsCtl = useMediaEffectsContextOptional();
+  const effectsCtlRef = useRef(effectsCtl);
+  useEffect(() => { effectsCtlRef.current = effectsCtl; }, [effectsCtl]);
+  const transformVideoTrack = useCallback(
+    (track: MediaStreamTrack) => effectsCtlRef.current?.attach(track) ?? track,
+    [],
+  );
+  useEffect(() => () => { effectsCtlRef.current?.detach(); }, []);
   return (
     <LVSHangoutSessionProvider
       opts={{
@@ -222,6 +240,7 @@ function HangoutSession(props: HangoutSessionProps) {
         userId,
         participantId,
         getAuthToken,
+        transformVideoTrack,
         // Audio-only: ~40-50% faster join (no camera permission/init, no
         // video codec negotiation, smaller SDP offer). Users can still
         // toggle camera on mid-call via Wave 6's enableCamera().
@@ -281,6 +300,30 @@ function HangoutSessionBody({
   // lvs-react >= 0.5.1. Older builds don't have it; the no-op fallback
   // means the tile simply falls back to the slow SFU-driven eviction.
   const evictMemberByUserId = hangoutResult?.evictMemberByUserId ?? (() => 0);
+  // lvs-react >= 0.6.0 — hot-swap the outgoing camera track (media effects).
+  const replaceLocalVideoTrack = hangoutResult?.replaceLocalVideoTrack
+    ?? (async () => false);
+
+  // ── Media-effects mid-call hot-swap ──────────────────────────────────
+  // The engine's outputTrack changes identity exactly when effects turn
+  // on (raw → canvas) or fully off (canvas → raw). Each identity change
+  // maps to ONE sender.replaceTrack — no renegotiation, remote peers just
+  // see the frames change. Join-time publishing already goes through
+  // transformVideoTrack (HangoutSession above), so on the first fire the
+  // published track usually === outputTrack and the swap is a no-op.
+  const effectsForSwap = useMediaEffectsContextOptional();
+  const lastSwappedTrackRef = useRef<MediaStreamTrack | null>(null);
+  useEffect(() => {
+    const track = effectsForSwap?.outputTrack ?? null;
+    if (!isJoined || !track) return;
+    if (lastSwappedTrackRef.current === track) return;
+    lastSwappedTrackRef.current = track;
+    void replaceLocalVideoTrack(track).then((ok: boolean) => {
+      if (!ok) {
+        console.warn('[media-effects] replaceLocalVideoTrack failed — remote peers keep the previous camera track');
+      }
+    });
+  }, [effectsForSwap?.outputTrack, isJoined, replaceLocalVideoTrack]);
 
   // `members` is the canonical SessionMember[] from lvs-react 0.5.0 — read
   // directly. Each member carries memberId, userId, isSelf, isOwner,
@@ -1259,6 +1302,35 @@ function HangoutSessionBody({
     />
   );
 
+  // ── Camera effects tray (filters / background / face FX) ────────────
+  // Trigger mirrors inviteTrigger: same element into whichever chrome is
+  // active (docked CallWidget `controlsExtras`, expanded MediaControlsBar
+  // `extras`). The panel floats above the controls; selections take
+  // effect live via the outputTrack swap effect above. Hidden entirely
+  // when no MediaEffectsProvider is mounted (doc-panel tests etc.).
+  const [effectsOpen, setEffectsOpen] = useState(false);
+  const effectsTrigger = effectsForSwap ? (
+    <CircularIconToggle
+      on={effectsOpen}
+      offTone="neutral"
+      size="md"
+      aria-label="Camera effects"
+      title="Camera effects"
+      iconOn={<SparklesIcon size={18} />}
+      iconOff={<SparklesIcon size={18} />}
+      data-testid="media-effects-open"
+      onClick={() => setEffectsOpen((v) => !v)}
+    />
+  ) : null;
+  const effectsPanel = effectsForSwap && effectsOpen ? (
+    <div
+      data-testid="media-effects-panel"
+      className="pointer-events-auto absolute inset-x-2 bottom-2 z-30 mx-auto max-h-[70%] max-w-xl overflow-y-auto rounded-xl shadow-xl"
+    >
+      <WrappedMediaEffectsTray controller={effectsForSwap} compact />
+    </div>
+  ) : null;
+
   const inviteDialog = (
     <InviteToCallDialog
       open={inviteOpen}
@@ -1293,12 +1365,13 @@ function HangoutSessionBody({
             onToggleVideo={handleToggleCamera}
             onToggleScreenShare={handleToggleScreenShare}
             onLeave={handleEnd}
-            extras={inviteTrigger}
+            extras={<>{inviteTrigger}{effectsTrigger}</>}
           />
         }
       >
         {innerLayout}
         {inviteDialog}
+        {effectsPanel}
       </ExpandableCallWidget>
     );
   }
@@ -1321,6 +1394,7 @@ function HangoutSessionBody({
       onToggleCamera={handleToggleCamera}
       onToggleScreenShare={handleToggleScreenShare}
       onOpenAddParticipant={() => setInviteOpen(true)}
+      controlsExtras={effectsTrigger}
       onMinimize={onToggleMinimize}
       minimized={minimized}
       onExpand={onClickExpand}
@@ -1348,6 +1422,7 @@ function HangoutSessionBody({
       layoutComponent={
         <ErrorBoundary name="HangoutOverlay.layout">
         {inviteDialog}
+        {effectsPanel}
         <div className="relative flex h-full w-full">
           <div className="relative min-w-0 flex-1">
             <HangoutLayout

@@ -19,6 +19,7 @@ import {
   type Participant as VideoGridParticipant,
 } from '@connorhoehn/ui-components/video';
 import { Button } from '../ui/Panel';
+import { useMediaEffectsContextOptional } from '../../contexts/MediaEffectsContext';
 
 interface VideoCallPanelProps {
   documentId: string;
@@ -239,6 +240,17 @@ export default function VideoCallPanel({
     error, hasActiveCall, startCall, joinCall, endCall,
   } = useVideoCall({ documentId, idToken, meta, updateMeta, sendMessage, displayName: userId });
 
+  // Shared camera-effects engine (same instance the hangout overlay uses).
+  // Read through a ref so the transform's identity stays stable — the
+  // provider opts feed useLVSHangout's lifecycle effect.
+  const effectsCtl = useMediaEffectsContextOptional();
+  const effectsCtlRef = useRef(effectsCtl);
+  useEffect(() => { effectsCtlRef.current = effectsCtl; }, [effectsCtl]);
+  const transformVideoTrack = useMemo(
+    () => (track: MediaStreamTrack) => effectsCtlRef.current?.attach(track) ?? track,
+    [],
+  );
+
   const prevCallStateRef = useRef(callState);
   useEffect(() => {
     if (prevCallStateRef.current === 'active' && callState === 'idle') {
@@ -280,8 +292,12 @@ export default function VideoCallPanel({
         {callState === 'active' && stageToken && participantId && callUserId && (
           // Mount the shared LVS session ONCE at this boundary so the grid,
           // screen-share tile, and controls all read the same session.
+          // transformVideoTrack: the shared media-effects engine processes
+          // the outgoing camera here too, so a filter chosen in the hangout
+          // overlay also applies to doc-editor calls. Identity passthrough
+          // when no effect is active (or no provider is mounted).
           <LVSHangoutSessionProvider
-            opts={{ stageToken, userId: callUserId, participantId }}
+            opts={{ stageToken, userId: callUserId, participantId, transformVideoTrack }}
           >
             <ActiveCallView onEndCall={endCall} />
           </LVSHangoutSessionProvider>

@@ -21,6 +21,7 @@ import { GatewayBridgeProvider } from '../contexts/GatewayBridgeContext';
 import { LVSProvider } from '@connorhoehn/lvs-react';
 import { ToastProvider } from '../components/shared/ToastProvider';
 import { ThemeProvider } from '../contexts/ThemeContext';
+import { MediaEffectsProvider } from '../contexts/MediaEffectsContext';
 import { JudgmentApiProvider } from '@connorhoehn/ui-components/pipelines';
 import { judgmentApi } from '../api/judgments';
 import { ErrorBoundary } from '../components/ErrorBoundary';
@@ -474,6 +475,9 @@ function GatewayDemo({
             baseUrl={import.meta.env.VITE_VIDEO_ENDPOINT || 'http://localhost:3901'}
             getAuthToken={() => ''}
           >
+          {/* One camera-effects engine for every call surface (green room
+              preview, in-call tray, publish path) — see MediaEffectsContext. */}
+          <MediaEffectsProvider>
           <ThemeProvider>
           <ToastProvider>
           <JudgmentApiProvider value={judgmentApi}>
@@ -741,6 +745,7 @@ function GatewayDemo({
           </JudgmentApiProvider>
           </ToastProvider>
           </ThemeProvider>
+          </MediaEffectsProvider>
           </LVSProvider>
         </ChatBridge>
         </PresenceBridge>

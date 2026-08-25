@@ -11,18 +11,21 @@
 // invite signaling. The user joins by URL, exactly as the LVS app does.
 
 import type { ReactNode } from 'react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import {
+  CircularIconToggle,
   HangoutLayout,
   HangoutPreJoinShell,
   HangoutRoomHeader,
   MediaControlsBar,
+  SparklesIcon,
   type HangoutLayoutParticipant,
   type HangoutPhase as ComposeHangoutPhase,
   type PreJoinReadyState,
   type PreJoinRosterEntry,
 } from '@connorhoehn/ui-components/video';
+import { WrappedMediaEffectsTray } from '@connorhoehn/ui-components/integrations/realtime-modules';
 import { Avatar } from '@connorhoehn/ui-components';
 import {
   LVSHangoutSessionProvider,
@@ -32,6 +35,7 @@ import {
 } from '@connorhoehn/lvs-react';
 
 import { useIdentityContext } from '../../../contexts/IdentityContext';
+import { useMediaEffectsContextOptional } from '../../../contexts/MediaEffectsContext';
 import { usePreJoinCamera } from '../../../hooks/usePreJoinCamera';
 import { useToast } from '../../shared/ToastProvider';
 import { channelReady, joinHangout, listChannels } from './gatewayApi';
@@ -137,6 +141,26 @@ export function HangoutRoom() {
 
   const cam = usePreJoinCamera(true);
 
+  // Camera effects in the green room: route the raw preview video track
+  // through the shared engine so the user sees exactly what will be
+  // published. attach() is identity while no effect is active — the
+  // preview stays the raw gUM stream and no canvas pipeline exists.
+  // Recomposes only when the engine's output identity changes
+  // (activate/deactivate), which is an intentional preview switch.
+  const effects = useMediaEffectsContextOptional();
+  const effectsOutputTrack = effects?.outputTrack ?? null;
+  const [previewStream, setPreviewStream] = useState<MediaStream | null>(null);
+  useEffect(() => {
+    const raw = cam.stream;
+    if (!raw) { setPreviewStream(null); return; }
+    const video = raw.getVideoTracks()[0];
+    if (!effects || !video) { setPreviewStream(raw); return; }
+    const out = effects.attach(video);
+    setPreviewStream(out === video
+      ? raw
+      : new MediaStream([out, ...raw.getAudioTracks()]));
+  }, [cam.stream, effects, effectsOutputTrack]);
+
   const [readyState, setReadyState] = useState<PreJoinReadyState>('empty');
   const [readyParticipants, setReadyParticipants] = useState<PreJoinRosterEntry[]>([]);
   const [readyLoading, setReadyLoading] = useState<boolean>(true);
@@ -200,7 +224,7 @@ export function HangoutRoom() {
     return (
       <HangoutPreJoinShell
         channelName={channelName || arn}
-        previewStream={cam.stream}
+        previewStream={previewStream}
         permission={cam.permission}
         permissionMessage={cam.errorMessage}
         audioEnabled={cam.audioEnabled}
@@ -214,6 +238,13 @@ export function HangoutRoom() {
         onJoin={handleJoin}
         onCancel={handleCancel}
         subtitleOverride={joinError ?? undefined}
+        effectsSlot={effects ? (
+          <WrappedMediaEffectsTray
+            controller={effects}
+            compact
+            data-testid="prejoin-media-effects"
+          />
+        ) : undefined}
       />
     );
   }
@@ -271,6 +302,17 @@ function InCall(props: InCallProps) {
     return r.token;
   }, [arn, identityUserId, identityDisplayName, identityIdToken]);
 
+  // Camera effects: publish through the shared engine (identity when no
+  // effect is active). Ref-read so the transform's identity is stable.
+  const effectsCtl = useMediaEffectsContextOptional();
+  const effectsCtlRef = useRef(effectsCtl);
+  useEffect(() => { effectsCtlRef.current = effectsCtl; }, [effectsCtl]);
+  const transformVideoTrack = useCallback(
+    (track: MediaStreamTrack) => effectsCtlRef.current?.attach(track) ?? track,
+    [],
+  );
+  useEffect(() => () => { effectsCtlRef.current?.detach(); }, []);
+
   return (
     <LVSHangoutSessionProvider
       opts={{
@@ -278,6 +320,7 @@ function InCall(props: InCallProps) {
         participantId: ticket.participantId,
         userId: identityUserId,
         getAuthToken,
+        transformVideoTrack,
       }}
     >
       <InCallBody {...props} />
@@ -292,6 +335,20 @@ function InCallBody({
   onLeave,
 }: InCallProps) {
   const hangout = useLVSHangoutShared();
+
+  // ── Camera effects: mid-call hot-swap + tray toggle ─────────────────
+  // Same contract as HangoutOverlay: each outputTrack identity change
+  // (effects on ↔ off) is one sender.replaceTrack, no renegotiation.
+  const effects = useMediaEffectsContextOptional();
+  const [effectsOpen, setEffectsOpen] = useState(false);
+  const lastSwappedTrackRef = useRef<MediaStreamTrack | null>(null);
+  useEffect(() => {
+    const track = effects?.outputTrack ?? null;
+    if (!hangout.isJoined || !track) return;
+    if (lastSwappedTrackRef.current === track) return;
+    lastSwappedTrackRef.current = track;
+    void hangout.replaceLocalVideoTrack?.(track);
+  }, [effects?.outputTrack, hangout.isJoined, hangout]);
 
   const [intentApplied, setIntentApplied] = useState(false);
   useEffect(() => {
@@ -384,15 +441,38 @@ function InCallBody({
         )}
       </div>
 
-      <MediaControlsBar
-        audioOn={audioOn}
-        videoOn={hangout.isCameraEnabled}
-        screenSharing={hangout.isScreenSharing}
-        onToggleAudio={handleToggleAudio}
-        onToggleVideo={handleToggleVideo}
-        onToggleScreenShare={handleToggleScreenShare}
-        onLeave={handleLeave}
-      />
+      <div className="relative">
+        {effects && effectsOpen && (
+          <div
+            data-testid="media-effects-panel"
+            className="absolute inset-x-4 bottom-full z-30 mx-auto mb-2 max-w-xl rounded-xl shadow-xl"
+          >
+            <WrappedMediaEffectsTray controller={effects} compact />
+          </div>
+        )}
+        <MediaControlsBar
+          audioOn={audioOn}
+          videoOn={hangout.isCameraEnabled}
+          screenSharing={hangout.isScreenSharing}
+          onToggleAudio={handleToggleAudio}
+          onToggleVideo={handleToggleVideo}
+          onToggleScreenShare={handleToggleScreenShare}
+          onLeave={handleLeave}
+          extras={effects ? (
+            <CircularIconToggle
+              on={effectsOpen}
+              offTone="neutral"
+              size="md"
+              aria-label="Camera effects"
+              title="Camera effects"
+              iconOn={<SparklesIcon size={18} />}
+              iconOff={<SparklesIcon size={18} />}
+              data-testid="media-effects-open"
+              onClick={() => setEffectsOpen((v) => !v)}
+            />
+          ) : undefined}
+        />
+      </div>
     </div>
   );
 }
