@@ -17,6 +17,21 @@
 
 const PATTERN = 'captions:*';
 
+/**
+ * WS channel names are capped at 50 chars (alnum/hyphen/underscore/colon)
+ * by the subscribe service's validator, and a raw channelArn is 62 chars
+ * with a slash. The WIRE channel is therefore `captions:<sha1(arn)[:24]>`
+ * — 33 chars, charset-safe. The frontend computes the SAME hash
+ * (frontend/src/lib/captionChannel.ts — keep in lockstep); the sidecar
+ * keeps publishing on the readable full-arn Redis channel.
+ */
+export function captionWsChannel(channelArn: string): string {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const { createHash } = require('crypto');
+  const hash = createHash('sha1').update(channelArn).digest('hex').slice(0, 24);
+  return `captions:${hash}`;
+}
+
 function resolveRedisUrl(override?: string): string {
   if (override) return override;
   if (process.env.REDIS_URL) return process.env.REDIS_URL;
@@ -55,10 +70,11 @@ export async function start({ messageRouter, redisUrl, logger, _redisFactory }: 
   await client.pSubscribe(PATTERN, (message: string, channel: string) => {
     try {
       const line = JSON.parse(message);
-      // The redis channel IS the WS channel — captions:<channelArn>.
-      messageRouter.sendToChannel(channel, {
+      const arn = channel.slice('captions:'.length);
+      const wsChannel = captionWsChannel(arn);
+      messageRouter.sendToChannel(wsChannel, {
         type: 'caption',
-        channel,
+        channel: wsChannel,
         data: line,
       });
     } catch (err: any) {

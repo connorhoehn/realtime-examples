@@ -557,7 +557,7 @@ k8s_yaml(helm(
         # validator already accepts room:* lobby messages, but the WS
         # session/connected frame only advertises services listed here, so
         # client introspection (capability negotiation) needs 'room' present.
-        'gateway.env.ENABLED_SERVICES=chat\\,presence\\,cursor\\,reaction\\,crdt\\,pipeline\\,call\\,room\\,activity\\,social\\,document-events\\,ingest',
+        'gateway.env.ENABLED_SERVICES=chat\\,presence\\,cursor\\,reaction\\,crdt\\,pipeline\\,call\\,room\\,activity\\,social\\,document-events\\,ingest\\,subscribe\\,fileupload\\,notification',
         # Lane 6 fix: flip presence-service reads to the CRDT registry as
         # the authoritative source (falls back to in-memory on miss).
         # WSG_PRESENCE_REGISTRY_ENABLED (chart default 'true') only turns

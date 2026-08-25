@@ -65,6 +65,7 @@ import {
 import type { RosterParticipant } from '@connorhoehn/ui-components/video';
 import { ChatPanel, InviteCandidateList, useToastOptional } from '@connorhoehn/ui-components';
 import { useChat as useCallChat } from '../../hooks/useChat';
+import { captionWsChannel } from '../../lib/captionChannel';
 import { useIdentityContext } from '../../contexts/IdentityContext';
 import { useMediaEffectsContextOptional } from '../../contexts/MediaEffectsContext';
 import { usePresenceContextOptional } from '../../contexts/PresenceContext';
@@ -378,6 +379,15 @@ function HangoutSessionBody({
   const captionArn = useMemo(() => {
     try { return stageToken ? decodeArn(stageToken) : null; } catch { return null; }
   }, [stageToken]);
+  // The WS channel is a hashed form of the arn (50-char channel-name cap
+  // in the subscribe service) — computed async via webcrypto.
+  const [captionChannel, setCaptionChannel] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    if (!captionArn) { setCaptionChannel(null); return undefined; }
+    void captionWsChannel(captionArn).then((ch) => { if (!cancelled) setCaptionChannel(ch); });
+    return () => { cancelled = true; };
+  }, [captionArn]);
   const sentCaptionIdsRef = useRef<Set<string>>(new Set());
   const memberNameByPid = useMemo(() => {
     const m = new Map<string, string>();
@@ -386,16 +396,31 @@ function HangoutSessionBody({
     }
     return m;
   }, [members]);
+  // The speaker id on caption frames is the SFU-side producer key, which
+  // is the WIRE participantId (memberId-swapped when the WHIP URL carried
+  // ?memberId=). The `participantId` PROP is the API-issued id and can
+  // differ — self-detection must use the members list's own self entry.
+  const selfWireIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const mem of members) {
+      if (mem.isSelf) {
+        if (mem.participantId) ids.add(mem.participantId);
+        if (mem.memberId) ids.add(mem.memberId);
+      }
+    }
+    if (participantId) ids.add(participantId);
+    return ids;
+  }, [members, participantId]);
 
   const toggleCaptions = useCallback(() => {
     const next = !captionsOn;
     setCaptionsOn(next);
     if (!next) setCaptionLines([]);
-    if (!captionArn) return;
+    if (!captionArn || !captionChannel) return;
     sendMessage({
       service: 'subscribe',
       action: next ? 'subscribe' : 'unsubscribe',
-      channel: `captions:${captionArn}`,
+      channel: captionChannel,
     });
     const apiBase = (import.meta as { env?: { VITE_PLATFORM_API_URL?: string } }).env?.VITE_PLATFORM_API_URL
       ?? 'http://localhost:13001';
@@ -407,11 +432,11 @@ function HangoutSessionBody({
       },
       body: JSON.stringify({ channelArn: captionArn, enabled: next }),
     }).catch(() => { /* tap orchestration is best-effort; toggle stays local */ });
-  }, [captionsOn, captionArn, sendMessage, captionsIdToken]);
+  }, [captionsOn, captionArn, captionChannel, sendMessage, captionsIdToken]);
 
   useEffect(() => {
-    if (!captionsOn || !onMessage || !captionArn) return undefined;
-    const chan = `captions:${captionArn}`;
+    if (!captionsOn || !onMessage || !captionChannel) return undefined;
+    const chan = captionChannel;
     return onMessage((msg) => {
       const m = msg as { type?: string; channel?: string; data?: Record<string, unknown> };
       if (m?.type !== 'caption' || m.channel !== chan) return;
@@ -430,12 +455,12 @@ function HangoutSessionBody({
       };
       setCaptionLines((prev) => [...prev.filter((l) => l.id !== id), line].slice(-50));
       // Speaker-side chat injection: only MY lines, only final, only once.
-      if (!line.interim && speakerId === participantId && !sentCaptionIdsRef.current.has(id)) {
+      if (!line.interim && selfWireIds.has(speakerId) && !sentCaptionIdsRef.current.has(id)) {
         sentCaptionIdsRef.current.add(id);
         callChat.send(text);
       }
     });
-  }, [captionsOn, onMessage, captionArn, memberNameByPid, participantId, callChat]);
+  }, [captionsOn, onMessage, captionChannel, memberNameByPid, selfWireIds, callChat]);
 
   const captionsTrigger = (
     <CircularIconToggle
@@ -1402,7 +1427,10 @@ function HangoutSessionBody({
             label={ringingLabel || 'user'}
           />
           {captionsOn && (
-            <div className="pointer-events-none absolute inset-x-2 bottom-2 z-20">
+            <div
+              className="pointer-events-none absolute inset-x-2 bottom-2 z-20"
+              data-cap-count={captionLines.length}
+            >
               <TranscriptOverlay lines={captionLines} />
             </div>
           )}
@@ -1610,6 +1638,14 @@ function HangoutSessionBody({
               show={isTargeted && remoteMembers.length === 0 && !calleeAccepted}
               label={ringingLabel || 'user'}
             />
+            {captionsOn && (
+              <div
+                className="pointer-events-none absolute inset-x-2 bottom-2 z-20"
+                data-cap-count={captionLines.length}
+              >
+                <TranscriptOverlay lines={captionLines} />
+              </div>
+            )}
             {/* An empty room used to get a full-bleed "Waiting for others
                 to join" card with the join URL. In the docked widget that
                 covered the tiles — text smeared over the user's own
