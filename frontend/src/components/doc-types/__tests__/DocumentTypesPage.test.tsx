@@ -4,11 +4,13 @@
 // wraps the wizard and the type list.  Exercises the complete interaction loop:
 // create → list → edit → delete (with confirmation modal).
 
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { render, screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { DocumentTypesPage } from '../DocumentTypesPage';
 import { STORAGE_KEY, loadTypes, persistTypes } from '../../../hooks/useDocumentTypes';
+import { _resetLocalToServerIdForTests } from '../../../lib/documentTypeApiAdapter';
+import { installMockDocumentTypesServer } from '../../../test-utils/mockDocumentTypesServer';
 import type { DocumentType } from '../../../types/documentType';
 
 // ---------------------------------------------------------------------------
@@ -44,6 +46,11 @@ async function completeSave(user: ReturnType<typeof userEvent.setup>) {
 
 beforeEach(() => {
   localStorage.clear();
+  _resetLocalToServerIdForTests();
+  // The remote-first hook fetches on mount — stub the API so these tests
+  // never touch a real server. localStorage seeds are migrated (uploaded)
+  // into the mock on first fetch, preserving the old seeding pattern.
+  installMockDocumentTypesServer();
 });
 
 // ---------------------------------------------------------------------------
@@ -90,7 +97,7 @@ describe('create flow', () => {
     await user.type(screen.getByTestId('name-input'), 'Sprint Planning');
     await completeSave(user);
 
-    expect(screen.getByText('Sprint Planning')).toBeInTheDocument();
+    expect(await screen.findByText('Sprint Planning')).toBeInTheDocument();
   });
 
   it('persists the new type to localStorage', async () => {
@@ -100,7 +107,7 @@ describe('create flow', () => {
     await user.type(screen.getByTestId('name-input'), 'Persisted');
     await completeSave(user);
 
-    expect(loadTypes()).toHaveLength(1);
+    await waitFor(() => expect(loadTypes()).toHaveLength(1));
     expect(loadTypes()[0].name).toBe('Persisted');
   });
 
@@ -111,7 +118,7 @@ describe('create flow', () => {
     await user.type(screen.getByTestId('name-input'), 'New Doc');
     await completeSave(user);
 
-    expect(screen.getByTestId('save-message')).toHaveTextContent('"New Doc" created');
+    expect(await screen.findByTestId('save-message')).toHaveTextContent('"New Doc" created');
   });
 
   it('returns to idle mode (wizard closes) after save', async () => {
@@ -121,7 +128,7 @@ describe('create flow', () => {
     await user.type(screen.getByTestId('name-input'), 'Done');
     await completeSave(user);
 
-    expect(screen.queryByTestId('name-input')).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByTestId('name-input')).not.toBeInTheDocument());
     expect(screen.getByTestId('idle-panel')).toBeInTheDocument();
   });
 
@@ -143,12 +150,55 @@ describe('create flow', () => {
       await user.click(screen.getByTestId('create-type-btn'));
       await user.type(screen.getByTestId('name-input'), name);
       await completeSave(user);
+      // Wait for the write-through save to settle before the next round.
+      await waitFor(() => expect(screen.queryByTestId('name-input')).not.toBeInTheDocument());
     }
 
     expect(screen.getByText('Alpha')).toBeInTheDocument();
     expect(screen.getByText('Beta')).toBeInTheDocument();
     expect(screen.getByText('Gamma')).toBeInTheDocument();
     expect(loadTypes()).toHaveLength(3);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Write-through failure surfacing — no silent "saved"
+// ---------------------------------------------------------------------------
+
+describe('save failure surfacing', () => {
+  it('a server 4xx renders a red failure banner, keeps the wizard open, and saves NOTHING', async () => {
+    // Override the default mock: POST rejects.
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') return { ok: false, status: 400, json: async () => ({}) };
+      return { ok: true, status: 200, json: async () => ({ items: [] }) };
+    }));
+
+    const user = userEvent.setup();
+    render(<DocumentTypesPage />);
+    await user.click(screen.getByTestId('create-type-btn'));
+    await user.type(screen.getByTestId('name-input'), 'Doomed');
+    await completeSave(user);
+
+    const banner = await screen.findByTestId('save-message');
+    expect(banner).toHaveTextContent(/NOT saved/i);
+    // Wizard is still open (step 3 — the save button remains visible).
+    expect(screen.getByTestId('wizard-next')).toBeInTheDocument();
+    // And nothing hit the cache.
+    expect(loadTypes()).toHaveLength(0);
+  });
+
+  it('a network failure saves locally but says "offline", never plain "created"', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('ECONNREFUSED'); }));
+
+    const user = userEvent.setup();
+    render(<DocumentTypesPage />);
+    await user.click(screen.getByTestId('create-type-btn'));
+    await user.type(screen.getByTestId('name-input'), 'Offline Type');
+    await completeSave(user);
+
+    const banner = await screen.findByTestId('save-message');
+    expect(banner).toHaveTextContent(/offline/i);
+    expect(loadTypes().map(t => t.name)).toContain('Offline Type');
   });
 });
 
@@ -231,7 +281,7 @@ describe('edit flow', () => {
     await user.type(nameInput, 'New Name');
     await completeSave(user);
 
-    expect(screen.getByText('New Name')).toBeInTheDocument();
+    expect(await screen.findByText('New Name')).toBeInTheDocument();
     expect(screen.queryByText('Old Name')).not.toBeInTheDocument();
   });
 
@@ -248,7 +298,7 @@ describe('edit flow', () => {
     await user.type(nameInput, 'Updated');
     await completeSave(user);
 
-    expect(screen.getByTestId('save-message')).toHaveTextContent('"Updated" updated');
+    expect(await screen.findByTestId('save-message')).toHaveTextContent('"Updated" updated');
   });
 
   it('persists edits to localStorage', async () => {
@@ -264,8 +314,7 @@ describe('edit flow', () => {
     await user.type(nameInput, 'After');
     await completeSave(user);
 
-    const stored = loadTypes();
-    expect(stored[0].name).toBe('After');
+    await waitFor(() => expect(loadTypes()[0]?.name).toBe('After'));
   });
 
   it('edit save returns to idle panel', async () => {
@@ -279,7 +328,7 @@ describe('edit flow', () => {
     await user.click(screen.getByTestId('wizard-next'));
     await user.click(screen.getByTestId('wizard-next'));
 
-    expect(screen.getByTestId('idle-panel')).toBeInTheDocument();
+    expect(await screen.findByTestId('idle-panel')).toBeInTheDocument();
     expect(screen.queryByTestId('name-input')).not.toBeInTheDocument();
   });
 
@@ -325,7 +374,7 @@ describe('delete flow', () => {
     await user.click(screen.getByTestId(`delete-type-${type.id}`));
     await user.click(screen.getByTestId('confirm-delete'));
 
-    expect(screen.queryByText('GoneType')).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText('GoneType')).not.toBeInTheDocument());
     expect(screen.queryByTestId('delete-modal')).not.toBeInTheDocument();
   });
 
@@ -338,7 +387,7 @@ describe('delete flow', () => {
     await user.click(screen.getByTestId(`delete-type-${type.id}`));
     await user.click(screen.getByTestId('confirm-delete'));
 
-    expect(loadTypes()).toHaveLength(0);
+    await waitFor(() => expect(loadTypes()).toHaveLength(0));
   });
 
   it('cancelling the modal keeps the type in the list', async () => {
@@ -384,7 +433,7 @@ describe('delete flow', () => {
     await user.click(screen.getByTestId(`delete-type-${type.id}`));
     await user.click(screen.getByTestId('confirm-delete'));
 
-    expect(screen.getByTestId('idle-panel')).toBeInTheDocument();
+    expect(await screen.findByTestId('idle-panel')).toBeInTheDocument();
     expect(screen.queryByTestId('name-input')).not.toBeInTheDocument();
   });
 
@@ -398,8 +447,8 @@ describe('delete flow', () => {
     await user.click(screen.getByTestId(`delete-type-${remove.id}`));
     await user.click(screen.getByTestId('confirm-delete'));
 
+    await waitFor(() => expect(screen.queryByText('RemoveMe')).not.toBeInTheDocument());
     expect(screen.getByText('KeepMe')).toBeInTheDocument();
-    expect(screen.queryByText('RemoveMe')).not.toBeInTheDocument();
     expect(loadTypes()).toHaveLength(1);
     expect(loadTypes()[0].name).toBe('KeepMe');
   });

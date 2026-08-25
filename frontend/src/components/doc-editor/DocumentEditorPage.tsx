@@ -15,7 +15,7 @@ import { useDocumentReviews } from '../../hooks/useDocumentReviews';
 import { useDocumentItems } from '../../hooks/useDocumentItems';
 import { useIdentityContext } from '../../contexts/IdentityContext';
 import { useVersionHistory } from '../../hooks/useVersionHistory';
-import { loadTypes } from '../../hooks/useDocumentTypes';
+import { loadTypes, refreshTypesFromServer } from '../../hooks/useDocumentTypes';
 import { useMyMentionsAndTasks } from '../../hooks/useMyMentionsAndTasks';
 import { useVideoSessions } from '../../hooks/useVideoSessions';
 import { useDocumentActions } from './useDocumentActions';
@@ -546,54 +546,71 @@ export default function DocumentEditorPage({
   // Looks up the user-defined DocumentType by name (passed via URL ?type=),
   // then creates one Y.js section per field definition.
   // Guard: wait for sync, check Y.js templateApplied flag to survive HMR.
+  // Remote-first: the local cache is tried first (it was just refreshed by
+  // the NewDocumentModal flow), but a cold browser landing directly on an
+  // editor URL falls through to a server fetch before giving up.
   useEffect(() => {
     if (!synced || !documentType || !ydoc) return;
 
-    const yMeta = ydoc.getMap('meta');
-    if (yMeta.get('templateApplied')) return;
+    let cancelled = false;
 
-    const ySections = ydoc.getArray('sections');
-    if (ySections.length > 0) return;
-
-    const docTypes = loadTypes();
-    const dt = docTypes.find(t => t.name === documentType);
-    if (!dt) return;
-
-    ydoc.transact(() => {
-      yMeta.set('templateApplied', true);
-    });
-
-    // Map SectionType (tasks, rich-text, decisions, checklist) → legacy Section.type
-    const legacyType = (st: string): 'tasks' | 'decisions' | 'notes' | 'summary' | 'custom' => {
-      if (st === 'tasks')     return 'tasks';
-      if (st === 'decisions') return 'decisions';
-      return 'notes';
+    const resolveType = async () => {
+      const cached = loadTypes().find(t => t.name === documentType);
+      if (cached) return cached;
+      const remote = await refreshTypesFromServer();
+      if (!remote.ok) return undefined;
+      return remote.types.find(t => t.name === documentType);
     };
 
-    updateMeta({
-      id: documentId,
-      title: meta?.title || dt.name,
-      sourceType: 'notes',
-      sourceId: '',
-      createdBy: userId,
-      createdByName: displayName,
-      createdAt: new Date().toISOString(),
-      aiModel: '',
-      status: 'draft',
-      documentType: dt.name,
-    });
+    void (async () => {
+      const dt = await resolveType();
+      if (cancelled || !dt) return;
 
-    for (const field of dt.fields) {
-      addSection({
-        id: crypto.randomUUID(),
-        type: legacyType(field.sectionType),
-        sectionType: field.sectionType,
-        title: field.name,
-        collapsed: field.defaultCollapsed,
-        placeholder: field.placeholder || undefined,
-        items: [],
+      // Re-check the guards — sync may have delivered sections while the
+      // fetch was in flight, and another tab may have applied the template.
+      const yMeta = ydoc.getMap('meta');
+      if (yMeta.get('templateApplied')) return;
+      const ySections = ydoc.getArray('sections');
+      if (ySections.length > 0) return;
+
+      ydoc.transact(() => {
+        yMeta.set('templateApplied', true);
       });
-    }
+
+      // Map SectionType (tasks, rich-text, decisions, checklist) → legacy Section.type
+      const legacyType = (st: string): 'tasks' | 'decisions' | 'notes' | 'summary' | 'custom' => {
+        if (st === 'tasks')     return 'tasks';
+        if (st === 'decisions') return 'decisions';
+        return 'notes';
+      };
+
+      updateMeta({
+        id: documentId,
+        title: meta?.title || dt.name,
+        sourceType: 'notes',
+        sourceId: '',
+        createdBy: userId,
+        createdByName: displayName,
+        createdAt: new Date().toISOString(),
+        aiModel: '',
+        status: 'draft',
+        documentType: dt.name,
+      });
+
+      for (const field of dt.fields) {
+        addSection({
+          id: crypto.randomUUID(),
+          type: legacyType(field.sectionType),
+          sectionType: field.sectionType,
+          title: field.name,
+          collapsed: field.defaultCollapsed,
+          placeholder: field.placeholder || undefined,
+          items: [],
+        });
+      }
+    })();
+
+    return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [synced, documentType, ydoc]);
 

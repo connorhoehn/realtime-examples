@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { mockDocumentTypesApi } from './helpers/documentTypes';
 
 // ----------------------------------------------------------------------------
 // E2E: /document-types — doc-type wizard end-to-end
@@ -87,6 +88,10 @@ async function getFieldUuids(page: Page): Promise<string[]> {
 test.describe('Document Types E2E', () => {
   test.beforeEach(async ({ page }) => {
     tolerateBackendErrors(page);
+    // Remote-first: the page reads/writes /api/document-types. A private
+    // empty mock keeps the absolute-count and empty-state assertions honest
+    // instead of reflecting the shared dev-stack table.
+    await mockDocumentTypesApi(page);
     await clearTypesStorage(page);
   });
 

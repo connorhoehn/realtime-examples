@@ -1,12 +1,15 @@
 // frontend/src/components/doc-editor/NewDocumentModal.tsx
 //
-// Modal for creating a new document. The type picker is driven by user-defined
-// document types from the wizard (stored in localStorage). If no types exist
-// yet, an empty-state prompt guides the user to create one first.
+// Modal for creating a new document. The type picker is driven by document
+// types from the SERVER (`/api/document-types`) via the remote-first
+// useDocumentTypes hook; localStorage is only the hook's offline cache. The
+// empty-state prompt therefore means "the server has no types" — never "this
+// browser's localStorage happens to be cold", which is the bug that used to
+// blank this picker after any browser-state loss.
 
 import { useState, useEffect, useRef } from 'react';
-import { loadTypes } from '../../hooks/useDocumentTypes';
-import type { DocumentType } from '../../types/documentType';
+import { useDocumentTypes } from '../../hooks/useDocumentTypes';
+import { useOptionalIdentity } from '../../contexts/IdentityContext';
 import Modal from '../shared/Modal';
 
 // ---------------------------------------------------------------------------
@@ -24,24 +27,37 @@ export interface NewDocumentModalProps {
 // ---------------------------------------------------------------------------
 
 export default function NewDocumentModal({ open, onClose, onCreate }: NewDocumentModalProps) {
-  const [types, setTypes] = useState<DocumentType[]>([]);
+  const identity = useOptionalIdentity();
+  const { types, loading, source, error, refresh } = useDocumentTypes({ idToken: identity?.idToken });
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const titleRef = useRef<HTMLInputElement>(null);
 
-  // Reload types from localStorage each time the modal opens
+  // Re-fetch from the server + reset the form each time the modal opens.
   useEffect(() => {
     if (!open) return;
-    const loaded = loadTypes();
-    setTypes(loaded);
-    setSelectedId(loaded[0]?.id ?? null);
+    void refresh();
     setTitle('');
     setDescription('');
     setTimeout(() => titleRef.current?.focus(), 50);
-  }, [open]);
+  }, [open, refresh]);
+
+  // Keep a valid selection as the list arrives/changes.
+  useEffect(() => {
+    if (types.length === 0) {
+      setSelectedId(null);
+    } else if (!selectedId || !types.some(t => t.id === selectedId)) {
+      setSelectedId(types[0].id);
+    }
+  }, [types, selectedId]);
 
   if (!open) return null;
+
+  const showLoading = loading && types.length === 0;
+  // A fetch failure with nothing cached is NOT "no types" — say so.
+  const showUnreachable = !loading && types.length === 0 && source === 'cache';
+  const showEmpty = !loading && types.length === 0 && source === 'remote';
 
   const selected = types.find(t => t.id === selectedId);
 
@@ -89,13 +105,55 @@ export default function NewDocumentModal({ open, onClose, onCreate }: NewDocumen
         {/* Scrollable body */}
         <div style={{ flex: '1 1 auto', overflowY: 'auto', padding: '0 24px', minHeight: 0 }}>
 
-          {/* ── No types defined yet ── */}
-          {types.length === 0 ? (
-            <div style={{
-              textAlign: 'center', padding: '32px 16px',
-              border: '1px dashed #d1d5db', borderRadius: 8, marginBottom: 20,
-              color: '#64748b',
-            }}>
+          {/* ── Loading (first fetch, nothing cached) ── */}
+          {showLoading && (
+            <div
+              data-testid="doc-types-loading"
+              style={{ textAlign: 'center', padding: '40px 16px', color: '#94a3b8', fontSize: 13 }}
+            >
+              Loading document types…
+            </div>
+          )}
+
+          {/* ── Server unreachable and no offline cache ── */}
+          {showUnreachable && (
+            <div
+              data-testid="doc-types-unreachable"
+              style={{
+                textAlign: 'center', padding: '32px 16px',
+                border: '1px dashed #fca5a5', borderRadius: 8, marginBottom: 20,
+                color: '#64748b',
+              }}
+            >
+              <div style={{ fontSize: 40, marginBottom: 12 }}>⚠️</div>
+              <div style={{ fontSize: 15, fontWeight: 600, marginBottom: 8, color: '#b91c1c' }}>
+                Couldn't load document types
+              </div>
+              <div style={{ fontSize: 13, color: '#94a3b8', maxWidth: 340, margin: '0 auto 16px' }}>
+                The server didn't answer ({error ?? 'network error'}), and nothing is cached locally.
+              </div>
+              <button
+                onClick={() => { void refresh(); }}
+                style={{
+                  padding: '8px 20px', fontSize: 13, fontWeight: 600,
+                  background: '#646cff', color: '#fff', border: 'none',
+                  borderRadius: 7, cursor: 'pointer', fontFamily: 'inherit',
+                }}
+              >
+                Retry
+              </button>
+            </div>
+          )}
+
+          {/* ── Server confirmed: no types defined yet ── */}
+          {showEmpty && (
+            <div
+              data-testid="doc-types-empty"
+              style={{
+                textAlign: 'center', padding: '32px 16px',
+                border: '1px dashed #d1d5db', borderRadius: 8, marginBottom: 20,
+                color: '#64748b',
+              }}>
               <div style={{ fontSize: 40, marginBottom: 12 }}>📋</div>
               <div style={{ fontSize: 15, fontWeight: 600, marginBottom: 8, color: '#374151' }}>
                 No document types defined yet
@@ -103,6 +161,10 @@ export default function NewDocumentModal({ open, onClose, onCreate }: NewDocumen
               <div style={{ fontSize: 13, color: '#94a3b8', maxWidth: 320, margin: '0 auto 16px' }}>
                 Document types define the sections and structure of your documents.
                 Create one first in <strong>☰ → Document Types</strong>.
+              </div>
+              <div style={{ fontSize: 11, color: '#cbd5e1', maxWidth: 340, margin: '0 auto 16px' }}>
+                Dev stack: <code>node scripts/seed-document-types.mjs</code> re-seeds the starter
+                types after a database wipe.
               </div>
               <button
                 onClick={onClose}
@@ -115,7 +177,9 @@ export default function NewDocumentModal({ open, onClose, onCreate }: NewDocumen
                 Close
               </button>
             </div>
-          ) : (
+          )}
+
+          {types.length > 0 && (
             <>
               {/* Type picker */}
               <div style={{ marginBottom: 20 }}>

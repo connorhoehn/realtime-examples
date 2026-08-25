@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { mockDocumentTypesApi } from './helpers/documentTypes';
 
 // ----------------------------------------------------------------------------
 // E2E: Document creation modal flow (`/documents`)
@@ -82,6 +83,12 @@ function makeSeedType(over: Partial<SeedDocType> = {}): SeedDocType {
 // runs. This avoids a race where loadTypes() reads an empty store before our
 // page.evaluate() seeding completes.
 async function seedDocTypes(page: Page, types: SeedDocType[]): Promise<void> {
+  // Remote-first: the picker reads /api/document-types, so give this page a
+  // private mock server (starts empty; the localStorage seeds below surface
+  // through the hook's cache-only migration, ids preserved via editorSchema).
+  // Without this the spec would read the SHARED dev-stack table and every
+  // absolute count/testid assertion would be at the mercy of other runs.
+  await mockDocumentTypesApi(page);
   await page.addInitScript(
     ({ key, payload }) => {
       try {
@@ -95,6 +102,7 @@ async function seedDocTypes(page: Page, types: SeedDocType[]): Promise<void> {
 }
 
 async function clearDocTypes(page: Page): Promise<void> {
+  await mockDocumentTypesApi(page); // empty mock server — "no types" means it
   await page.addInitScript((key) => {
     try {
       localStorage.removeItem(key);

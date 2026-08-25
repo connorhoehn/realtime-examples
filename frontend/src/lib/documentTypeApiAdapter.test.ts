@@ -17,7 +17,11 @@ import {
   syncDocumentTypeCreate,
   syncDocumentTypeUpdate,
   syncDocumentTypeDelete,
+  hydrateServerDocumentType,
+  fetchDocumentTypesFromServer,
+  isRejection,
   _resetLocalToServerIdForTests,
+  type ApiDocumentTypeItem,
 } from './documentTypeApiAdapter';
 import type { DocumentType } from '../types/documentType';
 
@@ -69,6 +73,108 @@ describe('translateForApi', () => {
   it('forwards placeholder as helpText', () => {
     const out = translateForApi(makeLocalType());
     expect(out.fields[0].helpText).toBe('short title');
+  });
+
+  it('carries the FULL local shape as editorSchema (lossless round-trip)', () => {
+    const local = makeLocalType();
+    const out = translateForApi(local);
+    expect(out.editorSchema).toEqual(local);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// hydrateServerDocumentType — the remote-first read path
+// ---------------------------------------------------------------------------
+
+function makeServerItem(over: Partial<ApiDocumentTypeItem> = {}): ApiDocumentTypeItem {
+  return {
+    typeId: 'srv-1',
+    name: 'Meeting Notes',
+    description: 'Seeded',
+    icon: '📝',
+    fields: [
+      { fieldId: 'sf-1', name: 'Title', fieldType: 'text', required: true, helpText: 'hint' },
+      { fieldId: 'sf-2', name: 'Summary', fieldType: 'long_text' },
+    ],
+    createdAt: '2026-08-01T00:00:00Z',
+    updatedAt: '2026-08-02T00:00:00Z',
+    ...over,
+  };
+}
+
+describe('hydrateServerDocumentType', () => {
+  it('prefers a valid editorSchema verbatim, preserving the ORIGINAL local id', () => {
+    const localShape = makeLocalType('original-local-id');
+    const dt = hydrateServerDocumentType(makeServerItem({ editorSchema: localShape, name: 'Renamed on server' }));
+    expect(dt.id).toBe('original-local-id');       // id survives the round-trip
+    expect(dt.name).toBe('Renamed on server');     // server metadata wins
+    expect(dt.fields).toEqual(localShape.fields);  // sections intact
+  });
+
+  it('registers the editorSchema id → server typeId mapping so updates hit the right row', async () => {
+    const localShape = makeLocalType('mapped-local-id');
+    hydrateServerDocumentType(makeServerItem({ typeId: 'srv-map', editorSchema: localShape }));
+
+    const putMock = vi.fn().mockResolvedValue({ ok: true });
+    vi.stubGlobal('fetch', putMock);
+    await syncDocumentTypeUpdate(makeLocalType('mapped-local-id'), 'token');
+    expect(putMock.mock.calls[0][0]).toMatch(/\/api\/document-types\/srv-map$/);
+    expect((putMock.mock.calls[0][1] as RequestInit).method).toBe('PUT');
+  });
+
+  it('derives a section-based type from server fields when editorSchema is absent', () => {
+    const dt = hydrateServerDocumentType(makeServerItem());
+    expect(dt.id).toBe('srv-1');
+    expect(dt.name).toBe('Meeting Notes');
+    expect(dt.fields).toHaveLength(2);
+    expect(dt.fields[0]).toMatchObject({ id: 'sf-1', name: 'Title', sectionType: 'text', required: true, placeholder: 'hint' });
+    expect(dt.fields[1]).toMatchObject({ id: 'sf-2', sectionType: 'rich-text' }); // long_text → rich-text
+  });
+
+  it('ignores a malformed editorSchema and falls back to derivation', () => {
+    const dt = hydrateServerDocumentType(makeServerItem({ editorSchema: { garbage: true } }));
+    expect(dt.id).toBe('srv-1');
+    expect(dt.fields).toHaveLength(2);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// fetchDocumentTypesFromServer
+// ---------------------------------------------------------------------------
+
+describe('fetchDocumentTypesFromServer', () => {
+  it('GETs the list and hydrates every item', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ items: [makeServerItem(), makeServerItem({ typeId: 'srv-2', name: 'Design Doc' })] }),
+    }));
+    const res = await fetchDocumentTypesFromServer('tok');
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.types.map(t => t.name)).toEqual(['Meeting Notes', 'Design Doc']);
+    }
+  });
+
+  it('returns ok=false on HTTP failure and on network failure — never throws', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 503 }));
+    expect((await fetchDocumentTypesFromServer()).ok).toBe(false);
+
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('ECONNREFUSED')));
+    expect((await fetchDocumentTypesFromServer()).ok).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// isRejection — 4xx means "the server said no", not "the server was away"
+// ---------------------------------------------------------------------------
+
+describe('isRejection', () => {
+  it('true only for 4xx sync failures', () => {
+    expect(isRejection({ ok: false, status: 400, error: 'x' })).toBe(true);
+    expect(isRejection({ ok: false, status: 422, error: 'x' })).toBe(true);
+    expect(isRejection({ ok: false, status: 500, error: 'x' })).toBe(false);
+    expect(isRejection({ ok: false, error: 'network down' })).toBe(false);
+    expect(isRejection({ ok: true })).toBe(false);
   });
 });
 

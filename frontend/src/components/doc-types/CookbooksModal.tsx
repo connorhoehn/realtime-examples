@@ -16,12 +16,14 @@ import {
   type DocumentTypeCookbook,
 } from './cookbooks';
 import type { DocumentType } from '../../types/documentType';
+import type { SaveOutcome } from '../../hooks/useDocumentTypes';
 
 interface CookbooksModalProps {
   open: boolean;
   onClose: () => void;
   onCreated: (typeId: string) => void;
-  createType: (data: Omit<DocumentType, 'id' | 'createdAt' | 'updatedAt'>) => DocumentType;
+  /** Write-through create from useDocumentTypes — server first, may reject. */
+  createType: (data: Omit<DocumentType, 'id' | 'createdAt' | 'updatedAt'>) => Promise<SaveOutcome>;
 }
 
 // ---------------------------------------------------------------------------
@@ -105,12 +107,14 @@ export default function CookbooksModal({
 }: CookbooksModalProps) {
   const [search, setSearch] = useState('');
   const [activeCategory, setActiveCategory] = useState<CookbookCategory | 'All'>('All');
+  const [installError, setInstallError] = useState<string | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (open) {
       setSearch('');
       setActiveCategory('All');
+      setInstallError(null);
       setTimeout(() => searchRef.current?.focus(), 30);
     }
   }, [open]);
@@ -132,11 +136,17 @@ export default function CookbooksModal({
     return results;
   }, [search, activeCategory]);
 
-  const handlePick = (cookbook: DocumentTypeCookbook) => {
+  const handlePick = async (cookbook: DocumentTypeCookbook) => {
+    setInstallError(null);
     const data = cookbook.build();
-    const created = createType(data);
+    const outcome = await createType(data);
+    if (outcome.status === 'rejected') {
+      // Nothing was saved — keep the modal open and say so.
+      setInstallError(`"${data.name}" was not installed — server rejected it (${outcome.error})`);
+      return;
+    }
     onClose();
-    onCreated(created.id);
+    onCreated(outcome.type.id);
   };
 
   const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -158,6 +168,19 @@ export default function CookbooksModal({
       <div style={{ fontSize: 13, color: colors.textSecondary, marginBottom: 12 }}>
         Install a prebuilt document type. You can customize the fields after installing.
       </div>
+
+      {installError && (
+        <div
+          data-testid="cookbook-install-error"
+          style={{
+            fontSize: 12, fontWeight: 500, color: '#b91c1c',
+            background: '#fef2f2', border: '1px solid #fecaca',
+            borderRadius: 6, padding: '8px 12px', marginBottom: 12,
+          }}
+        >
+          ✗ {installError}
+        </div>
+      )}
 
       {/* Category pills */}
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 10 }}>

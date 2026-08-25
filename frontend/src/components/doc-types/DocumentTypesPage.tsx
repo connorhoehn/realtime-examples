@@ -6,7 +6,7 @@
 // State machine: idle → create → idle  |  idle → edit → idle
 // Delete flows through a confirmation modal.
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { DocumentTypeWizard } from './DocumentTypeWizard';
 import { useDocumentTypes } from '../../hooks/useDocumentTypes';
 import type { DocumentType } from '../../types/documentType';
@@ -16,9 +16,10 @@ import CookbooksModal from './CookbooksModal';
 
 export interface DocumentTypesPageProps {
   /**
-   * Cognito ID token. When provided, saves dual-write to the new server-side
-   * `/api/document-types` endpoint (Phase A.5). Without it, the wizard
-   * remains the localStorage-only flow that shipped pre-Phase A.5.
+   * Cognito ID token, attached to every `/api/document-types` call. The
+   * server is the source of truth (remote-first); localStorage is only the
+   * hook's offline cache. In the dev stack (SKIP_AUTH) calls also work
+   * without a token.
    */
   idToken?: string | null;
 }
@@ -157,28 +158,14 @@ function TypeListItem({
 // ---------------------------------------------------------------------------
 
 export function DocumentTypesPage({ idToken }: DocumentTypesPageProps = {}) {
-  const { types, createType, updateType, deleteType, lastSync } = useDocumentTypes({ idToken });
+  const { types, source, error, createType, updateType, deleteType } = useDocumentTypes({ idToken });
 
   const [mode, setMode] = useState<Mode>('idle');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [cookbooksOpen, setCookbooksOpen] = useState(false);
-  const [saveMessage, setSaveMessage] = useState<{ text: string; key: number; syncSuffix?: string } | null>(null);
-
-  // When a sync resolves, decorate the most recent save banner with the
-  // outcome. Tests assert via toHaveTextContent (substring match) so the
-  // existing "X created" / "X updated" assertions stay green.
-  useEffect(() => {
-    if (!lastSync || !saveMessage) return;
-    if (saveMessage.syncSuffix !== undefined) return; // already decorated
-    if (lastSync.op === 'delete') return; // delete clears the banner; no decoration
-    const suffix = lastSync.ok ? ' — synced' : ' — offline';
-    setSaveMessage((prev) => prev ? { ...prev, syncSuffix: suffix } : prev);
-    // We deliberately depend on lastSync.key (monotonic), not the whole
-    // object, so a stale render doesn't re-trigger the effect for the
-    // same sync.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lastSync?.key]);
+  // tone drives the banner styling: green success, amber offline, red failure.
+  const [saveMessage, setSaveMessage] = useState<{ text: string; key: number; tone: 'success' | 'offline' | 'error' } | null>(null);
 
   const editingType = editingId ? types.find(t => t.id === editingId) : undefined;
 
@@ -198,14 +185,29 @@ export function DocumentTypesPage({ idToken }: DocumentTypesPageProps = {}) {
     setSaveMessage(null);
   };
 
-  const handleSave = (data: Omit<DocumentType, 'id' | 'createdAt' | 'updatedAt'>) => {
-    if (mode === 'edit' && editingId) {
-      updateType(editingId, data);
-      setSaveMessage({ text: `"${data.name}" updated`, key: Date.now() });
-    } else {
-      createType(data);
-      setSaveMessage({ text: `"${data.name}" created`, key: Date.now() });
+  // Write-through: server first. A rejected save (server 4xx) keeps the
+  // wizard OPEN with a red banner — nothing was saved, and pretending
+  // otherwise is exactly the lie that used to lose people's types.
+  const handleSave = async (data: Omit<DocumentType, 'id' | 'createdAt' | 'updatedAt'>) => {
+    const verb = mode === 'edit' && editingId ? 'updated' : 'created';
+    const outcome = mode === 'edit' && editingId
+      ? await updateType(editingId, data)
+      : await createType(data);
+
+    if (outcome.status === 'rejected') {
+      setSaveMessage({
+        text: `"${data.name}" NOT saved — server rejected it (${outcome.error})`,
+        key: Date.now(),
+        tone: 'error',
+      });
+      return; // keep the wizard open; the user's work is not persisted anywhere
     }
+
+    setSaveMessage(
+      outcome.status === 'synced'
+        ? { text: `"${data.name}" ${verb} — synced`, key: Date.now(), tone: 'success' }
+        : { text: `"${data.name}" ${verb} — offline (saved locally, server unreachable)`, key: Date.now(), tone: 'offline' },
+    );
     setMode('idle');
     setEditingId(null);
   };
@@ -219,9 +221,19 @@ export function DocumentTypesPage({ idToken }: DocumentTypesPageProps = {}) {
     setConfirmDeleteId(id);
   };
 
-  const handleDeleteConfirm = () => {
+  const handleDeleteConfirm = async () => {
     if (!confirmDeleteId) return;
-    deleteType(confirmDeleteId);
+    const doomed = types.find(t => t.id === confirmDeleteId);
+    const outcome = await deleteType(confirmDeleteId);
+    if (outcome.status === 'rejected') {
+      setSaveMessage({
+        text: `"${doomed?.name ?? confirmDeleteId}" NOT deleted — server rejected it (${outcome.error})`,
+        key: Date.now(),
+        tone: 'error',
+      });
+      setConfirmDeleteId(null);
+      return;
+    }
     if (editingId === confirmDeleteId) {
       setMode('idle');
       setEditingId(null);
@@ -332,17 +344,34 @@ export function DocumentTypesPage({ idToken }: DocumentTypesPageProps = {}) {
           )}
         </div>
 
+        {/* Offline notice — the list below is the cached copy, not the server's */}
+        {source === 'cache' && (
+          <div
+            data-testid="types-offline-notice"
+            style={{
+              padding: '8px 14px', borderTop: '1px solid #fde68a',
+              background: '#fffbeb', fontSize: 12, color: '#92400e', fontWeight: 500,
+            }}
+          >
+            ⚠ Offline — showing cached types ({error ?? 'server unreachable'})
+          </div>
+        )}
+
         {/* Save feedback banner */}
         {saveMessage && (
           <div
             key={saveMessage.key}
             data-testid="save-message"
             style={{
-              padding: '8px 14px', borderTop: '1px solid #bbf7d0',
-              background: '#f0fdf4', fontSize: 12, color: '#16a34a', fontWeight: 500,
+              padding: '8px 14px', fontSize: 12, fontWeight: 500,
+              ...(saveMessage.tone === 'success'
+                ? { borderTop: '1px solid #bbf7d0', background: '#f0fdf4', color: '#16a34a' }
+                : saveMessage.tone === 'offline'
+                  ? { borderTop: '1px solid #fde68a', background: '#fffbeb', color: '#92400e' }
+                  : { borderTop: '1px solid #fecaca', background: '#fef2f2', color: '#b91c1c' }),
             }}
           >
-            ✓ {saveMessage.text}{saveMessage.syncSuffix ?? ''}
+            {saveMessage.tone === 'error' ? '✗' : '✓'} {saveMessage.text}
           </div>
         )}
       </div>

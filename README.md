@@ -173,6 +173,11 @@ make dev-local-stop   # stop
 | Cluster info | http://localhost:8080/cluster |
 | Stats | http://localhost:8080/stats |
 
+**Document types after a DDB wipe:** the dev stack's dynamodb-local is
+in-memory (no `-dbPath`/volume), so a DDB pod restart wipes every table —
+including the document types behind `/documents`. Re-seed the starter set any
+time with `node scripts/seed-document-types.mjs` (idempotent by name).
+
 ---
 
 ### AWS Testing (real Cognito auth)

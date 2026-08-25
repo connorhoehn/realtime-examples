@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { mockDocumentTypesApi } from './helpers/documentTypes';
 
 // ----------------------------------------------------------------------------
 // E2E: Document type wizard — per-field display modes (Step 3)
@@ -196,6 +197,10 @@ async function saveTypeAndAwaitListEntry(
 test.describe('Document types — per-field display modes', () => {
   test.beforeEach(async ({ page }) => {
     tolerateBackendErrors(page);
+    // Remote-first: private empty document-types API per test (see
+    // helpers/documentTypes.ts) so wizard saves and list reads never touch
+    // the shared dev-stack table.
+    await mockDocumentTypesApi(page);
     await clearDocTypeStorage(page);
   });
 

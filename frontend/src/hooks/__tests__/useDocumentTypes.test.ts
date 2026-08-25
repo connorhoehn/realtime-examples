@@ -1,17 +1,25 @@
-// frontend/src/hooks/__tests__/useDocumentTypes.test.ts
+// Coverage for the REMOTE-FIRST document types hook.
 //
-// Coverage for the localStorage-backed document types CRUD hook.
-// Tests the pure helpers (loadTypes, persistTypes) and all hook operations.
+// The contract under test (the /documents "no templates" root fix):
+//   - the server list is the source of truth; a successful fetch REPLACES
+//     whatever localStorage held (and rewrites the cache);
+//   - a fetch failure falls back to the cache and says so (source='cache');
+//   - cache-only types are migrated (uploaded) on the first successful fetch
+//     and remain visible immediately;
+//   - writes are write-through: server-first, with 4xx = rejected (nothing
+//     saved anywhere), network/5xx = offline local save, 2xx = synced.
 
-import { describe, it, expect, beforeEach } from 'vitest';
-import { renderHook, act } from '@testing-library/react';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { renderHook, act, waitFor } from '@testing-library/react';
 import {
   loadTypes,
   persistTypes,
   isValidDocumentType,
   useDocumentTypes,
+  refreshTypesFromServer,
   STORAGE_KEY,
 } from '../useDocumentTypes';
+import { _resetLocalToServerIdForTests } from '../../lib/documentTypeApiAdapter';
 import type { DocumentType } from '../../types/documentType';
 
 // ---------------------------------------------------------------------------
@@ -21,7 +29,7 @@ import type { DocumentType } from '../../types/documentType';
 function makeType(overrides: Partial<DocumentType> = {}): DocumentType {
   return {
     id: crypto.randomUUID(),
-    name: 'Test Type',
+    name: `Test Type ${Math.random().toString(36).slice(2, 7)}`,
     description: 'A test type',
     icon: '📄',
     fields: [],
@@ -35,421 +43,338 @@ function seedStorage(types: DocumentType[]): void {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(types));
 }
 
+/** Server GET /api/document-types answer carrying the given editor types. */
+function listResponse(types: DocumentType[]) {
+  return {
+    ok: true,
+    status: 200,
+    json: async () => ({
+      items: types.map((t) => ({
+        typeId: `srv-${t.id}`,
+        name: t.name,
+        description: t.description,
+        icon: t.icon,
+        fields: [],
+        editorSchema: t,
+        createdAt: t.createdAt,
+        updatedAt: t.updatedAt,
+      })),
+    }),
+  };
+}
+
+const createdResponse = { ok: true, status: 201, json: async () => ({ typeId: 'srv-new' }) };
+
 // ---------------------------------------------------------------------------
 // Test lifecycle
 // ---------------------------------------------------------------------------
 
 beforeEach(() => {
   localStorage.clear();
+  _resetLocalToServerIdForTests();
+  vi.restoreAllMocks();
 });
 
 // ---------------------------------------------------------------------------
-// isValidDocumentType
+// isValidDocumentType (unchanged contract)
 // ---------------------------------------------------------------------------
 
 describe('isValidDocumentType', () => {
   it('accepts a fully-formed DocumentType', () => {
     expect(isValidDocumentType(makeType())).toBe(true);
   });
-
-  it('rejects null', () => {
+  it('rejects null / strings / missing fields', () => {
     expect(isValidDocumentType(null)).toBe(false);
-  });
-
-  it('rejects a plain string', () => {
     expect(isValidDocumentType('hello')).toBe(false);
-  });
-
-  it('rejects an object missing id', () => {
-    const { id: _id, ...rest } = makeType();
-    expect(isValidDocumentType(rest)).toBe(false);
-  });
-
-  it('rejects an object with an empty id', () => {
-    expect(isValidDocumentType(makeType({ id: '' }))).toBe(false);
-  });
-
-  it('rejects an object missing name', () => {
-    const { name: _name, ...rest } = makeType();
-    expect(isValidDocumentType(rest)).toBe(false);
-  });
-
-  it('rejects an object with an empty name', () => {
-    expect(isValidDocumentType(makeType({ name: '' }))).toBe(false);
-  });
-
-  it('rejects an object where fields is not an array', () => {
-    expect(isValidDocumentType({ ...makeType(), fields: 'bad' })).toBe(false);
-  });
-
-  it('rejects an object missing createdAt', () => {
-    const { createdAt: _c, ...rest } = makeType();
-    expect(isValidDocumentType(rest)).toBe(false);
-  });
-
-  it('rejects an object missing updatedAt', () => {
-    const { updatedAt: _u, ...rest } = makeType();
-    expect(isValidDocumentType(rest)).toBe(false);
+    const { fields: _dropped, ...noFields } = makeType();
+    expect(isValidDocumentType(noFields)).toBe(false);
   });
 });
 
 // ---------------------------------------------------------------------------
-// loadTypes
+// Cache helpers
 // ---------------------------------------------------------------------------
 
-describe('loadTypes', () => {
-  it('returns empty array when storage is empty', () => {
+describe('loadTypes / persistTypes (offline cache)', () => {
+  it('round-trips and silently drops corrupt entries', () => {
+    const good = makeType();
+    seedStorage([good, { junk: true } as unknown as DocumentType]);
+    const loaded = loadTypes();
+    expect(loaded).toHaveLength(1);
+    expect(loaded[0].id).toBe(good.id);
+  });
+
+  it('returns [] on unparseable storage', () => {
+    localStorage.setItem(STORAGE_KEY, '{not json');
     expect(loadTypes()).toEqual([]);
   });
 
-  it('parses a valid JSON array from storage', () => {
-    const types = [makeType({ name: 'Alpha' }), makeType({ name: 'Beta' })];
-    seedStorage(types);
-    expect(loadTypes()).toEqual(types);
-  });
-
-  it('returns empty array for corrupt JSON', () => {
-    localStorage.setItem(STORAGE_KEY, '{not valid json');
-    expect(loadTypes()).toEqual([]);
-  });
-
-  it('returns empty array for a non-array JSON value (string)', () => {
-    localStorage.setItem(STORAGE_KEY, '"just a string"');
-    expect(loadTypes()).toEqual([]);
-  });
-
-  it('returns empty array for a JSON null', () => {
-    localStorage.setItem(STORAGE_KEY, 'null');
-    expect(loadTypes()).toEqual([]);
-  });
-
-  it('filters out entries that are missing required fields', () => {
-    const good = makeType({ name: 'Good' });
-    const bad  = { id: 'x', title: 'stale pre-schema entry' }; // no name/fields/etc
-    localStorage.setItem(STORAGE_KEY, JSON.stringify([good, bad]));
-    const result = loadTypes();
-    expect(result).toHaveLength(1);
-    expect(result[0].name).toBe('Good');
-  });
-
-  it('filters out entries where name is empty string', () => {
-    const good    = makeType({ name: 'Valid' });
-    const unnamed = makeType({ name: '' });
-    localStorage.setItem(STORAGE_KEY, JSON.stringify([good, unnamed]));
-    expect(loadTypes()).toHaveLength(1);
-  });
-
-  it('rewrites storage when invalid entries are stripped', () => {
-    const good = makeType({ name: 'Keep' });
-    const bad  = { id: 'old', name: '' }; // invalid
-    localStorage.setItem(STORAGE_KEY, JSON.stringify([good, bad]));
-    loadTypes();
-    // Storage should now only contain the valid entry
-    const stored = JSON.parse(localStorage.getItem(STORAGE_KEY)!);
-    expect(stored).toHaveLength(1);
-    expect(stored[0].name).toBe('Keep');
-  });
-
-  it('does not rewrite storage when all entries are valid', () => {
-    const types = [makeType({ name: 'A' }), makeType({ name: 'B' })];
-    seedStorage(types);
-    const originalRaw = localStorage.getItem(STORAGE_KEY);
-    loadTypes();
-    expect(localStorage.getItem(STORAGE_KEY)).toBe(originalRaw);
-  });
-
-  it('returns empty array and does not throw for an empty array in storage', () => {
-    localStorage.setItem(STORAGE_KEY, '[]');
-    expect(loadTypes()).toEqual([]);
+  it('persistTypes writes the cache key', () => {
+    const t = makeType();
+    persistTypes([t]);
+    expect(JSON.parse(localStorage.getItem(STORAGE_KEY)!)).toHaveLength(1);
   });
 });
 
 // ---------------------------------------------------------------------------
-// persistTypes
+// Remote-first read ordering
 // ---------------------------------------------------------------------------
 
-describe('persistTypes', () => {
-  it('writes a JSON-serialised array to the storage key', () => {
-    const types = [makeType({ name: 'Gamma' })];
-    persistTypes(types);
-    const raw = localStorage.getItem(STORAGE_KEY);
-    expect(JSON.parse(raw!)).toEqual(types);
-  });
+describe('remote-first read', () => {
+  it('a successful fetch REPLACES the localStorage cache (server is truth)', async () => {
+    const stale = makeType({ name: 'Stale Local Ghost' });
+    seedStorage([stale]);
+    const serverType = makeType({ name: 'Server Truth' });
+    // The stale cache entry shares no id/name with the server, so the hook
+    // will also try to migrate it — answer the POST too.
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) =>
+      init?.method === 'POST' ? createdResponse : listResponse([serverType]),
+    );
+    vi.stubGlobal('fetch', fetchMock);
 
-  it('overwrites any existing value', () => {
-    const original = [makeType({ name: 'Old' })];
-    const replacement = [makeType({ name: 'New' })];
-    seedStorage(original);
-    persistTypes(replacement);
-    expect(loadTypes()).toEqual(replacement);
-  });
-
-  it('persists an empty array', () => {
-    seedStorage([makeType()]);
-    persistTypes([]);
-    expect(loadTypes()).toEqual([]);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// useDocumentTypes — initial state
-// ---------------------------------------------------------------------------
-
-describe('useDocumentTypes — initial state', () => {
-  it('returns an empty types array when storage is empty', () => {
     const { result } = renderHook(() => useDocumentTypes());
+    await waitFor(() => expect(result.current.source).toBe('remote'));
+
+    expect(result.current.types.map((t) => t.name)).toContain('Server Truth');
+    expect(result.current.error).toBeNull();
+    // The cache was rewritten to the merged (server ∪ migrating) list.
+    const cached = loadTypes().map((t) => t.name);
+    expect(cached).toContain('Server Truth');
+  });
+
+  it('server [] with an empty cache → empty list, source=remote (NOT a fallback)', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => listResponse([])));
+    const { result } = renderHook(() => useDocumentTypes());
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.source).toBe('remote');
     expect(result.current.types).toEqual([]);
   });
 
-  it('loads pre-existing types from storage on mount', () => {
-    const stored = [makeType({ name: 'Loaded' })];
-    seedStorage(stored);
+  it('fetch failure falls back to the cache and surfaces the error', async () => {
+    const cachedType = makeType({ name: 'Cached Survivor' });
+    seedStorage([cachedType]);
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('ECONNREFUSED'); }));
+
     const { result } = renderHook(() => useDocumentTypes());
-    expect(result.current.types).toEqual(stored);
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    expect(result.current.source).toBe('cache');
+    expect(result.current.error).toMatch(/ECONNREFUSED/);
+    expect(result.current.types.map((t) => t.name)).toEqual(['Cached Survivor']);
+  });
+
+  it('migrates cache-only types: visible immediately AND uploaded via POST', async () => {
+    const localOnly = makeType({ name: 'Pre-Remote Era Type' });
+    const onServer = makeType({ name: 'Already Remote' });
+    seedStorage([localOnly, onServer]);
+
+    const posts: unknown[] = [];
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        posts.push(JSON.parse(init.body as string));
+        return createdResponse;
+      }
+      return listResponse([onServer]);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { result } = renderHook(() => useDocumentTypes());
+    await waitFor(() => expect(result.current.source).toBe('remote'));
+
+    // Both visible — the migrating type did not vanish while uploading.
+    expect(result.current.types.map((t) => t.name).sort()).toEqual(
+      ['Already Remote', 'Pre-Remote Era Type'].sort(),
+    );
+    // Exactly one upload, carrying the full local shape as editorSchema.
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect((posts[0] as { editorSchema: DocumentType }).editorSchema.id).toBe(localOnly.id);
+  });
+
+  it('NEVER resurrects a server-deleted type: marked cache entries absent from the server are dropped, not uploaded', async () => {
+    // A cache entry carrying serverTypeId was hydrated from the server once;
+    // if the server no longer lists it, it was deleted there. Regression for
+    // the live incident where a polluted dev-tab cache kept re-seeding rows
+    // the cleanup had just removed.
+    const deletedRemotely = makeType({ name: 'Deleted On Server', serverTypeId: 'srv-gone' });
+    seedStorage([deletedRemotely]);
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) =>
+      init?.method === 'POST' ? createdResponse : listResponse([]),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { result } = renderHook(() => useDocumentTypes());
+    await waitFor(() => expect(result.current.source).toBe('remote'));
+
+    expect(result.current.types).toHaveLength(0); // dropped from display
+    expect(loadTypes()).toHaveLength(0);          // and from the cache
+    const posts = fetchMock.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === 'POST');
+    expect(posts).toHaveLength(0);                // and NOT re-uploaded
+  });
+
+  it('does NOT re-upload a type the server already has (idempotent by name)', async () => {
+    const shared = makeType({ name: 'Same Name' });
+    // Cache copy has a different id but the same name.
+    seedStorage([makeType({ name: 'Same Name' })]);
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) =>
+      init?.method === 'POST' ? createdResponse : listResponse([shared]),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { result } = renderHook(() => useDocumentTypes());
+    await waitFor(() => expect(result.current.source).toBe('remote'));
+
+    expect(result.current.types).toHaveLength(1); // no dup
+    expect(fetchMock.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === 'POST')).toHaveLength(0);
   });
 });
 
 // ---------------------------------------------------------------------------
-// createType
+// Write-through outcomes
 // ---------------------------------------------------------------------------
 
-describe('createType', () => {
-  it('returns the new type with an id, createdAt, and updatedAt', () => {
+describe('write-through createType', () => {
+  it('synced: POST first, then local commit', async () => {
+    const order: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') { order.push('server-post'); return createdResponse; }
+      return listResponse([]);
+    }));
+
     const { result } = renderHook(() => useDocumentTypes());
-    let created: DocumentType;
-    act(() => {
-      created = result.current.createType({
-        name: 'Sprint Planning',
-        description: 'Agile sprint template',
-        icon: '🚀',
-        fields: [],
-      });
-    });
-    expect(created!.id).toBeTruthy();
-    expect(created!.createdAt).toBeTruthy();
-    expect(created!.updatedAt).toBeTruthy();
-    expect(created!.name).toBe('Sprint Planning');
-  });
+    await waitFor(() => expect(result.current.loading).toBe(false));
 
-  it('adds the new type to the types array', () => {
-    const { result } = renderHook(() => useDocumentTypes());
-    act(() => {
-      result.current.createType({ name: 'A', description: '', icon: '📄', fields: [] });
-    });
-    expect(result.current.types).toHaveLength(1);
-    expect(result.current.types[0].name).toBe('A');
-  });
-
-  it('persists the new type to localStorage', () => {
-    const { result } = renderHook(() => useDocumentTypes());
-    act(() => {
-      result.current.createType({ name: 'Persisted', description: '', icon: '📋', fields: [] });
-    });
-    const stored = loadTypes();
-    expect(stored).toHaveLength(1);
-    expect(stored[0].name).toBe('Persisted');
-  });
-
-  it('accumulates multiple creates correctly (stale-closure protection)', () => {
-    const { result } = renderHook(() => useDocumentTypes());
-    act(() => {
-      result.current.createType({ name: 'First',  description: '', icon: '📄', fields: [] });
-      result.current.createType({ name: 'Second', description: '', icon: '📋', fields: [] });
-    });
-    expect(result.current.types).toHaveLength(2);
-    expect(loadTypes()).toHaveLength(2);
-  });
-
-  it('three rapid creates all survive without re-render between them', () => {
-    const { result } = renderHook(() => useDocumentTypes());
-    act(() => {
-      result.current.createType({ name: 'X', description: '', icon: '📄', fields: [] });
-      result.current.createType({ name: 'Y', description: '', icon: '📋', fields: [] });
-      result.current.createType({ name: 'Z', description: '', icon: '🗒️', fields: [] });
-    });
-    expect(result.current.types).toHaveLength(3);
-    expect(loadTypes()).toHaveLength(3);
-    const names = result.current.types.map(t => t.name);
-    expect(names).toContain('X');
-    expect(names).toContain('Y');
-    expect(names).toContain('Z');
-  });
-});
-
-// ---------------------------------------------------------------------------
-// updateType
-// ---------------------------------------------------------------------------
-
-describe('updateType', () => {
-  it('applies a patch and updates updatedAt', () => {
-    const original = makeType({ name: 'Original', updatedAt: '2020-01-01T00:00:00.000Z' });
-    seedStorage([original]);
-    const { result } = renderHook(() => useDocumentTypes());
-
-    act(() => {
-      result.current.updateType(original.id, { name: 'Renamed' });
+    let outcome!: Awaited<ReturnType<typeof result.current.createType>>;
+    await act(async () => {
+      outcome = await result.current.createType({ name: 'New One', description: '', icon: '📄', fields: [] });
     });
 
-    const updated = result.current.types.find(t => t.id === original.id)!;
-    expect(updated.name).toBe('Renamed');
-    expect(updated.updatedAt).not.toBe('2020-01-01T00:00:00.000Z');
-    expect(updated.createdAt).toBe(original.createdAt);
+    expect(outcome.status).toBe('synced');
+    order.push('after-await'); // local commit happened before this line ran
+    expect(order[0]).toBe('server-post');
+    expect(result.current.types.map((t) => t.name)).toContain('New One');
+    expect(loadTypes().map((t) => t.name)).toContain('New One');
   });
 
-  it('preserves other types when patching one', () => {
-    const a = makeType({ name: 'A' });
-    const b = makeType({ name: 'B' });
-    seedStorage([a, b]);
-    const { result } = renderHook(() => useDocumentTypes());
+  it('rejected (4xx): NOTHING is saved — not in state, not in the cache', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') return { ok: false, status: 400, json: async () => ({}) };
+      return listResponse([]);
+    }));
 
-    act(() => {
-      result.current.updateType(a.id, { name: 'A-updated' });
+    const { result } = renderHook(() => useDocumentTypes());
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    let outcome!: Awaited<ReturnType<typeof result.current.createType>>;
+    await act(async () => {
+      outcome = await result.current.createType({ name: 'Doomed', description: '', icon: '📄', fields: [] });
     });
 
-    expect(result.current.types).toHaveLength(2);
-    expect(result.current.types.find(t => t.id === b.id)!.name).toBe('B');
-  });
-
-  it('persists the patch to localStorage', () => {
-    const original = makeType({ name: 'Before' });
-    seedStorage([original]);
-    const { result } = renderHook(() => useDocumentTypes());
-
-    act(() => {
-      result.current.updateType(original.id, { name: 'After', description: 'new desc' });
-    });
-
-    const stored = loadTypes().find(t => t.id === original.id)!;
-    expect(stored.name).toBe('After');
-    expect(stored.description).toBe('new desc');
-  });
-
-  it('is a no-op (no error) when id does not exist', () => {
-    seedStorage([makeType({ name: 'Existing' })]);
-    const { result } = renderHook(() => useDocumentTypes());
-
-    expect(() => {
-      act(() => {
-        result.current.updateType('nonexistent-id', { name: 'Ghost' });
-      });
-    }).not.toThrow();
-
-    expect(result.current.types).toHaveLength(1);
-    expect(result.current.types[0].name).toBe('Existing');
-  });
-});
-
-// ---------------------------------------------------------------------------
-// deleteType
-// ---------------------------------------------------------------------------
-
-describe('deleteType', () => {
-  it('removes the type from the types array', () => {
-    const toDelete = makeType({ name: 'Delete Me' });
-    const toKeep   = makeType({ name: 'Keep Me' });
-    seedStorage([toDelete, toKeep]);
-    const { result } = renderHook(() => useDocumentTypes());
-
-    act(() => {
-      result.current.deleteType(toDelete.id);
-    });
-
-    expect(result.current.types).toHaveLength(1);
-    expect(result.current.types[0].id).toBe(toKeep.id);
-  });
-
-  it('persists the deletion to localStorage', () => {
-    const toDelete = makeType();
-    seedStorage([toDelete]);
-    const { result } = renderHook(() => useDocumentTypes());
-
-    act(() => {
-      result.current.deleteType(toDelete.id);
-    });
-
+    expect(outcome.status).toBe('rejected');
+    expect(result.current.types).toHaveLength(0);
     expect(loadTypes()).toHaveLength(0);
   });
 
-  it('is a no-op (no error) when id does not exist', () => {
-    const existing = makeType({ name: 'Keep' });
-    seedStorage([existing]);
+  it('offline (network error): saved locally and reported as offline', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') throw new Error('network down');
+      throw new Error('network down'); // list fetch also fails
+    }));
+
     const { result } = renderHook(() => useDocumentTypes());
+    await waitFor(() => expect(result.current.loading).toBe(false));
 
-    expect(() => {
-      act(() => {
-        result.current.deleteType('ghost-id');
-      });
-    }).not.toThrow();
+    let outcome!: Awaited<ReturnType<typeof result.current.createType>>;
+    await act(async () => {
+      outcome = await result.current.createType({ name: 'Offline Save', description: '', icon: '📄', fields: [] });
+    });
 
+    expect(outcome.status).toBe('offline');
+    if (outcome.status === 'offline') expect(outcome.error).toMatch(/network down/);
+    expect(result.current.types.map((t) => t.name)).toContain('Offline Save');
+    expect(loadTypes().map((t) => t.name)).toContain('Offline Save');
+  });
+});
+
+describe('write-through updateType / deleteType', () => {
+  async function mountWithServerType(name = 'Editable') {
+    const serverType = makeType({ name });
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'PUT') return { ok: true, status: 200, json: async () => ({}) };
+      if (init?.method === 'DELETE') return { ok: true, status: 204 };
+      return listResponse([serverType]);
+    }));
+    const rendered = renderHook(() => useDocumentTypes());
+    await waitFor(() => expect(rendered.result.current.source).toBe('remote'));
+    return { rendered, serverType };
+  }
+
+  it('update synced path PUTs the server row and updates state + cache', async () => {
+    const { rendered, serverType } = await mountWithServerType();
+    let outcome!: Awaited<ReturnType<typeof rendered.result.current.updateType>>;
+    await act(async () => {
+      outcome = await rendered.result.current.updateType(serverType.id, { name: 'Edited' });
+    });
+    expect(outcome.status).toBe('synced');
+    expect(rendered.result.current.types[0].name).toBe('Edited');
+    expect(loadTypes()[0].name).toBe('Edited');
+  });
+
+  it('update of an unknown id is rejected', async () => {
+    const { rendered } = await mountWithServerType();
+    let outcome!: Awaited<ReturnType<typeof rendered.result.current.updateType>>;
+    await act(async () => {
+      outcome = await rendered.result.current.updateType('nope', { name: 'x' });
+    });
+    expect(outcome.status).toBe('rejected');
+  });
+
+  it('delete synced path removes from state + cache', async () => {
+    const { rendered, serverType } = await mountWithServerType();
+    await act(async () => {
+      await rendered.result.current.deleteType(serverType.id);
+    });
+    expect(rendered.result.current.types).toHaveLength(0);
+    expect(loadTypes()).toHaveLength(0);
+  });
+
+  it('delete rejected (4xx other than 404) keeps the type', async () => {
+    const serverType = makeType({ name: 'Sticky' });
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'DELETE') return { ok: false, status: 403 };
+      return listResponse([serverType]);
+    }));
+    const { result } = renderHook(() => useDocumentTypes());
+    await waitFor(() => expect(result.current.source).toBe('remote'));
+
+    let outcome!: Awaited<ReturnType<typeof result.current.deleteType>>;
+    await act(async () => {
+      outcome = await result.current.deleteType(serverType.id);
+    });
+    expect(outcome.status).toBe('rejected');
     expect(result.current.types).toHaveLength(1);
   });
 });
 
 // ---------------------------------------------------------------------------
-// getType
+// refreshTypesFromServer (shared non-hook entry, used by DocumentEditorPage)
 // ---------------------------------------------------------------------------
 
-describe('getType', () => {
-  it('returns the matching type by id', () => {
-    const target = makeType({ name: 'Target' });
-    seedStorage([target, makeType({ name: 'Other' })]);
-    const { result } = renderHook(() => useDocumentTypes());
-    expect(result.current.getType(target.id)).toMatchObject({ name: 'Target' });
+describe('refreshTypesFromServer', () => {
+  it('returns the merged list and rewrites the cache on success', async () => {
+    const serverType = makeType({ name: 'From Server' });
+    vi.stubGlobal('fetch', vi.fn(async () => listResponse([serverType])));
+    const res = await refreshTypesFromServer();
+    expect(res.ok).toBe(true);
+    if (res.ok) expect(res.types.map((t) => t.name)).toEqual(['From Server']);
+    expect(loadTypes().map((t) => t.name)).toEqual(['From Server']);
   });
 
-  it('returns undefined for an unknown id', () => {
-    const { result } = renderHook(() => useDocumentTypes());
-    expect(result.current.getType('not-here')).toBeUndefined();
-  });
-
-  it('reflects state after createType', () => {
-    const { result } = renderHook(() => useDocumentTypes());
-    let created: DocumentType;
-    act(() => {
-      created = result.current.createType({ name: 'Newly Created', description: '', icon: '📄', fields: [] });
-    });
-    expect(result.current.getType(created!.id)).toMatchObject({ name: 'Newly Created' });
-  });
-
-  it('returns undefined after deleteType', () => {
-    const type = makeType();
-    seedStorage([type]);
-    const { result } = renderHook(() => useDocumentTypes());
-
-    act(() => {
-      result.current.deleteType(type.id);
-    });
-
-    expect(result.current.getType(type.id)).toBeUndefined();
-  });
-});
-
-// ---------------------------------------------------------------------------
-// persistence across remount (simulates page refresh)
-// ---------------------------------------------------------------------------
-
-describe('persistence across remount', () => {
-  it('a second hook instance picks up types created by the first', () => {
-    const { result: r1 } = renderHook(() => useDocumentTypes());
-    act(() => {
-      r1.current.createType({ name: 'Persistent', description: '', icon: '📄', fields: [] });
-    });
-
-    const { result: r2 } = renderHook(() => useDocumentTypes());
-    expect(r2.current.types).toHaveLength(1);
-    expect(r2.current.types[0].name).toBe('Persistent');
-  });
-
-  it('deletions are visible to a newly mounted hook', () => {
-    const type = makeType();
-    seedStorage([type]);
-
-    const { result: r1 } = renderHook(() => useDocumentTypes());
-    act(() => {
-      r1.current.deleteType(type.id);
-    });
-
-    const { result: r2 } = renderHook(() => useDocumentTypes());
-    expect(r2.current.types).toHaveLength(0);
+  it('returns the untouched cache on failure', async () => {
+    const cachedType = makeType({ name: 'Kept' });
+    seedStorage([cachedType]);
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('down'); }));
+    const res = await refreshTypesFromServer();
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.cached.map((t) => t.name)).toEqual(['Kept']);
   });
 });

@@ -52,3 +52,12 @@ export function useIdentityContext(): IdentityContextValue {
   }
   return ctx;
 }
+
+/**
+ * Non-throwing variant for components that also render outside the provider
+ * (unit tests, storybook-style harnesses). Returns null when no provider is
+ * mounted.
+ */
+export function useOptionalIdentity(): IdentityContextValue | null {
+  return useContext(IdentityContext);
+}
