@@ -53,16 +53,19 @@ describe('<PipelineStatsPage/>', () => {
     }
   });
 
-  test('shows empty state when no runs are persisted', () => {
+  // Since c9cd1eb0 the page resolves definition+runs ASYNC (server first,
+  // localStorage fallback) and renders a loading skeleton on first paint —
+  // assertions must await the settled state via findBy*.
+  test('shows empty state when no runs are persisted', async () => {
     const def = createPipeline({ name: 'Empty Pipeline', createdBy: 'u1' });
     renderStats(def.id);
 
     expect(
-      screen.getByText(/No runs yet\. Trigger this pipeline to see stats\./i),
+      await screen.findByText(/No runs yet\. Trigger this pipeline to see stats\./i),
     ).toBeInTheDocument();
   });
 
-  test('5 completed + 1 failed ⇒ success rate "83%" and a failure row', () => {
+  test('5 completed + 1 failed ⇒ success rate "83%" and a failure row', async () => {
     const def = createPipeline({ name: 'Stats Pipeline', createdBy: 'u1' });
 
     for (let i = 1; i <= 5; i++) {
@@ -78,7 +81,7 @@ describe('<PipelineStatsPage/>', () => {
     renderStats(def.id);
 
     // Success rate cell: 5/6 ⇒ 83%
-    const successRate = screen.getByTestId('stats-success-rate');
+    const successRate = await screen.findByTestId('stats-success-rate');
     expect(successRate.textContent).toContain('5/6');
     expect(successRate.textContent).toContain('83%');
 
