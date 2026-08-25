@@ -62,8 +62,9 @@ import {
   type SessionMember,
 } from '@connorhoehn/lvs-react';
 import type { RosterParticipant } from '@connorhoehn/ui-components/video';
-import { ChatPanel, FloatingPanel, InviteCandidateList, useToastOptional } from '@connorhoehn/ui-components';
+import { ChatPanel, FloatingPanel, InviteCandidateList, useToastOptional, ReactionOverlay, ReactionPickerButton } from '@connorhoehn/ui-components';
 import { useChat as useCallChat } from '../../hooks/useChat';
+import { useCallReactions, CALL_REACTION_EMOJIS } from '../../hooks/useCallReactions';
 import { captionWsChannel } from '../../lib/captionChannel';
 import { useIdentityContext } from '../../contexts/IdentityContext';
 import { useMediaEffectsContextOptional } from '../../contexts/MediaEffectsContext';
@@ -346,6 +347,25 @@ function HangoutSessionBody({
     return `chat:call:${lobbyName.slice(0, 60)}-${Math.abs(h).toString(36)}`;
   }, [lobbyName]);
   const [chatOpen, setChatOpen] = useState(false);
+
+  // ── In-call reactions ────────────────────────────────────────────────
+  // Teams-style floating emoji on `call:<lobbyName>` via the gateway
+  // reaction service. Same >100-char hash fallback as chat; the REAL
+  // lobbyName rides in send metadata so the gateway's durable capture
+  // (`call:reaction.recorded` → transcript "X reacted with 👍") always
+  // joins against recordings regardless of the wire channel form.
+  const reactionChannel = useMemo(() => {
+    const plain = `call:${lobbyName}`;
+    if (plain.length <= 100) return plain;
+    let h = 0;
+    for (let i = 0; i < lobbyName.length; i++) h = ((h * 31) + lobbyName.charCodeAt(i)) | 0;
+    return `call:${lobbyName.slice(0, 60)}-${Math.abs(h).toString(36)}`;
+  }, [lobbyName]);
+  const { reactions: callReactions, react: sendCallReaction } = useCallReactions(
+    reactionChannel,
+    lobbyName,
+  );
+
   const chatRegistrar = useCallback(
     (handler: (msg: GatewayMessage) => void) => (onMessage ? onMessage(handler) : () => {}),
     [onMessage],
@@ -1447,6 +1467,7 @@ function HangoutSessionBody({
               <TranscriptOverlay lines={captionLines} maxLines={widgetExpanded ? 3 : 2} />
             </div>
           )}
+          <ReactionOverlay reactions={callReactions} className="z-30" />
         </div>
       </div>
     </ErrorBoundary>
@@ -1544,6 +1565,18 @@ function HangoutSessionBody({
     />
   );
 
+  // Teams-style reaction trigger. Emoji list is the picker∩service-catalog
+  // intersection (see CALL_REACTION_EMOJIS). align="right": the popover
+  // opens upward from the control row and the 8-emoji strip is wider than
+  // half the docked widget.
+  const reactionsTrigger = (
+    <ReactionPickerButton
+      onReact={sendCallReaction}
+      emojis={CALL_REACTION_EMOJIS}
+      align="right"
+    />
+  );
+
   const settingsOpen = inviteOpen || effectsOpen;
   const settingsDialog = (
     <CallSettingsDialog
@@ -1598,7 +1631,7 @@ function HangoutSessionBody({
             onToggleVideo={handleToggleCamera}
             onToggleScreenShare={handleToggleScreenShare}
             onLeave={handleEnd}
-            extras={<>{inviteTrigger}{effectsTrigger}{chatTrigger}{captionsTrigger}</>}
+            extras={<>{inviteTrigger}{effectsTrigger}{chatTrigger}{captionsTrigger}{reactionsTrigger}</>}
           />
         }
       >
@@ -1630,7 +1663,7 @@ function HangoutSessionBody({
       // dialog (shrink-ladder audit: 8 mixed-size controls were 392px
       // into 296px usable).
       onOpenAddParticipant={() => setInviteOpen(true)}
-      controlsExtras={<>{chatTriggerSm}{captionsTriggerSm}</>}
+      controlsExtras={<>{chatTriggerSm}{captionsTriggerSm}{reactionsTrigger}</>}
       onMinimize={onToggleMinimize}
       minimized={minimized}
       onExpand={onClickExpand}
@@ -1681,6 +1714,10 @@ function HangoutSessionBody({
                 <TranscriptOverlay lines={captionLines} maxLines={widgetExpanded ? 3 : 2} />
               </div>
             )}
+            {/* Same overlay as the expanded tree — HangoutOverlay has TWO
+                layout trees (docked layoutComponent vs shared innerLayout)
+                and overlay features must be added to BOTH. */}
+            <ReactionOverlay reactions={callReactions} className="z-30" />
             {/* An empty room used to get a full-bleed "Waiting for others
                 to join" card with the join URL. In the docked widget that
                 covered the tiles — text smeared over the user's own

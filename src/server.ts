@@ -978,10 +978,18 @@ class DistributedWebSocketServer {
                         // skip the durable copy (matches activity semantics).
                         const catalog = this._eventCatalog;
                         if (!catalog || typeof catalog.publish !== 'function') return;
+                        // lobbyName: prefer the client-supplied metadata field —
+                        // the frontend hashes over-long channel names (chat-style
+                        // fallback), so the prefix-strip is only exact for short
+                        // lobbies. metadata.lobbyName round-trips the REAL lobby
+                        // so backend capture always joins against recordings.
+                        const metaLobby = (reaction.metadata as Record<string, unknown> | undefined)?.lobbyName;
                         const payload: any = {
                             reactionId: reaction.id,
                             channel,
-                            lobbyName: channel.slice('call:'.length),
+                            lobbyName: typeof metaLobby === 'string' && metaLobby.length > 0
+                                ? metaLobby
+                                : channel.slice('call:'.length),
                             userId: reaction.userId ?? null,
                             emoji: reaction.emoji,
                             at: reaction.timestamp,
