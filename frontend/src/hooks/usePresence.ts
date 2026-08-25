@@ -71,6 +71,9 @@ export interface UsePresenceOptions {
   /** Cognito ID token for the REST snapshot GET. Optional — falls back to
    *  localStorage `auth_id_token`. */
   idToken?: string | null;
+  /** Avatar image URL published into presence metadata so rosters and
+   *  people pickers can render real avatars, not just initials. */
+  avatarUrl?: string | null;
 }
 
 // Heartbeat interval in milliseconds
@@ -105,7 +108,18 @@ function readPersistedIdToken(): string | null {
 }
 
 function toPresenceUser(e: PresenceEntry): PresenceUser {
-  return { clientId: e.clientId, status: e.status, metadata: e.metadata ?? {} };
+  // Keep the wire's lastSeen/lastHeartbeat instead of dropping them — the
+  // people picker renders "last seen" from these (they were always sent;
+  // the adapter just discarded them).
+  return {
+    clientId: e.clientId,
+    status: e.status,
+    metadata: {
+      ...(e.metadata ?? {}),
+      ...(e.lastSeen ? { lastSeen: e.lastSeen } : {}),
+      ...(e.lastHeartbeat ? { lastHeartbeat: e.lastHeartbeat } : {}),
+    },
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -140,6 +154,9 @@ export function usePresence(options: UsePresenceOptions): UsePresenceReturn {
   const userIdRef = useRef(userId);
   useEffect(() => { userIdRef.current = userId; }, [userId]);
 
+  const avatarUrlRef = useRef(options.avatarUrl);
+  useEffect(() => { avatarUrlRef.current = options.avatarUrl; }, [options.avatarUrl]);
+
   const idTokenRef = useRef(idToken);
   useEffect(() => { idTokenRef.current = idToken; }, [idToken]);
 
@@ -158,7 +175,7 @@ export function usePresence(options: UsePresenceOptions): UsePresenceReturn {
       service: 'presence',
       action: 'set',
       status: 'online',
-      metadata: { displayName: displayNameRef.current, userId: userIdRef.current ?? undefined },
+      metadata: { displayName: displayNameRef.current, userId: userIdRef.current ?? undefined, avatarUrl: avatarUrlRef.current ?? undefined },
       channels: [currentChannel],
     });
 
@@ -175,6 +192,7 @@ export function usePresence(options: UsePresenceOptions): UsePresenceReturn {
           metadata: {
             displayName: displayNameRef.current,
             userId: userIdRef.current ?? undefined,
+            avatarUrl: avatarUrlRef.current ?? undefined,
           },
         });
         return next;
@@ -185,7 +203,7 @@ export function usePresence(options: UsePresenceOptions): UsePresenceReturn {
       sendMessageRef.current({
         service: 'presence',
         action: 'heartbeat',
-        metadata: { displayName: displayNameRef.current, userId: userIdRef.current ?? undefined, isTyping: false },
+        metadata: { displayName: displayNameRef.current, userId: userIdRef.current ?? undefined, avatarUrl: avatarUrlRef.current ?? undefined, isTyping: false },
         channels: [currentChannelRef.current],
       });
     }, HEARTBEAT_INTERVAL_MS);
@@ -277,7 +295,7 @@ export function usePresence(options: UsePresenceOptions): UsePresenceReturn {
         service: 'presence',
         action: 'set',
         status: isTyping ? 'typing' : 'online',
-        metadata: { displayName: displayNameRef.current, userId: userIdRef.current ?? undefined, isTyping },
+        metadata: { displayName: displayNameRef.current, userId: userIdRef.current ?? undefined, avatarUrl: avatarUrlRef.current ?? undefined, isTyping },
         channels: [currentChannelRef.current],
       });
 
@@ -288,7 +306,7 @@ export function usePresence(options: UsePresenceOptions): UsePresenceReturn {
             service: 'presence',
             action: 'set',
             status: 'online',
-            metadata: { displayName: displayNameRef.current, userId: userIdRef.current ?? undefined, isTyping: false },
+            metadata: { displayName: displayNameRef.current, userId: userIdRef.current ?? undefined, avatarUrl: avatarUrlRef.current ?? undefined, isTyping: false },
             channels: [currentChannelRef.current],
           });
           typingTimerRef.current = null;

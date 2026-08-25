@@ -361,8 +361,11 @@ function GatewayDemo({
       // connect (server's snapshot reply races our `set`).
       clientId,
       idToken: auth.idToken,
+      // Published into presence metadata so rosters/pickers render real
+      // avatars (previously only the chat options carried this).
+      avatarUrl,
     }),
-    [loggedSendMessage, onMessage, currentChannel, connectionState, displayName, cognitoSub, clientId, auth.idToken],
+    [loggedSendMessage, onMessage, currentChannel, connectionState, displayName, cognitoSub, clientId, auth.idToken, avatarUrl],
   );
 
   const {
