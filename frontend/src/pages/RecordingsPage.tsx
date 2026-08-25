@@ -13,12 +13,14 @@ import {
   RecordingPlayer,
   SummaryPanel,
   TranscriptPanel,
+  PlaybackReactionsLayer,
   type RecordingListItem,
 } from '@connorhoehn/ui-components/video';
 import { Avatar, Chip, PageHeader } from '@connorhoehn/ui-components';
 import { useIdentityContext } from '../contexts/IdentityContext';
 import { useTranscript } from '../hooks/useTranscript';
 import { useComposedUrlRefresh } from '../hooks/useComposedUrlRefresh';
+import { usePlaybackReactions } from '../hooks/usePlaybackReactions';
 
 interface RecordingSummary {
   callId: string;
@@ -126,6 +128,8 @@ export function RecordingsPage() {
     () => items.find((r) => r.recordingId === selectedId) ?? null,
     [items, selectedId],
   );
+  // Captured in-call reactions, offset-mapped for replay over the player.
+  const playbackReactions = usePlaybackReactions(selected, idToken);
 
   // Playback token + URL fetch (initial mount + playback-token expiry info)
   useEffect(() => {
@@ -338,16 +342,24 @@ export function RecordingsPage() {
         <main className="flex-1 min-w-0 overflow-y-auto p-6 flex flex-col gap-4">
           {selected ? (
             <>
-              <RecordingPlayer
-                // Prefer the auto-refreshed URL from useComposedUrlRefresh
-                // (re-derived on mount + every 30 min + on <video> error),
-                // then the playback-token response, then the static list-row
-                // composedUrl (may be stale after cluster hostname rotation).
-                playlistUrl={activePlaybackUrl}
-                autoPlay
-                onTimeUpdate={(t) => setCurrentTimeMs(t * 1000)}
-                onError={onVideoError}
-              />
+              <div className="relative">
+                <RecordingPlayer
+                  // Prefer the auto-refreshed URL from useComposedUrlRefresh
+                  // (re-derived on mount + every 30 min + on <video> error),
+                  // then the playback-token response, then the static list-row
+                  // composedUrl (may be stale after cluster hostname rotation).
+                  playlistUrl={activePlaybackUrl}
+                  autoPlay
+                  onTimeUpdate={(t) => setCurrentTimeMs(t * 1000)}
+                  onError={onVideoError}
+                />
+                {playbackReactions.length > 0 && (
+                  <PlaybackReactionsLayer
+                    reactions={playbackReactions}
+                    currentTimeMs={currentTimeMs ?? 0}
+                  />
+                )}
+              </div>
               <div className="rounded-lg border border-[var(--color-border)] bg-black/20 px-4 py-3 text-sm flex flex-col gap-2">
                 <div className="flex items-center gap-2 flex-wrap">
                   {selected.lobbyName?.startsWith('dm:') && (
