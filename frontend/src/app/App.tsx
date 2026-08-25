@@ -61,7 +61,7 @@ if (import.meta.env.DEV) {
 
 // Lazy-loaded views
 const PanelsView = lazy(() => import('../components/PanelsView'));
-const SocialTabContent = lazy(() => import('../components/SocialTabContent'));
+const SocialTabContent = lazy(() => import('@connorhoehn/ui-components/social').then(m => ({ default: m.SocialTabContent })));
 const BigBrotherPanel = lazy(() => import('../components/BigBrotherPanel').then(m => ({ default: m.BigBrotherPanel })));
 const DocumentEditorPage = lazy(() => import('../components/doc-editor/DocumentEditorPage'));
 const DocumentListPage = lazy(() => import('../components/doc-editor/DocumentListPage'));
