@@ -220,6 +220,7 @@ class DistributedWebSocketServer {
     ingestEventSource: any;
     ingestBridge: any;
     _pipelineRelayStop: any;
+    _captionRelayStop: any;
     _ingestRelayStop: any;
     _pipelineEventBusSubscriber: any;
     _eventCatalog: any;
@@ -1532,6 +1533,28 @@ class DistributedWebSocketServer {
                 this.logger.warn('[pipeline] relay start failed; WS pipeline events will not flow', {
                     error: err && err.message,
                 });
+            }
+
+            // Live-caption relay: the live-captions sidecar publishes one
+            // JSON line per transcribed utterance on `captions:<channelArn>`;
+            // the relay fans each onto the SAME-named WS channel as
+            // `{type:'caption'}` frames. Clients opt in via the generic
+            // subscribe service. Disable with CAPTIONS_RELAY=false.
+            if (process.env.CAPTIONS_RELAY !== 'false') {
+                try {
+                    // eslint-disable-next-line global-require
+                    const captionRelay = require('./caption-relay');
+                    this._captionRelayStop = captionRelay.start({
+                        messageRouter: this.messageRouter,
+                        redisUrl: config.redis.url,
+                        logger: this.logger,
+                    });
+                    this.logger.info('✅ Caption relay started');
+                } catch (err: any) {
+                    this.logger.warn('[captions] relay start failed; live captions will not flow', {
+                        error: err && err.message,
+                    });
+                }
             }
         } else {
             this.logger.info(

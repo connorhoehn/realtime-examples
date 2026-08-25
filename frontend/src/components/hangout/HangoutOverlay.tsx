@@ -18,6 +18,7 @@ import {
   CallSettingsDialog,
   CallSidePanel,
   CallWidget,
+  CaptionsIcon,
   ChatBubbleIcon,
   CircularIconToggle,
   ExpandableCallWidget,
@@ -43,6 +44,8 @@ import {
   AutoplayGate,
   CallingStatusPill,
   ReconnectingBanner,
+  TranscriptOverlay,
+  type CaptionLine,
   MuteWhileTalkingToast,
 } from '@connorhoehn/ui-components/video';
 // LVS session-sharing adoption (2026-06-13): @connorhoehn/lvs-react 0.5.0
@@ -361,6 +364,91 @@ function HangoutSessionBody({
     <div className="flex h-full min-h-0 flex-col" data-testid="call-chat-panel">
       <ChatPanel messages={callChat.messages} onSend={callChat.send} />
     </div>
+  );
+
+  // ── Live captions ────────────────────────────────────────────────────
+  // Toggle → platform-api arms a per-participant LVS audio tap feeding
+  // the whisper sidecar; caption lines come back over the gateway WS on
+  // `captions:<arn>` (generic subscribe service). The SPEAKER's own
+  // client posts each of its final lines into the call chat, so
+  // attribution is native and no server-side identity mapping exists.
+  const { idToken: captionsIdToken } = useIdentityContext();
+  const [captionsOn, setCaptionsOn] = useState(false);
+  const [captionLines, setCaptionLines] = useState<CaptionLine[]>([]);
+  const captionArn = useMemo(() => {
+    try { return stageToken ? decodeArn(stageToken) : null; } catch { return null; }
+  }, [stageToken]);
+  const sentCaptionIdsRef = useRef<Set<string>>(new Set());
+  const memberNameByPid = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const mem of members) {
+      if (mem.participantId && mem.displayName) m.set(mem.participantId, mem.displayName);
+    }
+    return m;
+  }, [members]);
+
+  const toggleCaptions = useCallback(() => {
+    const next = !captionsOn;
+    setCaptionsOn(next);
+    if (!next) setCaptionLines([]);
+    if (!captionArn) return;
+    sendMessage({
+      service: 'subscribe',
+      action: next ? 'subscribe' : 'unsubscribe',
+      channel: `captions:${captionArn}`,
+    });
+    const apiBase = (import.meta as { env?: { VITE_PLATFORM_API_URL?: string } }).env?.VITE_PLATFORM_API_URL
+      ?? 'http://localhost:13001';
+    void fetch(`${apiBase}/api/video/captions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(captionsIdToken ? { Authorization: `Bearer ${captionsIdToken}` } : {}),
+      },
+      body: JSON.stringify({ channelArn: captionArn, enabled: next }),
+    }).catch(() => { /* tap orchestration is best-effort; toggle stays local */ });
+  }, [captionsOn, captionArn, sendMessage, captionsIdToken]);
+
+  useEffect(() => {
+    if (!captionsOn || !onMessage || !captionArn) return undefined;
+    const chan = `captions:${captionArn}`;
+    return onMessage((msg) => {
+      const m = msg as { type?: string; channel?: string; data?: Record<string, unknown> };
+      if (m?.type !== 'caption' || m.channel !== chan) return;
+      const d = m.data ?? {};
+      const text = typeof d.text === 'string' ? d.text : '';
+      const speakerId = typeof d.participantId === 'string' ? d.participantId : '';
+      if (!text || !speakerId) return;
+      const id = String(d.id ?? `${speakerId}-${String(d.seq ?? '')}`);
+      const line: CaptionLine = {
+        id,
+        speakerId,
+        speakerName: memberNameByPid.get(speakerId),
+        text,
+        at: typeof d.at === 'string' ? d.at : new Date().toISOString(),
+        interim: Boolean(d.interim),
+      };
+      setCaptionLines((prev) => [...prev.filter((l) => l.id !== id), line].slice(-50));
+      // Speaker-side chat injection: only MY lines, only final, only once.
+      if (!line.interim && speakerId === participantId && !sentCaptionIdsRef.current.has(id)) {
+        sentCaptionIdsRef.current.add(id);
+        callChat.send(text);
+      }
+    });
+  }, [captionsOn, onMessage, captionArn, memberNameByPid, participantId, callChat]);
+
+  const captionsTrigger = (
+    <CircularIconToggle
+      on={captionsOn}
+      offTone="neutral"
+      size="md"
+      aria-label="Live captions"
+      title="Live captions"
+      iconOn={<CaptionsIcon size={18} />}
+      iconOff={<CaptionsIcon size={18} />}
+      data-testid="captions-toggle"
+      onClick={toggleCaptions}
+    />
   );
 
   // `members` is the canonical SessionMember[] from lvs-react 0.5.0 — read
@@ -1313,6 +1401,11 @@ function HangoutSessionBody({
             show={isTargeted && remoteMembers.length === 0 && !calleeAccepted}
             label={ringingLabel || 'user'}
           />
+          {captionsOn && (
+            <div className="pointer-events-none absolute inset-x-2 bottom-2 z-20">
+              <TranscriptOverlay lines={captionLines} />
+            </div>
+          )}
         </div>
       </div>
     </ErrorBoundary>
@@ -1438,7 +1531,7 @@ function HangoutSessionBody({
             onToggleVideo={handleToggleCamera}
             onToggleScreenShare={handleToggleScreenShare}
             onLeave={handleEnd}
-            extras={<>{inviteTrigger}{effectsTrigger}{chatTrigger}</>}
+            extras={<>{inviteTrigger}{effectsTrigger}{chatTrigger}{captionsTrigger}</>}
           />
         }
       >
@@ -1475,7 +1568,7 @@ function HangoutSessionBody({
       onToggleCamera={handleToggleCamera}
       onToggleScreenShare={handleToggleScreenShare}
       onOpenAddParticipant={() => setInviteOpen(true)}
-      controlsExtras={<>{effectsTrigger}{chatTrigger}</>}
+      controlsExtras={<>{effectsTrigger}{chatTrigger}{captionsTrigger}</>}
       onMinimize={onToggleMinimize}
       minimized={minimized}
       onExpand={onClickExpand}
