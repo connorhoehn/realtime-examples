@@ -21,8 +21,19 @@ test.describe('calls/call-chat', () => {
 
       const openChat = async (page: typeof pair.a.page) => {
         await page.locator('[data-testid="call-chat-open"]').first().click();
-        await expect(page.locator('[data-testid="call-chat-panel"]').first())
-          .toBeVisible({ timeout: 10_000 });
+        const panel = page.locator('[data-testid="call-chat-panel"]').first();
+        await expect(panel).toBeVisible({ timeout: 10_000 });
+        // BITE (2026-08-25 audit P0-1): toBeVisible passes for an element
+        // rendered below the fold — the floating panel once landed
+        // entirely off-screen because a transformed ancestor hijacked its
+        // position:fixed containing block. Assert the panel's box is
+        // actually INSIDE the viewport.
+        const box = await panel.boundingBox();
+        const viewport = page.viewportSize();
+        if (!box || !viewport) throw new Error('panel box/viewport unavailable');
+        if (box.y < 0 || box.x < 0 || box.y + box.height > viewport.height + 1 || box.x + box.width > viewport.width + 1) {
+          throw new Error(`chat panel rendered outside the viewport: box=${JSON.stringify(box)} viewport=${JSON.stringify(viewport)}`);
+        }
       };
 
       await openChat(pair.a.page);

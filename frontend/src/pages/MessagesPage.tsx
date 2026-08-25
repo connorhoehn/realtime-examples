@@ -148,7 +148,7 @@ export function MessagesPage() {
 
   return (
     <div className="flex h-full min-h-0" data-testid="messages-page">
-      <aside className="flex w-80 shrink-0 flex-col border-r border-slate-200 bg-white">
+      <aside className="flex w-80 shrink-0 flex-col border-r border-border bg-surface">
         <ConversationList
           items={items}
           activeChannel={activeChannel}
@@ -162,8 +162,8 @@ export function MessagesPage() {
       <section className="flex min-w-0 flex-1 flex-col">
         {activeChannel ? (
           <>
-            <header className="border-b border-slate-200 bg-white px-4 py-3">
-              <h2 className="m-0 text-sm font-semibold text-slate-900" data-testid="dm-thread-title">
+            <header className="border-b border-border bg-surface px-4 py-3">
+              <h2 className="m-0 text-sm font-semibold text-text-primary" data-testid="dm-thread-title">
                 {activePeers.map((p) => p.displayName).join(', ') || 'Conversation'}
               </h2>
             </header>
@@ -173,7 +173,7 @@ export function MessagesPage() {
           </>
         ) : (
           <div
-            className="flex h-full flex-col items-center justify-center gap-2 text-slate-400"
+            className="flex h-full flex-col items-center justify-center gap-2 text-text-tertiary"
             data-testid="dm-empty-state"
           >
             <span className="text-3xl" aria-hidden>💬</span>

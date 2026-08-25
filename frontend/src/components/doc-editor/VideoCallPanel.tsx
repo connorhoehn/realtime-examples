@@ -4,7 +4,7 @@
 // Backend: live-video-streaming via @connorhoehn/lvs-react WHIP/WHEP hooks.
 // UI: VideoGrid + useActiveSpeaker from @connorhoehn/ui-components/video.
 
-import { useState, useMemo, useRef, useEffect } from 'react';
+import { useCallback, useState, useMemo, useRef, useEffect } from 'react';
 import type { DocumentMeta } from '../../types/document';
 import { useVideoCall } from '../../hooks/useVideoCall';
 import {
@@ -240,6 +240,19 @@ export default function VideoCallPanel({
     error, hasActiveCall, startCall, joinCall, endCall,
   } = useVideoCall({ documentId, idToken, meta, updateMeta, sendMessage, displayName: userId });
 
+  // Stable getAuthToken (hub#1287 pattern): without it the hook falls back
+  // to the app-level LVSProvider's empty-token sentinel and StageDiscovery
+  // throws "getAuthToken returned an empty token" — the embedded doc call
+  // never connects. Read the freshest stageToken through a ref so the
+  // callback identity stays stable across renders.
+  const stageTokenRef = useRef(stageToken);
+  useEffect(() => { stageTokenRef.current = stageToken; }, [stageToken]);
+  const getAuthToken = useCallback(() => {
+    const tok = stageTokenRef.current;
+    if (!tok) throw new Error('stage token not yet available');
+    return tok;
+  }, []);
+
   // Shared camera-effects engine (same instance the hangout overlay uses).
   // Read through a ref so the transform's identity stays stable — the
   // provider opts feed useLVSHangout's lifecycle effect.
@@ -297,7 +310,7 @@ export default function VideoCallPanel({
           // overlay also applies to doc-editor calls. Identity passthrough
           // when no effect is active (or no provider is mounted).
           <LVSHangoutSessionProvider
-            opts={{ stageToken, userId: callUserId, participantId, transformVideoTrack }}
+            opts={{ stageToken, userId: callUserId, participantId, getAuthToken, transformVideoTrack }}
           >
             <ActiveCallView onEndCall={endCall} />
           </LVSHangoutSessionProvider>

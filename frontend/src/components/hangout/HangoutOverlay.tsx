@@ -1441,10 +1441,10 @@ function HangoutSessionBody({
           />
           {captionsOn && (
             <div
-              className="pointer-events-none absolute inset-x-2 bottom-2 z-20"
+              className="pointer-events-none absolute left-2 right-2 bottom-2 z-20"
               data-cap-count={captionLines.length}
             >
-              <TranscriptOverlay lines={captionLines} />
+              <TranscriptOverlay lines={captionLines} maxLines={widgetExpanded ? 3 : 2} />
             </div>
           )}
         </div>
@@ -1514,6 +1514,33 @@ function HangoutSessionBody({
       iconOff={<ChatBubbleIcon size={18} />}
       data-testid="call-chat-open"
       onClick={() => setChatOpen((v) => !v)}
+    />
+  );
+
+  const chatTriggerSm = (
+    <CircularIconToggle
+      on={chatOpen}
+      offTone="neutral"
+      size="sm"
+      aria-label="Call chat"
+      title="Call chat"
+      iconOn={<ChatBubbleIcon size={16} />}
+      iconOff={<ChatBubbleIcon size={16} />}
+      data-testid="call-chat-open"
+      onClick={() => setChatOpen((v) => !v)}
+    />
+  );
+  const captionsTriggerSm = (
+    <CircularIconToggle
+      on={captionsOn}
+      offTone="neutral"
+      size="sm"
+      aria-label="Live captions"
+      title="Live captions"
+      iconOn={<CaptionsIcon size={16} />}
+      iconOff={<CaptionsIcon size={16} />}
+      data-testid="captions-toggle"
+      onClick={toggleCaptions}
     />
   );
 
@@ -1598,9 +1625,12 @@ function HangoutSessionBody({
       onEndCall={handleEnd}
       onToggleMute={handleToggleMute}
       onToggleCamera={handleToggleCamera}
-      onToggleScreenShare={handleToggleScreenShare}
+      // Docked = 320px: keep mic/cam/people/end + chat/captions (sm).
+      // Screen share + effects live in the expanded chrome / settings
+      // dialog (shrink-ladder audit: 8 mixed-size controls were 392px
+      // into 296px usable).
       onOpenAddParticipant={() => setInviteOpen(true)}
-      controlsExtras={<>{effectsTrigger}{chatTrigger}{captionsTrigger}</>}
+      controlsExtras={<>{chatTriggerSm}{captionsTriggerSm}</>}
       onMinimize={onToggleMinimize}
       minimized={minimized}
       onExpand={onClickExpand}
@@ -1645,10 +1675,10 @@ function HangoutSessionBody({
             />
             {captionsOn && (
               <div
-                className="pointer-events-none absolute inset-x-2 bottom-2 z-20"
+                className="pointer-events-none absolute left-2 right-2 bottom-2 z-20"
                 data-cap-count={captionLines.length}
               >
-                <TranscriptOverlay lines={captionLines} />
+                <TranscriptOverlay lines={captionLines} maxLines={widgetExpanded ? 3 : 2} />
               </div>
             )}
             {/* An empty room used to get a full-bleed "Waiting for others
@@ -1676,7 +1706,8 @@ function HangoutSessionBody({
             {phase === 'failed' && (
               <div
                 data-testid="hangout-failed-banner-wrap"
-                className="pointer-events-auto absolute left-1/2 top-3 z-30 w-[min(380px,calc(100vw-2rem))] -translate-x-1/2"
+                className="pointer-events-auto absolute left-1/2 top-3 z-30 -translate-x-1/2"
+                style={{ width: 'min(380px, calc(100vw - 2rem))' }}
               >
                 <Banner
                   variant="error"
@@ -1723,7 +1754,8 @@ function HangoutSessionBody({
             {phase === 'live' && recordingState.isRecording && (
               <div
                 data-testid="hangout-recording-pill"
-                className="pointer-events-none absolute right-2 top-3 z-20 flex items-center gap-1.5 rounded-full bg-red-600/95 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-white shadow-lg"
+                className="pointer-events-none absolute right-2 top-3 z-20 flex items-center gap-1.5 rounded-full px-2.5 py-1 font-semibold uppercase text-white shadow-lg"
+                style={{ background: 'rgba(220, 38, 38, 0.95)', fontSize: 11, letterSpacing: '0.05em' }}
                 role="status"
                 aria-live="polite"
               >
@@ -1781,7 +1813,8 @@ function HangoutSessionBody({
                 transparent. Tailwind classes only (CLAUDE.md mandate). */}
             {debugEnabled && (
               <div
-                className="absolute bottom-2 left-2 z-20 max-w-[360px] rounded bg-black/70 px-3 py-2 font-mono text-[11px] leading-snug text-emerald-200 shadow-lg pointer-events-none whitespace-pre-wrap break-all"
+                className="absolute bottom-2 left-2 z-20 rounded bg-black/70 px-3 py-2 font-mono leading-snug shadow-lg pointer-events-none whitespace-pre-wrap break-all"
+            style={{ maxWidth: 360, fontSize: 11, color: '#a7f3d0' }}
                 role="status"
                 aria-label="Hangout debug panel"
               >
@@ -1803,6 +1836,7 @@ function HangoutSessionBody({
               minimized (CallWidget unmounts the layoutComponent). */}
           {showRoster && (
             <RosterPanel
+              tone="dark"
               participants={rosterRows}
               activeSpeakerId={activeSpeakerId}
               className="!w-48"
@@ -2245,7 +2279,8 @@ export function HangoutOverlay({
       {friendlyError ? (
         <div
           data-testid="hangout-error-banner-wrap"
-          className="fixed bottom-4 right-4 z-[1000] w-[360px] max-w-[calc(100vw-2rem)]"
+          className="fixed bottom-4 right-4 z-[1000]"
+          style={{ width: 360, maxWidth: 'calc(100vw - 2rem)' }}
         >
           <Banner
             variant="error"

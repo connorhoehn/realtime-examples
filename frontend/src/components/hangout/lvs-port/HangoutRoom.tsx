@@ -91,7 +91,7 @@ function projectToLayoutShape(m: SessionMember): HangoutLayoutParticipant {
     );
   } else {
     videoElement = (
-      <div className="w-full h-full grid place-items-center bg-slate-800">
+      <div className="w-full h-full grid place-items-center bg-surface-inverse">
         <Avatar name={displayName} size={64} />
       </div>
     );
@@ -403,7 +403,7 @@ function InCallBody({
   );
 
   return (
-    <div className="flex flex-col h-full min-h-0 bg-slate-50 text-slate-900">
+    <div className="flex flex-col h-full min-h-0 bg-surface-panel text-text-primary">
       <HangoutRoomHeader
         channelName={channelName}
         subtitle={remoteCount === 0
@@ -425,18 +425,22 @@ function InCallBody({
           className="h-full"
         />
         {hangout.error && (
-          <div className="absolute inset-x-0 top-2 mx-auto w-fit max-w-2xl rounded-lg bg-red-600/95 px-4 py-2 text-sm text-white shadow">
+          <div className="absolute left-0 right-0 top-2 mx-auto w-fit max-w-2xl rounded-lg px-4 py-2 text-sm text-white shadow"
+            style={{ background: 'rgba(220, 38, 38, 0.95)' }}>
             {hangout.error}
           </div>
         )}
         {!hangout.error && hangout.connectionState === 'reconnecting' && (
-          <div className="absolute inset-x-0 top-2 mx-auto w-fit rounded-full bg-amber-500/90 px-4 py-1.5 text-xs font-medium text-amber-950 shadow">
-            <span className="mr-2 inline-block h-2 w-2 animate-pulse rounded-full bg-amber-700 align-middle" />
+          <div className="absolute left-0 right-0 top-2 mx-auto w-fit rounded-full px-4 py-1.5 text-xs font-medium shadow"
+            style={{ background: 'rgba(245, 158, 11, 0.9)', color: '#451a03' }}>
+            <span className="mr-2 inline-block h-2 w-2 animate-pulse rounded-full align-middle"
+              style={{ background: '#b45309' }} />
             Reconnecting…
           </div>
         )}
         {!hangout.error && hangout.connectionState === 'failed' && (
-          <div className="absolute inset-x-0 top-2 mx-auto w-fit max-w-2xl rounded-lg bg-red-600/95 px-4 py-2 text-sm text-white shadow">
+          <div className="absolute left-0 right-0 top-2 mx-auto w-fit max-w-2xl rounded-lg px-4 py-2 text-sm text-white shadow"
+            style={{ background: 'rgba(220, 38, 38, 0.95)' }}>
             Connection failed — leave and rejoin from the lobby.
           </div>
         )}
