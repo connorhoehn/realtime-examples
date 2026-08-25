@@ -46,7 +46,7 @@ import {
     ConnectionSaturationTracker,
 } from './cluster/cluster-health';
 import { PreSessionFrameQueue, PRE_SESSION_QUEUE_MAX } from './core/pre-session-queue';
-import { AdmissionGate, verifySignature as dcVerifySignature, withSpan, PeriodicSweep, RedisPubSubManager } from 'distributed-core';
+import { AdmissionGate, verifySignature as dcVerifySignature, withSpan, PeriodicSweep, RedisPubSubManager, retryWithBackoff } from 'distributed-core';
 import { attachWsHeartbeat } from 'distributed-core/transport';
 import { DescribeTableCommand } from '@aws-sdk/client-dynamodb';
 import { tableName } from './lib/ddb-table-name';
@@ -68,6 +68,8 @@ import {
     CHAT_DEFAULT_HISTORY_LIMIT,
     CHAT_JOIN_HISTORY_LIMIT,
     CHAT_MAX_MESSAGE_LENGTH,
+    ACTIVITY_PUBLISH_MAX_ATTEMPTS,
+    ACTIVITY_PUBLISH_BACKOFF_BASE_MS,
 } from './config/constants';
 // hub#1496 — boot-bounded Redis reconnect strategy (see initializeRedis).
 import {
@@ -945,6 +947,69 @@ class DistributedWebSocketServer {
                         // generic deny frame — acceptable for the lift; downstream
                         // clients treat any reaction error frame as authz failure.
                         return enforceChannelPermission(reactionService, clientId, channel);
+                    },
+                    // Call-reaction identity + durable capture (rm >= 0.24.0):
+                    //   identityResolver — stamps first-class userId/displayName on
+                    //     every reaction from the connection's authenticated
+                    //     context (same registry lookup ChatService uses).
+                    identityResolver: (clientId: string) => {
+                        const entry: any = (this.messageRouter as any).localClients?.get?.(clientId);
+                        const ctx = entry?.metadata?.userContext;
+                        if (!ctx?.userId) return null;
+                        return {
+                            userId: ctx.userId as string,
+                            displayName: (ctx.displayName ?? ctx.name ?? undefined) as string | undefined,
+                        };
+                    },
+                    //   onReaction — durable capture for IN-CALL reactions only
+                    //     (`call:`-prefixed channels). Publishes
+                    //     `call:reaction.recorded` through the same event-catalog
+                    //     handle GatewayActivityService uses for
+                    //     `activity.recorded`, with the same bounded
+                    //     retry/backoff tunables. Fire-and-forget: the library
+                    //     invokes this AFTER broadcast and swallows failures, and
+                    //     the retry promise never bubbles — a catalog outage can
+                    //     never break the live reaction fan-out.
+                    onReaction: (reaction: any) => {
+                        const channel = reaction?.channel;
+                        if (typeof channel !== 'string' || !channel.startsWith('call:')) return;
+                        // Catalog is wired asynchronously after service init;
+                        // read lazily. Reactions before catalog startup simply
+                        // skip the durable copy (matches activity semantics).
+                        const catalog = this._eventCatalog;
+                        if (!catalog || typeof catalog.publish !== 'function') return;
+                        const payload: any = {
+                            reactionId: reaction.id,
+                            channel,
+                            lobbyName: channel.slice('call:'.length),
+                            userId: reaction.userId ?? null,
+                            emoji: reaction.emoji,
+                            at: reaction.timestamp,
+                        };
+                        if (reaction.displayName !== undefined) payload.displayName = reaction.displayName;
+                        if (reaction.effect !== undefined) payload.effect = reaction.effect;
+                        void retryWithBackoff(
+                            () => catalog.publish('call:reaction.recorded', payload) as Promise<void>,
+                            {
+                                maxAttempts: ACTIVITY_PUBLISH_MAX_ATTEMPTS,
+                                initialDelayMs: ACTIVITY_PUBLISH_BACKOFF_BASE_MS,
+                                multiplier: 2,
+                                maxDelayMs: Number.MAX_SAFE_INTEGER,
+                                onRetry: (err: any, attempt: number) => {
+                                    this.logger.warn('[reaction] call:reaction.recorded publish failed; retrying', {
+                                        reactionId: payload.reactionId,
+                                        attempt,
+                                        maxAttempts: ACTIVITY_PUBLISH_MAX_ATTEMPTS,
+                                        error: err && err.message,
+                                    });
+                                },
+                            },
+                        ).catch((err: any) => {
+                            this.logger.error(
+                                '[reaction] call:reaction.recorded publish failed after retries; durable copy dropped',
+                                { reactionId: payload.reactionId, attempts: ACTIVITY_PUBLISH_MAX_ATTEMPTS, error: err && err.message },
+                            );
+                        });
                     },
                 },
             });

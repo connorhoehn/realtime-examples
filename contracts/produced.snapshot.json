@@ -2,7 +2,7 @@
   "_meta": {
     "producer": "websocket-gateway",
     "eventCatalogVersion": "0.3.59",
-    "count": 24
+    "count": 25
   },
   "produced": [
     {
@@ -40,6 +40,15 @@
         "websocket-gateway"
       ],
       "schemaFingerprint": "8528058df984c8cc7dde5731cfb4d52eda76bb785fe5a8e28cf9d377daccb5f8"
+    },
+    {
+      "name": "call:reaction.recorded",
+      "transport": "durable",
+      "namespace": "call",
+      "producer": [
+        "websocket-gateway"
+      ],
+      "schemaFingerprint": "07c28c1ef3368bca46f5f093a292d3f35538244723dd3fc600db6eb356877e2b"
     },
     {
       "name": "chat",

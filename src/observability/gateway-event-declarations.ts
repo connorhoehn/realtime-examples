@@ -411,6 +411,35 @@ const DOMAIN_EVENT_DECLARATIONS: any[] = [
             + 'removed in wave2-gw-5.',
         tags: ['service:activity', 'durable', 'phase:57'],
     },
+    {
+        name: 'call:reaction.recorded',
+        namespace: 'call',
+        schema: {
+            type: 'object',
+            properties: {
+                reactionId: { type: 'string' },
+                channel: { type: 'string', description: 'Full reaction channel, always call:-prefixed' },
+                lobbyName: { type: 'string', description: 'channel with the leading "call:" prefix stripped' },
+                userId: { type: ['string', 'null'] },
+                displayName: { type: 'string' },
+                emoji: { type: 'string' },
+                effect: { type: 'string' },
+                at: { type: 'string', description: 'ISO-8601' },
+            },
+            required: ['reactionId', 'channel', 'lobbyName', 'emoji', 'at'],
+            additionalProperties: true,
+        },
+        transport: 'durable',
+        producer: PRODUCER,
+        description:
+            'Durable capture of an in-call emoji reaction. Published from the '
+            + 'ReactionService onReaction tap (rm >= 0.24.0) ONLY for reactions on '
+            + 'call:-prefixed channels; identity is stamped server-side at send time '
+            + 'via identityResolver (userId null for anonymous senders). Live fan-out '
+            + 'stays on the signal reaction frames — this event exists for '
+            + 'analytics/retro/replay consumers.',
+        tags: ['service:reaction', 'durable'],
+    },
 ];
 
 /**
