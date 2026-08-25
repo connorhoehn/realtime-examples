@@ -49,6 +49,7 @@ vi.mock('@connorhoehn/ui-components', () => ({
     InviteToCallDialog: () => null,
   InviteCandidateList: () => null,
   ChatPanel: () => null,
+  FloatingPanel: () => null,
     EmptyState: () => null,
     IconButton: () => null,
     Banner: ({ children, 'data-testid': testId }: { children?: React.ReactNode; 'data-testid'?: string }) =>

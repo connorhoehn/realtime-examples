@@ -16,7 +16,6 @@
 import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import {
   CallSettingsDialog,
-  CallSidePanel,
   CallWidget,
   CaptionsIcon,
   ChatBubbleIcon,
@@ -63,7 +62,7 @@ import {
   type SessionMember,
 } from '@connorhoehn/lvs-react';
 import type { RosterParticipant } from '@connorhoehn/ui-components/video';
-import { ChatPanel, InviteCandidateList, useToastOptional } from '@connorhoehn/ui-components';
+import { ChatPanel, FloatingPanel, InviteCandidateList, useToastOptional } from '@connorhoehn/ui-components';
 import { useChat as useCallChat } from '../../hooks/useChat';
 import { captionWsChannel } from '../../lib/captionChannel';
 import { useIdentityContext } from '../../contexts/IdentityContext';
@@ -361,10 +360,24 @@ function HangoutSessionBody({
     connectionState: 'connected',
     displayName,
   });
+  // Floating, draggable chat — anchored left of the call widget by
+  // default, movable anywhere, position persisted. Chat lives HERE (not
+  // in the settings modal): the modal's backdrop blocked the call and
+  // its light-styled panel rendered invisible text on the dark surface
+  // (operator screenshot, 2026-08-25).
   const callChatPanel = (
-    <div className="flex h-full min-h-0 flex-col" data-testid="call-chat-panel">
-      <ChatPanel messages={callChat.messages} onSend={callChat.send} />
-    </div>
+    <FloatingPanel
+      open={chatOpen}
+      onClose={() => setChatOpen(false)}
+      title="Chat"
+      defaultPosition="left-center"
+      persistKey="call-chat-panel-pos"
+      tone="dark"
+    >
+      <div className="flex h-full min-h-0 flex-col" data-testid="call-chat-panel">
+        <ChatPanel messages={callChat.messages} onSend={callChat.send} tone="dark" />
+      </div>
+    </FloatingPanel>
   );
 
   // ── Live captions ────────────────────────────────────────────────────
@@ -1504,14 +1517,13 @@ function HangoutSessionBody({
     />
   );
 
-  const settingsOpen = inviteOpen || effectsOpen || (chatOpen && !widgetExpanded);
+  const settingsOpen = inviteOpen || effectsOpen;
   const settingsDialog = (
     <CallSettingsDialog
       open={settingsOpen}
-      onClose={() => { setInviteOpen(false); setEffectsOpen(false); setChatOpen(false); }}
+      onClose={() => { setInviteOpen(false); setEffectsOpen(false); }}
       previewStream={localMember?.streams[0] ?? null}
-      initialTab={chatOpen && !widgetExpanded ? 'chat' : effectsOpen ? 'effects' : 'people'}
-      chatContent={<div className="h-80">{callChatPanel}</div>}
+      initialTab={effectsOpen ? 'effects' : 'people'}
       effectsContent={effectsForSwap ? (
         <WrappedMediaEffectsTray controller={effectsForSwap} />
       ) : undefined}
@@ -1563,17 +1575,9 @@ function HangoutSessionBody({
           />
         }
       >
-        <div className="flex h-full min-h-0">
-          <div className="min-w-0 flex-1">{innerLayout}</div>
-          <CallSidePanel
-            open={chatOpen}
-            onClose={() => setChatOpen(false)}
-            title="Chat"
-          >
-            {callChatPanel}
-          </CallSidePanel>
-        </div>
+        {innerLayout}
         {settingsDialog}
+        {callChatPanel}
       </ExpandableCallWidget>
     );
   }
@@ -1624,6 +1628,7 @@ function HangoutSessionBody({
       layoutComponent={
         <ErrorBoundary name="HangoutOverlay.layout">
         {settingsDialog}
+        {callChatPanel}
         <div className="relative flex h-full w-full">
           <div className="relative min-w-0 flex-1">
             <HangoutLayout

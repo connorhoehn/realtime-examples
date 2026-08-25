@@ -69,6 +69,7 @@ vi.mock('@connorhoehn/ui-components', () => ({
   InviteToCallDialog: () => null,
   InviteCandidateList: () => null,
   ChatPanel: () => null,
+  FloatingPanel: () => null,
   IconButton: () => null,
   EmptyState: ({ title }: { title?: string }) => React.createElement('div', null, title ?? null),
   IconButton: () => null,
