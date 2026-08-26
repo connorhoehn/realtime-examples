@@ -36,6 +36,7 @@ import {
 } from '@connorhoehn/ui-components/video';
 import { Button, IconButton } from '@connorhoehn/ui-components';
 import { useMediaEffectsContextOptional } from '../../contexts/MediaEffectsContext';
+import { usePublishCallIdentity } from '../../hooks/useCallIdentity';
 
 interface VideoCallPanelProps {
   documentId: string;
@@ -250,6 +251,16 @@ export default function VideoCallPanel({
   const transformVideoTrack = useMemo(
     () => (track: MediaStreamTrack) => effectsCtlRef.current?.attach(track) ?? track,
     [],
+  );
+
+  // Publish this tab's call identity so document presence can correlate a
+  // collaborator's caret with their live call participant. The consuming
+  // side (useAwareness) is already wired; this is the producing half.
+  // Cleared automatically when the call ends or the panel unmounts.
+  usePublishCallIdentity(
+    callState === 'active' && participantId
+      ? { participantId, sessionId: meta?.activeCallSessionId ?? null }
+      : null,
   );
 
   const prevCallStateRef = useRef(callState);

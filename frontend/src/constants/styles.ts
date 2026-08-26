@@ -24,39 +24,55 @@ import type { CSSProperties } from 'react';
 // Color palette (per §18.17)
 // ---------------------------------------------------------------------------
 
+// Every entry resolves a ui-components design token, with the previous
+// literal kept as the var() fallback.
+//
+// These names always MIRRORED the token names but froze light values, so
+// the ~500 call sites across this app painted a permanently-light UI. Once
+// ui-components shipped a real `[data-theme="dark"]` palette the app's
+// theme toggle went live and every one of those surfaces became a white
+// slab inside a dark shell. Resolving the tokens here themes them all at
+// the source — no call site changes.
+//
+// Safe because these strings only ever reach CSS: verified zero canvas
+// consumers (fillStyle/strokeStyle/shadowColor cannot resolve var()), no
+// string math on the values, and no <input type="color"> reads them. Keep
+// it that way — a var() string is not a color you can compute with.
 export const colors = {
   // Brand
-  primary:        '#646cff',
-  primaryHover:   '#4f55ff',
+  primary:        'var(--color-primary, #646cff)',
+  primaryHover:   'var(--color-primary-hover, #4f55ff)',
 
   // Text
-  textPrimary:    '#0f172a',
-  textSecondary:  '#475569',
-  textTertiary:   '#94a3b8',
-  /** WCAG AA–compliant alternative to textTertiary for vision UI help text. */
-  textTertiaryStrong: '#6b7280',
-  textDisabled:   '#cbd5e1',
+  textPrimary:    'var(--color-text-primary, #0f172a)',
+  textSecondary:  'var(--color-text-secondary, #475569)',
+  textTertiary:   'var(--color-text-tertiary, #94a3b8)',
+  /** WCAG AA–compliant alternative to textTertiary for vision UI help text.
+   *  No dedicated token exists, so it resolves the secondary ink — which is
+   *  the stronger of the two in both themes, preserving the intent. */
+  textTertiaryStrong: 'var(--color-text-secondary, #6b7280)',
+  textDisabled:   'var(--color-text-disabled, #cbd5e1)',
 
   // Surfaces
-  surface:        '#ffffff',
-  surfaceInset:   '#fafbfc',
-  surfacePanel:   '#f8fafc',
-  surfaceHover:   '#f1f5f9',
+  surface:        'var(--color-surface, #ffffff)',
+  surfaceInset:   'var(--color-surface-inset, #fafbfc)',
+  surfacePanel:   'var(--color-surface-panel, #f8fafc)',
+  surfaceHover:   'var(--color-surface-hover, #f1f5f9)',
 
   // Borders
-  border:         '#e2e8f0',
-  borderEmphasis: '#cbd5e1',
-  borderField:    '#d1d5db',
+  border:         'var(--color-border, #e2e8f0)',
+  borderEmphasis: 'var(--color-border-emphasis, #cbd5e1)',
+  borderField:    'var(--color-border-field, #d1d5db)',
 
   // Pipeline / state colors
   state: {
-    idle:      '#d1d5db',
-    pending:   '#93c5fd',
-    running:   '#2563eb',
-    awaiting:  '#f59e0b',
-    completed: '#16a34a',
-    failed:    '#dc2626',
-    skipped:   '#d1d5db',
+    idle:      'var(--color-state-idle, #d1d5db)',
+    pending:   'var(--color-state-pending, #93c5fd)',
+    running:   'var(--color-state-running, #2563eb)',
+    awaiting:  'var(--color-state-awaiting, #f59e0b)',
+    completed: 'var(--color-state-completed, #16a34a)',
+    failed:    'var(--color-state-failed, #dc2626)',
+    skipped:   'var(--color-state-skipped, #d1d5db)',
   },
 } as const;
 
