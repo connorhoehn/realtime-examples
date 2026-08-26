@@ -37,6 +37,7 @@ import { HangoutRoomsSection } from '@connorhoehn/ui-components/integrations/rea
 import { ErrorBoundary } from './ErrorBoundary';
 import { useTheme } from '../contexts/ThemeContext';
 import { AppMenu, type AppView } from './AppMenu';
+import { CallToolbarControls } from './call/CallToolbarControls';
 import { DevToolsPanel } from './DevToolsPanel';
 import { SocialNotifications } from './notifications/SocialNotifications';
 import { PipelinesDomainProvider, usePipelinesDomain } from '../providers/PipelinesDomainProvider';
@@ -304,58 +305,18 @@ function AppLayoutInner({
               onClick={() => openHangout(activeCall.lobbyName, [], [], false, true /* isJoiner */)}
             />
           ) : null}
-          <button
-            onClick={() => openHangout()}
-            disabled={hangoutOpen}
-            title={hangoutOpen ? 'Hangout in progress' : 'Start hangout'}
-            aria-label={hangoutOpen ? 'Hangout in progress' : 'Start hangout'}
-            data-testid="start-hangout-button"
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 6,
-              background: hangoutOpen ? ('var(--color-primary-bg)') : 'transparent',
-              border: `1px solid var(--color-border-emphasis)`,
-              borderRadius: 6,
-              padding: '0.25rem 0.625rem',
-              cursor: hangoutOpen ? 'not-allowed' : 'pointer',
-              fontSize: '0.8125rem',
-              fontWeight: 500,
-              color: hangoutOpen
-                ? ('var(--color-primary-fg)')
-                : ('var(--color-text-secondary)'),
-              opacity: hangoutOpen ? 0.85 : 1,
-              fontFamily: 'inherit',
-            }}
-          >
-            <span style={{ fontSize: 14, lineHeight: 1 }}>📞</span>
-            <span>{hangoutOpen ? 'In Hangout' : 'Hangout'}</span>
-          </button>
-          <button
-            onClick={() => openHangout('global-hangout', [], [], true /* audioOnly */)}
-            disabled={hangoutOpen}
-            title={hangoutOpen ? 'Hangout in progress' : 'Start audio call (camera off)'}
-            aria-label={hangoutOpen ? 'Hangout in progress' : 'Start audio call'}
-            data-testid="start-audio-button"
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 6,
-              background: 'transparent',
-              border: `1px solid var(--color-border-emphasis)`,
-              borderRadius: 6,
-              padding: '0.25rem 0.625rem',
-              cursor: hangoutOpen ? 'not-allowed' : 'pointer',
-              fontSize: '0.8125rem',
-              fontWeight: 500,
-              color: 'var(--color-text-secondary)',
-              opacity: hangoutOpen ? 0.5 : 1,
-              fontFamily: 'inherit',
-            }}
-          >
-            <span style={{ fontSize: 14, lineHeight: 1 }}>🎙️</span>
-            <span>Audio</span>
-          </button>
+          {/* ONE Call control (video-vs-audio is a choice INSIDE its
+              picker) + a separate Transcribe control. Replaces the old
+              `Hangout` and `Audio` buttons, which opened the same lobby
+              and differed only by an audioOnly boolean. See
+              components/call/. */}
+          <CallToolbarControls
+            inCall={hangoutOpen}
+            inCallUserCalls={inCallUserCalls}
+            onCallUser={callUser}
+            onCallUsers={callUsers}
+            onOpenHangout={(audioOnly) => openHangout('global-hangout', [], [], audioOnly)}
+          />
           <button
             onClick={toggleTheme}
             title={isDark ? 'Switch to light mode' : 'Switch to dark mode'}

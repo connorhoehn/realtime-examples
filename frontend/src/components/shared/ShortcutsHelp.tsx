@@ -32,6 +32,12 @@ const SECTIONS: Section[] = [
       { keys: '⌘/Ctrl + K', action: 'Command palette (placeholder)' },
       { keys: '?',          action: 'Show shortcut help' },
       { keys: 'g p',        action: 'Go to Pipelines' },
+      // ⌘C is Copy and ⌘I is italic, so the call/transcribe controls take
+      // the shifted forms; plain ⌘I also works anywhere the caret is NOT
+      // in a text surface. See components/call/toolbarShortcuts.ts.
+      { keys: '⌘/Ctrl + Shift + C',        action: 'Start a call (opens the people picker)' },
+      { keys: '⌘/Ctrl + I',                action: 'Transcribe — outside a text editor' },
+      { keys: '⌘/Ctrl + Shift + I',        action: 'Transcribe — works inside an editor too' },
     ],
   },
   {

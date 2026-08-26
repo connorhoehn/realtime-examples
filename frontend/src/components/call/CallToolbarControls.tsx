@@ -1,0 +1,133 @@
+// frontend/src/components/call/CallToolbarControls.tsx
+//
+// The consolidated right-hand toolbar controls: ONE Call button and ONE
+// Transcribe button.
+//
+// Before this, the header carried `📞 Hangout` and `🎙️ Audio` — two buttons
+// that opened the same lobby and differed by a single `audioOnly` boolean,
+// with no way to call a specific person from the toolbar at all. That
+// choice now lives inside the Call picker, where it belongs, next to the
+// people you're choosing.
+//
+// Both buttons are ui-components <Button>s; the picker is an InlinePopover
+// (not a modal — see CallPickerPopover). The anchor is a wrapping <span>
+// because Button doesn't forward a ref.
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Button } from '@connorhoehn/ui-components';
+import { CallPickerPopover } from './CallPickerPopover';
+import { matchToolbarShortcut, shortcutLabels } from './toolbarShortcuts';
+import { useTranscribeControl } from '../../hooks/useTranscribeControl';
+
+export interface CallToolbarControlsProps {
+  /** True while the hangout overlay is up — the Call button is the way IN,
+   *  so it has nothing to do once you're already in. Mid-call invites go
+   *  through the call's own People tab. */
+  inCall: boolean;
+  inCallUserCalls: Map<string, { lobbyName: string; callId: string }>;
+  onCallUser: (userId: string, displayName: string, audioOnly: boolean) => void;
+  onCallUsers: (
+    targets: Array<{ userId: string; displayName: string }>,
+    audioOnly: boolean,
+  ) => void;
+  onOpenHangout: (audioOnly: boolean) => void;
+}
+
+export function CallToolbarControls({
+  inCall,
+  inCallUserCalls,
+  onCallUser,
+  onCallUsers,
+  onOpenHangout,
+}: CallToolbarControlsProps) {
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const anchorRef = useRef<HTMLSpanElement | null>(null);
+  const transcribe = useTranscribeControl();
+  const keys = useMemo(shortcutLabels, []);
+
+  const closePicker = useCallback(() => setPickerOpen(false), []);
+
+  // A call in progress closes the picker rather than leaving it orphaned
+  // over the overlay.
+  useEffect(() => {
+    if (inCall) setPickerOpen(false);
+  }, [inCall]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const which = matchToolbarShortcut(e);
+      if (!which) return;
+      if (which === 'call') {
+        if (inCall) return;
+        e.preventDefault();
+        setPickerOpen((v) => !v);
+        return;
+      }
+      e.preventDefault();
+      transcribe.toggle();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [inCall, transcribe]);
+
+  const callTitle = inCall
+    ? 'You’re in a call — use the call’s People tab to add someone'
+    : `Start a call (${keys.call})`;
+
+  const transcribeTitle = !transcribe.supported
+    ? 'This browser can’t capture audio'
+    : transcribe.micActive
+      ? `Stop transcribing (${keys.transcribe})`
+      : `Transcribe (${keys.transcribe})`;
+
+  return (
+    <>
+      <span ref={anchorRef} className="inline-flex">
+        <Button
+          variant={pickerOpen ? 'secondary' : 'ghost'}
+          size="sm"
+          disabled={inCall}
+          onClick={() => setPickerOpen((v) => !v)}
+          title={callTitle}
+          aria-label={callTitle}
+          aria-haspopup="dialog"
+          aria-expanded={pickerOpen}
+          data-testid="start-call-button"
+        >
+          <span className="inline-flex items-center gap-1.5">
+            <span aria-hidden className="leading-none">📞</span>
+            <span>{inCall ? 'In call' : 'Call'}</span>
+          </span>
+        </Button>
+      </span>
+
+      <Button
+        variant={transcribe.micActive ? 'secondary' : 'ghost'}
+        size="sm"
+        disabled={!transcribe.supported}
+        onClick={transcribe.toggle}
+        title={transcribeTitle}
+        aria-label={transcribeTitle}
+        aria-pressed={transcribe.micActive}
+        data-testid="transcribe-button"
+      >
+        <span className="inline-flex items-center gap-1.5">
+          <span aria-hidden className="leading-none">🎙️</span>
+          <span>{transcribe.micActive ? 'Listening' : 'Transcribe'}</span>
+        </span>
+      </Button>
+
+      <CallPickerPopover
+        open={pickerOpen && !inCall}
+        onClose={closePicker}
+        trigger={anchorRef}
+        inCallUserCalls={inCallUserCalls}
+        onCallUser={onCallUser}
+        onCallUsers={onCallUsers}
+        onOpenHangout={onOpenHangout}
+      />
+    </>
+  );
+}
+
+export default CallToolbarControls;

@@ -99,10 +99,17 @@ export interface HangoutDomainValue {
   roomParticipantId: string | undefined;
   /** Sidebar HangoutRoomsSection "Join" handler. */
   joinHangoutRoom: (room: { slug?: string }) => Promise<void>;
-  /** Sidebar per-user 📞 handler (1:1 ring or join-in-progress). */
-  callUser: (targetUserId: string, targetName: string) => void;
+  /** Sidebar per-user 📞 handler (1:1 ring or join-in-progress).
+   *  `audioOnly` is the toolbar Call picker's Video/Audio choice; it only
+   *  applies to a FRESH ring. Joining or knocking into a call already in
+   *  progress inherits that call's settings, because they are not ours to
+   *  redefine. */
+  callUser: (targetUserId: string, targetName: string, audioOnly?: boolean) => void;
   /** Sidebar multi-select group-call handler. */
-  callUsers: (targets: Array<{ userId: string; displayName: string }>) => void;
+  callUsers: (
+    targets: Array<{ userId: string; displayName: string }>,
+    audioOnly?: boolean,
+  ) => void;
 }
 
 const HangoutDomainContext = createContext<HangoutDomainValue | null>(null);
@@ -472,14 +479,14 @@ export function HangoutDomainProvider({ children }: { children: ReactNode }) {
   // behavioural gain). Admission is an `invite` with `admit: true`.
   const knockRef = useRef<{ callId: string; lobbyName: string; name: string } | null>(null);
 
-  const callUser = useCallback((targetUserId: string, targetName: string) => {
+  const callUser = useCallback((targetUserId: string, targetName: string, audioOnly = false) => {
     // Both ends compute the same deterministic lobby name so
     // findOrCreate puts them in the same SFU channel.
     const me = userId;
     if (!me) return;
     const ringFresh = () => {
       const lobbyName = `dm:${[me, targetUserId].sort().join(':')}`;
-      openHangout(lobbyName, [targetUserId], [targetName]);
+      openHangout(lobbyName, [targetUserId], [targetName], audioOnly);
     };
     const knock = (lobbyName: string) => {
       const callId = `knock-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -563,14 +570,17 @@ export function HangoutDomainProvider({ children }: { children: ReactNode }) {
     return unregister;
   }, [onMessage, toast]);
 
-  const callUsers = useCallback((targets: Array<{ userId: string; displayName: string }>) => {
+  const callUsers = useCallback((
+    targets: Array<{ userId: string; displayName: string }>,
+    audioOnly = false,
+  ) => {
     // Group call from the multi-select pill. Deterministic lobby
     // name so every callee's findOrCreate hits the same channel.
     const me = userId;
     if (!me || targets.length === 0) return;
     const ids = targets.map(t => t.userId);
     const lobbyName = `dm:${[me, ...ids].sort().join(':')}`;
-    openHangout(lobbyName, ids, targets.map(t => t.displayName));
+    openHangout(lobbyName, ids, targets.map(t => t.displayName), audioOnly);
   }, [userId, openHangout]);
 
   const roomParticipantId =
