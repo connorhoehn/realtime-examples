@@ -30,7 +30,7 @@ import {
   type CallWidgetMode,
   type HangoutLayoutParticipant,
 } from '@connorhoehn/ui-components/video';
-import { WrappedMediaEffectsTray } from '@connorhoehn/ui-components/integrations/realtime-modules';
+import { WrappedMediaEffectsPreviewPanel } from '@connorhoehn/ui-components/integrations/realtime-modules';
 import { Banner, Button, IconButton } from '@connorhoehn/ui-components';
 import { useVideoCall } from '../../hooks/useVideoCall';
 import { useRecordingState } from '../../hooks/useRecordingState';
@@ -346,7 +346,9 @@ function HangoutSessionBody({
     for (let i = 0; i < lobbyName.length; i++) h = ((h * 31) + lobbyName.charCodeAt(i)) | 0;
     return `chat:call:${lobbyName.slice(0, 60)}-${Math.abs(h).toString(36)}`;
   }, [lobbyName]);
-  const [chatOpen, setChatOpen] = useState(false);
+  // ONE open destination at a time (chat | people | captions | null) —
+  // the dock is mutually exclusive by design, like Meet/Zoom/Teams.
+  const [activeSidePanelTab, setActiveSidePanelTab] = useState<string | null>(null);
 
   // ── In-call reactions ────────────────────────────────────────────────
   // Teams-style floating emoji on `call:<lobbyName>` via the gateway
@@ -387,20 +389,6 @@ function HangoutSessionBody({
   // in the settings modal): the modal's backdrop blocked the call and
   // its light-styled panel rendered invisible text on the dark surface
   // (operator screenshot, 2026-08-25).
-  const callChatPanel = (
-    <FloatingPanel
-      open={chatOpen}
-      onClose={() => setChatOpen(false)}
-      title="Chat"
-      defaultPosition="left-center"
-      persistKey="call-chat-panel-pos"
-      tone="dark"
-    >
-      <div className="flex h-full min-h-0 flex-col" data-testid="call-chat-panel">
-        <ChatPanel messages={callChat.messages} onSend={callChat.send} tone="dark" />
-      </div>
-    </FloatingPanel>
-  );
 
   // ── Live captions ────────────────────────────────────────────────────
   // Toggle → platform-api arms a per-participant LVS audio tap feeding
@@ -411,6 +399,10 @@ function HangoutSessionBody({
   const { idToken: captionsIdToken } = useIdentityContext();
   const [captionsOn, setCaptionsOn] = useState(false);
   const [captionLines, setCaptionLines] = useState<CaptionLine[]>([]);
+  // Read the live value from the tab handler without making it depend on
+  // (and churn with) captionsOn.
+  const captionsOnRef = useRef(false);
+  useEffect(() => { captionsOnRef.current = captionsOn; }, [captionsOn]);
   const captionArn = useMemo(() => {
     try { return stageToken ? decodeArn(stageToken) : null; } catch { return null; }
   }, [stageToken]);
@@ -497,19 +489,6 @@ function HangoutSessionBody({
     });
   }, [captionsOn, onMessage, captionChannel, memberNameByPid, selfWireIds, callChat]);
 
-  const captionsTrigger = (
-    <CircularIconToggle
-      on={captionsOn}
-      offTone="neutral"
-      size="md"
-      aria-label="Live captions"
-      title="Live captions"
-      iconOn={<CaptionsIcon size={18} />}
-      iconOff={<CaptionsIcon size={18} />}
-      data-testid="captions-toggle"
-      onClick={toggleCaptions}
-    />
-  );
 
   // `members` is the canonical SessionMember[] from lvs-react 0.5.0 — read
   // directly. Each member carries memberId, userId, isSelf, isOwner,
@@ -1526,46 +1505,52 @@ function HangoutSessionBody({
     />
   ) : null;
 
-  const chatTrigger = (
-    <CircularIconToggle
-      on={chatOpen}
-      offTone="neutral"
-      size="md"
-      aria-label="Call chat"
-      title="Call chat"
-      iconOn={<ChatBubbleIcon size={18} />}
-      iconOff={<ChatBubbleIcon size={18} />}
-      data-testid="call-chat-open"
-      onClick={() => setChatOpen((v) => !v)}
-    />
+  // 2026-08-25: this used to be a free-floating window that drifted
+  // anywhere on screen, visually unrelated to the call it belongs to
+  // (operator: "I want the chat dialogue attached to the video panel").
+  // It is now one destination in the widget's docked side panel, which
+  // travels with the widget — the Meet/Zoom/Teams arrangement. The
+  // widget owns placement; we only say which tab is open.
+  const sidePanelTabs = useMemo(
+    () => [
+      {
+        id: 'chat',
+        label: 'Chat',
+        content: (
+          <ChatPanel messages={callChat.messages} onSend={callChat.send} tone="dark" />
+        ),
+      },
+      {
+        id: 'people',
+        label: 'People',
+        content: (
+          <RosterPanel tone="dark" participants={rosterRows} activeSpeakerId={activeSpeakerId} />
+        ),
+      },
+      {
+        id: 'captions',
+        label: 'Captions',
+        content: (
+          <TranscriptOverlay lines={captionLines} maxLines={12} />
+        ),
+      },
+    ],
+    [callChat.messages, callChat.send, rosterRows, activeSpeakerId, captionLines],
   );
 
-  const chatTriggerSm = (
-    <CircularIconToggle
-      on={chatOpen}
-      offTone="neutral"
-      size="sm"
-      aria-label="Call chat"
-      title="Call chat"
-      iconOn={<ChatBubbleIcon size={16} />}
-      iconOff={<ChatBubbleIcon size={16} />}
-      data-testid="call-chat-open"
-      onClick={() => setChatOpen((v) => !v)}
-    />
+  // Opening "Captions" must actually arm the audio tap — otherwise the tab
+  // shows a permanently empty transcript. Closing it disarms, so we don't
+  // leave per-participant taps running after the user is done reading.
+  const handleSidePanelTabChange = useCallback(
+    (next: string | null) => {
+      setActiveSidePanelTab(next);
+      const wantCaptions = next === 'captions';
+      if (wantCaptions !== captionsOnRef.current) toggleCaptions();
+    },
+    [toggleCaptions],
   );
-  const captionsTriggerSm = (
-    <CircularIconToggle
-      on={captionsOn}
-      offTone="neutral"
-      size="sm"
-      aria-label="Live captions"
-      title="Live captions"
-      iconOn={<CaptionsIcon size={16} />}
-      iconOff={<CaptionsIcon size={16} />}
-      data-testid="captions-toggle"
-      onClick={toggleCaptions}
-    />
-  );
+
+
 
   // Teams-style reaction trigger. Emoji list is the picker∩service-catalog
   // intersection (see CALL_REACTION_EMOJIS). align="right": the popover
@@ -1586,8 +1571,19 @@ function HangoutSessionBody({
       onClose={() => { setInviteOpen(false); setEffectsOpen(false); }}
       previewStream={localMember?.streams[0] ?? null}
       initialTab={effectsOpen ? 'effects' : 'people'}
+      // The effects tab brings its own LARGE draft self-view, so suppress
+      // the dialog's small live one — two competing previews of the same
+      // face is exactly the confusion this feature exists to remove.
+      showPreview={false}
+      // Effects now stage into a DRAFT and only reach the call on Apply
+      // (operator: "I should be able to preview without actually setting
+      // it since in the call I may not feel comfortable sharing").
       effectsContent={effectsForSwap ? (
-        <WrappedMediaEffectsTray controller={effectsForSwap} />
+        <WrappedMediaEffectsPreviewPanel
+          open={effectsOpen}
+          controller={effectsForSwap}
+          onClose={() => setEffectsOpen(false)}
+        />
       ) : undefined}
       peopleContent={(
         <div className="flex flex-col gap-3">
@@ -1633,13 +1629,15 @@ function HangoutSessionBody({
             onToggleVideo={handleToggleCamera}
             onToggleScreenShare={handleToggleScreenShare}
             onLeave={handleEnd}
-            extras={<>{inviteTrigger}{effectsTrigger}{chatTrigger}{captionsTrigger}{reactionsTrigger}</>}
+            extras={<>{inviteTrigger}{effectsTrigger}{reactionsTrigger}</>}
+            sidePanelTabs={sidePanelTabs}
+            activeSidePanelTab={activeSidePanelTab}
+            onSidePanelTabChange={handleSidePanelTabChange}
           />
         }
       >
         {innerLayout}
         {settingsDialog}
-        {callChatPanel}
       </ExpandableCallWidget>
     );
   }
@@ -1665,7 +1663,10 @@ function HangoutSessionBody({
       // dialog (shrink-ladder audit: 8 mixed-size controls were 392px
       // into 296px usable).
       onOpenAddParticipant={() => setInviteOpen(true)}
-      controlsExtras={<>{chatTriggerSm}{captionsTriggerSm}{reactionsTrigger}</>}
+      controlsExtras={<>{reactionsTrigger}</>}
+      sidePanelTabs={sidePanelTabs}
+      activeSidePanelTab={activeSidePanelTab}
+      onSidePanelTabChange={handleSidePanelTabChange}
       onMinimize={onToggleMinimize}
       minimized={minimized}
       onExpand={onClickExpand}
@@ -1693,7 +1694,6 @@ function HangoutSessionBody({
       layoutComponent={
         <ErrorBoundary name="HangoutOverlay.layout">
         {settingsDialog}
-        {callChatPanel}
         <div className="relative flex h-full w-full">
           <div className="relative min-w-0 flex-1">
             <HangoutLayout
