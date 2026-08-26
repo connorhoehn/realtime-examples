@@ -57,6 +57,37 @@ export interface DocumentData {
   sections: Section[];
 }
 
+/**
+ * A remote user's exact caret, as published by the section editor they are
+ * focused in.
+ *
+ * `anchor` / `head` are Y.js *relative* positions in their serialized JSON
+ * form (what `Y.createRelativePositionFromJSON` consumes). They are opaque
+ * here on purpose: a relative position only becomes a document offset once
+ * it is resolved against a specific Y.XmlFragment + ProseMirror binding, and
+ * that resolution belongs to whoever owns an editor view. Consumers that
+ * just want "which section is this person in" can read `sectionId` alone and
+ * never touch the positions.
+ */
+export interface RemoteCaret {
+  anchor: unknown;
+  head: unknown;
+  /** Section whose editor published this caret. */
+  sectionId: string | null;
+}
+
+/**
+ * Correlates a document-editor presence entry with a live call participant,
+ * so a consumer holding a `Participant` can find that same human in the
+ * call session (and vice versa) without guessing by display name.
+ */
+export interface CallIdentity {
+  /** Server-assigned per-tab id from the video session join response. */
+  participantId: string | null;
+  /** The video session this participant id belongs to. */
+  sessionId: string | null;
+}
+
 export interface Participant {
   clientId: string;
   userId: string;
@@ -66,6 +97,14 @@ export interface Participant {
   currentSectionId: string | null;
   lastSeen?: number; // Unix ms timestamp of last activity
   idle?: boolean;    // true when user has been inactive for 2+ minutes
+  /**
+   * Exact caret of this remote user, or null when they have no focused
+   * editor. Published by the focused section editor only — see
+   * `useSectionCursorGate`.
+   */
+  cursor?: RemoteCaret | null;
+  /** Live-call identity for this presence entry, or null when not in a call. */
+  call?: CallIdentity | null;
 }
 
 export type ViewMode = 'editor' | 'ack' | 'reader';

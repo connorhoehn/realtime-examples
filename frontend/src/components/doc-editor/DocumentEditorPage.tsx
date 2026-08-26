@@ -10,6 +10,7 @@ import type { ViewMode, DocumentMeta, Participant } from '../../types/document';
 import type { UseWebSocketReturn } from '../../hooks/useWebSocket';
 import type { GatewayMessage } from '../../types/gateway';
 import { useCollaborativeDoc } from '../../hooks/useCollaborativeDoc';
+import { useSectionCursorGate } from '../../hooks/useSectionCursorGate';
 import { useDocumentComments } from '../../hooks/useDocumentComments';
 import { useDocumentReviews } from '../../hooks/useDocumentReviews';
 import { useDocumentItems } from '../../hooks/useDocumentItems';
@@ -204,6 +205,15 @@ export default function DocumentEditorPage({
     color,
     onMessage,
   });
+
+  // ---- Caret gate ---------------------------------------------------------
+  // Wrap the provider ONCE, here at the page boundary, before handing it to
+  // any editor. Every section editor writes the caret to the same awareness
+  // key; the gate lets only the focused section's write through. See
+  // useSectionCursorGate for the full story. `editorProvider` is a
+  // transparent proxy — identical to `provider` except for that filter.
+  const cursorGate = useSectionCursorGate(provider);
+  const editorProvider = cursorGate.provider;
 
   // ---- REST-backed hooks (decoupled from Y.js) ----------------------------
   const {
@@ -427,7 +437,11 @@ export default function DocumentEditorPage({
   const handleSectionFocus = useCallback((sectionId: string) => {
     setFocusedSectionId(sectionId);
     awareness.updateSection(sectionId);
-  }, [awareness]);
+    // Open the caret gate for this section. Every section editor writes to
+    // the same awareness `cursor` slot, so without this the published caret
+    // is whichever editor mounted last, not where the user is.
+    cursorGate.focusSection(sectionId);
+  }, [awareness, cursorGate]);
 
   // ------ Comment sidebar ---------------------------------------------------
 
@@ -756,7 +770,18 @@ export default function DocumentEditorPage({
         onStopFollow={handleStopFollow}
       />
 
-      <div style={{ flex: 1, overflow: 'auto', padding: '1rem' }}>
+      {/* onBlurCapture with no surviving relatedTarget inside this subtree
+          means focus left the document body entirely (clicked the header,
+          another panel, or out of the window). That is the only "blur" the
+          caret gate needs: moving between two sections fires focus on the new
+          one, which re-points the gate on its own. */}
+      <div
+        style={{ flex: 1, overflow: 'auto', padding: '1rem' }}
+        onBlurCapture={(e) => {
+          const next = e.relatedTarget as Node | null;
+          if (!next || !e.currentTarget.contains(next)) cursorGate.blurSection();
+        }}
+      >
         {/* Read-only banner for finalized documents */}
         {isFinalized && mode === 'editor' && (
           <div style={{
@@ -836,7 +861,7 @@ export default function DocumentEditorPage({
                 })}
                 getSectionFragment={getSectionFragment}
                 ydoc={ydoc}
-                provider={provider}
+                provider={editorProvider}
                 user={{ name: displayName, color }}
                 editable={!isFinalized}
                 onUpdateSection={updateSection}
@@ -922,7 +947,7 @@ export default function DocumentEditorPage({
             userId={userId}
             getSectionFragment={getSectionFragment}
             ydoc={ydoc}
-            provider={provider}
+            provider={editorProvider}
             sectionReviews={sectionReviews}
             reviewSection={(sectionId, status, comment) => {
               restReviewSection(sectionId, status, comment);
@@ -960,7 +985,7 @@ export default function DocumentEditorPage({
             comments={comments}
             getSectionFragment={getSectionFragment}
             ydoc={ydoc}
-            provider={provider}
+            provider={editorProvider}
           />
         )}
 
