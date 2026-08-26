@@ -1,0 +1,98 @@
+// frontend/src/editor/suggestions/__tests__/SuggestionReviewPanel.test.tsx
+
+import { describe, it, expect, afterEach } from 'vitest';
+import { render, screen, cleanup, act, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+
+import SuggestionReviewPanel from '../SuggestionReviewPanel';
+import { listSuggestions } from '../listSuggestions';
+import { AUTHOR_A, createTestEditor, textOf, type TestEditorHandle } from './testEditor';
+
+const HELLO = '<p>Hello brave world</p>';
+
+let handle: TestEditorHandle | null = null;
+
+afterEach(() => {
+  cleanup();
+  handle?.destroy();
+  handle = null;
+});
+
+function setup() {
+  handle = createTestEditor({ content: HELLO });
+  const { editor } = handle;
+  render(<SuggestionReviewPanel editor={editor} />);
+  return editor;
+}
+
+describe('SuggestionReviewPanel', () => {
+  it('invites the reader to turn the mode on when there is nothing to review', () => {
+    setup();
+    expect(screen.getByText(/Turn on suggestion mode/i)).toBeInTheDocument();
+  });
+
+  it('turns suggestion mode on from the switch', async () => {
+    const user = userEvent.setup();
+    const editor = setup();
+
+    await user.click(screen.getByTestId('suggestion-mode-switch'));
+
+    await act(async () => {
+      editor.commands.deleteRange({ from: 7, to: 13 });
+    });
+
+    // The edit became a suggestion rather than a deletion.
+    expect(textOf(editor)).toBe('Hello brave world');
+    // Scoped to the panel: the editor's own <del> is in the document too.
+    const list = within(screen.getByTestId('suggestion-list'));
+    expect(list.getByText(AUTHOR_A.name)).toBeInTheDocument();
+    // The row previews the words the author proposes removing.
+    expect(list.getByText(/brave/)).toBeInTheDocument();
+  });
+
+  it('accepts a single suggestion from its row', async () => {
+    const user = userEvent.setup();
+    const editor = setup();
+
+    await act(async () => {
+      editor.commands.setSuggestionMode(true);
+      editor.commands.deleteRange({ from: 7, to: 13 });
+    });
+
+    const [suggestion] = listSuggestions(editor.state.doc);
+    await user.click(screen.getByTestId(`accept-suggestion-${suggestion!.key}`));
+
+    expect(textOf(editor)).toBe('Hello world');
+    expect(screen.queryByTestId('suggestion-list')).not.toBeInTheDocument();
+  });
+
+  it('rejects everything at once', async () => {
+    const user = userEvent.setup();
+    const editor = setup();
+
+    await act(async () => {
+      editor.commands.setSuggestionMode(true);
+      editor.commands.deleteRange({ from: 7, to: 13 });
+      editor.commands.insertContentAt(6, ' bold');
+    });
+
+    await user.click(screen.getByTestId('reject-all-suggestions'));
+
+    expect(textOf(editor)).toBe('Hello brave world');
+    expect(listSuggestions(editor.state.doc)).toHaveLength(0);
+  });
+
+  it('hides the resolve controls when the reader cannot resolve', async () => {
+    handle = createTestEditor({ content: HELLO });
+    const { editor } = handle;
+    act(() => {
+      editor.commands.setSuggestionMode(true);
+      editor.commands.deleteRange({ from: 7, to: 13 });
+    });
+
+    render(<SuggestionReviewPanel editor={editor} canResolve={false} />);
+
+    expect(screen.getByTestId('suggestion-list')).toBeInTheDocument();
+    expect(screen.queryByTestId('accept-all-suggestions')).not.toBeInTheDocument();
+  });
+});

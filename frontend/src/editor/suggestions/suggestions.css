@@ -1,0 +1,91 @@
+/* frontend/src/editor/suggestions/suggestions.css
+ *
+ * Decoration for the suggestion marks inside the ProseMirror surface.
+ *
+ * This is a stylesheet rather than inline styles because mark decoration has no
+ * React element to attach to — ProseMirror renders the <ins>/<del> itself. Every
+ * colour comes from a @connorhoehn/ui-components design token, so these follow
+ * the app's light/dark themes for free. This frontend has NO Tailwind build, so
+ * there is no utility class to reach for here either way.
+ *
+ * Imported by frontend/src/editor/suggestions/index.ts.
+ */
+
+.ProseMirror .suggestion {
+  border-radius: 2px;
+  /* Tinted underline, so overlapping suggestions from two authors are still
+     both legible. */
+  text-decoration-thickness: 1px;
+}
+
+.ProseMirror .suggestion--insert {
+  color: var(--color-success-fg);
+  background: var(--color-success-bg);
+  text-decoration: underline;
+}
+
+.ProseMirror .suggestion--delete {
+  color: var(--color-danger-fg);
+  background: var(--color-danger-bg);
+  text-decoration: line-through;
+}
+
+.ProseMirror .suggestion--modify {
+  color: var(--color-info-fg);
+  background: var(--color-info-bg);
+  border-bottom: 1px dashed var(--color-info-border);
+}
+
+/* Block-level suggestions, marked with node decorations by the plugin. */
+.ProseMirror [data-node-insertion='true'] {
+  border-left: 3px solid var(--color-success-border);
+  padding-left: 6px;
+}
+
+.ProseMirror [data-node-deletion='true'] {
+  border-left: 3px solid var(--color-danger-border);
+  padding-left: 6px;
+}
+
+/* The pilcrow widget marking a suggested paragraph break. */
+.ProseMirror .suggestion-pilcrow {
+  opacity: 0.55;
+  user-select: none;
+}
+
+/* Currently focused suggestion — set by the review panel via selectSuggestion. */
+.ProseMirror .suggestion--active {
+  outline: 2px solid var(--color-accent-border);
+  outline-offset: 1px;
+}
+
+/* ---------------------------------------------------------------------------
+ * View modes. See viewModes.ts — 'final' and 'original' render a DIFFERENT,
+ * throwaway document, so they need no rules. These two render the live doc and
+ * differ only here.
+ * ------------------------------------------------------------------------- */
+
+/* Word's "Simple Markup": the result reads clean; a change bar in the margin is
+   the only hint that a suggestion is there. */
+.suggestion-view-simple-markup .ProseMirror .suggestion--insert {
+  color: inherit;
+  background: none;
+  text-decoration: none;
+}
+
+.suggestion-view-simple-markup .ProseMirror .suggestion--delete {
+  /* Deleted text is not part of the resulting document, so hide it outright
+     rather than striking it through. */
+  display: none;
+}
+
+.suggestion-view-simple-markup .ProseMirror .suggestion--modify {
+  color: inherit;
+  background: none;
+  border-bottom: none;
+}
+
+.suggestion-view-simple-markup .ProseMirror [data-node-insertion='true'],
+.suggestion-view-simple-markup .ProseMirror [data-node-deletion='true'] {
+  border-left-color: var(--color-neutral-border);
+}
