@@ -81,10 +81,16 @@ export const colors = {
 // Source: AttachmentsPanel.tsx
 // ---------------------------------------------------------------------------
 
+// The literals below were frozen LIGHT values, which is the same defect the
+// `colors` map above already fixed: the input painted a #f9fafb slab with
+// near-black ink inside a dark shell. Every value resolves a token with the
+// old literal as the var() fallback, so light mode is byte-identical.
 export const fieldStyle: CSSProperties = {
   flex: 1, minWidth: 120,
-  border: '1px solid #d1d5db', borderRadius: 6, padding: '6px 10px',
-  fontSize: 13, fontFamily: 'inherit', background: '#f9fafb', color: '#0f172a',
+  border: `1px solid ${colors.borderField}`, borderRadius: 6, padding: '6px 10px',
+  fontSize: 13, fontFamily: 'inherit',
+  background: 'var(--color-surface-inset, #f9fafb)',
+  color: colors.textPrimary,
   outline: 'none',
 };
 
@@ -93,6 +99,12 @@ export const fieldStyle: CSSProperties = {
 // Source: AttachmentsPanel.tsx
 // ---------------------------------------------------------------------------
 
+// NOTE the deliberate literal: `--color-primary` LIGHTENS in dark mode
+// (#646cff → #8b91ff) because it normally sits on a light page. White text
+// on #8b91ff is 2.77:1 — under the 3:1 WCAG 1.4.11 floor — so resolving the
+// token here would BREAK this button rather than fix it. #646cff carries
+// white at 4.6:1 and is correct in both themes. Same reasoning as
+// --color-call-chrome-accent in ui-components/src/styles.css.
 export const saveBtnStyle = (disabled: boolean): CSSProperties => ({
   padding: '6px 14px', fontSize: 13, fontWeight: 600,
   background: '#646cff', color: '#fff', border: 'none',
@@ -107,7 +119,8 @@ export const saveBtnStyle = (disabled: boolean): CSSProperties => ({
 
 export const cancelBtnStyle: CSSProperties = {
   padding: '6px 12px', fontSize: 13,
-  background: 'none', border: 'none', color: '#64748b',
+  // #64748b on the dark surface (#1e293b) is 2.5:1. Token flips to #cbd5e1.
+  background: 'none', border: 'none', color: colors.textSecondary,
   cursor: 'pointer', fontFamily: 'inherit', flexShrink: 0,
 };
 
@@ -129,12 +142,16 @@ export const menuBtn: CSSProperties = {
 
 export type ChipVariant = 'neutral' | 'success' | 'warning' | 'danger' | 'info';
 
+// Each literal below was EXACTLY the light value of the matching ui-components
+// tone token, so resolving the tokens is pixel-identical in light mode and
+// flips the whole chip pair (soft tint + saturated ink → dark tint + light
+// ink) in dark, instead of leaving pastel slabs floating on a dark page.
 const CHIP_PALETTE: Record<ChipVariant, { background: string; color: string }> = {
-  neutral: { background: '#f1f5f9', color: '#475569' },
-  success: { background: '#f0fdf4', color: '#16a34a' },
-  warning: { background: '#fffbeb', color: '#d97706' },
-  danger:  { background: '#fef2f2', color: '#dc2626' },
-  info:    { background: '#eff6ff', color: '#2563eb' },
+  neutral: { background: 'var(--color-neutral-bg, #f1f5f9)', color: 'var(--color-neutral-fg, #475569)' },
+  success: { background: 'var(--color-success-bg, #f0fdf4)', color: 'var(--color-success-fg, #16a34a)' },
+  warning: { background: 'var(--color-warning-bg, #fffbeb)', color: 'var(--color-warning-fg, #d97706)' },
+  danger:  { background: 'var(--color-danger-bg, #fef2f2)',  color: 'var(--color-danger-fg, #dc2626)' },
+  info:    { background: 'var(--color-info-bg, #eff6ff)',    color: 'var(--color-info-fg, #2563eb)' },
 };
 
 // ---------------------------------------------------------------------------

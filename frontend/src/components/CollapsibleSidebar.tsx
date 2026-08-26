@@ -224,6 +224,7 @@ function CollapsibleSection({
     <div>
       <div
         style={sectionTitleStyle}
+        data-testid={`sidebar-section-${title.toLowerCase()}`}
         onClick={() => setExpanded(v => !v)}
         role="button"
         tabIndex={0}
@@ -333,7 +334,9 @@ export function CollapsibleSidebar({
   const selectionAvailable = !!onCallUsers;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 0 }}>
+    // testid: e2e/app-chrome-contrast.spec.ts measures the real rendered
+    // colour of every section heading here in BOTH themes.
+    <div data-testid="collapsible-sidebar" style={{ display: 'flex', flexDirection: 'column', gap: 0 }}>
 
       {/* ---- Connection controls ----
            The canonical pill is `<ConnectionPill>` from ui-components/shared;

@@ -52,7 +52,7 @@ function DeleteConfirmModal({
           onClick={onCancel}
           style={{
             padding: '7px 18px', fontSize: 13, fontWeight: 600,
-            background: '#fff', border: '1px solid #d1d5db', borderRadius: 7,
+            background: 'var(--color-surface, #fff)', border: '1px solid var(--color-border-field, #d1d5db)', borderRadius: 7,
             cursor: 'pointer', fontFamily: 'inherit',
           }}
         >
@@ -71,10 +71,10 @@ function DeleteConfirmModal({
         </button>
       </>}
     >
-      <div style={{ fontSize: 16, fontWeight: 600, color: '#0f172a', marginBottom: 10 }}>
+      <div style={{ fontSize: 16, fontWeight: 600, color: 'var(--color-text-primary, #0f172a)', marginBottom: 10 }}>
         Delete document type?
       </div>
-      <p style={{ fontSize: 13, color: '#64748b', margin: 0 }}>
+      <p style={{ fontSize: 13, color: 'var(--color-text-secondary, #64748b)', margin: 0 }}>
         <strong>"{typeName}"</strong> will be permanently removed. Documents already
         created from this type are unaffected.
       </p>
@@ -110,10 +110,10 @@ function TypeListItem({
     >
       <span style={{ fontSize: 18, flexShrink: 0 }}>{type.icon}</span>
       <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ fontSize: 13, fontWeight: 500, color: '#0f172a', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+        <div style={{ fontSize: 13, fontWeight: 500, color: 'var(--color-text-primary, #0f172a)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
           {type.name}
         </div>
-        <div style={{ fontSize: 11, color: '#94a3b8' }}>
+        <div style={{ fontSize: 11, color: 'var(--color-text-tertiary, #94a3b8)' }}>
           {type.fields.length} field{type.fields.length !== 1 ? 's' : ''}
         </div>
       </div>
@@ -264,16 +264,16 @@ export function DocumentTypesPage({ idToken }: DocumentTypesPageProps = {}) {
 
       {/* ── Left sidebar ── */}
       <div style={{
-        width: 264, flexShrink: 0, borderRight: '1px solid #e2e8f0',
+        width: 264, flexShrink: 0, borderRight: '1px solid var(--color-border, #e2e8f0)',
         display: 'flex', flexDirection: 'column', overflow: 'hidden',
-        background: '#fafbfc',
+        background: 'var(--color-surface-inset, #fafbfc)',
       }}>
         {/* Header */}
         <div style={{
-          padding: '14px 16px', borderBottom: '1px solid #e2e8f0',
+          padding: '14px 16px', borderBottom: '1px solid var(--color-border, #e2e8f0)',
           display: 'flex', alignItems: 'center', justifyContent: 'space-between',
         }}>
-          <span style={{ fontSize: 13, fontWeight: 700, color: '#374151' }}>
+          <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--color-text-primary, #374151)' }}>
             Document Types
           </span>
           <div style={{ display: 'flex', gap: 6 }}>
@@ -282,7 +282,7 @@ export function DocumentTypesPage({ idToken }: DocumentTypesPageProps = {}) {
               onClick={() => setCookbooksOpen(true)}
               style={{
                 padding: '5px 12px', fontSize: 12, fontWeight: 600,
-                background: '#fff', color: '#646cff', border: '1px solid #646cff',
+                background: 'var(--color-surface, #fff)', color: '#646cff', border: '1px solid #646cff',
                 borderRadius: 6, cursor: 'pointer', fontFamily: 'inherit',
               }}
             >
@@ -314,7 +314,7 @@ export function DocumentTypesPage({ idToken }: DocumentTypesPageProps = {}) {
                 gap: 8,
               }}
             >
-              <div style={{ color: '#94a3b8', fontSize: 13 }}>No types yet.</div>
+              <div style={{ color: 'var(--color-text-tertiary, #94a3b8)', fontSize: 13 }}>No types yet.</div>
               <button
                 onClick={handleCreateClick}
                 style={{
