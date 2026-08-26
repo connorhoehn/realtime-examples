@@ -138,11 +138,14 @@ ct --table-name "${PREFIX}video-call-recording-participants" \
 # SK `sk` = `${at}#${reactionId}` (ISO timestamp prefix → time-ordered,
 # reactionId suffix → idempotent redelivery overwrite). Non-key attributes:
 # reactionId, channel, userId, displayName, emoji, effect, at, ttl (90d).
-# Queried by lobbyName over a recording's [startedAt, endedAt] window for
-# playback + transcript injection ("Connor reacted with 👍").
+# PK is TENANT-SCOPED: lobbyKey = "${tenant}|${lobbyName}" (see
+# platform-api/src/lib/tenant.ts). The tenant lives in the partition key,
+# not an attribute, so one tenant's query physically cannot return
+# another's rows. Queried over a recording's [startedAt, endedAt] window
+# for playback + transcript injection ("Connor reacted with 👍").
 ct --table-name "${PREFIX}call-reactions" \
-   --attribute-definitions AttributeName=lobbyName,AttributeType=S AttributeName=sk,AttributeType=S \
-   --key-schema AttributeName=lobbyName,KeyType=HASH AttributeName=sk,KeyType=RANGE
+   --attribute-definitions AttributeName=lobbyKey,AttributeType=S AttributeName=sk,AttributeType=S \
+   --key-schema AttributeName=lobbyKey,KeyType=HASH AttributeName=sk,KeyType=RANGE
 
 # W13 — Recording share-links. shareToken (24-byte base64url) is the
 # key — public access via /recordings/share/:shareToken so consumers
