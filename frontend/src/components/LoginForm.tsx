@@ -22,7 +22,7 @@ export function LoginForm({ status, error, onSignIn, onSwitchToSignup }: LoginFo
   const inputStyle: React.CSSProperties = {
     width: '100%',
     padding: '0.5rem',
-    border: '1px solid #d1d5db',
+    border: '1px solid var(--color-border-field)',
     borderRadius: '4px',
     fontFamily: 'monospace',
     fontSize: '0.875rem',
@@ -36,7 +36,7 @@ export function LoginForm({ status, error, onSignIn, onSwitchToSignup }: LoginFo
       justifyContent: 'center',
       alignItems: 'center',
       minHeight: '100vh',
-      background: '#f8fafc',
+      background: 'var(--color-surface-panel)',
       fontFamily: 'system-ui, -apple-system, sans-serif',
     }}>
       {/* Brand header */}
@@ -44,7 +44,7 @@ export function LoginForm({ status, error, onSignIn, onSwitchToSignup }: LoginFo
         <div style={{
           fontSize: '1.25rem',
           fontWeight: 700,
-          color: '#0f172a',
+          color: 'var(--color-text-primary)',
           fontFamily: 'system-ui, -apple-system, sans-serif',
           letterSpacing: '-0.025em',
         }}>
@@ -54,8 +54,8 @@ export function LoginForm({ status, error, onSignIn, onSwitchToSignup }: LoginFo
 
       {/* Card */}
       <div style={{
-        background: '#ffffff',
-        border: '1px solid #e5e7eb',
+        background: 'var(--color-surface)',
+        border: '1px solid var(--color-border)',
         borderRadius: '12px',
         padding: '2rem',
         maxWidth: '400px',
@@ -89,15 +89,15 @@ export function LoginForm({ status, error, onSignIn, onSwitchToSignup }: LoginFo
           />
 
           {error !== null && (
-            <p style={{ color: '#dc2626', fontSize: '0.875rem', margin: 0 }}>{error}</p>
+            <p style={{ color: 'var(--color-danger-fg)', fontSize: '0.875rem', margin: 0 }}>{error}</p>
           )}
 
           <button
             type="submit"
             disabled={isLoading}
             style={{
-              background: '#2563eb',
-              color: '#ffffff',
+              background: 'var(--color-primary)',
+              color: 'var(--color-text-inverse)',
               padding: '0.5rem 1rem',
               borderRadius: '4px',
               border: 'none',
@@ -119,7 +119,7 @@ export function LoginForm({ status, error, onSignIn, onSwitchToSignup }: LoginFo
             style={{
               background: 'none',
               border: 'none',
-              color: '#2563eb',
+              color: 'var(--color-info-fg)',
               cursor: 'pointer',
               textDecoration: 'underline',
               fontFamily: 'system-ui, -apple-system, sans-serif',

@@ -55,7 +55,7 @@ export function TableCursorGrid({ cursors, localCursor, onCellClick }: TableCurs
     <div
       style={{
         overflow: 'auto',
-        border: '1px solid #e5e7eb',
+        border: '1px solid var(--color-border)',
         borderRadius: 4,
       }}
     >
@@ -71,11 +71,11 @@ export function TableCursorGrid({ cursors, localCursor, onCellClick }: TableCurs
             <th
               style={{
                 fontWeight: 'bold',
-                background: '#f9fafb',
+                background: 'var(--color-surface-inset)',
                 padding: '6px',
                 minWidth: 40,
                 textAlign: 'center',
-                border: '1px solid #e5e7eb',
+                border: '1px solid var(--color-border)',
               }}
             />
             {COL_HEADERS.map((header) => (
@@ -83,11 +83,11 @@ export function TableCursorGrid({ cursors, localCursor, onCellClick }: TableCurs
                 key={header}
                 style={{
                   fontWeight: 'bold',
-                  background: '#f9fafb',
+                  background: 'var(--color-surface-inset)',
                   padding: '6px',
                   minWidth: 80,
                   textAlign: 'center',
-                  border: '1px solid #e5e7eb',
+                  border: '1px solid var(--color-border)',
                 }}
               >
                 {header}
@@ -102,11 +102,11 @@ export function TableCursorGrid({ cursors, localCursor, onCellClick }: TableCurs
               <th
                 style={{
                   fontWeight: 'bold',
-                  background: '#f9fafb',
+                  background: 'var(--color-surface-inset)',
                   padding: '6px',
                   minWidth: 40,
                   textAlign: 'center',
-                  border: '1px solid #e5e7eb',
+                  border: '1px solid var(--color-border)',
                 }}
               >
                 {rowIndex + 1}
@@ -126,9 +126,9 @@ export function TableCursorGrid({ cursors, localCursor, onCellClick }: TableCurs
                       padding: 8,
                       minWidth: 80,
                       height: 30,
-                      border: '1px solid #e5e7eb',
+                      border: '1px solid var(--color-border)',
                       cursor: 'pointer',
-                      background: 'white',
+                      background: 'var(--color-surface)',
                     }}
                   >
                     {/* Local cursor cell highlight */}

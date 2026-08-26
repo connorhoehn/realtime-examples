@@ -34,7 +34,7 @@ export function ReactionButtons({ onReact, disabled = false }: Props) {
           style={{
             fontSize: '1.125rem',
             background: 'none',
-            border: '1px solid #e2e8f0',
+            border: '1px solid var(--color-border)',
             borderRadius: 6,
             cursor: disabled ? 'not-allowed' : 'pointer',
             padding: '0.2rem 0.4rem',

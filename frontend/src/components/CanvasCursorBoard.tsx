@@ -50,8 +50,8 @@ function addTrail(
     case 'eraser':
       dot.style.width = `${size}px`;
       dot.style.height = `${size}px`;
-      dot.style.backgroundColor = 'rgba(255,255,255,0.8)';
-      dot.style.border = '1px solid #ccc';
+      dot.style.backgroundColor = 'color-mix(in srgb, var(--color-surface) 85%, transparent)';
+      dot.style.border = '1px solid var(--color-border-emphasis)';
       dot.style.opacity = '0.7';
       break;
     case 'select':
@@ -97,6 +97,8 @@ export function CanvasCursorBoard({
   height = 300,
 }: CanvasCursorBoardProps) {
   const [tool, setTool] = useState<CanvasTool>('brush');
+  // Literal hex, NOT a CSS var: this feeds <input type="color"> and the
+  // broadcast cursor payload, neither of which can resolve var().
   const [color, setColor] = useState('#007bff');
   const [size, setSize] = useState(5);
 
@@ -144,7 +146,7 @@ export function CanvasCursorBoard({
       {/* Tool controls row */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 8, flexWrap: 'wrap' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-          <span style={{ fontSize: 11, color: '#6b7280' }}>Tool:</span>
+          <span style={{ fontSize: 11, color: 'var(--color-text-secondary)' }}>Tool:</span>
           {tools.map((t) => (
             <button
               key={t}
@@ -155,9 +157,9 @@ export function CanvasCursorBoard({
                 border: '1px solid',
                 borderRadius: 4,
                 cursor: 'pointer',
-                background: tool === t ? '#007bff' : 'white',
-                color: tool === t ? 'white' : '#374151',
-                borderColor: tool === t ? '#007bff' : '#ddd',
+                background: tool === t ? 'var(--color-primary)' : 'var(--color-surface)',
+                color: tool === t ? 'var(--color-text-inverse)' : 'var(--color-text-secondary)',
+                borderColor: tool === t ? 'var(--color-primary)' : 'var(--color-border-emphasis)',
               }}
             >
               {toolLabels[t]}
@@ -166,7 +168,7 @@ export function CanvasCursorBoard({
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-          <span style={{ fontSize: 11, color: '#6b7280' }}>Color:</span>
+          <span style={{ fontSize: 11, color: 'var(--color-text-secondary)' }}>Color:</span>
           <input
             type="color"
             value={color}
@@ -176,7 +178,7 @@ export function CanvasCursorBoard({
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-          <span style={{ fontSize: 11, color: '#6b7280' }}>Size: {size}</span>
+          <span style={{ fontSize: 11, color: 'var(--color-text-secondary)' }}>Size: {size}</span>
           <input
             type="range"
             min={1}
@@ -196,12 +198,12 @@ export function CanvasCursorBoard({
           position: 'relative',
           width,
           height,
-          border: '2px solid #e5e7eb',
+          border: '2px solid var(--color-border)',
           borderRadius: 4,
           overflow: 'hidden',
           cursor: 'crosshair',
           backgroundImage:
-            'linear-gradient(rgba(0,0,0,0.05) 1px, transparent 1px), linear-gradient(90deg, rgba(0,0,0,0.05) 1px, transparent 1px)',
+            'linear-gradient(color-mix(in srgb, var(--color-text-primary) 8%, transparent) 1px, transparent 1px), linear-gradient(90deg, color-mix(in srgb, var(--color-text-primary) 8%, transparent) 1px, transparent 1px)',
           backgroundSize: '20px 20px',
         }}
       >
@@ -211,7 +213,7 @@ export function CanvasCursorBoard({
             position: 'absolute',
             top: 4,
             left: 4,
-            color: '#9ca3af',
+            color: 'var(--color-text-tertiary)',
             fontSize: 12,
             padding: 4,
             pointerEvents: 'none',

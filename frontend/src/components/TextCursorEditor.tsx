@@ -172,7 +172,7 @@ export function TextCursorEditor({ cursors, localCursor, onPositionChange }: Tex
       ref={containerRef}
       style={{
         position: 'relative',
-        border: '1px solid #e5e7eb',
+        border: '1px solid var(--color-border)',
         borderRadius: 4,
         minHeight: 120,
         padding: 12,
@@ -193,7 +193,7 @@ export function TextCursorEditor({ cursors, localCursor, onPositionChange }: Tex
           minHeight: 80,
           whiteSpace: 'pre-wrap',
           wordBreak: 'break-word',
-          color: '#1e293b',
+          color: 'var(--color-text-primary)',
         }}
       >
         {INITIAL_TEXT}

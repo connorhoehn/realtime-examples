@@ -40,24 +40,25 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
       return (
         <div
           style={{
-            background: '#fef2f2',
-            border: '1px solid #fecaca',
+            background: 'var(--color-danger-bg)',
+            border: '1px solid var(--color-danger-border)',
             borderRadius: 8,
             padding: '1.5rem',
             textAlign: 'center',
             fontFamily: 'system-ui, -apple-system, sans-serif',
           }}
         >
-          <p style={{ margin: '0 0 0.5rem', fontSize: '0.95rem', fontWeight: 600, color: '#991b1b' }}>
+          <p style={{ margin: '0 0 0.5rem', fontSize: '0.95rem', fontWeight: 600, color: 'var(--color-danger-fg)' }}>
             Something went wrong
           </p>
-          <p style={{ margin: '0 0 1rem', fontSize: '0.8rem', color: '#b91c1c' }}>
+          <p style={{ margin: '0 0 1rem', fontSize: '0.8rem', color: 'var(--color-danger-fg)' }}>
             {this.state.error?.message ?? 'An unexpected error occurred.'}
           </p>
           <button
             onClick={this.handleRetry}
             style={{
-              background: '#dc2626',
+              background: 'var(--color-danger)',
+              // On a solid danger fill — stays white in both themes.
               color: '#ffffff',
               border: 'none',
               borderRadius: 6,

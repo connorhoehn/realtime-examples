@@ -235,8 +235,8 @@ function AppLayoutInner({
         position: 'relative',
         minHeight: '100vh',
         fontFamily: 'system-ui, -apple-system, sans-serif',
-        background: isDark ? '#0f172a' : '#f8fafc',
-        color: isDark ? '#e2e8f0' : undefined,
+        background: 'var(--color-surface-panel)',
+        color: 'var(--color-text-primary)',
         transition: 'background 200ms ease, color 200ms ease',
       }}
     >
@@ -254,8 +254,8 @@ function AppLayoutInner({
           alignItems: 'center',
           justifyContent: 'space-between',
           padding: '0.75rem 1.5rem',
-          background: isDark ? '#1e293b' : '#ffffff',
-          borderBottom: `1px solid ${isDark ? '#334155' : '#e2e8f0'}`,
+          background: 'var(--color-surface)',
+          borderBottom: `1px solid var(--color-border)`,
           gap: '1rem',
           position: 'sticky',
           top: 0,
@@ -268,7 +268,7 @@ function AppLayoutInner({
           style={{
             fontSize: '1rem',
             fontWeight: 600,
-            color: isDark ? '#f1f5f9' : '#0f172a',
+            color: 'var(--color-text-primary)',
             flexShrink: 0,
           }}
         >
@@ -283,10 +283,10 @@ function AppLayoutInner({
           />
           <span style={{
             fontSize: '0.875rem',
-            color: '#64748b',
+            color: 'var(--color-neutral)',
             fontFamily: 'monospace',
-            background: '#f1f5f9',
-            border: '1px solid #e2e8f0',
+            background: 'var(--color-surface-hover)',
+            border: '1px solid var(--color-border)',
             borderRadius: 6,
             padding: '0.25rem 0.625rem',
           }}>
@@ -297,7 +297,7 @@ function AppLayoutInner({
         {/* Right: user email + sign out + hamburger menu */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexShrink: 0 }}>
           {userEmail && (
-            <span style={{ fontSize: '0.875rem', color: '#64748b' }}>
+            <span style={{ fontSize: '0.875rem', color: 'var(--color-text-secondary)' }}>
               {userEmail}
             </span>
           )}
@@ -319,16 +319,16 @@ function AppLayoutInner({
               display: 'inline-flex',
               alignItems: 'center',
               gap: 6,
-              background: hangoutOpen ? (isDark ? '#312e81' : '#e0e7ff') : 'transparent',
-              border: `1px solid ${isDark ? '#475569' : '#e2e8f0'}`,
+              background: hangoutOpen ? ('var(--color-primary-bg)') : 'transparent',
+              border: `1px solid var(--color-border-emphasis)`,
               borderRadius: 6,
               padding: '0.25rem 0.625rem',
               cursor: hangoutOpen ? 'not-allowed' : 'pointer',
               fontSize: '0.8125rem',
               fontWeight: 500,
               color: hangoutOpen
-                ? (isDark ? '#c7d2fe' : '#1e1b4b')
-                : (isDark ? '#cbd5e1' : '#374151'),
+                ? ('var(--color-primary-fg)')
+                : ('var(--color-text-secondary)'),
               opacity: hangoutOpen ? 0.85 : 1,
               fontFamily: 'inherit',
             }}
@@ -347,13 +347,13 @@ function AppLayoutInner({
               alignItems: 'center',
               gap: 6,
               background: 'transparent',
-              border: `1px solid ${isDark ? '#475569' : '#e2e8f0'}`,
+              border: `1px solid var(--color-border-emphasis)`,
               borderRadius: 6,
               padding: '0.25rem 0.625rem',
               cursor: hangoutOpen ? 'not-allowed' : 'pointer',
               fontSize: '0.8125rem',
               fontWeight: 500,
-              color: isDark ? '#cbd5e1' : '#374151',
+              color: 'var(--color-text-secondary)',
               opacity: hangoutOpen ? 0.5 : 1,
               fontFamily: 'inherit',
             }}
@@ -367,7 +367,7 @@ function AppLayoutInner({
             aria-label="Toggle dark mode"
             style={{
               background: 'none',
-              border: `1px solid ${isDark ? '#475569' : '#e2e8f0'}`,
+              border: `1px solid var(--color-border-emphasis)`,
               borderRadius: 6,
               padding: '0.25rem 0.5rem',
               cursor: 'pointer',
@@ -382,12 +382,12 @@ function AppLayoutInner({
             onClick={onSignOut}
             style={{
               background: 'none',
-              border: `1px solid ${isDark ? '#475569' : '#e2e8f0'}`,
+              border: `1px solid var(--color-border-emphasis)`,
               borderRadius: 6,
               padding: '0.25rem 0.75rem',
               cursor: 'pointer',
               fontSize: '0.875rem',
-              color: isDark ? '#cbd5e1' : '#374151',
+              color: 'var(--color-text-secondary)',
             }}
           >
             Sign Out
@@ -419,8 +419,8 @@ function AppLayoutInner({
             width: SIDEBAR_WIDTH,
             flexShrink: 0,
             padding: sidebarOpen ? '1rem' : '0.5rem 0',
-            borderRight: `1px solid ${isDark ? '#334155' : '#e2e8f0'}`,
-            background: isDark ? '#1e293b' : '#ffffff',
+            borderRight: `1px solid var(--color-border)`,
+            background: 'var(--color-surface)',
             display: 'flex',
             flexDirection: 'column',
             position: 'fixed',
@@ -492,7 +492,7 @@ function AppLayoutInner({
             flexDirection: 'column',
             gap: 0,
             minHeight: 0,
-            background: isDark ? '#0f172a' : '#f8fafc',
+            background: 'var(--color-surface-panel)',
             position: 'relative',
             zIndex: 1,
             transition: 'background 200ms ease',
@@ -503,9 +503,9 @@ function AppLayoutInner({
           {(() => {
             const inContent = activeView === 'doc-editor' || activeView === 'doc-types' || activeView === 'field-types';
             return (
-              <div style={{ position: 'sticky', top: 53, background: isDark ? '#0f172a' : '#f8fafc', zIndex: 33, padding: '0 2rem', transition: 'background 200ms ease' }}>
+              <div style={{ position: 'sticky', top: 53, background: 'var(--color-surface-panel)', zIndex: 33, padding: '0 2rem', transition: 'background 200ms ease' }}>
                 {/* Main tabs */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '6px 4px', borderBottom: `1px solid ${isDark ? '#334155' : '#e2e8f0'}` }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '6px 4px', borderBottom: `1px solid var(--color-border)` }}>
                   {([
                     ['/previews', 'panels', 'Previews'],
                     ['/social', 'social', 'Social'],
@@ -525,8 +525,8 @@ function AppLayoutInner({
                           padding: '6px 14px',
                           border: 'none',
                           borderRadius: 6,
-                          background: isActive ? (isDark ? '#312e81' : '#e0e7ff') : 'transparent',
-                          color: isActive ? (isDark ? '#c7d2fe' : '#1e1b4b') : (isDark ? '#94a3b8' : '#64748b'),
+                          background: isActive ? ('var(--color-primary-bg)') : 'transparent',
+                          color: isActive ? ('var(--color-primary-fg)') : ('var(--color-neutral)'),
                           fontWeight: isActive ? 600 : 500,
                           fontSize: '0.875rem',
                           cursor: 'pointer',
@@ -534,7 +534,7 @@ function AppLayoutInner({
                           transition: 'background 120ms ease, color 120ms ease',
                         }}
                         onMouseEnter={e => {
-                          if (!isActive) (e.currentTarget as HTMLElement).style.background = isDark ? '#1e293b' : '#f1f5f9';
+                          if (!isActive) (e.currentTarget as HTMLElement).style.background = 'var(--color-surface-hover)';
                         }}
                         onMouseLeave={e => {
                           if (!isActive) (e.currentTarget as HTMLElement).style.background = 'transparent';
@@ -546,7 +546,7 @@ function AppLayoutInner({
                             data-testid="messages-unread-badge"
                             style={{
                               marginLeft: 6, padding: '1px 6px', borderRadius: 9999,
-                              background: '#ef4444', color: '#fff',
+                              background: 'var(--color-danger)', color: '#fff',
                               fontSize: 10, fontWeight: 700, verticalAlign: 'middle',
                             }}
                           >
@@ -566,7 +566,7 @@ function AppLayoutInner({
                         display: 'flex', alignItems: 'center', gap: 4,
                         padding: '5px 12px', fontSize: 13, fontWeight: 600,
                         border: 'none', borderRadius: 6,
-                        background: '#3b82f6', color: '#ffffff',
+                        background: 'var(--color-primary)', color: '#ffffff',
                         cursor: 'pointer', fontFamily: 'inherit',
                       }}
                     >
@@ -580,8 +580,8 @@ function AppLayoutInner({
                   <div style={{
                     display: 'flex', alignItems: 'center', gap: 4,
                     padding: '6px 4px',
-                    borderBottom: '1px solid #e2e8f0',
-                    background: '#f8fafc',
+                    borderBottom: '1px solid var(--color-border)',
+                    background: 'var(--color-surface-panel)',
                   }}>
                     {([
                       ['/documents',      'doc-editor',  'Documents'],
@@ -597,8 +597,8 @@ function AppLayoutInner({
                             padding: '5px 12px',
                             border: 'none',
                             borderRadius: 6,
-                            background: isActive ? '#e0e7ff' : 'transparent',
-                            color: isActive ? '#1e1b4b' : '#64748b',
+                            background: isActive ? 'var(--color-primary-bg)' : 'transparent',
+                            color: isActive ? 'var(--color-primary-fg)' : 'var(--color-neutral)',
                             fontWeight: isActive ? 600 : 500,
                             fontSize: '0.8125rem',
                             cursor: 'pointer',
@@ -606,7 +606,7 @@ function AppLayoutInner({
                             transition: 'background 120ms ease, color 120ms ease',
                           }}
                           onMouseEnter={e => {
-                            if (!isActive) (e.currentTarget as HTMLElement).style.background = '#f1f5f9';
+                            if (!isActive) (e.currentTarget as HTMLElement).style.background = 'var(--color-surface-hover)';
                           }}
                           onMouseLeave={e => {
                             if (!isActive) (e.currentTarget as HTMLElement).style.background = 'transparent';
@@ -624,8 +624,8 @@ function AppLayoutInner({
                   <div style={{
                     display: 'flex', alignItems: 'center', gap: 4,
                     padding: '6px 4px',
-                    borderBottom: '1px solid #e2e8f0',
-                    background: '#f8fafc',
+                    borderBottom: '1px solid var(--color-border)',
+                    background: 'var(--color-surface-panel)',
                   }}>
                     {([
                       ['/pipelines',           'All pipelines',     (p: string) => p === '/pipelines' || (p.startsWith('/pipelines/') && p !== '/pipelines/approvals' && p !== '/pipelines/runs')],
@@ -643,8 +643,8 @@ function AppLayoutInner({
                             padding: '5px 12px',
                             border: 'none',
                             borderRadius: 6,
-                            background: isActive ? '#e0e7ff' : 'transparent',
-                            color: isActive ? '#1e1b4b' : '#64748b',
+                            background: isActive ? 'var(--color-primary-bg)' : 'transparent',
+                            color: isActive ? 'var(--color-primary-fg)' : 'var(--color-neutral)',
                             fontWeight: isActive ? 600 : 500,
                             fontSize: '0.8125rem',
                             cursor: 'pointer',
@@ -652,7 +652,7 @@ function AppLayoutInner({
                             transition: 'background 120ms ease, color 120ms ease',
                           }}
                           onMouseEnter={e => {
-                            if (!isActive) (e.currentTarget as HTMLElement).style.background = '#f1f5f9';
+                            if (!isActive) (e.currentTarget as HTMLElement).style.background = 'var(--color-surface-hover)';
                           }}
                           onMouseLeave={e => {
                             if (!isActive) (e.currentTarget as HTMLElement).style.background = 'transparent';
@@ -691,8 +691,8 @@ function AppLayoutInner({
                   <div style={{
                     display: 'flex', alignItems: 'center', gap: 4,
                     padding: '6px 4px',
-                    borderBottom: '1px solid #e2e8f0',
-                    background: '#f8fafc',
+                    borderBottom: '1px solid var(--color-border)',
+                    background: 'var(--color-surface-panel)',
                   }}>
                     {([
                       ['/ingest',                'Dashboard',    (p: string) => p === '/ingest'],
@@ -715,8 +715,8 @@ function AppLayoutInner({
                             padding: '5px 12px',
                             border: 'none',
                             borderRadius: 6,
-                            background: isActive ? '#e0e7ff' : 'transparent',
-                            color: isActive ? '#1e1b4b' : '#64748b',
+                            background: isActive ? 'var(--color-primary-bg)' : 'transparent',
+                            color: isActive ? 'var(--color-primary-fg)' : 'var(--color-neutral)',
                             fontWeight: isActive ? 600 : 500,
                             fontSize: '0.8125rem',
                             cursor: 'pointer',
@@ -724,7 +724,7 @@ function AppLayoutInner({
                             transition: 'background 120ms ease, color 120ms ease',
                           }}
                           onMouseEnter={e => {
-                            if (!isActive) (e.currentTarget as HTMLElement).style.background = '#f1f5f9';
+                            if (!isActive) (e.currentTarget as HTMLElement).style.background = 'var(--color-surface-hover)';
                           }}
                           onMouseLeave={e => {
                             if (!isActive) (e.currentTarget as HTMLElement).style.background = 'transparent';
@@ -742,8 +742,8 @@ function AppLayoutInner({
                   <div style={{
                     display: 'flex', alignItems: 'center', gap: 2,
                     padding: '0 4px',
-                    borderBottom: '1px solid #e2e8f0',
-                    background: '#f8fafc',
+                    borderBottom: '1px solid var(--color-border)',
+                    background: 'var(--color-surface-panel)',
                   }}>
                     {([
                       ['/observability',         'Dashboard', (p: string) => p === '/observability'],
@@ -759,9 +759,9 @@ function AppLayoutInner({
                           style={{
                             padding: '6px 12px',
                             border: 'none',
-                            borderBottom: isActive ? '2px solid #646cff' : '2px solid transparent',
+                            borderBottom: isActive ? '2px solid var(--color-primary)' : '2px solid transparent',
                             background: 'none',
-                            color: isActive ? '#0f172a' : '#64748b',
+                            color: isActive ? 'var(--color-text-primary)' : 'var(--color-neutral)',
                             fontWeight: isActive ? 600 : 400,
                             fontSize: '0.8125rem',
                             cursor: 'pointer',

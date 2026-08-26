@@ -39,7 +39,7 @@ const buttonStyle: CSSProperties = {
   alignItems: 'center',
   justifyContent: 'center',
   fontSize: 18,
-  color: '#475569',
+  color: 'var(--color-text-secondary)',
   fontFamily: 'inherit',
   padding: 0,
   transition: 'background 0.15s ease',
@@ -50,9 +50,9 @@ const connectionDotStyle = (state: ConnectionState): CSSProperties => ({
   height: 8,
   borderRadius: '50%',
   background:
-    state === 'connected' ? '#22c55e'
-    : state === 'connecting' || state === 'reconnecting' ? '#f59e0b'
-    : '#ef4444',
+    state === 'connected' ? 'var(--color-success)'
+    : state === 'connecting' || state === 'reconnecting' ? 'var(--color-warning)'
+    : 'var(--color-danger)',
   margin: '6px auto',
 });
 
@@ -73,7 +73,7 @@ function IconButton({
       aria-label={title}
       onClick={onClick}
       onMouseEnter={(e) => {
-        (e.currentTarget as HTMLButtonElement).style.background = '#f1f5f9';
+        (e.currentTarget as HTMLButtonElement).style.background = 'var(--color-surface-hover)';
       }}
       onMouseLeave={(e) => {
         (e.currentTarget as HTMLButtonElement).style.background = 'transparent';

@@ -223,8 +223,8 @@ function useActivityFeed({
 // ---------------------------------------------------------------------------
 
 const sectionCardStyle: React.CSSProperties = {
-  background: '#ffffff',
-  border: '1px solid #e2e8f0',
+  background: 'var(--color-surface)',
+  border: '1px solid var(--color-border)',
   borderRadius: 8,
   padding: '1.25rem',
 };
@@ -234,7 +234,7 @@ const sectionHeaderStyle: React.CSSProperties = {
   fontWeight: 600,
   textTransform: 'uppercase',
   letterSpacing: '0.05em',
-  color: '#64748b',
+  color: 'var(--color-neutral)',
   margin: '0 0 0.75rem 0',
 };
 
@@ -259,7 +259,7 @@ export function ActivityPanel({ idToken, sendMessage, onMessage, connectionState
               width: 8,
               height: 8,
               borderRadius: '50%',
-              backgroundColor: '#22c55e',
+              backgroundColor: 'var(--color-success)',
               marginLeft: 8,
               verticalAlign: 'middle',
             }}
@@ -268,17 +268,17 @@ export function ActivityPanel({ idToken, sendMessage, onMessage, connectionState
         )}
       </h2>
       {loading ? (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '1rem', justifyContent: 'center', color: '#64748b' }}>
-          <span style={{ display: 'inline-block', width: 16, height: 16, border: '2px solid #e2e8f0', borderTopColor: '#646cff', borderRadius: '50%', animation: 'spin 0.8s linear infinite' }} />
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '1rem', justifyContent: 'center', color: 'var(--color-neutral)' }}>
+          <span style={{ display: 'inline-block', width: 16, height: 16, border: '2px solid var(--color-border)', borderTopColor: 'var(--color-primary)', borderRadius: '50%', animation: 'spin 0.8s linear infinite' }} />
           Loading...
         </div>
       ) : error && items.length === 0 ? (
         <div
           role="alert"
-          style={{ padding: '1.5rem 1rem', textAlign: 'center', color: '#b91c1c', fontSize: 14, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}
+          style={{ padding: '1.5rem 1rem', textAlign: 'center', color: 'var(--color-danger-fg)', fontSize: 14, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}
         >
           <span>Couldn't load activity</span>
-          <span style={{ color: '#64748b', fontSize: 12 }}>{error}</span>
+          <span style={{ color: 'var(--color-neutral)', fontSize: 12 }}>{error}</span>
           <button
             type="button"
             onClick={retry}
@@ -287,9 +287,9 @@ export function ActivityPanel({ idToken, sendMessage, onMessage, connectionState
               padding: '4px 12px',
               fontSize: 12,
               fontWeight: 500,
-              color: '#1d4ed8',
-              background: '#eff6ff',
-              border: '1px solid #bfdbfe',
+              color: 'var(--color-info-fg)',
+              background: 'var(--color-info-bg)',
+              border: '1px solid var(--color-info-border)',
               borderRadius: 4,
               cursor: 'pointer',
             }}
@@ -298,7 +298,7 @@ export function ActivityPanel({ idToken, sendMessage, onMessage, connectionState
           </button>
         </div>
       ) : items.length === 0 ? (
-        <div style={{ padding: 40, textAlign: 'center', color: '#9ca3af', fontSize: 14 }}>
+        <div style={{ padding: 40, textAlign: 'center', color: 'var(--color-text-tertiary)', fontSize: 14 }}>
           No activity yet
         </div>
       ) : (
@@ -315,12 +315,12 @@ export function ActivityPanel({ idToken, sendMessage, onMessage, connectionState
                   gap: 8,
                   paddingTop: 8,
                   paddingBottom: 8,
-                  borderBottom: idx < items.length - 1 ? '1px solid #f1f5f9' : 'none',
+                  borderBottom: idx < items.length - 1 ? '1px solid var(--color-border-subtle)' : 'none',
                 }}
               >
                 <span style={{ width: 24, flexShrink: 0, textAlign: 'center' }}>{icon}</span>
-                <span style={{ flex: 1, fontSize: 14, color: '#374151' }}>{text}</span>
-                <span style={{ fontSize: 12, color: '#9ca3af', flexShrink: 0 }}>
+                <span style={{ flex: 1, fontSize: 14, color: 'var(--color-text-secondary)' }}>{text}</span>
+                <span style={{ fontSize: 12, color: 'var(--color-text-tertiary)', flexShrink: 0 }}>
                   {relativeTime(item.timestamp)}
                 </span>
               </div>

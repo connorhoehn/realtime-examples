@@ -92,8 +92,8 @@ function relativeTime(ts: string): string {
 // ---------------------------------------------------------------------------
 
 const sectionCardStyle: React.CSSProperties = {
-  background: '#ffffff',
-  border: '1px solid #e2e8f0',
+  background: 'var(--color-surface)',
+  border: '1px solid var(--color-border)',
   borderRadius: 8,
   padding: '1.25rem',
 };
@@ -103,13 +103,13 @@ const sectionHeaderStyle: React.CSSProperties = {
   fontWeight: 600,
   textTransform: 'uppercase',
   letterSpacing: '0.05em',
-  color: '#64748b',
+  color: 'var(--color-neutral)',
   margin: '0 0 0.75rem 0',
 };
 
 const statBoxStyle: React.CSSProperties = {
-  background: '#f8fafc',
-  border: '1px solid #e2e8f0',
+  background: 'var(--color-surface-panel)',
+  border: '1px solid var(--color-border)',
   borderRadius: 8,
   padding: '8px 16px',
   textAlign: 'center',
@@ -119,12 +119,12 @@ const statBoxStyle: React.CSSProperties = {
 const statNumberStyle: React.CSSProperties = {
   fontSize: 20,
   fontWeight: 700,
-  color: '#0f172a',
+  color: 'var(--color-text-primary)',
 };
 
 const statLabelStyle: React.CSSProperties = {
   fontSize: 12,
-  color: '#64748b',
+  color: 'var(--color-neutral)',
   textTransform: 'uppercase',
 };
 
@@ -133,8 +133,8 @@ const typeBadgeStyle: React.CSSProperties = {
   fontWeight: 500,
   padding: '1px 6px',
   borderRadius: 4,
-  background: '#f1f5f9',
-  color: '#64748b',
+  background: 'var(--color-surface-hover)',
+  color: 'var(--color-neutral)',
   textTransform: 'uppercase',
 };
 
@@ -161,7 +161,7 @@ export function BigBrotherPanel({
                 width: 8,
                 height: 8,
                 borderRadius: '50%',
-                backgroundColor: '#22c55e',
+                backgroundColor: 'var(--color-success)',
                 marginRight: 6,
                 verticalAlign: 'middle',
               }}
@@ -190,8 +190,8 @@ export function BigBrotherPanel({
               marginLeft: 8,
               fontSize: 11,
               fontWeight: 600,
-              background: '#e2e8f0',
-              color: '#475569',
+              background: 'var(--color-border)',
+              color: 'var(--color-text-secondary)',
               borderRadius: 10,
               padding: '1px 8px',
               verticalAlign: 'middle',
@@ -200,7 +200,7 @@ export function BigBrotherPanel({
             </span>
           </h2>
           {rooms.length === 0 ? (
-            <div style={{ padding: 24, textAlign: 'center', color: '#9ca3af', fontSize: 14 }}>
+            <div style={{ padding: 24, textAlign: 'center', color: 'var(--color-text-tertiary)', fontSize: 14 }}>
               No rooms yet
             </div>
           ) : (
@@ -213,17 +213,17 @@ export function BigBrotherPanel({
                     alignItems: 'center',
                     justifyContent: 'space-between',
                     padding: '6px 0',
-                    borderBottom: '1px solid #f1f5f9',
+                    borderBottom: '1px solid var(--color-surface-hover)',
                   }}
                 >
                   <div>
-                    <span style={{ fontSize: 14, color: '#0f172a', fontWeight: 500 }}>
+                    <span style={{ fontSize: 14, color: 'var(--color-text-primary)', fontWeight: 500 }}>
                       {room.name}
                     </span>
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                     <span style={typeBadgeStyle}>{room.type}</span>
-                    <span style={{ fontSize: 11, color: '#94a3b8' }}>
+                    <span style={{ fontSize: 11, color: 'var(--color-text-tertiary)' }}>
                       {room.createdAt?.slice(0, 10)}
                     </span>
                   </div>
@@ -244,7 +244,7 @@ export function BigBrotherPanel({
                   width: 8,
                   height: 8,
                   borderRadius: '50%',
-                  backgroundColor: '#22c55e',
+                  backgroundColor: 'var(--color-success)',
                   marginLeft: 8,
                   verticalAlign: 'middle',
                 }}
@@ -253,7 +253,7 @@ export function BigBrotherPanel({
             )}
           </h2>
           {activityEvents.length === 0 ? (
-            <div style={{ padding: 40, textAlign: 'center', color: '#9ca3af', fontSize: 14 }}>
+            <div style={{ padding: 40, textAlign: 'center', color: 'var(--color-text-tertiary)', fontSize: 14 }}>
               No events yet -- run a simulation to see activity here
             </div>
           ) : (
@@ -270,11 +270,11 @@ export function BigBrotherPanel({
                       gap: 8,
                       paddingTop: 8,
                       paddingBottom: 8,
-                      borderBottom: idx < activityEvents.length - 1 ? '1px solid #f1f5f9' : 'none',
+                      borderBottom: idx < activityEvents.length - 1 ? '1px solid var(--color-surface-hover)' : 'none',
                     }}
                   >
                     <span style={{ width: 24, flexShrink: 0, textAlign: 'center' }}>{icon}</span>
-                    <span style={{ flex: 1, fontSize: 14, color: '#374151' }}>
+                    <span style={{ flex: 1, fontSize: 14, color: 'var(--color-text-secondary)' }}>
                       {event.displayName && (
                         <span style={{ fontWeight: 600, color: event.color ?? '#6366f1', marginRight: 4 }}>
                           {event.displayName}
@@ -282,7 +282,7 @@ export function BigBrotherPanel({
                       )}
                       {text}
                     </span>
-                    <span style={{ fontSize: 12, color: '#9ca3af', flexShrink: 0 }}>
+                    <span style={{ fontSize: 12, color: 'var(--color-text-tertiary)', flexShrink: 0 }}>
                       {relativeTime(event.timestamp)}
                     </span>
                   </div>

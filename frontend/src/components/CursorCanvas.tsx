@@ -43,12 +43,12 @@ export function CursorCanvas({
         position: 'relative',
         width,
         height,
-        border: '2px solid #e5e7eb',
+        border: '2px solid var(--color-border)',
         borderRadius: 4,
         overflow: 'hidden',
         cursor: 'none',
         backgroundImage:
-          'linear-gradient(rgba(0,0,0,0.05) 1px, transparent 1px), linear-gradient(90deg, rgba(0,0,0,0.05) 1px, transparent 1px)',
+          'linear-gradient(color-mix(in srgb, var(--color-text-primary) 8%, transparent) 1px, transparent 1px), linear-gradient(90deg, color-mix(in srgb, var(--color-text-primary) 8%, transparent) 1px, transparent 1px)',
         backgroundSize: '20px 20px',
       }}
     >
@@ -58,7 +58,7 @@ export function CursorCanvas({
           position: 'absolute',
           top: 4,
           left: 4,
-          color: '#9ca3af',
+          color: 'var(--color-text-tertiary)',
           fontSize: 12,
           padding: 4,
           pointerEvents: 'none',

@@ -25,10 +25,10 @@ export function DisconnectReconnect({ connectionState, onDisconnect, onReconnect
         disabled={isDisconnected}
         style={{
           padding: '0.375rem 0.75rem',
-          background: isDisconnected ? '#f3f4f6' : '#fee2e2',
-          color: isDisconnected ? '#9ca3af' : '#dc2626',
+          background: isDisconnected ? 'var(--color-surface-hover)' : 'var(--color-danger-bg)',
+          color: isDisconnected ? 'var(--color-text-tertiary)' : 'var(--color-danger)',
           border: '1px solid',
-          borderColor: isDisconnected ? '#d1d5db' : '#fca5a5',
+          borderColor: isDisconnected ? 'var(--color-border-field)' : 'var(--color-danger-border)',
           borderRadius: '4px',
           cursor: isDisconnected ? 'not-allowed' : 'pointer',
           fontFamily: 'monospace',
@@ -43,10 +43,10 @@ export function DisconnectReconnect({ connectionState, onDisconnect, onReconnect
         disabled={isActiveOrConnecting}
         style={{
           padding: '0.375rem 0.75rem',
-          background: isActiveOrConnecting ? '#f3f4f6' : '#dcfce7',
-          color: isActiveOrConnecting ? '#9ca3af' : '#15803d',
+          background: isActiveOrConnecting ? 'var(--color-surface-hover)' : 'var(--color-success-bg)',
+          color: isActiveOrConnecting ? 'var(--color-text-tertiary)' : 'var(--color-success-fg)',
           border: '1px solid',
-          borderColor: isActiveOrConnecting ? '#d1d5db' : '#86efac',
+          borderColor: isActiveOrConnecting ? 'var(--color-border-field)' : 'var(--color-success-border)',
           borderRadius: '4px',
           cursor: isActiveOrConnecting ? 'not-allowed' : 'pointer',
           fontFamily: 'monospace',
@@ -56,7 +56,7 @@ export function DisconnectReconnect({ connectionState, onDisconnect, onReconnect
         Reconnect
       </button>
 
-      <span style={{ color: '#6b7280', fontSize: '0.75rem', fontFamily: 'monospace' }}>
+      <span style={{ color: 'var(--color-text-secondary)', fontSize: '0.75rem', fontFamily: 'monospace' }}>
         state: <strong>{connectionState}</strong>
       </span>
     </div>

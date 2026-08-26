@@ -19,8 +19,8 @@ export function ErrorDisplay({ error }: Props) {
       marginTop: '0.5rem',
     }}>
       <strong style={{ color: '#dc2626' }}>[{error.code}]</strong>{' '}
-      <span style={{ color: '#374151' }}>{description}</span>
-      <div style={{ color: '#9ca3af', fontSize: '0.75rem', marginTop: '0.25rem' }}>
+      <span style={{ color: 'var(--color-text-secondary)' }}>{description}</span>
+      <div style={{ color: 'var(--color-text-tertiary)', fontSize: '0.75rem', marginTop: '0.25rem' }}>
         {new Date(error.timestamp).toLocaleTimeString()}
       </div>
     </div>

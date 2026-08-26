@@ -20,8 +20,8 @@ import { usePresenceContext } from '../contexts/PresenceContext';
 import { useChatContext } from '../contexts/ChatContext';
 
 const sectionCardStyle: React.CSSProperties = {
-  background: '#ffffff',
-  border: '1px solid #e2e8f0',
+  background: 'var(--color-surface)',
+  border: '1px solid var(--color-border)',
   borderRadius: 8,
   padding: '1.25rem',
 };
@@ -31,7 +31,7 @@ const sectionHeaderStyle: React.CSSProperties = {
   fontWeight: 600,
   textTransform: 'uppercase',
   letterSpacing: '0.05em',
-  color: '#64748b',
+  color: 'var(--color-neutral)',
   margin: '0 0 0.75rem 0',
 };
 

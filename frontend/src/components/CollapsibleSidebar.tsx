@@ -186,7 +186,7 @@ const sectionTitleStyle: React.CSSProperties = {
   fontWeight: 700,
   textTransform: 'uppercase',
   letterSpacing: '0.5px',
-  color: '#64748b',
+  color: 'var(--color-neutral)',
   margin: 0,
   cursor: 'pointer',
   display: 'flex',
@@ -197,7 +197,7 @@ const sectionTitleStyle: React.CSSProperties = {
 };
 
 const separatorStyle: React.CSSProperties = {
-  borderTop: '1px solid #e2e8f0',
+  borderTop: '1px solid var(--color-border)',
   margin: 0,
 };
 
@@ -244,8 +244,8 @@ function CollapsibleSection({
             marginLeft: 4,
             fontSize: 10,
             fontWeight: 600,
-            color: '#64748b',
-            background: '#e2e8f0',
+            color: 'var(--color-neutral)',
+            background: 'var(--color-surface-emphasis)',
             borderRadius: 8,
             padding: '1px 6px',
             letterSpacing: 0,
@@ -351,10 +351,10 @@ export function CollapsibleSidebar({
               style={{
                 fontSize: 11,
                 padding: '2px 8px',
-                border: '1px solid #e2e8f0',
+                border: '1px solid var(--color-border)',
                 borderRadius: 4,
-                background: '#fff',
-                color: '#64748b',
+                background: 'var(--color-surface)',
+                color: 'var(--color-neutral)',
                 cursor: 'pointer',
                 fontFamily: 'system-ui, -apple-system, sans-serif',
               }}
@@ -367,10 +367,10 @@ export function CollapsibleSidebar({
               style={{
                 fontSize: 11,
                 padding: '2px 8px',
-                border: '1px solid #3b82f6',
+                border: '1px solid var(--color-info-border)',
                 borderRadius: 4,
-                background: '#eff6ff',
-                color: '#2563eb',
+                background: 'var(--color-info-bg)',
+                color: 'var(--color-info-fg)',
                 cursor: 'pointer',
                 fontFamily: 'system-ui, -apple-system, sans-serif',
               }}
@@ -388,7 +388,7 @@ export function CollapsibleSidebar({
                 height: 22,
                 border: 'none',
                 background: 'transparent',
-                color: '#94a3b8',
+                color: 'var(--color-text-tertiary)',
                 cursor: 'pointer',
                 fontSize: 14,
                 lineHeight: 1,
@@ -411,7 +411,7 @@ export function CollapsibleSidebar({
           <div style={{
             fontSize: 13,
             fontWeight: 600,
-            color: '#0f172a',
+            color: 'var(--color-text-primary)',
             fontFamily: 'monospace',
             marginBottom: 6,
           }}>
@@ -429,10 +429,10 @@ export function CollapsibleSidebar({
               padding: '4px 8px',
               marginBottom: 6,
               borderRadius: 6,
-              background: '#eef2ff',
-              border: '1px solid #c7d2fe',
+              background: 'var(--color-primary-bg)',
+              border: '1px solid var(--color-primary-border)',
               fontSize: 12,
-              color: '#1e1b4b',
+              color: 'var(--color-primary-fg)',
               fontFamily: 'system-ui, -apple-system, sans-serif',
             }}>
               <span style={{ flex: 1, minWidth: 0 }}>
@@ -452,8 +452,8 @@ export function CollapsibleSidebar({
                   padding: '2px 8px',
                   border: 'none',
                   borderRadius: 4,
-                  background: '#4f46e5',
-                  color: '#fff',
+                  background: 'var(--color-primary)',
+                  color: 'var(--color-text-inverse)',
                   fontSize: 12,
                   fontWeight: 600,
                   cursor: 'pointer',
@@ -472,7 +472,7 @@ export function CollapsibleSidebar({
                   height: 18,
                   border: 'none',
                   background: 'transparent',
-                  color: '#64748b',
+                  color: 'var(--color-neutral)',
                   fontSize: 13,
                   lineHeight: 1,
                   cursor: 'pointer',
@@ -525,7 +525,7 @@ export function CollapsibleSidebar({
                     gap: 8,
                     padding: '3px 0',
                     fontSize: 13,
-                    color: isSelf ? '#0f172a' : '#475569',
+                    color: isSelf ? 'var(--color-text-primary)' : 'var(--color-text-secondary)',
                     fontFamily: 'system-ui, -apple-system, sans-serif',
                   }}
                 >
@@ -574,7 +574,7 @@ export function CollapsibleSidebar({
                         width: 8,
                         height: 8,
                         borderRadius: '50%',
-                        background: '#22c55e',
+                        background: 'var(--color-success)',
                         boxShadow: '0 0 0 2px rgba(34, 197, 94, 0.25)',
                         flexShrink: 0,
                         marginRight: 4,
@@ -600,12 +600,12 @@ export function CollapsibleSidebar({
                         borderRadius: 4,
                         cursor: 'pointer',
                         fontSize: 13,
-                        color: '#64748b',
+                        color: 'var(--color-neutral)',
                         padding: 0,
                         flexShrink: 0,
                       }}
-                      onMouseEnter={e => { (e.currentTarget as HTMLElement).style.background = '#e2e8f0'; (e.currentTarget as HTMLElement).style.color = '#0f172a'; }}
-                      onMouseLeave={e => { (e.currentTarget as HTMLElement).style.background = 'transparent'; (e.currentTarget as HTMLElement).style.color = '#64748b'; }}
+                      onMouseEnter={e => { (e.currentTarget as HTMLElement).style.background = 'var(--color-surface-emphasis)'; (e.currentTarget as HTMLElement).style.color = 'var(--color-text-primary)'; }}
+                      onMouseLeave={e => { (e.currentTarget as HTMLElement).style.background = 'transparent'; (e.currentTarget as HTMLElement).style.color = 'var(--color-neutral)'; }}
                     >
                       📞
                     </button>
@@ -614,7 +614,7 @@ export function CollapsibleSidebar({
               );
             })}
             {presenceUsers.length === 0 && (
-              <span style={{ fontSize: 12, color: '#94a3b8', fontStyle: 'italic' }}>
+              <span style={{ fontSize: 12, color: 'var(--color-text-tertiary)', fontStyle: 'italic' }}>
                 No users online
               </span>
             )}
@@ -647,7 +647,7 @@ export function CollapsibleSidebar({
             }} />
           )}
           {recentEvents.length === 0 && (
-            <span style={{ fontSize: 12, color: '#94a3b8', fontStyle: 'italic' }}>
+            <span style={{ fontSize: 12, color: 'var(--color-text-tertiary)', fontStyle: 'italic' }}>
               No recent activity
             </span>
           )}
@@ -670,12 +670,12 @@ export function CollapsibleSidebar({
                   background: isMention ? 'rgba(59,130,246,0.10)' : 'transparent',
                 }}
               >
-                <span style={{ flexShrink: 0, width: 16, textAlign: 'center', color: '#94a3b8' }}>
+                <span style={{ flexShrink: 0, width: 16, textAlign: 'center', color: 'var(--color-text-tertiary)' }}>
                   {eventIcon(event.eventType)}
                 </span>
                 <span style={{
                   flex: 1,
-                  color: '#374151',
+                  color: 'var(--color-text-secondary)',
                   overflow: 'hidden',
                   textOverflow: 'ellipsis',
                   whiteSpace: 'nowrap',
@@ -685,7 +685,7 @@ export function CollapsibleSidebar({
                 <span style={{
                   flexShrink: 0,
                   fontSize: 10,
-                  color: '#94a3b8',
+                  color: 'var(--color-text-tertiary)',
                   fontFamily: 'monospace',
                   whiteSpace: 'nowrap',
                 }}>
@@ -703,7 +703,7 @@ export function CollapsibleSidebar({
       <CollapsibleSection title="Documents">
         <div style={{ display: 'flex', flexDirection: 'column', gap: 2, paddingBottom: 8 }}>
           {recentDocs.length === 0 && (
-            <span style={{ fontSize: 12, color: '#94a3b8', fontStyle: 'italic' }}>
+            <span style={{ fontSize: 12, color: 'var(--color-text-tertiary)', fontStyle: 'italic' }}>
               No documents
             </span>
           )}
@@ -722,10 +722,10 @@ export function CollapsibleSidebar({
                 borderRadius: 4,
                 cursor: 'pointer',
                 fontSize: 12,
-                color: '#374151',
+                color: 'var(--color-text-secondary)',
                 fontFamily: 'system-ui, -apple-system, sans-serif',
               }}
-              onMouseEnter={e => { (e.currentTarget as HTMLDivElement).style.background = '#f1f5f9'; }}
+              onMouseEnter={e => { (e.currentTarget as HTMLDivElement).style.background = 'var(--color-surface-hover)'; }}
               onMouseLeave={e => { (e.currentTarget as HTMLDivElement).style.background = 'transparent'; }}
             >
               <span style={{
@@ -739,7 +739,7 @@ export function CollapsibleSidebar({
               <span style={{
                 flexShrink: 0,
                 fontSize: 10,
-                color: '#94a3b8',
+                color: 'var(--color-text-tertiary)',
                 fontFamily: 'monospace',
                 marginLeft: 8,
               }}>
@@ -763,7 +763,7 @@ export function CollapsibleSidebar({
                   justifyContent: 'space-between',
                   padding: '2px 4px',
                   fontSize: 12,
-                  color: '#94a3b8',
+                  color: 'var(--color-text-tertiary)',
                   fontStyle: 'italic',
                   fontFamily: 'system-ui, -apple-system, sans-serif',
                 }}>
@@ -776,7 +776,7 @@ export function CollapsibleSidebar({
                       onKeyDown={e => { if (e.key === 'Enter') onSeeAllPipelines(); }}
                       style={{
                         fontSize: 11,
-                        color: '#2563eb',
+                        color: 'var(--color-info-fg)',
                         fontStyle: 'normal',
                         cursor: 'pointer',
                         marginLeft: 8,
@@ -802,12 +802,12 @@ export function CollapsibleSidebar({
                     borderRadius: 4,
                     cursor: 'pointer',
                     fontSize: 12,
-                    color: '#374151',
+                    color: 'var(--color-text-secondary)',
                     fontFamily: 'system-ui, -apple-system, sans-serif',
                     gap: 6,
                     minWidth: 0,
                   }}
-                  onMouseEnter={e => { (e.currentTarget as HTMLDivElement).style.background = '#f1f5f9'; }}
+                  onMouseEnter={e => { (e.currentTarget as HTMLDivElement).style.background = 'var(--color-surface-hover)'; }}
                   onMouseLeave={e => { (e.currentTarget as HTMLDivElement).style.background = 'transparent'; }}
                 >
                   <span style={{ flexShrink: 0, fontSize: 12, width: 16, textAlign: 'center' }}>
@@ -829,8 +829,8 @@ export function CollapsibleSidebar({
                     letterSpacing: '0.4px',
                     padding: '1px 6px',
                     borderRadius: 8,
-                    color: p.status === 'published' ? '#166534' : '#92400e',
-                    background: p.status === 'published' ? '#dcfce7' : '#fef3c7',
+                    color: p.status === 'published' ? 'var(--color-success-fg)' : 'var(--color-warning-fg)',
+                    background: p.status === 'published' ? 'var(--color-success-bg)' : 'var(--color-warning-bg)',
                     fontFamily: 'system-ui, -apple-system, sans-serif',
                   }}>
                     {p.status}
@@ -846,7 +846,7 @@ export function CollapsibleSidebar({
                   style={{
                     padding: '4px 4px',
                     fontSize: 11,
-                    color: '#2563eb',
+                    color: 'var(--color-info-fg)',
                     cursor: 'pointer',
                     fontFamily: 'system-ui, -apple-system, sans-serif',
                   }}

@@ -40,9 +40,9 @@ export function CursorModeSelector({ activeMode, onModeChange }: CursorModeSelec
               cursor: 'pointer',
               fontSize: 14,
               fontFamily: 'monospace',
-              background: isActive ? '#007bff' : 'white',
-              color: isActive ? 'white' : '#374151',
-              borderColor: isActive ? '#007bff' : '#d1d5db',
+              background: isActive ? 'var(--color-primary)' : 'var(--color-surface)',
+              color: isActive ? 'var(--color-text-inverse)' : 'var(--color-text-secondary)',
+              borderColor: isActive ? 'var(--color-primary)' : 'var(--color-border-field)',
             }}
           >
             {label}

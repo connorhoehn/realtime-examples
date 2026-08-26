@@ -19,7 +19,7 @@ export function PresencePanel({ users, currentClientId }: PresencePanelProps) {
   return (
     <div
       style={{
-        border: '1px solid #e5e7eb',
+        border: '1px solid var(--color-border)',
         borderRadius: '4px',
         padding: '0.75rem',
         fontFamily: 'monospace',
@@ -31,7 +31,7 @@ export function PresencePanel({ users, currentClientId }: PresencePanelProps) {
           fontSize: '0.8rem',
           fontWeight: 'bold',
           marginBottom: '0.5rem',
-          color: '#374151',
+          color: 'var(--color-text-secondary)',
         }}
       >
         Users in channel ({users.length})
@@ -39,7 +39,7 @@ export function PresencePanel({ users, currentClientId }: PresencePanelProps) {
 
       {/* User list */}
       {users.length === 0 ? (
-        <div style={{ color: '#9ca3af', fontSize: '0.75rem' }}>
+        <div style={{ color: 'var(--color-text-tertiary)', fontSize: '0.75rem' }}>
           No other users connected
         </div>
       ) : (
@@ -82,6 +82,7 @@ export function PresencePanel({ users, currentClientId }: PresencePanelProps) {
                     justifyContent: 'center',
                     fontSize: '0.55rem',
                     fontWeight: 'bold',
+                    // Sits on a generated avatar hue, not a theme surface — stays white in both themes.
                     color: '#ffffff',
                     flexShrink: 0,
                   }}
@@ -90,16 +91,16 @@ export function PresencePanel({ users, currentClientId }: PresencePanelProps) {
                 </div>
 
                 {/* Display name (or truncated clientId fallback) */}
-                <span style={{ color: '#374151' }}>{displayLabel}</span>
+                <span style={{ color: 'var(--color-text-secondary)' }}>{displayLabel}</span>
 
                 {/* "You" label */}
                 {isYou && (
-                  <span style={{ color: '#9ca3af' }}>(you)</span>
+                  <span style={{ color: 'var(--color-text-tertiary)' }}>(you)</span>
                 )}
 
                 {/* Typing indicator */}
                 {isTyping && (
-                  <span style={{ color: '#9ca3af', fontStyle: 'italic' }}>
+                  <span style={{ color: 'var(--color-text-tertiary)', fontStyle: 'italic' }}>
                     typing...
                   </span>
                 )}
