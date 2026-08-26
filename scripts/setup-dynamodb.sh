@@ -175,6 +175,32 @@ ct --table-name "${PREFIX}section-reviews" \
    --key-schema AttributeName=documentId,KeyType=HASH AttributeName=reviewKey,KeyType=RANGE \
    --global-secondary-indexes '[{"IndexName":"userId-documentId-index","KeySchema":[{"AttributeName":"userId","KeyType":"HASH"},{"AttributeName":"documentId","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}},{"IndexName":"sectionId-timestamp-index","KeySchema":[{"AttributeName":"sectionId","KeyType":"HASH"},{"AttributeName":"timestamp","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}}]'
 
+# Document review lifecycle (draft / in_review / changes_requested / approved).
+# One row per document; the status GSI backs a "what is waiting for review"
+# queue. Legacy rows may still carry status 'final' — platform-api normalizes
+# that to 'approved' on read and rewrites it on the next transition.
+ct --table-name "${PREFIX}document-lifecycle" \
+   --attribute-definitions AttributeName=documentId,AttributeType=S AttributeName=status,AttributeType=S AttributeName=updatedAt,AttributeType=S \
+   --key-schema AttributeName=documentId,KeyType=HASH \
+   --global-secondary-indexes '[{"IndexName":"status-updatedAt-index","KeySchema":[{"AttributeName":"status","KeyType":"HASH"},{"AttributeName":"updatedAt","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}}]'
+
+# Named review requests with due dates ("Alice, review section 3 by Friday").
+# Key design mirrors section-reviews: documentId + `${sectionId|_doc}:${reviewerId}`.
+# The reviewer GSI ranges on createdAt, NOT dueDate — dueDate is optional and
+# DDB drops items missing a GSI key attribute, which would hide undated
+# requests from GET /api/reviews/mine.
+ct --table-name "${PREFIX}document-review-requests" \
+   --attribute-definitions AttributeName=documentId,AttributeType=S AttributeName=requestKey,AttributeType=S AttributeName=reviewerId,AttributeType=S AttributeName=createdAt,AttributeType=S \
+   --key-schema AttributeName=documentId,KeyType=HASH AttributeName=requestKey,KeyType=RANGE \
+   --global-secondary-indexes '[{"IndexName":"reviewerId-createdAt-index","KeySchema":[{"AttributeName":"reviewerId","KeyType":"HASH"},{"AttributeName":"createdAt","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}}]'
+
+# Only WITHDRAWN review requests carry `ttl` (30d) — pending/approved/
+# changes_requested rows are the audit trail and are never expired.
+aws dynamodb update-time-to-live \
+   --table-name "${PREFIX}document-review-requests" \
+   --time-to-live-specification "Enabled=true, AttributeName=ttl" \
+   $EP 2>/dev/null || true
+
 # Document types + typed documents
 ct --table-name "${PREFIX}document-types" \
    --attribute-definitions AttributeName=typeId,AttributeType=S \
