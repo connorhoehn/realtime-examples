@@ -50,6 +50,10 @@ vi.mock('@connorhoehn/ui-components', () => ({
   InviteCandidateList: () => null,
   ChatPanel: () => null,
   FloatingPanel: () => null,
+  // Reactions chrome (2026-08-25): HangoutOverlay renders these from the
+  // same module, so a partial mock must list them or the render throws.
+  ReactionOverlay: () => null,
+  ReactionPickerButton: () => null,
     EmptyState: () => null,
     IconButton: () => null,
     Banner: ({ children, 'data-testid': testId }: { children?: React.ReactNode; 'data-testid'?: string }) =>

@@ -361,10 +361,12 @@ function HangoutSessionBody({
     for (let i = 0; i < lobbyName.length; i++) h = ((h * 31) + lobbyName.charCodeAt(i)) | 0;
     return `call:${lobbyName.slice(0, 60)}-${Math.abs(h).toString(36)}`;
   }, [lobbyName]);
-  const { reactions: callReactions, react: sendCallReaction } = useCallReactions(
-    reactionChannel,
+  const { reactions: callReactions, react: sendCallReaction } = useCallReactions({
+    sendMessage,
+    onMessage,
+    channel: isJoined ? reactionChannel : '',
     lobbyName,
-  );
+  });
 
   const chatRegistrar = useCallback(
     (handler: (msg: GatewayMessage) => void) => (onMessage ? onMessage(handler) : () => {}),
