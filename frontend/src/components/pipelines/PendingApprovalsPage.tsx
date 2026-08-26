@@ -367,7 +367,18 @@ function ApprovalCard({ row, onSubmit, onOpenPipeline }: CardProps) {
                 Object.keys(step.output as Record<string, unknown>).length === 0) ? (
                 <pre style={styles.contextItemValue}>(no output)</pre>
               ) : (
-                <ReviewValue value={step.output} />
+                <ReviewValue
+                  value={
+                    // A step's output is arbitrary JSON, but ReviewValue
+                    // renders text. Serialize non-strings rather than
+                    // handing it an object — an approver needs to SEE what
+                    // they are approving, and `[object Object]` is worse
+                    // than no panel at all.
+                    typeof step.output === 'string'
+                      ? step.output
+                      : JSON.stringify(step.output, null, 2)
+                  }
+                />
               )}
             </div>
           ))}

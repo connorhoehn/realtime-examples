@@ -17,8 +17,6 @@ import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import {
   CallSettingsDialog,
   CallWidget,
-  CaptionsIcon,
-  ChatBubbleIcon,
   CircularIconToggle,
   ExpandableCallWidget,
   HangoutLayout,
@@ -62,7 +60,7 @@ import {
   type SessionMember,
 } from '@connorhoehn/lvs-react';
 import type { RosterParticipant } from '@connorhoehn/ui-components/video';
-import { ChatPanel, FloatingPanel, InviteCandidateList, useToastOptional, ReactionOverlay, ReactionPickerButton } from '@connorhoehn/ui-components';
+import { ChatPanel, InviteCandidateList, useToastOptional, ReactionOverlay, ReactionPickerButton } from '@connorhoehn/ui-components';
 import { useChat as useCallChat } from '../../hooks/useChat';
 import { useCallReactions, CALL_REACTION_EMOJIS } from '../../hooks/useCallReactions';
 import { captionWsChannel } from '../../lib/captionChannel';
@@ -162,6 +160,17 @@ interface HangoutSessionProps {
   /** Fired alongside onEnd when the 30s ring timeout elapses without any
    * callee joining. Lets the parent show a "<names> didn't answer" toast. */
   onCalleeNoAnswer?: (label: string) => void;
+  /** A participant left THIS call (they hung up, closed the tab, or
+   *  dropped). Parent surfaces "<name> left the call". `reason` is the
+   *  gateway's: 'hung-up' | 'unload' | 'peer-disconnected' | 'left'. */
+  onPeerLeft?: (info: { userId: string; name: string; reason: string }) => void;
+  /** Someone JOINED a call we were already in. Parent surfaces
+   *  "<name> joined the call" — the consent receipt for the join flow. */
+  onPeerJoined?: (name: string) => void;
+  /** The call reached a terminal state for us: the last remote peer is
+   *  gone and isn't coming back. Parent renders the explicit
+   *  "Call ended" notice that used to be a silent unmount. */
+  onCallTerminated?: (info: { name: string; reason: string }) => void;
   /** Fired when a fatal session error occurs inside HangoutSession
    * (camera/mic denied, WHIP failed). Parent surfaces a toast and we
    * auto-end. NOTE: HangoutOverlay-level errors (call create/join via
@@ -274,6 +283,9 @@ function HangoutSessionBody({
   targetDisplayNames,
   onEnd,
   onCalleeNoAnswer,
+  onPeerLeft,
+  onPeerJoined,
+  onCallTerminated,
   onSessionError,
   onRejoin,
   minimized,
@@ -582,6 +594,7 @@ function HangoutSessionBody({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase, error]);
 
+
   // Room mode — register membership with the gateway's RoomService as
   // soon as the session mounts (NOT gated on WHIP/isJoined). Otherwise
   // the room-index occupancy badge stays at 0 until the user's media
@@ -648,38 +661,40 @@ function HangoutSessionBody({
     };
   }, [isJoined, callId, lobbyName, identityUserId, sendMessage]);
 
-  // Notify peers via `call.ended` on tab close / nav-away. Without this,
-  // the remote's overlay sits with a frozen last-frame until they
-  // manually hang up. WebSocket close on beforeunload is racy, but the
-  // outbound frame buffers synchronously through the WS implementation
-  // so 99% of the time it lands before the socket closes. Best-effort
-  // — server-side cleanup (HIGH-6) is the backstop.
+  // Announce OUR departure on tab close / nav-away. Without this the
+  // remote's tile sits on a frozen last-frame until the SFU's ICE
+  // consent timeout (~45s). WebSocket close on beforeunload is racy, but
+  // the outbound frame buffers synchronously through the WS
+  // implementation so 99% of the time it lands before the socket closes.
+  //
+  // 2026-08-25 lifecycle fix: this used to emit `call.ended` for every
+  // non-room call. `ended` is a CALL-WIDE terminal verb — the gateway
+  // relays it verbatim and every peer whose overlay matches by callId
+  // OR (for `dm:` lobbies) by lobbyName tears its whole session down.
+  // Measured: closing one tab of a 3-person dm call unmounted the other
+  // two widgets inside a second. A tab closing is one PARTICIPANT
+  // leaving, so say exactly that — `user-status: left`, the same
+  // per-user verb room mode has always used. The gateway's own
+  // disconnect handler (CallService.handleDisconnect) then decides
+  // whether the call continues (>=2 remaining), enters rejoin grace
+  // (exactly 1 remaining — the refresh case), or is genuinely over. It
+  // gets that decision right; the client was pre-empting it.
   useEffect(() => {
     const handleUnload = () => {
       try {
-        if (isRoom) {
-          // Room mode: don't emit call.ended (it would kick every other
-          // participant matching lobbyName). Instead announce a per-user
-          // 'left' so room peers can update their roster without
-          // tearing down the session.
-          sendMessage({
-            service: 'call',
-            action: 'user-status',
-            callId,
-            callerId: identityUserId,
-            lobbyName,
-            status: 'left',
-          });
-        } else {
-          sendMessage({
-            service: 'call',
-            action: 'ended',
-            callId,
-            callerId: identityUserId,
-            lobbyName,
-            ...(targetUserIds.length > 0 ? { targetUserIds } : {}),
-          });
-        }
+        sendMessage({
+          service: 'call',
+          action: 'user-status',
+          callId,
+          callerId: identityUserId,
+          userId: identityUserId,
+          lobbyName,
+          status: 'left',
+          // 'unload' (not 'hung-up') — the peer may be refreshing and
+          // coming right back, so survivors show "reconnecting", not a
+          // terminal "they left" state.
+          reason: 'unload',
+        });
       } catch { /* swallow — tab is closing */ }
     };
     window.addEventListener('beforeunload', handleUnload);
@@ -688,7 +703,7 @@ function HangoutSessionBody({
       window.removeEventListener('beforeunload', handleUnload);
       window.removeEventListener('pagehide', handleUnload);
     };
-  }, [sendMessage, callId, identityUserId, lobbyName, targetUserIds, isRoom]);
+  }, [sendMessage, callId, identityUserId, lobbyName, isRoom]);
 
   // Broadcast a call invite EXACTLY ONCE per call — at session MOUNT,
   // not on isJoined. Gating on isJoined meant the callee's phone only
@@ -802,6 +817,15 @@ function HangoutSessionBody({
     () => members.filter(m => !m.isSelf),
     [members],
   );
+  // Departure/arrival bookkeeping (2026-08-25 call-lifecycle work).
+  // remoteMembersRef lets the gateway `user-status: left` listener read
+  // the roster WITHOUT re-subscribing on every roster change (that
+  // listener must stay mounted across the whole call).
+  const remoteMembersRef = useRef(remoteMembers);
+  useEffect(() => { remoteMembersRef.current = remoteMembers; }, [remoteMembers]);
+  const lastDepartureRef = useRef<{ name: string; reason: string } | null>(null);
+  const sawRemoteRef = useRef(false);
+  const seenPeerIdsRef = useRef<Set<string>>(new Set());
 
   // Flipped true when ANY callee broadcasts call.accepted for our callId.
   // Used to clear the "Calling …" overlay BEFORE LVS media actually arrives
@@ -826,6 +850,34 @@ function HangoutSessionBody({
     });
     return unregister;
   }, [onMessage, callId, isRoom]);
+
+  // Callee-is-BUSY signal (2026-08-25). The callee's client answers a
+  // targeted invite that lands while they're already in a call with
+  // `user-status: {status:'busy'}`. Before this the caller had nothing:
+  // the pill said "Calling Carol…" and kept saying it, whether she was
+  // away from her desk or deliberately mid-conversation. It is NOT a
+  // decline — she can still Switch — so the ring continues, it just
+  // stops lying about what's happening.
+  const [calleeBusy, setCalleeBusy] = useState(false);
+  useEffect(() => {
+    if (!onMessage) return;
+    if (isRoom) return;
+    const unregister = onMessage((msg) => {
+      if (!mountedRef.current) return;
+      const m = msg as unknown as { type?: string; action?: string; data?: Record<string, unknown> };
+      if (m.type !== 'call' || m.action !== 'user-status') return;
+      const data = m.data ?? {};
+      if (data.status !== 'busy') return;
+      if (typeof data.callId !== 'string' || data.callId !== callId) return;
+      console.info('[HangoutSession] callee is on another call');
+      setCalleeBusy(true);
+    });
+    return unregister;
+  }, [onMessage, callId, isRoom]);
+
+  const ringPillLabel = calleeBusy
+    ? `${ringingLabel || 'They'} — on another call`
+    : (ringingLabel || 'user');
 
   // Fast tile eviction (2026-08-24). The SFU is the LAST thing in the
   // system to find out that somebody left. When a peer's process dies
@@ -873,15 +925,86 @@ function HangoutSessionBody({
       const callIdMatches = typeof data.callId === 'string' && data.callId === callId;
       const lobbyMatches = typeof data.lobbyName === 'string' && data.lobbyName === lobbyName;
       if (!callIdMatches && !lobbyMatches) return;
+      // Resolve the human name BEFORE eviction — afterwards the member
+      // is gone from the roster and all we'd have is a raw `dev-…` id.
+      const departing = remoteMembersRef.current.find(m => m.userId === departedUserId);
+      const departedName = departing?.displayName || safeDisplayName(undefined, departedUserId);
+      const reason = typeof data.reason === 'string' ? data.reason : 'left';
       const removed = evictMemberByUserId(departedUserId);
       if (removed > 0) {
         console.info('[HangoutOverlay] evicted departed peer on gateway signal', {
-          userId: departedUserId, tiles: removed, reason: data.reason,
+          userId: departedUserId, tiles: removed, reason,
         });
       }
+      // Departure is a fact the survivors are entitled to hear. Before
+      // this the tile just vanished — in a 3-person call you couldn't
+      // tell "Bob hung up" from "Bob's video froze". Fired even when
+      // `removed === 0` (the frame can beat the SFU's roster).
+      lastDepartureRef.current = { name: departedName, reason };
+      onPeerLeft?.({ userId: departedUserId, name: departedName, reason });
     });
     return unregister;
-  }, [onMessage, callId, lobbyName, identityUserId, evictMemberByUserId]);
+  }, [onMessage, callId, lobbyName, identityUserId, evictMemberByUserId, onPeerLeft]);
+
+  // Terminal state for a call whose last peer left (2026-08-25).
+  //
+  // Before: the survivor of a 1:1 sat in a widget with zero remote
+  // tiles, a running timer and "1 in call" — no "Carol left", no "call
+  // ended", nothing to click. Measured live: hank held that dead room
+  // indefinitely after carol hung up.
+  //
+  // Only fires once we've actually SEEN a remote (so the caller's
+  // pre-answer ringing state is untouched, and so a broadcast lobby you
+  // opened alone doesn't instantly "end"), and only for `dm`-mode
+  // calls — a persistent room legitimately outlives everyone in it.
+  //
+  // 'hung-up' is a decision, so we go terminal at once. Any other
+  // reason (tab close, refresh, network drop) means the gateway has put
+  // the call into its rejoin grace — we stay put and let the peer come
+  // back; if they don't, the gateway's synthetic `ended` closes us with
+  // reason 'rejoin-grace-expired'.
+  useEffect(() => {
+    if (isRoom) return;
+    if (remoteMembers.length > 0) {
+      sawRemoteRef.current = true;
+      return;
+    }
+    if (!sawRemoteRef.current) return;
+    const departure = lastDepartureRef.current;
+    if (departure?.reason !== 'hung-up') return;
+    console.info('[HangoutSession] last peer hung up — call over', departure);
+    onCallTerminated?.({ name: departure.name, reason: 'hung-up' });
+    onEnd();
+  }, [isRoom, remoteMembers.length, onCallTerminated, onEnd]);
+
+
+  // Arrival notice (2026-08-25). Anyone who joins a call you're already
+  // in is announced. Previously a third party could walk into a private
+  // `dm:` call and the only signal was a new tile appearing — the UX
+  // audit's "no ring, no knock, no consent, no notification to anyone
+  // already there". The knock flow (HangoutDomainProvider.callUser) now
+  // asks permission first for private calls; this is the receipt.
+  //
+  // Suppressed for the very first roster fill so joining an existing
+  // call doesn't fire N toasts about people who were already there.
+  const arrivalsArmedRef = useRef(false);
+  useEffect(() => {
+    if (!isJoined) return;
+    const known = seenPeerIdsRef.current;
+    const fresh: string[] = [];
+    for (const m of remoteMembers) {
+      const key = m.userId || m.participantId;
+      if (!key || known.has(key)) continue;
+      known.add(key);
+      fresh.push(m.displayName || safeDisplayName(undefined, m.userId));
+    }
+    if (!arrivalsArmedRef.current) {
+      // First pass after join — treat everyone present as pre-existing.
+      arrivalsArmedRef.current = true;
+      return;
+    }
+    for (const name of fresh) onPeerJoined?.(name);
+  }, [isJoined, remoteMembers, onPeerJoined]);
 
   // Targeted-call ringing timeout. For targeted (1:1 or group) calls only,
   // if no callee has joined within 60s, auto-end so the caller's "Calling X…"
@@ -891,16 +1014,24 @@ function HangoutSessionBody({
   // (1+2+4+8+16=31s) used to overflow the old timeout, causing legitimate
   // calls to abort right before they would have connected.
   const TARGETED_RING_TIMEOUT_MS = 60_000;
+  // 2026-08-25 "rings forever" fix. `calleeAccepted` used to DISABLE the
+  // timeout outright, on the theory that an accept means media is on the
+  // way. It isn't always: a callee who presses Join on a toast while
+  // already in another call emits `accepted` and then never arrives —
+  // the exact sequence the UX audit hit, leaving the caller's "Calling…"
+  // pill counting past 1:42 with no timeout and no "no answer". An
+  // accept now BUYS TIME (a shorter post-accept deadline for media to
+  // land) instead of buying immunity.
+  const POST_ACCEPT_JOIN_TIMEOUT_MS = 30_000;
   useEffect(() => {
     if (!isTargeted) return;
     if (!isJoined) return;
     if (remoteMembers.length > 0) return;
-    if (calleeAccepted) return; // accepted but media still arriving — don't time out
     const t = setTimeout(() => {
-      console.info('[HangoutSession] targeted call timed out — no answer');
+      console.info('[HangoutSession] targeted call timed out — no answer', { calleeAccepted });
       onCalleeNoAnswer?.(ringingLabel);
       onEnd();
-    }, TARGETED_RING_TIMEOUT_MS);
+    }, calleeAccepted ? POST_ACCEPT_JOIN_TIMEOUT_MS : TARGETED_RING_TIMEOUT_MS);
     return () => clearTimeout(t);
   }, [isTargeted, ringingLabel, isJoined, remoteMembers.length, calleeAccepted, onEnd, onCalleeNoAnswer]);
 
@@ -1398,7 +1529,18 @@ function HangoutSessionBody({
   // Was: error ? 'ended' : !isJoined ? 'connecting' : 'active'
   // The phase machine collapses sessionError + connectionState + isJoined
   // into one enum; the helper maps that to the widget's chrome state.
-  const widgetState: CallWidgetState = callWidgetStateForPhase(phase);
+  //
+  // 2026-08-25: never hand CallWidget 'ended' while the overlay is open.
+  // `phase === 'failed'` maps to 'ended', and CallWidget renders NOTHING
+  // in that state — so a terminal transport failure unmounted the entire
+  // docked tree INCLUDING the "Call disconnected / Rejoin / Leave"
+  // banner built to handle exactly this. The user's widget simply
+  // evaporated with no explanation and no way back (the silent-vanish
+  // the UX audit saw on the refresh path). Keeping the chrome mounted
+  // makes that banner reachable in the real app for the first time; the
+  // banner itself is what communicates the failure.
+  const widgetState: CallWidgetState =
+    phase === 'failed' ? 'active' : callWidgetStateForPhase(phase);
 
   // Three-mode widget: false → legacy CallWidget (mini-style pill at
   // bottom-right). true → ExpandableCallWidget owning its own
@@ -1438,7 +1580,7 @@ function HangoutSessionBody({
           />
           <CallingStatusPill
             show={isTargeted && remoteMembers.length === 0 && !calleeAccepted}
-            label={ringingLabel || 'user'}
+            label={ringPillLabel}
           />
           {captionsOn && (
             <div
@@ -1612,7 +1754,24 @@ function HangoutSessionBody({
   // (header w/ mode buttons + controls strip + drag/resize handles +
   // Fullscreen API). Bypass the CallWidget chrome entirely.
   if (widgetExpanded) {
+    // E2E trap fixed 2026-08-25: the expanded chrome carried NO
+    // `hangout-overlay` testid (ExpandableCallWidget accepts no
+    // dataAttrs prop, unlike CallWidget), so every page-object method
+    // scoped to that selector silently no-op'd here — including
+    // hangUp(), whose fail-fast "already closed" branch let specs pass
+    // while never clicking anything. The `display: contents` wrapper
+    // adds the hook without introducing a layout box (a plain <div>
+    // resolved to 0x0 and broke toBeVisible on the docked path, which
+    // is why there was no wrapper to begin with).
     return (
+      <div
+        data-testid="hangout-overlay"
+        data-chrome="expanded"
+        data-mode={mode}
+        data-call-id={callId}
+        data-lobby-name={lobbyName}
+        style={{ display: 'contents' }}
+      >
       <ExpandableCallWidget
         title={isRoom ? roomSlug : ringingLabel}
         subtitle={`${widgetRemote.length + 1} in call`}
@@ -1630,15 +1789,22 @@ function HangoutSessionBody({
             onToggleScreenShare={handleToggleScreenShare}
             onLeave={handleEnd}
             extras={<>{inviteTrigger}{effectsTrigger}{reactionsTrigger}</>}
-            sidePanelTabs={sidePanelTabs}
-            activeSidePanelTab={activeSidePanelTab}
-            onSidePanelTabChange={handleSidePanelTabChange}
           />
         }
+        // The dock belongs to the WIDGET, not the control bar — these were
+        // on <MediaControlsBar>, which silently ignores unknown props, so
+        // the expanded chrome rendered no side panel at all. The frontend's
+        // root `tsc --noEmit` is vacuous (tsconfig.json is a solution file
+        // with "files": []), so it never surfaced; `tsc -p tsconfig.app.json`
+        // is the real check.
+        sidePanelTabs={sidePanelTabs}
+        activeSidePanelTab={activeSidePanelTab}
+        onSidePanelTabChange={handleSidePanelTabChange}
       >
         {innerLayout}
         {settingsDialog}
       </ExpandableCallWidget>
+      </div>
     );
   }
 
@@ -1706,7 +1872,7 @@ function HangoutSessionBody({
             />
             <CallingStatusPill
               show={isTargeted && remoteMembers.length === 0 && !calleeAccepted}
-              label={ringingLabel || 'user'}
+              label={ringPillLabel}
             />
             {captionsOn && (
               <div
@@ -1931,6 +2097,19 @@ export interface HangoutOverlayProps {
    *   - 'room': persistent multi-party room (no invite broadcast, no
    *     lobby-wide `call.ended` on leave, ignore inbound ended-by-lobby). */
   mode?: 'dm' | 'room';
+  /** A participant left the call we're in (see HangoutSessionProps). */
+  onPeerLeft?: (info: { userId: string; name: string; reason: string }) => void;
+  /** Someone joined a call we were already in. */
+  onPeerJoined?: (name: string) => void;
+  /** The call ended for us — parent renders the explicit terminal notice. */
+  onCallTerminated?: (info: { name: string; reason: string }) => void;
+  /** Monotonic "leave the call now, properly" signal. Bumping it runs the
+   *  same teardown the hang-up button does (peers are told, the gateway
+   *  drops us from the roster) — as opposed to `open: false`, which just
+   *  unmounts the widget and leaves everyone else believing we're still
+   *  there. The busy toast's "Switch to this call" needs this: you can't
+   *  honestly take a second call without leaving the first. */
+  leaveSignal?: number;
 }
 
 /**
@@ -1949,6 +2128,10 @@ export function HangoutOverlay({
   onCalleeNoAnswer,
   onCalleeDeclined,
   onSessionError,
+  onPeerLeft,
+  onPeerJoined,
+  onCallTerminated,
+  leaveSignal = 0,
   audioOnly = false,
   isJoiner = false,
   mode = 'dm',
@@ -2135,33 +2318,67 @@ export function HangoutOverlay({
   // inbound ended event ALREADY reached all our peers via the gateway
   // fan-out. Re-broadcasting causes a ping-pong loop: Hank→Alice→Hank→…
   // (the self-echo guard only catches same-user echoes, not cross-user).
+  //
+  // 2026-08-25 lifecycle fix — hang-up is a LEAVE, not an END.
+  //
+  // The old non-room branch emitted `call.ended`, which the gateway
+  // relays untouched to every peer. Peers treat an inbound `ended` as
+  // "this call is over" and tear their whole session down: measured on
+  // a 3-person `dm:` call, Bob pressing hang-up unmounted Hank's AND
+  // Carol's widgets in the same second (console: "[HangoutOverlay]
+  // remote ended call — closing overlay" on both). One person leaving
+  // must never be able to end everyone else's conversation.
+  //
+  // Three frames now, each with one job:
+  //  1. `user-status: left` — the peer-facing fact. Survivors prune the
+  //     tile (that listener already existed) and get told who left. No
+  //     targetUserIds: peers filter on callId/lobbyName themselves, and
+  //     the joiner side of a call doesn't know the full target list.
+  //  2. `ended` targeted at OURSELF — the gateway's `ended` handler is
+  //     already participant-grain (it deletes only the sending client
+  //     from participantClientIds and cancels the rejoin grace), and
+  //     self-targeting keeps the FAN-OUT off the peers while preserving
+  //     that cleanup. Our own other tabs get it, which is correct.
+  //  3. `cancelled` to the ring targets, when we were the caller — the
+  //     callee's toast listens for `ended`/`cancelled` to stop ringing,
+  //     and (2) no longer reaches them. `cancelled` is the right verb
+  //     for "stop ringing, I gave up" anyway. A callee who already
+  //     joined ignores it (no queued invite with that callId, and the
+  //     overlay only reacts to `ended`/`declined`).
   const handleEnd = useCallback((opts?: { broadcast?: boolean }) => {
     const shouldBroadcast = opts?.broadcast !== false;
     void endCall();
     if (shouldBroadcast) {
       try {
-        if (isRoom) {
-          // Room mode: never emit `call.ended` on hang-up. The lobby is
-          // long-lived and other participants must not be kicked when
-          // one person leaves. Emit a per-user `user-status: left` so
-          // peers can prune their roster.
-          sendMessage({
-            service: 'call',
-            action: 'user-status',
-            callId,
-            callerId: identityUserId,
-            lobbyName,
-            status: 'left',
-          });
-        } else {
+        sendMessage({
+          service: 'call',
+          action: 'user-status',
+          callId,
+          callerId: identityUserId,
+          userId: identityUserId,
+          lobbyName,
+          status: 'left',
+          reason: 'hung-up',
+        });
+        if (!isRoom) {
           sendMessage({
             service: 'call',
             action: 'ended',
             callId,
             callerId: identityUserId,
             lobbyName,
-            ...(isTargeted ? { targetUserIds } : {}),
+            targetUserIds: [identityUserId],
           });
+          if (isTargeted) {
+            sendMessage({
+              service: 'call',
+              action: 'cancelled',
+              callId,
+              callerId: identityUserId,
+              lobbyName,
+              targetUserIds,
+            });
+          }
         }
       } catch (_) { /* */ }
     }
@@ -2236,10 +2453,22 @@ export function HangoutOverlay({
       // in 'global-hangout' broadcast an ended that closed every other
       // participant's overlay — observed live 2026-08-21: carol/hank
       // e2e hang-ups repeatedly ended frank's unrelated call.
+      //
+      // 2026-08-25 — belt-and-braces on top of the hang-up fix. Peers no
+      // longer receive a client-originated `ended` at all (hang-up sends
+      // `user-status: left` + a self-targeted `ended`), so the ONLY
+      // `ended` frames that should reach us are the gateway's own
+      // synthetic ones. Those always carry a `reason`
+      // ('peer-disconnected' / 'rejoin-grace-expired'); a client
+      // hang-up frame never does. Require it on the lobby-match path so
+      // a stale tab running the old build — or any future regression
+      // that re-broadcasts `ended` — can't tear down a live call it
+      // isn't even a callId-participant of.
       const isDmLobby = typeof lobbyName === 'string' && lobbyName.startsWith('dm:');
+      const isServerSynthetic = typeof data.reason === 'string' && data.reason.length > 0;
       if (isRoom || !isDmLobby) {
         if (!callIdMatches) return;
-      } else if (!callIdMatches && !lobbyMatches) {
+      } else if (!callIdMatches && !(lobbyMatches && isServerSynthetic)) {
         return;
       }
       // Stale-ended grace period: if this overlay just mounted (<2s
@@ -2260,6 +2489,14 @@ export function HangoutOverlay({
         }
       }
       console.info('[HangoutOverlay] remote ended call — closing overlay');
+      // Explicit terminal state (2026-08-25). The overlay used to just
+      // vanish here — the UX audit's "the page just returns to normal,
+      // no 'Carol left', no 'Call ended'". The parent now renders a
+      // dismissible notice so the call has a visible ending.
+      onCallTerminated?.({
+        name: '',
+        reason: typeof data.reason === 'string' ? data.reason : 'ended',
+      });
       // CRITICAL: pass broadcast:false. Re-broadcasting would cause
       // every peer to receive the ended event and fire handleEnd again,
       // which would re-broadcast — infinite ping-pong (1308× per the
@@ -2267,7 +2504,18 @@ export function HangoutOverlay({
       handleEnd({ broadcast: false });
     });
     return unregister;
-  }, [onMessage, callId, lobbyName, handleEnd, identityUserId, isRoom]);
+  }, [onMessage, callId, lobbyName, handleEnd, identityUserId, isRoom, onCallTerminated]);
+
+  // Imperative leave (see `leaveSignal` on the props). Skips the initial
+  // 0 so a fresh mount doesn't immediately end itself.
+  const lastLeaveSignalRef = useRef(leaveSignal);
+  useEffect(() => {
+    if (leaveSignal === lastLeaveSignalRef.current) return;
+    lastLeaveSignalRef.current = leaveSignal;
+    if (!open) return;
+    console.info('[HangoutOverlay] leaveSignal — leaving current call');
+    handleEnd();
+  }, [leaveSignal, open, handleEnd]);
 
 
   if (!open) return null;
@@ -2290,6 +2538,9 @@ export function HangoutOverlay({
         targetDisplayNames={targetDisplayNames}
         onEnd={handleEnd}
         onCalleeNoAnswer={onCalleeNoAnswer}
+        onPeerLeft={onPeerLeft}
+        onPeerJoined={onPeerJoined}
+        onCallTerminated={onCallTerminated}
         onSessionError={onSessionError}
         onRejoin={handleRejoin}
         minimized={minimized}
