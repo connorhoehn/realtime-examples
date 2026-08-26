@@ -3,36 +3,40 @@
 // The toolbar's Transcribe button talks to voice capture through THIS seam
 // and nothing else. It owns the toggle semantics the toolbar needs (one
 // click starts, the next stops) on top of the press/release API the real
-// capture hook exposes.
+// capture hook exposes, and it owns where a finished remark goes.
 //
-// ───────────────────────────────────────────────────────────────────────
-// TODO(voice-capture): swap the stand-in for the real hook.
+// The hook self-serves its dependencies from context rather than having them
+// threaded down as props: the auth token from IdentityContext, the socket bus
+// from WebSocketContext, the route from the router. That keeps the seam
+// exactly one hook wide — `CallToolbarControls` still calls
+// `useTranscribeControl()` with no arguments, and nothing about the toolbar
+// knows that a microphone exists.
 //
-// `useVoiceCapture` is being built in the sibling repo
-// (realtime-modules/src/client/voice/useVoiceCapture.ts) by another agent
-// and is not in our pin yet. When it publishes, this file becomes:
+// Data path, all of which is real:
 //
-//   import { useVoiceCapture } from '@connorhoehn/realtime-modules/client/voice';
-//   ...
-//   const capture = useVoiceCapture({
-//     authToken: idToken,
-//     sampleContext,          // what is on screen at press — latched, never re-decided
-//     onUtterance,            // where a finished remark gets attached
-//     subscribe: onMessage,
-//     sendMessage,
-//   });
+//   press -> getUserMedia -> AudioWorklet -> 16 kHz s16le
+//         -> POST /api/voice-capture/pcm (vite proxies to platform-api)
+//         -> live-captions sidecar -> Redis -> gateway caption-relay
+//         -> `caption` frames on our WS channel -> re-aggregated transcript
+//         -> attached to the section the context ladder latched at the press
 //
-// and everything below `// ── facade ──` stays as-is. The state names,
-// `micActive`, and start/stop here are deliberately the SAME shape the real
-// hook returns, so the swap is an import change and not a rewrite.
-//
-// Deliberately NOT done here: the audio pipeline itself (getUserMedia,
-// AudioWorklet, PCM framing, the sidecar POST). That is the other agent's
-// work and duplicating it would give us two capture paths to reconcile.
-// ───────────────────────────────────────────────────────────────────────
+// The honesty property, which predates this file and survives it: never
+// render a "listening" affordance that is not backed by a live microphone
+// track. `micActive` comes straight from the capture hook, where it reads the
+// track's own readyState.
 
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useLocation } from 'react-router';
+import {
+  useVoiceCapture,
+  attachTranscriptAsComment,
+  type TranscriptReadyEvent,
+} from '@connorhoehn/realtime-modules/client/voice';
 import { useToast } from '../components/shared/ToastProvider';
+import { useWebSocketContext } from '../contexts/WebSocketContext';
+import { useOptionalIdentity } from '../contexts/IdentityContext';
+import { buildCaptureSample } from '../lib/captureContext';
+import { PLATFORM_API_URL } from '../utils/platformApi';
 
 /** Mirrors realtime-modules' VoiceCaptureState verbatim. */
 export type VoiceCaptureState =
@@ -45,9 +49,10 @@ export type VoiceCaptureState =
 
 export interface TranscribeControl {
   /**
-   * False while the capture pipeline is not wired up. The button stays
-   * visible and keeps its shortcut — it just says so instead of pretending
-   * to record. Never render a "listening" affordance when this is false.
+   * False when capture cannot run end to end — no auth token, or the socket
+   * is down so transcripts would have nowhere to arrive. The button stays
+   * visible and keeps its shortcut; it says why instead of pretending to
+   * record. Never render a "listening" affordance when this is false.
    */
   connected: boolean;
   /** Secure context + getUserMedia + AudioWorklet present in this browser. */
@@ -68,71 +73,147 @@ export interface TranscribeControl {
   toggle: () => void;
 }
 
-/**
- * Browser capability probe. This part is honest today — it is the same
- * check `isVoiceCaptureSupported()` makes — so an unsupported browser
- * disables the button for a real reason rather than a placeholder one.
- */
-function probeSupport(): boolean {
-  if (typeof window === 'undefined') return false;
-  if (!window.isSecureContext) return false;
-  if (!navigator.mediaDevices?.getUserMedia) return false;
-  if (typeof AudioContext === 'undefined') return false;
-  return true;
-}
-
 export function useTranscribeControl(): TranscribeControl {
   const { toast } = useToast();
-  const supported = useMemo(probeSupport, []);
+  const { sendMessage, onMessage, connectionState } = useWebSocketContext();
+  const identity = useOptionalIdentity();
+  const { pathname } = useLocation();
 
-  // ── stand-in state ────────────────────────────────────────────────────
-  // Replaced wholesale by the real hook's return value. Kept minimal on
-  // purpose: there is nothing to hold here that the pipeline won't own.
-  const [state] = useState<VoiceCaptureState>(supported ? 'idle' : 'unsupported');
-  const connected = false; // TODO(voice-capture): drops out with the import swap.
+  const idToken = identity?.idToken ?? null;
 
-  const notConnected = useCallback(() => {
-    toast(
-      'Voice capture isn’t connected in this build yet — the Transcribe button and its shortcut are wired and will start working the moment the capture hook ships.',
-      { type: 'info', durationMs: 6000 },
-    );
-  }, [toast]);
+  // `useVoiceCapture` re-latches its subscription when these identities
+  // change, so both must be stable across renders.
+  const sampleContext = useCallback(() => buildCaptureSample(pathname), [pathname]);
+  const subscribe = useCallback(
+    (handler: (msg: unknown) => void) => onMessage(handler as never),
+    [onMessage],
+  );
+
+  // ── where a finished remark goes ──────────────────────────────────────
+  // One sink, deliberately: attach it as a comment on the section the ladder
+  // latched at the press. The capture hook also publishes every utterance to
+  // `subscribeTranscripts`, so other lanes can consume the same event without
+  // going through here.
+  const onTranscript = useCallback(
+    async (event: TranscriptReadyEvent) => {
+      if (event.outcome === 'cancelled') return;
+      if (!idToken) return;
+
+      // Report the two "we heard you but produced nothing" cases distinctly.
+      // 'lost' means audio our own gate scored as speech went in and no
+      // transcript came back — a dropped ASR window, not silence.
+      if (event.outcome === 'lost') {
+        toast('Didn’t get that back from the transcriber — try again.', { type: 'error' });
+        return;
+      }
+      if (!event.text.trim()) {
+        toast('Didn’t hear anything.', { type: 'info' });
+        return;
+      }
+
+      const result = await attachTranscriptAsComment(event, {
+        apiBaseUrl: PLATFORM_API_URL,
+        authToken: idToken,
+      });
+
+      if (result.attached) {
+        toast(`Added as a comment: “${event.text.trim()}”`, { type: 'success', durationMs: 6000 });
+        return;
+      }
+
+      // A refusal is a real outcome, not an error to swallow — the transcript
+      // is still shown so the words are not simply lost.
+      const why =
+        result.reason === 'context-split'
+          ? 'the page moved while you were talking'
+          : result.reason === 'no-target' || result.reason === 'not-a-document'
+            ? 'there’s nothing on this page to attach it to'
+            : result.detail;
+      toast(`Transcribed but not attached — ${why}: “${event.text.trim()}”`, {
+        type: 'info',
+        durationMs: 9000,
+      });
+    },
+    [idToken, toast],
+  );
+
+  const capture = useVoiceCapture({
+    authToken: idToken,
+    sampleContext,
+    onTranscript,
+    subscribe,
+    sendMessage,
+  });
 
   // ── facade ────────────────────────────────────────────────────────────
+  const socketReady = connectionState === 'connected';
+  const connected = capture.supported && !!idToken && socketReady;
+
   const start = useCallback(() => {
-    if (!supported) {
+    if (!capture.supported) {
       toast('This browser can’t capture audio (needs a secure context and AudioWorklet).', {
         type: 'error',
       });
       return;
     }
-    notConnected();
-  }, [supported, toast, notConnected]);
+    if (!idToken) {
+      toast('Sign in to use voice capture.', { type: 'error' });
+      return;
+    }
+    if (!socketReady) {
+      // Without the socket the audio would still upload and transcribe, and
+      // the transcript would arrive nowhere. Refuse up front rather than
+      // recording into a void.
+      toast('Not connected — transcripts can’t come back right now.', { type: 'error' });
+      return;
+    }
+    capture.start();
+  }, [capture, idToken, socketReady, toast]);
 
   const stop = useCallback(() => {
-    if (!connected) return;
-    /* real: capture.stop() */
-  }, [connected]);
-
-  const micActive = connected && (state === 'listening' || state === 'starting');
+    capture.stop();
+  }, [capture]);
 
   const toggle = useCallback(() => {
-    if (micActive) stop();
+    // Bound to the TRACK, not to `state`: if the track is live, the only
+    // honest thing a second press can do is release it.
+    if (capture.micActive) stop();
     else start();
-  }, [micActive, start, stop]);
+  }, [capture.micActive, start, stop]);
+
+  // Surface capture errors once each rather than silently.
+  const [reported, setReported] = useState<Error | null>(null);
+  useEffect(() => {
+    if (!capture.error || capture.error === reported) return;
+    setReported(capture.error);
+    const msg = /permission|not allowed|NotAllowed/i.test(capture.error.message)
+      ? 'Microphone permission was denied.'
+      : `Voice capture error: ${capture.error.message}`;
+    toast(msg, { type: 'error' });
+  }, [capture.error, reported, toast]);
 
   return useMemo(
     () => ({
       connected,
-      supported,
-      state,
-      micActive,
-      liveText: '',
-      error: null,
+      supported: capture.supported,
+      state: capture.state,
+      micActive: capture.micActive,
+      liveText: capture.liveText,
+      error: capture.error,
       start,
       stop,
       toggle,
     }),
-    [connected, supported, state, micActive, start, stop, toggle],
+    [
+      connected,
+      capture.supported,
+      capture.state,
+      capture.micActive,
+      capture.liveText,
+      capture.error,
+      start,
+      stop,
+      toggle,
+    ],
   );
 }

@@ -74,11 +74,16 @@ export function CallToolbarControls({
     ? 'You’re in a call — use the call’s People tab to add someone'
     : `Start a call (${keys.call})`;
 
+  // The title is the one place the button can be honest about WHY it won't
+  // work, so it distinguishes "this browser can't" from "not connected right
+  // now" rather than collapsing both into a disabled control.
   const transcribeTitle = !transcribe.supported
     ? 'This browser can’t capture audio'
     : transcribe.micActive
       ? `Stop transcribing (${keys.transcribe})`
-      : `Transcribe (${keys.transcribe})`;
+      : transcribe.connected
+        ? `Transcribe (${keys.transcribe})`
+        : `Transcribe — not connected (${keys.transcribe})`;
 
   return (
     <>
