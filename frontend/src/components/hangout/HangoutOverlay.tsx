@@ -15,9 +15,7 @@
 
 import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import {
-  CallSettingsDialog,
   CallWidget,
-  CircularIconToggle,
   ExpandableCallWidget,
   HangoutLayout,
   MediaControlsBar,
@@ -1258,7 +1256,6 @@ function HangoutSessionBody({
   // call's callId + lobbyName rings the target, and their existing
   // toast/Join path drops them into this same lobby (findOrCreate keys
   // on lobbyName, so they land in our SFU channel).
-  const [inviteOpen, setInviteOpen] = useState(false);
   // Optional: the overlay also mounts without a ToastProvider (doc-editor
   // panel, component tests), where skipping the notification is fine.
   const toastCtx = useToastOptional();
@@ -1323,7 +1320,6 @@ function HangoutSessionBody({
       console.warn('[HangoutSession] mid-call invite failed', e);
       toastCtx?.toast('Could not send the invite', { type: 'error' });
     }
-    setInviteOpen(false);
   }, [sendMessage, callId, lobbyName, identityUserId, displayName, inviteCandidates, toastCtx]);
 
   // CallWidget still needs CallWidgetParticipant[] for its own controls
@@ -1604,19 +1600,6 @@ function HangoutSessionBody({
   // CircularIconToggle is the primitive the other four controls in this
   // chrome are built from, so the add-people button now matches them by
   // construction rather than by hand-tuned colour.
-  const inviteTrigger = (
-    <CircularIconToggle
-      on={inviteOpen}
-      offTone="neutral"
-      size="md"
-      aria-label="Add people to this call"
-      title="Add people to this call"
-      iconOn={<UserPlusIcon size={18} />}
-      iconOff={<UserPlusIcon size={18} />}
-      data-testid="invite-to-call-open"
-      onClick={() => setInviteOpen(true)}
-    />
-  );
 
   // ── Call settings dialog (People / camera effects) ───────────────────
   // Both the add-people and effects triggers open ONE centered
@@ -1628,24 +1611,11 @@ function HangoutSessionBody({
   // what you see is exactly what peers get — filters included.
   // Opening the effects tab pre-warms the MediaPipe models so the first
   // selection doesn't hitch the call.
-  const [effectsOpen, setEffectsOpen] = useState(false);
+  // Pre-warm the MediaPipe models when the effects tab opens, so the first
+  // selection doesn't hitch the call.
   const openEffects = useCallback(() => {
     effectsForSwap?.warmup?.('all');
-    setEffectsOpen(true);
   }, [effectsForSwap]);
-  const effectsTrigger = effectsForSwap ? (
-    <CircularIconToggle
-      on={effectsOpen}
-      offTone="neutral"
-      size="md"
-      aria-label="Camera effects"
-      title="Camera effects"
-      iconOn={<SparklesIcon size={18} />}
-      iconOff={<SparklesIcon size={18} />}
-      data-testid="media-effects-open"
-      onClick={() => (effectsOpen ? setEffectsOpen(false) : openEffects())}
-    />
-  ) : null;
 
   // 2026-08-25: this used to be a free-floating window that drifted
   // anywhere on screen, visually unrelated to the call it belongs to
@@ -1663,12 +1633,56 @@ function HangoutSessionBody({
         ),
       },
       {
+        // ONE people surface. This used to be duplicated: the dock had a
+        // People tab AND the settings modal had a People tab, stacked on
+        // top of it (operator: "there is two people things now ... just
+        // use the one in the side bar").
         id: 'people',
         label: 'People',
+        icon: <UserPlusIcon size={16} />,
         content: (
-          <RosterPanel tone="dark" participants={rosterRows} activeSpeakerId={activeSpeakerId} />
+          <div className="flex flex-col gap-3 p-2">
+            <RosterPanel tone="dark" participants={rosterRows} activeSpeakerId={activeSpeakerId} />
+            <InviteCandidateList
+              candidates={inviteCandidates}
+              onInvite={handleInvite}
+              resetKey={activeSidePanelTab === 'people'}
+              tone="dark"
+              data-testid="invite-to-call-dialog"
+            />
+            {isRoom && roomSlug && (
+              <div className="text-xs text-white/60">
+                Share link:{' '}
+                <span className="select-all font-mono">
+                  {`${window.location.origin}/?joinRoom=${roomSlug}`}
+                </span>
+              </div>
+            )}
+          </div>
         ),
       },
+      ...(effectsForSwap
+        ? [{
+            // Effects live in the dock too, for the same reason — and it
+            // fixes a real bug: inside the modal the Apply/Cancel footer sat
+            // below a 413px preview inside a 460px scroll box, so it was
+            // only reachable by a scroll nothing hinted at. The dock column
+            // scrolls as one surface, which is also where Teams puts it.
+            id: 'effects',
+            label: 'Effects',
+            icon: <SparklesIcon size={16} />,
+            // Keep the historic testid: five e2e specs open effects with it,
+            // and the dock would otherwise mint `call-side-panel-open-effects`.
+            toggleTestId: 'media-effects-open',
+            content: (
+              <WrappedMediaEffectsPreviewPanel
+                open={activeSidePanelTab === 'effects'}
+                controller={effectsForSwap}
+                onClose={() => setActiveSidePanelTab(null)}
+              />
+            ),
+          }]
+        : []),
       {
         id: 'captions',
         label: 'Captions',
@@ -1677,7 +1691,8 @@ function HangoutSessionBody({
         ),
       },
     ],
-    [callChat.messages, callChat.send, rosterRows, activeSpeakerId, captionLines],
+    [callChat.messages, callChat.send, rosterRows, activeSpeakerId, captionLines,
+     inviteCandidates, handleInvite, isRoom, roomSlug, effectsForSwap, activeSidePanelTab],
   );
 
   // Opening "Captions" must actually arm the audio tap — otherwise the tab
@@ -1686,10 +1701,13 @@ function HangoutSessionBody({
   const handleSidePanelTabChange = useCallback(
     (next: string | null) => {
       setActiveSidePanelTab(next);
+      // Opening Effects pre-warms the MediaPipe models so the first
+      // selection doesn't hitch the call.
+      if (next === 'effects') openEffects();
       const wantCaptions = next === 'captions';
       if (wantCaptions !== captionsOnRef.current) toggleCaptions();
     },
-    [toggleCaptions],
+    [toggleCaptions, openEffects],
   );
 
 
@@ -1706,49 +1724,9 @@ function HangoutSessionBody({
     />
   );
 
-  const settingsOpen = inviteOpen || effectsOpen;
-  const settingsDialog = (
-    <CallSettingsDialog
-      open={settingsOpen}
-      onClose={() => { setInviteOpen(false); setEffectsOpen(false); }}
-      previewStream={localMember?.streams[0] ?? null}
-      initialTab={effectsOpen ? 'effects' : 'people'}
-      // The effects tab brings its own LARGE draft self-view, so suppress
-      // the dialog's small live one — two competing previews of the same
-      // face is exactly the confusion this feature exists to remove.
-      showPreview={false}
-      // Effects now stage into a DRAFT and only reach the call on Apply
-      // (operator: "I should be able to preview without actually setting
-      // it since in the call I may not feel comfortable sharing").
-      effectsContent={effectsForSwap ? (
-        <WrappedMediaEffectsPreviewPanel
-          open={effectsOpen}
-          controller={effectsForSwap}
-          onClose={() => setEffectsOpen(false)}
-        />
-      ) : undefined}
-      peopleContent={(
-        <div className="flex flex-col gap-3">
-          <InviteCandidateList
-            candidates={inviteCandidates}
-            onInvite={handleInvite}
-            resetKey={settingsOpen}
-            tone="dark"
-            data-testid="invite-to-call-dialog"
-          />
-          {isRoom && roomSlug && (
-            <div className="text-xs text-white/60">
-              Share link:{' '}
-              <span className="select-all font-mono">
-                {`${window.location.origin}/?joinRoom=${roomSlug}`}
-              </span>
-            </div>
-          )}
-        </div>
-      )}
-      title={lobbyName ? `Call settings — ${isRoom ? roomSlug : ringingLabel || lobbyName}` : 'Call settings'}
-    />
-  );
+  // The call settings MODAL is gone. Everything it held (Effects,
+  // People/invite) is a dock tab now — one surface, and never a modal
+  // stacked over the call.
 
   // When expanded, render ExpandableCallWidget — it owns its own chrome
   // (header w/ mode buttons + controls strip + drag/resize handles +
@@ -1788,7 +1766,9 @@ function HangoutSessionBody({
             onToggleVideo={handleToggleCamera}
             onToggleScreenShare={handleToggleScreenShare}
             onLeave={handleEnd}
-            extras={<>{inviteTrigger}{effectsTrigger}{reactionsTrigger}</>}
+            // The dock supplies People/Effects/Chat/Captions toggles itself;
+            // only reactions is ours, or the expanded chrome shows two of each.
+            extras={<>{reactionsTrigger}</>}
           />
         }
         // The dock belongs to the WIDGET, not the control bar — these were
@@ -1802,7 +1782,6 @@ function HangoutSessionBody({
         onSidePanelTabChange={handleSidePanelTabChange}
       >
         {innerLayout}
-        {settingsDialog}
       </ExpandableCallWidget>
       </div>
     );
@@ -1828,7 +1807,7 @@ function HangoutSessionBody({
       // Screen share + effects live in the expanded chrome / settings
       // dialog (shrink-ladder audit: 8 mixed-size controls were 392px
       // into 296px usable).
-      onOpenAddParticipant={() => setInviteOpen(true)}
+      onOpenAddParticipant={() => handleSidePanelTabChange('people')}
       controlsExtras={<>{reactionsTrigger}</>}
       sidePanelTabs={sidePanelTabs}
       activeSidePanelTab={activeSidePanelTab}
@@ -1859,7 +1838,6 @@ function HangoutSessionBody({
       // way to End Call.
       layoutComponent={
         <ErrorBoundary name="HangoutOverlay.layout">
-        {settingsDialog}
         <div className="relative flex h-full w-full">
           <div className="relative min-w-0 flex-1">
             <HangoutLayout
