@@ -20,6 +20,7 @@ import { loadTypes, refreshTypesFromServer } from '../../hooks/useDocumentTypes'
 import { useMyMentionsAndTasks } from '../../hooks/useMyMentionsAndTasks';
 import { useVideoSessions } from '../../hooks/useVideoSessions';
 import { useDocumentActions } from './useDocumentActions';
+import { reportFocusedSection } from '../../lib/captureContext';
 import { useSidebarPanels } from './useSidebarPanels';
 import DocumentHeader from './DocumentHeader';
 import FollowModeBar from './FollowModeBar';
@@ -33,6 +34,9 @@ import SectionList from './SectionList';
 import AttachmentsPanel from './AttachmentsPanel';
 import SectionComments from './SectionComments';
 import TableOfContents from './TableOfContents';
+import { Button as UIButton } from '@connorhoehn/ui-components';
+import WorkItemsPanel from './WorkItemsPanel';
+import { SuggestionModeProvider } from '../../editor/suggestions/SuggestionModeContext';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -291,6 +295,7 @@ export default function DocumentEditorPage({
 
   // ------ Focus tracking + jump-to-user ------------------------------------
 
+  const [showWorkItems, setShowWorkItems] = useState(false);
   const [focusedSectionId, setFocusedSectionId] = useState<string | null>(null);
   const handleJumpToUser = useCallback((participant: Participant) => {
     const isActive = participant.lastSeen && (Date.now() - participant.lastSeen) < 30000; // active within 30s
@@ -433,6 +438,16 @@ export default function DocumentEditorPage({
   }, [sections, focusedSectionId, awareness]);
 
   // ------ Section focus (awareness) ----------------------------------------
+
+  // Voice capture reads this imperatively at the instant Transcribe is
+  // pressed, to decide where a spoken remark attaches. Reporting it (rather
+  // than letting capture guess from the viewport) is what makes the target a
+  // fact about focus instead of an inference. Cleared on unmount so a stale
+  // section can't outlive the page that owned it.
+  useEffect(() => {
+    reportFocusedSection(focusedSectionId);
+  }, [focusedSectionId]);
+  useEffect(() => () => reportFocusedSection(null), []);
 
   const handleSectionFocus = useCallback((sectionId: string) => {
     setFocusedSectionId(sectionId);
@@ -738,6 +753,12 @@ export default function DocumentEditorPage({
   ) : null;
 
   return (
+    // Suggestion mode was built and never mounted — RichTextEditorRenderer is
+    // its only consumer and nothing rendered the provider, so every section
+    // editor came up with the extension absent. Mounting it here is what makes
+    // an AI prose proposal expressible at all: the marks it stages are the
+    // proposal, and without the extension there is nowhere to stage them.
+    <SuggestionModeProvider user={{ id: userId, name: displayName }}>
     <div data-testid="document-editor-page" style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
       {videoPortal}
       <DocumentHeader
@@ -847,6 +868,16 @@ export default function DocumentEditorPage({
 
             {/* Center: section content */}
             <div style={{ flex: 1, minWidth: 0, paddingRight: commentSidebarOpen ? 0 : (showTOC && sections.length > 1 && mode === 'editor' ? 192 : 48) }}>
+              <div className="mb-2 flex justify-end">
+                <UIButton
+                  size="sm"
+                  variant={showWorkItems ? 'secondary' : 'ghost'}
+                  onClick={() => setShowWorkItems(v => !v)}
+                  data-testid="toggle-work-items"
+                >
+                  {showWorkItems ? 'Hide spoken items' : 'From what you said'}
+                </UIButton>
+              </div>
               <SectionList
                 sections={sections.map(s => {
                   // Y.Doc is the primary live state. Merge in REST items that
@@ -883,6 +914,26 @@ export default function DocumentEditorPage({
             </div>
 
             {/* TOC rendered as fixed bottom-right overlay — see below */}
+
+            {/* Right: work items raised from speech. Its own rail rather than a
+                tab inside comments, because a proposal is a pending CHANGE to
+                the document and a comment is not — filing them together would
+                make an unreviewed edit look like a remark. */}
+            {showWorkItems && (
+              <div
+                className="w-[420px] shrink-0 overflow-y-auto rounded-lg border border-border bg-surface-panel"
+                style={{ marginTop: commentSidebarTop, maxHeight: 'calc(100vh - 180px)' }}
+              >
+                <WorkItemsPanel
+                  documentId={documentId}
+                  idToken={idToken}
+                  ydoc={ydoc}
+                  sections={sections.map(s => ({ id: s.id, title: s.title }))}
+                  enabled={!isFinalized}
+                  onClose={() => setShowWorkItems(false)}
+                />
+              </div>
+            )}
 
             {/* Right: inline comment sidebar */}
             {commentSidebarOpen && commentSectionId && (
@@ -1052,5 +1103,6 @@ export default function DocumentEditorPage({
       )}
 
     </div>
+    </SuggestionModeProvider>
   );
 }

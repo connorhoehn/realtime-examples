@@ -27,8 +27,13 @@
 import './suggestions.css';
 
 export { SuggestionDelete, SuggestionInsert, SuggestionMarks, SuggestionModify } from './marks';
-export { SuggestChanges } from './SuggestChanges';
+export { SuggestChanges, authorSuggestionsAs, proposalAuthor } from './SuggestChanges';
 export type { SuggestChangesOptions, SuggestionUser } from './SuggestChanges';
+
+// The provider was previously unexported AND unmounted, which is why suggestion
+// mode never reached a running editor despite being fully built.
+export { SuggestionModeProvider, useSuggestionModeOptional } from './SuggestionModeContext';
+export type { SuggestionModeValue } from './SuggestionModeContext';
 
 export { listSuggestions } from './listSuggestions';
 export type { SuggestionKind, SuggestionSummary } from './listSuggestions';

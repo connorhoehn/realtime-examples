@@ -71,6 +71,19 @@ declare module '@tiptap/core' {
   }
 }
 
+interface SuggestChangesStorage {
+  unregister?: (() => void) | undefined;
+  /**
+   * Temporarily attribute suggestions to someone other than `options.user`.
+   *
+   * Set for the duration of ONE synchronous apply by `authorSuggestionsAs`, and
+   * always cleared afterwards. It exists because an AI proposal must not be
+   * attributed to the human whose editor happens to be applying it — and,
+   * separately, because two AI proposals must not merge into one.
+   */
+  authorOverride?: SuggestionUser | undefined;
+}
+
 export const SuggestChanges = Extension.create<SuggestChangesOptions>({
   name: 'suggestChanges',
 
@@ -80,6 +93,10 @@ export const SuggestChanges = Extension.create<SuggestChangesOptions>({
       enabled: false,
       now: () => Date.now(),
     };
+  },
+
+  addStorage(): SuggestChangesStorage {
+    return { unregister: undefined, authorOverride: undefined };
   },
 
   addProseMirrorPlugins() {
@@ -94,10 +111,10 @@ export const SuggestChanges = Extension.create<SuggestChangesOptions>({
   },
 
   onDestroy() {
-    const unregister = this.storage.unregister as (() => void) | undefined;
+    const unregister = (this.storage as SuggestChangesStorage).unregister;
     if (unregister) {
       unregister();
-      this.storage.unregister = undefined;
+      (this.storage as SuggestChangesStorage).unregister = undefined;
     }
   },
 
@@ -117,9 +134,11 @@ export const SuggestChanges = Extension.create<SuggestChangesOptions>({
       return;
     }
     const { user, now } = this.options;
+    const override = (this.storage as SuggestChangesStorage).authorOverride;
+    const author = override ?? user;
     next(
       transformToSuggestionTransaction(transaction, state, () =>
-        createSuggestionIdentity(user.id, user.name, now()),
+        createSuggestionIdentity(author.id, author.name, now()),
       ),
     );
   },
@@ -180,3 +199,61 @@ export const SuggestChanges = Extension.create<SuggestChangesOptions>({
     };
   },
 });
+
+/**
+ * Run `edit` with its suggestions attributed to `author` instead of the editor's
+ * own user, turning suggestion mode on for the duration if it was off.
+ *
+ * Two separate problems make this necessary, and both are silent if unhandled.
+ *
+ * ATTRIBUTION. An AI proposal is applied by whichever browser is looking at the
+ * document. Without an override the marks would carry that person's identity,
+ * and the document would show a human proposing an edit they never wrote. Every
+ * collaborator sees unreviewed marks the moment they exist — Gemini keeps its
+ * own private until approved and we do not — so the only thing standing between
+ * "a proposal" and "an agreed edit" is the name on it. It has to be right.
+ *
+ * SEPARATION. A suggestion's identity is `user@date` with the date floored to a
+ * ten-minute bucket, deliberately, so a burst of typing reads as one suggestion.
+ * That is right for a person and wrong for us: two AI proposals drafted eight
+ * minutes apart would land in the same bucket, share an identity, merge into one
+ * un-separable suggestion, and a human accepting one would accept both. Passing
+ * `ai:<proposalId>` as the id makes every proposal its own author and the
+ * bucketing irrelevant.
+ *
+ * `edit` must be synchronous. The override is a single mutable slot on the
+ * editor, and an async callback would leave it set while unrelated keystrokes
+ * were dispatched.
+ */
+export function authorSuggestionsAs(
+  editor: Editor,
+  author: SuggestionUser,
+  edit: () => void,
+): void {
+  // Tiptap's `Storage` interface is declaration-merged per extension and this
+  // extension does not contribute to it, so the index needs a cast.
+  const storage = (editor.storage as unknown as Record<string, SuggestChangesStorage | undefined>)[
+    'suggestChanges'
+  ];
+  if (!storage) {
+    throw new Error('authorSuggestionsAs: the SuggestChanges extension is not on this editor');
+  }
+  const previousAuthor = storage.authorOverride;
+  const wasEnabled = isSuggestChangesEnabled(editor.state);
+
+  storage.authorOverride = author;
+  if (!wasEnabled) editor.commands.setSuggestionMode(true);
+  try {
+    edit();
+  } finally {
+    // Restore in the opposite order, and unconditionally: leaving the override
+    // set would silently mis-attribute the next thing the user types.
+    if (!wasEnabled) editor.commands.setSuggestionMode(false);
+    storage.authorOverride = previousAuthor;
+  }
+}
+
+/** The author id every proposal's marks carry. One per proposal, never shared. */
+export function proposalAuthor(proposalId: string, label = 'AI proposal'): SuggestionUser {
+  return { id: `ai:${proposalId}`, name: label };
+}

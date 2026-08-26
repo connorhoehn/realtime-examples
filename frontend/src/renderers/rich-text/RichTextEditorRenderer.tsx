@@ -38,9 +38,11 @@ export default function RichTextEditorRenderer({
       placeholder={section.placeholder ?? 'Write content...'}
       sectionId={section.id}
       onUpdateCursorInfo={onUpdateCursorInfo}
-      // Read only at editor construction (schema-affecting), so the array's
-      // identity is stable per document — see SuggestionModeProvider.
-      {...(suggestions ? { extensions: suggestions.extensions } : {})}
+      // Read only at editor construction (schema-affecting). The array is cached
+      // per section id, so its identity is stable AND the provider learns which
+      // editor holds which section — which is what lets an AI proposal that
+      // names one section reach that section's editor.
+      {...(suggestions ? { extensions: suggestions.extensionsFor(section.id) } : {})}
     />
   );
 }
