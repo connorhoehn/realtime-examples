@@ -2,7 +2,22 @@
 //
 // Side panel for video calling within the document editor.
 // Backend: live-video-streaming via @connorhoehn/lvs-react WHIP/WHEP hooks.
-// UI: VideoGrid + useActiveSpeaker from @connorhoehn/ui-components/video.
+// UI: ui-components video primitives (VideoGrid / StreamVideo / CallControls).
+//
+// THEMING: the panel scopes itself with `data-theme="dark"`. Call chrome is
+// dark by convention even in a light document, and ui-components 2.105.0
+// made the token palette scope-aware — so a wrapper flips every token
+// underneath it and the whole subtree can use ordinary token utilities.
+// That replaces the hand-rolled hex palette this file used to carry
+// (#111827 / #374151 / #9ca3af …), which drifted from the design system
+// and could not follow it.
+//
+// CLASS CONSTRAINT: this app has NO Tailwind build — it gets only
+// ui-components' precompiled CSS, so a class absent from that file renders
+// NOTHING. Every utility here was verified present in
+// node_modules/@connorhoehn/ui-components/dist/ui-components.css. Arbitrary
+// values (text-[11px]) are dead by construction; the few exact sizes that
+// matter stay as inline styles rather than becoming silent no-ops.
 
 import { useCallback, useState, useMemo, useRef, useEffect } from 'react';
 import type { DocumentMeta } from '../../types/document';
@@ -15,10 +30,11 @@ import {
 import {
   VideoGrid,
   CallControls,
+  StreamVideo,
   useActiveSpeaker,
   type Participant as VideoGridParticipant,
 } from '@connorhoehn/ui-components/video';
-import { Button } from '../ui/Panel';
+import { Button, IconButton } from '@connorhoehn/ui-components';
 import { useMediaEffectsContextOptional } from '../../contexts/MediaEffectsContext';
 
 interface VideoCallPanelProps {
@@ -35,81 +51,45 @@ interface VideoCallPanelProps {
   onCallEnd?: () => void;
 }
 
-const basePanelStyle: React.CSSProperties = {
-  background: '#111827',
-  border: '1px solid #374151',
-  borderRadius: 12,
-  overflow: 'hidden',
-};
-
-const headerStyle: React.CSSProperties = {
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'space-between',
-  padding: '4px 8px',
-  borderBottom: '1px solid #374151',
-  flexShrink: 0,
-};
-
-function ParticipantVideo({ stream, isLocal }: { stream: MediaStream; isLocal: boolean }) {
-  const ref = useRef<HTMLVideoElement>(null);
-  useEffect(() => {
-    const el = ref.current;
-    if (el && el.srcObject !== stream) el.srcObject = stream;
-  }, [stream]);
-  return (
-    <video
-      ref={ref}
-      autoPlay
-      playsInline
-      muted={isLocal}
-      style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-    />
-  );
-}
-
 function ScreenShareTile({ stream, userId, cameraStream, isLocal }: {
   stream: MediaStream;
   userId: string;
   cameraStream?: MediaStream;
   isLocal: boolean;
 }) {
-  const screenRef = useRef<HTMLVideoElement>(null);
-  const pipRef = useRef<HTMLVideoElement>(null);
-
-  useEffect(() => {
-    const el = screenRef.current;
-    if (el && el.srcObject !== stream) el.srcObject = stream;
-  }, [stream]);
-
-  useEffect(() => {
-    const el = pipRef.current;
-    if (el && cameraStream && el.srcObject !== cameraStream) el.srcObject = cameraStream;
-  }, [cameraStream]);
-
   return (
-    <div style={{
-      position: 'relative',
-      aspectRatio: '16 / 9',
-      background: '#000',
-      borderRadius: 10,
-      overflow: 'hidden',
-      border: '2px solid #3b82f6',
-    }}>
-      <video ref={screenRef} autoPlay playsInline muted
-        style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
+    <div
+      className="relative overflow-hidden rounded-lg bg-black"
+      style={{ aspectRatio: '16 / 9', border: '2px solid var(--color-info)' }}
+    >
+      {/* Screen content is letterboxed, not cropped — `object-contain` keeps
+          shared slides/code readable where object-cover would clip them. */}
+      <StreamVideo stream={stream} muted className="h-full w-full object-contain" />
       {isLocal && cameraStream && (
-        <video ref={pipRef} autoPlay playsInline muted style={{
-          position: 'absolute', bottom: 8, right: 8, width: 144,
-          aspectRatio: '16 / 9', objectFit: 'cover', borderRadius: 8,
-          border: '2px solid rgba(255,255,255,0.3)',
-        }} />
+        <div
+          className="absolute overflow-hidden rounded-lg"
+          style={{
+            bottom: 8,
+            right: 8,
+            width: 144,
+            aspectRatio: '16 / 9',
+            border: '2px solid color-mix(in srgb, var(--color-text-primary) 30%, transparent)',
+          }}
+        >
+          <StreamVideo stream={cameraStream} muted />
+        </div>
       )}
-      <div style={{
-        position: 'absolute', bottom: 6, left: 6,
-        background: 'rgba(59, 130, 246, 0.8)', color: '#fff',
-        fontSize: 11, fontWeight: 500, padding: '3px 8px', borderRadius: 999,
-      }}>
+      <div
+        className="absolute text-xs"
+        style={{
+          bottom: 6,
+          left: 6,
+          padding: '3px 8px',
+          borderRadius: 999,
+          background: 'color-mix(in srgb, var(--color-info) 80%, transparent)',
+          color: 'var(--color-text-inverse)',
+        }}
+      >
         {userId}'s screen
       </div>
     </div>
@@ -126,9 +106,22 @@ function toGridParticipants(
     isLocal: m.isSelf,
     isSpeaking: m.participantId === activeSpeakerId,
     videoElement: m.streams[0] ? (
-      <ParticipantVideo stream={m.streams[0]} isLocal={m.isSelf} />
+      // Local video must stay muted or the user hears themselves.
+      <StreamVideo stream={m.streams[0]} muted={m.isSelf} />
     ) : undefined,
   }));
+}
+
+/** Centred status/CTA block — the panel's four non-call states share it. */
+function PanelMessage({ tone = 'secondary', children }: {
+  tone?: 'secondary' | 'danger';
+  children: React.ReactNode;
+}) {
+  return (
+    <div className={`p-4 text-center text-sm ${tone === 'danger' ? 'text-danger' : 'text-text-secondary'}`}>
+      {children}
+    </div>
+  );
 }
 
 function ActiveCallView({ onEndCall }: {
@@ -160,30 +153,25 @@ function ActiveCallView({ onEndCall }: {
 
   if (error) {
     return (
-      <div style={{ padding: 16, textAlign: 'center', color: '#dc2626', fontSize: 13 }}>
-        {error}
-        <br />
-        <Button onClick={onEndCall} style={{ marginTop: 12 }}>Close</Button>
-      </div>
+      <PanelMessage tone="danger">
+        <div className="mb-3">{error}</div>
+        <Button variant="secondary" onClick={onEndCall}>Close</Button>
+      </PanelMessage>
     );
   }
 
   if (!isJoined) {
-    return (
-      <div style={{ padding: 20, textAlign: 'center', color: '#6b7280', fontSize: 13 }}>
-        Connecting to video...
-      </div>
-    );
+    return <PanelMessage>Connecting to video…</PanelMessage>;
   }
 
   return (
     <div
-      style={{ display: 'flex', flexDirection: 'column' }}
+      className="flex flex-col"
       onMouseEnter={() => setShowControls(true)}
       onMouseLeave={() => setShowControls(false)}
     >
       {screenSharer?.screenStream && (
-        <div style={{ padding: 6, paddingBottom: 0 }}>
+        <div className="p-2" style={{ paddingBottom: 0 }}>
           <ScreenShareTile
             stream={screenSharer.screenStream}
             userId={screenSharer.displayName || screenSharer.userId || screenSharer.participantId}
@@ -193,16 +181,16 @@ function ActiveCallView({ onEndCall }: {
         </div>
       )}
 
-      <div style={{ padding: 6 }}>
+      <div className="p-2">
         <VideoGrid participants={gridParticipants} />
       </div>
 
-      <div style={{
-        borderTop: '1px solid #374151',
-        opacity: showControls ? 1 : 0,
-        transition: 'opacity 0.2s',
-        flexShrink: 0,
-      }}>
+      {/* Controls fade in on hover. They stay MOUNTED and focusable while
+          hidden so keyboard users are not locked out of ending the call. */}
+      <div
+        className={`border-t border-border shrink-0 transition-opacity ${showControls ? 'opacity-100' : 'opacity-0'}`}
+        onFocus={() => setShowControls(true)}
+      >
         <CallControls
           mode="video"
           isMuted={isMuted}
@@ -215,7 +203,7 @@ function ActiveCallView({ onEndCall }: {
         />
       </div>
 
-      <div style={{ textAlign: 'center', fontSize: 10, color: '#6b7280', padding: '2px 0 4px' }}>
+      <div className="text-center text-xs text-text-tertiary" style={{ padding: '2px 0 4px' }}>
         {members.length} in call
       </div>
     </div>
@@ -275,29 +263,48 @@ export default function VideoCallPanel({
   const activeCallSessionId = meta?.activeCallSessionId;
 
   return (
-    <div style={basePanelStyle}>
-      <div style={headerStyle}>
-        <span style={{ fontSize: 11, fontWeight: 600, color: '#9ca3af', margin: 0 }}>Video</span>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+    // `data-theme="dark"` scopes the token palette for this subtree — see
+    // the file header. Everything below paints from tokens, so the panel
+    // follows the design system instead of a private hex palette.
+    <div
+      data-theme="dark"
+      data-testid="doc-video-panel"
+      className="overflow-hidden rounded-xl border border-border bg-surface"
+    >
+      <div className="flex items-center justify-between border-b border-border shrink-0 px-2 py-1">
+        <span className="text-xs text-text-secondary">Video</span>
+        <div className="flex items-center gap-1">
           {onDockToSidebar && !isDocked && (
-            <button type="button" onClick={onDockToSidebar} title="Dock to sidebar" style={{
-              width: 22, height: 22, display: 'flex', alignItems: 'center', justifyContent: 'center',
-              border: 'none', borderRadius: 4, background: 'transparent', color: '#9ca3af',
-              cursor: 'pointer', fontSize: 12, lineHeight: 1, padding: 0,
-            }}>{'←'}</button>
+            <IconButton
+              aria-label="Dock to sidebar"
+              title="Dock to sidebar"
+              variant="ghost"
+              size="sm"
+              onClick={onDockToSidebar}
+            >
+              {'←'}
+            </IconButton>
           )}
           {isDocked && onUndock && (
-            <button type="button" onClick={onUndock} title="Undock from sidebar" style={{
-              width: 22, height: 22, display: 'flex', alignItems: 'center', justifyContent: 'center',
-              border: 'none', borderRadius: 4, background: 'transparent', color: '#9ca3af',
-              cursor: 'pointer', fontSize: 12, lineHeight: 1, padding: 0,
-            }}>{'→'}</button>
+            <IconButton
+              aria-label="Undock from sidebar"
+              title="Undock from sidebar"
+              variant="ghost"
+              size="sm"
+              onClick={onUndock}
+            >
+              {'→'}
+            </IconButton>
           )}
-          <button type="button" onClick={onClose} title="Close video" style={{
-            width: 22, height: 22, display: 'flex', alignItems: 'center', justifyContent: 'center',
-            border: 'none', borderRadius: 4, background: 'transparent', color: '#9ca3af',
-            cursor: 'pointer', fontSize: 14, lineHeight: 1, padding: 0,
-          }}>{'✕'}</button>
+          <IconButton
+            aria-label="Close video"
+            title="Close video"
+            variant="ghost"
+            size="sm"
+            onClick={onClose}
+          >
+            {'✕'}
+          </IconButton>
         </div>
       </div>
 
@@ -317,43 +324,41 @@ export default function VideoCallPanel({
         )}
 
         {(callState === 'creating' || callState === 'joining') && (
-          <div style={{ padding: 16, textAlign: 'center', color: '#9ca3af', fontSize: 13 }}>
-            {callState === 'creating' ? 'Starting call...' : 'Joining call...'}
-          </div>
+          <PanelMessage>
+            {callState === 'creating' ? 'Starting call…' : 'Joining call…'}
+          </PanelMessage>
         )}
 
         {callState === 'error' && (
-          <div style={{ padding: 16, textAlign: 'center' }}>
-            <div style={{ color: '#f87171', fontSize: 13, marginBottom: 12 }}>{error}</div>
+          <PanelMessage tone="danger">
+            <div className="mb-3">{error}</div>
             <Button variant="primary" onClick={() => startCall()}>Try Again</Button>
-          </div>
+          </PanelMessage>
         )}
 
         {callState === 'idle' && (
-          <div style={{ padding: 16, textAlign: 'center' }}>
+          <PanelMessage>
             {hasActiveCall && activeCallSessionId ? (
               <>
-                <div style={{ fontSize: 13, color: '#d1d5db', marginBottom: 12 }}>
-                  A call is in progress on this document.
-                </div>
+                <div className="mb-3">A call is in progress on this document.</div>
                 <Button variant="primary" onClick={() => joinCall(activeCallSessionId)}>
                   Join Call
                 </Button>
               </>
             ) : (
               <>
-                <div style={{ fontSize: 13, color: '#9ca3af', marginBottom: 12 }}>
+                <div className="mb-3">
                   Start a video call with collaborators on this document.
                 </div>
-                {/* Wrap: Button's onClick passes the MouseEvent (ui-components
-                    2.33.0 typing) and startCall takes an options bag — don't
-                    let the event leak into the options position. */}
+                {/* Wrap: Button's onClick passes the MouseEvent and startCall
+                    takes an options bag — don't let the event leak into the
+                    options position. */}
                 <Button variant="primary" onClick={() => startCall()}>
                   Start Call
                 </Button>
               </>
             )}
-          </div>
+          </PanelMessage>
         )}
       </div>
     </div>
