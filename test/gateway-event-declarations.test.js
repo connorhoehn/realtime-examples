@@ -92,7 +92,6 @@ describe('gateway-event-declarations', () => {
             'crdt:update', 'crdt:snapshot', 'crdt:awareness', 'crdt:doc-replaced',
             'activity:event',
             'pipeline:event', 'pipeline:snapshot', 'pipeline:history', 'pipeline:ack',
-            'ingest:event',
             'documents:presence',
             'error',
         ];

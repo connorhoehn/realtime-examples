@@ -325,26 +325,6 @@ const WS_FRAME_DECLARATIONS: any[] = [
         tags: ['service:pipeline'],
     },
 
-    // ---- ingest family ----
-    {
-        name: 'ingest',
-        namespace: WS_NAMESPACE,
-        schema: baseFrameSchema('ingest'),
-        transport: 'signal',
-        producer: PRODUCER,
-        description: 'Ingest lifecycle frames (subscribe/unsubscribe confirmations).',
-        tags: ['service:ingest'],
-    },
-    {
-        name: 'ingest:event',
-        namespace: WS_NAMESPACE,
-        schema: baseFrameSchema('ingest:event'),
-        transport: 'signal',
-        producer: PRODUCER,
-        description: 'Per-source ingest progress relayed from platform-api (10 sub-types via payload.type).',
-        tags: ['service:ingest', 'ingest:event'],
-    },
-
     // ---- documents presence ----
     {
         name: 'documents:presence',

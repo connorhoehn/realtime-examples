@@ -4,7 +4,10 @@
 // the list of pipeline definitions from `/api/pipelines/defs` (the same
 // endpoint pipelineStorageRemote.ts reads). We keep this separate from the
 // PipelineEditorContext to avoid pulling the whole pipelines bundle into
-// the ingest pages.
+// lightweight consumers.
+//
+// NOTE: currently has no importers — its only consumers were the ingest
+// pages, removed when the ingest surface was dropped.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useIdentityContext } from '../contexts/IdentityContext';

@@ -32,7 +32,6 @@ const SECTIONS: Section[] = [
       { keys: '⌘/Ctrl + K', action: 'Command palette (placeholder)' },
       { keys: '?',          action: 'Show shortcut help' },
       { keys: 'g p',        action: 'Go to Pipelines' },
-      { keys: 'g o',        action: 'Go to Observability dashboard' },
     ],
   },
   {
@@ -80,16 +79,6 @@ const SECTIONS: Section[] = [
       { keys: 'Home',             action: 'Seek to start' },
       { keys: 'End',              action: 'Seek to end' },
       { keys: '0 – 9',            action: 'Seek to 0% / 10% / … / 90%' },
-    ],
-  },
-  {
-    title: 'Observability events view',
-    rows: [
-      { keys: '/',                action: 'Focus filter search' },
-      { keys: 'L',                action: 'Toggle Live / Paused' },
-      { keys: '⌘/Ctrl + E',       action: 'Export JSONL' },
-      { keys: 'Arrow keys',       action: 'Navigate event list' },
-      { keys: 'Enter',            action: 'Open in detail pane' },
     ],
   },
 ];

@@ -1,8 +1,9 @@
 // frontend/src/components/pipelines/chaos/chaosState.ts
 //
 // Global chaos injection knobs the executor consumes during runs. The
-// observability ChaosPanel writes to this module; the executor reads from
-// it on every sleep and failure-roll. A lightweight pub/sub lets UI chips
+// executor reads from this module on every sleep and failure-roll (the
+// dashboard ChaosPanel that used to write to it is gone, but the executor
+// path and its tests still depend on it). A lightweight pub/sub lets UI chips
 // render the current state reactively.
 //
 // Not a React context on purpose — it's consumed from non-React executor

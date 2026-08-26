@@ -54,11 +54,6 @@ import { ToastProvider } from '../../shared/ToastProvider';
 import PipelinesPage from '../PipelinesPage';
 import PendingApprovalsPage from '../PendingApprovalsPage';
 import PipelineRunsPage from '../PipelineRunsPage';
-import DashboardPage from '../../observability/DashboardPage';
-import NodesPage from '../../observability/NodesPage';
-import EventsPage from '../../observability/EventsPage';
-import MetricsPage from '../../observability/MetricsPage';
-import ObservabilityLayout from '../../observability/ObservabilityLayout';
 
 function Providers({ children }: { children: ReactNode }) {
   return (
@@ -118,78 +113,4 @@ describe('Route smoke tests', () => {
     expect(await screen.findByText(/Pipeline not found/i)).toBeInTheDocument();
   });
 
-  test('ObservabilityLayout mounts its provider and renders children', () => {
-    render(
-      <MemoryRouter>
-        <Routes>
-          <Route path="/" element={<ObservabilityLayout />}>
-            <Route index element={<div data-testid="obs-slot">observability child</div>} />
-          </Route>
-        </Routes>
-      </MemoryRouter>,
-    );
-    expect(screen.getByTestId('obs-slot')).toBeInTheDocument();
-  });
-
-  test('DashboardPage mounts under ObservabilityLayout', () => {
-    render(
-      <MemoryRouter>
-        <Routes>
-          <Route path="/" element={<ObservabilityLayout />}>
-            <Route index element={<DashboardPage />} />
-          </Route>
-        </Routes>
-      </MemoryRouter>,
-    );
-    // KPI row is always rendered with labels; one of them should appear.
-    // "Active" covers both "Active now" and "Active runs".
-    expect(screen.getAllByText(/Active/i).length).toBeGreaterThan(0);
-  });
-
-  test('NodesPage mounts under ObservabilityLayout', () => {
-    render(
-      <MemoryRouter>
-        <Routes>
-          <Route path="/" element={<ObservabilityLayout />}>
-            <Route index element={<NodesPage />} />
-          </Route>
-        </Routes>
-      </MemoryRouter>,
-    );
-    // Chaos rail is always visible
-    expect(screen.getAllByText(/chaos/i).length).toBeGreaterThan(0);
-  });
-
-  test('EventsPage mounts under ObservabilityLayout', () => {
-    // EventsPage reads useEventStreamContext directly (its self-wrapping
-    // provider was removed in 929b6a7e) — mount it the way the app does,
-    // under the pipelines domain providers.
-    render(
-      <Providers>
-        <MemoryRouter>
-          <Routes>
-            <Route path="/" element={<ObservabilityLayout />}>
-              <Route index element={<EventsPage />} />
-            </Route>
-          </Routes>
-        </MemoryRouter>
-      </Providers>,
-    );
-    // Filter rail "FILTERS" heading is always present
-    expect(screen.getAllByText(/filter/i).length).toBeGreaterThan(0);
-  });
-
-  test('MetricsPage mounts under ObservabilityLayout with charts', () => {
-    render(
-      <MemoryRouter>
-        <Routes>
-          <Route path="/" element={<ObservabilityLayout />}>
-            <Route index element={<MetricsPage />} />
-          </Route>
-        </Routes>
-      </MemoryRouter>,
-    );
-    // At least one metric card title is always present
-    expect(screen.getAllByText(/runs/i).length).toBeGreaterThan(0);
-  });
 });

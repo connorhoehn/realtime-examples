@@ -68,8 +68,8 @@ const SUBTYPE_FIELD_DEFS: Record<ActionType, FieldDef[]> = {
     { key: 'input', label: 'Input (JSON)', placeholder: '{}', multiline: true },
   ],
   'sync-back': [
-    { key: 'sourceId', label: 'Source ID', placeholder: '{{document.metadata.sourceId}}', help: 'Ingest source to sync back to' },
-    { key: 'documentId', label: 'Document ID', placeholder: '{{document.id}}', help: 'Document to push back to source' },
+    { key: 'sourceId', label: 'Source ID', placeholder: 'e.g. drive-prod', help: 'Identifier of the external system to sync back to' },
+    { key: 'documentId', label: 'Document ID', placeholder: 'e.g. doc-1234', help: 'Document to push back to that system' },
   ],
 };
 

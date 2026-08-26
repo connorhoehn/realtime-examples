@@ -1,7 +1,10 @@
 // frontend/src/components/shared/EventRow.tsx
 //
-// Stub. Dense row used by /observability/events and BigBrotherPanel.
+// Stub. Dense event row primitive.
 // Real implementation will wire in icon/color via getEventGlyph().
+//
+// NOTE: currently has no importers — its only consumer was the removed
+// /observability/events page. Kept as a shared primitive.
 
 import { getEventGlyph } from './eventGlyphs';
 

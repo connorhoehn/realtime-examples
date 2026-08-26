@@ -2,7 +2,7 @@
 //
 // Canonical lookup table mapping event-type strings to an icon, color, and
 // severity classification. Consumed by BigBrotherPanel, ActivityFeed, the
-// pipeline ExecutionLog, and the Observability EventsPage so every surface
+// pipeline ExecutionLog (and formerly the Observability EventsPage) so every surface
 // shows events with consistent visual treatment.
 //
 // Visual continuity: icons for doc.* / social.* entries are preserved from
@@ -113,7 +113,7 @@ export function getEventGlyph(type: string): EventGlyph {
 
 /**
  * Maps an event type prefix to a category for filter UIs.
- * Used by ExecutionLog + Observability EventsPage to group filters.
+ * Used by ExecutionLog to group filters.
  */
 export function getEventCategory(
   type: string,

@@ -4,7 +4,7 @@ import { test, expect, type Page } from '@playwright/test';
 // E2E: Top-level navigation between main sections
 //
 // Verifies that each nav button in AppLayout.tsx navigates to the correct
-// route and the target page mounts without errors. Starts from /observability
+// route and the target page mounts without errors. Starts from /pipelines
 // (a known-stable route in bypass-auth mode) and navigates outward.
 //
 // Environment assumptions:
@@ -30,40 +30,40 @@ test.describe('Top-level navigation', () => {
     tolerateBackendErrors(page);
   });
 
-  test('Observability → Documents navigation works', async ({ page }) => {
-    await page.goto('/observability');
-    await expect(page.getByTestId('observability-dashboard')).toBeVisible();
+  test('Pipelines → Documents navigation works', async ({ page }) => {
+    await page.goto('/pipelines');
+    await expect(page.getByTestId('pipelines-page')).toBeVisible();
 
     await navButton(page, 'Documents').click();
     await expect(page).toHaveURL(/\/documents$/);
   });
 
-  test('Observability → Pipelines navigation works', async ({ page }) => {
-    await page.goto('/observability');
-    await expect(page.getByTestId('observability-dashboard')).toBeVisible();
-
-    await navButton(page, 'Pipelines').click();
-    await expect(page).toHaveURL(/\/pipelines$/);
-  });
-
-  test('Observability → Social navigation works', async ({ page }) => {
-    await page.goto('/observability');
-    await expect(page.getByTestId('observability-dashboard')).toBeVisible();
+  test('Pipelines → Social navigation works', async ({ page }) => {
+    await page.goto('/pipelines');
+    await expect(page.getByTestId('pipelines-page')).toBeVisible();
 
     await navButton(page, 'Social').click();
     await expect(page).toHaveURL(/\/social$/);
   });
 
-  test('Pipelines → Documents → Observability round-trip', async ({ page }) => {
+  test('Pipelines → Recordings navigation works', async ({ page }) => {
+    await page.goto('/pipelines');
+    await expect(page.getByTestId('pipelines-page')).toBeVisible();
+
+    await navButton(page, 'Recordings').click();
+    await expect(page).toHaveURL(/\/recordings$/);
+  });
+
+  test('Pipelines → Documents → Pipelines round-trip', async ({ page }) => {
     await page.goto('/pipelines');
     await expect(page).toHaveURL(/\/pipelines$/);
 
     await navButton(page, 'Documents').click();
     await expect(page).toHaveURL(/\/documents$/);
 
-    await navButton(page, 'Observability').click();
-    await expect(page).toHaveURL(/\/observability$/);
-    await expect(page.getByTestId('observability-dashboard')).toBeVisible();
+    await navButton(page, 'Pipelines').click();
+    await expect(page).toHaveURL(/\/pipelines$/);
+    await expect(page.getByTestId('pipelines-page')).toBeVisible();
   });
 
   test('Documents → document-types sub-nav is accessible', async ({ page }) => {
@@ -72,9 +72,6 @@ test.describe('Top-level navigation', () => {
   });
 
   test('direct navigation to each major route works', async ({ page }) => {
-    await page.goto('/observability');
-    await expect(page).toHaveURL(/\/observability$/);
-
     await page.goto('/pipelines');
     await expect(page).toHaveURL(/\/pipelines$/);
 
@@ -83,6 +80,9 @@ test.describe('Top-level navigation', () => {
 
     await page.goto('/social');
     await expect(page).toHaveURL(/\/social$/);
+
+    await page.goto('/recordings');
+    await expect(page).toHaveURL(/\/recordings$/);
 
     await page.goto('/document-types');
     await expect(page).toHaveURL(/\/document-types$/);

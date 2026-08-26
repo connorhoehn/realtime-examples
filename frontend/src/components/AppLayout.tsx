@@ -6,8 +6,8 @@
 // Wave C3 (2026-06-10): slimmed from a 1,700-line orchestration hub into a
 // shell. Domain wiring now lives in per-domain providers under
 // src/providers/ — pipelines (event stream + runs + triggers + approvals),
-// observability (cluster health + alert toasts), hangout/calls (overlay
-// state + rooms + in-call tracking), and documents (sidebar list + create).
+// hangout/calls (overlay state + rooms + in-call tracking), and documents
+// (sidebar list + create).
 // The shell reads each domain through a deliberately thin context bridge
 // (badge counts, sidebar data, call handlers). Core shared concerns —
 // WebSocketContext, IdentityContext, PresenceContext, Theme/Toast — remain
@@ -40,7 +40,6 @@ import { AppMenu, type AppView } from './AppMenu';
 import { DevToolsPanel } from './DevToolsPanel';
 import { SocialNotifications } from './notifications/SocialNotifications';
 import { PipelinesDomainProvider, usePipelinesDomain } from '../providers/PipelinesDomainProvider';
-import { ObservabilityDomainProvider } from '../providers/ObservabilityDomainProvider';
 import { HangoutDomainProvider, HangoutDomainOverlays, useHangoutDomain } from '../providers/HangoutDomainProvider';
 import { DocumentsDomainProvider, useDocumentsDomain } from '../providers/DocumentsDomainProvider';
 
@@ -86,12 +85,11 @@ export interface AppLayoutProps {
 
 /**
  * Mounts the per-domain providers around the shell. Pipelines outermost
- * (mirrors the pre-C3 EventStream→Runs→Observability nesting); hangout and
- * documents have no cross-domain ordering constraints. All four are global
- * mounts because each one feeds the persistent shell (sidebar sections,
- * sub-nav badges, header call buttons, app-wide alert toasts) and/or must
- * react to events regardless of the active route (document/webhook
- * triggers, incoming calls).
+ * (mirrors the pre-C3 EventStream→Runs nesting); hangout and documents have
+ * no cross-domain ordering constraints. All three are global mounts because
+ * each one feeds the persistent shell (sidebar sections, sub-nav badges,
+ * header call buttons) and/or must react to events regardless of the active
+ * route (document/webhook triggers, incoming calls).
  */
 export function AppLayout(props: AppLayoutProps) {
   return (
@@ -99,13 +97,11 @@ export function AppLayout(props: AppLayoutProps) {
       activityEvents={props.activityEvents}
       activityPublish={props.activityPublish}
     >
-      <ObservabilityDomainProvider>
-        <HangoutDomainProvider>
-          <DocumentsDomainProvider>
-            <AppLayoutInner {...props} />
-          </DocumentsDomainProvider>
-        </HangoutDomainProvider>
-      </ObservabilityDomainProvider>
+      <HangoutDomainProvider>
+        <DocumentsDomainProvider>
+          <AppLayoutInner {...props} />
+        </DocumentsDomainProvider>
+      </HangoutDomainProvider>
     </PipelinesDomainProvider>
   );
 }
@@ -176,8 +172,6 @@ function AppLayoutInner({
   // Derive active view from URL path
   const activeView: AppView =
     location.pathname.startsWith('/pipelines') ? 'pipelines' :
-    location.pathname.startsWith('/ingest') ? 'ingest' :
-    location.pathname.startsWith('/observability') ? 'observability' :
     location.pathname.startsWith('/recordings') ? 'recordings' :
     location.pathname.startsWith('/messages') ? 'messages' :
     location.pathname.startsWith('/documents') ? 'doc-editor' :
@@ -477,7 +471,6 @@ function AppLayoutInner({
               connectionState={connectionState}
               onExpand={() => setSidebarOpen(true)}
               onPipelines={() => navigate('/pipelines')}
-              onObservability={() => navigate('/observability')}
               onDocuments={() => navigate('/documents')}
             />
           )}
@@ -512,10 +505,8 @@ function AppLayoutInner({
                     ['/social', 'social', 'Social'],
                     ['/documents', 'doc-editor', 'Documents'],
                     ['/pipelines', 'pipelines', 'Pipelines'],
-                    ['/ingest', 'ingest', 'Ingest'],
                     ['/messages', 'messages', 'Messages'],
                     ['/recordings', 'recordings', 'Recordings'],
-                    ['/observability', 'observability', 'Observability'],
                   ] as const).map(([path, view, label]) => {
                     const isActive = view === 'doc-editor' ? inContent : activeView === view;
                     return (
@@ -687,94 +678,6 @@ function AppLayoutInner({
                   </div>
                 )}
 
-                {/* Ingest sub-nav */}
-                {activeView === 'ingest' && (
-                  <div style={{
-                    display: 'flex', alignItems: 'center', gap: 4,
-                    padding: '6px 4px',
-                    borderBottom: '1px solid var(--color-border)',
-                    background: 'var(--color-surface-panel)',
-                  }}>
-                    {([
-                      ['/ingest',                'Dashboard',    (p: string) => p === '/ingest'],
-                      ['/ingest/sources',        'Sources',      (p: string) => p.startsWith('/ingest/sources')],
-                      ['/ingest/items',          'Items',        (p: string) => p === '/ingest/items'],
-                      ['/ingest/mapping/review', 'Needs review', (p: string) => p === '/ingest/mapping/review'],
-                      ['/ingest/monitor',        'Sync Monitor', (p: string) => p === '/ingest/monitor'],
-                      ['/ingest/conflicts',      'Conflicts',    (p: string) => p === '/ingest/conflicts'],
-                      ['/ingest/dlq',            'DLQ',          (p: string) => p === '/ingest/dlq'],
-                      ['/ingest/doctype-proposals', 'Proposals',  (p: string) => p === '/ingest/doctype-proposals'],
-                      ['/ingest/audit',          'Audit',        (p: string) => p === '/ingest/audit'],
-                    ] as const).map(([path, label, isActiveFn]) => {
-                      const isActive = isActiveFn(location.pathname);
-                      return (
-                        <button
-                          key={path}
-                          onClick={() => navigate(path)}
-                          style={{
-                            display: 'flex', alignItems: 'center', gap: 6,
-                            padding: '5px 12px',
-                            border: 'none',
-                            borderRadius: 6,
-                            background: isActive ? 'var(--color-primary-bg)' : 'transparent',
-                            color: isActive ? 'var(--color-primary-fg)' : 'var(--color-neutral)',
-                            fontWeight: isActive ? 600 : 500,
-                            fontSize: '0.8125rem',
-                            cursor: 'pointer',
-                            fontFamily: 'inherit',
-                            transition: 'background 120ms ease, color 120ms ease',
-                          }}
-                          onMouseEnter={e => {
-                            if (!isActive) (e.currentTarget as HTMLElement).style.background = 'var(--color-surface-hover)';
-                          }}
-                          onMouseLeave={e => {
-                            if (!isActive) (e.currentTarget as HTMLElement).style.background = 'transparent';
-                          }}
-                        >
-                          <span>{label}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-
-                {/* Observability sub-nav */}
-                {activeView === 'observability' && (
-                  <div style={{
-                    display: 'flex', alignItems: 'center', gap: 2,
-                    padding: '0 4px',
-                    borderBottom: '1px solid var(--color-border)',
-                    background: 'var(--color-surface-panel)',
-                  }}>
-                    {([
-                      ['/observability',         'Dashboard', (p: string) => p === '/observability'],
-                      ['/observability/nodes',   'Nodes',     (p: string) => p === '/observability/nodes'],
-                      ['/observability/events',  'Events',    (p: string) => p === '/observability/events'],
-                      ['/observability/metrics', 'Metrics',   (p: string) => p === '/observability/metrics'],
-                    ] as const).map(([path, label, isActiveFn]) => {
-                      const isActive = isActiveFn(location.pathname);
-                      return (
-                        <button
-                          key={path}
-                          onClick={() => navigate(path)}
-                          style={{
-                            padding: '6px 12px',
-                            border: 'none',
-                            borderBottom: isActive ? '2px solid var(--color-primary)' : '2px solid transparent',
-                            background: 'none',
-                            color: isActive ? 'var(--color-text-primary)' : 'var(--color-neutral)',
-                            fontWeight: isActive ? 600 : 400,
-                            fontSize: '0.8125rem',
-                            cursor: 'pointer',
-                            fontFamily: 'inherit',
-                          }}
-                        >
-                          {label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
               </div>
             );
           })()}

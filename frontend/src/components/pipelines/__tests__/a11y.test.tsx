@@ -1,4 +1,4 @@
-// Automated accessibility audit for pipeline + observability pages.
+// Automated accessibility audit for pipeline pages.
 //
 // Uses axe-core directly (no React wrapper) so it runs under vitest+jsdom
 // without additional framework glue. We scope the audit to `critical` and
@@ -11,7 +11,7 @@
 
 import { describe, test, beforeEach, vi } from 'vitest';
 import { render } from '@testing-library/react';
-import { MemoryRouter, Routes, Route } from 'react-router';
+import { MemoryRouter } from 'react-router';
 import type { ReactNode } from 'react';
 import axe from 'axe-core';
 
@@ -60,11 +60,6 @@ import { PipelineRunsProvider } from '../context/PipelineRunsContext';
 import { ToastProvider } from '../../shared/ToastProvider';
 import PipelinesPage from '../PipelinesPage';
 import PendingApprovalsPage from '../PendingApprovalsPage';
-import DashboardPage from '../../observability/DashboardPage';
-import NodesPage from '../../observability/NodesPage';
-import EventsPage from '../../observability/EventsPage';
-import MetricsPage from '../../observability/MetricsPage';
-import ObservabilityLayout from '../../observability/ObservabilityLayout';
 import { createPipeline, publishPipeline } from '../persistence/pipelineStorage';
 
 // ---------------------------------------------------------------------------
@@ -198,59 +193,4 @@ describe('Accessibility audit', () => {
     await audit(container);
   });
 
-  test('DashboardPage (observability) has no critical violations', async () => {
-    const { container } = render(
-      <MemoryRouter>
-        <Routes>
-          <Route path="/" element={<ObservabilityLayout />}>
-            <Route index element={<DashboardPage />} />
-          </Route>
-        </Routes>
-      </MemoryRouter>,
-    );
-    await audit(container);
-  });
-
-  test('NodesPage (observability) has no critical violations', async () => {
-    const { container } = render(
-      <MemoryRouter>
-        <Routes>
-          <Route path="/" element={<ObservabilityLayout />}>
-            <Route index element={<NodesPage />} />
-          </Route>
-        </Routes>
-      </MemoryRouter>,
-    );
-    await audit(container);
-  });
-
-  test('EventsPage (observability) has no critical violations', async () => {
-    // EventsPage reads useEventStreamContext directly (self-wrapping
-    // provider removed in 929b6a7e) — mount under the domain providers.
-    const { container } = render(
-      <Providers>
-        <MemoryRouter>
-          <Routes>
-            <Route path="/" element={<ObservabilityLayout />}>
-              <Route index element={<EventsPage />} />
-            </Route>
-          </Routes>
-        </MemoryRouter>
-      </Providers>,
-    );
-    await audit(container);
-  });
-
-  test('MetricsPage (observability) has no critical violations', async () => {
-    const { container } = render(
-      <MemoryRouter>
-        <Routes>
-          <Route path="/" element={<ObservabilityLayout />}>
-            <Route index element={<MetricsPage />} />
-          </Route>
-        </Routes>
-      </MemoryRouter>,
-    );
-    await audit(container);
-  });
 });

@@ -14,7 +14,7 @@ import {
 
 export type AppView =
   | 'panels' | 'social' | 'dashboard' | 'doc-editor' | 'doc-types'
-  | 'field-types' | 'pipelines' | 'ingest' | 'observability' | 'recordings'
+  | 'field-types' | 'pipelines' | 'recordings'
   | 'messages';
 
 export function AppMenu({
@@ -55,12 +55,6 @@ export function AppMenu({
           label: 'Pipelines',
           active: activeView === 'pipelines',
           onSelect: () => navigate('/pipelines'),
-        },
-        {
-          icon: '📡',
-          label: 'Observability',
-          active: activeView === 'observability',
-          onSelect: () => navigate('/observability'),
         },
       ],
     },

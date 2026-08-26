@@ -5,7 +5,7 @@
 // pattern with a persistent full-height column that surfaces:
 //   - Expand button (☰) at the top
 //   - Connection status dot
-//   - Section icons (documents, pipelines, observability) — clickable to
+//   - Section icons (documents, pipelines) — clickable to
 //     navigate, with the assumption that landing on the section will give
 //     the user the full UI without needing the sidebar expanded
 //
@@ -25,7 +25,6 @@ export interface CollapsedIconStripProps {
   onExpand: () => void;
   onDocuments: () => void;
   onPipelines: () => void;
-  onObservability: () => void;
 }
 
 const buttonStyle: CSSProperties = {
@@ -89,7 +88,6 @@ export function CollapsedIconStrip({
   onExpand,
   onDocuments,
   onPipelines,
-  onObservability,
 }: CollapsedIconStripProps) {
   return (
     <div
@@ -111,7 +109,6 @@ export function CollapsedIconStrip({
       <div style={{ height: 8 }} />
       <IconButton icon={'\u{1F4C4}'} title="Documents" onClick={onDocuments} />
       <IconButton icon={'\u{1F500}'} title="Pipelines" onClick={onPipelines} />
-      <IconButton icon={'\u{1F4E1}'} title="Observability" onClick={onObservability} />
     </div>
   );
 }

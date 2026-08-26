@@ -167,7 +167,7 @@ describe('createShutdownManager — gateway shutdown contract', () => {
     });
 
     test('gateway drain order: pipeline-event-bus-subscriber runs before event-catalog', async () => {
-        // Simulate the gateway's 13 registered hooks in forward (registration) order.
+        // Simulate the gateway's 12 registered hooks in forward (registration) order.
         // Reverse (drain) order: pipeline-event-bus-subscriber first, event-catalog last.
         const ran = [];
         const { sd } = makeManager();
@@ -182,8 +182,6 @@ describe('createShutdownManager — gateway shutdown contract', () => {
         sd.register('services',                       () => ran.push('services'));
         sd.register('http-server',                    () => ran.push('http-server'));
         sd.register('websocket-clients',              () => ran.push('websocket-clients'));
-        sd.register('ingest-bridge',                  () => ran.push('ingest-bridge'));
-        sd.register('ingest-relay',                   () => ran.push('ingest-relay'));
         sd.register('pipeline-bridge',                () => ran.push('pipeline-bridge'));
         sd.register('pipeline-relay',                 () => ran.push('pipeline-relay'));
         // Registered last = runs first (pipeline-event-bus-subscriber)

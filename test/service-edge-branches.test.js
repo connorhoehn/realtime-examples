@@ -2,11 +2,6 @@
 //
 // Pins uncovered branches in service and utility files:
 //
-// @connorhoehn/realtime-modules/ingest (Wave 2 swap — was services/ingest-service.ts)
-//   handleUnsubscribe: channels is falsy (client not in map)
-//   _broadcastToLocalSubscribers: channels.has(channel) false branch
-//   sendToClient: this.messageRouter is falsy
-//
 // utils/logger.ts
 //   52  — cond-expr: message is not a string → JSON.stringify(message)
 //   93  — if (this.shouldLog('error')) false → level set too high
@@ -17,45 +12,6 @@
 // surface was lifted out of gateway (Wave 2 gateway-side swap).
 
 'use strict';
-
-// ── IngestService ─────────────────────────────────────────────────────────────
-
-describe('IngestService — edge branches', () => {
-  const { IngestService } = require('@connorhoehn/realtime-modules/ingest');
-
-  function makeRouter() {
-    return {
-      subscribeToChannel: jest.fn().mockResolvedValue(undefined),
-      unsubscribeFromChannel: jest.fn().mockResolvedValue(undefined),
-      sendToClient: jest.fn(),
-      sendToChannel: jest.fn().mockResolvedValue(undefined),
-    };
-  }
-  function makeLogger() {
-    return { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() };
-  }
-
-  test('handleUnsubscribe: client not in map → channels is falsy, no crash', async () => {
-    const svc = new IngestService({ messageRouter: makeRouter(), logger: makeLogger() });
-    await expect(
-      svc.handleUnsubscribe('ghost', { channel: 'ingest:progress' }),
-    ).resolves.toBeUndefined();
-  });
-
-  test('_broadcastToLocalSubscribers: client subscribed to different channel → channels.has false', () => {
-    const svc = new IngestService({ messageRouter: null, logger: makeLogger() });
-    // Manually add a client subscribed to 'ingest:progress'
-    svc.clientChannels.set('c1', new Set(['ingest:progress']));
-    // Broadcast to 'ingest:source:other' — c1 is NOT subscribed to it
-    expect(() => svc._broadcastToLocalSubscribers('ingest:source:other', { type: 'x' })).not.toThrow();
-    // sendToClient should NOT have been called (no messageRouter, and has false so skipped)
-  });
-
-  test('sendToClient: no-op when messageRouter is null', () => {
-    const svc = new IngestService({ messageRouter: null, logger: makeLogger() });
-    expect(() => svc.sendToClient('c1', { type: 'ping' })).not.toThrow();
-  });
-});
 
 // ── Logger ────────────────────────────────────────────────────────────────────
 

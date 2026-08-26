@@ -152,10 +152,6 @@ const PipelineService = require('./services/pipeline-service') as any;
 import { PipelineBridge } from './pipeline-bridge/pipeline-bridge';
 import { startEventBusSubscriber } from './pipeline-bridge/event-bus-subscriber';
 import { wirePlatformApiPipelineClient } from './pipeline-bridge/platform-api-pipeline-client';
-// IngestService: WS-side ingest subscription surface. The ingest-bridge
-// + ingest-relay below stay gateway-side (event-bus → emitEvent plumbing).
-import { IngestService } from '@connorhoehn/realtime-modules/ingest';
-import { IngestBridge } from './ingest-bridge/ingest-bridge';
 // FileUploadService: gateway-native file-upload lifecycle (closes the
 // long-beta useFileUpload hook gap). WS verbs + a browser-facing
 // PUT/GET /api/uploads/:id HTTP surface streaming to a filesystem blob
@@ -219,11 +215,8 @@ class DistributedWebSocketServer {
     dynamoClient: any;
     pipelineEventSource: any;
     pipelineBridge: any;
-    ingestEventSource: any;
-    ingestBridge: any;
     _pipelineRelayStop: any;
     _captionRelayStop: any;
-    _ingestRelayStop: any;
     _pipelineEventBusSubscriber: any;
     _eventCatalog: any;
     _eventCatalogShutdown: any;
@@ -1639,44 +1632,6 @@ class DistributedWebSocketServer {
             this.httpServer.pipelineEventSource = this.pipelineEventSource;
         }
         this.logger.info('✅ Pipeline bridge started (Phase 1 stub — EventEmitter source)');
-
-        // Ingest service
-        this.ingestEventSource = new EventEmitter();
-
-        const ingestService = new IngestService({
-            messageRouter: this.messageRouter,
-            logger: this.logger,
-            metricsCollector: this.metricsCollector,
-        });
-        this.services.set('ingest', ingestService);
-
-        this.ingestBridge = new IngestBridge({
-            eventSource: this.ingestEventSource,
-            ingestService,
-            logger: this.logger,
-        });
-        this.ingestBridge.start();
-
-        // Wire the ingest-relay
-        try {
-            // eslint-disable-next-line global-require
-            const ingestRelay = require('./ingest-relay');
-            this._ingestRelayStop = ingestRelay.start({
-                eventSource: this.ingestEventSource,
-                redisUrl: config.redis.url,
-                logger: this.logger,
-            });
-            this.logger.info('✅ Ingest relay started');
-        } catch (err: any) {
-            this.logger.warn('[ingest] relay start failed; WS ingest events will not flow', {
-                error: err && err.message,
-            });
-        }
-
-        if (this.httpServer) {
-            this.httpServer.ingestEventSource = this.ingestEventSource;
-        }
-        this.logger.info('✅ Ingest service + bridge initialized (ingest:progress channel)');
     }
 
     setupHttpServer(): void {
@@ -3740,23 +3695,6 @@ class DistributedWebSocketServer {
             }
         }
 
-        if (typeof this._ingestRelayStop === 'function') {
-            try {
-                await this._ingestRelayStop();
-                this._ingestRelayStop = null;
-            } catch (err: any) {
-                this.logger.warn('Error stopping ingest relay:', err.message);
-            }
-        }
-
-        if (this.ingestBridge) {
-            try {
-                this.ingestBridge.stop();
-            } catch (err: any) {
-                this.logger.warn('Error stopping ingest bridge:', err.message);
-            }
-        }
-
         for (const [, { ws }] of this.connections) {
             if (ws.readyState === (WebSocket as any).OPEN) {
                 ws.close(1001, 'Server shutting down');
@@ -3843,23 +3781,6 @@ class DistributedWebSocketServer {
                     this.pipelineBridge.stop();
                 } catch (err: any) {
                     this.logger.warn('Error stopping pipeline bridge:', err.message);
-                }
-            }
-
-            if (typeof this._ingestRelayStop === 'function') {
-                try {
-                    await this._ingestRelayStop();
-                    this._ingestRelayStop = null;
-                } catch (err: any) {
-                    this.logger.warn('Error stopping ingest relay during shutdown:', err.message);
-                }
-            }
-
-            if (this.ingestBridge) {
-                try {
-                    this.ingestBridge.stop();
-                } catch (err: any) {
-                    this.logger.warn('Error stopping ingest bridge:', err.message);
                 }
             }
 
@@ -3985,9 +3906,8 @@ const server = new DistributedWebSocketServer();
 //
 // Hooks are registered in reverse drain order (LIFO: last registered = first
 // to run).  Registration order below reflects "run last → run first":
-//   pipeline-event-bus-subscriber (stop ingest first)
+//   pipeline-event-bus-subscriber (stop consuming new events first)
 //   pipeline-relay → pipeline-bridge
-//   ingest-relay → ingest-bridge
 //   websocket-clients (close 1001)
 //   http-server (drain — stop accepting new requests)
 //   services (registered service shutdown hooks)
@@ -4082,19 +4002,6 @@ shutdownManager.register('websocket-clients', async () => {
     }
 });
 
-shutdownManager.register('ingest-bridge', () => {
-    if (server.ingestBridge) {
-        server.ingestBridge.stop();
-    }
-});
-
-shutdownManager.register('ingest-relay', async () => {
-    if (typeof server._ingestRelayStop === 'function') {
-        await server._ingestRelayStop();
-        server._ingestRelayStop = null;
-    }
-});
-
 shutdownManager.register('pipeline-bridge', () => {
     if (server.pipelineBridge) {
         server.pipelineBridge.stop();
@@ -4108,7 +4015,7 @@ shutdownManager.register('pipeline-relay', async () => {
     }
 });
 
-// Registered last = runs first: stop ingesting pipeline events immediately.
+// Registered last = runs first: stop consuming pipeline events immediately.
 shutdownManager.register('pipeline-event-bus-subscriber', async () => {
     if (server._pipelineEventBusSubscriber) {
         await server._pipelineEventBusSubscriber.stop();

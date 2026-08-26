@@ -79,21 +79,6 @@ const PendingApprovalsPage = lazy(() => import('../components/pipelines/PendingA
 const AllRunsPage = lazy(() => import('../components/pipelines/AllRunsPage'));
 const DLQInspector = lazy(() => import('../components/pipelines/DLQInspector'));
 const PipelineMetrics = lazy(() => import('../components/pipelines/PipelineMetrics'));
-const ObservabilityLayout = lazy(() => import('../components/observability/ObservabilityLayout'));
-const DashboardPage = lazy(() => import('../components/observability/DashboardPage'));
-const NodesPage = lazy(() => import('../components/observability/NodesPage'));
-const EventsPage = lazy(() => import('../components/observability/EventsPage'));
-const MetricsPage = lazy(() => import('../components/observability/MetricsPage'));
-const IngestDashboard = lazy(() => import('../components/ingest/IngestDashboard'));
-const IngestSourcesPage = lazy(() => import('../components/ingest/SourcesPage'));
-const IngestSourceDetailPage = lazy(() => import('../components/ingest/SourceDetailPage'));
-const IngestItemsPage = lazy(() => import('../components/ingest/IngestItemsPage'));
-const SyncMonitorPage = lazy(() => import('../components/ingest/SyncMonitorPage'));
-const ConflictsPage = lazy(() => import('../components/ingest/ConflictsPage'));
-const MappingReviewPage = lazy(() => import('../components/ingest/MappingReviewPage'));
-const DeadLetterQueuePage = lazy(() => import('../components/ingest/DeadLetterQueuePage'));
-const DocTypeProposalsPage = lazy(() => import('../components/ingest/DocTypeProposalsPage'));
-const IngestAuditPage = lazy(() => import('../components/ingest/IngestAuditPage'));
 const ChatDemoPage = lazy(() => import('../pages/ChatDemoPage').then(m => ({ default: m.ChatDemoPage })));
 const CapabilityDemoPage = lazy(() => import('../pages/CapabilityDemoPage').then(m => ({ default: m.CapabilityDemoPage })));
 const CollabDocDemoPage = lazy(() => import('../pages/CollabDocDemoPage').then(m => ({ default: m.CollabDocDemoPage })));
@@ -623,73 +608,6 @@ function GatewayDemo({
               <Route path="/pipelines/:pipelineId/runs/:runId" element={
                 <ErrorBoundary name="PipelineReplay">
                   <PipelineRunReplayPage />
-                </ErrorBoundary>
-              } />
-              <Route path="/observability" element={
-                <ErrorBoundary name="Observability">
-                  <ObservabilityLayout />
-                </ErrorBoundary>
-              }>
-                <Route index element={<DashboardPage />} />
-                {/*
-                  Alias: `/observability/dashboard` is a common guess for the
-                  dashboard URL. Keep the canonical path at `/observability`
-                  (the index route) and redirect the alias there instead of
-                  letting the catch-all bounce users to `/previews`.
-                */}
-                <Route path="dashboard" element={<Navigate to="/observability" replace />} />
-                <Route path="nodes" element={<NodesPage />} />
-                <Route path="events" element={<EventsPage />} />
-                <Route path="metrics" element={<MetricsPage />} />
-              </Route>
-              <Route path="/ingest" element={
-                <ErrorBoundary name="IngestDashboard">
-                  <IngestDashboard />
-                </ErrorBoundary>
-              } />
-              <Route path="/ingest/sources" element={
-                <ErrorBoundary name="IngestSources">
-                  <IngestSourcesPage />
-                </ErrorBoundary>
-              } />
-              <Route path="/ingest/sources/:id" element={
-                <ErrorBoundary name="IngestSourceDetail">
-                  <IngestSourceDetailPage />
-                </ErrorBoundary>
-              } />
-              <Route path="/ingest/items" element={
-                <ErrorBoundary name="IngestItems">
-                  <IngestItemsPage />
-                </ErrorBoundary>
-              } />
-              <Route path="/ingest/monitor" element={
-                <ErrorBoundary name="SyncMonitor">
-                  <SyncMonitorPage />
-                </ErrorBoundary>
-              } />
-              <Route path="/ingest/conflicts" element={
-                <ErrorBoundary name="IngestConflicts">
-                  <ConflictsPage />
-                </ErrorBoundary>
-              } />
-              <Route path="/ingest/mapping/review" element={
-                <ErrorBoundary name="MappingReview">
-                  <MappingReviewPage />
-                </ErrorBoundary>
-              } />
-              <Route path="/ingest/dlq" element={
-                <ErrorBoundary name="IngestDLQ">
-                  <DeadLetterQueuePage />
-                </ErrorBoundary>
-              } />
-              <Route path="/ingest/doctype-proposals" element={
-                <ErrorBoundary name="DocTypeProposals">
-                  <DocTypeProposalsPage />
-                </ErrorBoundary>
-              } />
-              <Route path="/ingest/audit" element={
-                <ErrorBoundary name="IngestAudit">
-                  <IngestAuditPage />
                 </ErrorBoundary>
               } />
               <Route path="/chat-demo" element={
