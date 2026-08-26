@@ -4,7 +4,7 @@
 // with colored avatar circles, initials, and typing indicators.
 
 import type { PresenceUser } from '../hooks/usePresence';
-import { identityToColor, identityToInitials } from '../utils/identity';
+import { identityToColor, identityToInitials, presenceColorKey } from '../utils/identity';
 
 // ---------------------------------------------------------------------------
 // Component
@@ -45,8 +45,15 @@ export function PresencePanel({ users, currentClientId }: PresencePanelProps) {
       ) : (
         <div>
           {users.map((user) => {
+            const userId = user.metadata.userId as string | undefined;
+            // Hash the colour off the stable human id, never the per-WS
+            // clientId (audit 2026-08-25 — one human, five colours).
             const color = identityToColor(
-              (user.metadata.email as string | undefined) ?? user.clientId
+              presenceColorKey(
+                userId,
+                user.metadata.displayName as string | undefined,
+                user.clientId,
+              )
             );
             const initials = identityToInitials(
               (user.metadata.displayName as string | undefined) ?? user.clientId.slice(0, 2)

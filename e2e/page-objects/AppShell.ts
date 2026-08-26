@@ -64,10 +64,21 @@ export class AppShell {
 
   /**
    * Returns presence-list user names for the currently-active channel.
-   * Most pages render presence as <PresenceAvatars> from ui-components —
-   * each tile carries a title or aria-label with the user's display name.
+   *
+   * The sidebar roster is the canonical surface: one `presence-row` per
+   * HUMAN (collapsed by userId — see collapseByUser in usePresence.ts), each
+   * carrying `data-presence-name` / `data-presence-user-id`. The older
+   * PresenceAvatars selectors are kept as a fallback for pages that render
+   * the ui-components tile strip instead.
    */
   async getPresenceUsers(): Promise<string[]> {
+    const rows = await this.page
+      .$$eval('[data-testid="presence-row"]', (els) =>
+        els.map((el) => el.getAttribute('data-presence-name') ?? ''),
+      )
+      .catch(() => [] as string[]);
+    if (rows.some(Boolean)) return rows.filter(Boolean);
+
     const tiles = this.page.locator(
       '[data-testid="presence-avatar"], [aria-label*="online"], [data-presence-user]'
     );
@@ -82,6 +93,18 @@ export class AppShell {
       if (label) out.push(label);
     }
     return out;
+  }
+
+  /** Presence rows as {name, userId} — one per human. */
+  async getPresenceRows(): Promise<Array<{ name: string; userId: string }>> {
+    return this.page
+      .$$eval('[data-testid="presence-row"]', (els) =>
+        els.map((el) => ({
+          name: el.getAttribute('data-presence-name') ?? '',
+          userId: el.getAttribute('data-presence-user-id') ?? '',
+        })),
+      )
+      .catch(() => []);
   }
 
   /** Click the dark-mode toggle (aria-label="Toggle dark mode"). */

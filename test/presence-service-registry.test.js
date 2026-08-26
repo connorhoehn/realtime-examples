@@ -247,7 +247,9 @@ describe('PresenceService — _readChannelPresenceFromRegistry', () => {
                     metadata: {
                         roomId: 'room:legacy',
                         metadata: { userId: 'u-1' },
-                        lastHeartbeat: 9999,
+                        // Must be recent: stale registry rows are now filtered
+                        // out of this read (ghost-roster fix 2026-08-25).
+                        lastHeartbeat: Date.now(),
                     },
                 },
             ]),
@@ -258,6 +260,52 @@ describe('PresenceService — _readChannelPresenceFromRegistry', () => {
             clientId: 'c-leg',
             channels: ['room:legacy'],
         });
+        svc.shutdown();
+    });
+
+    test('drops registry rows whose heartbeat is past the stale threshold', () => {
+        // TTL expiry is lazy/best-effort in every store we run on, so the
+        // registry keeps rows for sessions that ended long ago. Serving those
+        // back into the subscribe snapshot is what kept dead identities
+        // "Online" indefinitely (audit 2026-08-25).
+        const svc = makeService({
+            proposeEntity: jest.fn(),
+            getEntitiesByPrefix: jest.fn().mockReturnValue([
+                {
+                    entityId: 'presence:c-fresh',
+                    metadata: {
+                        roomId: 'room:X',
+                        metadata: { userId: 'u-fresh' },
+                        lastHeartbeat: Date.now(),
+                    },
+                },
+                {
+                    entityId: 'presence:c-ghost',
+                    metadata: {
+                        roomId: 'room:X',
+                        metadata: { userId: 'u-ghost' },
+                        // PRESENCE_STALE_THRESHOLD_MS (90s) + slack
+                        lastHeartbeat: Date.now() - 150_000,
+                    },
+                },
+            ]),
+        });
+        const result = svc._readChannelPresenceFromRegistry('room:X');
+        expect(result.map((r) => r.clientId)).toEqual(['c-fresh']);
+        svc.shutdown();
+    });
+
+    test('keeps rows with no usable heartbeat (in-memory sweep is the backstop)', () => {
+        const svc = makeService({
+            proposeEntity: jest.fn(),
+            getEntitiesByPrefix: jest.fn().mockReturnValue([
+                {
+                    entityId: 'presence:c-notime',
+                    metadata: { roomId: 'room:Y', metadata: { userId: 'u-1' } },
+                },
+            ]),
+        });
+        expect(svc._readChannelPresenceFromRegistry('room:Y')).toHaveLength(1);
         svc.shutdown();
     });
 

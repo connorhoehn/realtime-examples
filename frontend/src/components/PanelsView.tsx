@@ -76,10 +76,16 @@ export default function PanelsView({
 }: PanelsViewProps) {
   // Presence + chat ride the library hooks via PresenceBridge / ChatBridge;
   // read them from context instead of prop-drilling from App.
-  const { presenceUsers, currentClientId, setTyping } = usePresenceContext();
+  const { presenceUsers, currentClientId, currentUserId, setTyping } = usePresenceContext();
   const { messages: chatMessages, send: onChatSend } = useChatContext();
+  // Self-check by userId: presence rows are one-per-human now, so the row's
+  // clientId is whichever of that person's sessions won — not necessarily ours.
   const typingUsers = presenceUsers
-    .filter((u) => u.metadata.isTyping === true && u.clientId !== currentClientId)
+    .filter((u) => {
+      if (u.metadata.isTyping !== true) return false;
+      const uid = u.metadata.userId as string | undefined;
+      return uid ? uid !== currentUserId : u.clientId !== currentClientId;
+    })
     .map((u) => (u.metadata.displayName as string | undefined) ?? u.clientId.slice(0, 8));
   return (
     <>

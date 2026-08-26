@@ -12,8 +12,14 @@ import type { PresenceUser, UsePresenceOptions } from '../hooks/usePresence';
 // ---------------------------------------------------------------------------
 
 export interface PresenceContextValue {
+  /** ONE row per human (collapsed by userId). Render people from this. */
   presenceUsers: PresenceUser[];
+  /** Raw per-connection rows, for anything that genuinely needs sessions. */
+  presenceSessions: PresenceUser[];
   currentClientId: string | null;
+  /** Local user's stable id — the correct way to answer "is this row me?"
+   *  now that rows are per-human, not per-connection. */
+  currentUserId: string | null;
   setTyping: (isTyping: boolean) => void;
 }
 
@@ -54,12 +60,14 @@ export function PresenceBridge({
   options: UsePresenceOptions;
   children: ReactNode;
 }) {
-  const { users, setTyping } = usePresence(options);
+  const { users, sessions, setTyping } = usePresence(options);
   return (
     <PresenceContext.Provider
       value={{
         presenceUsers: users,
+        presenceSessions: sessions,
         currentClientId: options.clientId ?? null,
+        currentUserId: options.userId ?? null,
         setTyping,
       }}
     >

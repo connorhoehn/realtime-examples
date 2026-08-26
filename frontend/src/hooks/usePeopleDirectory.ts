@@ -18,6 +18,7 @@ import { useMemo } from 'react';
 import { usePresenceContextOptional } from '../contexts/PresenceContext';
 import { useIdentityContext } from '../contexts/IdentityContext';
 import { DEV_USERS } from '../data/userDirectory';
+import { disambiguateDisplayNames, isEphemeralTestIdentity } from '../utils/identity';
 
 export interface PersonEntry {
   userId: string;
@@ -33,11 +34,14 @@ function normalizeDirectoryId(bareId: string): string {
   return bareId.startsWith('dev-') ? bareId : `dev-${bareId}`;
 }
 
-export function usePeopleDirectory(opts: { includeSelf?: boolean } = {}): PersonEntry[] {
+export function usePeopleDirectory(
+  opts: { includeSelf?: boolean; includeTestIdentities?: boolean } = {},
+): PersonEntry[] {
   const presence = usePresenceContextOptional();
   const identity = useIdentityContext();
   const presenceUsers = presence?.presenceUsers ?? [];
   const selfId = identity.userId;
+  const { includeSelf, includeTestIdentities } = opts;
 
   return useMemo(() => {
     const byId = new Map<string, PersonEntry>();
@@ -45,7 +49,17 @@ export function usePeopleDirectory(opts: { includeSelf?: boolean } = {}): Person
     for (const u of presenceUsers) {
       const userId = u.metadata?.userId as string | undefined;
       if (!userId) continue;
-      if (!opts.includeSelf && userId === selfId) continue;
+      if (!includeSelf && userId === selfId) continue;
+      // Per-run e2e identities are indistinguishable from the real dev user
+      // they impersonate and are dead by the time anyone clicks them. Never
+      // offer them — unless we ARE one (an e2e run must still see its peers).
+      if (
+        !includeTestIdentities &&
+        isEphemeralTestIdentity(userId) &&
+        !(selfId && isEphemeralTestIdentity(selfId))
+      ) {
+        continue;
+      }
       if (byId.has(userId)) continue;
       byId.set(userId, {
         userId,
@@ -57,7 +71,7 @@ export function usePeopleDirectory(opts: { includeSelf?: boolean } = {}): Person
 
     for (const d of DEV_USERS) {
       const userId = normalizeDirectoryId(d.userId);
-      if (!opts.includeSelf && userId === selfId) continue;
+      if (!includeSelf && userId === selfId) continue;
       if (byId.has(userId)) continue;
       byId.set(userId, {
         userId,
@@ -68,10 +82,19 @@ export function usePeopleDirectory(opts: { includeSelf?: boolean } = {}): Person
     }
 
     const all = [...byId.values()];
+
+    // Two genuinely different people can share a display name (the audit found
+    // two indistinguishable "Carol Johnson" rows). Suffix the handle on the
+    // colliding rows only, so a picker never offers a choice you can't make.
+    const labels = disambiguateDisplayNames(all);
+    for (const p of all) {
+      p.displayName = labels.get(p.userId) ?? p.displayName;
+    }
+
     all.sort((a, b) => {
       if (a.online !== b.online) return a.online ? -1 : 1;
       return a.displayName.localeCompare(b.displayName);
     });
     return all;
-  }, [presenceUsers, selfId, opts.includeSelf]);
+  }, [presenceUsers, selfId, includeSelf, includeTestIdentities]);
 }

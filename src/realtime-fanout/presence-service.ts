@@ -333,13 +333,41 @@ class PresenceService extends LibraryPresenceService {
         }
     }
 
+    /**
+     * GHOST-ROSTER FIX (audit 2026-08-25): drop registry rows whose last
+     * heartbeat is older than the stale threshold.
+     *
+     * Shadow-writes carry `ttlMs: PRESENCE_TIMEOUT_MS`, but TTL expiry is
+     * best-effort and lazy in every backing store we run on (DynamoDB deletes
+     * "within 48 hours"; the local substrate does not sweep at all). So the
+     * registry accumulates rows for sessions that ended long ago, and because
+     * this read is unioned into BOTH the subscribe snapshot and
+     * GET /api/presence/channel/:c, a dead session gets served back to every
+     * client that joins — forever. That is how one identity stayed "Online"
+     * for a 45-minute audit with no session open.
+     *
+     * The in-memory sweep already uses this exact threshold
+     * (cleanupStaleClients), so filtering here makes the registry read agree
+     * with it instead of contradicting it.
+     */
+    _isRegistryEntryFresh(lastHeartbeat: unknown, now: number): boolean {
+        const hb = typeof lastHeartbeat === 'number'
+            ? lastHeartbeat
+            : Date.parse(String(lastHeartbeat ?? ''));
+        // No usable timestamp — keep it; the in-memory sweep is the backstop.
+        if (!Number.isFinite(hb)) return true;
+        return now - hb <= this.STALE_THRESHOLD;
+    }
+
     _readChannelPresenceFromRegistry(channel: string): any[] | null {
         if (!this.presenceRegistry || typeof this.presenceRegistry.getEntitiesByPrefix !== 'function') {
             return null;
         }
         try {
             const records = this.presenceRegistry.getEntitiesByPrefix('presence:') || [];
+            const now = Date.now();
             const out: any[] = [];
+            let dropped = 0;
             for (const record of records) {
                 const meta = record.metadata || {};
                 const presence = (meta.presence && typeof meta.presence === 'object')
@@ -347,16 +375,25 @@ class PresenceService extends LibraryPresenceService {
                     : null;
                 if (presence) {
                     if (Array.isArray(presence.channels) && presence.channels.includes(channel)) {
+                        const hb = presence.lastHeartbeat ?? meta.lastHeartbeat ?? record.lastUpdated;
+                        if (!this._isRegistryEntryFresh(hb, now)) { dropped++; continue; }
                         out.push(presence);
                     }
                 } else if (meta.roomId === channel) {
+                    const hb = meta.lastHeartbeat || record.lastUpdated;
+                    if (!this._isRegistryEntryFresh(hb, now)) { dropped++; continue; }
                     out.push({
                         clientId: (record.entityId || '').replace(/^presence:/, ''),
                         metadata: meta.metadata || {},
                         channels: [channel],
-                        lastHeartbeat: meta.lastHeartbeat || record.lastUpdated,
+                        lastHeartbeat: hb,
                     });
                 }
+            }
+            if (dropped > 0) {
+                this.logger.debug(
+                    `presence-service: dropped ${dropped} stale registry entries for ${channel}`,
+                );
             }
             return out;
         } catch (err: any) {

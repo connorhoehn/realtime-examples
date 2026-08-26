@@ -8,7 +8,7 @@ import { useState, useMemo } from 'react';
 import { ConnectionPill } from '@connorhoehn/ui-components/shared';
 import type { ActivityEvent } from '../hooks/useActivityBus';
 import type { DocumentInfo } from '../hooks/useDocuments';
-import { identityToColor, identityToInitials } from '../utils/identity';
+import { identityToColor, identityToInitials, presenceColorKey } from '../utils/identity';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -498,8 +498,11 @@ export function CollapsibleSidebar({
               const isSelf = presenceUserId
                 ? presenceUserId === userId
                 : user.clientId === currentClientId;
+              // Colour is hashed from the STABLE human id, never the per-WS
+              // clientId — otherwise one person renders in a different colour
+              // in every tab-row they own (audit 2026-08-25).
               const color = identityToColor(
-                (user.metadata.email as string | undefined) ?? user.clientId
+                presenceColorKey(presenceUserId, name, user.clientId)
               );
               const initials = identityToInitials(name);
               // The presence service stores Cognito sub as metadata.userId
@@ -519,6 +522,9 @@ export function CollapsibleSidebar({
               return (
                 <div
                   key={user.clientId}
+                  data-testid="presence-row"
+                  data-presence-user-id={presenceUserId ?? ''}
+                  data-presence-name={name}
                   style={{
                     display: 'flex',
                     alignItems: 'center',
