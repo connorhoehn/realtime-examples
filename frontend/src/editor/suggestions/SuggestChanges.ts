@@ -7,7 +7,7 @@
 // of making it. With the mode OFF the editor behaves exactly as it does today;
 // the rewrite is bypassed entirely.
 
-import { Extension } from '@tiptap/core';
+import { Extension, type Editor } from '@tiptap/core';
 
 import {
   applySuggestion,
@@ -38,6 +38,16 @@ export interface SuggestChangesOptions {
   enabled: boolean;
   /** Clock seam, so tests can drive the ten-minute bucketing deterministically. */
   now: () => number;
+  /**
+   * Called with this editor instance on create; the returned function runs on
+   * destroy. This is how a DOCUMENT-level suggestion toggle reaches every
+   * section: a document renders N independent section editors, suggestion
+   * mode lives in each one's ProseMirror plugin state, and the host adapter
+   * (realtime-modules' TiptapEditor) exposes no editor handle. Registering
+   * from inside the extension keeps that coordination here instead of
+   * requiring a new prop on the adapter.
+   */
+  register?: (editor: Editor) => (() => void) | void;
 }
 
 declare module '@tiptap/core' {
@@ -74,6 +84,21 @@ export const SuggestChanges = Extension.create<SuggestChangesOptions>({
 
   addProseMirrorPlugins() {
     return [suggestChanges(this.options.enabled)];
+  },
+
+  onCreate() {
+    const unregister = this.options.register?.(this.editor);
+    if (typeof unregister === 'function') {
+      this.storage.unregister = unregister;
+    }
+  },
+
+  onDestroy() {
+    const unregister = this.storage.unregister as (() => void) | undefined;
+    if (unregister) {
+      unregister();
+      this.storage.unregister = undefined;
+    }
   },
 
   /**

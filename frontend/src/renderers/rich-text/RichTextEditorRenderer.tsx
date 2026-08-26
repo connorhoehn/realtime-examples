@@ -5,6 +5,7 @@
 
 import type { SectionRendererProps } from '../types';
 import { TiptapEditor } from '@connorhoehn/realtime-modules/adapters/tiptap';
+import { useSuggestionModeOptional } from '../../editor/suggestions/SuggestionModeContext';
 
 export default function RichTextEditorRenderer({
   section,
@@ -15,6 +16,10 @@ export default function RichTextEditorRenderer({
   editable,
   onUpdateCursorInfo,
 }: SectionRendererProps) {
+  // Suggestion mode is opt-in: null when no provider is mounted, in which
+  // case this is exactly the editor it has always been.
+  const suggestions = useSuggestionModeOptional();
+
   if (!fragment || !ydoc) {
     return (
       <div style={{ color: '#94a3b8', fontStyle: 'italic', fontSize: 13, padding: '8px 0' }}>
@@ -33,6 +38,9 @@ export default function RichTextEditorRenderer({
       placeholder={section.placeholder ?? 'Write content...'}
       sectionId={section.id}
       onUpdateCursorInfo={onUpdateCursorInfo}
+      // Read only at editor construction (schema-affecting), so the array's
+      // identity is stable per document — see SuggestionModeProvider.
+      {...(suggestions ? { extensions: suggestions.extensions } : {})}
     />
   );
 }
