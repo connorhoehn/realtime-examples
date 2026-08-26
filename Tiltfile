@@ -802,12 +802,16 @@ local_resource(
     env=(
         {'DDB_TABLE_PREFIX': 'gateway_'}
         if SHARED_MODE
-        # Standalone mode: setup script targets the wsg DDB pod via the
-        # unique host-side port-forward (default in the script is :8000,
-        # which collides with sibling projects).
-        else {'DYNAMODB_ENDPOINT': 'http://localhost:' + str(HOST_PORT_DYNAMODB)}
+        # Standalone mode: seed BOTH stores. DynamoDB-local is what the
+        # gateway uses; managed-nosql-store (:18001) is what platform-api
+        # actually reads, since LOCAL_DDB_ENDPOINT wins in aws-clients.ts.
+        # Seeding only the first leaves platform-api on a store with no
+        # tables — the recurring "table/GSI vanished after tilt up" bug.
+        else {'DYNAMODB_ENDPOINTS': 'http://localhost:' + str(HOST_PORT_DYNAMODB)
+                                    + ',http://localhost:' + str(HOST_PORT_MNS)}
     ),
-    resource_deps=[] if SHARED_MODE else ['wsg-realtime-examples-dynamodb'],
+    resource_deps=([] if SHARED_MODE else ['wsg-realtime-examples-dynamodb'])
+                  + (['managed-nosql-store'] if not SHARED_MODE else []),
     labels=['setup'],
 )
 

@@ -6,11 +6,34 @@ set -euo pipefail
 
 sleep 3
 
-# DYNAMODB_ENDPOINT lets the caller (Tilt, CI, an operator) point this
-# script at a non-default host:port — needed when multiple project Tilts
-# share a colima cluster and each project's DDB-local lives on its own
-# host-side port-forward (see Tiltfile HOST_PORT_DYNAMODB).
-DDB_ENDPOINT="${DYNAMODB_ENDPOINT:-http://localhost:8000}"
+# There are TWO DynamoDB-compatible stores in local dev, and tables must
+# exist in BOTH: DynamoDB-local (Tiltfile HOST_PORT_DYNAMODB, :18000) and
+# managed-nosql-store (HOST_PORT_MNS, :18001). platform-api reads MNS —
+# LOCAL_DDB_ENDPOINT wins over DYNAMODB_ENDPOINT in lib/aws-clients.ts —
+# so seeding only :18000 leaves platform-api pointed at a store with no
+# tables. That has bitten this project repeatedly, most recently by
+# dropping a recordings GSI on a fresh `tilt up` while the hand-created
+# one made it look fixed.
+#
+# DYNAMODB_ENDPOINTS (plural) takes a comma-separated list and seeds each
+# in turn. DYNAMODB_ENDPOINT (singular) still works for a caller that
+# genuinely wants one store.
+DDB_ENDPOINTS="${DYNAMODB_ENDPOINTS:-${DYNAMODB_ENDPOINT:-http://localhost:8000}}"
+
+if [[ "${DDB_ENDPOINTS}" == *,* ]]; then
+  IFS=',' read -ra _ddb_eps <<< "${DDB_ENDPOINTS}"
+  for _ddb_ep in "${_ddb_eps[@]}"; do
+    _ddb_ep="$(echo "${_ddb_ep}" | tr -d '[:space:]')"
+    [ -n "${_ddb_ep}" ] || continue
+    echo "=== seeding ${_ddb_ep} ==="
+    # Re-enter with a single endpoint so the table definitions below stay
+    # written once. Unset the plural to avoid recursing forever.
+    DYNAMODB_ENDPOINTS='' DYNAMODB_ENDPOINT="${_ddb_ep}" "$0" "$@"
+  done
+  exit 0
+fi
+
+DDB_ENDPOINT="${DDB_ENDPOINTS}"
 EP="--endpoint-url ${DDB_ENDPOINT} --region us-east-1"
 PREFIX="${DDB_TABLE_PREFIX:-}"
 
