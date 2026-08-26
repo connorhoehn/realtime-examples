@@ -177,7 +177,21 @@ async function openApp(page: Page, theme: string, path = '/pipelines') {
     console.warn('[app-chrome-contrast] pageerror:', err.message);
   });
   await applyTheme(page, theme);
-  await page.goto(path);
+  // The Vite dev server restarts on HMR, so a cold navigation can land on a
+  // socket that is mid-restart (ERR_CONNECTION_RESET / _REFUSED). Retry the
+  // NAVIGATION only — every assertion below still has to pass on its own.
+  let lastErr: unknown;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      await page.goto(path);
+      lastErr = undefined;
+      break;
+    } catch (err) {
+      lastErr = err;
+      await page.waitForTimeout(2000);
+    }
+  }
+  if (lastErr) throw lastErr;
 
   // 1. The theme attribute really is on <html>.
   await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
