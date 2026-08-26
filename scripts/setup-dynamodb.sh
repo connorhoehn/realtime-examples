@@ -270,20 +270,6 @@ ct --table-name "${PREFIX}pipeline-judgment-aggregates" \
    --key-schema AttributeName=aggregateKey,KeyType=HASH \
    --global-secondary-indexes '[{"IndexName":"pipeline-day-index","KeySchema":[{"AttributeName":"pipelineId","KeyType":"HASH"},{"AttributeName":"dayBucket","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}}]'
 
-# Ingest subsystem
-ct --table-name "${PREFIX}ingest-sources" \
-   --attribute-definitions AttributeName=sourceId,AttributeType=S \
-   --key-schema AttributeName=sourceId,KeyType=HASH
-
-ct --table-name "${PREFIX}ingest-items" \
-   --attribute-definitions AttributeName=ingestId,AttributeType=S AttributeName=sourceId,AttributeType=S AttributeName=status,AttributeType=S \
-   --key-schema AttributeName=ingestId,KeyType=HASH \
-   --global-secondary-indexes '[{"IndexName":"sourceId-status-index","KeySchema":[{"AttributeName":"sourceId","KeyType":"HASH"},{"AttributeName":"status","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}}]'
-
-ct --table-name "${PREFIX}ingest-sync-state" \
-   --attribute-definitions AttributeName=sourceId,AttributeType=S AttributeName=filePath,AttributeType=S \
-   --key-schema AttributeName=sourceId,KeyType=HASH AttributeName=filePath,KeyType=RANGE
-
 # Bidirectional sync — write-back event log (Agent F).
 # PK: eventId. status-index supports list-pending / list-failed (oldest first
 # for FIFO retry); documentId-index supports the operator's per-document
@@ -300,37 +286,6 @@ ct --table-name "${PREFIX}pipeline-writeback-conflicts" \
    --attribute-definitions AttributeName=conflictId,AttributeType=S AttributeName=status,AttributeType=S AttributeName=detectedAt,AttributeType=S AttributeName=documentId,AttributeType=S \
    --key-schema AttributeName=conflictId,KeyType=HASH \
    --global-secondary-indexes '[{"IndexName":"status-index","KeySchema":[{"AttributeName":"status","KeyType":"HASH"},{"AttributeName":"detectedAt","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}},{"IndexName":"documentId-index","KeySchema":[{"AttributeName":"documentId","KeyType":"HASH"},{"AttributeName":"detectedAt","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}}]'
-# Mapping engine v2 — per-item audit log. Key = decisionId; GSIs let the UI
-# list decisions per ingest item or per source timeline (newest first via
-# ScanIndexForward=false on the createdAt sort key).
-ct --table-name "${PREFIX}ingest-mapping-decisions" \
-   --attribute-definitions AttributeName=decisionId,AttributeType=S AttributeName=ingestId,AttributeType=S AttributeName=sourceId,AttributeType=S AttributeName=createdAt,AttributeType=S \
-   --key-schema AttributeName=decisionId,KeyType=HASH \
-   --global-secondary-indexes '[{"IndexName":"ingestId-createdAt-index","KeySchema":[{"AttributeName":"ingestId","KeyType":"HASH"},{"AttributeName":"createdAt","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}},{"IndexName":"sourceId-createdAt-index","KeySchema":[{"AttributeName":"sourceId","KeyType":"HASH"},{"AttributeName":"createdAt","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}}]'
-
-# Mapping needs-review queue — one entry per low-confidence item awaiting
-# operator triage. PK ingestId so a re-mapping replaces the previous entry.
-ct --table-name "${PREFIX}ingest-mapping-review-queue" \
-   --attribute-definitions AttributeName=ingestId,AttributeType=S AttributeName=sourceId,AttributeType=S AttributeName=status,AttributeType=S AttributeName=createdAt,AttributeType=S \
-   --key-schema AttributeName=ingestId,KeyType=HASH \
-   --global-secondary-indexes '[{"IndexName":"sourceId-status-index","KeySchema":[{"AttributeName":"sourceId","KeyType":"HASH"},{"AttributeName":"status","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}},{"IndexName":"status-createdAt-index","KeySchema":[{"AttributeName":"status","KeyType":"HASH"},{"AttributeName":"createdAt","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}}]'
-
-# DocType proposal queue — generative-tier output. The signature GSI lets
-# the engine cheaply check "have we already proposed this cluster?".
-ct --table-name "${PREFIX}ingest-doctype-proposals" \
-   --attribute-definitions AttributeName=proposalId,AttributeType=S AttributeName=sourceId,AttributeType=S AttributeName=status,AttributeType=S AttributeName=signature,AttributeType=S \
-   --key-schema AttributeName=proposalId,KeyType=HASH \
-   --global-secondary-indexes '[{"IndexName":"sourceId-status-index","KeySchema":[{"AttributeName":"sourceId","KeyType":"HASH"},{"AttributeName":"status","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}},{"IndexName":"sourceId-signature-index","KeySchema":[{"AttributeName":"sourceId","KeyType":"HASH"},{"AttributeName":"signature","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}}]'
-
-# Audit log — every mapping decision, source change, write-back attempt
-# (hub#2213 — foundation slice for the audit-viewer feature). targetId
-# GSI powers the per-source/per-item timeline; actor GSI powers the
-# "who paused this last Tuesday?" lookup.
-ct --table-name "${PREFIX}ingest-audit" \
-   --attribute-definitions AttributeName=auditId,AttributeType=S AttributeName=targetId,AttributeType=S AttributeName=actor,AttributeType=S AttributeName=createdAt,AttributeType=S \
-   --key-schema AttributeName=auditId,KeyType=HASH \
-   --global-secondary-indexes '[{"IndexName":"targetId-createdAt-index","KeySchema":[{"AttributeName":"targetId","KeyType":"HASH"},{"AttributeName":"createdAt","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}},{"IndexName":"actor-createdAt-index","KeySchema":[{"AttributeName":"actor","KeyType":"HASH"},{"AttributeName":"createdAt","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}}]'
-
 # ── Persistent hangout rooms ──────────────────────────────────────────
 # hangout-rooms — persistent room metadata, partitioned by orgId so a
 # single tenant's room list is one Query. orgId-slug-index resolves the
