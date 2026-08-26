@@ -47,6 +47,7 @@ function runStatusVariant(s: RunStatus):
   | 'success' | 'danger' | 'neutral' | 'info' | 'warning' {
   switch (s) {
     case 'completed':         return 'success';
+    case 'rejected':          return 'danger';
     case 'failed':            return 'danger';
     case 'cancelled':         return 'neutral';
     case 'awaiting_approval': return 'warning';

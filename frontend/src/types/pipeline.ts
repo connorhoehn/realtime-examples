@@ -820,6 +820,12 @@ export type RunStatus =
   | 'awaiting_approval'
   | 'paused_at_breakpoint'
   | 'completed'
+  /**
+   * Terminal: an approval gate on the run was rejected. Distinct from
+   * `completed` on purpose — a rejected run used to be listed as a success,
+   * which made approve and reject look identical in the Runs list.
+   */
+  | 'rejected'
   | 'failed'
   | 'cancelled';
 
@@ -1005,6 +1011,18 @@ export interface TokenUsageByModel {
   tokensOut: number;
 }
 
+/** Why a run ended in `status: 'rejected'`. Mirrors distributed-core. */
+export interface RunRejection {
+  /** Node id of the approval gate that was rejected. */
+  stepId: string;
+  /** Who rejected. `system:timeout` for a `timeoutAction: 'reject'` expiry. */
+  userId: string;
+  /** Free-text reason supplied with the decision, when present. */
+  comment?: string;
+  /** ISO timestamp of the deciding record. */
+  at: string;
+}
+
 export interface PipelineRun {
   id: string;
   pipelineId: string;
@@ -1022,6 +1040,12 @@ export interface PipelineRun {
   /** Accumulated as the run progresses. */
   context: Record<string, unknown>;
   error?: PipelineRunError;
+  /**
+   * Present iff `status === 'rejected'` — which approval gate was rejected,
+   * by whom, when, and why. Populated by the executor and persisted onto the
+   * run row, so the Runs list can explain a rejection without opening the run.
+   */
+  rejection?: RunRejection;
   /** Per-model token usage accumulated during the run. */
   tokenUsage?: Record<string, TokenUsageByModel>;
   /** Estimated total cost in USD for this run. */
@@ -1069,6 +1093,15 @@ export type PipelineEventMap = {
     runId: string;
     durationMs: number;
     at: string;
+    /**
+     * Terminal status the run actually settled on. Absent (⇒ `'completed'`)
+     * on ordinary success; `'rejected'` when an approval gate was rejected.
+     * The event name stays `completed` because the traversal finished without
+     * throwing — only the outcome differs.
+     */
+    status?: 'completed' | 'rejected';
+    /** Present iff `status === 'rejected'`. */
+    rejection?: RunRejection;
   };
   'pipeline.run.failed': {
     runId: string;

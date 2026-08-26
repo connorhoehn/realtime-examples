@@ -249,6 +249,23 @@ export default function RunsTable({
                     Stuck
                   </Chip>
                 )}
+                {/* A rejected run is terminal but NOT a failure — name the
+                    person who rejected it so the list explains itself. */}
+                {r.status === 'rejected' && r.rejection && (
+                  <Chip
+                    tone="danger"
+                    size="xs"
+                    data-testid={`run-rejected-by-${r.id}`}
+                    title={
+                      r.rejection.comment
+                        ? `Rejected by ${r.rejection.userId}: ${r.rejection.comment}`
+                        : `Rejected by ${r.rejection.userId}`
+                    }
+                    style={{ marginLeft: 6 }}
+                  >
+                    by {r.rejection.userId}
+                  </Chip>
+                )}
                 {r.status === 'failed' && r.error?.errorCategory && (
                   <Chip
                     tone={errorCategoryTone(r.error.errorCategory)}

@@ -132,6 +132,7 @@ export interface PipelineRunSummary {
     | 'awaiting_approval'
     | 'paused_at_breakpoint'
     | 'completed'
+    | 'rejected'
     | 'failed'
     | 'cancelled'
     | 'interrupted';

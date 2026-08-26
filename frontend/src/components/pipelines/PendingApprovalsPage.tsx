@@ -317,7 +317,11 @@ function ApprovalCard({ row, onSubmit, onOpenPipeline }: CardProps) {
             >
               {row.pipelineName}
             </button>
-            <div style={styles.runTail}>run #{runIdTail(row.runId)}</div>
+            <div style={styles.runTail}>
+              {row.stepName ? `${row.stepName} · ` : ''}run #{runIdTail(row.runId)}
+              {row.requestedBy ? ` · requested by ${row.requestedBy}` : ''}
+              {row.triggerType ? ` · ${row.triggerType}` : ''}
+            </div>
           </div>
         </div>
         <span style={styles.elapsed}>{formatElapsed(row.requestedAt)}</span>
@@ -344,6 +348,32 @@ function ApprovalCard({ row, onSubmit, onOpenPipeline }: CardProps) {
         </div>
       ) : null}
 
+      {/* What this gate is actually gating: the output of every step wired
+          directly into it, resolved to node NAMES. Without this the approver
+          had nothing but uuids and a banner saying no reviewable output
+          existed. */}
+      {row.upstream && row.upstream.length > 0 ? (
+        <div data-testid={`approval-upstream-${row.runId}`} style={styles.contextSection}>
+          <div style={styles.contextLabel}>Awaiting review</div>
+          {row.upstream.map((step) => (
+            <div key={step.stepId} style={styles.contextItem}>
+              <div style={styles.contextItemLabel}>
+                {step.name} · {step.type}
+                {step.status ? ` · ${step.status}` : ''}
+              </div>
+              {step.output === undefined ||
+              (typeof step.output === 'object' &&
+                step.output !== null &&
+                Object.keys(step.output as Record<string, unknown>).length === 0) ? (
+                <pre style={styles.contextItemValue}>(no output)</pre>
+              ) : (
+                <ReviewValue value={step.output} />
+              )}
+            </div>
+          ))}
+        </div>
+      ) : null}
+
       <div style={styles.contextSection}>
         <div style={styles.contextLabel}>
           {reviewItems.length > 0 ? 'Context' : 'Run details'}
@@ -363,7 +393,9 @@ function ApprovalCard({ row, onSubmit, onOpenPipeline }: CardProps) {
             </div>
             <div style={styles.contextItem}>
               <div style={styles.contextItemLabel}>Step</div>
-              <pre style={styles.contextItemValue}>{row.stepId}</pre>
+              <pre style={styles.contextItemValue}>
+                {row.stepName ? `${row.stepName} (${row.stepId})` : row.stepId}
+              </pre>
             </div>
             <div style={styles.contextItem}>
               <div style={styles.contextItemLabel}>Status</div>
@@ -479,7 +511,12 @@ export default function PendingApprovalsPage() {
         def = loadPipeline(item.pipelineId);
         defCache.set(item.pipelineId, def);
       }
+      // API-supplied name first: it comes from the run's definition SNAPSHOT
+      // and is present for every pipeline. `loadPipeline` only knows pipelines
+      // this browser has opened in the editor, which is why the queue used to
+      // render "Pipeline 4d8bb9fe" for anything built via the API.
       const pipelineName =
+        item.pipelineName ??
         def?.name ??
         (item.pipelineId
           ? `Pipeline ${item.pipelineId.slice(0, 8)}`

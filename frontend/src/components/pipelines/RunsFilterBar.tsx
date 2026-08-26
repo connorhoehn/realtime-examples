@@ -9,6 +9,7 @@ const STATUS_LABEL: Record<StatusKey, string> = {
   running: 'Running',
   paused_at_breakpoint: 'Paused',
   completed: 'Completed',
+  rejected: 'Rejected',
   failed: 'Failed',
   cancelled: 'Cancelled',
 };

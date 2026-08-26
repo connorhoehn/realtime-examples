@@ -56,6 +56,35 @@ export interface PendingApproval {
    * `runContext`; consumed by the approval card's review-context extraction.
    */
   runSteps?: Record<string, { output?: unknown }>;
+  /**
+   * Human-readable pipeline name, from the run's definition snapshot. Without
+   * it the queue can only show a truncated uuid, which is not enough to
+   * decide anything.
+   */
+  pipelineName?: string;
+  /** Label of the approval node itself. */
+  stepName?: string;
+  /** Who triggered the run that is waiting on this decision. */
+  requestedBy?: string;
+  /** How the run was triggered (`manual`, `schedule`, `webhook`, …). */
+  triggerType?: string;
+  /**
+   * Output of the steps feeding directly into this approval gate — the thing
+   * the approver is being asked to judge, resolved to node NAMES rather than
+   * step uuids.
+   */
+  upstream?: UpstreamStepSummary[];
+}
+
+/** One step feeding into an approval gate, as served by the queue endpoint. */
+export interface UpstreamStepSummary {
+  stepId: string;
+  /** Node label, or a humanised node type when the node has no label. */
+  name: string;
+  /** Node type (`llm`, `action`, `transform`, `trigger`, …). */
+  type: string;
+  status?: string;
+  output?: unknown;
 }
 
 export interface PendingApprovalsState {
@@ -118,6 +147,11 @@ interface DashboardPendingApprovalsResponse {
     recordedCount?: number;
     runContext?: Record<string, unknown>;
     runSteps?: Record<string, { output?: unknown }>;
+    pipelineName?: string;
+    stepName?: string;
+    requestedBy?: string;
+    triggerType?: string;
+    upstream?: UpstreamStepSummary[];
   }>;
 }
 
@@ -241,6 +275,14 @@ export function usePendingApprovalsState(): PendingApprovalsState {
               // skip the per-row getPipelineRun fetch when present.
               ...(row.runContext ? { runContext: row.runContext } : {}),
               ...(row.runSteps ? { runSteps: row.runSteps } : {}),
+              // Decidability fields (pipeline/step names, requester, upstream
+              // outputs). All optional — an older API omits them and the card
+              // falls back to ids as before.
+              ...(row.pipelineName ? { pipelineName: row.pipelineName } : {}),
+              ...(row.stepName ? { stepName: row.stepName } : {}),
+              ...(row.requestedBy ? { requestedBy: row.requestedBy } : {}),
+              ...(row.triggerType ? { triggerType: row.triggerType } : {}),
+              ...(row.upstream ? { upstream: row.upstream } : {}),
             };
           }
           setApprovalsMap(next);

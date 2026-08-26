@@ -65,6 +65,8 @@ function statusBadge(s: RunStatus): { style: CSSProperties; label: string } {
   switch (s) {
     case 'completed':
       return { style: chipStyle('success'), label: 'Completed' };
+    case 'rejected':
+      return { style: chipStyle('danger'), label: 'Rejected' };
     case 'failed':
       return { style: chipStyle('danger'), label: 'Failed' };
     case 'cancelled':

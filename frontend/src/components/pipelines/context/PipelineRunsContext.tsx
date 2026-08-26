@@ -555,14 +555,19 @@ export function reduceEvent(
       const ev = payload as PipelineEventMap['pipeline.run.completed'];
       const run = state[ev.runId];
       if (!run) return state;
+      // A rejected approval also arrives on `run.completed` (the traversal
+      // finished without throwing) — honour the terminal status the executor
+      // reports rather than hardcoding success, or the Runs list calls a
+      // rejected run "Completed" until the next refetch.
       return {
         ...state,
         [ev.runId]: {
           ...run,
-          status: 'completed',
+          status: ev.status === 'rejected' ? 'rejected' : 'completed',
           completedAt: ev.at,
           durationMs: ev.durationMs,
           currentStepIds: [],
+          ...(ev.rejection ? { rejection: ev.rejection } : {}),
         },
       };
     }
