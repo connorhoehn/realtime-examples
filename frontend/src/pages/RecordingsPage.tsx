@@ -21,6 +21,8 @@ import { useIdentityContext } from '../contexts/IdentityContext';
 import { useTranscript } from '../hooks/useTranscript';
 import { useComposedUrlRefresh } from '../hooks/useComposedUrlRefresh';
 import { usePlaybackReactions } from '../hooks/usePlaybackReactions';
+import { RecordingMediaNotice } from '../components/recordings/RecordingMediaNotice';
+import { ComposeStatusChip } from '../components/recordings/ComposeStatusChip';
 
 interface RecordingSummary {
   callId: string;
@@ -96,12 +98,6 @@ function formatDuration(totalSec: number): string {
   return `${m}:${String(s % 60).padStart(2, '0')}`;
 }
 
-interface PlaybackResponse {
-  playlistUrl: string;
-  token: string | null;
-  expiresAt: string | null;
-}
-
 const PLATFORM_API_URL =
   (import.meta as any).env?.VITE_PLATFORM_API_URL ?? '/api';
 
@@ -124,8 +120,6 @@ export function RecordingsPage() {
   // short of a full reload. Mirrors the rooms page's Retry pattern.
   const [listReloadTick, setListReloadTick] = useState(0);
   const retryList = useCallback(() => setListReloadTick((t) => t + 1), []);
-  const [playback, setPlayback] = useState<PlaybackResponse | null>(null);
-  const [playbackError, setPlaybackError] = useState<string | null>(null);
   const [currentTimeMs, setCurrentTimeMs] = useState<number | null>(null);
   // The player's OWN duration, once <video> has metadata. The metadata
   // card used to read "Duration: 18s" while the timeline directly above it
@@ -172,77 +166,102 @@ export function RecordingsPage() {
 
   const transcript = useTranscript(selectedId, idToken);
 
+  // A deep-linked recording that is not in the list we fetched.
+  //
+  // Fixing the API's bounded lookup was necessary and not sufficient: this
+  // page derived `selected` purely from `items`, and `items` is one page of
+  // 50. So /recordings/<id> for anything older than the user's 50 most
+  // recent rendered an EMPTY right-hand pane — no player, no error, no
+  // explanation — even after the API started answering 200 for it. The list
+  // is a convenience; the URL is the request, and it deserves an answer of
+  // its own.
+  const [deepLinked, setDeepLinked] = useState<RecordingSummary | null>(null);
+  const [deepLinkError, setDeepLinkError] = useState<string | null>(null);
+  const inList = useMemo(
+    () => items.some((r) => r.recordingId === routeRecordingId),
+    [items, routeRecordingId],
+  );
+  useEffect(() => {
+    // Only once the list has settled, so a normal selection doesn't fire a
+    // redundant detail fetch during the list's own load.
+    if (!idToken || !routeRecordingId || isLoading || inList) {
+      setDeepLinked(null);
+      setDeepLinkError(null);
+      return;
+    }
+    let cancelled = false;
+    fetch(`${PLATFORM_API_URL}/api/recordings/${encodeURIComponent(routeRecordingId)}`, {
+      headers: { Authorization: `Bearer ${idToken}` },
+    })
+      .then(async (res) => {
+        if (!res.ok) throw new Error(res.status === 404 ? 'not-found' : `HTTP ${res.status}`);
+        return (await res.json()) as RecordingSummary;
+      })
+      .then((d) => { if (!cancelled) { setDeepLinked(d); setDeepLinkError(null); } })
+      .catch((e: unknown) => {
+        if (cancelled) return;
+        setDeepLinked(null);
+        setDeepLinkError(e instanceof Error ? e.message : String(e));
+      });
+    return () => { cancelled = true; };
+  }, [idToken, routeRecordingId, isLoading, inList]);
+
   const selected = useMemo(
-    () => items.find((r) => r.recordingId === selectedId) ?? null,
-    [items, selectedId],
+    () => items.find((r) => r.recordingId === selectedId) ?? deepLinked,
+    [items, selectedId, deepLinked],
   );
   // Captured in-call reactions, offset-mapped for replay over the player.
   const playbackReactions = usePlaybackReactions(selected, idToken);
 
-  // Playback token + URL fetch (initial mount + playback-token expiry info)
-  useEffect(() => {
-    if (!idToken || !selected) {
-      setPlayback(null);
-      return;
-    }
-    let cancelled = false;
-    setPlaybackError(null);
-    fetch(
-      `${PLATFORM_API_URL}/api/recordings/${selected.recordingId}/playback-token`,
-      {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${idToken}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({}),
-      },
-    )
-      .then(async (res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return (await res.json()) as PlaybackResponse;
-      })
-      .then((data) => {
-        if (cancelled) return;
-        setPlayback(data);
-      })
-      .catch((e: any) => {
-        if (cancelled) return;
-        setPlaybackError(e?.message ?? String(e));
-      });
-    return () => { cancelled = true; };
-  }, [idToken, selected]);
-
-  // Auto-refresh the composed URL on error or every 30 minutes.
-  // `useComposedUrlRefresh` re-POSTs to playback-token to re-derive a
-  // fresh URL from the live cluster config, handling both presigned-URL
-  // TTL expiry and cluster-hostname rotation without any user action.
+  // One request for the playback state, not two.
+  //
+  // This page used to POST /playback-token itself AND mount
+  // `useComposedUrlRefresh`, which POSTs the same endpoint — two identical
+  // requests per selection, whose answers could disagree. The hook is now
+  // the single source: it re-derives the URL from live cluster config
+  // (handling presigned-URL expiry and hostname rotation), and carries the
+  // media state that decides whether there is anything to show at all.
   const {
     resolvedUrl: refreshedComposedUrl,
     isRefreshing: isUrlRefreshing,
     refreshError: urlRefreshError,
     refresh: triggerUrlRefresh,
+    mediaState,
+    composeStatus,
+    expiresAt: playbackExpiresAt,
+    gaveUpWaiting,
+    notePlaybackFailure,
+    isRetryingPlayback,
+    playbackFailed,
   } = useComposedUrlRefresh({
     recordingId: selected?.recordingId ?? null,
     idToken,
   });
 
-  // The active playback URL: prefer the auto-refreshed resolved URL
-  // (which is always fresh from the cluster), then fall back to the
-  // playback-token response, then the static composedUrl from the list
-  // row (which may be stale if the cluster hostname has rotated).
-  const activePlaybackUrl =
-    refreshedComposedUrl ?? playback?.playlistUrl ?? selected?.composedUrl ?? null;
+  // Prefer the freshly resolved URL; fall back to the list row's stored
+  // composedUrl only while the first resolution is in flight.
+  const activePlaybackUrl = refreshedComposedUrl ?? selected?.composedUrl ?? null;
 
-  // Handler passed to <RecordingPlayer onError>. Triggers an immediate
-  // URL re-resolution so the next <video src> assignment carries a fresh
-  // URL rather than retrying the expired/403-ing one.
+  // A <video> error is no longer proof of anything permanent. LVS composes
+  // in the background, so there is a real window where the file has not
+  // landed yet and a 404 just means "early". The hook retries on a doubling
+  // backoff and only calls it a failure once that budget is spent.
   const onVideoError = useCallback(
     (_err: Error) => {
-      triggerUrlRefresh();
+      notePlaybackFailure();
     },
-    [triggerUrlRefresh],
+    [notePlaybackFailure],
   );
+
+  // What the media area should show. `playable` earns the player; the other
+  // states earn an explanation. While a retry is pending we say "still
+  // processing" rather than "broken", because that is what it usually is.
+  const shownMediaState = playbackFailed
+    ? 'unavailable'
+    : isRetryingPlayback
+      ? 'processing'
+      : mediaState;
+  const showPlayer = shownMediaState === 'playable' && activePlaybackUrl;
 
   const onSelect = useCallback(
     (id: string) => {
@@ -417,25 +436,57 @@ export function RecordingsPage() {
         <main className="flex-1 min-w-0 overflow-y-auto p-6 flex flex-col gap-4">
           {selected ? (
             <>
-              <div className="relative">
-                <RecordingPlayer
-                  // Prefer the auto-refreshed URL from useComposedUrlRefresh
-                  // (re-derived on mount + every 30 min + on <video> error),
-                  // then the playback-token response, then the static list-row
-                  // composedUrl (may be stale after cluster hostname rotation).
-                  playlistUrl={activePlaybackUrl}
-                  autoPlay
-                  onLoadedMetadata={onLoadedMetadata}
-                  onTimeUpdate={(t) => setCurrentTimeMs(t * 1000)}
-                  onError={onVideoError}
-                />
-                {playbackReactions.length > 0 && (
-                  <PlaybackReactionsLayer
-                    reactions={playbackReactions}
-                    currentTimeMs={currentTimeMs ?? 0}
+              {/* The player only gets mounted when there is something for it
+                  to play. Handing it a URL regardless — which is what the
+                  API's `?? 'composed.mp4'` fallback made unavoidable — is how
+                  "still processing", "nothing was ever recorded" and a real
+                  decode failure all arrived on screen as "Playback error." */}
+              {showPlayer ? (
+                <div className="relative">
+                  <RecordingPlayer
+                    playlistUrl={activePlaybackUrl}
+                    autoPlay
+                    onLoadedMetadata={onLoadedMetadata}
+                    onTimeUpdate={(t) => setCurrentTimeMs(t * 1000)}
+                    onError={onVideoError}
                   />
-                )}
-              </div>
+                  {playbackReactions.length > 0 && (
+                    <PlaybackReactionsLayer
+                      reactions={playbackReactions}
+                      currentTimeMs={currentTimeMs ?? 0}
+                    />
+                  )}
+                </div>
+              ) : (
+                <div className="rounded-lg border border-[var(--color-border)]">
+                  <RecordingMediaNotice
+                    mediaState={shownMediaState}
+                    composeStatus={composeStatus}
+                    // Only a spent retry budget counts as a failure. Anything
+                    // short of that is still "give it a moment".
+                    playbackFailed={playbackFailed}
+                    requestError={urlRefreshError}
+                    onRetry={triggerUrlRefresh}
+                    isRetrying={isUrlRefreshing}
+                  />
+                  {gaveUpWaiting && shownMediaState === 'processing' && (
+                    <div
+                      className="px-4 pb-4 text-center text-xs text-[var(--color-text-secondary)]"
+                      data-testid="recording-compose-gave-up"
+                    >
+                      We&apos;ve stopped checking automatically — this is taking
+                      longer than compose usually does.{' '}
+                      <button
+                        type="button"
+                        onClick={triggerUrlRefresh}
+                        className="underline text-[var(--color-accent)]"
+                      >
+                        Check again
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
               <div className="rounded-lg border border-[var(--color-border)] bg-black/20 px-4 py-3 text-sm flex flex-col gap-2">
                 <div className="flex items-center gap-2 flex-wrap">
                   {selected.lobbyName?.startsWith('dm:') && (
@@ -446,11 +497,12 @@ export function RecordingsPage() {
                   {selected.lobbyName?.startsWith('room:') && (
                     <Chip tone="info" size="sm">Room</Chip>
                   )}
-                  {selected.composedUrl && (
-                    <Chip tone="success" size="sm" title="Composed grid playback">
-                      Composed
-                    </Chip>
-                  )}
+                  {/* Was a green "Composed" chip gated on `composedUrl`,
+                      which the LVS webhook never populates — so it was
+                      permanently absent and its absence meant nothing. The
+                      real state has six values and four of them are the
+                      difference between "wait" and "never". */}
+                  <ComposeStatusChip status={composeStatus} />
                   <span className="font-medium ml-1">
                     {labelFor(selected)}
                   </span>
@@ -504,19 +556,19 @@ export function RecordingsPage() {
                       Refreshing URL…
                     </div>
                   )}
-                  {!isUrlRefreshing && playback?.expiresAt && (
+                  {!isUrlRefreshing && playbackExpiresAt && (
                     <div className="ml-auto text-xs text-[var(--color-text-secondary)]">
                       URL refreshes every 30 min
                     </div>
                   )}
                 </div>
-                {urlRefreshError && (
+                {/* Only shown alongside a working player — when there is no
+                    player, RecordingMediaNotice has already said this, with
+                    a retry, in the space the video would have filled. */}
+                {urlRefreshError && showPlayer && (
                   <div className="mt-1 text-amber-400 text-xs" data-testid="url-refresh-error">
                     URL refresh failed: {urlRefreshError} — retrying on next error
                   </div>
-                )}
-                {playbackError && (
-                  <div className="mt-1 text-red-400 text-xs">{playbackError}</div>
                 )}
               </div>
               <SummaryPanel
@@ -533,7 +585,18 @@ export function RecordingsPage() {
             </>
           ) : (
             <div className="flex-1 flex items-center justify-center text-[var(--color-text-secondary)] text-sm">
-              {isLoading ? 'Loading…' : 'Select a recording from the list to play it back.'}
+              {isLoading
+                ? 'Loading…'
+                : deepLinkError === 'not-found'
+                  // The URL named a recording that does not exist, or one
+                  // this account was not part of. Both answer 404 on
+                  // purpose — see the recording:read policy.
+                  ? 'That recording doesn’t exist, or you weren’t in that call.'
+                  : deepLinkError
+                    ? `Couldn’t open that recording: ${deepLinkError}`
+                    : routeRecordingId
+                      ? 'Opening that recording…'
+                      : 'Select a recording from the list to play it back.'}
             </div>
           )}
         </main>

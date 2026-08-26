@@ -1,10 +1,23 @@
 // useTranscript — fetches transcript JSON + summary markdown for a
 // recording, polling while the worker is still processing.
 //
+// This used to poll forever. The 202 said `status: 'pending'` and nothing
+// else, so the only move available was to ask again — and since a job that
+// nothing ever picked up stays 'pending' indefinitely, "ask again" ran until
+// the tab closed. Six identical requests were observed for one recording
+// whose transcript does not exist and never will.
+//
+// The server now answers the question that was missing: `terminal` (will
+// this answer ever change?) and `retryAfterMs` (how long to wait). The
+// schedule lives with the service that knows the job's timing rather than
+// being guessed at here. This hook also keeps its own ceiling on attempts,
+// so a server that forgets to set `terminal` still can't produce an
+// unbounded poll from this page.
+//
 // API contract:
 //   GET /api/recordings/:id/transcript
 //     200 application/json — TranscriptDoc (when ready)
-//     202 application/json — { status, error, generatedAt } (in flight)
+//     202 application/json — { status, terminal, retryAfterMs, error, … }
 //     404                  — not opted into / not authorized
 //
 //   GET /api/recordings/:id/summary
@@ -34,19 +47,36 @@ export interface UseTranscriptResult {
   summaryMarkdown: string | null;
   errorMessage: string | null;
   refresh: () => void;
+  /** True once we have stopped asking. `refresh` still works. */
+  stoppedPolling: boolean;
 }
 
 const PLATFORM_API_URL =
   (import.meta as any).env?.VITE_PLATFORM_API_URL ?? '/api';
 
-const POLL_MS = 5_000;
+/** Fallback wait when the server sends no `retryAfterMs`. */
+const DEFAULT_POLL_MS = 5_000;
+
+/**
+ * Our own ceiling on attempts, independent of the server's `terminal` flag.
+ * Belt and braces: the server deciding when to stop is the right design, but
+ * this page should not be capable of an unbounded poll even if that flag
+ * goes missing.
+ */
+const MAX_POLLS = 20;
 
 async function fetchTranscript(
   recordingId: string,
   token: string,
 ): Promise<
   | { kind: 'ready'; doc: TranscriptDoc }
-  | { kind: 'inflight'; status: TranscriptStatus; error: string | null }
+  | {
+      kind: 'inflight';
+      status: TranscriptStatus;
+      error: string | null;
+      terminal: boolean;
+      retryAfterMs: number;
+    }
   | { kind: 'idle' }
 > {
   const r = await fetch(
@@ -56,10 +86,24 @@ async function fetchTranscript(
   if (r.status === 404) return { kind: 'idle' };
   if (r.status === 202) {
     const body = await r.json().catch(() => ({}));
+    // 'stalled' means nothing ever picked the job up — as opposed to
+    // 'failed', where a worker ran and gave up. The panels only know
+    // 'failed', so both land there, but the message below keeps them apart
+    // for whoever has to go and look.
+    const stalled = body.status === 'stalled';
     return {
       kind: 'inflight',
-      status: (body.status ?? 'processing') as TranscriptStatus,
-      error: body.error ?? null,
+      status: (stalled ? 'failed' : body.status ?? 'processing') as TranscriptStatus,
+      error: stalled
+        ? 'No transcript ever arrived for this recording. The job was queued '
+          + 'but nothing picked it up, so it is not on its way — the '
+          + 'transcription worker was most likely not running.'
+        : body.error ?? null,
+      terminal: body.terminal === true,
+      retryAfterMs:
+        typeof body.retryAfterMs === 'number' && body.retryAfterMs > 0
+          ? body.retryAfterMs
+          : DEFAULT_POLL_MS,
     };
   }
   if (!r.ok) throw new Error(`transcript fetch ${r.status}`);
@@ -86,8 +130,24 @@ export function useTranscript(
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const pollHandleRef = useRef<number | null>(null);
   const [pulse, setPulse] = useState(0);
+  const [polls, setPolls] = useState(0);
+  const [stoppedPolling, setStoppedPolling] = useState(false);
+  // Read inside the effect without making the effect depend on it — the
+  // count must not itself trigger a fetch, or it becomes the loop.
+  const pollsRef = useRef(polls);
+  pollsRef.current = polls;
 
-  const refresh = useCallback(() => setPulse((n) => n + 1), []);
+  const refresh = useCallback(() => {
+    setPolls(0);
+    setStoppedPolling(false);
+    setPulse((n) => n + 1);
+  }, []);
+
+  // A new recording is a fresh budget.
+  useEffect(() => {
+    setPolls(0);
+    setStoppedPolling(false);
+  }, [recordingId]);
 
   useEffect(() => {
     if (!recordingId || !token) {
@@ -113,13 +173,23 @@ export function useTranscript(
         if (t.kind === 'inflight') {
           setStatus(t.status);
           setErrorMessage(t.error);
-          // Schedule the next poll. While in flight we don't have a
-          // transcript yet, but the summary call would 404/202 too so
-          // we skip it.
           if (pollHandleRef.current != null) {
             clearTimeout(pollHandleRef.current);
+            pollHandleRef.current = null;
           }
-          pollHandleRef.current = window.setTimeout(refresh, POLL_MS);
+          // Stop when the server says the answer will not change, or when
+          // we have asked enough times. Either way we stop — the previous
+          // version had neither condition and so had no way to stop at all.
+          if (t.terminal || pollsRef.current + 1 >= MAX_POLLS) {
+            setStoppedPolling(true);
+            return;
+          }
+          // Not `refresh` — that resets the budget, which would make the
+          // schedule below its own perpetual-motion machine.
+          pollHandleRef.current = window.setTimeout(() => {
+            setPolls((n) => n + 1);
+            setPulse((n) => n + 1);
+          }, t.retryAfterMs);
           return;
         }
         // Ready — load both transcript + summary in parallel.
@@ -146,5 +216,5 @@ export function useTranscript(
     };
   }, [recordingId, token, pulse, refresh]);
 
-  return { status, segments, summaryMarkdown, errorMessage, refresh };
+  return { status, segments, summaryMarkdown, errorMessage, refresh, stoppedPolling };
 }

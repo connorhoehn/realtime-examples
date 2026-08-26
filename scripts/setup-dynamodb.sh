@@ -118,9 +118,26 @@ ct --table-name "${PREFIX}call-session-bindings" \
 #   tracks[] (R2 — per-peer raw track URLs, present when >=2 producers).
 # Legacy rows without composedUrl/tracks remain valid — FE falls through
 # to the LVS DVR playlist for playback when composedUrl is missing.
+#
+# GSI `recordingId-index` (PK recordingId) exists because every recording
+# URL in the app carries only a recordingId, and the primary key cannot
+# point-get on that. Without it the id-only routes listed the caller's
+# first 100 fan-out rows and scanned them, so anyone past 100 recordings
+# got a 404 on a recording that exists. See
+# platform-api/src/repositories/CallRecordingRepository.ts.
 ct --table-name "${PREFIX}video-call-recordings" \
    --attribute-definitions AttributeName=callId,AttributeType=S AttributeName=recordingId,AttributeType=S \
-   --key-schema AttributeName=callId,KeyType=HASH AttributeName=recordingId,KeyType=RANGE
+   --key-schema AttributeName=callId,KeyType=HASH AttributeName=recordingId,KeyType=RANGE \
+   --global-secondary-indexes '[{"IndexName":"recordingId-index","KeySchema":[{"AttributeName":"recordingId","KeyType":"HASH"}],"Projection":{"ProjectionType":"ALL"}}]'
+
+# `ct` swallows the "table already exists" error, which means a table
+# created before the index existed would never gain it. Add it explicitly;
+# this is a no-op (and a swallowed error) once the index is present.
+aws dynamodb update-table $EP \
+  --table-name "${PREFIX}video-call-recordings" \
+  --attribute-definitions AttributeName=recordingId,AttributeType=S \
+  --global-secondary-index-updates '[{"Create":{"IndexName":"recordingId-index","KeySchema":[{"AttributeName":"recordingId","KeyType":"HASH"}],"Projection":{"ProjectionType":"ALL"}}}]' \
+  >/dev/null 2>&1 || true
 
 # Call recording participants — reverse-index for "list my recordings" view.
 # Fan-out write: one row per participant per recording.

@@ -37,9 +37,44 @@ import { PLATFORM_API_URL } from '../utils/platformApi';
 /** How often to proactively re-fetch the URL (30 minutes). */
 export const REFRESH_INTERVAL_MS = 30 * 60 * 1000;
 
+/**
+ * While compose is still running there IS no URL yet, so the 30-minute
+ * timer is the wrong cadence — someone watching a "still putting this
+ * together" panel wants it to turn into a video without reloading. Poll
+ * faster, but for a bounded number of tries: an unbounded fast poll is how
+ * the transcript endpoint ended up serving six identical requests for a
+ * file that was never coming.
+ */
+export const PROCESSING_POLL_MS = 20_000;
+export const MAX_PROCESSING_POLLS = 15; // ≈5 minutes, then stop and say so.
+
+/**
+ * A 404 on the composed file is no longer proof that it will never exist.
+ *
+ * LVS now composes solo calls too, and it re-drives stranded jobs on boot,
+ * which means there is a real few-second window between a recording card
+ * appearing and `composed.mp4` landing on disk. Before that change every
+ * 404 was permanent and hard-failing was defensible; now some 404s are just
+ * early. Retry on a doubling backoff — 1s, 2s, 4s, 8s, 16s — and only after
+ * the budget is spent conclude that the file is not coming.
+ */
+export const MAX_PLAYBACK_RETRIES = 5;
+const playbackRetryDelayMs = (attempt: number): number => 1000 * 2 ** attempt;
+
+export type ComposeStatus = 'queued' | 'running' | 'ok' | 'degraded' | 'failed' | 'skipped';
+export type RecordingMediaState = 'playable' | 'processing' | 'unavailable';
+
 export interface ComposedUrlResponse {
   composedUrl: string | null;
   playlistUrl: string | null;
+  /**
+   * What the API could establish about this recording's media. Absent when
+   * talking to an older platform-api — treated as 'playable' in that case,
+   * which is the pre-existing behaviour and no worse than it was.
+   */
+  mediaState: RecordingMediaState;
+  composeStatus?: ComposeStatus;
+  expiresAt: string | null;
 }
 
 export interface UseComposedUrlRefreshOptions {
@@ -60,6 +95,27 @@ export interface UseComposedUrlRefreshResult {
   refreshError: string | null;
   /** Call this to trigger an immediate refresh (e.g. from <video onError>). */
   refresh: () => void;
+  /** Whether there is anything to play, and if not, whether that's temporary. */
+  mediaState: RecordingMediaState;
+  /** LVS's own word for what its compose job did. */
+  composeStatus?: ComposeStatus;
+  /** Playback-token expiry, when one was minted. */
+  expiresAt: string | null;
+  /**
+   * True once we've watched a compose job for MAX_PROCESSING_POLLS without
+   * it finishing. Auto-polling has stopped; `refresh` still works, so the
+   * UI can offer a manual check rather than silently going quiet.
+   */
+  gaveUpWaiting: boolean;
+  /** Tell the hook the <video> element failed on the URL it was given. */
+  notePlaybackFailure: () => void;
+  /** A retry is scheduled — the file may simply not have landed yet. */
+  isRetryingPlayback: boolean;
+  /**
+   * The retry budget is spent. NOW it is a real playback failure: we named
+   * a file, handed over its URL, retried, and it still would not play.
+   */
+  playbackFailed: boolean;
 }
 
 async function fetchPlaybackToken(
@@ -79,9 +135,23 @@ async function fetchPlaybackToken(
   );
   if (!res.ok) throw new Error(`playback-token: HTTP ${res.status}`);
   const body = (await res.json()) as Record<string, unknown>;
+  const composedUrl = typeof body.composedUrl === 'string' ? body.composedUrl : null;
+  const playlistUrl = typeof body.playlistUrl === 'string' ? body.playlistUrl : null;
+  const mediaState =
+    body.mediaState === 'processing' || body.mediaState === 'unavailable'
+      ? body.mediaState
+      // No mediaState on the response means an older platform-api, which
+      // always returned a URL. Trust the URL if there is one; if there
+      // isn't, there is by definition nothing to play.
+      : (composedUrl ?? playlistUrl) ? 'playable' : 'unavailable';
   return {
-    composedUrl: typeof body.composedUrl === 'string' ? body.composedUrl : null,
-    playlistUrl: typeof body.playlistUrl === 'string' ? body.playlistUrl : null,
+    composedUrl,
+    playlistUrl,
+    mediaState,
+    composeStatus: typeof body.composeStatus === 'string'
+      ? (body.composeStatus as ComposeStatus)
+      : undefined,
+    expiresAt: typeof body.expiresAt === 'string' ? body.expiresAt : null,
   };
 }
 
@@ -93,6 +163,11 @@ export function useComposedUrlRefresh({
   const [resolvedUrl, setResolvedUrl] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [refreshError, setRefreshError] = useState<string | null>(null);
+  const [mediaState, setMediaState] = useState<RecordingMediaState>('playable');
+  const [composeStatus, setComposeStatus] = useState<ComposeStatus | undefined>();
+  const [expiresAt, setExpiresAt] = useState<string | null>(null);
+  const [processingPolls, setProcessingPolls] = useState(0);
+  const [playbackAttempts, setPlaybackAttempts] = useState(0);
 
   // pulse increments to trigger a re-fetch. Starts at 0 so the initial
   // mount fires on the first useEffect run.
@@ -102,7 +177,23 @@ export function useComposedUrlRefresh({
   const pulseRef = useRef(pulse);
   pulseRef.current = pulse;
 
-  const refresh = useCallback(() => setPulse((n) => n + 1), []);
+  // A user-initiated retry buys a fresh budget on both counters — they
+  // asked, so they get a real attempt rather than an instant "still no".
+  const refresh = useCallback(() => {
+    setProcessingPolls(0);
+    setPlaybackAttempts(0);
+    setPulse((n) => n + 1);
+  }, []);
+
+  /**
+   * The <video> element could not play the URL. Counts against the retry
+   * budget; the scheduling effect below decides whether to try again.
+   * Deliberately does NOT call `refresh`, which would reset the budget and
+   * turn a persistently broken file into an infinite retry loop.
+   */
+  const notePlaybackFailure = useCallback(() => {
+    setPlaybackAttempts((n) => n + 1);
+  }, []);
 
   useEffect(() => {
     if (!recordingId || !idToken) {
@@ -118,6 +209,9 @@ export function useComposedUrlRefresh({
       .then((data) => {
         if (cancelled) return;
         setResolvedUrl(data.composedUrl ?? data.playlistUrl ?? null);
+        setMediaState(data.mediaState);
+        setComposeStatus(data.composeStatus);
+        setExpiresAt(data.expiresAt);
         setRefreshError(null);
       })
       .catch((err: unknown) => {
@@ -136,6 +230,16 @@ export function useComposedUrlRefresh({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [recordingId, idToken, pulse]);
 
+  // A new selection is a fresh budget. Without this reset a recording
+  // selected after a broken one would inherit its exhausted retry count and
+  // be declared unplayable before it was ever tried.
+  useEffect(() => {
+    setProcessingPolls(0);
+    setPlaybackAttempts(0);
+    setMediaState('playable');
+    setComposeStatus(undefined);
+  }, [recordingId]);
+
   // Periodic refresh timer. Resets whenever recordingId/idToken/interval changes.
   useEffect(() => {
     if (!recordingId || !idToken) return;
@@ -143,5 +247,49 @@ export function useComposedUrlRefresh({
     return () => window.clearInterval(timer);
   }, [recordingId, idToken, refreshIntervalMs]);
 
-  return { resolvedUrl, isRefreshing, refreshError, refresh };
+  // Fast, BOUNDED poll while compose is still running.
+  //
+  // Compose finishing genuinely takes a few seconds, and a panel that says
+  // "still putting this together" should turn into a video by itself. But
+  // "poll until it works" is the transcript endpoint's bug, so this poll
+  // has a budget: MAX_PROCESSING_POLLS tries, then it stops and the UI
+  // offers a manual check instead of quietly spinning forever.
+  const gaveUpWaiting = processingPolls >= MAX_PROCESSING_POLLS;
+  useEffect(() => {
+    if (!recordingId || !idToken) return;
+    if (mediaState !== 'processing' || gaveUpWaiting) return;
+    const t = window.setTimeout(() => {
+      setProcessingPolls((n) => n + 1);
+      setPulse((n) => n + 1);
+    }, PROCESSING_POLL_MS);
+    return () => window.clearTimeout(t);
+  }, [recordingId, idToken, mediaState, gaveUpWaiting, processingPolls]);
+
+  // Bounded playback retry. Each failure re-resolves the URL after a
+  // doubling delay, on the theory that the file may simply not have landed
+  // yet; once the budget is spent we stop and let the UI say so.
+  const playbackFailed = playbackAttempts > MAX_PLAYBACK_RETRIES;
+  const isRetryingPlayback = playbackAttempts > 0 && !playbackFailed;
+  useEffect(() => {
+    if (!isRetryingPlayback) return;
+    const t = window.setTimeout(
+      () => setPulse((n) => n + 1),
+      playbackRetryDelayMs(playbackAttempts - 1),
+    );
+    return () => window.clearTimeout(t);
+  }, [isRetryingPlayback, playbackAttempts]);
+
+  return {
+    resolvedUrl,
+    isRefreshing,
+    refreshError,
+    refresh,
+    mediaState,
+    composeStatus,
+    expiresAt,
+    gaveUpWaiting,
+    notePlaybackFailure,
+    isRetryingPlayback,
+    playbackFailed,
+  };
 }
