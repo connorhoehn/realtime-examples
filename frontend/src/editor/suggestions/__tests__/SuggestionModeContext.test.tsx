@@ -37,9 +37,13 @@ function Probe() {
 }
 
 /** The `register` callback the extension would call, pulled off the built
- *  extension so the test exercises the REAL wiring, not a parallel copy. */
-function registerVia(editor: Editor): () => void {
-  const ext = ctx!.extensions[0] as unknown as {
+ *  extension so the test exercises the REAL wiring, not a parallel copy.
+ *
+ *  Extensions are per-section now, because an AI proposal names ONE section and
+ *  something has to be able to reach that section's editor. So the section id a
+ *  test registers under is the id it must later look the editor up by. */
+function registerVia(sectionId: string, editor: Editor): () => void {
+  const ext = ctx!.extensionsFor(sectionId)[0] as unknown as {
     options: { register: (e: Editor) => (() => void) | void };
   };
   return (ext.options.register(editor) ?? (() => {})) as () => void;
@@ -60,7 +64,7 @@ describe('SuggestionModeProvider', () => {
     setup();
     const a = makeEditor();
     const b = makeEditor();
-    act(() => { registerVia(a); registerVia(b); });
+    act(() => { registerVia('sec-a', a); registerVia('sec-b', b); });
 
     act(() => ctx!.setEnabled(true));
     expect(a.calls).toContainEqual(['setSuggestionMode', true]);
@@ -74,13 +78,13 @@ describe('SuggestionModeProvider', () => {
   it('brings a LATE-mounting section up in the current mode', () => {
     setup();
     const early = makeEditor();
-    act(() => { registerVia(early); });
+    act(() => { registerVia('sec-early', early); });
     act(() => ctx!.setEnabled(true));
 
     // A section added after the mode was switched on: without this, edits in
     // the new section would land as direct changes while the rest tracked.
     const late = makeEditor();
-    act(() => { registerVia(late); });
+    act(() => { registerVia('sec-late', late); });
     expect(late.calls).toEqual([['setSuggestionMode', true]]);
   });
 
@@ -88,7 +92,7 @@ describe('SuggestionModeProvider', () => {
     setup();
     const gone = makeEditor();
     let unregister!: () => void;
-    act(() => { unregister = registerVia(gone); });
+    act(() => { unregister = registerVia('sec-gone', gone); });
     act(() => { unregister(); });
 
     act(() => ctx!.setEnabled(true));
@@ -99,7 +103,7 @@ describe('SuggestionModeProvider', () => {
     setup();
     const live = makeEditor();
     const dead = makeEditor();
-    act(() => { registerVia(live); registerVia(dead); });
+    act(() => { registerVia('sec-live', live); registerVia('sec-dead', dead); });
     (dead as unknown as { isDestroyed: boolean }).isDestroyed = true;
 
     expect(() => act(() => ctx!.setEnabled(true))).not.toThrow();
@@ -111,7 +115,7 @@ describe('SuggestionModeProvider', () => {
     setup();
     const a = makeEditor();
     const b = makeEditor();
-    act(() => { registerVia(a); registerVia(b); });
+    act(() => { registerVia('sec-a', a); registerVia('sec-b', b); });
 
     act(() => ctx!.acceptAll());
     act(() => ctx!.rejectAll());
@@ -121,13 +125,55 @@ describe('SuggestionModeProvider', () => {
     }
   });
 
-  it('keeps the extension array identity stable across a mode flip', () => {
+  it('keeps a section\'s extension array identity stable across a mode flip', () => {
     setup();
-    const before = ctx!.extensions;
+    const before = ctx!.extensionsFor('sec-a');
     act(() => ctx!.setEnabled(true));
     // Schema-affecting extensions are read only at construction; a new array
     // per flip would be silently ignored and invites a rebuild-the-editor fix.
-    expect(ctx!.extensions).toBe(before);
+    expect(ctx!.extensionsFor('sec-a')).toBe(before);
+  });
+
+  it('gives each section its OWN extension array', () => {
+    setup();
+    // Sharing one array between sections is what made the old Set<Editor>
+    // untargetable: every editor registered through the same callback, so
+    // nothing recorded which one held which section.
+    expect(ctx!.extensionsFor('sec-a')).not.toBe(ctx!.extensionsFor('sec-b'));
+  });
+
+  it('hands back the editor for a named section, and null for one that is not mounted', () => {
+    setup();
+    const a = makeEditor();
+    act(() => { registerVia('sec-a', a); });
+
+    expect(ctx!.editorFor('sec-a')).toBe(a);
+    // A collapsed, virtualised or read-only section genuinely has no editor;
+    // callers must handle that rather than assume the document is materialised.
+    expect(ctx!.editorFor('sec-b')).toBeNull();
+    expect(ctx!.registeredSections()).toEqual(['sec-a']);
+  });
+
+  it('treats a destroyed editor as absent rather than handing out a dead handle', () => {
+    setup();
+    const a = makeEditor();
+    act(() => { registerVia('sec-a', a); });
+    (a as unknown as { isDestroyed: boolean }).isDestroyed = true;
+    expect(ctx!.editorFor('sec-a')).toBeNull();
+  });
+
+  it('a remount does not strand the section on the stale editor', () => {
+    setup();
+    const first = makeEditor();
+    const second = makeEditor();
+    let unregisterFirst!: () => void;
+    act(() => { unregisterFirst = registerVia('sec-a', first); });
+    // React can construct the replacement before the old one's destroy hook
+    // runs. An unconditional delete here would drop the LIVE editor and leave
+    // the section permanently unreachable.
+    act(() => { registerVia('sec-a', second); });
+    act(() => { unregisterFirst(); });
+    expect(ctx!.editorFor('sec-a')).toBe(second);
   });
 
   it('is null without a provider — suggestion mode is opt-in', () => {
