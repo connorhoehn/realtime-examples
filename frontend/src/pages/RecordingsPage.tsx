@@ -16,7 +16,7 @@ import {
   PlaybackReactionsLayer,
   type RecordingListItem,
 } from '@connorhoehn/ui-components/video';
-import { Avatar, Chip, PageHeader } from '@connorhoehn/ui-components';
+import { Chip, PageHeader, PresenceAvatars } from '@connorhoehn/ui-components';
 import { useIdentityContext } from '../contexts/IdentityContext';
 import { useTranscript } from '../hooks/useTranscript';
 import { useComposedUrlRefresh } from '../hooks/useComposedUrlRefresh';
@@ -27,6 +27,10 @@ interface RecordingSummary {
   recordingId: string;
   startedAt: string;
   endedAt: string;
+  /** Length of the recorded MEDIA — the number the player's own timeline
+   *  shows. Used to be the SFU channel-session lifetime, which overstated
+   *  every recording (median +10.2s) and contradicted the player sitting
+   *  directly above it. */
   durationMs: number;
   channelArn: string;
   lobbyName: string;
@@ -37,14 +41,44 @@ interface RecordingSummary {
    *  recordings (FE falls back to the LVS playback-token playlist). */
   composedUrl?: string;
   /** R2 — denormalized from the fan-out row so we can render participant
-   *  chips without a join back to the primary table. */
+   *  chips without a join back to the primary table. Distinct PEOPLE,
+   *  not sessions: rejoins used to each append an entry, which is how one
+   *  2-person DM channel rendered 2, 3, 4, 5, 6 and 7 👥 in one evening. */
   participantCount?: number;
+  /** Denormalized identities from the fan-out row. `displayName` is the
+   *  whole point — without it the UI fell back to splitting raw userIds
+   *  out of the `dm:` lobby string and rendered "dev-e2e-bob-uo0cpk". */
+  participants?: Array<{ userId: string; displayName?: string }>;
+}
+
+/** One row's people, as `{ id, name }`, names preferred over raw ids. */
+interface RecordingPerson {
+  id: string;
+  name: string;
 }
 
 /**
- * `dm:userA:userB` → ['userA', 'userB']. Used to render avatar chips
- * for DM recordings without re-fetching session metadata. Returns []
- * for non-DM lobbies (room:, doc:, global, etc.).
+ * Who was in this recording, as displayable people.
+ *
+ * The API's `participants[]` is authoritative and carries display names.
+ * The `dm:` lobby string is the LAST resort — it only ever held raw
+ * userIds, so using it when names were available (which is what this page
+ * did) is how "DM · dev-bob & dev-hank" and `dev-e2e-bob-uo0cpk` chips
+ * reached the screen.
+ */
+function peopleOf(r: RecordingSummary | null): RecordingPerson[] {
+  if (!r) return [];
+  const named = (r.participants ?? []).filter((p) => p?.userId);
+  if (named.length > 0) {
+    return named.map((p) => ({ id: p.userId, name: p.displayName || p.userId }));
+  }
+  return deriveDmParticipantIds(r.lobbyName).map((id) => ({ id, name: id }));
+}
+
+/**
+ * `dm:userA:userB` → ['userA', 'userB']. Fallback only, for rows written
+ * before the API denormalized identities onto the fan-out index. Returns
+ * [] for non-DM lobbies (room:, doc:, global, etc.).
  */
 function deriveDmParticipantIds(lobbyName: string): string[] {
   if (!lobbyName || !lobbyName.startsWith('dm:')) return [];
@@ -52,6 +86,14 @@ function deriveDmParticipantIds(lobbyName: string): string[] {
     .slice(3)
     .split(':')
     .filter((s) => s.length > 0);
+}
+
+/** `m:ss` above a minute, `Ns` below — matches the player's own timeline. */
+function formatDuration(totalSec: number): string {
+  const s = Math.max(0, Math.round(totalSec));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  return `${m}:${String(s % 60).padStart(2, '0')}`;
 }
 
 interface PlaybackResponse {
@@ -85,6 +127,12 @@ export function RecordingsPage() {
   const [playback, setPlayback] = useState<PlaybackResponse | null>(null);
   const [playbackError, setPlaybackError] = useState<string | null>(null);
   const [currentTimeMs, setCurrentTimeMs] = useState<number | null>(null);
+  // The player's OWN duration, once <video> has metadata. The metadata
+  // card used to read "Duration: 18s" while the timeline directly above it
+  // read 0:08 / 0:08 — one screen contradicting itself. The server-side
+  // number is now media-derived and close, but the loaded file is the last
+  // word on its own length, so prefer it whenever we have it.
+  const [playedDurationSec, setPlayedDurationSec] = useState<number | null>(null);
 
   // List fetch
   useEffect(() => {
@@ -203,6 +251,28 @@ export function RecordingsPage() {
     [navigate],
   );
 
+  // Reset the player-reported duration whenever the selection changes, so
+  // a newly selected recording can never inherit the previous one's length.
+  useEffect(() => {
+    setPlayedDurationSec(null);
+  }, [selectedId]);
+
+  const onLoadedMetadata = useCallback((durationSec: number) => {
+    // Live/unbounded streams report Infinity; a not-yet-parsed moov
+    // reports NaN. Neither is a duration — keep the server's number.
+    if (Number.isFinite(durationSec) && durationSec > 0) {
+      setPlayedDurationSec(durationSec);
+    }
+  }, []);
+
+  const selectedPeople = useMemo(() => peopleOf(selected), [selected]);
+
+  // What the metadata card renders. Player truth wins; the server's
+  // media-derived duration covers the window before metadata loads and the
+  // case where playback never starts.
+  const displayedDurationSec =
+    playedDurationSec ?? (selected ? selected.durationMs / 1000 : null);
+
   // Dedup by recordingId. The fan-out table writes one row per participant,
   // and a multi-party call produces multiple participant-index rows that all
   // point at the same recordingId — listByUser would return duplicates for
@@ -224,16 +294,21 @@ export function RecordingsPage() {
   };
 
   /**
-   * Friendly label for the list row. DMs get "DM · userA & userB" so the
-   * row is recognisable at a glance; rooms get "#slug"; everything else
-   * (doc:, global hangouts) shows the raw lobby name.
+   * Friendly label for the list row. DMs get "DM · Bob Martinez & Hank
+   * Hill" — display names when the API knows them, raw ids only when it
+   * doesn't; rooms get "#slug"; everything else (doc:, global hangouts)
+   * shows the raw lobby name.
    */
-  const labelFor = (lobbyName: string): string => {
+  const labelFor = (r: RecordingSummary): string => {
+    const lobbyName = r.lobbyName;
     if (!lobbyName) return '—';
     if (lobbyName.startsWith('dm:')) {
-      const ids = deriveDmParticipantIds(lobbyName);
-      if (ids.length === 2) return `DM · ${ids[0]} & ${ids[1]}`;
-      if (ids.length > 0) return `DM · ${ids.length} people`;
+      const names = peopleOf(r).map((p) => p.name);
+      if (names.length === 2) return `DM · ${names[0]} & ${names[1]}`;
+      // "1 person", not "1 people" — a ghost row with a single known
+      // participant used to render "DM · 1 people".
+      if (names.length === 1) return `DM · ${names[0]}`;
+      if (names.length > 2) return `DM · ${names.length} people`;
       return 'DM';
     }
     if (lobbyName.startsWith('room:')) return `#${lobbyName.slice(5)}`;
@@ -248,7 +323,7 @@ export function RecordingsPage() {
       startIso: r.startedAt,
       endIso: r.endedAt,
       durationSec: Math.max(0, Math.floor(r.durationMs / 1000)),
-      label: labelFor(r.lobbyName),
+      label: labelFor(r),
       thumbnailUrl: resolveThumbUrl(r.thumbnailUrl),
       participantCount: r.participantCount,
     }));
@@ -350,6 +425,7 @@ export function RecordingsPage() {
                   // composedUrl (may be stale after cluster hostname rotation).
                   playlistUrl={activePlaybackUrl}
                   autoPlay
+                  onLoadedMetadata={onLoadedMetadata}
                   onTimeUpdate={(t) => setCurrentTimeMs(t * 1000)}
                   onError={onVideoError}
                 />
@@ -376,26 +452,26 @@ export function RecordingsPage() {
                     </Chip>
                   )}
                   <span className="font-medium ml-1">
-                    {labelFor(selected.lobbyName)}
+                    {labelFor(selected)}
                   </span>
                 </div>
-                {/* Participant avatar strip. DM recordings derive IDs from
-                    the lobby name (no extra fetch); room/global recordings
-                    fall back to just rendering a count chip. */}
+                {/* Participant strip. Names come from the API's
+                    `participants[]`; the `dm:` lobby split is only a
+                    fallback for rows that predate the denormalization. */}
                 {(() => {
-                  const dmIds = deriveDmParticipantIds(selected.lobbyName);
-                  if (dmIds.length > 0) {
+                  if (selectedPeople.length > 0) {
                     return (
                       <div
                         className="flex items-center gap-2 flex-wrap"
                         data-testid="recording-participants"
                       >
-                        {dmIds.map((id) => (
-                          <div key={id} className="flex items-center gap-1.5">
-                            <Avatar name={id} size={20} />
-                            <span className="text-xs text-[var(--color-text-secondary)]">{id}</span>
-                          </div>
-                        ))}
+                        <PresenceAvatars
+                          users={selectedPeople.map((p) => ({ id: p.id, name: p.name }))}
+                          size={20}
+                        />
+                        <span className="text-xs text-[var(--color-text-secondary)]">
+                          {selectedPeople.map((p) => p.name).join(', ')}
+                        </span>
                       </div>
                     );
                   }
@@ -417,8 +493,10 @@ export function RecordingsPage() {
                   </div>
                   <div>
                     <span className="text-[var(--color-text-secondary)]">Duration: </span>
-                    <span className="font-medium">
-                      {Math.floor(selected.durationMs / 1000)}s
+                    <span className="font-medium" data-testid="recording-duration">
+                      {displayedDurationSec == null
+                        ? '—'
+                        : formatDuration(displayedDurationSec)}
                     </span>
                   </div>
                   {isUrlRefreshing && (
