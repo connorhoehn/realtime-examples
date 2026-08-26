@@ -27,6 +27,7 @@ import { useToast } from '../components/shared/ToastProvider';
 import { useRoomsSubscription, type UseRoomsSubscriptionResult } from '../hooks/useRoomsSubscription';
 import { PLATFORM_API_URL } from '../utils/platformApi';
 import { HangoutOverlay } from '../components/hangout/HangoutOverlay';
+import { CallEndedNotice, type CallEndedNoticeInfo } from '../components/hangout/CallEndedNotice';
 import { IncomingCallToast } from '../components/hangout/IncomingCallToast';
 import { ResumeCallController } from '../components/hangout/ResumeCallController';
 import { ActiveCallDiscoveryController } from '../components/hangout/ActiveCallDiscoveryController';
@@ -135,7 +136,7 @@ const HangoutInternalContext = createContext<HangoutInternalValue | null>(null);
 
 export function HangoutDomainProvider({ children }: { children: ReactNode }) {
   const { onMessage, sendMessage } = useWebSocketContext();
-  const { userId, idToken } = useIdentityContext();
+  const { userId, idToken, displayName: myDisplayName } = useIdentityContext();
   const { toast } = useToast();
 
   const [hangout, setHangout] = useState<HangoutState>({
@@ -447,6 +448,30 @@ export function HangoutDomainProvider({ children }: { children: ReactNode }) {
     });
   }, [onMessage, sendMessage]);
 
+  // ── Knock-to-join (2026-08-25 consent model) ───────────────────────
+  //
+  // The UX audit: clicking 📞 on someone already in a call dropped you
+  // straight into their private `dm:` conversation in ~2s — no ring, no
+  // knock, no consent, and nobody in the call was told. That is the one
+  // behaviour no mainstream product allows, so the shape here follows
+  // the conventional one:
+  //
+  //   • `room:` and the shared `global-hangout` lobby are OPEN. They are
+  //     advertised, anyone may walk in, and everyone inside gets a
+  //     "<name> joined the call" receipt. No knock — a knock on an open
+  //     door is friction for its own sake.
+  //   • a `dm:` lobby is PRIVATE. If you are not one of its named
+  //     parties you must ASK, and somebody inside must let you in
+  //     (Meet/Teams "ask to join" — deliberately not Zoom's waiting room
+  //     with a host role, which we have no concept of).
+  //   • a `dm:` lobby you ARE a party to is yours; walk back in.
+  //
+  // A knock rides the existing `invite` verb with `knock: true` (the
+  // gateway's action vocabulary is closed and lives in a published
+  // library — adding a verb would be a two-repo release for no
+  // behavioural gain). Admission is an `invite` with `admit: true`.
+  const knockRef = useRef<{ callId: string; lobbyName: string; name: string } | null>(null);
+
   const callUser = useCallback((targetUserId: string, targetName: string) => {
     // Both ends compute the same deterministic lobby name so
     // findOrCreate puts them in the same SFU channel.
@@ -455,6 +480,33 @@ export function HangoutDomainProvider({ children }: { children: ReactNode }) {
     const ringFresh = () => {
       const lobbyName = `dm:${[me, targetUserId].sort().join(':')}`;
       openHangout(lobbyName, [targetUserId], [targetName]);
+    };
+    const knock = (lobbyName: string) => {
+      const callId = `knock-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      // Ask everyone we know to be in that lobby, not just the person
+      // whose row was clicked — any participant can let you in, and the
+      // clicked user may be the one who is away from their keyboard.
+      const occupants: string[] = [];
+      for (const [uid, call] of inCallUserIds) {
+        if (call.lobbyName === lobbyName && uid !== me) occupants.push(uid);
+      }
+      knockRef.current = { callId, lobbyName, name: targetName };
+      try {
+        sendMessage({
+          service: 'call',
+          action: 'invite',
+          callId,
+          callerId: me,
+          callerName: myDisplayName || 'Someone',
+          lobbyName,
+          targetUserIds: occupants.length > 0 ? occupants : [targetUserId],
+          knock: true,
+        });
+      } catch { /* fire-and-forget */ }
+      toast(`Asked to join ${targetName}'s call — waiting to be let in`, {
+        type: 'info',
+        durationMs: 6000,
+      });
     };
     // W10 — if the target is already in a call, jump into
     // THEIR lobby instead of computing a fresh dm: one.
@@ -469,7 +521,16 @@ export function HangoutDomainProvider({ children }: { children: ReactNode }) {
     if (inCall && inCall.lobbyName) {
       void verifyLobbyActive(inCall.lobbyName).then((live) => {
         if (live) {
-          openHangout(inCall.lobbyName, [], [], false, true /* isJoiner */);
+          const lobby = inCall.lobbyName;
+          const isPrivate = lobby.startsWith('dm:');
+          // `dm:<sorted userIds>` — we're a party to it if our id is one
+          // of the segments.
+          const iAmAParty = isPrivate && lobby.split(':').slice(1).includes(me);
+          if (isPrivate && !iAmAParty) {
+            knock(lobby);
+            return;
+          }
+          openHangout(lobby, [], [], false, true /* isJoiner */);
           return;
         }
         console.info('[HangoutDomain] stale in-call entry for', targetUserId, '— ringing instead');
@@ -486,7 +547,21 @@ export function HangoutDomainProvider({ children }: { children: ReactNode }) {
       return;
     }
     ringFresh();
-  }, [userId, inCallUserIds, openHangout, verifyLobbyActive]);
+  }, [userId, inCallUserIds, openHangout, verifyLobbyActive, sendMessage, toast, myDisplayName]);
+
+  // A knock we sent was refused. Without this the requester waits
+  // forever on a "waiting to be let in" toast that never resolves.
+  useEffect(() => {
+    const unregister = onMessage((msg) => {
+      const m = msg as unknown as { type?: string; action?: string; data?: Record<string, unknown> };
+      if (m.type !== 'call' || m.action !== 'declined') return;
+      const pending = knockRef.current;
+      if (!pending || m.data?.callId !== pending.callId) return;
+      knockRef.current = null;
+      toast(`${pending.name} declined your request to join`, { type: 'info' });
+    });
+    return unregister;
+  }, [onMessage, toast]);
 
   const callUsers = useCallback((targets: Array<{ userId: string; displayName: string }>) => {
     // Group call from the multi-select pill. Deterministic lobby
@@ -554,7 +629,7 @@ export function HangoutDomainOverlays() {
   if (!internal) throw new Error('HangoutDomainOverlays must be used within <HangoutDomainProvider>');
   const { hangout, closeHangout, openHangout } = internal;
   const { sendMessage, onMessage, connectionState } = useWebSocketContext();
-  const { userId, idToken } = useIdentityContext();
+  const { userId, idToken, displayName: myDisplayName } = useIdentityContext();
   const { toast } = useToast();
   // UX audit 2026-08-24 (finding 2) — presence metadata is the app's
   // displayName source of truth. Both the resume dialog and the
@@ -572,8 +647,28 @@ export function HangoutDomainOverlays() {
     return (uid: string): string | null => byUserId.get(uid) ?? null;
   }, [presenceUsers]);
 
+  // ── Call lifecycle feedback (2026-08-25) ───────────────────────────
+  // A call now ends visibly. `endedNotice` outlives the overlay (which
+  // has unmounted by then), and departures/arrivals get a toast so a
+  // tile appearing or vanishing is never the only signal.
+  const [endedNotice, setEndedNotice] = useState<CallEndedNoticeInfo | null>(null);
+  const dismissEndedNotice = useCallback(() => setEndedNotice(null), []);
+
+  // "Leave the call I'm in, properly" — bumped by the busy toast's
+  // Switch. See HangoutOverlayProps.leaveSignal.
+  const [leaveSignal, setLeaveSignal] = useState(0);
+  const switchToCall = useCallback((lobbyName: string) => {
+    setLeaveSignal((n) => n + 1);
+    // Let the leave frames flush and the LVS session release before the
+    // next one starts negotiating; two live sessions in one tab fight
+    // over the camera.
+    setTimeout(() => openHangout(lobbyName, [], [], false, true /* isJoiner */), 600);
+  }, [openHangout]);
+
   return (
     <>
+      <CallEndedNotice notice={endedNotice} onDismiss={dismissEndedNotice} />
+
       {/* Free-floating hangout widget — survives route changes because it's
           mounted at the AppLayout level. lobbyName + targetUserId vary per
           trigger: header button = global broadcast; sidebar 📞 = direct DM;
@@ -595,6 +690,22 @@ export function HangoutDomainOverlays() {
         isJoiner={hangout.isJoiner}
         onCalleeNoAnswer={(label) => toast(`${label || 'They'} didn't answer`, { type: 'info' })}
         onCalleeDeclined={(label) => toast(`${label || 'They'} declined`, { type: 'info' })}
+        leaveSignal={leaveSignal}
+        onPeerLeft={({ name, reason }) => {
+          // 'hung-up' is a decision; anything else may be a refresh, and
+          // the gateway holds the call open through its rejoin grace —
+          // so say "disconnected", not "left".
+          toast(
+            reason === 'hung-up'
+              ? `${name} left the call`
+              : `${name} disconnected`,
+            { type: 'info' },
+          );
+        }}
+        onPeerJoined={(name) => toast(`${name} joined the call`, { type: 'info' })}
+        onCallTerminated={({ name, reason }) =>
+          setEndedNotice({ name, reason, key: Date.now() })
+        }
         onSessionError={(msg) => {
           // Friendlier wording for the common case.
           const friendly = msg.includes('getUserMedia')
@@ -612,7 +723,17 @@ export function HangoutDomainOverlays() {
         onMessage={onMessage}
         sendMessage={sendMessage}
         localUserId={userId}
+        localDisplayName={myDisplayName}
         onJoin={(lobbyName) => openHangout(lobbyName, [] /* we're joining, not calling */, [], false, true /* isJoiner */)}
+        inCall={hangout.open}
+        onSwitch={switchToCall}
+        onAdmitted={(lobbyName) => {
+          toast('You were let in', { type: 'success' });
+          openHangout(lobbyName, [], [], false, true /* isJoiner */);
+        }}
+        onMissed={(callerName) =>
+          toast(`Missed call from ${callerName}`, { type: 'info', durationMs: 8000 })
+        }
       />
 
       {/* Resume-call-on-refresh dialog. Hook fetches GET /api/calls/active on

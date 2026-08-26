@@ -25,6 +25,23 @@ export interface IncomingCallToastProps {
    * channel as the caller, regardless of whether it's a broadcast hangout
    * or a direct DM). */
   onJoin: (lobbyName: string) => void;
+  /** True while the user is already in a call. Turns a targeted invite
+   *  into the BUSY variant: no ringtone, distinct chrome, and Switch /
+   *  Decline instead of Join. Before this the second invite rendered as
+   *  an ordinary toast whose Join button did nothing at all — the user
+   *  stayed in the old call and the new caller was never told. */
+  inCall?: boolean;
+  /** "Drop the call I'm in and take this one." Parent leaves the current
+   *  call properly (so the people in it are told) and then opens the new
+   *  lobby. Required for the busy variant's Switch button to be honest. */
+  onSwitch?: (lobbyName: string) => void;
+  /** Someone admitted a knock we sent — join their lobby immediately. */
+  onAdmitted?: (lobbyName: string) => void;
+  /** A ring aged out unanswered — parent leaves a missed-call trace. */
+  onMissed?: (callerName: string) => void;
+  /** Our own display name — stamped on the admit-invite so the knocker's
+   *  "you were let in by X" copy isn't a raw user id. */
+  localDisplayName?: string;
 }
 
 /**
@@ -156,8 +173,62 @@ function startRingtone(): () => void {
   };
 }
 
-export function IncomingCallToast({ onMessage, sendMessage, localUserId, onJoin }: IncomingCallToastProps) {
-  const { current, dismiss, accept } = useIncomingCalls({ onMessage, localUserId });
+export function IncomingCallToast({
+  onMessage,
+  sendMessage,
+  localUserId,
+  onJoin,
+  inCall = false,
+  onSwitch,
+  onAdmitted,
+  onMissed,
+  localDisplayName,
+}: IncomingCallToastProps) {
+  const handleAdmitted = useCallback(
+    (info: { lobbyName: string }) => { if (info.lobbyName) onAdmitted?.(info.lobbyName); },
+    [onAdmitted],
+  );
+  const handleExpired = useCallback(
+    (call: { callerName: string; targeted: boolean; kind: string }) => {
+      if (call.targeted && call.kind === 'invite') onMissed?.(call.callerName);
+    },
+    [onMissed],
+  );
+  const { current, dismiss, accept } = useIncomingCalls({
+    onMessage,
+    localUserId,
+    onAdmitted: handleAdmitted,
+    onExpired: handleExpired,
+  });
+
+  // A knock is a request to be let in, not a phone call — and a second
+  // call arriving while you're mid-conversation must not blast a
+  // ringtone over it. Both render as quiet, visually distinct toasts.
+  const isKnock = current?.kind === 'knock';
+  const isBusyInvite = !!current && current.kind === 'invite' && current.targeted && inCall;
+
+  // BUSY signal (2026-08-25). The caller had no way to know their callee
+  // was mid-call: the "Calling…" pill just counted. Answer the moment
+  // the toast renders so the caller's pill can say so — this is
+  // deliberately NOT a decline; the callee may still Switch.
+  const busySignalledRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!isBusyInvite || !current) return;
+    if (busySignalledRef.current === current.callId) return;
+    busySignalledRef.current = current.callId;
+    try {
+      sendMessage({
+        service: 'call',
+        action: 'user-status',
+        callId: current.callId,
+        callerId: localUserId,
+        userId: localUserId,
+        lobbyName: current.lobbyName,
+        status: 'busy',
+        targetUserIds: [current.callerId],
+      });
+    } catch { /* fire-and-forget */ }
+  }, [isBusyInvite, current, sendMessage, localUserId]);
 
   // Audible ring: only for targeted invites (broadcast/ambient is silent —
   // would be a notification nightmare in a busy channel). Loops while
@@ -171,6 +242,8 @@ export function IncomingCallToast({ onMessage, sendMessage, localUserId, onJoin 
       stopRingRef.current = null;
     }
     if (!current || !current.targeted) return;
+    // Knocks and busy-variant invites are silent by design (see above).
+    if (isKnock || isBusyInvite) return;
     // Accessibility: skip the audible cue if the user has reduced-motion on.
     if (prefersReducedMotion()) return;
     stopRingRef.current = startRingtone();
@@ -182,7 +255,7 @@ export function IncomingCallToast({ onMessage, sendMessage, localUserId, onJoin 
     };
     // We key on callId (not the whole object) so re-render-induced object
     // identity changes don't restart the ringtone.
-  }, [current?.callId, current?.targeted]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [current?.callId, current?.targeted, isKnock, isBusyInvite]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleDismiss = useCallback(() => {
     // Notify the caller — but only for targeted invites where someone is
@@ -207,6 +280,131 @@ export function IncomingCallToast({ onMessage, sendMessage, localUserId, onJoin 
 
   if (!current) return null;
 
+  // ── Knock: "<name> wants to join this call" ─────────────────────────
+  // Deliberately NOT the CallStartedBanner. A knock must not look like
+  // an incoming call: you are not being called, you are being asked for
+  // permission, and the answer verbs are Admit / Decline. Same reason
+  // the button colours differ — the UX audit's core complaint was two
+  // different actions wearing identical chrome.
+  if (isKnock) {
+    return (
+      <div
+        data-testid="incoming-call-toast"
+        data-call-id={current.callId}
+        data-caller-id={current.callerId}
+        data-targeted="true"
+        data-kind="knock"
+        className="fixed right-4 top-4 z-[10000] max-w-[360px]"
+      >
+        <div
+          data-testid="knock-request-toast"
+          className="bg-white border border-border border-l-[3px] border-l-warning rounded-lg px-4 py-3 shadow-md min-w-[260px] flex flex-col gap-2"
+        >
+          <span className="text-sm text-text-primary leading-[1.35]">
+            <strong className="font-semibold">{current.callerName}</strong> wants to join this call
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              data-testid="knock-admit"
+              onClick={() => {
+                try {
+                  // Admission IS an invite — same verb, `admit: true` so
+                  // the knocker's client joins straight through instead
+                  // of rendering a phantom "X is calling you".
+                  sendMessage({
+                    service: 'call',
+                    action: 'invite',
+                    callId: `admit-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+                    callerId: localUserId,
+                    callerName: localDisplayName || 'Someone',
+                    lobbyName: current.lobbyName,
+                    targetUserIds: [current.callerId],
+                    admit: true,
+                  });
+                } catch { /* fire-and-forget */ }
+                accept();
+              }}
+              className="text-[13px] font-semibold cursor-pointer px-3 py-1.5 rounded-md border-none bg-transparent text-info"
+            >
+              Admit
+            </button>
+            <button
+              type="button"
+              data-testid="knock-decline"
+              onClick={handleDismiss}
+              className="text-[13px] font-medium cursor-pointer px-3 py-1.5 rounded-md border-none bg-transparent text-text-tertiary"
+            >
+              Decline
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ── Busy: a second call arriving while you're already in one ────────
+  // The old behaviour was an ordinary "X is calling" toast whose Join
+  // button silently did nothing. Either the button works or it isn't
+  // there; Switch works (the parent leaves the current call first), and
+  // Decline tells the caller why.
+  if (isBusyInvite) {
+    return (
+      <div
+        data-testid="incoming-call-toast"
+        data-call-id={current.callId}
+        data-caller-id={current.callerId}
+        data-targeted="true"
+        data-kind="busy"
+        className="fixed right-4 top-4 z-[10000] max-w-[360px]"
+      >
+        <div
+          data-testid="busy-invite-toast"
+          className="bg-white border border-border border-l-[3px] border-l-warning rounded-lg px-4 py-3 shadow-md min-w-[260px] flex flex-col gap-2"
+        >
+          <span className="text-sm text-text-primary leading-[1.35]">
+            <strong className="font-semibold">{current.callerName}</strong> is calling
+          </span>
+          <span className="text-xs text-text-secondary leading-[1.35]">
+            You're already in a call. Switching will leave it.
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              data-testid="busy-invite-switch"
+              onClick={() => {
+                try {
+                  sendMessage({
+                    service: 'call',
+                    action: 'accepted',
+                    callId: current.callId,
+                    callerId: localUserId,
+                    targetUserIds: [current.callerId],
+                    lobbyName: current.lobbyName,
+                  });
+                } catch { /* fire-and-forget */ }
+                const lobby = current.lobbyName;
+                accept();
+                onSwitch?.(lobby);
+              }}
+              className="text-[13px] font-semibold cursor-pointer px-3 py-1.5 rounded-md border-none bg-transparent text-info"
+            >
+              Switch to this call
+            </button>
+            <button
+              type="button"
+              data-testid="busy-invite-decline"
+              onClick={handleDismiss}
+              className="text-[13px] font-medium cursor-pointer px-3 py-1.5 rounded-md border-none bg-transparent text-text-tertiary"
+            >
+              Decline
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
       // Shared testid kept for spec compat; the inner wrapper carries a
@@ -217,6 +415,7 @@ export function IncomingCallToast({ onMessage, sendMessage, localUserId, onJoin 
       data-call-id={current.callId}
       data-caller-id={current.callerId}
       data-targeted={current.targeted ? 'true' : 'false'}
+      data-kind="invite"
       className="fixed right-4 top-4 z-[10000] max-w-[360px]"
     >
       <div

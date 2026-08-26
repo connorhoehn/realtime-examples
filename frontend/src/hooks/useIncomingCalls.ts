@@ -16,6 +16,14 @@ export interface IncomingCall {
   /** True when the invite specifically targeted this user (vs an ambient
    * broadcast). Drives the banner copy ("calling you" vs "started a call"). */
   targeted: boolean;
+  /** 'invite' — somebody is calling you into a lobby you're not in.
+   *  'knock'  — somebody OUTSIDE a call you're already in is asking to be
+   *             let in (2026-08-25 consent model). Same `invite` verb on
+   *             the wire (the gateway's action vocabulary is fixed), with
+   *             `knock: true` in the payload; the UI and the answer are
+   *             completely different, so the distinction is modelled here
+   *             rather than left to the toast to sniff. */
+  kind: 'invite' | 'knock';
   receivedAt: number;
 }
 
@@ -26,6 +34,15 @@ export interface UseIncomingCallsOptions {
   localUserId: string | null;
   /** Auto-expire incoming calls older than this (ms). Default 60s. */
   ttlMs?: number;
+  /** Fired when a pending invite silently ages out — the callee never
+   *  answered. Lets the consumer leave a "Missed call from X" trace
+   *  instead of the ring just evaporating (UX audit: "no missed-call
+   *  record on either side"). */
+  onExpired?: (call: IncomingCall) => void;
+  /** Fired when somebody ADMITS a knock we sent: an `invite` carrying
+   *  `admit: true`. Never queued as a ring — the user already asked to
+   *  join, so making them answer a phone call would be absurd. */
+  onAdmitted?: (info: { callId: string; lobbyName: string; callerId: string; callerName: string }) => void;
 }
 
 export interface UseIncomingCallsReturn {
@@ -41,7 +58,15 @@ export function useIncomingCalls({
   onMessage,
   localUserId,
   ttlMs = 60_000,
+  onExpired,
+  onAdmitted,
 }: UseIncomingCallsOptions): UseIncomingCallsReturn {
+  // Ref-held so the gateway subscription below never has to re-register
+  // (re-registering drops in-flight frames).
+  const onExpiredRef = useRef(onExpired);
+  useEffect(() => { onExpiredRef.current = onExpired; }, [onExpired]);
+  const onAdmittedRef = useRef(onAdmitted);
+  useEffect(() => { onAdmittedRef.current = onAdmitted; }, [onAdmitted]);
   // FIFO queue of pending invites. `current` is always queue[0]. When the
   // user dismisses or accepts, queue.shift() promotes the next invite to
   // current. Without this, a second invite arriving mid-ring would silently
@@ -82,6 +107,18 @@ export function useIncomingCalls({
 
       if (m.action !== 'invite') return;
 
+      // Admission of a knock we sent — join, don't ring.
+      if (data.admit === true) {
+        if (localUserId && callerId === localUserId) return;
+        onAdmittedRef.current?.({
+          callId,
+          lobbyName: typeof data.lobbyName === 'string' ? data.lobbyName : '',
+          callerId,
+          callerName: (typeof data.callerName === 'string' && data.callerName) || callerId,
+        });
+        return;
+      }
+
       // Self-filter: don't ring my own tabs when I'm the caller.
       if (localUserId && callerId === localUserId) {
         console.info('[useIncomingCalls] dropped — self-filter (callerId===localUserId)', { callerId, localUserId });
@@ -115,6 +152,7 @@ export function useIncomingCalls({
         // Targeted when the invite names us specifically (1:1 or group).
         // Broadcast invites have an empty target set and reach every session.
         targeted: !!(localUserId && targets.has(localUserId)),
+        kind: data.knock === true ? 'knock' : 'invite',
         receivedAt,
       };
 
@@ -148,7 +186,11 @@ export function useIncomingCalls({
     if (!current) return;
     const expiringCallId = current.callId;
     const remaining = current.receivedAt + ttlMs - Date.now();
-    const fire = () => setQueue((q) => q.filter((inv) => inv.callId !== expiringCallId));
+    const expiring = current;
+    const fire = () => {
+      setQueue((q) => q.filter((inv) => inv.callId !== expiringCallId));
+      onExpiredRef.current?.(expiring);
+    };
     if (remaining <= 0) {
       // Drop on next tick — avoid setState during effect setup.
       timerRef.current = setTimeout(fire, 0);

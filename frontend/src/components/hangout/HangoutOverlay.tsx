@@ -1770,7 +1770,7 @@ function HangoutSessionBody({
         data-mode={mode}
         data-call-id={callId}
         data-lobby-name={lobbyName}
-        style={{ display: 'contents' }}
+        className="contents"
       >
       <ExpandableCallWidget
         title={isRoom ? roomSlug : ringingLabel}

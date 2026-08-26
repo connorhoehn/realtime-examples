@@ -66,9 +66,34 @@ export class Hangout {
    *  "Join call" (strict-mode multi-match) whenever both affordances
    *  briefly coexist. */
   get acceptButton(): Locator {
+    // `.first()` on BOTH halves. `incoming-call-toast` is emitted on two
+    // NESTED nodes — our wrapper in IncomingCallToast.tsx (which carries
+    // data-call-id) and again on CallStartedBanner's own root inside it
+    // (ui-components). Without the outer .first() the locator resolves 2
+    // elements; without the inner one the same button is matched twice
+    // through both ancestors. Either way: strict-mode violation on click.
+    // Fixing the duplicate at source needs a ui-components change — see
+    // the handoff note in the calls e2e README.
     return this.page
       .locator('[data-testid="incoming-call-toast"]')
-      .getByRole('button', { name: /(accept|join|answer)/i });
+      .first()
+      .getByRole('button', { name: /(accept|join|answer)/i })
+      .first();
+  }
+
+  /** The knock request toast ("<name> wants to join this call"). */
+  get knockToast(): Locator {
+    return this.page.locator('[data-testid="knock-request-toast"]').first();
+  }
+
+  /** The busy variant of an incoming invite (you're already in a call). */
+  get busyToast(): Locator {
+    return this.page.locator('[data-testid="busy-invite-toast"]').first();
+  }
+
+  /** The explicit "Call ended" terminal notice. */
+  get callEndedNotice(): Locator {
+    return this.page.locator('[data-testid="call-ended-notice"]').first();
   }
 
   /** Hang-up button inside the overlay. */
@@ -131,15 +156,34 @@ export class Hangout {
    *  is a no-op — the old unconditional click() waited the FULL test
    *  timeout for a button that no longer exists, turning every passing
    *  spec with a hangUp-in-finally into a 60s timeout. */
-  async hangUp(): Promise<void> {
-    if ((await this.overlay.count()) === 0) return; // already closed
-    await this.hangUpButton.click({ timeout: 5_000 }).catch(() => {
+  async hangUp(): Promise<boolean> {
+    if ((await this.overlay.count()) === 0) return false; // already closed
+    let clicked = true;
+    await this.hangUpButton.first().click({ timeout: 5_000 }).catch(() => {
       // Button vanished between the count and the click — same no-op.
+      clicked = false;
     });
     await this.overlay.waitFor({ state: 'detached', timeout: 10_000 }).catch(() => {
       // Some flows route the overlay to a "Call ended" terminal state
       // rather than fully unmounting — that's fine.
     });
+    return clicked;
+  }
+
+  /** hangUp() that REFUSES to be a silent no-op.
+   *
+   *  The lenient contract above exists for `finally` blocks, but a gate
+   *  whose whole subject is "what happens when someone hangs up" must
+   *  fail loudly if the click never landed. It used to be possible for
+   *  every such spec to pass without a single hang-up occurring: the
+   *  expanded chrome carried no `hangout-overlay` testid, so `overlay`
+   *  resolved to nothing and hangUp() returned at the first line. */
+  async hangUpOrThrow(): Promise<void> {
+    if ((await this.overlay.count()) === 0) {
+      throw new Error('Hangout.hangUpOrThrow: no overlay mounted — nothing to hang up');
+    }
+    await this.hangUpButton.first().click({ timeout: 5_000 });
+    await this.overlay.waitFor({ state: 'detached', timeout: 10_000 }).catch(() => {});
   }
 
   async toggleCamera(): Promise<void> {
