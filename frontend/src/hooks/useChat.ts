@@ -63,6 +63,14 @@ export interface UseChatOptions {
 export interface UseChatReturn {
   messages: ChatMessage[];
   send: (content: string) => void;
+  /**
+   * Ask the gateway for a deeper slice of this channel's history. The join
+   * push only carries CHAT_JOIN_HISTORY_LIMIT (20) messages, so without this
+   * everything older than the last 20 was simply unreachable in the UI. The
+   * gateway answers with a `chat/history` frame that REPLACES the list, so
+   * calling this with a bigger limit is how "load earlier" works.
+   */
+  loadHistory: (limit?: number) => void;
 }
 
 // ---------------------------------------------------------------------------
@@ -93,7 +101,7 @@ export function useChat(options: UseChatOptions): UseChatReturn {
   // gateway rejects channel-less join frames). We drive the library hook for
   // its join/leave/parse lifecycle and roster, but send our own `send` frame
   // (below) so it can carry sender metadata, which the library send omits.
-  const { messages: libMessages } = useLibraryChat(currentChannel || '__chat_noop__');
+  const { messages: libMessages, loadHistory } = useLibraryChat(currentChannel || '__chat_noop__');
 
   // ---- Stable refs for the outbound metadata + reconnect re-join ----------
   const sendMessageRef = useRef(sendMessage);
@@ -167,5 +175,5 @@ export function useChat(options: UseChatOptions): UseChatReturn {
     return out;
   }, [libMessages]);
 
-  return { messages, send };
+  return { messages, send, loadHistory };
 }

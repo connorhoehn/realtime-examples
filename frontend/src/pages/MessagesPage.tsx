@@ -14,8 +14,9 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChatPanel, ConversationList, type ConversationItem } from '@connorhoehn/ui-components';
-import { InviteCandidateList, Modal } from '@connorhoehn/ui-components';
-import { useGateway, useNotifications } from '@connorhoehn/realtime-modules/client';
+import { InviteCandidateList, Modal, ViewportFillRegion } from '@connorhoehn/ui-components';
+import { useGateway } from '@connorhoehn/realtime-modules/client';
+import { useSharedNotifications } from '../contexts/NotificationsContext';
 import type { GatewayMessage } from '../types/gateway';
 import { useIdentityContext } from '../contexts/IdentityContext';
 import { usePeopleDirectory } from '../hooks/usePeopleDirectory';
@@ -24,12 +25,44 @@ import { useChat } from '../hooks/useChat';
 import { dmChatChannelFor, dmChannelMembers } from '../lib/dmChannel';
 import type { ConnectionState } from '../types/gateway';
 
+/** The chat channel a notification belongs to, top-level or nested. */
+function notificationChannel(n: { channel?: unknown; payload?: unknown }): string | undefined {
+  const top = n.channel;
+  if (typeof top === 'string') return top;
+  const nested = (n.payload as { channel?: unknown } | undefined)?.channel;
+  return typeof nested === 'string' ? nested : undefined;
+}
+
+/**
+ * Which unread chat notifications are made read by having `activeChannel`
+ * open and on screen? Pure so the rule is testable without a DOM: a
+ * markup-only assertion here would pass with the whole effect deleted.
+ *
+ * Nothing is read while the tab is hidden — the thread being mounted behind
+ * a backgrounded tab is not the same as someone reading it.
+ */
+export function notificationsClearedByViewing(
+  notifications: Array<{ id: string; read?: boolean; type?: unknown; channel?: unknown; payload?: unknown }>,
+  activeChannel: string | null,
+  visible: boolean,
+): string[] {
+  if (!activeChannel || !visible) return [];
+  return notifications
+    .filter((n) => !n.read && (n.type as string) === 'chat' && notificationChannel(n) === activeChannel)
+    .map((n) => n.id);
+}
+
+/** Gateway push on join carries this many messages (CHAT_JOIN_HISTORY_LIMIT). */
+const JOIN_HISTORY_LIMIT = 20;
+/** How many more to ask for on each "Load earlier messages". */
+const HISTORY_PAGE = 50;
+
 export function MessagesPage() {
   const identity = useIdentityContext();
   const gateway = useGateway();
   const people = usePeopleDirectory();
   const { conversations, refresh } = useConversations(identity.idToken);
-  const { notifications, markAsRead } = useNotifications();
+  const { notifications, markAsRead } = useSharedNotifications();
 
   const [activeChannel, setActiveChannel] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -44,8 +77,7 @@ export function MessagesPage() {
     const counts = new Map<string, number>();
     for (const n of notifications) {
       if (n.read || (n.type as string) !== 'chat') continue;
-      const ch = (n.channel as string | undefined)
-        ?? ((n.payload as { channel?: string } | undefined)?.channel);
+      const ch = notificationChannel(n);
       if (!ch) continue;
       counts.set(ch, (counts.get(ch) ?? 0) + 1);
     }
@@ -97,21 +129,61 @@ export function MessagesPage() {
     displayName: identity.displayName,
   });
 
-  // Selecting a thread clears its unread notifications.
   const handleSelect = useCallback((channel: string) => {
     setActiveChannel(channel);
-    for (const n of notifications) {
-      const ch = (n.channel as string | undefined)
-        ?? ((n.payload as { channel?: string } | undefined)?.channel);
-      if (!n.read && (n.type as string) === 'chat' && ch === channel) markAsRead(n.id);
+  }, []);
+
+  // Clear on VIEW, not on select and not on unmount.
+  //
+  // The old code cleared once, inside the click handler, over the
+  // notifications array captured in that closure. Anything that arrived
+  // afterwards — while you sat there reading the very thread it belonged
+  // to — stayed unread forever: the nav badge climbed 2 → 5 and a "3" pill
+  // sat on the open conversation. Re-running whenever the list changes is
+  // what makes the open thread self-clearing.
+  const [tabVisible, setTabVisible] = useState(
+    () => typeof document === 'undefined' || document.visibilityState !== 'hidden',
+  );
+  useEffect(() => {
+    const onVis = () => setTabVisible(document.visibilityState !== 'hidden');
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
+  }, []);
+
+  useEffect(() => {
+    for (const id of notificationsClearedByViewing(notifications, activeChannel, tabVisible)) {
+      markAsRead(id);
     }
-  }, [notifications, markAsRead]);
+  }, [notifications, activeChannel, tabVisible, markAsRead]);
 
   const handlePick = useCallback(async (userId: string) => {
     setPickerOpen(false);
     const channel = await dmChatChannelFor([identity.userId, userId]);
     handleSelect(channel);
   }, [identity.userId, handleSelect]);
+
+  // ── Deeper history ───────────────────────────────────────────────────
+  // The join push is capped at 20, so a 31-message thread reopened as
+  // "Chat (20)" with the rest unreachable. Ask for a bigger slice on
+  // demand; the gateway replaces the list with the deeper one.
+  const [historyLimit, setHistoryLimit] = useState(JOIN_HISTORY_LIMIT);
+  const [loadingMore, setLoadingMore] = useState(false);
+  useEffect(() => {
+    setHistoryLimit(JOIN_HISTORY_LIMIT);
+    setLoadingMore(false);
+  }, [activeChannel]);
+  useEffect(() => { setLoadingMore(false); }, [chat.messages.length]);
+
+  const handleLoadMore = useCallback(() => {
+    const next = historyLimit + HISTORY_PAGE;
+    setHistoryLimit(next);
+    setLoadingMore(true);
+    chat.loadHistory(next);
+  }, [historyLimit, chat]);
+
+  // A full page came back, so there may be more behind it. A short page
+  // means we have reached the start of the thread.
+  const hasMoreHistory = chat.messages.length >= historyLimit;
 
   // The index row appears server-side on the first send — refresh the
   // list shortly after our own sends so a new thread materializes.
@@ -147,7 +219,11 @@ export function MessagesPage() {
   );
 
   return (
-    <div className="flex h-full min-h-0" data-testid="messages-page">
+    // The app shell is min-height:100vh, so `h-full` here resolved to
+    // "as tall as the content" — a long thread grew the document and walked
+    // the composer off the bottom of the window instead of scrolling inside
+    // the list. ViewportFillRegion pins the pane to the window.
+    <ViewportFillRegion bottomGap={24} className="flex" data-testid="messages-page">
       <aside className="flex w-80 shrink-0 flex-col border-r border-border bg-surface">
         <ConversationList
           items={items}
@@ -167,8 +243,18 @@ export function MessagesPage() {
                 {activePeers.map((p) => p.displayName).join(', ') || 'Conversation'}
               </h2>
             </header>
+            {/* `fill` is what stops the list rendering as a 200px sliver in
+                a 900px pane — without it ChatPanel keeps its card default
+                and ~550px sat empty below the composer. */}
             <div className="min-h-0 flex-1" data-testid="dm-chat-panel">
-              <ChatPanel messages={chat.messages} onSend={sendAndRefresh} />
+              <ChatPanel
+                fill
+                messages={chat.messages}
+                onSend={sendAndRefresh}
+                onLoadMore={handleLoadMore}
+                hasMore={hasMoreHistory}
+                loadingMore={loadingMore}
+              />
             </div>
           </>
         ) : (
@@ -198,7 +284,7 @@ export function MessagesPage() {
           data-testid="dm-people-picker"
         />
       </Modal>
-    </div>
+    </ViewportFillRegion>
   );
 }
 

@@ -21,7 +21,7 @@ import type { LogEntry } from './TabbedEventLog';
 import { useWebSocketContext } from '../contexts/WebSocketContext';
 import { useIdentityContext } from '../contexts/IdentityContext';
 import { usePresenceContext } from '../contexts/PresenceContext';
-import { useNotifications } from '@connorhoehn/realtime-modules/client';
+import { useSharedNotifications } from '../contexts/NotificationsContext';
 
 import { ConnectionPill } from '@connorhoehn/ui-components/shared';
 import { ApiDegradedBanner, CallPresenceIndicator } from '@connorhoehn/ui-components';
@@ -188,9 +188,10 @@ function AppLayoutInner({
 
   // Unread DM count for the Messages tab badge. Gateway pushes
   // `notification:new` frames (type 'chat') on every DM message whose
-  // recipient isn't the sender; read-state clears when the thread opens
-  // (MessagesPage) and persists in localStorage across reloads.
-  const { notifications: chatNotifications } = useNotifications();
+  // recipient isn't the sender. Read via the SHARED store: with a private
+  // useNotifications() here, MessagesPage's mark-as-read landed in a
+  // different list and this badge just kept counting.
+  const { notifications: chatNotifications } = useSharedNotifications();
   const unreadChatCount = useMemo(
     () => chatNotifications.filter((n) => !n.read && (n.type as string) === 'chat').length,
     [chatNotifications],

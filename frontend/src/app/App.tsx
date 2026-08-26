@@ -18,6 +18,7 @@ import { IdentityProvider } from '../contexts/IdentityContext';
 import { PresenceBridge } from '../contexts/PresenceContext';
 import { ChatBridge } from '../contexts/ChatContext';
 import { GatewayBridgeProvider } from '../contexts/GatewayBridgeContext';
+import { NotificationsProvider } from '../contexts/NotificationsContext';
 import { LVSProvider } from '@connorhoehn/lvs-react';
 import { ToastProvider } from '../components/shared/ToastProvider';
 import { ThemeProvider } from '../contexts/ThemeContext';
@@ -468,6 +469,10 @@ function GatewayDemo({
         >
         <PresenceBridge options={presenceOptions}>
         <ChatBridge options={chatOptions}>
+        {/* One notification store for the whole app. Two independent
+            useNotifications() instances (nav badge + DM list) could not see
+            each other's mark-as-read — see NotificationsContext. */}
+        <NotificationsProvider>
           {/*
             LVSProvider configures @connorhoehn/lvs-react's WHIP/WHEP hooks.
             useLVSHangout (consumed by HangoutOverlay/HangoutDemoPage/VideoCallPanel)
@@ -756,6 +761,7 @@ function GatewayDemo({
           </ThemeProvider>
           </MediaEffectsProvider>
           </LVSProvider>
+        </NotificationsProvider>
         </ChatBridge>
         </PresenceBridge>
         </GatewayBridgeProvider>
