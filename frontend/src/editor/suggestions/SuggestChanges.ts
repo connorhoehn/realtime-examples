@@ -9,6 +9,7 @@
 
 import { Extension, type Editor } from '@tiptap/core';
 
+import { SuggestionMarks } from './marks';
 import {
   applySuggestion,
   applySuggestions,
@@ -97,6 +98,27 @@ export const SuggestChanges = Extension.create<SuggestChangesOptions>({
 
   addStorage(): SuggestChangesStorage {
     return { unregister: undefined, authorOverride: undefined };
+  },
+
+  /**
+   * The three suggestion marks come WITH this extension. They are not optional
+   * and they are not the caller's job.
+   *
+   * They used to be: every call site had to remember to spread `SuggestionMarks`
+   * alongside `SuggestChanges.configure(...)`. `SuggestionModeContext` forgot,
+   * and the result was not a degraded editor but a dead one — the plugin's
+   * `decorations` prop calls `getSuggestionMarks(state.schema)` on EVERY render,
+   * so a missing mark threw before the first keystroke and the whole Documents
+   * page rendered an error card instead of an editor. The failure had nothing to
+   * do with suggesting anything, which is exactly why nobody connected the two.
+   *
+   * Tiptap flattens `addExtensions()` into the resolved list before it builds
+   * the schema, so registering this extension now registers the marks by
+   * construction. Do NOT also spread `SuggestionMarks` at a call site — Tiptap
+   * does not de-duplicate by name, it only warns.
+   */
+  addExtensions() {
+    return [...SuggestionMarks];
   },
 
   addProseMirrorPlugins() {

@@ -46,6 +46,32 @@ export default defineConfig(() => {
     exclude: [
       '@connorhoehn/ui-components',
       '@local-ivs/web-broadcast',
+      // ProseMirror must exist exactly ONCE at runtime, and pre-bundling is
+      // what breaks that. realtime-modules' tiptap adapter is CommonJS, so the
+      // optimizer inlines its entire require graph — prosemirror-view included
+      // — into one chunk, while the app's own `@tiptap/pm/*` imports get their
+      // own chunks. Two DecorationSet classes, two ReplaceStep classes.
+      //
+      // That is a crash, not untidiness. The app registers its own extensions
+      // on the adapter's editor (suggestion mode), and a plugin's `decorations`
+      // prop hands back a DecorationSet built by the app's copy.
+      // prosemirror-view's `DecorationGroup.from` sorts members by
+      // `instanceof DecorationSet`; a foreign-but-identical DecorationSet fails
+      // that test, is assumed to be a DecorationGroup, and gets flattened
+      // through its nonexistent `.members` — putting `undefined` in the member
+      // list and throwing "Cannot read properties of undefined (reading
+      // 'localsInner')" the moment a rich-text section editor mounts. The
+      // suggestion machinery's `step instanceof ReplaceStep` checks would fail
+      // the same silent way.
+      //
+      // These are peer dependencies with a single copy on disk and they ship
+      // real ESM, so excluding them makes both sides import one module URL.
+      // Keep @tiptap/core and @tiptap/react OUT of this list — excluding those
+      // breaks the adapter's CJS interop and the whole app renders blank.
+      '@tiptap/pm/model',
+      '@tiptap/pm/state',
+      '@tiptap/pm/transform',
+      '@tiptap/pm/view',
     ],
   },
   resolve: {

@@ -4,17 +4,21 @@
 //
 // Wiring it up is three things:
 //
-//   1. Register the extensions on the editor:
+//   1. Register the extension on the editor:
 //
 //        useEditor({ extensions: [
 //          StarterKit.configure({ history: false }),
 //          Collaboration.configure({ document: ydoc, fragment }),
-//          ...SuggestionMarks,
 //          SuggestChanges.configure({ user: { id, name }, enabled: false }),
 //        ]})
 //
-//      Order matters only in that the marks must be present — SuggestChanges
-//      throws a named error at first edit if they aren't.
+//      SuggestChanges registers the three suggestion marks itself, via Tiptap's
+//      `addExtensions`. Do NOT also spread `SuggestionMarks` — Tiptap warns on
+//      duplicate names instead of de-duplicating. `SuggestionMarks` stays
+//      exported for tests that want to inspect the marks in isolation.
+//      Without the marks in the schema the editor does not merely fail to
+//      suggest, it fails to RENDER: the plugin decorates on every render and
+//      throws from `getSuggestionMarks`.
 //
 //   2. Toggle the mode: `editor.commands.setSuggestionMode(true)` (or the
 //      Switch in <SuggestionReviewPanel>, or Mod-Shift-E).

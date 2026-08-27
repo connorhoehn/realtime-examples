@@ -43,7 +43,10 @@ function Probe() {
  *  something has to be able to reach that section's editor. So the section id a
  *  test registers under is the id it must later look the editor up by. */
 function registerVia(sectionId: string, editor: Editor): () => void {
-  const ext = ctx!.extensionsFor(sectionId)[0] as unknown as {
+  // Found by name, not by index: the array's contents are an implementation
+  // detail of the provider and an index lookup silently picks up whatever
+  // moved into slot 0.
+  const ext = ctx!.extensionsFor(sectionId).find((e) => e.name === 'suggestChanges') as unknown as {
     options: { register: (e: Editor) => (() => void) | void };
   };
   return (ext.options.register(editor) ?? (() => {})) as () => void;

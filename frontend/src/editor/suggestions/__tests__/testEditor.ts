@@ -12,7 +12,6 @@ import { Editor } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
 import type { MarkSpec } from '@tiptap/pm/model';
 
-import { SuggestionMarks } from '../marks';
 import { SuggestChanges, type SuggestionUser } from '../SuggestChanges';
 
 export interface TestEditorHandle {
@@ -42,7 +41,8 @@ export function createTestEditor(
     content,
     extensions: [
       StarterKit,
-      ...SuggestionMarks,
+      // No `...SuggestionMarks` here on purpose: SuggestChanges pulls the marks
+      // in itself. Spreading them as well would register each mark name twice.
       SuggestChanges.configure({ user, enabled: false, now: () => clock }),
     ],
   });
