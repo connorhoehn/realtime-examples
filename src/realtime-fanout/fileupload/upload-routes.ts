@@ -23,6 +23,7 @@
 // hermetic pattern as resume-route.ts + api-routes.ts.
 
 import * as http from 'http';
+import { Transform } from 'stream';
 
 import type { FileBlobStore } from './FileBlobStore';
 import type { FileUploadMetadataRepository } from './FileUploadMetadataRepository';
@@ -134,20 +135,33 @@ export async function handleUploadPut(
 
     const contentType = (req.headers['content-type'] as string | undefined) || 'application/octet-stream';
 
-    // Count what actually arrives, on the socket it arrives on. A second
-    // 'data' listener alongside the blob store's own is safe — Node delivers
-    // each chunk to every listener and this one only adds.
+    // Count what actually arrives, on the socket it arrives on.
+    //
+    // This MUST be a Transform, not a `req.on('data')` listener. Attaching a
+    // data listener puts the stream into flowing mode immediately, while the
+    // blob store only attaches ITS listener after an async mkdir — so every
+    // chunk that arrives in that window is delivered to the counter and to
+    // nobody else, and is silently lost. (Observed: a 28598-byte upload
+    // stored as 26550 bytes, with a 200 and a cheerful progress bar.) A
+    // Transform only pulls when the destination reads, so nothing can be
+    // dropped no matter when the store attaches.
     let counted = 0;
+    let source: NodeJS.ReadableStream = req;
     if (deps.onProgress) {
-        req.on('data', (chunk: Buffer) => {
-            counted += chunk.length;
-            deps.onProgress?.(uploadId, counted);
+        const counter = new Transform({
+            transform(chunk: Buffer, _enc, cb) {
+                counted += chunk.length;
+                deps.onProgress?.(uploadId, counted);
+                cb(null, chunk);
+            },
         });
+        req.pipe(counter);
+        source = counter;
     }
 
     let bytesWritten: number;
     try {
-        bytesWritten = await deps.blobStore.putStream(uploadId, req, deps.maxBytes);
+        bytesWritten = await deps.blobStore.putStream(uploadId, source, deps.maxBytes);
     } catch (err: unknown) {
         const code = (err as { code?: string }).code;
         if (code === 'TOO_LARGE') {
