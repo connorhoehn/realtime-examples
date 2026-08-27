@@ -48,6 +48,9 @@ import {
 import { PreSessionFrameQueue, PRE_SESSION_QUEUE_MAX } from './core/pre-session-queue';
 import { AdmissionGate, verifySignature as dcVerifySignature, withSpan, PeriodicSweep, RedisPubSubManager, retryWithBackoff } from 'distributed-core';
 import { attachWsHeartbeat } from 'distributed-core/transport';
+// Observable byte transfer: the chassis primitive that turns a private upload
+// into channel state (see distributed-core/src/content/TransferRegistry.ts).
+import { TransferRegistry } from 'distributed-core/content';
 import { DescribeTableCommand } from '@aws-sdk/client-dynamodb';
 import { tableName } from './lib/ddb-table-name';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -229,6 +232,7 @@ class DistributedWebSocketServer {
     // populated in initializeServices() so setupHttpServer's PUT/GET
     // /api/uploads/:id handlers share the same backends as the WS service.
     _fileUploadRouteDeps: import('./realtime-fanout/fileupload').UploadRouteDeps | null;
+    _transferRegistry: TransferRegistry | null;
     _featureFlags: InMemoryFeatureFlagStore;
     // Live-update push wiring for useCapability / useFeatureFlag — broadcasts
     // capability:updated + feature-flag:updated frames to all connected clients.
@@ -1456,6 +1460,22 @@ class DistributedWebSocketServer {
             metricsCollector: this.metricsCollector,
         });
         this.services.set('fileupload', fileUploadService);
+
+        // ---- observable transfers -------------------------------------------
+        // The WS service knows WHO is uploading into WHICH channel but never
+        // sees a byte; the HTTP route sees every byte but knows nothing about
+        // an audience. distributed-core's TransferRegistry is the join, and
+        // more importantly it is the throttle: a 25 MiB upload over a fast
+        // link produces hundreds of socket reads per second, and forwarding
+        // each one to every subscriber is a self-inflicted broadcast storm.
+        // The registry coalesces to ~2% steps / 250ms while guaranteeing the
+        // first and last update always go out.
+        const transferRegistry = new TransferRegistry();
+        transferRegistry.subscribe((snapshot) => {
+            fileUploadService.publishProgress(snapshot.transferId, snapshot.transferred);
+        });
+        this._transferRegistry = transferRegistry;
+
         // Stash the HTTP-route deps so setupHttpServer's PUT/GET handlers
         // share the SAME blob store + metadata repo + cap as the WS service.
         this._fileUploadRouteDeps = {
@@ -1463,6 +1483,28 @@ class DistributedWebSocketServer {
             metadataRepo: fileUploadService.metadataRepo,
             maxBytes: fileUploadService.maxBytes,
             logger: this.logger,
+            onProgress: (uploadId: string, transferred: number): void => {
+                // First byte of a transfer the registry has not seen: adopt
+                // the WS service's record of who/where/what so observers get
+                // attribution rather than an anonymous bar.
+                if (!transferRegistry.get(uploadId)) {
+                    const described = fileUploadService.describeTransfer(uploadId);
+                    if (!described) return;
+                    transferRegistry.begin({
+                        transferId: uploadId,
+                        scope: described.channel,
+                        actor: described.actor,
+                        name: described.filename,
+                        size: described.size,
+                        ...(described.contentType ? { contentType: described.contentType } : {}),
+                    });
+                }
+                transferRegistry.advance(uploadId, transferred);
+            },
+            onSettled: (uploadId: string, phase: 'failed', error: string): void => {
+                transferRegistry.settle(uploadId, phase, { error });
+                fileUploadService.publishSettled(uploadId, phase, error);
+            },
             // Channel-membership predicate for the GET download authz check:
             // a caller who isn't the uploader may still download a
             // channel-shared asset IF they're a current member of that

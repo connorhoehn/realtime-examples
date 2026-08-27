@@ -45,6 +45,24 @@ export interface UploadRouteDeps {
      * wires this off the message-router's channel subscriber set.
      */
     isChannelMember?: (userId: string, channel: string) => boolean | Promise<boolean>;
+    /**
+     * Called as bytes land, with the CUMULATIVE count for this upload.
+     *
+     * This is the receiving side of the transfer counting what it actually
+     * received. It exists here — in the HTTP route, on the socket that the
+     * bytes are physically arriving on — rather than in the browser, because
+     * a sender-reported percentage is unfalsifiable: a client can claim 99%
+     * forever, or claim completion for a transfer that never happened, and
+     * every observer in the channel would believe it.
+     *
+     * server.ts routes this into distributed-core's TransferRegistry (which
+     * coalesces) and then into FileUploadService.publishProgress (which fans
+     * out to the channel). Optional so the hermetic route tests don't need
+     * either.
+     */
+    onProgress?: (uploadId: string, transferred: number) => void;
+    /** Terminal notification so observers' progress bars stop. */
+    onSettled?: (uploadId: string, phase: 'failed', error: string) => void;
 }
 
 const UPLOAD_PREFIX = '/api/uploads/';
@@ -116,6 +134,17 @@ export async function handleUploadPut(
 
     const contentType = (req.headers['content-type'] as string | undefined) || 'application/octet-stream';
 
+    // Count what actually arrives, on the socket it arrives on. A second
+    // 'data' listener alongside the blob store's own is safe — Node delivers
+    // each chunk to every listener and this one only adds.
+    let counted = 0;
+    if (deps.onProgress) {
+        req.on('data', (chunk: Buffer) => {
+            counted += chunk.length;
+            deps.onProgress?.(uploadId, counted);
+        });
+    }
+
     let bytesWritten: number;
     try {
         bytesWritten = await deps.blobStore.putStream(uploadId, req, deps.maxBytes);
@@ -124,6 +153,9 @@ export async function handleUploadPut(
         if (code === 'TOO_LARGE') {
             // Best-effort flip to failed so a later `complete` is rejected.
             await deps.metadataRepo.updateStatus(uploadId, 'failed').catch(() => { /* */ });
+            // Everyone in the channel has a progress bar on screen for this
+            // upload. 413 tells the sender; only this tells them.
+            deps.onSettled?.(uploadId, 'failed', 'file exceeded the size limit');
             writeJson(res, 413, { error: { code: 'PAYLOAD_TOO_LARGE', message: `upload exceeds ${deps.maxBytes} byte cap` } }, corsHeaders);
             return;
         }
@@ -132,9 +164,15 @@ export async function handleUploadPut(
             return;
         }
         deps.logger.error?.('[upload-routes] blob write failed', { uploadId, error: err instanceof Error ? err.message : String(err) });
+        deps.onSettled?.(uploadId, 'failed', 'upload failed');
         writeJson(res, 500, { error: { code: 'INTERNAL_ERROR', message: 'blob write failed' } }, corsHeaders);
         return;
     }
+
+    // The bytes are down. Snap every observer to 100% now rather than leaving
+    // the last coalesced tick (which could be 97%) as the final word until the
+    // `complete` frame arrives a round-trip later.
+    deps.onProgress?.(uploadId, bytesWritten);
 
     try {
         await deps.metadataRepo.updateStatus(uploadId, 'uploaded', { size: bytesWritten, contentType });
