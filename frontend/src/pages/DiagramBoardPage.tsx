@@ -27,7 +27,7 @@
 // without duplicating any of it. Live captions are armed by opening the
 // Captions tab in that widget, exactly as they are in every other call.
 
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router';
 import { CollaborativeExcalidraw } from '@connorhoehn/ui-components/diagram';
 import { ChannelHeader, Banner, Button } from '@connorhoehn/ui-components/shared';
@@ -80,18 +80,12 @@ export function DiagramBoardPage() {
     enabled: captureOn,
   });
 
-  // Attach the live track to the preview so the indicator can never claim a
+  // Attach the live stream to the preview so the indicator can never claim a
   // state the media does not actually have — what you see IS the track.
-  const attachPreview = useCallback(
-    (node: HTMLVideoElement | null) => {
-      previewRef.current = node;
-      if (node) node.srcObject = stream;
-    },
-    [stream],
-  );
-  if (previewRef.current && previewRef.current.srcObject !== stream) {
-    previewRef.current.srcObject = stream;
-  }
+  useEffect(() => {
+    const node = previewRef.current;
+    if (node && node.srcObject !== stream) node.srcObject = stream;
+  }, [stream, capturing]);
 
   const user = useMemo(
     () => ({
@@ -168,7 +162,7 @@ export function DiagramBoardPage() {
 
         {capturing && (
           <video
-            ref={attachPreview}
+            ref={previewRef}
             data-testid="diagram-capture-preview"
             autoPlay
             muted
