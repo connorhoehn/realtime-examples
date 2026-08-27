@@ -3,17 +3,31 @@
 // The visible end of the loop: everything a spoken remark turned into, and the
 // controls that make it land.
 //
-// Composition only. Every pixel comes from ui-components (ProposalCard,
-// WorkItemInbox, Button, Chip, EmptyState); the decisions live in useWorkItems.
-// That split is what keeps "accept mutates the document" testable — the panel
-// cannot fake success, because it only ever renders the outcome the hook hands
-// back.
+// Composition only. Every pixel comes from ui-components (ProposalCard, Card,
+// Button, Chip, Select, EmptyState); the decisions live in useWorkItems. That
+// split is what keeps "accept mutates the document" testable — the panel cannot
+// fake success, because it only ever renders the outcome the hook hands back.
+//
+// WHY AN UNPLACED REMARK CAN STILL BE DRAFTED
+//
+// The first version of this panel gave "Draft a change" only to remarks that had
+// been attached to a section, and offered unplaced ones nothing but a section
+// picker and a dismiss button. That made the operator's own example — "update
+// this document to have a different header" — unreachable: a remark about the
+// document as a whole has no section, so it is unplaced BY CONSTRUCTION, and the
+// only path to the one proposal shape that can change a header (`meta.title`)
+// was locked behind filing it under a section it does not belong to.
+//
+// Being unplaced is not the same as being unactionable. `POST /propose` already
+// handles a work item with no target section — it restricts the model to
+// `meta.title`, which is exactly right for a document-level remark. So the draft
+// action belongs on every remark, and filing under a section stays what it
+// always was: optional, and the human's call.
 
 import { useMemo } from 'react';
-import { Button, Chip } from '@connorhoehn/ui-components';
+import { Button, Card, Chip, Select, EmptyState } from '@connorhoehn/ui-components';
 import {
   ProposalCard,
-  WorkItemInbox,
   type ProposalApplyOutcome,
 } from '@connorhoehn/ui-components/doc-editor';
 
@@ -28,8 +42,10 @@ export interface WorkItemsPanelProps extends UseWorkItemsOptions {
   onClose?: () => void;
 }
 
+type Section = { id: string; title: string };
+
 /** What the proposal targets, in words a reader can check against the page. */
-function targetLabel(item: WorkItem, sections: Array<{ id: string; title: string }>): string {
+function targetLabel(item: WorkItem, sections: Section[]): string {
   const proposal = item.proposal;
   if (proposal?.kind === 'field') {
     if (proposal.change.path === 'meta.title') return 'Document title';
@@ -53,11 +69,135 @@ function toStr(value: unknown): string {
   return typeof value === 'string' ? value : JSON.stringify(value);
 }
 
+function isUnplaced(item: WorkItem): boolean {
+  return item.sectionId === INBOX_SECTION_ID || item.attachState === 'inbox';
+}
+
+/**
+ * A remark that has not been turned into a proposal yet.
+ *
+ * The same card whether or not we managed to place it — the only difference is
+ * the filing controls underneath. Deliberately NOT two components: the moment
+ * "unplaced" gets its own layout, the actions available on it drift apart from
+ * the placed one, which is precisely how the draft action went missing.
+ */
+function PendingRemark({
+  item,
+  sections,
+  onPropose,
+  onAttach,
+  onDismiss,
+}: {
+  item: WorkItem;
+  sections: Section[];
+  onPropose: () => void;
+  onAttach: (sectionId: string) => void;
+  onDismiss: () => void;
+}) {
+  const unplaced = isUnplaced(item);
+  const ranked = [...(item.candidates ?? [])].sort((a, b) => b.score - a.score);
+  const rankedIds = new Set(ranked.map((c) => c.sectionId));
+  const rest = sections.filter((s) => !rankedIds.has(s.id));
+  const drafting = item.proposalStatus === 'drafting';
+
+  return (
+    <Card padding="sm" data-testid={`work-item-${item.itemId}`}>
+      <div className="flex flex-col gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Chip tone={unplaced ? 'neutral' : 'success'} size="sm" uppercase>
+            {unplaced ? 'Unplaced' : targetLabel(item, sections)}
+          </Chip>
+          {item.capturedContext?.contextSplit && (
+            <Chip tone="caution" size="sm" data-testid={`work-item-${item.itemId}-split`}>
+              The screen moved while you spoke
+            </Chip>
+          )}
+        </div>
+
+        <blockquote className="border-l-2 border-border pl-2 text-sm italic text-text-primary">
+          “{item.utterance ?? item.text}”
+        </blockquote>
+
+        {item.capturedContext?.reason && (
+          <p className="text-xs text-text-tertiary">{item.capturedContext.reason}</p>
+        )}
+
+        {item.proposalError && (
+          <div
+            className="rounded border border-warning-border bg-warning-bg px-2 py-1.5 text-xs text-warning-fg"
+            data-testid={`work-item-${item.itemId}-draft-error`}
+          >
+            {item.proposalError}
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            size="sm"
+            variant="primary"
+            disabled={drafting}
+            onClick={onPropose}
+            data-testid={`work-item-${item.itemId}-propose`}
+          >
+            {drafting ? 'Drafting…' : 'Draft a change'}
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={onDismiss}
+            data-testid={`work-item-${item.itemId}-dismiss`}
+          >
+            Not useful
+          </Button>
+        </div>
+
+        {/* Filing is offered, never required — a document-level remark has
+            nowhere to go and must stay actionable anyway. */}
+        {unplaced && ranked.length > 0 && (
+          <div className="flex flex-col gap-1">
+            <span className="text-[11px] uppercase tracking-wide text-text-tertiary">
+              Best guesses
+            </span>
+            {ranked.map((c) => (
+              <Button
+                key={c.sectionId}
+                size="sm"
+                variant="secondary"
+                onClick={() => onAttach(c.sectionId)}
+                data-testid={`work-item-${item.itemId}-candidate`}
+              >
+                {c.sectionTitle ?? c.sectionId} — {c.reason}
+              </Button>
+            ))}
+          </div>
+        )}
+
+        {unplaced && rest.length > 0 && (
+          <label className="flex flex-col gap-1">
+            <span className="text-[11px] uppercase tracking-wide text-text-tertiary">
+              Or file it under
+            </span>
+            <Select
+              size="sm"
+              value=""
+              placeholder="Choose a section…"
+              options={rest.map((s) => ({ value: s.id, label: s.title || s.id }))}
+              onChange={(e) => {
+                if (e.target.value) onAttach(e.target.value);
+              }}
+              data-testid={`work-item-${item.itemId}-file-under`}
+            />
+          </label>
+        )}
+      </div>
+    </Card>
+  );
+}
+
 export default function WorkItemsPanel({ onClose, ...options }: WorkItemsPanelProps) {
   const { sections } = options;
   const {
     items,
-    inbox,
     loading,
     error,
     propose,
@@ -67,22 +207,18 @@ export default function WorkItemsPanel({ onClose, ...options }: WorkItemsPanelPr
     confirmAttachment,
   } = useWorkItems(options);
 
-  const placed = useMemo(
-    () => items.filter((i) => i.sectionId !== INBOX_SECTION_ID && i.attachState !== 'inbox'),
-    [items],
-  );
-
-  const inboxEntries = useMemo(
-    () =>
-      inbox.map((i) => ({
-        itemId: i.itemId,
-        utterance: i.utterance ?? i.text,
-        ...(i.capturedContext?.reason ? { reason: i.capturedContext.reason } : {}),
-        ...(i.capturedContext?.contextSplit ? { contextSplit: true } : {}),
-        ...(i.candidates ? { candidates: i.candidates } : {}),
-      })),
-    [inbox],
-  );
+  // Split by whether there is something to decide on, NOT by where the item
+  // sits. A drafted proposal for an unplaced remark is still a proposal, and
+  // burying it in an "unplaced" tray would hide the decision it is asking for.
+  const { proposed, pending } = useMemo(() => {
+    const withProposal: WorkItem[] = [];
+    const withoutProposal: WorkItem[] = [];
+    for (const item of items) {
+      if (item.proposal) withProposal.push(item);
+      else withoutProposal.push(item);
+    }
+    return { proposed: withProposal, pending: withoutProposal };
+  }, [items]);
 
   return (
     <div className="flex flex-col gap-4 p-3" data-testid="work-items-panel">
@@ -109,87 +245,66 @@ export default function WorkItemsPanel({ onClose, ...options }: WorkItemsPanelPr
 
       {loading && <div className="text-xs text-text-tertiary">Loading…</div>}
 
-      <section className="flex flex-col gap-2">
-        {placed.map((item) => {
-          const proposal = item.proposal;
-          const kind = proposal?.kind === 'prose' ? 'prose' : 'field';
+      <section className="flex flex-col gap-2" data-testid="work-items-proposed">
+        {proposed.map((item) => {
+          const proposal = item.proposal!;
           return (
-            <div key={item.itemId} className="flex flex-col gap-1.5">
-              {!proposal && item.proposalStatus !== 'drafting' && (
-                <div className="flex flex-col gap-2 rounded-lg border border-border bg-surface p-3">
-                  <blockquote className="border-l-2 border-border pl-2 text-sm italic text-text-primary">
-                    “{item.utterance ?? item.text}”
-                  </blockquote>
-                  <div className="text-xs text-text-tertiary">
-                    {targetLabel(item, sections)}
-                    {item.capturedContext?.reason ? ` — ${item.capturedContext.reason}` : ''}
-                  </div>
-                  {item.proposalError && (
-                    <div className="rounded border border-warning-border bg-warning-bg px-2 py-1.5 text-xs text-warning-fg">
-                      {item.proposalError}
-                    </div>
-                  )}
-                  <div>
-                    <Button
-                      size="sm"
-                      variant="primary"
-                      onClick={() => void propose(item.itemId)}
-                      data-testid={`work-item-${item.itemId}-propose`}
-                    >
-                      Draft a change
-                    </Button>
-                  </div>
-                </div>
-              )}
-
-              {proposal && (
-                <ProposalCard
-                  data-testid={`proposal-${item.itemId}`}
-                  utterance={item.utterance ?? item.text}
-                  kind={kind}
-                  status={item.proposalStatus ?? 'ready'}
-                  confidence={item.confidenceTier ?? 'low'}
-                  {...(item.attachState ? { attachState: item.attachState } : {})}
-                  targetLabel={targetLabel(item, sections)}
-                  {...(item.capturedContext?.reason
-                    ? { targetReason: item.capturedContext.reason }
-                    : {})}
-                  {...(proposal.rationale ? { rationale: proposal.rationale } : {})}
-                  {...(proposal.kind === 'field'
-                    ? {
-                        before: toStr(proposal.change.from),
-                        after: toStr(proposal.change.to),
-                      }
-                    : {
-                        edits: proposal.edits.map((e) => ({
-                          before: e.anchorQuote,
-                          after: e.replacement,
-                        })),
-                      })}
-                  onAccept={(): Promise<ProposalApplyOutcome> => accept(item.itemId)}
-                  onReject={(reason) => void reject(item.itemId, reason)}
-                  onRedraft={() => void propose(item.itemId)}
-                  {...(item.attachState === 'author_only'
-                    ? { onConfirmAttachment: () => void confirmAttachment(item.itemId) }
-                    : {})}
-                />
-              )}
-            </div>
+            <ProposalCard
+              key={item.itemId}
+              data-testid={`proposal-${item.itemId}`}
+              utterance={item.utterance ?? item.text}
+              kind={proposal.kind === 'prose' ? 'prose' : 'field'}
+              status={item.proposalStatus ?? 'ready'}
+              confidence={item.confidenceTier ?? 'low'}
+              {...(item.attachState ? { attachState: item.attachState } : {})}
+              targetLabel={targetLabel(item, sections)}
+              {...(item.capturedContext?.reason
+                ? { targetReason: item.capturedContext.reason }
+                : {})}
+              {...(proposal.rationale ? { rationale: proposal.rationale } : {})}
+              {...(item.proposalError ? { draftError: item.proposalError } : {})}
+              {...(proposal.kind === 'field'
+                ? {
+                    before: toStr(proposal.change.from),
+                    after: toStr(proposal.change.to),
+                  }
+                : {
+                    edits: proposal.edits.map((e) => ({
+                      before: e.anchorQuote,
+                      after: e.replacement,
+                    })),
+                  })}
+              onAccept={(): Promise<ProposalApplyOutcome> => accept(item.itemId)}
+              onReject={(reason) => void reject(item.itemId, reason)}
+              onRedraft={() => void propose(item.itemId)}
+              {...(item.attachState === 'author_only'
+                ? { onConfirmAttachment: () => void confirmAttachment(item.itemId) }
+                : {})}
+            />
           );
         })}
       </section>
 
-      <section className="flex flex-col gap-2">
-        <h3 className="text-xs font-semibold uppercase tracking-wide text-text-tertiary">
-          Unplaced
-        </h3>
-        <WorkItemInbox
-          entries={inboxEntries}
-          sections={sections}
-          onAttach={(itemId, sectionId) => void reattach(itemId, sectionId)}
-          onDismiss={(itemId) => void reject(itemId, 'not useful')}
-        />
+      <section className="flex flex-col gap-2" data-testid="work-items-pending">
+        {pending.map((item) => (
+          <PendingRemark
+            key={item.itemId}
+            item={item}
+            sections={sections}
+            onPropose={() => void propose(item.itemId)}
+            onAttach={(sectionId) => void reattach(item.itemId, sectionId)}
+            onDismiss={() => void reject(item.itemId, 'not useful')}
+          />
+        ))}
       </section>
+
+      {items.length === 0 && !loading && (
+        <EmptyState
+          title="Nothing yet"
+          body="Press Transcribe and say what you want changed. What you said shows up here as something you can act on."
+          testId="work-items-empty"
+        />
+      )}
     </div>
   );
 }
