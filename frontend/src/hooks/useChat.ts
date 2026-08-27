@@ -32,6 +32,29 @@ import { useChat as useLibraryChat } from '@connorhoehn/realtime-modules/client'
 import type { ChatMessage as LibraryChatMessage } from '@connorhoehn/realtime-modules/client';
 import type { ConnectionState, GatewayMessage } from '../types/gateway';
 
+/**
+ * A file shared in a conversation.
+ *
+ * Declared structurally here rather than imported from ui-components so this
+ * hook does not depend on the component library's build state - the shape is
+ * the cross-repo contract (ui-components' ChatAttachment, realtime-modules'
+ * CompletedTransfer), and TypeScript checks it structurally at the call site
+ * where the two meet.
+ */
+export interface ChatAttachment {
+  id: string;
+  name: string;
+  size: number;
+  contentType: string;
+  /** Bearer-authenticated download URL - an <img src> pointed here will 401;
+   *  resolve it through useAttachmentSrc first. */
+  url: string;
+  width?: number;
+  height?: number;
+  /** Tiny inline data-URI placeholder captured by the sender pre-upload. */
+  preview?: string;
+}
+
 // ---------------------------------------------------------------------------
 // Public types — unchanged surface so ChatPanel / PanelsView / call sites are
 // untouched.
@@ -44,6 +67,19 @@ export interface ChatMessage {
   timestamp: string;  // ISO string from server
   displayName?: string;
   avatarUrl?: string; // optional sender avatar URL, surfaced via metadata
+  /**
+   * Files shared with (or instead of) the text.
+   *
+   * These ride in the message's `metadata`, which is the field the chat wire
+   * format already persists and replays verbatim. That is deliberate and it
+   * is what buys ordering for free: an attachment sits exactly where its
+   * sender put it in the conversation, is retained by the same history path
+   * as the text, and survives a reload without a second store to reconcile.
+   * A separate file-event stream would have to be merged back against the
+   * message stream at render time, and would get it wrong at the one moment
+   * it matters - somebody typing while a file uploads.
+   */
+  attachments?: ChatAttachment[];
 }
 
 export interface UseChatOptions {
@@ -62,7 +98,12 @@ export interface UseChatOptions {
 
 export interface UseChatReturn {
   messages: ChatMessage[];
-  send: (content: string) => void;
+  /**
+   * Post to the channel. `extraMetadata` is merged into the message's
+   * metadata - this is how attachments travel with (and stay ordered
+   * against) the text around them.
+   */
+  send: (content: string, extraMetadata?: Record<string, unknown>) => void;
   /**
    * Ask the gateway for a deeper slice of this channel's history. The join
    * push only carries CHAT_JOIN_HISTORY_LIMIT (20) messages, so without this
@@ -78,7 +119,24 @@ export interface UseChatReturn {
 // ---------------------------------------------------------------------------
 
 function toChatMessage(m: LibraryChatMessage): ChatMessage {
-  const meta = (m.metadata ?? {}) as { displayName?: unknown; avatarUrl?: unknown };
+  const meta = (m.metadata ?? {}) as {
+    displayName?: unknown;
+    avatarUrl?: unknown;
+    attachments?: unknown;
+  };
+  // Attachments arrive as whatever the sender put in metadata, so treat them
+  // as untrusted: keep only entries that structurally look like one. A junk
+  // entry here would otherwise become a render crash in every recipient's
+  // thread, which is a remarkably cheap denial of service.
+  const attachments = Array.isArray(meta.attachments)
+    ? (meta.attachments.filter(
+        (a): a is ChatAttachment =>
+          !!a &&
+          typeof a === 'object' &&
+          typeof (a as ChatAttachment).url === 'string' &&
+          typeof (a as ChatAttachment).id === 'string',
+      ))
+    : undefined;
   return {
     id: m.id,
     clientId: m.clientId,
@@ -86,6 +144,7 @@ function toChatMessage(m: LibraryChatMessage): ChatMessage {
     timestamp: m.timestamp,
     displayName: typeof meta.displayName === 'string' ? meta.displayName : undefined,
     avatarUrl: typeof meta.avatarUrl === 'string' ? meta.avatarUrl : undefined,
+    ...(attachments && attachments.length > 0 ? { attachments } : {}),
   };
 }
 
@@ -142,9 +201,10 @@ export function useChat(options: UseChatOptions): UseChatReturn {
 
   // ---- send() — library send + outbound metadata --------------------------
   const send = useCallback(
-    (content: string) => {
-      const metadata: { displayName: string; avatarUrl?: string } = {
+    (content: string, extra?: Record<string, unknown>) => {
+      const metadata: Record<string, unknown> = {
         displayName: displayNameRef.current,
+        ...(extra ?? {}),
       };
       if (avatarUrlRef.current) metadata.avatarUrl = avatarUrlRef.current;
       // The library send omits metadata, so send the frame directly through the
