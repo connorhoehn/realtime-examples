@@ -825,7 +825,7 @@ export default function DocumentEditorPage({
           <div style={{
             textAlign: 'center',
             padding: '3rem 1rem',
-            color: '#6b7280',
+            color: 'var(--color-text-secondary, #6b7280)',
           }}>
             <p style={{ fontSize: '1.125rem', marginBottom: '1rem' }}>
               No document content yet.
@@ -846,7 +846,7 @@ export default function DocumentEditorPage({
             >
               Load Demo Document
             </button>
-            <p style={{ fontSize: '0.8125rem', marginTop: '0.75rem', color: '#94a3b8' }}>
+            <p style={{ fontSize: '0.8125rem', marginTop: '0.75rem', color: 'var(--color-text-tertiary, #94a3b8)' }}>
               Loads a sample Q2 Sprint Planning document with tasks, decisions, and notes.
             </p>
           </div>
@@ -941,8 +941,8 @@ export default function DocumentEditorPage({
                 width: 420,
                 flexShrink: 0,
                                 marginTop: commentSidebarTop,
-                background: '#fafbfc',
-                border: '1px solid #e2e8f0',
+                background: 'var(--color-surface-inset, #fafbfc)',
+                border: '1px solid var(--color-border, #e2e8f0)',
                 borderRadius: 8,
                 display: 'flex',
                 flexDirection: 'column',
@@ -952,10 +952,10 @@ export default function DocumentEditorPage({
                 {/* Sidebar header */}
                 <div style={{
                   display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-                  padding: '12px 14px', borderBottom: '1px solid #e2e8f0', flexShrink: 0,
+                  padding: '12px 14px', borderBottom: '1px solid var(--color-border, #e2e8f0)', flexShrink: 0,
                 }}>
                   <div style={{
-                    fontSize: 13, fontWeight: 600, color: '#475569',
+                    fontSize: 13, fontWeight: 600, color: 'var(--color-text-secondary, #475569)',
                     overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
                     flex: 1, marginRight: 8,
                   }}>
@@ -966,7 +966,7 @@ export default function DocumentEditorPage({
                     onClick={handleCloseComments}
                     style={{
                       border: 'none', background: 'none', cursor: 'pointer',
-                      fontSize: 16, color: '#64748b', padding: '2px 6px',
+                      fontSize: 16, color: 'var(--color-text-secondary, #64748b)', padding: '2px 6px',
                       borderRadius: 4, lineHeight: 1, flexShrink: 0,
                     }}
                     title="Close comments"
@@ -1091,8 +1091,8 @@ export default function DocumentEditorPage({
           width: 160,
           maxHeight: 280,
           overflowY: 'auto',
-          background: '#fff',
-          border: '1px solid #e2e8f0',
+          background: 'var(--color-surface, #fff)',
+          border: '1px solid var(--color-border, #e2e8f0)',
           borderRadius: 10,
           padding: '10px 12px',
           boxShadow: '0 4px 16px rgba(0,0,0,0.08)',

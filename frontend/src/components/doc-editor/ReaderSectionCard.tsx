@@ -14,8 +14,8 @@ import { TiptapEditor, type CollaborationProvider } from '@connorhoehn/realtime-
 // ---------------------------------------------------------------------------
 
 const card: React.CSSProperties = {
-  background: '#fff',
-  border: '1px solid #e2e8f0',
+  background: 'var(--color-surface, #fff)',
+  border: '1px solid var(--color-border, #e2e8f0)',
   borderRadius: 8,
   padding: 16,
   marginBottom: 16,
@@ -26,7 +26,7 @@ const sectionHeader: React.CSSProperties = {
   fontWeight: 600,
   textTransform: 'uppercase' as const,
   letterSpacing: '0.05em',
-  color: '#64748b',
+  color: 'var(--color-text-secondary, #64748b)',
   margin: 0,
   marginBottom: 12,
 };
@@ -104,7 +104,7 @@ function CollapsibleGroup({
           padding: '4px 0',
           fontSize: 13,
           fontWeight: 600,
-          color: '#334155',
+          color: 'var(--color-text-secondary, #334155)',
           fontFamily: 'inherit',
           width: '100%',
         }}
@@ -198,7 +198,7 @@ function ItemRow({
       )}
 
       {item.ackedBy && (
-        <span style={{ fontSize: 11, color: '#94a3b8', flexShrink: 0 }}>
+        <span style={{ fontSize: 11, color: 'var(--color-text-tertiary, #94a3b8)', flexShrink: 0 }}>
           {item.ackedBy}
         </span>
       )}
@@ -218,7 +218,7 @@ export function KeyDecisionsCard({ sections }: { sections: Section[] }) {
     <div style={card}>
       <h2 style={sectionHeader}>Key Decisions</h2>
       {items.length === 0 ? (
-        <div style={{ fontSize: 13, color: '#94a3b8', fontStyle: 'italic' }}>
+        <div style={{ fontSize: 13, color: 'var(--color-text-tertiary, #94a3b8)', fontStyle: 'italic' }}>
           No decisions recorded
         </div>
       ) : (
@@ -231,7 +231,7 @@ export function KeyDecisionsCard({ sections }: { sections: Section[] }) {
                 alignItems: 'flex-start',
                 gap: 8,
                 fontSize: 13,
-                color: '#334155',
+                color: 'var(--color-text-secondary, #334155)',
               }}
             >
               <span style={{ flexShrink: 0 }}>{statusIcon(item.status)}</span>
@@ -265,7 +265,7 @@ export function ActionItemsCard({ allItems }: { allItems: TaskItem[] }) {
       <h2 style={sectionHeader}>Action Items</h2>
 
       {allItems.length === 0 ? (
-        <div style={{ fontSize: 13, color: '#94a3b8', fontStyle: 'italic' }}>
+        <div style={{ fontSize: 13, color: 'var(--color-text-tertiary, #94a3b8)', fontStyle: 'italic' }}>
           No action items yet
         </div>
       ) : (
@@ -365,7 +365,7 @@ export function SectionSummariesCard({
     <div style={card}>
       <h2 style={sectionHeader}>Section Summaries</h2>
       {sections.length === 0 ? (
-        <div style={{ fontSize: 13, color: '#94a3b8', fontStyle: 'italic' }}>
+        <div style={{ fontSize: 13, color: 'var(--color-text-tertiary, #94a3b8)', fontStyle: 'italic' }}>
           No sections
         </div>
       ) : (
@@ -401,7 +401,7 @@ export function SectionSummariesCard({
                     width: '100%',
                     fontFamily: 'inherit',
                     fontSize: 13,
-                    color: '#334155',
+                    color: 'var(--color-text-secondary, #334155)',
                     transition: 'background 0.1s',
                   }}
                 >
@@ -420,12 +420,12 @@ export function SectionSummariesCard({
                   </span>
                   <span style={typeBadgeStyle(section.type)}>{section.type}</span>
                   {total > 0 && (
-                    <span style={{ fontSize: 11, color: '#64748b', flexShrink: 0 }}>
+                    <span style={{ fontSize: 11, color: 'var(--color-text-secondary, #64748b)', flexShrink: 0 }}>
                       {done}/{total} done
                     </span>
                   )}
                   {commentCount > 0 && (
-                    <span style={{ fontSize: 11, color: '#64748b', flexShrink: 0 }}>
+                    <span style={{ fontSize: 11, color: 'var(--color-text-secondary, #64748b)', flexShrink: 0 }}>
                       {commentCount} comment{commentCount !== 1 ? 's' : ''}
                     </span>
                   )}
@@ -440,9 +440,9 @@ export function SectionSummariesCard({
                         return (
                           <div style={{
                             padding: '4px 10px',
-                            background: '#f8fafc',
+                            background: 'var(--color-surface-panel, #f8fafc)',
                             borderRadius: 4,
-                            borderLeft: '2px solid #cbd5e1',
+                            borderLeft: '2px solid var(--color-border-emphasis, #cbd5e1)',
                             marginBottom: section.items.length > 0 ? 8 : 0,
                           }}>
                             <TiptapEditor
@@ -459,13 +459,13 @@ export function SectionSummariesCard({
                         return (
                           <div style={{
                             fontSize: 13,
-                            color: '#334155',
+                            color: 'var(--color-text-secondary, #334155)',
                             lineHeight: 1.6,
                             whiteSpace: 'pre-wrap',
                             padding: '8px 10px',
-                            background: '#f8fafc',
+                            background: 'var(--color-surface-panel, #f8fafc)',
                             borderRadius: 4,
-                            borderLeft: '2px solid #cbd5e1',
+                            borderLeft: '2px solid var(--color-border-emphasis, #cbd5e1)',
                             marginBottom: section.items.length > 0 ? 8 : 0,
                           }}>
                             {sectionContent.trim()}
@@ -485,7 +485,7 @@ export function SectionSummariesCard({
                           gap: 6,
                           padding: '3px 0',
                           fontSize: 12,
-                          color: '#64748b',
+                          color: 'var(--color-text-secondary, #64748b)',
                         }}
                       >
                         <span style={{ flexShrink: 0 }}>{statusIcon(item.status)}</span>
@@ -504,19 +504,19 @@ export function SectionSummariesCard({
 
                     {/* Comments summary */}
                     {sectionComments.length > 0 && (
-                      <div style={{ marginTop: 8, paddingTop: 6, borderTop: '1px solid #f1f5f9' }}>
-                        <div style={{ fontSize: 11, fontWeight: 600, color: '#94a3b8', marginBottom: 4 }}>
+                      <div style={{ marginTop: 8, paddingTop: 6, borderTop: '1px solid var(--color-border-subtle, #f1f5f9)' }}>
+                        <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--color-text-tertiary, #94a3b8)', marginBottom: 4 }}>
                           Comments ({commentCount})
                         </div>
                         {sectionComments.slice(0, 3).map(c => (
                           <div key={c.id} style={{
                             fontSize: 12,
-                            color: '#64748b',
+                            color: 'var(--color-text-secondary, #64748b)',
                             padding: '2px 0',
                             display: 'flex',
                             gap: 6,
                           }}>
-                            <span style={{ fontWeight: 600, color: '#475569', flexShrink: 0 }}>
+                            <span style={{ fontWeight: 600, color: 'var(--color-text-secondary, #475569)', flexShrink: 0 }}>
                               {c.displayName}:
                             </span>
                             <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
@@ -525,7 +525,7 @@ export function SectionSummariesCard({
                           </div>
                         ))}
                         {sectionComments.length > 3 && (
-                          <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>
+                          <div style={{ fontSize: 11, color: 'var(--color-text-tertiary, #94a3b8)', marginTop: 2 }}>
                             +{sectionComments.length - 3} more
                           </div>
                         )}
@@ -534,7 +534,7 @@ export function SectionSummariesCard({
 
                     {/* Empty state */}
                     {!hasContent && section.items.length === 0 && sectionComments.length === 0 && (
-                      <div style={{ fontSize: 12, color: '#94a3b8', fontStyle: 'italic' }}>
+                      <div style={{ fontSize: 12, color: 'var(--color-text-tertiary, #94a3b8)', fontStyle: 'italic' }}>
                         No content in this section
                       </div>
                     )}

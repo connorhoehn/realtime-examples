@@ -23,7 +23,7 @@ export default function ChecklistReaderRenderer({
             fragment={fragment}
             ydoc={ydoc}
             provider={provider ?? null}
-            user={{ name: '', color: '#6b7280' }}
+            user={{ name: '', color: 'var(--color-text-secondary, #6b7280)' }}
             editable={false}
             sectionId={section.id}
           />
@@ -33,7 +33,7 @@ export default function ChecklistReaderRenderer({
       {total > 0 && (
         <div style={{ marginBottom: 10 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
-            <span style={{ fontSize: 11, color: '#64748b', fontWeight: 600 }}>{doneCount} / {total} done</span>
+            <span style={{ fontSize: 11, color: 'var(--color-text-secondary, #64748b)', fontWeight: 600 }}>{doneCount} / {total} done</span>
             <span style={{ fontSize: 11, color: pct === 100 ? '#10b981' : '#64748b', fontWeight: 600 }}>{pct}%</span>
           </div>
           <div style={{ height: 4, background: '#e2e8f0', borderRadius: 2, overflow: 'hidden' }}>
@@ -49,7 +49,7 @@ export default function ChecklistReaderRenderer({
       )}
 
       {total === 0 ? (
-        <div style={{ color: '#94a3b8', fontStyle: 'italic', fontSize: 13 }}>No items.</div>
+        <div style={{ color: 'var(--color-text-tertiary, #94a3b8)', fontStyle: 'italic', fontSize: 13 }}>No items.</div>
       ) : (
         <div>
           {items.map((item: TaskItem) => {
@@ -57,7 +57,7 @@ export default function ChecklistReaderRenderer({
             return (
               <div
                 key={item.id}
-                style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '5px 0', borderBottom: '1px solid #f1f5f9' }}
+                style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '5px 0', borderBottom: '1px solid var(--color-border-subtle, #f1f5f9)' }}
               >
                 <input
                   type="checkbox"

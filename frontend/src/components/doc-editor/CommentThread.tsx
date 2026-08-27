@@ -255,7 +255,7 @@ function CommentThreadNode({
                 {relativeTime(comment.resolvedAt)}
               </span>
             )}
-            <span style={{ color: '#94a3b8', fontSize: 11, marginLeft: 4 }}>
+            <span style={{ color: 'var(--color-text-tertiary, #94a3b8)', fontSize: 11, marginLeft: 4 }}>
               — click to expand
             </span>
           </div>
@@ -267,9 +267,9 @@ function CommentThreadNode({
             }}
             style={{
               background: 'none',
-              border: '1px solid #cbd5e1',
+              border: '1px solid var(--color-border-emphasis, #cbd5e1)',
               borderRadius: 4,
-              color: '#64748b',
+              color: 'var(--color-text-secondary, #64748b)',
               fontSize: 11,
               cursor: 'pointer',
               padding: '2px 8px',
@@ -311,7 +311,7 @@ function CommentThreadNode({
                 {relativeTime(comment.resolvedAt)}
               </span>
             )}
-            <span style={{ color: '#94a3b8', fontSize: 11, marginLeft: 4 }}>
+            <span style={{ color: 'var(--color-text-tertiary, #94a3b8)', fontSize: 11, marginLeft: 4 }}>
               — click to collapse
             </span>
           </div>
@@ -323,9 +323,9 @@ function CommentThreadNode({
             }}
             style={{
               background: 'none',
-              border: '1px solid #cbd5e1',
+              border: '1px solid var(--color-border-emphasis, #cbd5e1)',
               borderRadius: 4,
-              color: '#64748b',
+              color: 'var(--color-text-secondary, #64748b)',
               fontSize: 11,
               cursor: 'pointer',
               padding: '2px 8px',
@@ -367,10 +367,10 @@ function CommentThreadNode({
           >
             {getInitials(comment.displayName)}
           </div>
-          <span style={{ fontWeight: 600, fontSize: 13, color: '#1e293b' }}>
+          <span style={{ fontWeight: 600, fontSize: 13, color: 'var(--color-text-primary, #1e293b)' }}>
             {comment.displayName}
           </span>
-          <span style={{ fontSize: 11, color: '#94a3b8' }}>
+          <span style={{ fontSize: 11, color: 'var(--color-text-tertiary, #94a3b8)' }}>
             {relativeTime(comment.timestamp)}
           </span>
         </div>
@@ -380,7 +380,7 @@ function CommentThreadNode({
           style={{
             fontSize: 13,
             lineHeight: 1.5,
-            color: '#334155',
+            color: 'var(--color-text-secondary, #334155)',
             paddingLeft: 30,
             whiteSpace: 'pre-wrap',
           }}
@@ -401,7 +401,7 @@ function CommentThreadNode({
             style={{
               background: 'none',
               border: 'none',
-              color: '#64748b',
+              color: 'var(--color-text-secondary, #64748b)',
               fontSize: 12,
               cursor: 'pointer',
               padding: '2px 0',
@@ -417,7 +417,7 @@ function CommentThreadNode({
               style={{
                 background: 'none',
                 border: 'none',
-                color: '#64748b',
+                color: 'var(--color-text-secondary, #64748b)',
                 fontSize: 12,
                 cursor: 'pointer',
                 padding: '2px 0',
@@ -449,7 +449,7 @@ function CommentThreadNode({
                 rows={2}
                 style={{
                   width: '100%',
-                  border: '1px solid #e2e8f0',
+                  border: '1px solid var(--color-border, #e2e8f0)',
                   borderRadius: 6,
                   padding: '6px 10px',
                   fontSize: 13,
@@ -458,8 +458,8 @@ function CommentThreadNode({
                   resize: 'vertical',
                   minHeight: 48,
                   boxSizing: 'border-box',
-                  color: '#1e293b',
-                  background: '#fff',
+                  color: 'var(--color-text-primary, #1e293b)',
+                  background: 'var(--color-surface, #fff)',
                 }}
               />
               {mention.active && (
@@ -498,10 +498,10 @@ function CommentThreadNode({
                   padding: '4px 12px',
                   fontSize: 12,
                   fontWeight: 500,
-                  border: '1px solid #e2e8f0',
+                  border: '1px solid var(--color-border, #e2e8f0)',
                   borderRadius: 6,
                   background: 'transparent',
-                  color: '#64748b',
+                  color: 'var(--color-text-secondary, #64748b)',
                   cursor: 'pointer',
                   fontFamily: 'inherit',
                 }}

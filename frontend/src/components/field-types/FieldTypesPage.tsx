@@ -54,20 +54,20 @@ const btn = (variant: 'primary' | 'secondary' | 'ghost' | 'danger', disabled = f
     border: '1px solid transparent', opacity: disabled ? 0.5 : 1,
   };
   if (variant === 'primary')   return { ...base, background: '#646cff', color: '#fff', border: 'none' };
-  if (variant === 'secondary') return { ...base, background: '#fff', color: '#374151', border: '1px solid #d1d5db' };
-  if (variant === 'danger')    return { ...base, background: '#fff', color: '#dc2626', border: '1px solid #fca5a5' };
-  return { ...base, background: 'none', color: '#64748b', border: 'none' };
+  if (variant === 'secondary') return { ...base, background: 'var(--color-surface, #fff)', color: 'var(--color-text-primary, #374151)', border: '1px solid var(--color-border-field, #d1d5db)' };
+  if (variant === 'danger')    return { ...base, background: 'var(--color-surface, #fff)', color: 'var(--color-danger-fg, #dc2626)', border: '1px solid #fca5a5' };
+  return { ...base, background: 'none', color: 'var(--color-text-secondary, #64748b)', border: 'none' };
 };
 
 const inputStyle: React.CSSProperties = {
   width: '100%', boxSizing: 'border-box',
-  border: '1px solid #d1d5db', borderRadius: 7, padding: '8px 12px',
-  fontSize: 14, fontFamily: 'inherit', background: '#f9fafb', color: '#0f172a',
+  border: '1px solid var(--color-border-field, #d1d5db)', borderRadius: 7, padding: '8px 12px',
+  fontSize: 14, fontFamily: 'inherit', background: 'var(--color-surface-inset, #f9fafb)', color: 'var(--color-text-primary, #0f172a)',
   outline: 'none',
 };
 
 const labelStyle: React.CSSProperties = {
-  display: 'block', fontSize: 12, fontWeight: 600, color: '#374151', marginBottom: 5,
+  display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--color-text-primary, #374151)', marginBottom: 5,
 };
 
 // ---------------------------------------------------------------------------
@@ -84,11 +84,11 @@ function DeleteModal({ name, onConfirm, onCancel }: {
       onClick={onCancel}
     >
       <div
-        style={{ background: '#fff', borderRadius: 10, padding: '28px 32px', maxWidth: 400, width: '90vw', boxShadow: '0 8px 32px rgba(0,0,0,0.18)' }}
+        style={{ background: 'var(--color-surface, #fff)', borderRadius: 10, padding: '28px 32px', maxWidth: 400, width: '90vw', boxShadow: '0 8px 32px rgba(0,0,0,0.18)' }}
         onClick={e => e.stopPropagation()}
       >
-        <div style={{ fontSize: 17, fontWeight: 700, color: '#0f172a', marginBottom: 8 }}>Delete data type?</div>
-        <p style={{ fontSize: 13, color: '#64748b', marginBottom: 20 }}>
+        <div style={{ fontSize: 17, fontWeight: 700, color: 'var(--color-text-primary, #0f172a)', marginBottom: 8 }}>Delete data type?</div>
+        <p style={{ fontSize: 13, color: 'var(--color-text-secondary, #64748b)', marginBottom: 20 }}>
           <strong>{name}</strong> will be removed. Document types that reference it will keep their existing sections, but this type won't appear in the picker for new sections.
         </p>
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
@@ -162,7 +162,7 @@ function Step1({
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
       <div>
-        <span style={labelStyle}>Label <span style={{ color: '#dc2626' }}>*</span></span>
+        <span style={labelStyle}>Label <span style={{ color: 'var(--color-danger-fg, #dc2626)' }}>*</span></span>
         <input
           data-testid="name-input"
           style={inputStyle}
@@ -172,7 +172,7 @@ function Step1({
           maxLength={80}
           autoFocus
         />
-        {nameError && <div style={{ color: '#dc2626', fontSize: 12, marginTop: 4 }}>{nameError}</div>}
+        {nameError && <div style={{ color: 'var(--color-danger-fg, #dc2626)', fontSize: 12, marginTop: 4 }}>{nameError}</div>}
       </div>
 
       <div>
@@ -189,7 +189,7 @@ function Step1({
 
       <div>
         <span style={labelStyle}>
-          Field type <span style={{ fontWeight: 400, color: '#94a3b8' }}>— what kind of data this field stores</span>
+          Field type <span style={{ fontWeight: 400, color: 'var(--color-text-tertiary, #94a3b8)' }}>— what kind of data this field stores</span>
         </span>
 
         {/* Drupal-style select */}
@@ -220,12 +220,12 @@ function Step1({
         {selected && (
           <div style={{
             marginTop: 10, padding: '10px 14px', borderRadius: 7,
-            background: '#f8fafc', border: '1px solid #e2e8f0',
-            fontSize: 13, color: '#475569',
+            background: 'var(--color-surface-panel, #f8fafc)', border: '1px solid var(--color-border, #e2e8f0)',
+            fontSize: 13, color: 'var(--color-text-secondary, #475569)',
           }}>
-            <strong style={{ color: '#0f172a' }}>{selected.label}</strong> — {selected.description}
+            <strong style={{ color: 'var(--color-text-primary, #0f172a)' }}>{selected.label}</strong> — {selected.description}
             {selected.rendererBase && (
-              <span style={{ marginLeft: 8, fontSize: 11, color: '#94a3b8' }}>
+              <span style={{ marginLeft: 8, fontSize: 11, color: 'var(--color-text-tertiary, #94a3b8)' }}>
                 · renders with: {selected.rendererBase}
               </span>
             )}
@@ -286,16 +286,16 @@ function Step2({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-      <p style={{ margin: '0 0 16px', fontSize: 13, color: '#64748b' }}>
+      <p style={{ margin: '0 0 16px', fontSize: 13, color: 'var(--color-text-secondary, #64748b)' }}>
         Configure which view modes this field appears in and which renderer to use.
       </p>
 
-      <div style={{ border: '1px solid #e2e8f0', borderRadius: 10, overflow: 'hidden' }}>
+      <div style={{ border: '1px solid var(--color-border, #e2e8f0)', borderRadius: 10, overflow: 'hidden' }}>
         {/* Header */}
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr', background: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
-          <div style={{ padding: '10px 16px', fontSize: 13, fontWeight: 700, color: '#0f172a' }}>Field</div>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr', background: 'var(--color-surface-panel, #f8fafc)', borderBottom: '1px solid var(--color-border, #e2e8f0)' }}>
+          <div style={{ padding: '10px 16px', fontSize: 13, fontWeight: 700, color: 'var(--color-text-primary, #0f172a)' }}>Field</div>
           {VIEW_MODES.map(m => (
-            <div key={m.key} style={{ padding: '10px 16px', fontSize: 13, fontWeight: 700, color: '#0f172a' }}>{m.label}</div>
+            <div key={m.key} style={{ padding: '10px 16px', fontSize: 13, fontWeight: 700, color: 'var(--color-text-primary, #0f172a)' }}>{m.label}</div>
           ))}
         </div>
 
@@ -303,8 +303,8 @@ function Step2({
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr', alignItems: 'flex-start', padding: '14px 0' }}>
           {/* Field cell */}
           <div style={{ padding: '0 16px' }}>
-            <div style={{ fontSize: 14, fontWeight: 600, color: '#0f172a' }}>{fieldLabel}</div>
-            <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>{prim?.label ?? primitiveType}</div>
+            <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--color-text-primary, #0f172a)' }}>{fieldLabel}</div>
+            <div style={{ fontSize: 11, color: 'var(--color-text-tertiary, #94a3b8)', marginTop: 2 }}>{prim?.label ?? primitiveType}</div>
           </div>
 
           {/* Mode cells */}
@@ -320,15 +320,15 @@ function Step2({
                     onChange={e => setVisibility({ ...visibility, [m.key]: e.target.checked })}
                     style={{ width: 16, height: 16, accentColor: '#646cff', cursor: 'pointer' }}
                   />
-                  <span style={{ fontSize: 13, color: '#374151' }}>Visible</span>
+                  <span style={{ fontSize: 13, color: 'var(--color-text-primary, #374151)' }}>Visible</span>
                 </label>
                 {isVisible && options.length > 0 && (
                   <select
                     value={formatters[m.key] ?? options[0]}
                     onChange={e => setFormatters({ ...formatters, [m.key]: e.target.value })}
                     style={{
-                      width: '100%', fontSize: 13, border: '1px solid #d1d5db', borderRadius: 6,
-                      padding: '6px 10px', background: '#fff', color: '#374151',
+                      width: '100%', fontSize: 13, border: '1px solid var(--color-border-field, #d1d5db)', borderRadius: 6,
+                      padding: '6px 10px', background: 'var(--color-surface, #fff)', color: 'var(--color-text-primary, #374151)',
                       fontFamily: 'inherit', cursor: 'pointer',
                     }}
                   >
@@ -338,7 +338,7 @@ function Step2({
                   </select>
                 )}
                 {isVisible && options.length === 0 && (
-                  <span style={{ fontSize: 12, color: '#94a3b8', fontStyle: 'italic' }}>Default</span>
+                  <span style={{ fontSize: 12, color: 'var(--color-text-tertiary, #94a3b8)', fontStyle: 'italic' }}>Default</span>
                 )}
               </div>
             );
@@ -420,7 +420,7 @@ function DataTypeForm({ initial, onSave, onCancel }: DataTypeFormProps) {
         />
       )}
 
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: 20, marginTop: 20, borderTop: '1px solid #e2e8f0' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: 20, marginTop: 20, borderTop: '1px solid var(--color-border, #e2e8f0)' }}>
         <button type="button" onClick={onCancel} style={btn('ghost')}>Cancel</button>
         <div style={{ display: 'flex', gap: 8 }}>
           {step === 2 && (
@@ -469,10 +469,10 @@ function TypeListItem({
       }}
     >
       <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ fontSize: 13, fontWeight: 600, color: '#0f172a', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+        <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--color-text-primary, #0f172a)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
           {label}
         </div>
-        <div style={{ fontSize: 11, color: '#94a3b8', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+        <div style={{ fontSize: 11, color: 'var(--color-text-tertiary, #94a3b8)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
           {primitiveLabel}
         </div>
       </div>
@@ -495,8 +495,8 @@ function TypeListItem({
 function IdlePanel({ onCreateNew }: { onCreateNew: () => void }) {
   return (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '40px 24px', textAlign: 'center' }}>
-      <div style={{ fontSize: 16, fontWeight: 600, color: '#374151', marginBottom: 8 }}>Data Types</div>
-      <div style={{ fontSize: 13, color: '#94a3b8', maxWidth: 360, marginBottom: 24, lineHeight: 1.6 }}>
+      <div style={{ fontSize: 16, fontWeight: 600, color: 'var(--color-text-primary, #374151)', marginBottom: 8 }}>Data Types</div>
+      <div style={{ fontSize: 13, color: 'var(--color-text-tertiary, #94a3b8)', maxWidth: 360, marginBottom: 24, lineHeight: 1.6 }}>
         Data types define the primitive storage type a document section holds — Text, Long text, Integer, Boolean, and more.
         Create custom types to give sections distinct labels and display configuration.
       </div>
@@ -557,12 +557,12 @@ export default function FieldTypesPage() {
 
       {/* Left sidebar */}
       <div style={{
-        width: 264, flexShrink: 0, borderRight: '1px solid #e2e8f0',
+        width: 264, flexShrink: 0, borderRight: '1px solid var(--color-border, #e2e8f0)',
         display: 'flex', flexDirection: 'column', overflowY: 'auto',
-        background: '#fafbfc',
+        background: 'var(--color-surface-inset, #fafbfc)',
       }}>
         <div style={{ padding: '16px 14px 10px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <span style={{ fontSize: 13, fontWeight: 700, color: '#374151' }}>Data Types</span>
+          <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--color-text-primary, #374151)' }}>Data Types</span>
           <button
             data-testid="new-data-type-button"
             type="button"
@@ -575,7 +575,7 @@ export default function FieldTypesPage() {
 
         <div style={{ padding: '4px 8px', flex: 1 }}>
           {customTypes.length === 0 ? (
-            <div style={{ padding: '20px 12px', textAlign: 'center', color: '#94a3b8', fontSize: 12 }}>
+            <div style={{ padding: '20px 12px', textAlign: 'center', color: 'var(--color-text-tertiary, #94a3b8)', fontSize: 12 }}>
               No custom data types yet.
             </div>
           ) : (
@@ -615,7 +615,7 @@ export default function FieldTypesPage() {
 
         {(mode === 'create' || mode === 'edit') && (
           <div style={{ padding: '28px 32px' }}>
-            <h2 style={{ margin: '0 0 24px', fontSize: 18, fontWeight: 700, color: '#0f172a' }}>
+            <h2 style={{ margin: '0 0 24px', fontSize: 18, fontWeight: 700, color: 'var(--color-text-primary, #0f172a)' }}>
               {mode === 'create' ? 'New Data Type' : `Edit: ${editingType?.name ?? ''}`}
             </h2>
             <DataTypeForm

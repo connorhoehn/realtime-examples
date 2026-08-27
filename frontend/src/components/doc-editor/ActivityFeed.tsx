@@ -21,8 +21,8 @@ interface ActivityFeedProps {
 // ---------------------------------------------------------------------------
 
 const containerStyle: React.CSSProperties = {
-  background: '#f8fafc',
-  border: '1px solid #e2e8f0',
+  background: 'var(--color-surface-panel, #f8fafc)',
+  border: '1px solid var(--color-border, #e2e8f0)',
   borderRadius: 8,
   overflow: 'hidden',
 };
@@ -32,11 +32,11 @@ const headerStyle: React.CSSProperties = {
   alignItems: 'center',
   justifyContent: 'space-between',
   padding: '8px 12px',
-  background: '#f1f5f9',
-  borderBottom: '1px solid #e2e8f0',
+  background: 'var(--color-surface-hover, #f1f5f9)',
+  borderBottom: '1px solid var(--color-border, #e2e8f0)',
   fontSize: 13,
   fontWeight: 600,
-  color: '#334155',
+  color: 'var(--color-text-secondary, #334155)',
   cursor: 'pointer',
   userSelect: 'none',
 };
@@ -54,7 +54,7 @@ const entryStyle: React.CSSProperties = {
   padding: '6px 12px',
   fontSize: 12,
   lineHeight: 1.5,
-  borderBottom: '1px solid #f1f5f9',
+  borderBottom: '1px solid var(--color-border-subtle, #f1f5f9)',
 };
 
 const avatarStyle = (color: string): React.CSSProperties => ({
@@ -74,7 +74,7 @@ const avatarStyle = (color: string): React.CSSProperties => ({
 
 const timeStyle: React.CSSProperties = {
   fontSize: 10,
-  color: '#94a3b8',
+  color: 'var(--color-text-tertiary, #94a3b8)',
   whiteSpace: 'nowrap',
   marginLeft: 'auto',
   paddingLeft: 8,
@@ -86,9 +86,9 @@ const presenceBarStyle: React.CSSProperties = {
   alignItems: 'center',
   gap: 6,
   padding: '6px 12px',
-  borderBottom: '1px solid #e2e8f0',
+  borderBottom: '1px solid var(--color-border, #e2e8f0)',
   fontSize: 11,
-  color: '#64748b',
+  color: 'var(--color-text-secondary, #64748b)',
   flexWrap: 'wrap',
 };
 
@@ -96,13 +96,13 @@ const presenceDotStyle = (_color: string): React.CSSProperties => ({
   display: 'inline-flex',
   alignItems: 'center',
   gap: 4,
-  background: '#fff',
-  border: '1px solid #e2e8f0',
+  background: 'var(--color-surface, #fff)',
+  border: '1px solid var(--color-border, #e2e8f0)',
   borderRadius: 12,
   padding: '2px 8px 2px 4px',
   fontSize: 11,
   fontWeight: 500,
-  color: '#334155',
+  color: 'var(--color-text-secondary, #334155)',
 });
 
 const dotStyle = (color: string): React.CSSProperties => ({
@@ -208,7 +208,7 @@ export default function ActivityFeed({ events, participants }: ActivityFeedProps
     <div style={containerStyle}>
       <div style={headerStyle} onClick={() => setCollapsed(v => !v)}>
         <span>Activity {events.length > 0 && `(${events.length})`}</span>
-        <span style={{ fontSize: 11, fontWeight: 400, color: '#94a3b8' }}>
+        <span style={{ fontSize: 11, fontWeight: 400, color: 'var(--color-text-tertiary, #94a3b8)' }}>
           {collapsed ? '\u25B6' : '\u25BC'}
         </span>
       </div>
@@ -231,7 +231,7 @@ export default function ActivityFeed({ events, participants }: ActivityFeedProps
           {/* Feed entries */}
           <div style={listStyle}>
             {events.length === 0 ? (
-              <div style={{ padding: '16px 12px', textAlign: 'center', color: '#94a3b8', fontSize: 12 }}>
+              <div style={{ padding: '16px 12px', textAlign: 'center', color: 'var(--color-text-tertiary, #94a3b8)', fontSize: 12 }}>
                 No activity yet. Actions like acknowledging tasks will appear here.
               </div>
             ) : (
@@ -241,9 +241,9 @@ export default function ActivityFeed({ events, participants }: ActivityFeedProps
                     {getInitials(event.displayName || 'Unknown')}
                   </div>
                   <div>
-                    <span style={{ fontWeight: 600, color: '#334155' }}>{event.displayName || 'Unknown'}</span>
+                    <span style={{ fontWeight: 600, color: 'var(--color-text-secondary, #334155)' }}>{event.displayName || 'Unknown'}</span>
                     {' '}
-                    <span style={{ color: '#64748b' }}>
+                    <span style={{ color: 'var(--color-text-secondary, #64748b)' }}>
                       {eventIcon(event.eventType)} {eventDescription(event.eventType, event.detail)}
                     </span>
                   </div>

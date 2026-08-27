@@ -3,10 +3,10 @@ import type { CSSProperties, ReactNode } from 'react';
 export type ChipTone = 'neutral' | 'success' | 'warning' | 'danger' | 'info' | 'caution' | 'purple';
 
 const SOFT: Record<ChipTone, { background: string; color: string }> = {
-  neutral: { background: '#f1f5f9', color: '#475569' },
+  neutral: { background: 'var(--color-surface-hover, #f1f5f9)', color: 'var(--color-text-secondary, #475569)' },
   success: { background: '#f0fdf4', color: '#16a34a' },
   warning: { background: '#fffbeb', color: '#d97706' },
-  danger:  { background: '#fef2f2', color: '#dc2626' },
+  danger:  { background: '#fef2f2', color: 'var(--color-danger-fg, #dc2626)' },
   info:    { background: '#eff6ff', color: '#2563eb' },
   caution: { background: '#fff7ed', color: '#ea580c' },
   purple:  { background: '#faf5ff', color: '#9333ea' },

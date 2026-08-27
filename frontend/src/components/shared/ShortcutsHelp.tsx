@@ -96,12 +96,12 @@ const SECTIONS: Section[] = [
 const sectionHeadingStyle: CSSProperties = {
   fontSize: 12,
   fontWeight: 700,
-  color: '#0f172a',
+  color: 'var(--color-text-primary, #0f172a)',
   textTransform: 'uppercase',
   letterSpacing: '0.05em',
   margin: '16px 0 6px',
   paddingTop: 6,
-  borderTop: '1px solid #f1f5f9',
+  borderTop: '1px solid var(--color-border-subtle, #f1f5f9)',
 };
 
 const firstSectionHeadingStyle: CSSProperties = {
@@ -122,9 +122,9 @@ const rowStyle: CSSProperties = {
 
 const keyStyle: CSSProperties = {
   fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
-  color: '#0f172a',
-  background: '#f1f5f9',
-  border: '1px solid #e2e8f0',
+  color: 'var(--color-text-primary, #0f172a)',
+  background: 'var(--color-surface-hover, #f1f5f9)',
+  border: '1px solid var(--color-border, #e2e8f0)',
   borderRadius: 4,
   padding: '2px 6px',
   fontSize: 12,
@@ -133,7 +133,7 @@ const keyStyle: CSSProperties = {
 };
 
 const actionStyle: CSSProperties = {
-  color: '#64748b',
+  color: 'var(--color-text-secondary, #64748b)',
   textAlign: 'right',
   flex: 1,
 };
@@ -152,7 +152,7 @@ export default function ShortcutsHelp({ open, onClose }: ShortcutsHelpProps) {
       cardStyle={{ maxHeight: '85vh', display: 'flex', flexDirection: 'column' }}
       rawChildren
     >
-      <div style={{ fontSize: 16, fontWeight: 600, color: '#0f172a', marginBottom: 10 }}>
+      <div style={{ fontSize: 16, fontWeight: 600, color: 'var(--color-text-primary, #0f172a)', marginBottom: 10 }}>
         Keyboard shortcuts
       </div>
       <div style={{ overflowY: 'auto', paddingRight: 4 }}>
@@ -179,10 +179,10 @@ export default function ShortcutsHelp({ open, onClose }: ShortcutsHelpProps) {
             padding: '6px 14px',
             fontSize: 13,
             fontWeight: 600,
-            border: '1px solid #e2e8f0',
+            border: '1px solid var(--color-border, #e2e8f0)',
             borderRadius: 6,
-            background: '#fff',
-            color: '#374151',
+            background: 'var(--color-surface, #fff)',
+            color: 'var(--color-text-primary, #374151)',
             cursor: 'pointer',
             fontFamily: 'inherit',
           }}

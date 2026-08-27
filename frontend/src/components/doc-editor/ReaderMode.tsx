@@ -61,8 +61,8 @@ const gridLayoutWithToc: React.CSSProperties = {
 };
 
 const sidebarCard: React.CSSProperties = {
-  background: '#fff',
-  border: '1px solid #e2e8f0',
+  background: 'var(--color-surface, #fff)',
+  border: '1px solid var(--color-border, #e2e8f0)',
   borderRadius: 8,
   padding: 16,
   marginBottom: 12,
@@ -73,7 +73,7 @@ const sectionHeader: React.CSSProperties = {
   fontWeight: 600,
   textTransform: 'uppercase' as const,
   letterSpacing: '0.05em',
-  color: '#64748b',
+  color: 'var(--color-text-secondary, #64748b)',
   margin: 0,
   marginBottom: 12,
 };
@@ -152,7 +152,7 @@ function TocCard({ sections }: { sections: Section[] }) {
                   display: 'block',
                   padding: '4px 6px',
                   fontSize: 13,
-                  color: '#475569',
+                  color: 'var(--color-text-secondary, #475569)',
                   textDecoration: 'none',
                   borderRadius: 4,
                   borderLeft: '2px solid transparent',
@@ -167,7 +167,7 @@ function TocCard({ sections }: { sections: Section[] }) {
                   e.currentTarget.style.borderLeftColor = 'transparent';
                 }}
               >
-                <span style={{ fontWeight: 500, color: '#0f172a' }}>{i + 1}.</span>{' '}
+                <span style={{ fontWeight: 500, color: 'var(--color-text-primary, #0f172a)' }}>{i + 1}.</span>{' '}
                 {s.title || `Section ${i + 1}`}
               </a>
             </li>
@@ -222,7 +222,7 @@ function ProgressCard({
           }}
         />
       </div>
-      <div style={{ fontSize: 12, color: '#64748b' }}>
+      <div style={{ fontSize: 12, color: 'var(--color-text-secondary, #64748b)' }}>
         {reviewed} of {total} items reviewed
       </div>
     </div>
@@ -243,7 +243,7 @@ function ContributorsCard({ participants, meta }: { participants: Participant[];
 
   // Add document creator if not already in the list
   if (meta.createdBy && !seen.has(meta.createdBy)) {
-    contributors.push({ name: meta.createdByName || meta.createdBy, color: '#6b7280', isOnline: false });
+    contributors.push({ name: meta.createdByName || meta.createdBy, color: 'var(--color-text-secondary, #6b7280)', isOnline: false });
   }
 
   return (
@@ -284,10 +284,10 @@ function ContributorsCard({ participants, meta }: { participants: Participant[];
               background: c.isOnline ? (MODE_DOT_COLORS[c.mode ?? 'reader'] ?? '#94a3b8') : '#d1d5db',
               flexShrink: 0,
             }} />
-            <span style={{ fontWeight: 500, color: '#334155', flex: 1 }}>
+            <span style={{ fontWeight: 500, color: 'var(--color-text-secondary, #334155)', flex: 1 }}>
               {c.name}
             </span>
-            <span style={{ fontSize: 11, color: '#94a3b8' }}>
+            <span style={{ fontSize: 11, color: 'var(--color-text-tertiary, #94a3b8)' }}>
               {c.isOnline ? (MODE_LABELS[c.mode ?? ''] ?? 'online') : 'offline'}
             </span>
           </div>
@@ -319,40 +319,40 @@ function DocumentStatsCard({
     justifyContent: 'space-between',
     padding: '4px 0',
     fontSize: 13,
-    color: '#334155',
-    borderBottom: '1px solid #f1f5f9',
+    color: 'var(--color-text-secondary, #334155)',
+    borderBottom: '1px solid var(--color-border-subtle, #f1f5f9)',
   };
 
   return (
     <div style={sidebarCard}>
       <h3 style={sectionHeader}>Document Info</h3>
       <div style={statRow}>
-        <span style={{ color: '#64748b' }}>Sections</span>
+        <span style={{ color: 'var(--color-text-secondary, #64748b)' }}>Sections</span>
         <span style={{ fontWeight: 600 }}>{sections.length}</span>
       </div>
       <div style={statRow}>
-        <span style={{ color: '#64748b' }}>Total tasks</span>
+        <span style={{ color: 'var(--color-text-secondary, #64748b)' }}>Total tasks</span>
         <span style={{ fontWeight: 600 }}>{allItems.length}</span>
       </div>
       <div style={statRow}>
-        <span style={{ color: '#64748b' }}>Completed</span>
+        <span style={{ color: 'var(--color-text-secondary, #64748b)' }}>Completed</span>
         <span style={{ fontWeight: 600, color: '#10b981' }}>{completedCount}</span>
       </div>
       {totalComments > 0 && (
         <div style={statRow}>
-          <span style={{ color: '#64748b' }}>Comments</span>
+          <span style={{ color: 'var(--color-text-secondary, #64748b)' }}>Comments</span>
           <span style={{ fontWeight: 600 }}>{totalComments}</span>
         </div>
       )}
       {meta.createdAt && (
         <div style={statRow}>
-          <span style={{ color: '#64748b' }}>Created</span>
+          <span style={{ color: 'var(--color-text-secondary, #64748b)' }}>Created</span>
           <span style={{ fontWeight: 500, fontSize: 12 }}>{formatDate(meta.createdAt)}</span>
         </div>
       )}
       {meta.updatedAt && (
         <div style={{ ...statRow, borderBottom: 'none' }}>
-          <span style={{ color: '#64748b' }}>Last changed</span>
+          <span style={{ color: 'var(--color-text-secondary, #64748b)' }}>Last changed</span>
           <span style={{ fontWeight: 500, fontSize: 12 }}>{formatDate(meta.updatedAt)}</span>
         </div>
       )}

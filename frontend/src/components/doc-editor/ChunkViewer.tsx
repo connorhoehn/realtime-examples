@@ -32,8 +32,8 @@ const typeBadgeColors: Record<Section['type'], { bg: string; text: string }> = {
 };
 
 const cardStyle: React.CSSProperties = {
-  background: '#fff',
-  border: '1px solid #e5e7eb',
+  background: 'var(--color-surface, #fff)',
+  border: '1px solid var(--color-border, #e5e7eb)',
   borderRadius: 8,
   padding: '1.25rem',
   marginBottom: '1rem',
@@ -44,7 +44,7 @@ const titleStyle: React.CSSProperties = {
   fontWeight: 700,
   margin: 0,
   marginBottom: 4,
-  color: '#1e293b',
+  color: 'var(--color-text-primary, #1e293b)',
 };
 
 const badgeStyle = (bg: string, text: string): React.CSSProperties => ({
@@ -60,7 +60,7 @@ const badgeStyle = (bg: string, text: string): React.CSSProperties => ({
 
 const statsStyle: React.CSSProperties = {
   fontSize: 12,
-  color: '#6b7280',
+  color: 'var(--color-text-secondary, #6b7280)',
   marginTop: 12,
   paddingTop: 8,
   borderTop: '1px solid #f3f4f6',
@@ -91,7 +91,7 @@ export default function ChunkViewer({ section, onAckItem, onRejectItem, fragment
 
       {/* No content at all */}
       {!fragment && section.items.length === 0 && (
-        <div style={{ padding: '1.5rem 0', color: '#94a3b8', fontSize: 14, textAlign: 'center' }}>
+        <div style={{ padding: '1.5rem 0', color: 'var(--color-text-tertiary, #94a3b8)', fontSize: 14, textAlign: 'center' }}>
           This {section.type} section has no content. Switch to Editor mode to add content.
         </div>
       )}

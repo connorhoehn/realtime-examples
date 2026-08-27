@@ -50,8 +50,8 @@ const priorityColors: Record<TaskItem['priority'], string> = {
 };
 
 const cardStyle: React.CSSProperties = {
-  background: '#fff',
-  border: '1px solid #e5e7eb',
+  background: 'var(--color-surface, #fff)',
+  border: '1px solid var(--color-border, #e5e7eb)',
   borderRadius: 8,
   padding: '0.75rem 1rem',
   marginBottom: '0.5rem',
@@ -125,7 +125,7 @@ export default function ReviewableItem({ item, onAck, onReject }: ReviewableItem
   return (
     <div style={{ ...cardStyle, ...transitionStyle, transition: 'all 0.3s ease' }}>
       <div style={{ display: 'flex', alignItems: 'center', marginBottom: 6 }}>
-        <span style={{ fontSize: 14, fontWeight: 500, flex: 1, color: '#1e293b' }}>{item.text}</span>
+        <span style={{ fontSize: 14, fontWeight: 500, flex: 1, color: 'var(--color-text-primary, #1e293b)' }}>{item.text}</span>
         <span style={{ ...badgeBase, background: sc.bg, color: sc.text }}>
           {item.status}
         </span>
@@ -142,14 +142,14 @@ export default function ReviewableItem({ item, onAck, onReject }: ReviewableItem
       </div>
 
       {item.status === 'acked' && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: '#6b7280', marginBottom: 4 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--color-text-secondary, #6b7280)', marginBottom: 4 }}>
           <span style={{
             width: 20, height: 20, borderRadius: '50%', background: '#22c55e',
             color: '#fff', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
             fontSize: 10, fontWeight: 700, flexShrink: 0,
           }}>✓</span>
           <span>
-            Approved by <strong style={{ color: '#334155' }}>{item.ackedBy?.slice(0, 8) ?? 'user'}</strong>
+            Approved by <strong style={{ color: 'var(--color-text-secondary, #334155)' }}>{item.ackedBy?.slice(0, 8) ?? 'user'}</strong>
             {item.ackedAt && <> · {new Date(item.ackedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</>}
             {item.notes && <> — {item.notes}</>}
           </span>
@@ -183,7 +183,7 @@ export default function ReviewableItem({ item, onAck, onReject }: ReviewableItem
             {!showNotes && (
               <button
                 type="button"
-                style={{ ...btnStyle('#6b7280'), background: 'transparent', color: '#6b7280', border: '1px solid #d1d5db' }}
+                style={{ ...btnStyle('#6b7280'), background: 'transparent', color: 'var(--color-text-secondary, #6b7280)', border: '1px solid var(--color-border-field, #d1d5db)' }}
                 onClick={() => setShowNotes(true)}
               >
                 Add note
@@ -213,12 +213,12 @@ export default function ReviewableItem({ item, onAck, onReject }: ReviewableItem
                   minHeight: 60,
                   padding: 8,
                   fontSize: 13,
-                  border: '1px solid #d1d5db',
+                  border: '1px solid var(--color-border-field, #d1d5db)',
                   borderRadius: 6,
                   resize: 'vertical',
                   fontFamily: 'inherit',
-                  background: '#fff',
-                  color: '#1e293b',
+                  background: 'var(--color-surface, #fff)',
+                  color: 'var(--color-text-primary, #1e293b)',
                   outline: 'none',
                 }}
               />
@@ -241,7 +241,7 @@ export default function ReviewableItem({ item, onAck, onReject }: ReviewableItem
                 </button>
                 <button
                   type="button"
-                  style={{ ...btnStyle('#6b7280'), background: 'transparent', color: '#6b7280', border: '1px solid #d1d5db', fontSize: 12, padding: '5px 12px' }}
+                  style={{ ...btnStyle('#6b7280'), background: 'transparent', color: 'var(--color-text-secondary, #6b7280)', border: '1px solid var(--color-border-field, #d1d5db)', fontSize: 12, padding: '5px 12px' }}
                   onClick={() => { setShowNotes(false); setNoteText(''); }}
                   tabIndex={0}
                 >

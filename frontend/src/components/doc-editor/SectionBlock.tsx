@@ -53,8 +53,8 @@ const headerStyle: React.CSSProperties = {
   alignItems: 'center',
   gap: 8,
   padding: '10px 14px',
-  background: '#f8fafc',
-  borderBottom: '1px solid #e2e8f0',
+  background: 'var(--color-surface-panel, #f8fafc)',
+  borderBottom: '1px solid var(--color-border, #e2e8f0)',
   borderRadius: '8px 8px 0 0',
 };
 
@@ -67,7 +67,7 @@ const titleInputStyle: React.CSSProperties = {
   fontWeight: 600,
   fontFamily: 'inherit',
   background: 'transparent',
-  color: '#1e293b',
+  color: 'var(--color-text-primary, #1e293b)',
   padding: '2px 6px',
   cursor: 'text',
 };
@@ -89,7 +89,7 @@ const collapseBtnBase: React.CSSProperties = {
   cursor: 'pointer',
   fontSize: 12,
   padding: '4px 6px',
-  color: '#64748b',
+  color: 'var(--color-text-secondary, #64748b)',
   lineHeight: 1,
   borderRadius: 4,
   transition: 'background 0.15s ease, transform 0.2s ease',
@@ -176,8 +176,8 @@ function AvatarStack({ participants }: { participants: Participant[] }) {
             width: 24,
             height: 24,
             borderRadius: '50%',
-            background: '#e2e8f0',
-            color: '#64748b',
+            background: 'var(--color-surface-emphasis, #e2e8f0)',
+            color: 'var(--color-text-secondary, #64748b)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
@@ -241,10 +241,10 @@ export default function SectionBlock({
   const presenceBorderColor = hasPresence ? (participants![0].color || '#3b82f6') : 'transparent';
 
   const sectionOuterStyle: React.CSSProperties = {
-    border: '1px solid #e2e8f0',
+    border: '1px solid var(--color-border, #e2e8f0)',
     borderRadius: 8,
     marginBottom: 16,
-    background: '#fff',
+    background: 'var(--color-surface, #fff)',
     borderLeft: hasPresence ? `3px solid ${presenceBorderColor}` : '1px solid #e2e8f0',
     boxShadow: isFocused ? '0 0 0 2px rgba(59, 130, 246, 0.3)' : 'none',
     transition: 'border-left 0.3s ease, box-shadow 0.3s ease',
@@ -270,7 +270,7 @@ export default function SectionBlock({
             width: 40,
             height: 40,
             borderRadius: '50%',
-            border: '1px solid #e2e8f0',
+            border: '1px solid var(--color-border, #e2e8f0)',
             background: commentHovered ? '#f1f5f9' : '#fff',
             cursor: 'pointer',
             display: 'flex',

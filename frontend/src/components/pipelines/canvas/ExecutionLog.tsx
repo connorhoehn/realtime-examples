@@ -141,8 +141,8 @@ const wrapStyle = (expanded: boolean): CSSProperties => ({
   flexShrink: 0,
   height: expanded ? 240 : 40,
   transition: 'height 160ms cubic-bezier(0.4, 0, 0.2, 1)',
-  borderTop: '1px solid #e2e8f0',
-  background: '#ffffff',
+  borderTop: '1px solid var(--color-border, #e2e8f0)',
+  background: 'var(--color-surface, #ffffff)',
   display: 'flex',
   flexDirection: 'column',
   fontFamily: 'inherit',
@@ -154,7 +154,7 @@ const barStyle: CSSProperties = {
   display: 'flex',
   alignItems: 'center',
   gap: 10,
-  borderBottom: '1px solid #e2e8f0',
+  borderBottom: '1px solid var(--color-border, #e2e8f0)',
   flexShrink: 0,
 };
 
@@ -164,7 +164,7 @@ const chevBtnStyle: CSSProperties = {
   padding: 0,
   border: 'none',
   background: 'transparent',
-  color: '#64748b',
+  color: 'var(--color-text-secondary, #64748b)',
   cursor: 'pointer',
   fontSize: 12,
   lineHeight: 1,
@@ -174,16 +174,16 @@ const chevBtnStyle: CSSProperties = {
 const statusStyle: CSSProperties = {
   flex: 1,
   fontSize: 12,
-  color: '#475569',
+  color: 'var(--color-text-secondary, #475569)',
 };
 
 const controlBtnStyle: CSSProperties = {
   padding: '4px 10px',
   fontSize: 11,
   fontWeight: 600,
-  background: '#f1f5f9',
-  color: '#475569',
-  border: '1px solid #e2e8f0',
+  background: 'var(--color-surface-hover, #f1f5f9)',
+  color: 'var(--color-text-secondary, #475569)',
+  border: '1px solid var(--color-border, #e2e8f0)',
   borderRadius: 6,
   cursor: 'pointer',
   fontFamily: 'inherit',
@@ -192,15 +192,15 @@ const controlBtnStyle: CSSProperties = {
 const listStyle: CSSProperties = {
   flex: 1,
   overflowY: 'auto',
-  background: '#ffffff',
+  background: 'var(--color-surface, #ffffff)',
   position: 'relative',
 };
 
 const rowStyle = (open: boolean): CSSProperties => ({
   padding: '4px 12px',
-  borderBottom: '1px solid #f1f5f9',
+  borderBottom: '1px solid var(--color-border-subtle, #f1f5f9)',
   fontSize: 12,
-  color: '#0f172a',
+  color: 'var(--color-text-primary, #0f172a)',
   cursor: 'pointer',
   background: open ? '#f8fafc' : 'transparent',
 });
@@ -208,7 +208,7 @@ const rowStyle = (open: boolean): CSSProperties => ({
 const tsStyle: CSSProperties = {
   fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
   fontSize: 11,
-  color: '#64748b',
+  color: 'var(--color-text-secondary, #64748b)',
   marginRight: 8,
 };
 
@@ -234,8 +234,8 @@ const filterChipRowStyle: CSSProperties = {
   alignItems: 'center',
   gap: 8,
   padding: '6px 12px',
-  background: '#f8fafc',
-  borderBottom: '1px solid #e2e8f0',
+  background: 'var(--color-surface-panel, #f8fafc)',
+  borderBottom: '1px solid var(--color-border, #e2e8f0)',
   flexShrink: 0,
 };
 
@@ -282,7 +282,7 @@ const fullscreenBackdropStyle: CSSProperties = {
 const fullscreenCardStyle: CSSProperties = {
   width: '90vw',
   height: '90vh',
-  background: '#ffffff',
+  background: 'var(--color-surface, #ffffff)',
   borderRadius: 10,
   boxShadow: '0 30px 60px rgba(15, 23, 42, 0.35)',
   display: 'flex',
@@ -435,7 +435,7 @@ export default function ExecutionLog({
   const renderRows = () => {
     if (visible.length === 0) {
       return (
-        <div style={{ padding: 16, fontSize: 12, color: '#94a3b8' }}>
+        <div style={{ padding: 16, fontSize: 12, color: 'var(--color-text-tertiary, #94a3b8)' }}>
           {filterByNodeId ? 'No events for this node yet.' : 'No events yet.'}
         </div>
       );
@@ -464,7 +464,7 @@ export default function ExecutionLog({
           </span>
           <span style={{ fontWeight: 600 }}>{row.eventType}</span>
           {summarizePayload(row) ? (
-            <span style={{ color: '#64748b' }}>
+            <span style={{ color: 'var(--color-text-secondary, #64748b)' }}>
               {' · '}
               {summarizePayload(row)}
             </span>
@@ -535,8 +535,8 @@ export default function ExecutionLog({
               right: 0,
               bottom: '100%',
               marginBottom: 4,
-              background: '#ffffff',
-              border: '1px solid #e2e8f0',
+              background: 'var(--color-surface, #ffffff)',
+              border: '1px solid var(--color-border, #e2e8f0)',
               borderRadius: 6,
               boxShadow: '0 8px 24px rgba(15, 23, 42, 0.12)',
               zIndex: 3,
@@ -559,7 +559,7 @@ export default function ExecutionLog({
                   fontSize: 12,
                   border: 'none',
                   background: filter === key ? '#f1f5f9' : 'transparent',
-                  color: '#0f172a',
+                  color: 'var(--color-text-primary, #0f172a)',
                   cursor: 'pointer',
                   fontFamily: 'inherit',
                 }}

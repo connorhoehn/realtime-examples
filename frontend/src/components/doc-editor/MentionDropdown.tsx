@@ -29,8 +29,8 @@ const styles = {
     top: pos.top,
     left: pos.left,
     zIndex: 1000,
-    background: '#ffffff',
-    border: '1px solid #e2e8f0',
+    background: 'var(--color-surface, #ffffff)',
+    border: '1px solid var(--color-border, #e2e8f0)',
     borderRadius: 8,
     boxShadow: '0 4px 12px rgba(0, 0, 0, 0.12)',
     maxHeight: 240,
@@ -70,7 +70,7 @@ const styles = {
   name: {
     fontSize: 13,
     fontWeight: 500,
-    color: '#1e293b',
+    color: 'var(--color-text-primary, #1e293b)',
     overflow: 'hidden',
     textOverflow: 'ellipsis',
     whiteSpace: 'nowrap',
@@ -84,13 +84,13 @@ const styles = {
   }),
   mode: {
     fontSize: 11,
-    color: '#94a3b8',
+    color: 'var(--color-text-tertiary, #94a3b8)',
     flexShrink: 0,
   } as React.CSSProperties,
   empty: {
     padding: '12px 16px',
     fontSize: 13,
-    color: '#94a3b8',
+    color: 'var(--color-text-tertiary, #94a3b8)',
     textAlign: 'center',
   } as React.CSSProperties,
 };

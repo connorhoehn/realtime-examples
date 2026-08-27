@@ -178,11 +178,11 @@ function AvatarItem({
       {hovered && (
         <div style={tooltipStyle} onMouseEnter={showTooltip} onMouseLeave={hideTooltip}>
           <div style={{ fontWeight: 600, marginBottom: 2 }}>{participant.displayName}</div>
-          <div style={{ color: '#94a3b8', fontSize: 11 }}>
+          <div style={{ color: 'var(--color-text-tertiary, #94a3b8)', fontSize: 11 }}>
             {participant.idle ? 'away' : modeText(participant.mode)}{lastSeenText(participant.lastSeen)}
           </div>
           {sectionTitle && (
-            <div style={{ color: '#94a3b8', fontSize: 11, marginTop: 2 }}>
+            <div style={{ color: 'var(--color-text-tertiary, #94a3b8)', fontSize: 11, marginTop: 2 }}>
               &sect; {sectionTitle}
             </div>
           )}
@@ -275,7 +275,7 @@ function AvatarItem({
         <span
           style={{
             fontSize: 10,
-            color: '#64748b',
+            color: 'var(--color-text-secondary, #64748b)',
             maxWidth: 80,
             overflow: 'hidden',
             textOverflow: 'ellipsis',

@@ -282,7 +282,7 @@ export function DocumentTypesPage({ idToken }: DocumentTypesPageProps = {}) {
               onClick={() => setCookbooksOpen(true)}
               style={{
                 padding: '5px 12px', fontSize: 12, fontWeight: 600,
-                background: 'var(--color-surface, #fff)', color: '#646cff', border: '1px solid #646cff',
+                background: 'var(--color-surface, #fff)', color: 'var(--color-primary, #646cff)', border: '1px solid #646cff',
                 borderRadius: 6, cursor: 'pointer', fontFamily: 'inherit',
               }}
             >
@@ -320,7 +320,7 @@ export function DocumentTypesPage({ idToken }: DocumentTypesPageProps = {}) {
                 style={{
                   background: 'none',
                   border: 'none',
-                  color: '#646cff',
+                  color: 'var(--color-primary, #646cff)',
                   fontSize: 13,
                   fontWeight: 500,
                   cursor: 'pointer',

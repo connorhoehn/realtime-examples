@@ -137,7 +137,7 @@ export default function SectionComments({
           padding: '4px 10px',
           fontSize: 12,
           fontWeight: 500,
-          border: '1px solid #e2e8f0',
+          border: '1px solid var(--color-border, #e2e8f0)',
           borderRadius: 6,
           background: totalCount > 0 ? '#f0f9ff' : 'transparent',
           color: totalCount > 0 ? '#2563eb' : '#64748b',
@@ -153,9 +153,9 @@ export default function SectionComments({
         <div
           style={{
             marginTop: 8,
-            border: '1px solid #e2e8f0',
+            border: '1px solid var(--color-border, #e2e8f0)',
             borderRadius: 8,
-            background: '#f8fafc',
+            background: 'var(--color-surface-panel, #f8fafc)',
             overflow: 'hidden',
             animation: 'sectionCommentsSlideDown 0.2s ease-out',
           }}
@@ -167,8 +167,8 @@ export default function SectionComments({
               alignItems: 'flex-start',
               gap: 6,
               padding: '10px 12px',
-              borderBottom: '1px solid #e2e8f0',
-              background: '#fff',
+              borderBottom: '1px solid var(--color-border, #e2e8f0)',
+              background: 'var(--color-surface, #fff)',
             }}
           >
             <div style={{ flex: 1, position: 'relative' }}>
@@ -181,7 +181,7 @@ export default function SectionComments({
                 rows={2}
                 style={{
                   width: '100%',
-                  border: '1px solid #e2e8f0',
+                  border: '1px solid var(--color-border, #e2e8f0)',
                   borderRadius: 6,
                   padding: '8px 10px',
                   fontSize: 13,
@@ -190,8 +190,8 @@ export default function SectionComments({
                   resize: 'vertical',
                   minHeight: 48,
                   boxSizing: 'border-box',
-                  color: '#1e293b',
-                  background: '#fff',
+                  color: 'var(--color-text-primary, #1e293b)',
+                  background: 'var(--color-surface, #fff)',
                 }}
               />
               {mention.active && (
@@ -230,14 +230,14 @@ export default function SectionComments({
           {comments.length > 1 && (
             <div style={{
               display: 'flex', justifyContent: 'flex-end', padding: '4px 12px 0',
-              borderBottom: '1px solid #f1f5f9',
+              borderBottom: '1px solid var(--color-border-subtle, #f1f5f9)',
             }}>
               <button
                 type="button"
                 onClick={() => setSortNewest(v => !v)}
                 style={{
                   background: 'none', border: 'none', cursor: 'pointer',
-                  fontSize: 11, color: '#64748b', padding: '2px 6px',
+                  fontSize: 11, color: 'var(--color-text-secondary, #64748b)', padding: '2px 6px',
                   fontFamily: 'inherit',
                 }}
               >
@@ -251,7 +251,7 @@ export default function SectionComments({
                 style={{
                   padding: '12px',
                   textAlign: 'center',
-                  color: '#94a3b8',
+                  color: 'var(--color-text-tertiary, #94a3b8)',
                   fontSize: 12,
                 }}
               >

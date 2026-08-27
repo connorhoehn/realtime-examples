@@ -35,8 +35,8 @@ const headerStyle: React.CSSProperties = {
   display: 'flex',
   flexDirection: 'column',
   padding: '0.5rem 1rem',
-  background: '#fff',
-  borderBottom: '1px solid #e5e7eb',
+  background: 'var(--color-surface, #fff)',
+  borderBottom: '1px solid var(--color-border, #e5e7eb)',
   flexShrink: 0,
   gap: 6,
   position: 'sticky',
@@ -59,7 +59,7 @@ const titleInput: React.CSSProperties = {
   background: 'transparent',
   fontFamily: 'inherit',
   minWidth: 180,
-  color: '#111827',
+  color: 'var(--color-text-primary, #111827)',
 };
 
 const statusBadge = (status: DocumentMeta['status']): React.CSSProperties => {
@@ -90,7 +90,7 @@ const modeBtnStyle = (active: boolean): React.CSSProperties => ({
   padding: '6px 14px',
   fontSize: 13,
   fontWeight: 600,
-  border: '1px solid #d1d5db',
+  border: '1px solid var(--color-border-field, #d1d5db)',
   borderRadius: 6,
   cursor: 'pointer',
   background: active ? '#3b82f6' : '#fff',
@@ -102,10 +102,10 @@ const exportBtnStyle: React.CSSProperties = {
   padding: '6px 12px',
   fontSize: 13,
   fontWeight: 500,
-  border: '1px solid #d1d5db',
+  border: '1px solid var(--color-border-field, #d1d5db)',
   borderRadius: 6,
-  background: '#fff',
-  color: '#374151',
+  background: 'var(--color-surface, #fff)',
+  color: 'var(--color-text-primary, #374151)',
   cursor: 'pointer',
   fontFamily: 'inherit',
   position: 'relative',
@@ -116,8 +116,8 @@ const dropdownStyle: React.CSSProperties = {
   top: '100%',
   right: 0,
   marginTop: 4,
-  background: '#fff',
-  border: '1px solid #e5e7eb',
+  background: 'var(--color-surface, #fff)',
+  border: '1px solid var(--color-border, #e5e7eb)',
   borderRadius: 6,
   boxShadow: '0 4px 12px rgba(0,0,0,0.1)',
   zIndex: 50,
@@ -132,7 +132,7 @@ const dropdownItem: React.CSSProperties = {
   fontSize: 13,
   border: 'none',
   background: 'transparent',
-  color: '#374151',
+  color: 'var(--color-text-primary, #374151)',
   textAlign: 'left',
   cursor: 'pointer',
   fontFamily: 'inherit',
@@ -165,7 +165,9 @@ export default function DocumentHeader({
   const [showMore, setShowMore] = useState(false);
 
   return (
-    <header style={headerStyle}>
+    // testid: e2e/app-chrome-contrast.spec.ts uses this to prove the editor
+    // really rendered before it makes any claim about the editor's theming.
+    <header data-testid="document-header" style={headerStyle}>
       {/* Row 1: breadcrumb + title + status + participants */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -193,12 +195,12 @@ export default function DocumentHeader({
           />
           <span style={statusBadge(meta.status)}>{meta.status}</span>
           {mode === 'editor' && (
-            <span style={{ fontSize: 11, color: '#94a3b8', fontStyle: 'italic' }}>
+            <span style={{ fontSize: 11, color: 'var(--color-text-tertiary, #94a3b8)', fontStyle: 'italic' }}>
               Auto-saved
             </span>
           )}
           {meta.updatedAt && (
-            <span style={{ fontSize: 11, color: '#94a3b8' }}>
+            <span style={{ fontSize: 11, color: 'var(--color-text-tertiary, #94a3b8)' }}>
               Last edited {(() => {
                 const diff = Date.now() - new Date(meta.updatedAt).getTime();
                 const mins = Math.floor(diff / 60000);
@@ -219,8 +221,8 @@ export default function DocumentHeader({
               fontWeight: 600,
               padding: '2px 10px',
               borderRadius: 9999,
-              background: '#f3f4f6',
-              color: '#6b7280',
+              background: 'var(--color-surface-hover, #f3f4f6)',
+              color: 'var(--color-text-secondary, #6b7280)',
             }}>
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
@@ -307,7 +309,7 @@ export default function DocumentHeader({
                     Past Calls ({pastCallsCount})
                   </button>
                 )}
-                <div style={{ borderTop: '1px solid #f1f5f9', margin: '4px 0' }} />
+                <div style={{ borderTop: '1px solid var(--color-border-subtle, #f1f5f9)', margin: '4px 0' }} />
                 {(['markdown', 'pdf', 'json'] as const).map((fmt) => (
                   <button
                     key={fmt}
@@ -320,9 +322,9 @@ export default function DocumentHeader({
                     Export {fmt.charAt(0).toUpperCase() + fmt.slice(1)}
                   </button>
                 ))}
-                <div style={{ borderTop: '1px solid #f1f5f9', margin: '4px 0' }} />
+                <div style={{ borderTop: '1px solid var(--color-border-subtle, #f1f5f9)', margin: '4px 0' }} />
                 <button type="button"
-                  style={{ ...dropdownItem, color: '#dc2626' }}
+                  style={{ ...dropdownItem, color: 'var(--color-danger-fg, #dc2626)' }}
                   onClick={() => { setShowMore(false); if (window.confirm('Clear all document content? This cannot be undone.')) onClearDocument(); }}
                   onMouseEnter={(e) => { (e.target as HTMLElement).style.background = '#fff5f5'; }}
                   onMouseLeave={(e) => { (e.target as HTMLElement).style.background = 'transparent'; }}

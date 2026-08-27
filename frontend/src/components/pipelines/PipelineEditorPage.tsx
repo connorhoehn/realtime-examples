@@ -396,7 +396,7 @@ const spinnerStyle: CSSProperties = {
   display: 'inline-block',
   width: 12,
   height: 12,
-  border: '2px solid #e2e8f0',
+  border: '2px solid var(--color-border, #e2e8f0)',
   borderTopColor: colors.primary,
   borderRadius: '50%',
   animation: 'spin 0.6s linear infinite',
@@ -1645,7 +1645,7 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
               >
                 Revert to published
               </button>
-              <div style={{ borderTop: '1px solid #f1f5f9', margin: '4px 0' }} />
+              <div style={{ borderTop: '1px solid var(--color-border-subtle, #f1f5f9)', margin: '4px 0' }} />
               <button
                 style={menuBtnStyle}
                 role="menuitem"
@@ -1668,7 +1668,7 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
                 View run history
               </button>
               <button
-                style={{ ...menuBtnStyle, color: '#dc2626' }}
+                style={{ ...menuBtnStyle, color: 'var(--color-danger-fg, #dc2626)' }}
                 role="menuitem"
                 onClick={() => {
                   setMenuOpen(false);
@@ -1679,7 +1679,7 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
               </button>
               {import.meta.env.DEV ? (
                 <>
-                  <div style={{ borderTop: '1px solid #f1f5f9', margin: '4px 0' }} />
+                  <div style={{ borderTop: '1px solid var(--color-border-subtle, #f1f5f9)', margin: '4px 0' }} />
                   <button
                     style={menuBtnStyle}
                     role="menuitem"
@@ -1694,9 +1694,9 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
                   </button>
                 </>
               ) : null}
-              <div style={{ borderTop: '1px solid #f1f5f9', margin: '4px 0' }} />
+              <div style={{ borderTop: '1px solid var(--color-border-subtle, #f1f5f9)', margin: '4px 0' }} />
               <button
-                style={{ ...menuBtnStyle, color: '#dc2626' }}
+                style={{ ...menuBtnStyle, color: 'var(--color-danger-fg, #dc2626)' }}
                 role="menuitem"
                 onClick={() => {
                   setMenuOpen(false);
@@ -1719,8 +1719,8 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
             alignItems: 'center',
             gap: 8,
             padding: '6px 16px',
-            borderBottom: '1px solid #e2e8f0',
-            background: '#fafbfc',
+            borderBottom: '1px solid var(--color-border, #e2e8f0)',
+            background: 'var(--color-surface-inset, #fafbfc)',
             minHeight: 34,
             flexShrink: 0,
             position: 'sticky',
@@ -1728,7 +1728,7 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
             zIndex: 4,
           }}
         >
-          <span style={{ fontSize: 11, color: '#94a3b8', fontWeight: 600 }}>TAGS</span>
+          <span style={{ fontSize: 11, color: 'var(--color-text-tertiary, #94a3b8)', fontWeight: 600 }}>TAGS</span>
           <TagEditor
             value={definition.tags ?? []}
             onChange={setTags}

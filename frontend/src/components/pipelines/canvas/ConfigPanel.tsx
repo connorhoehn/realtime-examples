@@ -322,7 +322,7 @@ const wrapStyle = (_open: boolean, _reduceMotion: boolean): CSSProperties => ({
   flexDirection: 'column',
   flex: 1,
   minHeight: 0,
-  background: '#ffffff',
+  background: 'var(--color-surface, #ffffff)',
 });
 
 const headerStyle: CSSProperties = {
@@ -331,14 +331,14 @@ const headerStyle: CSSProperties = {
   display: 'flex',
   alignItems: 'center',
   gap: 8,
-  borderBottom: '1px solid #e2e8f0',
+  borderBottom: '1px solid var(--color-border, #e2e8f0)',
   flexShrink: 0,
 };
 
 const tabsRowStyle: CSSProperties = {
   height: 36,
   display: 'flex',
-  borderBottom: '1px solid #e2e8f0',
+  borderBottom: '1px solid var(--color-border, #e2e8f0)',
   flexShrink: 0,
 };
 
@@ -366,7 +366,7 @@ const footerStyle: CSSProperties = {
   alignItems: 'center',
   justifyContent: 'space-between',
   gap: 8,
-  borderTop: '1px solid #e2e8f0',
+  borderTop: '1px solid var(--color-border, #e2e8f0)',
   flexShrink: 0,
 };
 
@@ -375,7 +375,7 @@ const deleteBtnStyle: CSSProperties = {
   fontSize: 12,
   fontWeight: 600,
   background: 'transparent',
-  color: '#dc2626',
+  color: 'var(--color-danger-fg, #dc2626)',
   border: '1px solid transparent',
   borderRadius: 6,
   cursor: 'pointer',
@@ -386,9 +386,9 @@ const duplicateBtnStyle: CSSProperties = {
   padding: '6px 10px',
   fontSize: 12,
   fontWeight: 600,
-  background: '#f1f5f9',
-  color: '#0f172a',
-  border: '1px solid #e2e8f0',
+  background: 'var(--color-surface-hover, #f1f5f9)',
+  color: 'var(--color-text-primary, #0f172a)',
+  border: '1px solid var(--color-border, #e2e8f0)',
   borderRadius: 6,
   cursor: 'pointer',
   fontFamily: 'inherit',
@@ -400,7 +400,7 @@ const closeBtnStyle: CSSProperties = {
   padding: 0,
   background: 'transparent',
   border: 'none',
-  color: '#64748b',
+  color: 'var(--color-text-secondary, #64748b)',
   fontSize: 18,
   lineHeight: 1,
   cursor: 'pointer',
@@ -592,7 +592,7 @@ export default function ConfigPanel({ selectedIds }: ConfigPanelProps) {
         <>
           <div style={headerStyle}>
             <span style={{ fontSize: 16 }} aria-hidden>⧉</span>
-            <div style={{ flex: 1, fontSize: 13, fontWeight: 600, color: '#0f172a' }}>
+            <div style={{ flex: 1, fontSize: 13, fontWeight: 600, color: 'var(--color-text-primary, #0f172a)' }}>
               {effectiveIds.length} nodes selected
             </div>
             <button type="button" onClick={close} style={closeBtnStyle} aria-label="Close">
@@ -600,7 +600,7 @@ export default function ConfigPanel({ selectedIds }: ConfigPanelProps) {
             </button>
           </div>
           <div style={{ ...bodyStyle, padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <div style={{ fontSize: 12, color: '#64748b', lineHeight: 1.5 }}>
+            <div style={{ fontSize: 12, color: 'var(--color-text-secondary, #64748b)', lineHeight: 1.5 }}>
               Bulk actions apply to every selected node. Individual node
               configuration is only shown for single selections.
             </div>
@@ -621,7 +621,7 @@ export default function ConfigPanel({ selectedIds }: ConfigPanelProps) {
         <>
           <div style={headerStyle}>
             <span style={{ fontSize: 18, lineHeight: 1 }} aria-hidden>{meta.icon}</span>
-            <div style={{ flex: 1, fontSize: 13, fontWeight: 600, color: '#0f172a' }}>
+            <div style={{ flex: 1, fontSize: 13, fontWeight: 600, color: 'var(--color-text-primary, #0f172a)' }}>
               {meta.name}
             </div>
             <button type="button" onClick={close} style={closeBtnStyle} aria-label="Close">
@@ -677,7 +677,7 @@ export default function ConfigPanel({ selectedIds }: ConfigPanelProps) {
             {tab === 'runs' && (
               <div data-testid="config-panel-runs-tab">
                 {nodeRuns.length === 0 ? (
-                  <div style={{ padding: 24, fontSize: 12, color: '#64748b', lineHeight: 1.5 }}>
+                  <div style={{ padding: 24, fontSize: 12, color: 'var(--color-text-secondary, #64748b)', lineHeight: 1.5 }}>
                     {definition?.status === 'published'
                       ? 'Click ▶ Run in the toolbar to see results here.'
                       : 'Publish this pipeline first, then run it to see results here.'}

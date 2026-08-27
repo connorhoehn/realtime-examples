@@ -398,7 +398,7 @@ function SimulatorPanelInner({ open, onClose }: SimulatorPanelProps) {
               fontSize: 13,
               background: 'none',
               border: 'none',
-              color: '#64748b',
+              color: 'var(--color-text-secondary, #64748b)',
               cursor: 'pointer',
               fontFamily: 'inherit',
             }}
@@ -448,7 +448,7 @@ function SimulatorPanelInner({ open, onClose }: SimulatorPanelProps) {
           display: 'block',
           fontSize: 12,
           fontWeight: 600,
-          color: '#334155',
+          color: 'var(--color-text-secondary, #334155)',
           marginBottom: 4,
         }}
       >
@@ -463,8 +463,8 @@ function SimulatorPanelInner({ open, onClose }: SimulatorPanelProps) {
           padding: '7px 8px',
           fontSize: 13,
           borderRadius: 6,
-          border: '1px solid #cbd5e1',
-          background: '#fff',
+          border: '1px solid var(--color-border-emphasis, #cbd5e1)',
+          background: 'var(--color-surface, #fff)',
           fontFamily: 'inherit',
           marginBottom: 12,
         }}
@@ -477,7 +477,7 @@ function SimulatorPanelInner({ open, onClose }: SimulatorPanelProps) {
           display: 'block',
           fontSize: 12,
           fontWeight: 600,
-          color: '#334155',
+          color: 'var(--color-text-secondary, #334155)',
           marginBottom: 4,
         }}
       >
@@ -495,7 +495,7 @@ function SimulatorPanelInner({ open, onClose }: SimulatorPanelProps) {
           fontSize: 12,
           fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
           borderRadius: 6,
-          border: '1px solid #cbd5e1',
+          border: '1px solid var(--color-border-emphasis, #cbd5e1)',
           resize: 'vertical',
           marginBottom: 12,
           boxSizing: 'border-box',
@@ -507,7 +507,7 @@ function SimulatorPanelInner({ open, onClose }: SimulatorPanelProps) {
           display: 'block',
           fontSize: 12,
           fontWeight: 600,
-          color: '#334155',
+          color: 'var(--color-text-secondary, #334155)',
           marginBottom: 4,
         }}
       >
@@ -523,7 +523,7 @@ function SimulatorPanelInner({ open, onClose }: SimulatorPanelProps) {
           padding: '6px 8px',
           fontSize: 13,
           borderRadius: 6,
-          border: '1px solid #cbd5e1',
+          border: '1px solid var(--color-border-emphasis, #cbd5e1)',
           fontFamily: 'inherit',
         }}
       />
@@ -542,7 +542,7 @@ function SimulatorPanelInner({ open, onClose }: SimulatorPanelProps) {
               style={{
                 fontSize: 12,
                 fontWeight: 600,
-                color: '#334155',
+                color: 'var(--color-text-secondary, #334155)',
               }}
             >
               Recent fires ({history.length})
@@ -555,7 +555,7 @@ function SimulatorPanelInner({ open, onClose }: SimulatorPanelProps) {
                 fontSize: 11,
                 background: 'none',
                 border: 'none',
-                color: '#64748b',
+                color: 'var(--color-text-secondary, #64748b)',
                 cursor: 'pointer',
                 padding: 0,
                 textDecoration: 'underline',
@@ -577,9 +577,9 @@ function SimulatorPanelInner({ open, onClose }: SimulatorPanelProps) {
               padding: 0,
               maxHeight: 180,
               overflowY: 'auto',
-              border: '1px solid #e2e8f0',
+              border: '1px solid var(--color-border, #e2e8f0)',
               borderRadius: 6,
-              background: '#f8fafc',
+              background: 'var(--color-surface-panel, #f8fafc)',
             }}
           >
             {history.map((entry, idx) => (
@@ -599,7 +599,7 @@ function SimulatorPanelInner({ open, onClose }: SimulatorPanelProps) {
               >
                 <span
                   style={{
-                    color: '#94a3b8',
+                    color: 'var(--color-text-tertiary, #94a3b8)',
                     fontVariantNumeric: 'tabular-nums',
                     minWidth: 64,
                   }}
@@ -609,7 +609,7 @@ function SimulatorPanelInner({ open, onClose }: SimulatorPanelProps) {
                 <span
                   style={{
                     flex: 1,
-                    color: '#0f172a',
+                    color: 'var(--color-text-primary, #0f172a)',
                     fontFamily:
                       'ui-monospace, SFMono-Regular, Menlo, monospace',
                     overflow: 'hidden',
@@ -627,12 +627,12 @@ function SimulatorPanelInner({ open, onClose }: SimulatorPanelProps) {
                   style={{
                     fontSize: 11,
                     padding: '3px 8px',
-                    background: '#fff',
-                    border: '1px solid #cbd5e1',
+                    background: 'var(--color-surface, #fff)',
+                    border: '1px solid var(--color-border-emphasis, #cbd5e1)',
                     borderRadius: 4,
                     cursor: 'pointer',
                     fontFamily: 'inherit',
-                    color: '#334155',
+                    color: 'var(--color-text-secondary, #334155)',
                   }}
                 >
                   ↻ re-fire

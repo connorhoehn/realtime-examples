@@ -44,7 +44,7 @@ export interface ModalProps {
   zIndex?: number;
   /**
    * When true, render children directly inside the card without the default
-   * `fontSize: 13, color: '#64748b'` wrapper div. Useful for modals that
+   * `fontSize: 13, color: 'var(--color-text-secondary, #64748b)'` wrapper div. Useful for modals that
    * manage their own full-layout (header / scrollable body / footer) and
    * need the card to be a flex container.
    */
@@ -192,7 +192,7 @@ function Modal({
         aria-modal="true"
         aria-label={title}
         style={{
-          background: '#fff', borderRadius: 12, padding: '28px 24px',
+          background: 'var(--color-surface, #fff)', borderRadius: 12, padding: '28px 24px',
           maxWidth, width: '90%', boxShadow: '0 8px 32px rgba(0,0,0,0.18)',
           fontFamily: 'inherit',
           ...cardStyle,
@@ -200,13 +200,13 @@ function Modal({
         onClick={e => e.stopPropagation()}
       >
         {title && (
-          <div style={{ fontSize: 16, fontWeight: 600, color: '#0f172a', marginBottom: 10 }}>
+          <div style={{ fontSize: 16, fontWeight: 600, color: 'var(--color-text-primary, #0f172a)', marginBottom: 10 }}>
             {title}
           </div>
         )}
         {rawChildren
           ? children
-          : <div style={{ fontSize: 13, color: '#64748b' }}>{children}</div>}
+          : <div style={{ fontSize: 13, color: 'var(--color-text-secondary, #64748b)' }}>{children}</div>}
         {footer && (
           <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 22 }}>
             {footer}

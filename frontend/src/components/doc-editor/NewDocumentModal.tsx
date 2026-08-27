@@ -89,7 +89,7 @@ export default function NewDocumentModal({ open, onClose, onCreate }: NewDocumen
       rawChildren
       backdropStyle={{ background: 'rgba(15,23,42,0.5)', backdropFilter: 'blur(2px)', WebkitBackdropFilter: 'blur(2px)' }}
       cardStyle={{
-        border: '1px solid #e2e8f0', borderRadius: 8,
+        border: '1px solid var(--color-border, #e2e8f0)', borderRadius: 8,
         maxHeight: '90vh', width: '90vw',
         boxShadow: '0 20px 60px rgba(0,0,0,0.18)',
         display: 'flex', flexDirection: 'column', overflow: 'hidden',
@@ -98,7 +98,7 @@ export default function NewDocumentModal({ open, onClose, onCreate }: NewDocumen
     >
       <div onKeyDown={handleKeyDown} style={{ display: 'contents' }}>
         {/* Header */}
-        <h2 style={{ margin: 0, padding: '24px 24px 16px', fontSize: 18, fontWeight: 700, color: '#1e293b', flexShrink: 0 }}>
+        <h2 style={{ margin: 0, padding: '24px 24px 16px', fontSize: 18, fontWeight: 700, color: 'var(--color-text-primary, #1e293b)', flexShrink: 0 }}>
           Create New Document
         </h2>
 
@@ -109,7 +109,7 @@ export default function NewDocumentModal({ open, onClose, onCreate }: NewDocumen
           {showLoading && (
             <div
               data-testid="doc-types-loading"
-              style={{ textAlign: 'center', padding: '40px 16px', color: '#94a3b8', fontSize: 13 }}
+              style={{ textAlign: 'center', padding: '40px 16px', color: 'var(--color-text-tertiary, #94a3b8)', fontSize: 13 }}
             >
               Loading document types…
             </div>
@@ -122,14 +122,14 @@ export default function NewDocumentModal({ open, onClose, onCreate }: NewDocumen
               style={{
                 textAlign: 'center', padding: '32px 16px',
                 border: '1px dashed #fca5a5', borderRadius: 8, marginBottom: 20,
-                color: '#64748b',
+                color: 'var(--color-text-secondary, #64748b)',
               }}
             >
               <div style={{ fontSize: 40, marginBottom: 12 }}>⚠️</div>
               <div style={{ fontSize: 15, fontWeight: 600, marginBottom: 8, color: '#b91c1c' }}>
                 Couldn't load document types
               </div>
-              <div style={{ fontSize: 13, color: '#94a3b8', maxWidth: 340, margin: '0 auto 16px' }}>
+              <div style={{ fontSize: 13, color: 'var(--color-text-tertiary, #94a3b8)', maxWidth: 340, margin: '0 auto 16px' }}>
                 The server didn't answer ({error ?? 'network error'}), and nothing is cached locally.
               </div>
               <button
@@ -151,14 +151,14 @@ export default function NewDocumentModal({ open, onClose, onCreate }: NewDocumen
               data-testid="doc-types-empty"
               style={{
                 textAlign: 'center', padding: '32px 16px',
-                border: '1px dashed #d1d5db', borderRadius: 8, marginBottom: 20,
-                color: '#64748b',
+                border: '1px dashed var(--color-border-field, #d1d5db)', borderRadius: 8, marginBottom: 20,
+                color: 'var(--color-text-secondary, #64748b)',
               }}>
               <div style={{ fontSize: 40, marginBottom: 12 }}>📋</div>
-              <div style={{ fontSize: 15, fontWeight: 600, marginBottom: 8, color: '#374151' }}>
+              <div style={{ fontSize: 15, fontWeight: 600, marginBottom: 8, color: 'var(--color-text-primary, #374151)' }}>
                 No document types defined yet
               </div>
-              <div style={{ fontSize: 13, color: '#94a3b8', maxWidth: 320, margin: '0 auto 16px' }}>
+              <div style={{ fontSize: 13, color: 'var(--color-text-tertiary, #94a3b8)', maxWidth: 320, margin: '0 auto 16px' }}>
                 Document types define the sections and structure of your documents.
                 Create one first in <strong>☰ → Document Types</strong>.
               </div>
@@ -183,7 +183,7 @@ export default function NewDocumentModal({ open, onClose, onCreate }: NewDocumen
             <>
               {/* Type picker */}
               <div style={{ marginBottom: 20 }}>
-                <label style={{ display: 'block', fontSize: 13, fontWeight: 600, color: '#475569', marginBottom: 8 }}>
+                <label style={{ display: 'block', fontSize: 13, fontWeight: 600, color: 'var(--color-text-secondary, #475569)', marginBottom: 8 }}>
                   Document Type
                 </label>
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
@@ -208,15 +208,15 @@ export default function NewDocumentModal({ open, onClose, onCreate }: NewDocumen
                       >
                         <span style={{ fontSize: 24, flexShrink: 0 }}>{t.icon}</span>
                         <div style={{ minWidth: 0 }}>
-                          <div style={{ fontSize: 14, fontWeight: 600, color: '#1e293b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--color-text-primary, #1e293b)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                             {t.name}
                           </div>
                           {t.description && (
-                            <div style={{ fontSize: 11, color: '#64748b', lineHeight: 1.3, marginTop: 2, overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' }}>
+                            <div style={{ fontSize: 11, color: 'var(--color-text-secondary, #64748b)', lineHeight: 1.3, marginTop: 2, overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' }}>
                               {t.description}
                             </div>
                           )}
-                          <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 3 }}>
+                          <div style={{ fontSize: 11, color: 'var(--color-text-tertiary, #94a3b8)', marginTop: 3 }}>
                             {t.fields.length} section{t.fields.length !== 1 ? 's' : ''}
                           </div>
                         </div>
@@ -233,7 +233,7 @@ export default function NewDocumentModal({ open, onClose, onCreate }: NewDocumen
 
               {/* Title */}
               <div style={{ marginBottom: 16 }}>
-                <label style={{ display: 'block', fontSize: 13, fontWeight: 600, color: '#475569', marginBottom: 4 }}>
+                <label style={{ display: 'block', fontSize: 13, fontWeight: 600, color: 'var(--color-text-secondary, #475569)', marginBottom: 4 }}>
                   Title <span style={{ color: '#ef4444' }}>*</span>
                 </label>
                 <input
@@ -245,8 +245,8 @@ export default function NewDocumentModal({ open, onClose, onCreate }: NewDocumen
                   placeholder={selected ? `e.g. Q2 ${selected.name}` : 'Document title…'}
                   style={{
                     width: '100%', padding: '8px 12px', fontSize: 14,
-                    border: '1px solid #e2e8f0', borderRadius: 8, outline: 'none',
-                    background: '#ffffff', color: '#1e293b', boxSizing: 'border-box',
+                    border: '1px solid var(--color-border, #e2e8f0)', borderRadius: 8, outline: 'none',
+                    background: 'var(--color-surface, #ffffff)', color: 'var(--color-text-primary, #1e293b)', boxSizing: 'border-box',
                     fontFamily: 'inherit',
                   }}
                   onFocus={e => { e.currentTarget.style.borderColor = '#3b82f6'; }}
@@ -256,8 +256,8 @@ export default function NewDocumentModal({ open, onClose, onCreate }: NewDocumen
 
               {/* Description */}
               <div style={{ marginBottom: 20 }}>
-                <label style={{ display: 'block', fontSize: 13, fontWeight: 600, color: '#475569', marginBottom: 4 }}>
-                  Description <span style={{ color: '#94a3b8', fontWeight: 400 }}>(optional)</span>
+                <label style={{ display: 'block', fontSize: 13, fontWeight: 600, color: 'var(--color-text-secondary, #475569)', marginBottom: 4 }}>
+                  Description <span style={{ color: 'var(--color-text-tertiary, #94a3b8)', fontWeight: 400 }}>(optional)</span>
                 </label>
                 <textarea
                   data-testid="new-doc-description"
@@ -267,8 +267,8 @@ export default function NewDocumentModal({ open, onClose, onCreate }: NewDocumen
                   rows={3}
                   style={{
                     width: '100%', padding: '8px 12px', fontSize: 14,
-                    border: '1px solid #e2e8f0', borderRadius: 8, outline: 'none',
-                    background: '#ffffff', color: '#1e293b', resize: 'vertical',
+                    border: '1px solid var(--color-border, #e2e8f0)', borderRadius: 8, outline: 'none',
+                    background: 'var(--color-surface, #ffffff)', color: 'var(--color-text-primary, #1e293b)', resize: 'vertical',
                     boxSizing: 'border-box', fontFamily: 'inherit',
                   }}
                   onFocus={e => { e.currentTarget.style.borderColor = '#3b82f6'; }}
@@ -283,16 +283,16 @@ export default function NewDocumentModal({ open, onClose, onCreate }: NewDocumen
         {types.length > 0 && (
           <div style={{
             display: 'flex', justifyContent: 'flex-end', gap: 8,
-            padding: '16px 24px', borderTop: '1px solid #e2e8f0',
-            background: '#ffffff', flexShrink: 0,
+            padding: '16px 24px', borderTop: '1px solid var(--color-border, #e2e8f0)',
+            background: 'var(--color-surface, #ffffff)', flexShrink: 0,
           }}>
             <button
               data-testid="new-doc-cancel"
               onClick={onClose}
               style={{
                 padding: '8px 16px', fontSize: 14, fontWeight: 500,
-                border: '1px solid #e2e8f0', borderRadius: 8,
-                background: '#ffffff', color: '#475569',
+                border: '1px solid var(--color-border, #e2e8f0)', borderRadius: 8,
+                background: 'var(--color-surface, #ffffff)', color: 'var(--color-text-secondary, #475569)',
                 cursor: 'pointer', fontFamily: 'inherit',
               }}
             >

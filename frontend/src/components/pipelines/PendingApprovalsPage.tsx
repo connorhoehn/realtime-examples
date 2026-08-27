@@ -53,7 +53,7 @@ const styles: Record<string, CSSProperties> = {
   rejectBtn: { padding: '6px 14px', fontSize: 13, fontWeight: 600, background: colors.state.failed, color: '#fff', border: 'none', borderRadius: 6, fontFamily: 'inherit', cursor: 'pointer' },
   approveBtn: { ...saveBtnStyle(false), padding: '6px 14px', fontSize: 13, background: colors.state.completed },
   errorBanner: { padding: '12px 16px', background: '#fef2f2', border: `1px solid ${colors.state.failed}`, color: colors.state.failed, borderRadius: 8, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 16 },
-  retryBtn: { padding: '6px 14px', fontSize: 13, fontWeight: 500, background: '#fff', color: colors.state.failed, border: `1px solid ${colors.state.failed}`, borderRadius: 6, cursor: 'pointer', fontFamily: 'inherit' },
+  retryBtn: { padding: '6px 14px', fontSize: 13, fontWeight: 500, background: 'var(--color-surface, #fff)', color: colors.state.failed, border: `1px solid ${colors.state.failed}`, borderRadius: 6, cursor: 'pointer', fontFamily: 'inherit' },
   list: { display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 680, margin: '0 auto' },
   hand: { fontSize: 18 },
   rowMeta: { display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 },

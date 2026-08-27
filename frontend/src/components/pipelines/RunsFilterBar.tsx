@@ -100,7 +100,7 @@ function FilterDropdown<T extends string>({
             top: '100%',
             left: 0,
             marginTop: 4,
-            background: '#fff',
+            background: 'var(--color-surface, #fff)',
             border: `1px solid ${colors.border}`,
             borderRadius: 6,
             boxShadow: '0 4px 12px rgba(0,0,0,0.1)',

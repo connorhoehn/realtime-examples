@@ -115,7 +115,7 @@ const customInputStyle: CSSProperties = {
   padding: '4px 8px',
   fontSize: 13,
   fontFamily: 'inherit',
-  background: '#f9fafb',
+  background: 'var(--color-surface-inset, #f9fafb)',
   color: colors.textPrimary,
   outline: 'none',
 };

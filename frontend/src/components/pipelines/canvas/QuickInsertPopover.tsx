@@ -109,7 +109,7 @@ const searchStyle: CSSProperties = {
   padding: '6px 10px',
   fontSize: 13,
   fontFamily: 'inherit',
-  background: '#f9fafb',
+  background: 'var(--color-surface-inset, #f9fafb)',
   color: colors.textPrimary,
   outline: 'none',
 };

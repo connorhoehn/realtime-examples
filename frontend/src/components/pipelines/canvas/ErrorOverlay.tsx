@@ -195,7 +195,7 @@ export default function ErrorOverlay({ error, anchor, onDismiss, onRetry }: Erro
           Failed node:{' '}
           <code
             style={{
-              background: '#f1f5f9',
+              background: 'var(--color-surface-hover, #f1f5f9)',
               padding: '1px 5px',
               borderRadius: 3,
               fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
@@ -231,7 +231,7 @@ export default function ErrorOverlay({ error, anchor, onDismiss, onRetry }: Erro
               <pre
                 style={{
                   padding: 10,
-                  background: '#f8fafc',
+                  background: 'var(--color-surface-panel, #f8fafc)',
                   border: `1px solid ${colors.border}`,
                   borderRadius: 6,
                   fontSize: 10,
@@ -261,7 +261,7 @@ export default function ErrorOverlay({ error, anchor, onDismiss, onRetry }: Erro
           onClick={handleCopy}
           style={{
             ...btnStyle,
-            background: '#f1f5f9',
+            background: 'var(--color-surface-hover, #f1f5f9)',
             color: colors.textSecondary,
           }}
           data-testid="error-copy-btn"

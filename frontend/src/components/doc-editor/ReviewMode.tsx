@@ -45,7 +45,7 @@ const typeBadgeColors: Record<Section['type'], { bg: string; text: string }> = {
 
 const statusConfig: Record<SectionReview['status'], { label: string; color: string; bg: string; icon: string }> = {
   approved: { label: 'Approved', color: '#166534', bg: '#dcfce7', icon: '\u2713' },
-  reviewed: { label: 'Reviewed', color: '#374151', bg: '#f3f4f6', icon: '\u2014' },
+  reviewed: { label: 'Reviewed', color: 'var(--color-text-primary, #374151)', bg: '#f3f4f6', icon: '\u2014' },
   changes_requested: { label: 'Changes Requested', color: '#92400e', bg: '#fef3c7', icon: '!' },
 };
 
@@ -91,7 +91,7 @@ export default function ReviewMode({
 
   if (sections.length === 0) {
     return (
-      <div style={{ textAlign: 'center', padding: '3rem', color: '#6b7280', fontSize: 15 }}>
+      <div style={{ textAlign: 'center', padding: '3rem', color: 'var(--color-text-secondary, #6b7280)', fontSize: 15 }}>
         No sections to review.
       </div>
     );
@@ -101,7 +101,7 @@ export default function ReviewMode({
     <div data-testid="review-mode" style={{ maxWidth: 800, margin: '0 auto' }}>
       {/* Progress bar */}
       <div data-testid="review-progress" style={{ marginBottom: '1.5rem' }}>
-        <div style={{ fontSize: 13, color: '#6b7280', marginBottom: 4, display: 'flex', justifyContent: 'space-between' }}>
+        <div style={{ fontSize: 13, color: 'var(--color-text-secondary, #6b7280)', marginBottom: 4, display: 'flex', justifyContent: 'space-between' }}>
           <span data-testid="review-progress-text">{reviewedByMe} of {sections.length} sections reviewed by you</span>
           <span data-testid="review-progress-pct">{pct}%</span>
         </div>
@@ -133,8 +133,8 @@ export default function ReviewMode({
               id={`section-${section.id}`}
               data-testid={`review-section-${section.id}`}
               style={{
-                background: '#fff',
-                border: '1px solid #e5e7eb',
+                background: 'var(--color-surface, #fff)',
+                border: '1px solid var(--color-border, #e5e7eb)',
                 borderRadius: 8,
                 padding: '1.25rem',
                 borderLeft: myReview
@@ -145,7 +145,7 @@ export default function ReviewMode({
             >
               {/* Header */}
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
-                <h3 style={{ fontSize: 18, fontWeight: 700, margin: 0, color: '#1e293b', flex: 1 }}>
+                <h3 style={{ fontSize: 18, fontWeight: 700, margin: 0, color: 'var(--color-text-primary, #1e293b)', flex: 1 }}>
                   {section.title}
                 </h3>
                 <span style={{
@@ -177,7 +177,7 @@ export default function ReviewMode({
 
               {/* No content */}
               {!fragment && section.items.length === 0 && (
-                <div style={{ padding: '1rem 0', color: '#94a3b8', fontSize: 14, textAlign: 'center' }}>
+                <div style={{ padding: '1rem 0', color: 'var(--color-text-tertiary, #94a3b8)', fontSize: 14, textAlign: 'center' }}>
                   This section has no content.
                 </div>
               )}
@@ -209,9 +209,9 @@ export default function ReviewMode({
                           flexShrink: 0,
                         }} />
                         <div style={{ flex: 1 }}>
-                          <span style={{ color: '#1e293b' }}>{item.text}</span>
+                          <span style={{ color: 'var(--color-text-primary, #1e293b)' }}>{item.text}</span>
                           {item.assignee && (
-                            <span style={{ color: '#6b7280', fontSize: 12, marginLeft: 8 }}>
+                            <span style={{ color: 'var(--color-text-secondary, #6b7280)', fontSize: 12, marginLeft: 8 }}>
                               — {item.assignee}
                             </span>
                           )}
@@ -295,7 +295,7 @@ export default function ReviewMode({
                         style={{
                           background: 'none',
                           border: 'none',
-                          color: '#6b7280',
+                          color: 'var(--color-text-secondary, #6b7280)',
                           fontSize: 12,
                           cursor: 'pointer',
                           textDecoration: 'underline',
@@ -324,7 +324,7 @@ export default function ReviewMode({
                       <span style={{ fontSize: 14 }}>{statusConfig[myReview.status].icon}</span>
                       {statusConfig[myReview.status].label}
                     </span>
-                    <span style={{ fontSize: 12, color: '#6b7280' }}>
+                    <span style={{ fontSize: 12, color: 'var(--color-text-secondary, #6b7280)' }}>
                       by you &middot; {new Date(myReview.timestamp).toLocaleString(undefined, {
                         month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
                       })}
@@ -381,7 +381,7 @@ export default function ReviewMode({
                 {/* Viewing participants */}
                 {sectionParticipants.length > 0 && (
                   <div style={{ display: 'flex', gap: 4, alignItems: 'center', marginLeft: otherReviews.length > 0 ? 0 : 'auto' }}>
-                    <span style={{ fontSize: 11, color: '#94a3b8' }}>Viewing:</span>
+                    <span style={{ fontSize: 11, color: 'var(--color-text-tertiary, #94a3b8)' }}>Viewing:</span>
                     {sectionParticipants.map((p) => (
                       <div
                         key={p.clientId}
@@ -428,12 +428,12 @@ export default function ReviewMode({
           style={{
             marginTop: 32,
             padding: '1rem 1.25rem',
-            background: '#f8fafc',
-            border: '1px solid #e2e8f0',
+            background: 'var(--color-surface-panel, #f8fafc)',
+            border: '1px solid var(--color-border, #e2e8f0)',
             borderRadius: 8,
           }}
         >
-          <h4 style={{ margin: '0 0 12px', fontSize: 14, fontWeight: 700, color: '#475569' }}>
+          <h4 style={{ margin: '0 0 12px', fontSize: 14, fontWeight: 700, color: 'var(--color-text-secondary, #475569)' }}>
             Document Review Summary
           </h4>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -443,10 +443,10 @@ export default function ReviewMode({
               const reviewedCount = entry.statuses.filter((s) => s === 'reviewed').length;
               return (
                 <div key={uid} style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 13 }}>
-                  <span style={{ fontWeight: 600, color: '#1e293b', minWidth: 100 }}>
+                  <span style={{ fontWeight: 600, color: 'var(--color-text-primary, #1e293b)', minWidth: 100 }}>
                     {entry.displayName}{uid === userId ? ' (you)' : ''}
                   </span>
-                  <span style={{ color: '#6b7280' }}>
+                  <span style={{ color: 'var(--color-text-secondary, #6b7280)' }}>
                     {entry.statuses.length} of {sections.length} sections
                   </span>
                   {approvedCount > 0 && (
@@ -455,7 +455,7 @@ export default function ReviewMode({
                     </span>
                   )}
                   {reviewedCount > 0 && (
-                    <span style={{ fontSize: 11, padding: '1px 8px', borderRadius: 4, background: '#f3f4f6', color: '#374151', fontWeight: 600 }}>
+                    <span style={{ fontSize: 11, padding: '1px 8px', borderRadius: 4, background: 'var(--color-surface-hover, #f3f4f6)', color: 'var(--color-text-primary, #374151)', fontWeight: 600 }}>
                       {reviewedCount} reviewed
                     </span>
                   )}

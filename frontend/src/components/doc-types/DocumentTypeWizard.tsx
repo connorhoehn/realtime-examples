@@ -48,25 +48,25 @@ const btn = (variant: 'primary' | 'secondary' | 'ghost' | 'danger', disabled = f
     opacity: disabled ? 0.5 : 1,
   };
   if (variant === 'primary')   return { ...base, background: '#646cff', color: '#fff', border: 'none' };
-  if (variant === 'secondary') return { ...base, background: '#fff', color: '#374151', border: '1px solid #d1d5db' };
-  if (variant === 'danger')    return { ...base, background: '#fff', color: '#dc2626', border: '1px solid #fca5a5' };
-  return { ...base, background: 'none', color: '#64748b', border: 'none' };
+  if (variant === 'secondary') return { ...base, background: 'var(--color-surface, #fff)', color: 'var(--color-text-primary, #374151)', border: '1px solid var(--color-border-field, #d1d5db)' };
+  if (variant === 'danger')    return { ...base, background: 'var(--color-surface, #fff)', color: 'var(--color-danger-fg, #dc2626)', border: '1px solid #fca5a5' };
+  return { ...base, background: 'none', color: 'var(--color-text-secondary, #64748b)', border: 'none' };
 };
 
 const input: React.CSSProperties = {
   width: '100%', boxSizing: 'border-box',
-  border: '1px solid #d1d5db', borderRadius: 7, padding: '8px 12px',
-  fontSize: 14, fontFamily: 'inherit', background: '#f9fafb', color: '#0f172a',
+  border: '1px solid var(--color-border-field, #d1d5db)', borderRadius: 7, padding: '8px 12px',
+  fontSize: 14, fontFamily: 'inherit', background: 'var(--color-surface-inset, #f9fafb)', color: 'var(--color-text-primary, #0f172a)',
   outline: 'none',
 };
 
 const label: React.CSSProperties = {
   display: 'block', fontSize: 12, fontWeight: 600,
-  color: '#374151', marginBottom: 5, letterSpacing: '0.02em',
+  color: 'var(--color-text-primary, #374151)', marginBottom: 5, letterSpacing: '0.02em',
 };
 
 const card: React.CSSProperties = {
-  background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, padding: '16px',
+  background: 'var(--color-surface, #fff)', border: '1px solid var(--color-border, #e2e8f0)', borderRadius: 10, padding: '16px',
 };
 
 const STEP_LABELS = ['Basic Info', 'Sections', 'View Modes'];
@@ -123,7 +123,7 @@ function Step1Info({ name, setName, description, setDescription }: Step1Props) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
       <div>
-        <span style={label}>Name <span style={{ color: '#dc2626' }}>*</span></span>
+        <span style={label}>Name <span style={{ color: 'var(--color-danger-fg, #dc2626)' }}>*</span></span>
         <input
           data-testid="name-input"
           style={input}
@@ -175,7 +175,7 @@ function FieldRow({
     <div style={{
       display: 'flex', alignItems: 'center', gap: 8,
       padding: '8px 10px', borderRadius: 8,
-      background: '#f8fafc', border: '1px solid #e2e8f0',
+      background: 'var(--color-surface-panel, #f8fafc)', border: '1px solid var(--color-border, #e2e8f0)',
       marginBottom: 6,
     }}>
       {/* Reorder */}
@@ -307,7 +307,7 @@ function SortablePage({
               cursor: 'grab',
               padding: '2px 4px',
               fontSize: 14,
-              color: '#94a3b8',
+              color: 'var(--color-text-tertiary, #94a3b8)',
               border: 'none',
               background: 'transparent',
               userSelect: 'none',
@@ -329,7 +329,7 @@ function SortablePage({
             onClick={() => movePage(page.id, +1)}
             style={{ ...btn('ghost', pageIdx === totalPages - 1), padding: '2px 6px', fontSize: 11 }}
           >▼</button>
-          <span style={{ fontSize: 12, fontWeight: 600, color: '#94a3b8', minWidth: 56 }}>
+          <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--color-text-tertiary, #94a3b8)', minWidth: 56 }}>
             Page {pageIdx + 1}
           </span>
           <input
@@ -353,7 +353,7 @@ function SortablePage({
         {page.sectionIds.length === 0 ? (
           <div
             data-testid={`page-empty-${page.id}`}
-            style={{ padding: '12px 8px', color: '#94a3b8', fontSize: 12, fontStyle: 'italic' }}
+            style={{ padding: '12px 8px', color: 'var(--color-text-tertiary, #94a3b8)', fontSize: 12, fontStyle: 'italic' }}
           >
             No sections on this page yet — click the page header to make it active, then pick a section type.
           </div>
@@ -407,7 +407,7 @@ function SortableSection({ sectionId, page, idx, pages, renderRow, moveSectionTo
         {...attributes}
         {...listeners}
         style={{
-          cursor: 'grab', padding: '2px 4px', fontSize: 14, color: '#94a3b8',
+          cursor: 'grab', padding: '2px 4px', fontSize: 14, color: 'var(--color-text-tertiary, #94a3b8)',
           border: 'none', background: 'transparent',
           userSelect: 'none', touchAction: 'none', flexShrink: 0,
         }}
@@ -422,7 +422,7 @@ function SortableSection({ sectionId, page, idx, pages, renderRow, moveSectionTo
           style={{
             fontSize: 11, padding: '4px 6px', borderRadius: 4,
             fontFamily: 'inherit', cursor: 'pointer',
-            background: '#f8fafc', border: '1px solid #e2e8f0',
+            background: 'var(--color-surface-panel, #f8fafc)', border: '1px solid var(--color-border, #e2e8f0)',
           }}
           title="Move section to another page"
         >
@@ -637,8 +637,8 @@ function Step2Fields({
     <div style={{ display: 'flex', gap: 20, alignItems: 'flex-start' }}>
       {/* Left — pages of sections */}
       <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ fontSize: 12, fontWeight: 600, color: '#374151', marginBottom: 10, letterSpacing: '0.02em' }}>
-          SECTIONS {fields.length > 0 && <span style={{ color: '#646cff' }}>({fields.length}{!isSinglePage ? ` across ${pages.length} pages` : ''})</span>}
+        <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--color-text-primary, #374151)', marginBottom: 10, letterSpacing: '0.02em' }}>
+          SECTIONS {fields.length > 0 && <span style={{ color: 'var(--color-primary, #646cff)' }}>({fields.length}{!isSinglePage ? ` across ${pages.length} pages` : ''})</span>}
         </div>
 
         {isSinglePage ? (
@@ -647,7 +647,7 @@ function Step2Fields({
           fields.length === 0 ? (
             <div style={{
               ...card, textAlign: 'center', padding: '32px 16px',
-              color: '#94a3b8', fontSize: 13, borderStyle: 'dashed',
+              color: 'var(--color-text-tertiary, #94a3b8)', fontSize: 13, borderStyle: 'dashed',
             }}>
               <div style={{ fontSize: 28, marginBottom: 8 }}>📋</div>
               No sections yet — pick a section type →
@@ -699,7 +699,7 @@ function Step2Fields({
           onClick={addPage}
           style={{
             ...btn('ghost'), marginTop: 8, fontSize: 12, padding: '6px 12px',
-            border: '1px dashed #c4b5fd', color: '#646cff', borderRadius: 6,
+            border: '1px dashed #c4b5fd', color: 'var(--color-primary, #646cff)', borderRadius: 6,
           }}
         >
           + Add Page
@@ -709,7 +709,7 @@ function Step2Fields({
         {pages.length > 1 && (
           <div
             data-testid="page-config-toc"
-            style={{ marginTop: 16, padding: 10, background: '#f8fafc', borderRadius: 6, fontSize: 13 }}
+            style={{ marginTop: 16, padding: 10, background: 'var(--color-surface-panel, #f8fafc)', borderRadius: 6, fontSize: 13 }}
           >
             <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
               <input
@@ -725,7 +725,7 @@ function Step2Fields({
 
       {/* Right — field type picker */}
       <div style={{ width: 220, flexShrink: 0 }}>
-        <div style={{ fontSize: 12, fontWeight: 600, color: '#374151', marginBottom: 10, letterSpacing: '0.02em' }}>
+        <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--color-text-primary, #374151)', marginBottom: 10, letterSpacing: '0.02em' }}>
           SECTION TYPES
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -738,7 +738,7 @@ function Step2Fields({
               style={{
                 display: 'flex', alignItems: 'center', gap: 10,
                 padding: '10px 12px', borderRadius: 8, width: '100%',
-                background: '#fff', border: '1px solid #e2e8f0',
+                background: 'var(--color-surface, #fff)', border: '1px solid var(--color-border, #e2e8f0)',
                 cursor: 'pointer', textAlign: 'left', fontFamily: 'inherit',
                 transition: 'border-color 120ms',
               }}
@@ -747,8 +747,8 @@ function Step2Fields({
             >
               <span style={{ fontSize: 20, flexShrink: 0 }}>{fieldDef.icon}</span>
               <div>
-                <div style={{ fontSize: 13, fontWeight: 600, color: '#0f172a' }}>{fieldDef.label}</div>
-                <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 1 }}>{fieldDef.description}</div>
+                <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--color-text-primary, #0f172a)' }}>{fieldDef.label}</div>
+                <div style={{ fontSize: 11, color: 'var(--color-text-tertiary, #94a3b8)', marginTop: 1 }}>{fieldDef.description}</div>
               </div>
             </button>
           ))}
@@ -794,8 +794,8 @@ function ViewModeCell({ field, mode, onToggleHidden, onOverrideChange }: {
             value={currentOverride}
             onChange={e => onOverrideChange(e.target.value)}
             style={{
-              fontSize: 11, border: '1px solid #d1d5db', borderRadius: 5,
-              padding: '3px 6px', background: '#f9fafb', color: '#374151',
+              fontSize: 11, border: '1px solid var(--color-border-field, #d1d5db)', borderRadius: 5,
+              padding: '3px 6px', background: 'var(--color-surface-inset, #f9fafb)', color: 'var(--color-text-primary, #374151)',
               fontFamily: 'inherit', cursor: 'pointer',
             }}
           >
@@ -805,7 +805,7 @@ function ViewModeCell({ field, mode, onToggleHidden, onOverrideChange }: {
           </select>
         )}
         {!hidden && options.length === 0 && (
-          <span style={{ fontSize: 11, color: '#94a3b8' }}>Default renderer</span>
+          <span style={{ fontSize: 11, color: 'var(--color-text-tertiary, #94a3b8)' }}>Default renderer</span>
         )}
       </div>
     </td>
@@ -841,7 +841,7 @@ function Step3ViewModes({ fields, setFields }: {
 
   if (fields.length === 0) {
     return (
-      <div style={{ ...card, textAlign: 'center', padding: '40px 16px', color: '#94a3b8' }}>
+      <div style={{ ...card, textAlign: 'center', padding: '40px 16px', color: 'var(--color-text-tertiary, #94a3b8)' }}>
         No fields defined — go back to Step 2 and add some fields first.
       </div>
     );
@@ -849,17 +849,17 @@ function Step3ViewModes({ fields, setFields }: {
 
   return (
     <div style={{ overflowX: 'auto' }}>
-      <p style={{ fontSize: 13, color: '#64748b', marginBottom: 16 }}>
+      <p style={{ fontSize: 13, color: 'var(--color-text-secondary, #64748b)', marginBottom: 16 }}>
         Configure which view modes each field appears in and which renderer to use.
       </p>
       <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
         <thead>
-          <tr style={{ background: '#f8fafc' }}>
-            <th style={{ padding: '10px 12px', textAlign: 'left', fontWeight: 600, color: '#374151', borderBottom: '2px solid #e2e8f0', whiteSpace: 'nowrap' }}>
+          <tr style={{ background: 'var(--color-surface-panel, #f8fafc)' }}>
+            <th style={{ padding: '10px 12px', textAlign: 'left', fontWeight: 600, color: 'var(--color-text-primary, #374151)', borderBottom: '2px solid var(--color-border, #e2e8f0)', whiteSpace: 'nowrap' }}>
               Field
             </th>
             {modes.map(m => (
-              <th key={m} style={{ padding: '10px 12px', textAlign: 'left', fontWeight: 600, color: '#374151', borderBottom: '2px solid #e2e8f0', minWidth: 130 }}>
+              <th key={m} style={{ padding: '10px 12px', textAlign: 'left', fontWeight: 600, color: 'var(--color-text-primary, #374151)', borderBottom: '2px solid var(--color-border, #e2e8f0)', minWidth: 130 }}>
                 {modeLabels[m]}
               </th>
             ))}
@@ -869,11 +869,11 @@ function Step3ViewModes({ fields, setFields }: {
           {fields.map((f, i) => {
             const def = getFieldType(f.sectionType);
             return (
-              <tr key={f.id} style={{ borderBottom: '1px solid #f1f5f9', background: i % 2 === 0 ? '#fff' : '#fafbfc' }}>
+              <tr key={f.id} style={{ borderBottom: '1px solid var(--color-border-subtle, #f1f5f9)', background: i % 2 === 0 ? '#fff' : '#fafbfc' }}>
                 <td style={{ padding: '10px 12px', verticalAlign: 'middle' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
                     <span>{def?.icon}</span>
-                    <span style={{ fontWeight: 500, color: '#0f172a' }}>{f.name}</span>
+                    <span style={{ fontWeight: 500, color: 'var(--color-text-primary, #0f172a)' }}>{f.name}</span>
                     {f.required && <span style={{ fontSize: 10, background: '#ede9fe', color: '#4c1d95', padding: '1px 5px', borderRadius: 4 }}>required</span>}
                   </div>
                 </td>
@@ -997,14 +997,14 @@ export function DocumentTypeWizard({ initialType, onSave, onCancel }: DocumentTy
         {step === 3 && <Step3ViewModes fields={fields} setFields={setFields} />}
 
         {nameError && (
-          <div style={{ color: '#dc2626', fontSize: 13, marginTop: 8 }}>{nameError}</div>
+          <div style={{ color: 'var(--color-danger-fg, #dc2626)', fontSize: 13, marginTop: 8 }}>{nameError}</div>
         )}
       </div>
 
       {/* Navigation */}
       <div style={{
         display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-        paddingTop: 16, borderTop: '1px solid #e2e8f0', marginTop: 16, flexShrink: 0,
+        paddingTop: 16, borderTop: '1px solid var(--color-border, #e2e8f0)', marginTop: 16, flexShrink: 0,
       }}>
         <div style={{ display: 'flex', gap: 8 }}>
           <button type="button" onClick={onCancel} style={btn('ghost')}>
@@ -1019,7 +1019,7 @@ export function DocumentTypeWizard({ initialType, onSave, onCancel }: DocumentTy
             <div
               data-testid="export-schema-error"
               role="alert"
-              style={{ color: '#dc2626', fontSize: 13, alignSelf: 'center' }}
+              style={{ color: 'var(--color-danger-fg, #dc2626)', fontSize: 13, alignSelf: 'center' }}
             >
               {exportError}
             </div>

@@ -232,12 +232,12 @@ export function TypedDocumentForm({ type, onSubmit, resetOnSubmit = true, refere
 
   return (
     <form onSubmit={handleSubmit} data-testid="typed-document-form" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-      <div style={{ fontSize: 16, fontWeight: 600, color: '#0f172a' }}>
+      <div style={{ fontSize: 16, fontWeight: 600, color: 'var(--color-text-primary, #0f172a)' }}>
         New {type.name}
       </div>
 
       {error && (
-        <div data-testid="form-error" role="alert" style={{ color: '#dc2626', fontSize: 13 }}>
+        <div data-testid="form-error" role="alert" style={{ color: 'var(--color-danger-fg, #dc2626)', fontSize: 13 }}>
           {error}
         </div>
       )}
@@ -253,9 +253,9 @@ export function TypedDocumentForm({ type, onSubmit, resetOnSubmit = true, refere
 
         return (
           <div key={field.fieldId} data-testid={`field-${field.fieldId}`} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            <label style={{ fontSize: 13, fontWeight: 500, color: '#374151' }}>
+            <label style={{ fontSize: 13, fontWeight: 500, color: 'var(--color-text-primary, #374151)' }}>
               {field.name}
-              {field.required && <span style={{ color: '#dc2626', marginLeft: 4 }}>*</span>}
+              {field.required && <span style={{ color: 'var(--color-danger-fg, #dc2626)', marginLeft: 4 }}>*</span>}
             </label>
 
             {field.cardinality === 1 && field.widget === 'textarea' && (
@@ -264,7 +264,7 @@ export function TypedDocumentForm({ type, onSubmit, resetOnSubmit = true, refere
                 value={typeof v === 'string' ? v : ''}
                 onChange={(e) => setField(field.fieldId, e.target.value)}
                 rows={4}
-                style={{ fontFamily: 'inherit', fontSize: 13, padding: 8, border: '1px solid #cbd5e1', borderRadius: 6 }}
+                style={{ fontFamily: 'inherit', fontSize: 13, padding: 8, border: '1px solid var(--color-border-emphasis, #cbd5e1)', borderRadius: 6 }}
               />
             )}
 
@@ -274,7 +274,7 @@ export function TypedDocumentForm({ type, onSubmit, resetOnSubmit = true, refere
                 type="text"
                 value={typeof v === 'string' ? v : ''}
                 onChange={(e) => setField(field.fieldId, e.target.value)}
-                style={{ fontFamily: 'inherit', fontSize: 13, padding: 8, border: '1px solid #cbd5e1', borderRadius: 6 }}
+                style={{ fontFamily: 'inherit', fontSize: 13, padding: 8, border: '1px solid var(--color-border-emphasis, #cbd5e1)', borderRadius: 6 }}
               />
             )}
 
@@ -284,7 +284,7 @@ export function TypedDocumentForm({ type, onSubmit, resetOnSubmit = true, refere
                 type="number"
                 value={typeof v === 'string' ? v : ''}
                 onChange={(e) => setField(field.fieldId, e.target.value)}
-                style={{ fontFamily: 'inherit', fontSize: 13, padding: 8, border: '1px solid #cbd5e1', borderRadius: 6 }}
+                style={{ fontFamily: 'inherit', fontSize: 13, padding: 8, border: '1px solid var(--color-border-emphasis, #cbd5e1)', borderRadius: 6 }}
               />
             )}
 
@@ -294,7 +294,7 @@ export function TypedDocumentForm({ type, onSubmit, resetOnSubmit = true, refere
                 type="date"
                 value={typeof v === 'string' ? v : ''}
                 onChange={(e) => setField(field.fieldId, e.target.value)}
-                style={{ fontFamily: 'inherit', fontSize: 13, padding: 8, border: '1px solid #cbd5e1', borderRadius: 6 }}
+                style={{ fontFamily: 'inherit', fontSize: 13, padding: 8, border: '1px solid var(--color-border-emphasis, #cbd5e1)', borderRadius: 6 }}
               />
             )}
 
@@ -313,7 +313,7 @@ export function TypedDocumentForm({ type, onSubmit, resetOnSubmit = true, refere
                 data-testid={`input-${field.fieldId}`}
                 value={typeof v === 'string' ? v : ''}
                 onChange={(e) => setField(field.fieldId, e.target.value)}
-                style={{ fontFamily: 'inherit', fontSize: 13, padding: 8, border: '1px solid #cbd5e1', borderRadius: 6, background: '#fff' }}
+                style={{ fontFamily: 'inherit', fontSize: 13, padding: 8, border: '1px solid var(--color-border-emphasis, #cbd5e1)', borderRadius: 6, background: 'var(--color-surface, #fff)' }}
               >
                 <option value="">— select —</option>
                 {(field.options ?? []).map((opt) => (
@@ -332,7 +332,7 @@ export function TypedDocumentForm({ type, onSubmit, resetOnSubmit = true, refere
                     value={typeof v === 'string' ? v : ''}
                     onChange={(e) => setField(field.fieldId, e.target.value)}
                     disabled={empty}
-                    style={{ fontFamily: 'inherit', fontSize: 13, padding: 8, border: '1px solid #cbd5e1', borderRadius: 6, background: empty ? '#f1f5f9' : '#fff' }}
+                    style={{ fontFamily: 'inherit', fontSize: 13, padding: 8, border: '1px solid var(--color-border-emphasis, #cbd5e1)', borderRadius: 6, background: empty ? '#f1f5f9' : '#fff' }}
                   >
                     <option value="">— select —</option>
                     {opts.map((opt) => (
@@ -340,7 +340,7 @@ export function TypedDocumentForm({ type, onSubmit, resetOnSubmit = true, refere
                     ))}
                   </select>
                   {empty && (
-                    <span data-testid={`reference-empty-${field.fieldId}`} style={{ fontSize: 11, color: '#94a3b8' }}>
+                    <span data-testid={`reference-empty-${field.fieldId}`} style={{ fontSize: 11, color: 'var(--color-text-tertiary, #94a3b8)' }}>
                       No referenceable documents yet for this type.
                     </span>
                   )}
@@ -357,13 +357,13 @@ export function TypedDocumentForm({ type, onSubmit, resetOnSubmit = true, refere
                       type={field.widget === 'number_input' ? 'number' : field.widget === 'date_picker' ? 'date' : 'text'}
                       value={entry}
                       onChange={(e) => setArrayAt(field.fieldId, idx, e.target.value)}
-                      style={{ flex: 1, fontFamily: 'inherit', fontSize: 13, padding: 8, border: '1px solid #cbd5e1', borderRadius: 6 }}
+                      style={{ flex: 1, fontFamily: 'inherit', fontSize: 13, padding: 8, border: '1px solid var(--color-border-emphasis, #cbd5e1)', borderRadius: 6 }}
                     />
                     <button
                       type="button"
                       data-testid={`remove-${field.fieldId}-${idx}`}
                       onClick={() => removeArrayEntry(field.fieldId, idx)}
-                      style={{ background: 'none', border: '1px solid #cbd5e1', color: '#94a3b8', cursor: 'pointer', borderRadius: 6, padding: '4px 10px', fontSize: 13 }}
+                      style={{ background: 'none', border: '1px solid var(--color-border-emphasis, #cbd5e1)', color: 'var(--color-text-tertiary, #94a3b8)', cursor: 'pointer', borderRadius: 6, padding: '4px 10px', fontSize: 13 }}
                     >
                       −
                     </button>
@@ -373,7 +373,7 @@ export function TypedDocumentForm({ type, onSubmit, resetOnSubmit = true, refere
                   type="button"
                   data-testid={`add-${field.fieldId}`}
                   onClick={() => addArrayEntry(field.fieldId)}
-                  style={{ alignSelf: 'flex-start', background: 'none', border: '1px dashed #cbd5e1', color: '#646cff', cursor: 'pointer', borderRadius: 6, padding: '4px 12px', fontSize: 13 }}
+                  style={{ alignSelf: 'flex-start', background: 'none', border: '1px dashed var(--color-border-emphasis, #cbd5e1)', color: 'var(--color-primary, #646cff)', cursor: 'pointer', borderRadius: 6, padding: '4px 12px', fontSize: 13 }}
                 >
                   + Add another
                 </button>
@@ -381,7 +381,7 @@ export function TypedDocumentForm({ type, onSubmit, resetOnSubmit = true, refere
             )}
 
             {field.helpText && (
-              <span style={{ fontSize: 11, color: '#94a3b8' }}>{field.helpText}</span>
+              <span style={{ fontSize: 11, color: 'var(--color-text-tertiary, #94a3b8)' }}>{field.helpText}</span>
             )}
           </div>
         );

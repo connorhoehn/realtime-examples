@@ -91,7 +91,7 @@ const rowBaseStyle: CSSProperties = {
   borderRadius: 6,
   fontSize: 12,
   fontFamily: 'inherit',
-  background: '#f8fafc',
+  background: 'var(--color-surface-panel, #f8fafc)',
   border: `1px solid ${colors.border}`,
   textAlign: 'left',
   width: '100%',

@@ -81,11 +81,17 @@ function relativeTime(isoString: string): string {
   return `${months}mo ago`;
 }
 
+// Each status maps onto the ui-components semantic tone scale rather than a
+// frozen pastel pair. The scale flips as a UNIT — soft tint + saturated ink in
+// light, dark tint + light ink in dark — so a Draft badge reads correctly on a
+// dark card instead of glowing as a pastel chip. Light-mode hues shift by one
+// step within the same family (amber-100 -> amber-50 and so on), which is the
+// intended cost of making them theme-aware.
 const STATUS_STYLES: Record<string, { bg: string; color: string }> = {
-  draft: { bg: '#fef3c7', color: '#92400e' },
-  review: { bg: '#dbeafe', color: '#1e40af' },
-  final: { bg: '#d1fae5', color: '#065f46' },
-  archived: { bg: '#f1f5f9', color: '#475569' },
+  draft:    { bg: 'var(--color-warning-bg, #fef3c7)', color: 'var(--color-warning-fg, #92400e)' },
+  review:   { bg: 'var(--color-info-bg, #dbeafe)',    color: 'var(--color-info-fg, #1e40af)' },
+  final:    { bg: 'var(--color-success-bg, #d1fae5)', color: 'var(--color-success-fg, #065f46)' },
+  archived: { bg: 'var(--color-neutral-bg, #f1f5f9)', color: 'var(--color-neutral-fg, #475569)' },
 };
 
 // ---------------------------------------------------------------------------
@@ -184,7 +190,7 @@ export default function DocumentListPage({
           marginBottom: 20,
         }}
       >
-        <h1 style={{ margin: 0, fontSize: 22, fontWeight: 700, color: '#1e293b' }}>Documents</h1>
+        <h1 style={{ margin: 0, fontSize: 22, fontWeight: 700, color: 'var(--color-text-primary, #1e293b)' }}>Documents</h1>
         <button
           data-testid="new-document-btn"
           onClick={() => setShowModal(true)}
@@ -216,7 +222,7 @@ export default function DocumentListPage({
           style={{
             textAlign: 'center',
             padding: '48px 16px',
-            color: '#94a3b8',
+            color: 'var(--color-text-tertiary, #94a3b8)',
             fontSize: 15,
           }}
         >
@@ -240,8 +246,8 @@ export default function DocumentListPage({
                   alignItems: 'center',
                   gap: 16,
                   padding: '14px 16px',
-                  background: '#ffffff',
-                  border: '1px solid #e2e8f0',
+                  background: 'var(--color-surface, #ffffff)',
+                  border: '1px solid var(--color-border, #e2e8f0)',
                   borderRadius: 8,
                   cursor: 'pointer',
                   position: 'relative',
@@ -256,10 +262,11 @@ export default function DocumentListPage({
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 2 }}>
                     <span
+                      data-testid="document-card-title"
                       style={{
                         fontSize: 15,
                         fontWeight: 600,
-                        color: '#1e293b',
+                        color: 'var(--color-text-primary, #1e293b)',
                         overflow: 'hidden',
                         textOverflow: 'ellipsis',
                         whiteSpace: 'nowrap',
@@ -275,8 +282,8 @@ export default function DocumentListPage({
                         fontSize: 11,
                         fontWeight: 600,
                         borderRadius: 9999,
-                        background: '#f1f5f9',
-                        color: '#475569',
+                        background: 'var(--color-surface-hover, #f1f5f9)',
+                        color: 'var(--color-text-secondary, #475569)',
                         whiteSpace: 'nowrap',
                         flexShrink: 0,
                       }}>
@@ -292,11 +299,11 @@ export default function DocumentListPage({
                         fontSize: 11,
                         fontWeight: 600,
                         borderRadius: 9999,
-                        background: '#dcfce7',
-                        color: '#166534',
+                        background: 'var(--color-success-bg, #dcfce7)',
+                        color: 'var(--color-success-fg, #166534)',
                         lineHeight: '18px',
                       }}>
-                        <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#16a34a', animation: 'pulse 1.5s infinite' }} />
+                        <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--color-success, #16a34a)', animation: 'pulse 1.5s infinite' }} />
                         Live Call
                       </span>
                     )}
@@ -305,7 +312,7 @@ export default function DocumentListPage({
                     <div
                       style={{
                         fontSize: 13,
-                        color: '#64748b',
+                        color: 'var(--color-text-secondary, #64748b)',
                         overflow: 'hidden',
                         textOverflow: 'ellipsis',
                         whiteSpace: 'nowrap',
@@ -315,7 +322,7 @@ export default function DocumentListPage({
                       {doc.description}
                     </div>
                   )}
-                  <div style={{ fontSize: 12, color: '#94a3b8' }}>
+                  <div style={{ fontSize: 12, color: 'var(--color-text-tertiary, #94a3b8)' }}>
                     Updated {relativeTime(doc.updatedAt)}
                   </div>
                 </div>
@@ -347,8 +354,8 @@ export default function DocumentListPage({
                       justifyContent: 'center',
                       border: 'none',
                       borderRadius: 4,
-                      background: '#fee2e2',
-                      color: '#dc2626',
+                      background: 'var(--color-danger-bg, #fee2e2)',
+                      color: 'var(--color-danger-fg, #dc2626)',
                       fontSize: 14,
                       lineHeight: 1,
                       cursor: 'pointer',

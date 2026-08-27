@@ -332,44 +332,149 @@ for (const theme of THEMES) {
 }
 
 // The strongest statement of the rule, and the one that generalises past the
-// two components above: in DARK theme, no visible chrome panel may resolve to
-// pure white. A theme-blind white (`bg-white`, `background: '#fff'`) survives
-// the flip and strands whatever light-on-dark text lands on it — which is
-// precisely how the app menu, and before it the call widget, both broke.
+// two components above: in DARK theme, no visible surface may stay LIGHT. A
+// theme-blind literal (`bg-white`, `background: '#fff'`, `'#fafbfc'`) survives
+// the flip and strands whatever text lands on it — which is how the app menu,
+// the Documents list cards, and before them the call widget all broke.
 //
-// Run over the routes a user actually reaches, not just one, so a white slab
-// reintroduced on any main surface trips the gate.
-const SWEEP_ROUTES = ['/pipelines', '/documents', '/document-types', '/dashboard'];
+// Deliberately measured by LUMINANCE, not by an exact match on white: the
+// first version of this sweep tested `=== 'rgb(255, 255, 255)'` and sailed
+// straight past the Data Types panel, which was #fafbfc.
+//
+// Only the PAINTER is reported. A white card has dozens of light descendants
+// that merely inherit it, so any element whose parent is already light is
+// skipped — otherwise one bad card buries the real cause in noise.
+function lightSurfaceSweep(page: Page) {
+  return page.evaluate(() => {
+    const parse = (c: string) => {
+      const m = /^rgba?\((\d+), (\d+), (\d+)(?:, ([\d.]+))?\)$/.exec(c);
+      if (!m) return null;
+      const a = m[4] === undefined ? 1 : parseFloat(m[4]);
+      return { r: +m[1], g: +m[2], b: +m[3], a };
+    };
+    const lum = (r: number, g: number, b: number) => {
+      const f = (v: number) => {
+        const s = v / 255;
+        return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+      };
+      return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+    };
+    // Above this, a surface reads as "paper" rather than as dark chrome.
+    // The dark palette's lightest surface (#334155) sits at 0.05.
+    const LIGHT = 0.45;
+    const isLight = (c: string) => {
+      const p = parse(c);
+      return !!p && p.a >= 0.9 && lum(p.r, p.g, p.b) >= LIGHT;
+    };
 
-for (const route of SWEEP_ROUTES) {
-  test(`no dark-theme chrome on ${route} is painted a hardcoded white`, async ({ page }) => {
-    await openApp(page, 'dark', route);
-    // Give the route's own content a beat to paint; a bare shell would make
-    // the sweep below trivially clean.
-    await page.waitForLoadState('domcontentloaded');
-    await expect
-      .poll(async () => page.locator('body *').count(), { timeout: 10_000 })
-      .toBeGreaterThan(120);
-
-    const offenders = await page.evaluate(() => {
-      const out: string[] = [];
-      for (const el of Array.from(document.querySelectorAll<HTMLElement>('body *'))) {
-        const r = el.getBoundingClientRect();
-        // Only surfaces a user can actually see and land text on. Small
-        // fixed-light affordances (toggle knobs, QR quiet zones) are
-        // deliberate — see the comments at those sites in ui-components.
-        if (r.width < 80 || r.height < 24) continue;
-        const s = getComputedStyle(el);
-        if (s.visibility === 'hidden' || s.display === 'none' || s.opacity === '0') continue;
-        if (s.backgroundColor !== 'rgb(255, 255, 255)') continue;
-        const id = el.getAttribute('data-testid') ?? el.tagName.toLowerCase();
-        out.push(`${id}.${(el.className || '').toString().split(' ').slice(0, 3).join('.')}`);
-      }
-      return out;
-    });
-    expect(offenders, `opaque-white chrome surviving into dark theme on ${route}`).toEqual([]);
+    const out: string[] = [];
+    for (const el of Array.from(document.querySelectorAll<HTMLElement>('#root *'))) {
+      const r = el.getBoundingClientRect();
+      // Only surfaces a user can actually see and land text on. Small
+      // fixed-light affordances (toggle knobs, QR quiet zones, avatar rings)
+      // are deliberate — see the comments at those sites in ui-components.
+      if (r.width < 90 || r.height < 26) continue;
+      const s = getComputedStyle(el);
+      if (s.visibility === 'hidden' || s.display === 'none' || s.opacity === '0') continue;
+      if (!isLight(s.backgroundColor)) continue;
+      const p = el.parentElement;
+      if (p && isLight(getComputedStyle(p).backgroundColor)) continue; // inherited, not painted
+      const id = el.getAttribute('data-testid');
+      const cls = (el.className || '').toString().split(' ').slice(0, 3).join('.');
+      out.push(`${s.backgroundColor} ${el.tagName}${id ? `[${id}]` : ''}${cls ? `.${cls}` : ''}`);
+    }
+    return out;
   });
 }
+
+// Every route a user can reach from the top nav.
+//
+// KNOWN RED, and deliberately not skipped — /previews still reports one white
+// surface. It is the `SharedTextEditor` contenteditable, which lives in
+// @connorhoehn/realtime-modules (src/client/SharedTextEditor.tsx:136), an
+// off-limits repo for this workstream. The fix there is two lines:
+//   background: disabled ? '#f8fafc' : '#ffffff'
+//     -> 'var(--color-surface-inset, #f8fafc)' / 'var(--color-surface, #ffffff)'
+//   color: '#1e293b' -> 'var(--color-text-primary, #1e293b)'
+// Leaving the test red rather than skipped keeps the handoff visible.
+const SWEEP_ROUTES = [
+  '/previews', '/social', '/documents', '/document-types', '/field-types',
+  '/messages', '/recordings', '/pipelines', '/dashboard',
+];
+
+for (const route of SWEEP_ROUTES) {
+  test(`no dark-theme surface on ${route} stays light`, async ({ page }) => {
+    await openApp(page, 'dark', route);
+    // The route's OWN content must have painted. openApp only proves the
+    // shell rendered, and the shell alone would make this sweep trivially
+    // clean — the shell is already dark.
+    await expect
+      .poll(async () => page.locator('#root *').count(), { timeout: 15_000 })
+      .toBeGreaterThan(150);
+
+    const offenders = await lightSurfaceSweep(page);
+    expect(offenders, `light surfaces surviving into dark theme on ${route}`).toEqual([]);
+  });
+}
+
+test('the Documents list cards are dark, and their text clears its floor', async ({ page }) => {
+  // The operator's second report: every document row rendered as a bright
+  // white card stacked down a dark page. The sweep above would catch the
+  // card, but this names it and also checks the text ON the card, which is
+  // the half that goes wrong when only the surface is fixed.
+  await openApp(page, 'dark', '/documents');
+  const card = page.locator('[data-testid^="document-card-"]').first();
+  await expect(card, 'no document cards rendered — the probes below would be vacuous').toBeVisible();
+
+  mkdirSync(SHOTS, { recursive: true });
+  await page.locator('[data-testid^="document-card-"]').first().screenshot({
+    path: join(SHOTS, 'document-card-dark.png'),
+  });
+
+  const bg = await page.evaluate(() => {
+    const el = document.querySelector('[data-testid^="document-card-"]') as HTMLElement;
+    return getComputedStyle(el).backgroundColor;
+  });
+  expect(bg, 'document card must paint --color-surface, not a literal white').toBe('rgb(30, 41, 59)');
+
+  await assertContrast(page, 'dark', 'document card', [
+    { name: 'card title', selector: '[data-testid="document-card-title"]', kind: 'text', all: true },
+    { name: 'card status badge', selector: '[data-testid^="document-card-"] span[style*="border-radius: 9999px"]', kind: 'text', all: true },
+  ]);
+});
+
+test('the document EDITOR is dark, and it actually rendered', async ({ page }) => {
+  // The operator's third report: the whole document interior (header strip,
+  // section cards, toolbar, action rows, contents panel) rendered light.
+  //
+  // The render assertion is the point of this test, not boilerplate. While
+  // the editor was crashing on an unrelated ProseMirror fault the sweep
+  // below returned CLEAN — because an error boundary had replaced the entire
+  // document with a red panel, so there were no light surfaces left to find.
+  // That is a vacuous pass of exactly the kind this suite exists to refuse,
+  // so a crashed editor must fail here LOUDLY and say which failure it is.
+  await openApp(page, 'dark', '/documents');
+  const card = page.locator('[data-testid^="document-card-"]').first();
+  await expect(card, 'no documents to open — cannot reach the editor').toBeVisible();
+  await card.click();
+  await expect(page).toHaveURL(/\/documents\/[^/]+/);
+
+  const crash = page.getByText(/Something went wrong/i);
+  const rendered = page.locator('[data-testid="document-header"], [data-testid^="section-block"]').first();
+  await expect
+    .poll(async () => (await crash.count()) > 0 || (await rendered.count()) > 0, { timeout: 20_000 })
+    .toBe(true);
+  expect(
+    await crash.count(),
+    'the editor crashed, so no theming claim can be made about it — fix the crash, then re-read this test',
+  ).toBe(0);
+
+  mkdirSync(SHOTS, { recursive: true });
+  await page.screenshot({ path: join(SHOTS, 'document-editor-dark.png') });
+
+  const offenders = await lightSurfaceSweep(page);
+  expect(offenders, 'light surfaces surviving into dark theme in the document editor').toEqual([]);
+});
 
 test('no dark-theme chrome in the open app menu is painted a hardcoded white', async ({ page }) => {
   // Same sweep with the portalled menu OPEN — the original defect lived in a

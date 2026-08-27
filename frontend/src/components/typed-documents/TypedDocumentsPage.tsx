@@ -192,19 +192,19 @@ export function TypedDocumentsPage({ idToken }: Props): React.JSX.Element {
   return (
     <div data-testid="typed-documents-page" style={{ display: 'flex', height: '100%', overflow: 'hidden', fontFamily: 'inherit' }}>
 
-      <aside style={{ width: 240, flexShrink: 0, borderRight: '1px solid #e2e8f0', display: 'flex', flexDirection: 'column', overflow: 'hidden', background: '#fafbfc' }}>
-        <div style={{ padding: '14px 16px', borderBottom: '1px solid #e2e8f0', fontSize: 13, fontWeight: 700, color: '#374151' }}>
+      <aside style={{ width: 240, flexShrink: 0, borderRight: '1px solid var(--color-border, #e2e8f0)', display: 'flex', flexDirection: 'column', overflow: 'hidden', background: 'var(--color-surface-inset, #fafbfc)' }}>
+        <div style={{ padding: '14px 16px', borderBottom: '1px solid var(--color-border, #e2e8f0)', fontSize: 13, fontWeight: 700, color: 'var(--color-text-primary, #374151)' }}>
           Document Types
         </div>
         <div data-testid="types-list" style={{ flex: 1, overflowY: 'auto', padding: 8 }}>
-          {typesLoading && <div style={{ color: '#94a3b8', fontSize: 13, padding: 12 }}>Loading…</div>}
+          {typesLoading && <div style={{ color: 'var(--color-text-tertiary, #94a3b8)', fontSize: 13, padding: 12 }}>Loading…</div>}
           {typesError && (
-            <div data-testid="types-error" role="alert" style={{ color: '#dc2626', fontSize: 13, padding: 12 }}>
+            <div data-testid="types-error" role="alert" style={{ color: 'var(--color-danger-fg, #dc2626)', fontSize: 13, padding: 12 }}>
               {typesError}
             </div>
           )}
           {!typesLoading && !typesError && types.length === 0 && (
-            <div data-testid="types-empty" style={{ color: '#94a3b8', fontSize: 13, padding: 12 }}>
+            <div data-testid="types-empty" style={{ color: 'var(--color-text-tertiary, #94a3b8)', fontSize: 13, padding: 12 }}>
               No types yet. Use the wizard to create one.
             </div>
           )}
@@ -223,8 +223,8 @@ export function TypedDocumentsPage({ idToken }: Props): React.JSX.Element {
               }}
             >
               <span style={{ fontSize: 18 }}>{t.icon}</span>
-              <span style={{ flex: 1, color: '#0f172a' }}>{t.name}</span>
-              <span style={{ fontSize: 11, color: '#94a3b8' }}>
+              <span style={{ flex: 1, color: 'var(--color-text-primary, #0f172a)' }}>{t.name}</span>
+              <span style={{ fontSize: 11, color: 'var(--color-text-tertiary, #94a3b8)' }}>
                 {t.fields.length} field{t.fields.length !== 1 ? 's' : ''}
               </span>
             </button>
@@ -234,7 +234,7 @@ export function TypedDocumentsPage({ idToken }: Props): React.JSX.Element {
 
       <main style={{ flex: 1, overflowY: 'auto', padding: '28px 36px' }} data-testid="typed-documents-main">
         {!selectedType && (
-          <div data-testid="empty-detail" style={{ color: '#94a3b8', fontSize: 14 }}>
+          <div data-testid="empty-detail" style={{ color: 'var(--color-text-tertiary, #94a3b8)', fontSize: 14 }}>
             Select a document type to start creating documents.
           </div>
         )}
@@ -250,17 +250,17 @@ export function TypedDocumentsPage({ idToken }: Props): React.JSX.Element {
 
             <section data-testid="documents-list">
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
-                <div style={{ fontSize: 14, fontWeight: 600, color: '#0f172a' }}>
+                <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--color-text-primary, #0f172a)' }}>
                   {selectedType.name} documents ({documents.length})
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: '#64748b' }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--color-text-secondary, #64748b)' }}>
                     Display:
                     <select
                       data-testid="display-mode-picker"
                       value={displayMode}
                       onChange={(e) => setDisplayMode(e.target.value as ApiDisplayMode)}
-                      style={{ fontFamily: 'inherit', fontSize: 12, padding: '3px 6px', border: '1px solid #cbd5e1', borderRadius: 5, background: '#fff' }}
+                      style={{ fontFamily: 'inherit', fontSize: 12, padding: '3px 6px', border: '1px solid var(--color-border-emphasis, #cbd5e1)', borderRadius: 5, background: 'var(--color-surface, #fff)' }}
                     >
                       {ALL_DISPLAY_MODES.map((m) => (
                         <option key={m} value={m}>{m}</option>
@@ -272,7 +272,7 @@ export function TypedDocumentsPage({ idToken }: Props): React.JSX.Element {
                       cursor: importing ? 'not-allowed' : 'pointer',
                       fontFamily: 'inherit', fontSize: 12, fontWeight: 600,
                       padding: '5px 12px', borderRadius: 5,
-                      background: '#fff', color: '#646cff', border: '1px solid #646cff',
+                      background: 'var(--color-surface, #fff)', color: 'var(--color-primary, #646cff)', border: '1px solid #646cff',
                       opacity: importing ? 0.5 : 1,
                     }}
                   >
@@ -300,10 +300,10 @@ export function TypedDocumentsPage({ idToken }: Props): React.JSX.Element {
                     background: '#fef2f2', border: '1px solid #fca5a5',
                   }}
                 >
-                  <div style={{ fontSize: 13, fontWeight: 600, color: '#dc2626', marginBottom: 6 }}>
+                  <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--color-danger-fg, #dc2626)', marginBottom: 6 }}>
                     Import failed
                   </div>
-                  <div style={{ fontSize: 12, color: '#0f172a' }}>
+                  <div style={{ fontSize: 12, color: 'var(--color-text-primary, #0f172a)' }}>
                     {importError}
                   </div>
                   <div style={{ marginTop: 8 }}>
@@ -311,7 +311,7 @@ export function TypedDocumentsPage({ idToken }: Props): React.JSX.Element {
                       onClick={() => setImportError(null)}
                       style={{
                         fontSize: 11, padding: '3px 8px', borderRadius: 4,
-                        background: 'none', border: '1px solid #cbd5e1', cursor: 'pointer', fontFamily: 'inherit',
+                        background: 'none', border: '1px solid var(--color-border-emphasis, #cbd5e1)', cursor: 'pointer', fontFamily: 'inherit',
                       }}
                     >
                       Dismiss
@@ -331,12 +331,12 @@ export function TypedDocumentsPage({ idToken }: Props): React.JSX.Element {
                   <div style={{ fontSize: 13, fontWeight: 600, color: importResult.failed > 0 ? '#dc2626' : '#16a34a', marginBottom: 6 }}>
                     Import {importResult.failed > 0 ? 'Partially' : 'Successfully'} Completed
                   </div>
-                  <div style={{ fontSize: 12, color: '#0f172a' }}>
+                  <div style={{ fontSize: 12, color: 'var(--color-text-primary, #0f172a)' }}>
                     {importResult.imported} imported, {importResult.failed} failed
                   </div>
                   {importResult.errors.length > 0 && (
                     <details style={{ marginTop: 8, fontSize: 12 }}>
-                      <summary style={{ cursor: 'pointer', fontWeight: 600, color: '#dc2626' }}>
+                      <summary style={{ cursor: 'pointer', fontWeight: 600, color: 'var(--color-danger-fg, #dc2626)' }}>
                         {importResult.errors.length} error{importResult.errors.length !== 1 ? 's' : ''}
                       </summary>
                       <ul style={{ margin: '6px 0 0 0', padding: '0 0 0 20px', maxHeight: 150, overflowY: 'auto' }}>
@@ -355,7 +355,7 @@ export function TypedDocumentsPage({ idToken }: Props): React.JSX.Element {
                         onClick={handleDownloadFailedRows}
                         style={{
                           fontSize: 11, padding: '3px 8px', borderRadius: 4,
-                          background: '#fff', border: '1px solid #dc2626', color: '#dc2626',
+                          background: 'var(--color-surface, #fff)', border: '1px solid #dc2626', color: 'var(--color-danger-fg, #dc2626)',
                           cursor: 'pointer', fontFamily: 'inherit', fontWeight: 600,
                         }}
                       >
@@ -366,7 +366,7 @@ export function TypedDocumentsPage({ idToken }: Props): React.JSX.Element {
                       onClick={() => setImportResult(null)}
                       style={{
                         fontSize: 11, padding: '3px 8px', borderRadius: 4,
-                        background: 'none', border: '1px solid #cbd5e1', cursor: 'pointer', fontFamily: 'inherit',
+                        background: 'none', border: '1px solid var(--color-border-emphasis, #cbd5e1)', cursor: 'pointer', fontFamily: 'inherit',
                       }}
                     >
                       Dismiss
@@ -374,14 +374,14 @@ export function TypedDocumentsPage({ idToken }: Props): React.JSX.Element {
                   </div>
                 </div>
               )}
-              {docsLoading && <div style={{ color: '#94a3b8', fontSize: 13 }}>Loading…</div>}
+              {docsLoading && <div style={{ color: 'var(--color-text-tertiary, #94a3b8)', fontSize: 13 }}>Loading…</div>}
               {docsError && (
-                <div data-testid="documents-error" role="alert" style={{ color: '#dc2626', fontSize: 13 }}>
+                <div data-testid="documents-error" role="alert" style={{ color: 'var(--color-danger-fg, #dc2626)', fontSize: 13 }}>
                   {docsError}
                 </div>
               )}
               {!docsLoading && !docsError && documents.length === 0 && (
-                <div data-testid="documents-empty" style={{ color: '#94a3b8', fontSize: 13 }}>
+                <div data-testid="documents-empty" style={{ color: 'var(--color-text-tertiary, #94a3b8)', fontSize: 13 }}>
                   No documents yet. Fill the form above to add one.
                 </div>
               )}
@@ -390,9 +390,9 @@ export function TypedDocumentsPage({ idToken }: Props): React.JSX.Element {
                   <li
                     key={doc.documentId}
                     data-testid={`document-${doc.documentId}`}
-                    style={{ border: '1px solid #e2e8f0', borderRadius: 8, padding: 12, background: '#fff' }}
+                    style={{ border: '1px solid var(--color-border, #e2e8f0)', borderRadius: 8, padding: 12, background: 'var(--color-surface, #fff)' }}
                   >
-                    <div style={{ fontSize: 11, color: '#94a3b8', marginBottom: 6 }}>
+                    <div style={{ fontSize: 11, color: 'var(--color-text-tertiary, #94a3b8)', marginBottom: 6 }}>
                       {doc.createdAt} · by {doc.createdBy}
                     </div>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
@@ -409,8 +409,8 @@ export function TypedDocumentsPage({ idToken }: Props): React.JSX.Element {
                         }
                         return (
                           <div key={f.fieldId} style={{ fontSize: 13 }}>
-                            <span style={{ fontWeight: 500, color: '#374151' }}>{f.name}: </span>
-                            <span style={{ color: '#0f172a' }}>{display}</span>
+                            <span style={{ fontWeight: 500, color: 'var(--color-text-primary, #374151)' }}>{f.name}: </span>
+                            <span style={{ color: 'var(--color-text-primary, #0f172a)' }}>{display}</span>
                           </div>
                         );
                       })}

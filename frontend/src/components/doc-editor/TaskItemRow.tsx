@@ -58,7 +58,7 @@ const rowStyle: React.CSSProperties = {
   alignItems: 'center',
   gap: 8,
   padding: '6px 0',
-  borderBottom: '1px solid #f1f5f9',
+  borderBottom: '1px solid var(--color-border-subtle, #f1f5f9)',
 };
 
 const badgeStyle = (bg: string): React.CSSProperties => ({
@@ -119,11 +119,11 @@ const assigneeInputStyle: React.CSSProperties = {
   fontFamily: 'inherit',
   padding: '4px 8px',
   borderRadius: 6,
-  border: '1px solid #d1d5db',
+  border: '1px solid var(--color-border-field, #d1d5db)',
   outline: 'none',
   height: 28,
-  background: '#fff',
-  color: '#1e293b',
+  background: 'var(--color-surface, #fff)',
+  color: 'var(--color-text-primary, #1e293b)',
   boxSizing: 'border-box',
 };
 
@@ -135,8 +135,8 @@ const assigneeDropdownStyle: React.CSSProperties = {
   minWidth: 180,
   maxHeight: 200,
   overflowY: 'auto',
-  background: '#fff',
-  border: '1px solid #e2e8f0',
+  background: 'var(--color-surface, #fff)',
+  border: '1px solid var(--color-border, #e2e8f0)',
   borderRadius: 8,
   boxShadow: '0 4px 12px rgba(0,0,0,0.12)',
   zIndex: 1000,
@@ -155,7 +155,7 @@ const assigneeOptionStyle = (highlighted: boolean): React.CSSProperties => ({
   width: '100%',
   textAlign: 'left',
   fontFamily: 'inherit',
-  color: '#1e293b',
+  color: 'var(--color-text-primary, #1e293b)',
 });
 
 const avatarCircleStyle = (color: string, size: number): React.CSSProperties => ({
@@ -298,7 +298,7 @@ export default function TaskItemRow({ item, editable, onUpdate, onRemove, autoFo
         checked={item.status === 'done'}
         onChange={toggleStatus}
         disabled={!editable}
-        style={{ cursor: editable ? 'pointer' : 'default', width: 16, height: 16, accentColor: '#3b82f6', background: '#fff', WebkitAppearance: 'checkbox' as never }}
+        style={{ cursor: editable ? 'pointer' : 'default', width: 16, height: 16, accentColor: '#3b82f6', background: 'var(--color-surface, #fff)', WebkitAppearance: 'checkbox' as never }}
       />
 
       <input
@@ -386,8 +386,8 @@ export default function TaskItemRow({ item, editable, onUpdate, onRemove, autoFo
                 onClick={clearAssignee}
                 style={assigneeOptionStyle(false)}
               >
-                <span style={{ ...avatarCircleStyle('#cbd5e1', 22), color: '#64748b' }}>--</span>
-                <span style={{ color: '#64748b', fontStyle: 'italic' }}>Unassigned</span>
+                <span style={{ ...avatarCircleStyle('#cbd5e1', 22), color: 'var(--color-text-secondary, #64748b)' }}>--</span>
+                <span style={{ color: 'var(--color-text-secondary, #64748b)', fontStyle: 'italic' }}>Unassigned</span>
               </button>
             )}
 
@@ -407,7 +407,7 @@ export default function TaskItemRow({ item, editable, onUpdate, onRemove, autoFo
             ))}
 
             {filteredUsers.length === 0 && (
-              <div style={{ padding: '8px 10px', fontSize: 11, color: '#94a3b8' }}>
+              <div style={{ padding: '8px 10px', fontSize: 11, color: 'var(--color-text-tertiary, #94a3b8)' }}>
                 No users found
               </div>
             )}

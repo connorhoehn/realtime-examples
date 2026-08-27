@@ -18,8 +18,8 @@ const STATUS_BADGE_COLORS: Record<string, { bg: string; text: string }> = {
 };
 
 const card: React.CSSProperties = {
-  background: '#fff',
-  border: '1px solid #e2e8f0',
+  background: 'var(--color-surface, #fff)',
+  border: '1px solid var(--color-border, #e2e8f0)',
   borderRadius: 8,
   padding: 16,
   marginBottom: 16,
@@ -30,7 +30,7 @@ const sectionHeader: React.CSSProperties = {
   fontWeight: 600,
   textTransform: 'uppercase' as const,
   letterSpacing: '0.05em',
-  color: '#64748b',
+  color: 'var(--color-text-secondary, #64748b)',
   margin: 0,
   marginBottom: 12,
 };
@@ -136,7 +136,7 @@ export function HeaderBanner({
             fontSize: 20,
             fontWeight: 700,
             margin: 0,
-            color: '#0f172a',
+            color: 'var(--color-text-primary, #0f172a)',
             flex: 1,
           }}
         >
@@ -157,7 +157,7 @@ export function HeaderBanner({
           {meta.status}
         </span>
       </div>
-      <div style={{ fontSize: 12, color: '#64748b' }}>
+      <div style={{ fontSize: 12, color: 'var(--color-text-secondary, #64748b)' }}>
         {meta.createdBy && <>Created by {meta.createdByName || meta.createdBy}</>}
         {meta.createdAt && <> &middot; {formatDate(meta.createdAt)}</>}
         {participantCount > 0 && (
@@ -194,7 +194,7 @@ export function ExecutiveSummaryCard({
         <div style={{
           marginBottom: bullets.length > 0 ? 12 : 0,
           padding: '4px 12px',
-          background: '#f8fafc',
+          background: 'var(--color-surface-panel, #f8fafc)',
           borderRadius: 6,
           borderLeft: '3px solid #8b5cf6',
         }}>
@@ -209,19 +209,19 @@ export function ExecutiveSummaryCard({
       ) : hasContent ? (
         <div style={{
           fontSize: 14,
-          color: '#1e293b',
+          color: 'var(--color-text-primary, #1e293b)',
           lineHeight: 1.7,
           whiteSpace: 'pre-wrap',
           marginBottom: bullets.length > 0 ? 12 : 0,
           padding: '8px 12px',
-          background: '#f8fafc',
+          background: 'var(--color-surface-panel, #f8fafc)',
           borderRadius: 6,
           borderLeft: '3px solid #8b5cf6',
         }}>
           {contentText!.trim()}
         </div>
       ) : null}
-      <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13, color: '#334155', lineHeight: 1.7 }}>
+      <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13, color: 'var(--color-text-secondary, #334155)', lineHeight: 1.7 }}>
         {bullets.map((b, i) => (
           <li key={i}>{b}</li>
         ))}

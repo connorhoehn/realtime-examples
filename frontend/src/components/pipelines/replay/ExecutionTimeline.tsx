@@ -20,9 +20,9 @@ const nodeBarGap = 4;
 const containerStyle: CSSProperties = {
   width: '100%',
   height: timelineHeight,
-  background: '#ffffff',
-  borderTop: '1px solid #e2e8f0',
-  borderBottom: '1px solid #e2e8f0',
+  background: 'var(--color-surface, #ffffff)',
+  borderTop: '1px solid var(--color-border, #e2e8f0)',
+  borderBottom: '1px solid var(--color-border, #e2e8f0)',
   position: 'relative',
   padding: '16px 24px',
   overflowX: 'auto',
@@ -32,9 +32,9 @@ const containerStyle: CSSProperties = {
 const timelineBarStyle: CSSProperties = {
   position: 'relative',
   height: nodeBarHeight * 4 + nodeBarGap * 3, // Support up to 4 parallel tracks
-  background: '#f8fafc',
+  background: 'var(--color-surface-panel, #f8fafc)',
   borderRadius: 4,
-  border: '1px solid #e2e8f0',
+  border: '1px solid var(--color-border, #e2e8f0)',
 };
 
 const nodeBarStyle = (
@@ -83,7 +83,7 @@ const tooltipStyle: CSSProperties = {
 
 const labelStyle: CSSProperties = {
   fontSize: 11,
-  color: '#64748b',
+  color: 'var(--color-text-secondary, #64748b)',
   marginBottom: 8,
 };
 
@@ -164,7 +164,7 @@ export default function ExecutionTimeline({ run, onNodeClick }: ExecutionTimelin
   if (!run.steps || Object.keys(run.steps).length === 0) {
     return (
       <div style={{ ...containerStyle, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-        <span style={{ color: '#94a3b8', fontSize: 12 }}>No execution data available</span>
+        <span style={{ color: 'var(--color-text-tertiary, #94a3b8)', fontSize: 12 }}>No execution data available</span>
       </div>
     );
   }

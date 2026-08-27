@@ -55,7 +55,7 @@ export default function DiagramEditorRenderer({
             data-testid={`diagram-image-${section.id}`}
             src={meta.imageDataUrl}
             alt={meta.alt ?? ''}
-            style={{ maxWidth: '100%', maxHeight: 320, borderRadius: 6, border: '1px solid #e2e8f0' }}
+            style={{ maxWidth: '100%', maxHeight: 320, borderRadius: 6, border: '1px solid var(--color-border, #e2e8f0)' }}
           />
           {editable && (
             <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
@@ -65,7 +65,7 @@ export default function DiagramEditorRenderer({
                 value={meta.alt ?? ''}
                 placeholder="Alt text"
                 onChange={(e) => setAlt(e.target.value)}
-                style={{ flex: 1, padding: '4px 8px', fontSize: 12, border: '1px solid #cbd5e1', borderRadius: 4 }}
+                style={{ flex: 1, padding: '4px 8px', fontSize: 12, border: '1px solid var(--color-border-emphasis, #cbd5e1)', borderRadius: 4 }}
               />
               <button
                 type="button"
@@ -83,9 +83,9 @@ export default function DiagramEditorRenderer({
           data-testid={`diagram-empty-${section.id}`}
           style={{
             display: 'block', padding: '14px 16px',
-            border: '1px dashed #cbd5e1', borderRadius: 8,
-            color: '#64748b', fontSize: 13, textAlign: 'center',
-            cursor: editable ? 'pointer' : 'default', background: '#fafbfc',
+            border: '1px dashed var(--color-border-emphasis, #cbd5e1)', borderRadius: 8,
+            color: 'var(--color-text-secondary, #64748b)', fontSize: 13, textAlign: 'center',
+            cursor: editable ? 'pointer' : 'default', background: 'var(--color-surface-inset, #fafbfc)',
           }}
         >
           {busy ? 'Reading image…' : (section.placeholder ?? 'Upload an image (PNG / JPG / SVG)')}

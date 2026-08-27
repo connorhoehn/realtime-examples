@@ -89,7 +89,7 @@ const inputStyle: CSSProperties = {
   width: '100%',
   padding: '6px 10px',
   fontSize: 13,
-  border: '1px solid #e2e8f0',
+  border: '1px solid var(--color-border, #e2e8f0)',
   borderRadius: 6,
   fontFamily: 'inherit',
   boxSizing: 'border-box',
@@ -101,8 +101,8 @@ const dropdownStyle: CSSProperties = {
   top: '100%',
   left: 0,
   right: 0,
-  background: '#ffffff',
-  border: '1px solid #e2e8f0',
+  background: 'var(--color-surface, #ffffff)',
+  border: '1px solid var(--color-border, #e2e8f0)',
   borderRadius: 6,
   boxShadow: '0 4px 12px rgba(0,0,0,0.08)',
   marginTop: 4,
@@ -114,7 +114,7 @@ const dropdownStyle: CSSProperties = {
 const optionStyle = (active: boolean): CSSProperties => ({
   padding: '6px 10px',
   fontSize: 13,
-  color: '#374151',
+  color: 'var(--color-text-primary, #374151)',
   cursor: 'pointer',
   background: active ? '#f1f5f9' : 'transparent',
 });
@@ -323,7 +323,7 @@ function UserPicker({ value, onChange, placeholder, maxSelect }: UserPickerProps
               >
                 <span style={{ fontWeight: 500 }}>{c.displayName}</span>
                 {c.displayName !== c.userId && (
-                  <span style={{ color: '#94a3b8', marginLeft: 8, fontSize: 11, fontFamily: 'ui-monospace, monospace' }}>
+                  <span style={{ color: 'var(--color-text-tertiary, #94a3b8)', marginLeft: 8, fontSize: 11, fontFamily: 'ui-monospace, monospace' }}>
                     {c.userId.slice(0, 12)}
                   </span>
                 )}

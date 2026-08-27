@@ -140,8 +140,8 @@ function diffSections(
 // ---------------------------------------------------------------------------
 
 const containerStyle: React.CSSProperties = {
-  borderTop: '1px solid #e5e7eb',
-  background: '#fafbfc',
+  borderTop: '1px solid var(--color-border, #e5e7eb)',
+  background: 'var(--color-surface-inset, #fafbfc)',
   maxHeight: 400,
   overflow: 'auto',
   padding: '0.75rem 1rem',
@@ -157,17 +157,17 @@ const headerRowStyle: React.CSSProperties = {
 const diffTitleStyle: React.CSSProperties = {
   fontSize: 13,
   fontWeight: 600,
-  color: '#374151',
+  color: 'var(--color-text-primary, #374151)',
   margin: 0,
 };
 
 const closeDiffBtnStyle: React.CSSProperties = {
   padding: '2px 8px',
   fontSize: 12,
-  border: '1px solid #d1d5db',
+  border: '1px solid var(--color-border-field, #d1d5db)',
   borderRadius: 4,
-  background: '#fff',
-  color: '#6b7280',
+  background: 'var(--color-surface, #fff)',
+  color: 'var(--color-text-secondary, #6b7280)',
   cursor: 'pointer',
   fontFamily: 'inherit',
 };
@@ -230,7 +230,7 @@ const changeDetailStyle: React.CSSProperties = {
 
 const noChangesStyle: React.CSSProperties = {
   fontSize: 13,
-  color: '#9ca3af',
+  color: 'var(--color-text-tertiary, #9ca3af)',
   textAlign: 'center',
   padding: '1rem',
 };
@@ -262,7 +262,7 @@ export default function DiffViewer({ oldSections, newSections, onClose }: DiffVi
           <div key={sd.id} style={sectionBlockStyle(sd.status)}>
             <div style={sectionHeaderStyle}>
               <span style={badgeStyle(sd.status)}>{sd.status}</span>
-              <span style={{ fontSize: 13, fontWeight: 600, color: '#1f2937' }}>
+              <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--color-text-primary, #1f2937)' }}>
                 {sd.status === 'removed' ? sd.oldTitle : sd.newTitle ?? sd.oldTitle}
               </span>
               {sd.titleChanged && (
@@ -312,7 +312,7 @@ export default function DiffViewer({ oldSections, newSections, onClose }: DiffVi
             )}
 
             {sd.status === 'modified' && !sd.textChanged && sd.itemDiffs.every(d => d.status === 'unchanged') && sd.titleChanged && (
-              <div style={{ fontSize: 12, color: '#6b7280', marginTop: 2 }}>
+              <div style={{ fontSize: 12, color: 'var(--color-text-secondary, #6b7280)', marginTop: 2 }}>
                 Only the section title changed.
               </div>
             )}
