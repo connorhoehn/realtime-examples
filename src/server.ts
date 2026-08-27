@@ -50,7 +50,7 @@ import { AdmissionGate, verifySignature as dcVerifySignature, withSpan, Periodic
 import { attachWsHeartbeat } from 'distributed-core/transport';
 // Observable byte transfer: the chassis primitive that turns a private upload
 // into channel state (see distributed-core/src/content/TransferRegistry.ts).
-import { TransferRegistry } from 'distributed-core/content';
+import { TransferRegistry, mintContentKey, tenantOf, keyBelongsTo } from 'distributed-core/content';
 import { DescribeTableCommand } from '@aws-sdk/client-dynamodb';
 import { tableName } from './lib/ddb-table-name';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -163,6 +163,7 @@ import { wirePlatformApiPipelineClient } from './pipeline-bridge/platform-api-pi
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const {
     FileUploadService,
+    TenantScopedBlobStore,
     matchUploadRoute,
     handleUploadPut,
     handleUploadGet,
@@ -1454,10 +1455,33 @@ class DistributedWebSocketServer {
         // wired in setupHttpServer). Blob bytes live on a filesystem dir
         // (FILEUPLOAD_BLOB_DIR) — NO cloud SDK, mirroring platform-api's
         // IMAGE_BLOB_STORE=fs precedent — with DDB `file-uploads` metadata.
+        // Tenant lives in the upload id, not beside it. `mintContentKey`
+        // returns `<tenant>|<uuid>`, which becomes the DDB partition key, the
+        // blob key and the URL segment — so a lookup for the wrong tenant is
+        // a different partition and cannot return another tenant's object.
+        // An org-less principal gets the reserved `~` namespace rather than
+        // being folded into a shared default bucket, which is the exact
+        // cross-tenant leak this convention exists to prevent.
+        const tenantForClient = (clientId: string): ReturnType<typeof tenantOf> => {
+            const data = this.messageRouter.getClientData?.(clientId);
+            const orgId = data?.userContext?.orgId ?? null;
+            try {
+                return tenantOf(orgId);
+            } catch {
+                // A claim that cannot be a tenant component (contains the
+                // delimiter, or claims the reserved namespace) is REFUSED, not
+                // escaped — an escape scheme is one more thing to implement
+                // inconsistently on the parse side. Fall back to the org-less
+                // namespace so the upload is isolated rather than mis-filed.
+                return tenantOf(null);
+            }
+        };
         const fileUploadService = new FileUploadService({
             messageRouter: this.messageRouter,
             logger: this.logger,
             metricsCollector: this.metricsCollector,
+            blobStore: new TenantScopedBlobStore(),
+            mintUploadId: (clientId: string) => mintContentKey(tenantForClient(clientId)),
         });
         this.services.set('fileupload', fileUploadService);
 
@@ -3513,6 +3537,7 @@ class DistributedWebSocketServer {
         }
 
         let authedUserId = 'anonymous';
+        let callerOrgId: string | null = null;
         try {
             const fakeReq: any = {
                 headers: { 'sec-websocket-protocol': bearer ? `bearer-token-v1, ${bearer}` : '' },
@@ -3520,12 +3545,35 @@ class DistributedWebSocketServer {
             };
             const userContext = await this.authMiddleware.validateToken(fakeReq);
             authedUserId = (userContext && userContext.userId) || 'anonymous';
+            callerOrgId = (userContext && userContext.orgId) || null;
         } catch (err: any) {
             const status = (err && err.statusCode) || 401;
             const code = (err && err.code) || 'AUTH_FAILED';
             const message = (err && err.message) || 'Authentication failed';
             res.writeHead(status, { 'Content-Type': 'application/json', ...corsHeaders });
             res.end(JSON.stringify({ error: { code, message } }));
+            return;
+        }
+
+        // ---- structural tenant isolation ------------------------------------
+        // The upload id IS `<tenant>|<uuid>`, so a cross-tenant request is
+        // detectable before any storage is touched: the caller's tenant either
+        // is the key's tenant or it isn't. This runs ahead of the per-upload
+        // ownership/membership checks in the handlers because those consult
+        // the row, and reading another tenant's row to decide you may not read
+        // it is exactly the shape of leak the key convention removes.
+        //
+        // 404, not 403: a 403 confirms that this id exists, which tells a
+        // caller in tenant A something true about tenant B.
+        const callerTenant = (() => {
+            try { return tenantOf(callerOrgId); } catch { return tenantOf(null); }
+        })();
+        if (uploadId.includes('|') && !keyBelongsTo(uploadId, callerTenant)) {
+            this.logger.warn('[upload-route] cross-tenant access refused', {
+                uploadId, caller: authedUserId, callerTenant,
+            });
+            res.writeHead(404, { 'Content-Type': 'application/json', ...corsHeaders });
+            res.end(JSON.stringify({ error: { code: 'UPLOAD_NOT_FOUND', message: 'no upload for this id' } }));
             return;
         }
 

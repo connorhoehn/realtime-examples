@@ -7,6 +7,7 @@
 
 export { FileUploadService } from './FileUploadService';
 export type { FileUploadServiceOptions } from './FileUploadService';
+export { TenantScopedBlobStore } from './TenantScopedBlobStore';
 export { FileBlobStore, resolveBlobDir, resolveMaxBytes, sanitizeUploadId, DEFAULT_BLOB_DIR, DEFAULT_MAX_BYTES } from './FileBlobStore';
 export { FileUploadMetadataRepository } from './FileUploadMetadataRepository';
 export type { FileUploadRow, FileUploadStatus } from './FileUploadMetadataRepository';
