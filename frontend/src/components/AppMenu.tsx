@@ -97,6 +97,12 @@ export function AppMenu({
           onSelect: () => navigate('/collab-demo'),
         },
         {
+          icon: '✎',
+          label: 'Diagram Board',
+          active: location.pathname.startsWith('/diagram'),
+          onSelect: () => navigate('/diagram'),
+        },
+        {
           icon: '🔁',
           label: 'Pipeline Demo',
           active: location.pathname === '/pipeline-demo',

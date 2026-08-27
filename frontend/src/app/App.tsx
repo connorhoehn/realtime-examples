@@ -82,6 +82,7 @@ const PipelineMetrics = lazy(() => import('../components/pipelines/PipelineMetri
 const ChatDemoPage = lazy(() => import('../pages/ChatDemoPage').then(m => ({ default: m.ChatDemoPage })));
 const CapabilityDemoPage = lazy(() => import('../pages/CapabilityDemoPage').then(m => ({ default: m.CapabilityDemoPage })));
 const CollabDocDemoPage = lazy(() => import('../pages/CollabDocDemoPage').then(m => ({ default: m.CollabDocDemoPage })));
+const DiagramBoardPage = lazy(() => import('../pages/DiagramBoardPage').then(m => ({ default: m.DiagramBoardPage })));
 const PipelineDemoPage = lazy(() => import('../pages/PipelineDemoPage').then(m => ({ default: m.PipelineDemoPage })));
 const HangoutDemoPage = lazy(() => import('../pages/HangoutDemoPage').then(m => ({ default: m.HangoutDemoPage })));
 const LvsPortHangoutRoom = lazy(() => import('../components/hangout/lvs-port/HangoutRoom').then(m => ({ default: m.HangoutRoom })));
@@ -623,6 +624,20 @@ function GatewayDemo({
               <Route path="/collab-demo" element={
                 <ErrorBoundary name="CollabDocDemo">
                   <CollabDocDemoPage />
+                </ErrorBoundary>
+              } />
+              {/* Collaborative diagramming. `doc:<id>` is the CRDT channel so
+                  the board inherits snapshots, presence and authz; the call
+                  lobby is `diagram:<id>` so recordings and transcripts key
+                  back to the same board. */}
+              <Route path="/diagram" element={
+                <ErrorBoundary name="DiagramBoard">
+                  <DiagramBoardPage />
+                </ErrorBoundary>
+              } />
+              <Route path="/diagram/:diagramId" element={
+                <ErrorBoundary name="DiagramBoard">
+                  <DiagramBoardPage />
                 </ErrorBoundary>
               } />
               <Route path="/pipeline-demo" element={
