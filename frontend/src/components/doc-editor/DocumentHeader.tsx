@@ -64,9 +64,9 @@ const titleInput: React.CSSProperties = {
 
 const statusBadge = (status: DocumentMeta['status']): React.CSSProperties => {
   const colors: Record<string, { bg: string; text: string }> = {
-    draft: { bg: '#fef3c7', text: '#92400e' },
-    review: { bg: '#dbeafe', text: '#1e40af' },
-    final: { bg: '#d1fae5', text: '#065f46' },
+    draft: { bg: 'var(--color-warning-bg, #fef3c7)', text: 'var(--color-warning-fg, #92400e)' },
+    review: { bg: 'var(--color-info-bg, #dbeafe)', text: 'var(--color-info-fg, #1e40af)' },
+    final: { bg: 'var(--color-success-bg, #d1fae5)', text: 'var(--color-success-fg, #065f46)' },
   };
   const c = colors[status] ?? colors.draft;
   return {
@@ -93,8 +93,8 @@ const modeBtnStyle = (active: boolean): React.CSSProperties => ({
   border: '1px solid var(--color-border-field, #d1d5db)',
   borderRadius: 6,
   cursor: 'pointer',
-  background: active ? '#3b82f6' : '#fff',
-  color: active ? '#fff' : '#374151',
+  background: active ? '#3b82f6' : 'var(--color-surface, #fff)',
+  color: active ? '#fff' : 'var(--color-text-primary, #374151)',
   fontFamily: 'inherit',
 });
 
@@ -264,7 +264,7 @@ export default function DocumentHeader({
               type="button"
               style={{
                 ...exportBtnStyle,
-                ...(isCallActive ? { background: '#dcfce7', color: '#166534', border: '1px solid #86efac' } : {}),
+                ...(isCallActive ? { background: 'var(--color-success-bg, #dcfce7)', color: 'var(--color-success-fg, #166534)', border: '1px solid var(--color-success-border, #86efac)' } : {}),
               }}
               onClick={onToggleVideoCall}
             >
@@ -274,11 +274,11 @@ export default function DocumentHeader({
 
           {/* Finalize / Unlock */}
           {meta.status === 'final' ? (
-            <button type="button" style={{ ...exportBtnStyle, background: '#f0fdf4', color: '#065f46', border: '1px solid #86efac' }} onClick={onUnlock}>
+            <button type="button" style={{ ...exportBtnStyle, background: 'var(--color-success-bg, #f0fdf4)', color: 'var(--color-success-fg, #065f46)', border: '1px solid var(--color-success-border, #86efac)' }} onClick={onUnlock}>
               Unlock
             </button>
           ) : (
-            <button type="button" style={{ ...exportBtnStyle, background: '#f0fdf4', color: '#065f46', border: '1px solid #86efac' }} onClick={onFinalize}>
+            <button type="button" style={{ ...exportBtnStyle, background: 'var(--color-success-bg, #f0fdf4)', color: 'var(--color-success-fg, #065f46)', border: '1px solid var(--color-success-border, #86efac)' }} onClick={onFinalize}>
               Finalize
             </button>
           )}

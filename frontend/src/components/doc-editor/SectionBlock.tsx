@@ -271,7 +271,7 @@ export default function SectionBlock({
             height: 40,
             borderRadius: '50%',
             border: '1px solid var(--color-border, #e2e8f0)',
-            background: commentHovered ? '#f1f5f9' : '#fff',
+            background: commentHovered ? 'var(--color-surface-hover, #f1f5f9)' : 'var(--color-surface, #fff)',
             cursor: 'pointer',
             display: 'flex',
             alignItems: 'center',

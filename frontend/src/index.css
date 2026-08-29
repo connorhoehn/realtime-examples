@@ -47,6 +47,55 @@ h1 {
   to { transform: rotate(360deg); }
 }
 
+/* ── Paper: the authored prose surface ────────────────────────────────────
+ *
+ * Operator's call: "the doc body will always be white. the whole page doesn't
+ * have to be night mode." Docs, Word and Confluence all render an authored
+ * page as white regardless of the surrounding app chrome.
+ *
+ * The `--color-paper-*` family in @connorhoehn/ui-components is defined in
+ * `@theme` ONLY and deliberately kept out of the `[data-theme="dark"]` block,
+ * so it does not flip — the mirror image of `--color-call-chrome`. A test in
+ * ui-components (src/theme/__tests__/darkTokens.test.ts) pins it there.
+ *
+ * WHY THIS LIVES IN A STYLESHEET AND NOT IN A COMPONENT. The prose surface is
+ * rendered by `TiptapEditor` inside @connorhoehn/realtime-modules, which this
+ * workstream may not edit, and it is mounted by several different renderers.
+ * Keying on `.ProseMirror` paints every one of them from a single place, and
+ * it keeps working after the app's forked `doc-editor` tree is replaced by the
+ * canvas authoring UI, because that surface is ProseMirror too.
+ *
+ * THE BUG THIS FIXES, measured: TiptapEditor sets `color: '#1e293b'` inline on
+ * the editor wrapper and paints no background of its own, so the prose simply
+ * inherited whatever was behind it. Once the section card became themed, that
+ * was `--color-surface` — which in dark mode is ALSO #1e293b. Ink and page
+ * were byte-identical: a 1.00:1 contrast ratio, and every character the user
+ * typed was invisible. Painting paper here restores the literal ink's original
+ * meaning instead of fighting it.
+ *
+ * SCOPE: the prose box only. Everything around it stays themed and goes dark —
+ * the header strip, the toolbar, action-item rows, the outline panel and the
+ * floating comment buttons. This does not generalise: the documents LIST page
+ * and /previews are correctly dark and must stay that way.
+ *
+ * Paper carries its OWN ink. Never put `--color-text-*` on it: those flip, and
+ * a flipping ink on a fixed surface is the same defect in a third permutation.
+ */
+.ProseMirror {
+  background: var(--color-paper, #ffffff);
+  color: var(--color-paper-ink, #0f172a);
+  padding: 12px 14px;
+  border-radius: 6px;
+}
+
+/* Placeholder and selection are ink too, so they take the paper family. */
+.ProseMirror .is-empty::before {
+  color: var(--color-paper-ink-subtle, #94a3b8);
+}
+.ProseMirror ::selection {
+  background: var(--color-paper-hover, #f1f5f9);
+}
+
 @media (prefers-color-scheme: light) {
   :root {
     color: #213547;
