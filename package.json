@@ -62,7 +62,7 @@
     "aws-cdk-lib": "2.195.0",
     "constructs": "^10.0.0",
     "csv-parse": "^6.2.1",
-    "distributed-core": "github:connorhoehn/distributed-core#b6f38f57b781a8bf74ff9e31a35b6062f7193dc9",
+    "distributed-core": "github:connorhoehn/distributed-core#a23756e5680e078b324f15d478e01e265ab79772",
     "jsonwebtoken": "^9.0.3",
     "jwks-rsa": "^3.2.2",
     "lib0": "^0.2.117",
