@@ -344,7 +344,19 @@ docker_build(
     # serving and the resource UI shows runtimeStatus:ok while
     # updateStatus:error stays buried. To surface failures: watch the
     # Tilt UI for the red "Update failed" badge or run
-    # `tilt --port=11350 logs --source=build wsg-realtime-examples-gateway`.
+    # `tilt --port=10350 logs --source=build wsg-realtime-examples-gateway`.
+    # (Port was documented as 11350 here for months; `tilt up` actually
+    # binds 10350, so the documented command failed with "connection
+    # refused" and read as "Tilt is not running" rather than "wrong port".)
+    #
+    # A successful build is NOT evidence the pod changed. If nothing in the
+    # image's inputs changed, every layer is a cache hit and Tilt redeploys
+    # the SAME digest with updateStatus:ok. `tilt --port=10350 get uiresource
+    # wsg-realtime-examples-gateway -o json` shows buildHistory; compare its
+    # finishTime against `docker image inspect <img> --format '{{.Created}}'`.
+    # If the image predates the build, no build actually produced it. See the
+    # two-manifest warning in Dockerfile next to `COPY src/package*.json`.
+    #
     # See the peer-dep rsync block above for the most recent silent-fail
     # we patched (Rollup couldn't find clsx from .ui-components/src/).
     #
