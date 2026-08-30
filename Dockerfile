@@ -197,6 +197,17 @@ COPY src/package*.json ./
 # Server sibling deps (distributed-core, event-catalog, service-runtime)
 # install from github: pins in src/package.json. distributed-core is a
 # private repo, so SSH agent forwarding (--mount=type=ssh) is required.
+#
+# READ THIS BEFORE REPINNING A SIBLING. The gateway image is built from
+# src/package.json, NOT the root package.json — they carry independent pins
+# and drift apart silently. Repinning only the root looks correct locally
+# (root node_modules resolves, tsc passes, tests pass) while the image keeps
+# installing the old SHA. Worse, because this COPY layer never changes, the
+# npm install below is a cache HIT, so Tilt reports a successful build and
+# redeploys a byte-identical image — the pod crashloops on the very symptom
+# you thought you fixed. Cost a full debug cycle on 2026-08-29, when
+# ./content was added to distributed-core: root said a23756e5, src/ still
+# said b6f38f57. Repin BOTH, or confirm the image digest actually changed.
 # --no-package-lock works around an npm 10.x bug that fires on certain
 # transitive-dep shapes pulled in by realtime-modules: 'Cannot destructure
 # property package of node.target as it is null'. Per npm's own warning
