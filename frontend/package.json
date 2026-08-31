@@ -20,7 +20,7 @@
   "dependencies": {
     "@connorhoehn/lvs-client": "file:../../live-video-streaming/packages/lvs-client",
     "@connorhoehn/lvs-react": "file:../../live-video-streaming/packages/lvs-react",
-    "@connorhoehn/realtime-modules": "github:connorhoehn/realtime-modules#5222999a13f85cf4530f673361271a43a3c7608c",
+    "@connorhoehn/realtime-modules": "github:connorhoehn/realtime-modules#3e3556899edfbe67b4723cfb77a41175af2de9ae",
     "@connorhoehn/ui-components": "github:connorhoehnslalom/ui-components#649a69c33180505b5096b06ed5ef53882949fa8e",
     "@dnd-kit/core": "^6.3.1",
     "@dnd-kit/sortable": "^10.0.0",
