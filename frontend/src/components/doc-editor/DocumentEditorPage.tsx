@@ -23,6 +23,10 @@ import type { ActiveSession, ActiveSessionApi, ActiveSessionPhase } from '../../
 // separately, so the page must compile and run before the export exists. See
 // useActiveSessionSafe below.
 import * as HangoutDomainModule from '../../providers/HangoutDomainProvider';
+// Namespace import for the same reason: the call is wrapped in a try/catch
+// (useShareToRoomSafe) because the hook throws without a WebSocketProvider.
+import * as ShareToRoomModule from '../../hooks/useShareToRoom';
+import type { UseShareToRoomResult } from '../../hooks/useShareToRoom';
 import { useVersionHistory } from '../../hooks/useVersionHistory';
 import { loadTypes, refreshTypesFromServer } from '../../hooks/useDocumentTypes';
 import { useMyMentionsAndTasks } from '../../hooks/useMyMentionsAndTasks';
@@ -185,6 +189,35 @@ function useActiveSessionSafe(): ActiveSessionApi {
     api = undefined;
   }
   return api ?? NO_SESSION_API;
+}
+
+/** What sharing looks like where there is no socket to share over. */
+const NO_SHARE_TO_ROOM: UseShareToRoomResult = {
+  canShare: false,
+  roomName: null,
+  sharing: false,
+  error: null,
+  share: async () => false,
+  clearError: () => {},
+};
+
+/**
+ * Same degrade-don't-crash contract as useActiveSessionSafe: useShareToRoom
+ * reads the WebSocket context, which THROWS when there is no provider above
+ * it — the standalone/demo mount and most of this page's tests. A page with no
+ * socket has no room feed to post into, which is exactly `canShare: false`.
+ */
+function useShareToRoomSafe(): UseShareToRoomResult {
+  const hook = (ShareToRoomModule as unknown as {
+    useShareToRoom?: () => UseShareToRoomResult;
+  }).useShareToRoom;
+  let api: UseShareToRoomResult | undefined;
+  try {
+    api = hook?.();
+  } catch {
+    api = undefined;
+  }
+  return api ?? NO_SHARE_TO_ROOM;
 }
 
 export interface DocumentCallAffordanceProps {
@@ -1021,6 +1054,61 @@ export default function DocumentEditorPage({
     activityPublish('doc.unlock', { documentId, documentTitle: meta?.title });
   }, [updateMeta, activityPublish, documentId, meta?.title]);
 
+  // ------ Share this page into the room feed ------------------------------
+
+  const shareToRoom = useShareToRoomSafe();
+
+  // Only the success half lives here; failures stay in the hook's `error`,
+  // which is the value the receipt logic actually sets.
+  const [shareSuccess, setShareSuccess] = useState<string | null>(null);
+
+  // A confirmation that never leaves turns into permanent furniture and stops
+  // being read. A failure has no timer — it is dismissed by the user or
+  // replaced by the next attempt.
+  useEffect(() => {
+    if (!shareSuccess) return;
+    const t = setTimeout(() => setShareSuccess(null), 5000);
+    return () => clearTimeout(t);
+  }, [shareSuccess]);
+
+  const handleShareToRoom = useCallback(async () => {
+    setShareSuccess(null);
+    // The link is built ABSOLUTE here, from the route this page is reachable
+    // at: the card is read from other tabs, other machines and notification
+    // surfaces, where "/documents/42" resolves against the wrong origin or
+    // nothing at all. (useShareToRoom resolves a relative href as a backstop,
+    // but the canonical route is known here, so we hand it over whole rather
+    // than rely on the sharer's current URL.)
+    const path = `/documents/${documentId}`;
+    const url = typeof window !== 'undefined'
+      ? new URL(path, window.location.origin).toString()
+      : path;
+    const ok = await shareToRoom.share({
+      id: documentId,
+      title: (meta?.title ?? '').trim() || 'Untitled document',
+      url,
+    });
+    // `shareToRoom.error` is read at RENDER time, not from this closure: the
+    // hook sets it after the await, so the captured value here is stale.
+    if (!ok) return;
+    setShareSuccess(`Shared to #${shareToRoom.roomName ?? 'room'}`);
+    // Only successes reach the feed: a failed share put nothing in the room,
+    // so an activity entry claiming otherwise would be the lie the receipt
+    // exists to prevent.
+    activityPublish('doc.share_to_room', { documentId, documentTitle: meta?.title, room: shareToRoom.roomName });
+  }, [shareToRoom, documentId, meta?.title, activityPublish]);
+
+  const shareStatus = shareToRoom.error
+    ? ({ tone: 'error', text: shareToRoom.error } as const)
+    : shareSuccess
+      ? ({ tone: 'success', text: shareSuccess } as const)
+      : null;
+
+  const dismissShareStatus = useCallback(() => {
+    shareToRoom.clearError();
+    setShareSuccess(null);
+  }, [shareToRoom]);
+
   // ------ Auto-dock video on navigate away --------------------------------
   const handleBack = useCallback(() => {
     if (showVideoCall && !isVideoDocked) {
@@ -1125,6 +1213,13 @@ export default function DocumentEditorPage({
         onFinalize={handleFinalize}
         onUnlock={handleUnlock}
         pastCallsCount={videoSessions.sessions.length}
+        // No handler when there is no room — that absence is what hides the
+        // control instead of greying it out.
+        onShareToRoom={shareToRoom.canShare ? handleShareToRoom : undefined}
+        shareRoomName={shareToRoom.roomName}
+        sharingToRoom={shareToRoom.sharing}
+        shareStatus={shareStatus}
+        onDismissShareStatus={dismissShareStatus}
       />
       {/* The call control lives here rather than in DocumentHeader because the
           header can only render two states off an `isCallActive` boolean —

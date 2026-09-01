@@ -42,6 +42,24 @@ interface DocumentHeaderProps {
   onFinalize?: () => void;
   onUnlock?: () => void;
   pastCallsCount?: number;
+  /**
+   * Share-this-page-into-the-room action. The page passes `onShareToRoom`
+   * ONLY when there is a room to share into (`useShareToRoom().canShare`), and
+   * its absence is what hides the control — see the render site for why an
+   * absent action beats a disabled one here.
+   *
+   * NOTE: like `callVariant` above, these live on the app's FORK of the
+   * library's DocumentHeader; the two components have to be kept in step until
+   * the fork is retired.
+   */
+  onShareToRoom?: () => void;
+  /** Names the destination in the label ("Share to #design"). */
+  shareRoomName?: string | null;
+  /** True from click until the room acknowledges — keeps the click from repeating. */
+  sharingToRoom?: boolean;
+  /** Outcome of the last share, success or failure. Never silence. */
+  shareStatus?: { tone: 'success' | 'error'; text: string } | null;
+  onDismissShareStatus?: () => void;
 }
 
 const headerStyle: React.CSSProperties = {
@@ -176,6 +194,11 @@ export default function DocumentHeader({
   onFinalize,
   onUnlock,
   pastCallsCount,
+  onShareToRoom,
+  shareRoomName,
+  sharingToRoom,
+  shareStatus,
+  onDismissShareStatus,
 }: DocumentHeaderProps) {
   const [showMore, setShowMore] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
@@ -279,6 +302,68 @@ export default function DocumentHeader({
           <button type="button" style={exportBtnStyle} onClick={onToggleMyItems}>
             My Items{myItemCount ? ` (${myItemCount})` : ''}
           </button>
+
+          {/* Share into the room's feed.
+
+              WHY absent rather than disabled when there is no room: a greyed
+              "Share" is a promise the page cannot keep — the reader has to
+              guess whether it is broken, still loading, or needs a permission
+              they don't have. Off a document opened outside any room the
+              honest answer is that this action does not apply here, and the
+              way a toolbar says that is by not showing it. The page therefore
+              passes no handler at all when `canShare` is false.
+
+              The label names the destination for the same reason: "Share"
+              alone doesn't say where the page is about to be posted, and the
+              room is the whole point of the action. */}
+          {onShareToRoom && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <button
+                type="button"
+                data-testid="share-to-room-btn"
+                style={{ ...exportBtnStyle, opacity: sharingToRoom ? 0.6 : 1, cursor: sharingToRoom ? 'default' : 'pointer' }}
+                disabled={sharingToRoom}
+                onClick={onShareToRoom}
+                title={shareRoomName ? `Post a link to this document in ${shareRoomName}` : 'Post a link to this document in the room'}
+              >
+                {/* `sharing` is mirrored here as well as guarded in the hook:
+                    the ref stops a double post, but only the label stops the
+                    user believing the first click missed. */}
+                {sharingToRoom ? 'Sharing…' : `Share to #${shareRoomName ?? 'room'}`}
+              </button>
+              {shareStatus && (
+                <span
+                  role="status"
+                  data-testid="share-to-room-status"
+                  data-tone={shareStatus.tone}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 4,
+                    fontSize: 12,
+                    color: shareStatus.tone === 'error'
+                      ? 'var(--color-danger-fg, #dc2626)'
+                      : 'var(--color-success-fg, #166534)',
+                  }}
+                >
+                  {shareStatus.text}
+                  {shareStatus.tone === 'error' && onDismissShareStatus && (
+                    <button
+                      type="button"
+                      aria-label="Dismiss share error"
+                      onClick={onDismissShareStatus}
+                      style={{
+                        border: 'none', background: 'transparent', cursor: 'pointer',
+                        color: 'inherit', fontSize: 12, padding: 0, fontFamily: 'inherit',
+                      }}
+                    >
+                      ✕
+                    </button>
+                  )}
+                </span>
+              )}
+            </div>
+          )}
 
           {/* Call control. Lives HERE rather than on its own row beneath the
               header: a lone full-width row left a band of dead space between
