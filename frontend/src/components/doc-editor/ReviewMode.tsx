@@ -71,6 +71,27 @@ export default function ReviewMode({
   // Track which sections have the "change review" form open
   const [changingReview, setChangingReview] = useState<Record<string, boolean>>({});
 
+  // Rejection is the one verdict the author cannot act on without knowing WHY:
+  // "Changes Requested" with no text leaves them guessing at what to change, so
+  // the button opens a reason form instead of submitting, and the form refuses
+  // to submit empty. Approve/Reviewed need no such gate — there is nothing to
+  // act on, so a reason there is a courtesy, not a requirement.
+  const [reasonDrafts, setReasonDrafts] = useState<Record<string, string>>({});
+  const [reasonOpen, setReasonOpen] = useState<Record<string, boolean>>({});
+
+  const closeReason = (sectionId: string) => {
+    setReasonOpen((prev) => ({ ...prev, [sectionId]: false }));
+    setReasonDrafts((prev) => ({ ...prev, [sectionId]: '' }));
+  };
+
+  const submitChangesRequested = (sectionId: string) => {
+    const reason = (reasonDrafts[sectionId] ?? '').trim();
+    if (!reason) return;
+    reviewSection(sectionId, 'changes_requested', reason);
+    closeReason(sectionId);
+    setChangingReview((prev) => ({ ...prev, [sectionId]: false }));
+  };
+
   // Count how many sections the current user has reviewed
   const reviewedByMe = sections.filter((s) => {
     const reviews = sectionReviews[s.id] ?? [];
@@ -78,11 +99,18 @@ export default function ReviewMode({
   }).length;
 
   // Collect all unique reviewers across the document
-  const allReviewers = new Map<string, { displayName: string; statuses: SectionReview['status'][] }>();
+  const allReviewers = new Map<string, {
+    displayName: string;
+    statuses: SectionReview['status'][];
+    reasons: Array<{ sectionTitle: string; comment: string }>;
+  }>();
   for (const s of sections) {
     for (const r of sectionReviews[s.id] ?? []) {
-      const entry = allReviewers.get(r.userId) ?? { displayName: r.displayName, statuses: [] };
+      const entry = allReviewers.get(r.userId) ?? { displayName: r.displayName, statuses: [], reasons: [] };
       entry.statuses.push(r.status);
+      if (r.comment && r.comment.trim()) {
+        entry.reasons.push({ sectionTitle: s.title, comment: r.comment.trim() });
+      }
       allReviewers.set(r.userId, entry);
     }
   }
@@ -263,6 +291,7 @@ export default function ReviewMode({
                       hoverBg="#e5e7eb"
                       onClick={() => {
                         reviewSection(section.id, 'reviewed');
+                        closeReason(section.id);
                         setChangingReview((prev) => ({ ...prev, [section.id]: false }));
                       }}
                     />
@@ -274,6 +303,7 @@ export default function ReviewMode({
                       hoverBg="#bbf7d0"
                       onClick={() => {
                         reviewSection(section.id, 'approved');
+                        closeReason(section.id);
                         setChangingReview((prev) => ({ ...prev, [section.id]: false }));
                       }}
                     />
@@ -283,15 +313,15 @@ export default function ReviewMode({
                       bg="#fef3c7"
                       color="#92400e"
                       hoverBg="#fde68a"
-                      onClick={() => {
-                        reviewSection(section.id, 'changes_requested');
-                        setChangingReview((prev) => ({ ...prev, [section.id]: false }));
-                      }}
+                      onClick={() => setReasonOpen((prev) => ({ ...prev, [section.id]: true }))}
                     />
                     {isChanging && (
                       <button
                         data-testid={`section-${section.id}-cancel-change`}
-                        onClick={() => setChangingReview((prev) => ({ ...prev, [section.id]: false }))}
+                        onClick={() => {
+                          closeReason(section.id);
+                          setChangingReview((prev) => ({ ...prev, [section.id]: false }));
+                        }}
                         style={{
                           background: 'none',
                           border: 'none',
@@ -356,7 +386,7 @@ export default function ReviewMode({
                       return (
                         <div
                           key={r.userId}
-                          title={`${r.displayName}: ${cfg.label}`}
+                          title={r.comment ? `${r.displayName}: ${cfg.label} — ${r.comment}` : `${r.displayName}: ${cfg.label}`}
                           style={{
                             width: 26,
                             height: 26,
@@ -406,6 +436,107 @@ export default function ReviewMode({
                 )}
               </div>
 
+              {/* Reason form — only path to "Changes Requested" */}
+              {reasonOpen[section.id] && (
+                <div
+                  data-testid={`section-${section.id}-reason-form`}
+                  style={{
+                    marginTop: 8,
+                    padding: '10px 12px',
+                    background: '#fffbeb',
+                    border: '1px solid #fde68a',
+                    borderRadius: 6,
+                  }}
+                >
+                  <label
+                    htmlFor={`reason-${section.id}`}
+                    style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#92400e', marginBottom: 6 }}
+                  >
+                    What needs to change? (required)
+                  </label>
+                  <textarea
+                    id={`reason-${section.id}`}
+                    data-testid={`section-${section.id}-reason-input`}
+                    value={reasonDrafts[section.id] ?? ''}
+                    onChange={(e) => setReasonDrafts((prev) => ({ ...prev, [section.id]: e.target.value }))}
+                    rows={3}
+                    placeholder="Explain what the author needs to fix…"
+                    style={{
+                      width: '100%',
+                      boxSizing: 'border-box',
+                      fontSize: 13,
+                      fontFamily: 'inherit',
+                      padding: '6px 8px',
+                      borderRadius: 4,
+                      border: '1px solid #fcd34d',
+                      resize: 'vertical',
+                    }}
+                  />
+                  <div style={{ display: 'flex', gap: 8, marginTop: 8, alignItems: 'center' }}>
+                    <button
+                      data-testid={`section-${section.id}-reason-submit`}
+                      disabled={!(reasonDrafts[section.id] ?? '').trim()}
+                      onClick={() => submitChangesRequested(section.id)}
+                      style={{
+                        padding: '6px 14px',
+                        fontSize: 13,
+                        fontWeight: 600,
+                        border: '1px solid transparent',
+                        borderRadius: 6,
+                        background: (reasonDrafts[section.id] ?? '').trim() ? '#fef3c7' : '#f3f4f6',
+                        color: (reasonDrafts[section.id] ?? '').trim() ? '#92400e' : '#9ca3af',
+                        cursor: (reasonDrafts[section.id] ?? '').trim() ? 'pointer' : 'not-allowed',
+                      }}
+                    >
+                      Submit Request
+                    </button>
+                    <button
+                      data-testid={`section-${section.id}-reason-cancel`}
+                      onClick={() => closeReason(section.id)}
+                      style={{
+                        background: 'none',
+                        border: 'none',
+                        color: 'var(--color-text-secondary, #6b7280)',
+                        fontSize: 12,
+                        cursor: 'pointer',
+                        textDecoration: 'underline',
+                      }}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Verdict reasons — a captured reason nobody reads is the same
+                  bug one step later, so every review carrying one shows it
+                  here, next to the section it is about. */}
+              {reviews.some((r) => r.comment && r.comment.trim()) && (
+                <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {reviews
+                    .filter((r) => r.comment && r.comment.trim())
+                    .map((r) => (
+                      <div
+                        key={r.userId}
+                        data-testid={`section-${section.id}-reason-${r.userId}`}
+                        style={{
+                          fontSize: 13,
+                          padding: '8px 10px',
+                          borderRadius: 6,
+                          borderLeft: `3px solid ${statusConfig[r.status].color}`,
+                          background: 'var(--color-surface-panel, #f8fafc)',
+                          color: 'var(--color-text-primary, #1e293b)',
+                        }}
+                      >
+                        <span style={{ fontWeight: 600, color: statusConfig[r.status].color }}>
+                          {r.userId === userId ? 'You' : r.displayName} &middot; {statusConfig[r.status].label}
+                        </span>
+                        <div style={{ marginTop: 2 }}>{r.comment}</div>
+                      </div>
+                    ))}
+                </div>
+              )}
+
               {/* Comments */}
               {onAddComment && (
                 <SectionComments
@@ -442,7 +573,8 @@ export default function ReviewMode({
               const changesCount = entry.statuses.filter((s) => s === 'changes_requested').length;
               const reviewedCount = entry.statuses.filter((s) => s === 'reviewed').length;
               return (
-                <div key={uid} style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 13 }}>
+                <div key={uid}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 13 }}>
                   <span style={{ fontWeight: 600, color: 'var(--color-text-primary, #1e293b)', minWidth: 100 }}>
                     {entry.displayName}{uid === userId ? ' (you)' : ''}
                   </span>
@@ -464,6 +596,19 @@ export default function ReviewMode({
                       {changesCount} changes requested
                     </span>
                   )}
+                </div>
+                {entry.reasons.length > 0 && (
+                  <div
+                    data-testid={`review-summary-reasons-${uid}`}
+                    style={{ margin: '4px 0 4px 110px', display: 'flex', flexDirection: 'column', gap: 3 }}
+                  >
+                    {entry.reasons.map((rr, i) => (
+                      <div key={i} style={{ fontSize: 12, color: 'var(--color-text-secondary, #475569)' }}>
+                        <span style={{ fontWeight: 600 }}>{rr.sectionTitle}:</span> {rr.comment}
+                      </div>
+                    ))}
+                  </div>
+                )}
                 </div>
               );
             })}

@@ -954,13 +954,67 @@ export default function DocumentEditorPage({
 
   const [confirmFinalize, setConfirmFinalize] = useState(false);
 
+  // Finalize WARNS rather than blocks: an author locking a document over a
+  // reviewer's objection is a legitimate call (the reviewer may be wrong, or
+  // gone, or the deadline may have won). What is not legitimate is doing it
+  // without being told, which is what shipped before. So the dialog names the
+  // outstanding verdicts and the confirm button changes its verb; the door
+  // stays open.
+  const reviewStanding = useMemo(() => {
+    const blocked: string[] = [];
+    let approved = 0;
+    for (const s of sections) {
+      const reviews = sectionReviews[s.id] ?? [];
+      if (reviews.some((r) => r.status === 'changes_requested')) {
+        blocked.push(s.title?.trim() || 'Untitled section');
+      } else if (reviews.some((r) => r.status === 'approved')) {
+        approved += 1;
+      }
+    }
+    return { blocked, approved, total: sections.length };
+  }, [sections, sectionReviews]);
+
+  const finalizeWarning = useMemo(() => {
+    // A document with no sections has nothing to review — silence is honest.
+    if (reviewStanding.total === 0) return null;
+
+    const parts: string[] = [];
+    if (reviewStanding.blocked.length > 0) {
+      const names = reviewStanding.blocked.slice(0, 3).join(', ');
+      const rest = reviewStanding.blocked.length - 3;
+      const n = reviewStanding.blocked.length;
+      parts.push(
+        `${n} of ${reviewStanding.total} section${reviewStanding.total === 1 ? '' : 's'} ` +
+        `still ${n === 1 ? 'has' : 'have'} changes requested: ${names}${rest > 0 ? ` and ${rest} more` : ''}.`,
+      );
+    }
+    if (reviewStanding.approved === 0) {
+      parts.push(
+        reviewStanding.blocked.length > 0
+          ? 'No section has been approved.'
+          : `No section has been approved yet — 0 of ${reviewStanding.total} are signed off.`,
+      );
+    }
+    if (parts.length === 0) return null;
+
+    return `${parts.join(' ')} Finalizing now locks the document with that unresolved: the requests do not go away, they just stop being actionable until someone unlocks it. `;
+  }, [reviewStanding]);
+
   const handleFinalize = useCallback(() => setConfirmFinalize(true), []);
 
   const applyFinalize = useCallback(() => {
     setConfirmFinalize(false);
     updateMeta({ status: 'final' });
-    activityPublish('doc.finalize', { documentId, documentTitle: meta?.title });
-  }, [updateMeta, activityPublish, documentId, meta?.title]);
+    // Overriding review state is a decision worth a record, not just a dialog
+    // the author dismissed — the feed carries what was outstanding at the time.
+    activityPublish('doc.finalize', {
+      documentId,
+      documentTitle: meta?.title,
+      ...(finalizeWarning
+        ? { overrodeReviews: true, changesRequestedCount: reviewStanding.blocked.length, approvedCount: reviewStanding.approved }
+        : {}),
+    });
+  }, [updateMeta, activityPublish, documentId, meta?.title, finalizeWarning, reviewStanding]);
 
   const handleUnlock = useCallback(() => {
     updateMeta({ status: 'draft' });
@@ -1409,11 +1463,12 @@ export default function DocumentEditorPage({
         tone="caution"
         title={`Finalize “${headerMeta.title.trim() || 'Untitled document'}”?`}
         body={
+          (finalizeWarning ?? '') +
           'The document becomes read-only for everyone in it, not just you: no one can edit a ' +
           'section, add an attachment, or act on a work item, and anyone typing right now stops ' +
           'mid-edit. It stays locked until someone chooses Unlock in this header.'
         }
-        confirmLabel="Finalize"
+        confirmLabel={finalizeWarning ? 'Finalize anyway' : 'Finalize'}
         cancelLabel="Keep editing"
         onConfirm={applyFinalize}
         onCancel={() => setConfirmFinalize(false)}
