@@ -9,10 +9,9 @@
 // bad input before it is committed. Both flows are ui-components dialogs now.
 
 import { useState } from 'react';
-import { ConfirmDialog, Input } from '@connorhoehn/ui-components';
+import { Button, Chip, ConfirmDialog, EmptyState, Input } from '@connorhoehn/ui-components';
 import type { VersionEntry, SnapshotSection } from '../../hooks/useVersionHistory';
-import { Panel, PanelHeader, PanelBody, Button } from '../ui/Panel';
-import { colors, fontSize as fs, borderRadius } from '../../styles/tokens';
+import { Panel, PanelHeader, PanelBody } from '../ui/Panel';
 import { DiffViewer } from '@connorhoehn/ui-components/doc-editor';
 
 // ---------------------------------------------------------------------------
@@ -65,94 +64,27 @@ function formatRelativeTime(ms: number): string {
 }
 
 // ---------------------------------------------------------------------------
-// Styles (kept: list-item-level styles not covered by shared components)
+// Class recipes
+//
+// Every one of these used to be an inline style object built from
+// styles/tokens.ts, i.e. hardcoded hex that could not follow the theme. They
+// are token utilities now, so light/dark/system all paint correctly. Each
+// background is paired with its ink.
 // ---------------------------------------------------------------------------
 
-const emptyStyle: React.CSSProperties = {
-  padding: '2rem 1rem',
-  textAlign: 'center',
-  color: colors.textMuted,
-  fontSize: fs.sm,
-};
+const EMPTY_CLASS = 'px-4 py-8 text-center text-[13px] text-text-tertiary';
 
-const versionItemStyle = (active: boolean): React.CSSProperties => ({
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'space-between',
-  padding: '10px 1rem',
-  cursor: 'pointer',
-  background: active ? '#eff6ff' : 'transparent',
-  borderLeft: active ? '3px solid #3b82f6' : '3px solid transparent',
-  fontSize: fs.sm,
-  color: colors.textPrimary,
-});
+const versionItemClass = (active: boolean): string =>
+  [
+    'flex cursor-pointer items-center justify-between border-l-[3px] px-4 py-2.5 text-[13px]',
+    active
+      ? 'border-l-primary bg-primary/10 text-text-primary'
+      : 'border-l-transparent bg-transparent text-text-primary',
+  ].join(' ');
 
-const timestampLabel: React.CSSProperties = {
-  fontSize: fs.xs,
-  color: colors.textMuted,
-};
-
-const versionNameStyle: React.CSSProperties = {
-  fontSize: 12,
-  fontWeight: 600,
-  color: '#1f2937',
-  display: 'block',
-  marginBottom: 1,
-};
-
-const versionTypeBadge = (type?: string): React.CSSProperties => ({
-  fontSize: 10,
-  fontWeight: 500,
-  padding: '1px 5px',
-  borderRadius: 3,
-  marginLeft: 6,
-  background: type === 'pre-restore' ? '#fef3c7' : type === 'auto' ? '#f3f4f6' : '#e0f2fe',
-  color: type === 'pre-restore' ? '#92400e' : type === 'auto' ? colors.textMuted : '#0369a1',
-});
-
-const authorStyle: React.CSSProperties = {
-  fontSize: 10,
-  color: colors.textMuted,
-  display: 'block',
-};
-
-// Preview line inside the name dialog: says which snapshot is being named.
-const nameTargetStyle: React.CSSProperties = {
-  padding: '8px 10px',
-  marginBottom: 10,
-  borderRadius: borderRadius.sm,
-  background: '#f9fafb',
-  border: `1px solid ${colors.border}`,
-  fontSize: fs.xs,
-  color: colors.textMuted,
-};
-
-const nameLabelStyle: React.CSSProperties = {
-  display: 'block',
-  fontSize: fs.xs,
-  fontWeight: 600,
-  color: colors.textPrimary,
-  marginBottom: 4,
-};
-
-const nameHintStyle: React.CSSProperties = {
-  margin: '6px 0 0',
-  fontSize: fs.xs,
-  color: colors.textMuted,
-};
-
-const compareBtnStyle: React.CSSProperties = {
-  padding: '3px 8px',
-  fontSize: fs.xs,
-  fontWeight: 500,
-  border: `1px solid ${colors.border}`,
-  borderRadius: borderRadius.sm,
-  background: colors.surface,
-  color: '#6b7280',
-  cursor: 'pointer',
-  fontFamily: 'inherit',
-  whiteSpace: 'nowrap',
-};
+/** Which tone the "Auto-save" / "Before restore" chip paints in. */
+const versionTypeTone = (type?: string): 'warning' | 'neutral' | 'info' =>
+  type === 'pre-restore' ? 'warning' : type === 'auto' ? 'neutral' : 'info';
 
 // ---------------------------------------------------------------------------
 // Component
@@ -224,7 +156,7 @@ export default function VersionHistoryPanel({
         title="Version History"
         onClose={handleClose}
         actions={
-          <Button size="sm" onClick={openNameDialog}>
+          <Button variant="secondary" size="sm" onClick={openNameDialog}>
             Save Version
           </Button>
         }
@@ -232,46 +164,51 @@ export default function VersionHistoryPanel({
 
       {/* Version list */}
       <PanelBody padding="0.5rem 0">
-        {loading && <div style={emptyStyle}>Loading...</div>}
+        {loading && <div className={EMPTY_CLASS}>Loading...</div>}
 
         {!loading && versions.length === 0 && (
-          <div style={emptyStyle}>No saved versions yet</div>
+          <EmptyState
+            title="No saved versions yet"
+            body="Use “Save Version” to name the document as it is now, so you can compare against it later."
+          />
         )}
 
         {!loading &&
           versions.map((v) => (
             <div
               key={v.timestamp}
-              style={versionItemStyle(previewTimestamp === v.timestamp)}
+              className={versionItemClass(previewTimestamp === v.timestamp)}
               onClick={() => onPreview(v.timestamp)}
             >
-              <div style={{ flex: 1, minWidth: 0 }}>
-                {v.name && <span style={versionNameStyle}>{v.name}</span>}
-                <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+              <div className="min-w-0 flex-1">
+                {v.name && (
+                  <span className="mb-px block text-[12px] font-semibold text-text-primary">
+                    {v.name}
+                  </span>
+                )}
+                <span className="flex items-center gap-1">
                   {formatRelativeTime(v.age)}
                   {v.type && v.type !== 'manual' && (
-                    <span style={versionTypeBadge(v.type)}>
+                    <Chip tone={versionTypeTone(v.type)} size="xs" className="ml-1.5">
                       {versionTypeLabel(v)}
-                    </span>
+                    </Chip>
                   )}
                 </span>
-                {v.author && <span style={authorStyle}>by {v.author}</span>}
-                <span style={timestampLabel}>
+                {v.author && (
+                  <span className="block text-[10px] text-text-tertiary">by {v.author}</span>
+                )}
+                <span className="text-[11px] text-text-tertiary">
                   {new Date(v.timestamp).toLocaleString()}
                 </span>
               </div>
-              <button
-                type="button"
-                style={{
-                  ...compareBtnStyle,
-                  ...(compareTimestamp === v.timestamp
-                    ? { background: '#eff6ff', borderColor: '#3b82f6', color: '#3b82f6' }
-                    : {}),
-                }}
+              <Button
+                variant={compareTimestamp === v.timestamp ? 'primary' : 'secondary'}
+                size="sm"
+                className="whitespace-nowrap"
                 onClick={(e) => handleCompare(e, v.timestamp)}
               >
                 {compareTimestamp === v.timestamp ? 'Hide Diff' : 'Compare'}
-              </button>
+              </Button>
             </div>
           ))}
       </PanelBody>
@@ -287,21 +224,11 @@ export default function VersionHistoryPanel({
 
       {/* Restore button — shown when a version is selected for compare */}
       {onRestore && compareTimestamp != null && (
-        <div style={{ padding: '0.75rem 1rem', borderTop: `1px solid ${colors.border}`, flexShrink: 0 }}>
-          <Button
-            variant="primary"
-            onClick={() => setRestoreOpen(true)}
-            style={{
-              width: '100%',
-              padding: '10px 16px',
-              fontSize: 14,
-              fontWeight: 600,
-              borderRadius: borderRadius.lg,
-            }}
-          >
+        <div className="shrink-0 border-t border-border px-4 py-3">
+          <Button variant="primary" size="lg" fullWidth onClick={() => setRestoreOpen(true)}>
             Restore this version
           </Button>
-          <div style={{ fontSize: fs.xs, color: colors.textMuted, textAlign: 'center', marginTop: 6 }}>
+          <div className="mt-1.5 text-center text-[11px] text-text-tertiary">
             A pre-restore checkpoint will be saved automatically
           </div>
         </div>
@@ -320,12 +247,19 @@ export default function VersionHistoryPanel({
         onConfirm={submitName}
         onCancel={() => setNameDialogAt(null)}
       >
-        <div style={nameTargetStyle} data-testid="version-name-target">
+        {/* Preview line: says which snapshot is being named. */}
+        <div
+          className="mb-2.5 rounded-sm border border-border bg-surface-inset px-2.5 py-2 text-[11px] text-text-tertiary"
+          data-testid="version-name-target"
+        >
           Naming the document as it is right now —{' '}
           {currentSections.length} section{currentSections.length === 1 ? '' : 's'}
           {nameDialogAt !== null && <> · {new Date(nameDialogAt).toLocaleString()}</>}
         </div>
-        <label style={nameLabelStyle} htmlFor="version-name-input">
+        <label
+          className="mb-1 block text-[11px] font-semibold text-text-primary"
+          htmlFor="version-name-input"
+        >
           Version name
         </label>
         <Input
@@ -342,7 +276,7 @@ export default function VersionHistoryPanel({
           }}
         />
         {!nameIsValid && (
-          <p style={nameHintStyle} data-testid="version-name-hint">
+          <p className="mt-1.5 mb-0 text-[11px] text-text-tertiary" data-testid="version-name-hint">
             Give the version a name — an unnamed version is impossible to pick out of the list later.
           </p>
         )}

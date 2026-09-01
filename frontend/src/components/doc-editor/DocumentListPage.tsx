@@ -5,13 +5,17 @@
 
 import { useState, useCallback, useMemo } from 'react';
 import {
+  Button,
+  Chip,
   ConfirmDialog,
+  EmptyState,
+  IconButton,
   PresenceAvatars,
+  type ChipTone,
   type PresenceAvatarUser,
   type PresenceMode,
 } from '@connorhoehn/ui-components/shared';
 import { NewDocumentModal } from '@connorhoehn/ui-components/doc-editor';
-import { colors } from '../../constants/styles';
 import { identityToColor } from '../../utils/identity';
 
 // ---------------------------------------------------------------------------
@@ -85,14 +89,13 @@ function relativeTime(isoString: string): string {
 // Each status maps onto the ui-components semantic tone scale rather than a
 // frozen pastel pair. The scale flips as a UNIT — soft tint + saturated ink in
 // light, dark tint + light ink in dark — so a Draft badge reads correctly on a
-// dark card instead of glowing as a pastel chip. Light-mode hues shift by one
-// step within the same family (amber-100 -> amber-50 and so on), which is the
-// intended cost of making them theme-aware.
-const STATUS_STYLES: Record<string, { bg: string; color: string }> = {
-  draft:    { bg: 'var(--color-warning-bg, #fef3c7)', color: 'var(--color-warning-fg, #92400e)' },
-  review:   { bg: 'var(--color-info-bg, #dbeafe)',    color: 'var(--color-info-fg, #1e40af)' },
-  final:    { bg: 'var(--color-success-bg, #d1fae5)', color: 'var(--color-success-fg, #065f46)' },
-  archived: { bg: 'var(--color-neutral-bg, #f1f5f9)', color: 'var(--color-neutral-fg, #475569)' },
+// dark card instead of glowing as a pastel chip. Chip owns the tint/ink pairing
+// now, so there is no way to set one without the other.
+const STATUS_TONES: Record<string, ChipTone> = {
+  draft: 'warning',
+  review: 'info',
+  final: 'success',
+  archived: 'neutral',
 };
 
 // ---------------------------------------------------------------------------
@@ -100,23 +103,10 @@ const STATUS_STYLES: Record<string, { bg: string; color: string }> = {
 // ---------------------------------------------------------------------------
 
 function StatusBadge({ status }: { status: string }) {
-  const style = STATUS_STYLES[status] ?? STATUS_STYLES.draft;
   return (
-    <span
-      style={{
-        display: 'inline-block',
-        padding: '2px 8px',
-        fontSize: 11,
-        fontWeight: 600,
-        borderRadius: 9999,
-        background: style.bg,
-        color: style.color,
-        textTransform: 'capitalize',
-        lineHeight: '18px',
-      }}
-    >
+    <Chip tone={STATUS_TONES[status] ?? 'warning'} size="sm" className="capitalize">
       {status}
-    </span>
+    </Chip>
   );
 }
 
@@ -190,57 +180,27 @@ export default function DocumentListPage({
   }, [pendingDelete, onDeleteDocument]);
 
   return (
-    <div style={{ padding: '0 16px' }}>
+    <div className="px-4">
       {/* Header — hidden when controlled externally (button in toolbar) */}
       {!hideHeader && (
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          marginBottom: 20,
-        }}
-      >
-        <h1 style={{ margin: 0, fontSize: 22, fontWeight: 700, color: 'var(--color-text-primary, #1e293b)' }}>Documents</h1>
-        <button
-          data-testid="new-document-btn"
-          onClick={() => setShowModal(true)}
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 6,
-            padding: '8px 16px',
-            fontSize: 14,
-            fontWeight: 600,
-            border: 'none',
-            borderRadius: 8,
-            background: '#3b82f6',
-            color: '#ffffff',
-            cursor: 'pointer',
-            fontFamily: 'inherit',
-          }}
-        >
-          <span style={{ fontSize: 16, lineHeight: 1 }}>+</span>
+      <div className="mb-5 flex items-center justify-between">
+        <h1 className="m-0 text-[22px] font-bold text-text-primary">Documents</h1>
+        <Button data-testid="new-document-btn" variant="primary" onClick={() => setShowModal(true)}>
+          <span className="text-[16px] leading-none">+</span>
           New Document
-        </button>
+        </Button>
       </div>
       )}
 
       {/* Document cards */}
       {documents.length === 0 ? (
-        <div
-          data-testid="documents-empty"
-          style={{
-            textAlign: 'center',
-            padding: '48px 16px',
-            color: 'var(--color-text-tertiary, #94a3b8)',
-            fontSize: 15,
-          }}
-        >
-          No documents yet. Create your first document to get started.
-        </div>
+        <EmptyState
+          testId="documents-empty"
+          title="No documents yet"
+          body="Create your first document to get started."
+        />
       ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div className="flex flex-col gap-3">
           {paginatedDocs.map((doc) => {
             const users = presence[doc.id] ?? [];
             const isHovered = hoveredCard === doc.id;
@@ -252,95 +212,49 @@ export default function DocumentListPage({
                 onClick={() => onOpenDocument(doc.id)}
                 onMouseEnter={() => setHoveredCard(doc.id)}
                 onMouseLeave={() => setHoveredCard(null)}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 16,
-                  padding: '14px 16px',
-                  background: 'var(--color-surface, #ffffff)',
-                  border: '1px solid var(--color-border, #e2e8f0)',
-                  borderRadius: 8,
-                  cursor: 'pointer',
-                  position: 'relative',
-                  transition: 'box-shadow 0.15s',
-                  boxShadow: isHovered ? '0 4px 12px rgba(0,0,0,0.08)' : 'none',
-                }}
+                className={[
+                  'relative flex cursor-pointer items-center gap-4 rounded-lg border border-border',
+                  'bg-surface px-4 py-3.5 text-text-primary transition-shadow',
+                  isHovered ? 'shadow-[0_4px_12px_rgba(0,0,0,0.08)]' : 'shadow-none',
+                ].join(' ')}
               >
                 {/* Icon */}
-                <span style={{ fontSize: 24, flexShrink: 0 }}>{doc.icon}</span>
+                <span className="shrink-0 text-[24px]">{doc.icon}</span>
 
                 {/* Left: metadata */}
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 2 }}>
+                <div className="min-w-0 flex-1">
+                  <div className="mb-0.5 flex items-center gap-2">
                     <span
                       data-testid="document-card-title"
-                      style={{
-                        fontSize: 15,
-                        fontWeight: 600,
-                        color: 'var(--color-text-primary, #1e293b)',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap',
-                      }}
+                      className="truncate text-[15px] font-semibold text-text-primary"
                     >
                       {doc.title}
                     </span>
                     <StatusBadge status={doc.status} />
                     {doc.type && (
-                      <span style={{
-                        display: 'inline-block',
-                        padding: '1px 8px',
-                        fontSize: 11,
-                        fontWeight: 600,
-                        borderRadius: 9999,
-                        background: 'var(--color-surface-hover, #f1f5f9)',
-                        color: 'var(--color-text-secondary, #475569)',
-                        whiteSpace: 'nowrap',
-                        flexShrink: 0,
-                      }}>
+                      <Chip tone="neutral" size="sm" className="shrink-0 whitespace-nowrap">
                         {doc.type}
-                      </span>
+                      </Chip>
                     )}
                     {doc.activeCallSessionId && (
-                      <span style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 4,
-                        padding: '2px 8px',
-                        fontSize: 11,
-                        fontWeight: 600,
-                        borderRadius: 9999,
-                        background: 'var(--color-success-bg, #dcfce7)',
-                        color: 'var(--color-success-fg, #166534)',
-                        lineHeight: '18px',
-                      }}>
-                        <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--color-success, #16a34a)', animation: 'pulse 1.5s infinite' }} />
+                      <Chip tone="success" size="sm" dot="pulse" className="shrink-0 whitespace-nowrap">
                         Live Call
-                      </span>
+                      </Chip>
                     )}
                   </div>
                   {doc.description && (
-                    <div
-                      style={{
-                        fontSize: 13,
-                        color: 'var(--color-text-secondary, #64748b)',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap',
-                        marginBottom: 2,
-                      }}
-                    >
+                    <div className="mb-0.5 truncate text-[13px] text-text-secondary">
                       {doc.description}
                     </div>
                   )}
-                  <div style={{ fontSize: 12, color: 'var(--color-text-tertiary, #94a3b8)' }}>
+                  <div className="text-[12px] text-text-tertiary">
                     Updated {relativeTime(doc.updatedAt)}
                   </div>
                 </div>
 
                 {/* Right: presence */}
                 {users.length > 0 && (
-                  <div style={{ flexShrink: 0 }}>
+                  <div className="shrink-0">
                     <PresenceAvatars
                       users={users.map(toPresenceUser)}
                       size={32}
@@ -351,31 +265,16 @@ export default function DocumentListPage({
 
                 {/* Delete button (hover-only) */}
                 {isHovered && (
-                  <button
+                  <IconButton
+                    aria-label="Delete document"
+                    variant="danger"
+                    size="sm"
                     onClick={(e) => handleDelete(e, doc.id, doc.title)}
                     title="Delete document"
-                    style={{
-                      position: 'absolute',
-                      top: 8,
-                      right: 8,
-                      width: 22,
-                      height: 22,
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      border: 'none',
-                      borderRadius: 4,
-                      background: 'var(--color-danger-bg, #fee2e2)',
-                      color: 'var(--color-danger-fg, #dc2626)',
-                      fontSize: 14,
-                      lineHeight: 1,
-                      cursor: 'pointer',
-                      fontFamily: 'inherit',
-                      padding: 0,
-                    }}
+                    className="absolute right-2 top-2"
                   >
                     &#215;
-                  </button>
+                  </IconButton>
                 )}
               </div>
             );
@@ -387,58 +286,32 @@ export default function DocumentListPage({
       {documents.length > DOCS_PER_PAGE && (
         <div
           data-testid="pagination-controls"
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: 12,
-            marginTop: 16,
-            paddingTop: 12,
-            borderTop: `1px solid ${colors.border}`,
-          }}
+          className="mt-4 flex items-center justify-center gap-3 border-t border-border pt-3"
         >
-          <button
+          <Button
             data-testid="pagination-prev"
+            variant="secondary"
+            size="sm"
             disabled={safeCurrentPage <= 1}
             onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-            style={{
-              padding: '6px 14px',
-              fontSize: 13,
-              fontWeight: 600,
-              fontFamily: 'inherit',
-              border: `1px solid ${colors.border}`,
-              borderRadius: 6,
-              background: safeCurrentPage <= 1 ? colors.surfaceInset : colors.surface,
-              color: safeCurrentPage <= 1 ? colors.textDisabled : colors.textSecondary,
-              cursor: safeCurrentPage <= 1 ? 'not-allowed' : 'pointer',
-            }}
           >
             Previous
-          </button>
+          </Button>
           <span
             data-testid="pagination-info"
-            style={{ fontSize: 13, color: colors.textSecondary, fontWeight: 500 }}
+            className="text-[13px] font-medium text-text-secondary"
           >
             Page {safeCurrentPage} of {totalPages}
           </span>
-          <button
+          <Button
             data-testid="pagination-next"
+            variant="secondary"
+            size="sm"
             disabled={safeCurrentPage >= totalPages}
             onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-            style={{
-              padding: '6px 14px',
-              fontSize: 13,
-              fontWeight: 600,
-              fontFamily: 'inherit',
-              border: `1px solid ${colors.border}`,
-              borderRadius: 6,
-              background: safeCurrentPage >= totalPages ? colors.surfaceInset : colors.surface,
-              color: safeCurrentPage >= totalPages ? colors.textDisabled : colors.textSecondary,
-              cursor: safeCurrentPage >= totalPages ? 'not-allowed' : 'pointer',
-            }}
           >
             Next
-          </button>
+          </Button>
         </div>
       )}
 

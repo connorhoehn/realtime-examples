@@ -50,7 +50,7 @@ import { useIsCanvasDocument } from './canvas/useIsCanvasDocument';
 import { AttachmentsPanel } from '@connorhoehn/ui-components/doc-editor';
 import SectionComments from './SectionComments';
 import TableOfContents from './TableOfContents';
-import { Button as UIButton, Banner } from '@connorhoehn/ui-components';
+import { Button as UIButton, Banner, EmptyState } from '@connorhoehn/ui-components';
 import WorkItemsPanel from './WorkItemsPanel';
 import { SuggestionModeProvider } from '../../editor/suggestions/SuggestionModeContext';
 
@@ -1283,7 +1283,7 @@ export default function DocumentEditorPage({
     // an AI prose proposal expressible at all: the marks it stages are the
     // proposal, and without the extension there is nowhere to stage them.
     <SuggestionModeProvider user={{ id: userId, name: displayName }}>
-    <div data-testid="document-editor-page" style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+    <div data-testid="document-editor-page" className="flex flex-col h-full">
       {videoPortal}
       <DocumentHeader
         callVariant={callAffordance.affordance.active
@@ -1347,7 +1347,7 @@ export default function DocumentEditorPage({
           caret gate needs: moving between two sections fires focus on the new
           one, which re-points the gate on its own. */}
       <div
-        style={{ flex: 1, overflow: 'auto', padding: '1rem' }}
+        className="flex-1 overflow-auto p-4"
         onBlurCapture={(e) => {
           const next = e.relatedTarget as Node | null;
           if (!next || !e.currentTarget.contains(next)) cursorGate.blurSection();
@@ -1369,34 +1369,12 @@ export default function DocumentEditorPage({
 
         {/* Show demo loader when document is empty */}
         {isEmpty && (
-          <div style={{
-            textAlign: 'center',
-            padding: '3rem 1rem',
-            color: 'var(--color-text-secondary, #6b7280)',
-          }}>
-            <p style={{ fontSize: '1.125rem', marginBottom: '1rem' }}>
-              No document content yet.
-            </p>
-            <button
-              onClick={handleLoadDemo}
-              style={{
-                padding: '0.625rem 1.5rem',
-                fontSize: '0.9375rem',
-                fontWeight: 600,
-                border: 'none',
-                borderRadius: 8,
-                background: '#3b82f6',
-                color: '#ffffff',
-                cursor: 'pointer',
-                fontFamily: 'inherit',
-              }}
-            >
-              Load Demo Document
-            </button>
-            <p style={{ fontSize: '0.8125rem', marginTop: '0.75rem', color: 'var(--color-text-tertiary, #94a3b8)' }}>
-              Loads a sample Q2 Sprint Planning document with tasks, decisions, and notes.
-            </p>
-          </div>
+          <EmptyState
+            title="No document content yet."
+            body="Loads a sample Q2 Sprint Planning document with tasks, decisions, and notes."
+            actionLabel="Load Demo Document"
+            onAction={handleLoadDemo}
+          />
         )}
 
         {/* The canvas: one continuous page, in place of the section list.

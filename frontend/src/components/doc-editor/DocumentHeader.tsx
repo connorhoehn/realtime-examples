@@ -3,7 +3,7 @@
 // Header bar with title, status, mode selector, participants, and export menu.
 
 import { useState } from 'react';
-import { Banner, Button, ConfirmDialog, StatusPill } from '@connorhoehn/ui-components';
+import { Banner, Button, Chip, ConfirmDialog, IconButton, StatusPill } from '@connorhoehn/ui-components';
 import type { ViewMode, DocumentMeta, Participant } from '../../types/document';
 import type {
   DocumentLifecycleStatus,
@@ -141,36 +141,41 @@ interface DocumentHeaderProps {
   onDismissShareStatus?: () => void;
 }
 
-const headerStyle: React.CSSProperties = {
-  display: 'flex',
-  flexDirection: 'column',
-  padding: '0.5rem 1rem',
-  background: 'var(--color-surface, #fff)',
-  borderBottom: '1px solid var(--color-border, #e5e7eb)',
-  flexShrink: 0,
-  gap: 6,
-  position: 'sticky',
-  top: 53,
-  zIndex: 34,
-};
+// ---------------------------------------------------------------------------
+// Class recipes
+//
+// These were inline style objects until they were de-inlined. Everything here
+// is a ui-components token utility, so the header follows the theme in light,
+// dark and the default "system" setting; each background carries its paired
+// ink. `top-[53px]` is the app-shell header height, matching the old `top: 53`.
+// ---------------------------------------------------------------------------
 
-const centerStyle: React.CSSProperties = {
-  display: 'flex',
-  gap: 4,
-};
+const HEADER_CLASS =
+  'sticky top-[53px] z-[34] flex shrink-0 flex-col gap-1.5 border-b border-border ' +
+  'bg-surface px-4 py-2 text-text-primary';
 
-const titleInput: React.CSSProperties = {
-  fontSize: 16,
-  fontWeight: 600,
-  border: '1px solid transparent',
-  borderRadius: 4,
-  padding: '4px 8px',
-  outline: 'none',
-  background: 'transparent',
-  fontFamily: 'inherit',
-  minWidth: 180,
-  color: 'var(--color-text-primary, #111827)',
-};
+const TITLE_INPUT_CLASS =
+  'min-w-[180px] rounded-[4px] border border-transparent bg-transparent px-2 py-1 ' +
+  'font-[inherit] text-[16px] font-semibold text-text-primary outline-none ' +
+  'focus:border-primary';
+
+/** Muted one-liners sitting beside the title (auto-save note, last-edited). */
+const HEADER_NOTE_CLASS = 'text-[11px] text-text-tertiary';
+
+const DROPDOWN_CLASS =
+  'absolute right-0 top-full z-50 mt-1 min-w-[160px] overflow-hidden rounded-[6px] ' +
+  'border border-border bg-surface text-text-primary shadow-[0_4px_12px_rgba(0,0,0,0.1)]';
+
+const DROPDOWN_ITEM_CLASS =
+  'block w-full cursor-pointer border-none bg-transparent px-3.5 py-2 text-left ' +
+  'font-[inherit] text-[13px] text-text-primary hover:bg-surface-hover';
+
+/** Clear Document. Red is reserved for "content is about to be gone". */
+const DROPDOWN_DANGER_ITEM_CLASS =
+  'block w-full cursor-pointer border-none bg-transparent px-3.5 py-2 text-left ' +
+  'font-[inherit] text-[13px] text-danger-fg hover:bg-danger-bg';
+
+const DROPDOWN_SEPARATOR_CLASS = 'my-1 border-t border-border-subtle';
 
 // `statusBadge` used to live here, mapping the Y.Doc's draft/review/final onto
 // pill colours. It is gone with the CRDT status itself: the header renders the
@@ -183,56 +188,18 @@ const modeLabels: { mode: ViewMode; label: string }[] = [
   { mode: 'reader', label: 'Read' },
 ];
 
-const modeBtnStyle = (active: boolean): React.CSSProperties => ({
-  padding: '6px 14px',
-  fontSize: 13,
-  fontWeight: 600,
-  border: '1px solid var(--color-border-field, #d1d5db)',
-  borderRadius: 6,
-  cursor: 'pointer',
-  background: active ? '#3b82f6' : 'var(--color-surface, #fff)',
-  color: active ? '#fff' : 'var(--color-text-primary, #374151)',
-  fontFamily: 'inherit',
-});
-
-const exportBtnStyle: React.CSSProperties = {
-  padding: '6px 12px',
-  fontSize: 13,
-  fontWeight: 500,
-  border: '1px solid var(--color-border-field, #d1d5db)',
-  borderRadius: 6,
-  background: 'var(--color-surface, #fff)',
-  color: 'var(--color-text-primary, #374151)',
-  cursor: 'pointer',
-  fontFamily: 'inherit',
-  position: 'relative',
-};
-
-const dropdownStyle: React.CSSProperties = {
-  position: 'absolute',
-  top: '100%',
-  right: 0,
-  marginTop: 4,
-  background: 'var(--color-surface, #fff)',
-  border: '1px solid var(--color-border, #e5e7eb)',
-  borderRadius: 6,
-  boxShadow: '0 4px 12px rgba(0,0,0,0.1)',
-  zIndex: 50,
-  minWidth: 140,
-  overflow: 'hidden',
-};
-
-const dropdownItem: React.CSSProperties = {
-  display: 'block',
-  width: '100%',
-  padding: '8px 14px',
-  fontSize: 13,
-  border: 'none',
-  background: 'transparent',
-  color: 'var(--color-text-primary, #374151)',
-  textAlign: 'left',
-  cursor: 'pointer',
-  fontFamily: 'inherit',
+/**
+ * Tone classes for the call control.
+ *
+ * `active` and `available` are the two states the old boolean could not tell
+ * apart. Each is a bg/ink/border triple from one token family, so neither
+ * inverts in dark mode.
+ */
+const CALL_VARIANT_CLASS: Record<'idle' | 'available' | 'active', string> = {
+  active: 'bg-success-bg text-success-fg border-success-border',
+  // Offered, not running — reads as available rather than dead.
+  available: 'bg-info-bg text-info-fg border-info-border',
+  idle: '',
 };
 
 // ---------------------------------------------------------------------------
@@ -417,31 +384,28 @@ export default function DocumentHeader({
   return (
     // testid: e2e/app-chrome-contrast.spec.ts uses this to prove the editor
     // really rendered before it makes any claim about the editor's theming.
-    <header data-testid="document-header" style={headerStyle}>
+    <header data-testid="document-header" className={HEADER_CLASS}>
       {/* Row 1: breadcrumb + title + status + participants */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-[10px]">
           {onBack && (
-            <button onClick={onBack} style={{
-              background: 'none', border: 'none', color: '#3b82f6',
-              cursor: 'pointer', fontSize: 13, padding: '2px 0',
-              display: 'flex', alignItems: 'center', gap: 4,
-              fontFamily: 'inherit',
-            }}>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={onBack}
+              className="border-none px-0 py-0.5 text-[13px] font-normal text-primary"
+            >
               &larr; Documents
-            </button>
+            </Button>
           )}
+          {/* The focus ring is `focus:border-primary` rather than the pair of
+              onFocus/onBlur handlers that used to poke `style.borderColor`
+              directly — a hardcoded #3b82f6 that could not follow the theme. */}
           <input
-            style={titleInput}
+            className={TITLE_INPUT_CLASS}
             value={meta.title}
             placeholder="Untitled document"
             onChange={(e) => onUpdateMeta({ title: e.target.value })}
-            onFocus={(e) => {
-              (e.target as HTMLInputElement).style.borderColor = '#3b82f6';
-            }}
-            onBlur={(e) => {
-              (e.target as HTMLInputElement).style.borderColor = 'transparent';
-            }}
           />
           {/* ONE status, and it is the server's.
 
@@ -473,12 +437,12 @@ export default function DocumentHeader({
             </span>
           )}
           {mode === 'editor' && (
-            <span style={{ fontSize: 11, color: 'var(--color-text-tertiary, #94a3b8)', fontStyle: 'italic' }}>
+            <span className={`${HEADER_NOTE_CLASS} italic`}>
               Auto-saved
             </span>
           )}
           {meta.updatedAt && (
-            <span style={{ fontSize: 11, color: 'var(--color-text-tertiary, #94a3b8)' }}>
+            <span className={HEADER_NOTE_CLASS}>
               Last edited {(() => {
                 const diff = Date.now() - new Date(meta.updatedAt).getTime();
                 const mins = Math.floor(diff / 60000);
@@ -491,22 +455,18 @@ export default function DocumentHeader({
             </span>
           )}
           {commentCount != null && commentCount > 0 && (
-            <span style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 4,
-              fontSize: 11,
-              fontWeight: 600,
-              padding: '2px 10px',
-              borderRadius: 9999,
-              background: 'var(--color-surface-hover, #f3f4f6)',
-              color: 'var(--color-text-secondary, #6b7280)',
-            }}>
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-              </svg>
+            <Chip
+              tone="neutral"
+              size="sm"
+              className="rounded-full px-2.5"
+              icon={
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                </svg>
+              }
+            >
               {commentCount}
-            </span>
+            </Chip>
           )}
         </div>
         {participants.length > 0 && (
@@ -515,26 +475,26 @@ export default function DocumentHeader({
       </div>
 
       {/* Row 2: mode selector + actions */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 4 }}>
-        <div style={centerStyle}>
+      <div className="flex flex-wrap items-center justify-between gap-1">
+        <div className="flex gap-1">
           {modeLabels.map(({ mode: m, label }) => (
-            <button
+            <Button
               key={m}
-              type="button"
+              size="sm"
+              variant={mode === m ? 'primary' : 'secondary'}
               data-testid={`mode-btn-${m}`}
-              style={modeBtnStyle(mode === m)}
               onClick={() => onModeChange(m)}
             >
               {label}
-            </button>
+            </Button>
           ))}
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div className="flex items-center gap-2">
 
           {/* My Items — always visible */}
-          <button type="button" style={exportBtnStyle} onClick={onToggleMyItems}>
+          <Button variant="secondary" size="sm" onClick={onToggleMyItems}>
             My Items{myItemCount ? ` (${myItemCount})` : ''}
-          </button>
+          </Button>
 
           {/* Share into the room's feed.
 
@@ -550,11 +510,11 @@ export default function DocumentHeader({
               alone doesn't say where the page is about to be posted, and the
               room is the whole point of the action. */}
           {onShareToRoom && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <button
-                type="button"
+            <div className="flex items-center gap-1.5">
+              <Button
+                variant="secondary"
+                size="sm"
                 data-testid="share-to-room-btn"
-                style={{ ...exportBtnStyle, opacity: sharingToRoom ? 0.6 : 1, cursor: sharingToRoom ? 'default' : 'pointer' }}
                 disabled={sharingToRoom}
                 onClick={onShareToRoom}
                 title={shareRoomName ? `Post a link to this document in ${shareRoomName}` : 'Post a link to this document in the room'}
@@ -563,35 +523,27 @@ export default function DocumentHeader({
                     the ref stops a double post, but only the label stops the
                     user believing the first click missed. */}
                 {sharingToRoom ? 'Sharing…' : `Share to #${shareRoomName ?? 'room'}`}
-              </button>
+              </Button>
               {shareStatus && (
                 <span
                   role="status"
                   data-testid="share-to-room-status"
                   data-tone={shareStatus.tone}
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 4,
-                    fontSize: 12,
-                    color: shareStatus.tone === 'error'
-                      ? 'var(--color-danger-fg, #dc2626)'
-                      : 'var(--color-success-fg, #166534)',
-                  }}
+                  className={`inline-flex items-center gap-1 text-[12px] ${
+                    shareStatus.tone === 'error' ? 'text-danger-fg' : 'text-success-fg'
+                  }`}
                 >
                   {shareStatus.text}
                   {shareStatus.tone === 'error' && onDismissShareStatus && (
-                    <button
-                      type="button"
+                    <IconButton
                       aria-label="Dismiss share error"
+                      variant="ghost"
+                      size="sm"
                       onClick={onDismissShareStatus}
-                      style={{
-                        border: 'none', background: 'transparent', cursor: 'pointer',
-                        color: 'inherit', fontSize: 12, padding: 0, fontFamily: 'inherit',
-                      }}
+                      className="border-none p-0 text-[12px] text-current"
                     >
                       ✕
-                    </button>
+                    </IconButton>
                   )}
                 </span>
               )}
@@ -606,25 +558,18 @@ export default function DocumentHeader({
             // Default from the legacy boolean so callers that pass only
             // `isCallActive` are byte-identical to before.
             const variant = callVariant ?? (isCallActive ? 'active' : 'idle');
-            const tone =
-              variant === 'active'
-                ? { background: 'var(--color-success-bg, #dcfce7)', color: 'var(--color-success-fg, #166534)', border: '1px solid var(--color-success-border, #86efac)' }
-                : variant === 'available'
-                  // Offered, not running — reads as available rather than dead,
-                  // which is the state the boolean could never express.
-                  ? { background: 'var(--color-info-bg, #eff6ff)', color: 'var(--color-info-fg, #1d4ed8)', border: '1px solid var(--color-info-border, #bfdbfe)' }
-                  : {};
             return (
-              <button
-                type="button"
-                style={{ ...exportBtnStyle, ...tone }}
+              <Button
+                variant="secondary"
+                size="sm"
+                className={CALL_VARIANT_CLASS[variant]}
                 onClick={onToggleVideoCall}
                 aria-pressed={variant === 'active'}
                 data-call-variant={variant}
                 data-testid="doc-call-button"
               >
                 {callLabel ?? (variant === 'active' ? 'In Call' : 'Call')}
-              </button>
+              </Button>
             );
           })()}
 
@@ -688,51 +633,48 @@ export default function DocumentHeader({
           )}
 
           {/* ⋯ More — secondary actions + export */}
-          <div style={{ position: 'relative' }}>
-            <button
-              type="button"
-              style={{ ...exportBtnStyle, letterSpacing: 1 }}
+          {/* Hand-rolled rather than ui-components' DropdownMenu: every item
+              here is addressed by `data-testid` from a unit or e2e spec, and
+              DropdownMenuItem carries only a label, so the library component
+              cannot express these. De-inlined instead; the hover paint that
+              used to be onMouseEnter/onMouseLeave writing a hardcoded #f3f4f6
+              is now `hover:bg-surface-hover`, which follows the theme. */}
+          <div className="relative">
+            <Button
+              variant="secondary"
+              size="sm"
+              className="tracking-wide"
               onClick={() => setShowMore((v) => !v)}
               title="More actions"
             >
               ⋯
-            </button>
+            </Button>
             {showMore && (
-              <div style={{ ...dropdownStyle, right: 0, minWidth: 160 }}>
-                <button type="button" style={dropdownItem} onClick={() => { onToggleHistory(); setShowMore(false); }}
-                  onMouseEnter={(e) => { (e.target as HTMLElement).style.background = '#f3f4f6'; }}
-                  onMouseLeave={(e) => { (e.target as HTMLElement).style.background = 'transparent'; }}
-                >
+              <div className={DROPDOWN_CLASS}>
+                <button type="button" className={DROPDOWN_ITEM_CLASS} onClick={() => { onToggleHistory(); setShowMore(false); }}>
                   History
                 </button>
                 {onToggleVideoHistory && (pastCallsCount ?? 0) > 0 && (
-                  <button type="button" style={dropdownItem} onClick={() => { onToggleVideoHistory(); setShowMore(false); }}
-                    onMouseEnter={(e) => { (e.target as HTMLElement).style.background = '#f3f4f6'; }}
-                    onMouseLeave={(e) => { (e.target as HTMLElement).style.background = 'transparent'; }}
-                  >
+                  <button type="button" className={DROPDOWN_ITEM_CLASS} onClick={() => { onToggleVideoHistory(); setShowMore(false); }}>
                     Past Calls ({pastCallsCount})
                   </button>
                 )}
-                <div style={{ borderTop: '1px solid var(--color-border-subtle, #f1f5f9)', margin: '4px 0' }} />
+                <div className={DROPDOWN_SEPARATOR_CLASS} />
                 {(['markdown', 'pdf', 'json'] as const).map((fmt) => (
                   <button
                     key={fmt}
                     type="button"
-                    style={dropdownItem}
+                    className={DROPDOWN_ITEM_CLASS}
                     onClick={() => { onExport(fmt); setShowMore(false); }}
-                    onMouseEnter={(e) => { (e.target as HTMLElement).style.background = '#f3f4f6'; }}
-                    onMouseLeave={(e) => { (e.target as HTMLElement).style.background = 'transparent'; }}
                   >
                     Export {fmt.charAt(0).toUpperCase() + fmt.slice(1)}
                   </button>
                 ))}
-                <div style={{ borderTop: '1px solid var(--color-border-subtle, #f1f5f9)', margin: '4px 0' }} />
+                <div className={DROPDOWN_SEPARATOR_CLASS} />
                 <button type="button"
-                  style={{ ...dropdownItem, color: 'var(--color-danger-fg, #dc2626)' }}
+                  className={DROPDOWN_DANGER_ITEM_CLASS}
                   data-testid="clear-document-btn"
                   onClick={() => { setShowMore(false); setConfirmClear(true); }}
-                  onMouseEnter={(e) => { (e.target as HTMLElement).style.background = '#fff5f5'; }}
-                  onMouseLeave={(e) => { (e.target as HTMLElement).style.background = 'transparent'; }}
                 >
                   Clear Document
                 </button>
