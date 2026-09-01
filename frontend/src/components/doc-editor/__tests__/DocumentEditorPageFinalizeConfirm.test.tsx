@@ -1,14 +1,28 @@
-// Pins the ask in front of Finalize.
+// Pins that document status has LEFT the Y.Doc.
 //
-// Finalize takes editing away from EVERY person in the document at once, so
-// the thing worth guarding is that the confirm step still exists and still
-// gates both effects — the status write and the activity event. A version of
-// this page that finalizes on click would pass every other test in this
-// directory. Everything the editor talks to is stubbed; the only behaviour
-// under test is the header button → dialog → updateMeta path.
+// WHAT THIS FILE USED TO ASSERT, AND WHY IT CHANGED
+// -------------------------------------------------
+// It used to pin the ask in front of the header's CRDT "Finalize": click the
+// button, get a dialog, and on confirm `updateMeta({ status: 'final' })` plus
+// a `doc.finalize` activity event. Every one of those assertions was correct
+// about the code and wrong about the world. `updateMeta` writes over
+// `crdt:update`, which has no authorization hook at all, so "finalized" was a
+// value the client set on itself and any other connected client could set
+// back. The confirm dialog guarded a lock that did not lock.
+//
+// `finalized` is now a real terminal state on the server, reached by an
+// owner-only `finalize` transition out of `approved`. Status is read from the
+// lifecycle API and written only by that transition. So the assertions here
+// are inverted: what used to be the expected behaviour is now the regression.
+//
+// The confirmation did not disappear with the button — it moved to where the
+// real transition is, and got stronger, because the real one cannot be undone.
+// See DocumentHeaderFinalize.test.tsx for the ask, and platform-api's
+// routes/__tests__/documentLifecycle.test.ts for the authorization that makes
+// the button meaningful rather than decorative.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, cleanup } from '@testing-library/react';
+import { render, screen, cleanup } from '@testing-library/react';
 
 import type { ActiveSessionApi } from '../../../contexts/activeSession';
 import type { DocumentMeta } from '../../../types/document';
@@ -29,8 +43,6 @@ vi.mock('../../../providers/HangoutDomainProvider', () => ({
 
 const updateMeta = vi.fn();
 
-// The doc's meta is what the dialog has to name, so it is the one stub the
-// tests reach back into.
 let docMeta: DocumentMeta | null = null;
 
 vi.mock('../../../hooks/useCollaborativeDoc', () => ({
@@ -152,10 +164,12 @@ function renderPage() {
   );
 }
 
-const finalizeBtn = () => screen.getByRole('button', { name: 'Finalize' });
-const dialog = () => screen.queryByRole('dialog');
-const confirmBtn = () => screen.getByTestId('confirm-dialog-confirm');
-const cancelBtn = () => screen.getByTestId('confirm-dialog-cancel');
+/** Every call `updateMeta` received that tried to set a status. */
+function statusWrites(): unknown[] {
+  return updateMeta.mock.calls
+    .map(([patch]) => patch as Record<string, unknown> | undefined)
+    .filter((patch) => patch != null && 'status' in patch);
+}
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -164,73 +178,52 @@ beforeEach(() => {
 });
 afterEach(() => cleanup());
 
-describe('finalizing a document', () => {
-  it('asks nothing until Finalize is clicked', () => {
+describe('the CRDT finalize path is gone, not hidden', () => {
+  it('offers no Finalize control in the header', () => {
     renderPage();
-    expect(dialog()).toBeNull();
-    expect(updateMeta).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'Finalize' })).toBeNull();
   });
 
-  it('names the document and says what everyone loses', () => {
+  it('offers no Unlock control either, on a document the Y.Doc calls final', () => {
+    // The old header swapped Finalize for Unlock on `meta.status === 'final'`.
+    // Neither exists now: `finalized` is terminal and has no unlock, and
+    // reopening an `approved` document is the server's `reopen` action, which
+    // arrives in availableActions like everything else.
+    docMeta = meta({ status: 'final' });
     renderPage();
-    fireEvent.click(finalizeBtn());
-
-    expect(dialog()).toHaveTextContent(/Q3 Launch Plan/);
-    expect(dialog()).toHaveTextContent(/read-only for everyone in it, not just you/i);
-    // The reversal exists and the dialog has to say so — it is the difference
-    // between this and the two destructive asks.
-    expect(dialog()).toHaveTextContent(/Unlock/);
+    expect(screen.queryByRole('button', { name: 'Unlock' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Finalize' })).toBeNull();
   });
 
-  it('labels the confirm control with the verb, never "OK"', () => {
+  it('renders no dialog on mount', () => {
     renderPage();
-    fireEvent.click(finalizeBtn());
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+});
 
-    // Two "Finalize" buttons now exist (header + dialog); assert on the one in
-    // the dialog specifically.
-    expect(confirmBtn()).toHaveTextContent(/^Finalize$/);
-    expect(confirmBtn()).not.toHaveTextContent(/^OK$/i);
+describe('status is never written into the Y.Doc', () => {
+  // The load-bearing assertion of this whole change. `updateMeta` still
+  // exists and is still used for the title — what must never happen again is
+  // a `status` key going through it, because that write has no authorization.
+
+  it('writes no status on render', () => {
+    renderPage();
+    expect(statusWrites()).toEqual([]);
   });
 
-  it('does not put focus on the confirm control', () => {
+  it('writes no status for a document the Y.Doc already calls final', () => {
+    docMeta = meta({ status: 'final' });
     renderPage();
-    fireEvent.click(finalizeBtn());
-
-    expect(document.activeElement).not.toBe(confirmBtn());
-    expect(document.activeElement).toBe(cancelBtn());
+    expect(statusWrites()).toEqual([]);
   });
 
-  it('confirming does exactly what the old prompt did', () => {
+  it('never writes the legacy value specifically', () => {
     renderPage();
-    fireEvent.click(finalizeBtn());
-    fireEvent.click(confirmBtn());
-
-    expect(updateMeta).toHaveBeenCalledTimes(1);
-    expect(updateMeta).toHaveBeenCalledWith({ status: 'final' });
-    expect(activityPublish).toHaveBeenCalledWith('doc.finalize', {
-      documentId: 'doc-1',
-      documentTitle: 'Q3 Launch Plan',
-    });
-    expect(dialog()).toBeNull();
-  });
-
-  it('cancelling leaves the document editable', () => {
-    renderPage();
-    fireEvent.click(finalizeBtn());
-    fireEvent.click(cancelBtn());
-
-    expect(updateMeta).not.toHaveBeenCalled();
-    expect(activityPublish).not.toHaveBeenCalledWith('doc.finalize', expect.anything());
-    expect(dialog()).toBeNull();
-    // Still offered, not consumed.
-    expect(finalizeBtn()).toBeInTheDocument();
-  });
-
-  it('falls back to a placeholder rather than naming nothing', () => {
-    docMeta = meta({ title: '' });
-    renderPage();
-    fireEvent.click(finalizeBtn());
-
-    expect(dialog()).toHaveTextContent(/Untitled document/);
+    expect(updateMeta).not.toHaveBeenCalledWith(
+      expect.objectContaining({ status: 'final' }),
+    );
+    expect(updateMeta).not.toHaveBeenCalledWith(
+      expect.objectContaining({ status: 'draft' }),
+    );
   });
 });

@@ -16,6 +16,7 @@ import { renderHook, act, waitFor } from '@testing-library/react';
 import {
   useDocumentLifecycle,
   classifyFailure,
+  legacyFinalClaim,
   type DocumentLifecycleView,
   type LifecycleAction,
 } from '../useDocumentLifecycle';
@@ -402,5 +403,98 @@ describe('classifyFailure — code beats prose', () => {
   it('a code never turns a 403 into something softer', () => {
     expect(classifyFailure(403, 'No established owner.', 'owner_not_established').kind)
       .toBe('forbidden');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The terminal state, and the pre-lifecycle 'final' claim
+// ---------------------------------------------------------------------------
+
+describe('legacyFinalClaim — reconciling the old CRDT status', () => {
+  // The case that actually exists in live data: the Y.Doc says 'final' because
+  // the old Finalize button wrote it there, and the server has no record of any
+  // transition on that document. Nothing migrates it, because nothing can — the
+  // value never left the Y.Doc, so no server-side query can even find it. What
+  // must NOT happen is either half of the silent option: treating the claim as
+  // a status, or dropping it without a word.
+
+  it('reports a claim when the Y.Doc says final and the server has no row', () => {
+    const claim = legacyFinalClaim('final', view({ implicit: true, status: 'draft' }));
+    expect(claim).toEqual({ unreconciled: true, serverStatus: 'draft' });
+  });
+
+  it('does NOT treat the claim as a status', () => {
+    // The whole point: 'final' is reported as unreconciled, not as 'finalized'.
+    const claim = legacyFinalClaim('final', view({ implicit: true, status: 'draft' }));
+    expect(claim!.serverStatus).toBe('draft');
+    expect(claim!.serverStatus).not.toBe('finalized');
+  });
+
+  it('says nothing once the document has a real lifecycle row', () => {
+    // A stale CRDT string on a document the server has an opinion about is not
+    // worth a word of UI — the server's answer is simply the answer.
+    expect(legacyFinalClaim('final', view({ implicit: false, status: 'approved' }))).toBeNull();
+    expect(legacyFinalClaim('final', view({ implicit: false, status: 'finalized' }))).toBeNull();
+  });
+
+  it('says nothing for a document that was never marked final', () => {
+    expect(legacyFinalClaim('draft', view({ implicit: true }))).toBeNull();
+    expect(legacyFinalClaim(undefined, view({ implicit: true }))).toBeNull();
+    expect(legacyFinalClaim(null, view({ implicit: true }))).toBeNull();
+  });
+
+  it('says nothing before the server has answered at all', () => {
+    // No lifecycle yet is "we do not know", not "the server disagrees".
+    expect(legacyFinalClaim('final', null)).toBeNull();
+  });
+});
+
+describe('useDocumentLifecycle — terminal and legacy plumbing', () => {
+  it('flags a finalized document as terminal', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () =>
+      getResponse([], view({ status: 'finalized' })),
+    ));
+    const { result } = renderLifecycle();
+    await waitFor(() => expect(result.current.status).toBe('finalized'));
+    expect(result.current.terminal).toBe(true);
+    expect(result.current.availableActions).toEqual([]);
+  });
+
+  it('does not flag an approved document as terminal', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () =>
+      getResponse(['reopen', 'finalize'], view({ status: 'approved' })),
+    ));
+    const { result } = renderLifecycle();
+    await waitFor(() => expect(result.current.status).toBe('approved'));
+    expect(result.current.terminal).toBe(false);
+  });
+
+  it('surfaces the legacy claim through the hook', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () =>
+      getResponse([], view({ implicit: true, status: 'draft' })),
+    ));
+    const { result } = renderHook(() =>
+      useDocumentLifecycle({
+        documentId: DOC_ID,
+        idToken: 'tok',
+        legacyCrdtStatus: 'final',
+      }),
+    );
+    await waitFor(() => expect(result.current.lifecycle).not.toBeNull());
+    expect(result.current.legacyClaim).toEqual({
+      unreconciled: true,
+      serverStatus: 'draft',
+    });
+    // And the status the app renders is the SERVER's, not the claim.
+    expect(result.current.status).toBe('draft');
+  });
+
+  it('has no claim when the page passes no CRDT status', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () =>
+      getResponse([], view({ implicit: true, status: 'draft' })),
+    ));
+    const { result } = renderLifecycle();
+    await waitFor(() => expect(result.current.lifecycle).not.toBeNull());
+    expect(result.current.legacyClaim).toBeNull();
   });
 });

@@ -8,9 +8,15 @@
 // Why this exists: the app's document status was, until now, a CRDT metadata
 // field ("status: final") that any connected client could flip, because
 // `crdt:update` has no authorization hook. platform-api owns a real state
-// machine — draft -> in_review -> {changes_requested, approved} — with role
-// gating (owner vs designated reviewer) and a compare-and-swap write. This
-// hook is the frontend's door to it.
+// machine — draft -> in_review -> {changes_requested, approved} -> finalized —
+// with role gating (owner vs designated reviewer) and a compare-and-swap
+// write. This hook is the frontend's door to it, and as of the `finalized`
+// work it is the ONLY source of document status: the Y.Doc `meta.status` field
+// is no longer read for status anywhere, and no longer written at all.
+//
+// The one thing the Y.Doc is still consulted for is `legacyCrdtStatus` — see
+// `legacyFinalClaim` at the bottom of this file for what that is and why it is
+// a claim to be resolved rather than a status to be trusted.
 //
 // Two contract facts worth knowing before reading further:
 //
@@ -39,7 +45,9 @@ export type DocumentLifecycleStatus =
   | 'draft'
   | 'in_review'
   | 'changes_requested'
-  | 'approved';
+  | 'approved'
+  /** Terminal. Nothing leaves this state and no role can lift it. */
+  | 'finalized';
 
 export type LifecycleAction =
   | 'submit_for_review'
@@ -47,7 +55,27 @@ export type LifecycleAction =
   | 'approve'
   | 'request_changes'
   | 'revise'
-  | 'reopen';
+  | 'reopen'
+  /** approved -> finalized. Owner-only, irreversible, all reviews satisfied. */
+  | 'finalize';
+
+/**
+ * States with no way out.
+ *
+ * This is presentation only — the server never offers an action from a
+ * terminal state, so nothing here gates anything. It exists so the UI can say
+ * "this is permanent" instead of rendering an empty toolbar and leaving the
+ * reader to infer it from an absence.
+ */
+export const TERMINAL_LIFECYCLE_STATUSES: readonly DocumentLifecycleStatus[] = [
+  'finalized',
+];
+
+export function isTerminalLifecycleStatus(
+  status: DocumentLifecycleStatus | null | undefined,
+): boolean {
+  return !!status && TERMINAL_LIFECYCLE_STATUSES.includes(status);
+}
 
 export interface LifecycleHistoryEntry {
   from: DocumentLifecycleStatus;
@@ -231,9 +259,79 @@ async function readServerError(res: Response): Promise<{ message: string; code: 
 // Hook
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// The legacy CRDT `status: 'final'` claim
+// ---------------------------------------------------------------------------
+
+/**
+ * What a pre-lifecycle "final" document looks like once the server owns status.
+ *
+ * Migration in one sentence: nothing is migrated automatically, because
+ * nothing CAN be — and the documents affected are reported as carrying an
+ * unverified claim rather than silently treated as either finalized or normal.
+ *
+ * Why no batch migration exists
+ * -----------------------------
+ * The old Finalize wrote `status: 'final'` into the Y.Doc's meta map. That
+ * value lives only inside the CRDT document; it was never mirrored anywhere
+ * the server reads. The `crdt-documents` row carries its own `status` column,
+ * but that column is written by the metadata API on a fixed vocabulary and is
+ * never fed from the Y.Doc meta map — verified against the live store, where
+ * every row reads 'draft' despite Finalize having shipped for months. So there
+ * is no server-side query that can even enumerate the affected documents, let
+ * alone transition them. A migration job would have to load and parse every
+ * Y.Doc, and it still could not answer the question that actually matters:
+ * who approved it, and when.
+ *
+ * What happens to such a document instead
+ * ---------------------------------------
+ * The server has no lifecycle row for it, so it reports `implicit: true` and
+ * status `draft` — and that is the answer the app now shows. The document is
+ * editable again. The CRDT 'final' is NOT honoured, because honouring it would
+ * mean the server taking a client-asserted value as terminal state, which is
+ * precisely the hole this whole change closes.
+ *
+ * That is a real downgrade for whoever finalized it, so it is surfaced rather
+ * than performed quietly: while the claim and the server disagree, the header
+ * says so in words and points at the path to make it true. There is
+ * deliberately NO "adopt this claim" endpoint — a one-call route from a CRDT
+ * string to a terminal server state is the original bug wearing a REST
+ * endpoint. The way to finalize such a document is the ordinary one: own it,
+ * submit it, have a reviewer approve it, then finalize.
+ */
+export interface LegacyFinalClaim {
+  /** The Y.Doc said 'final'; the server has no record of any transition. */
+  unreconciled: true;
+  /** What the server actually reports for this document. */
+  serverStatus: DocumentLifecycleStatus;
+}
+
+/**
+ * Reconcile the Y.Doc's legacy status against the server's.
+ *
+ * Returns a claim ONLY in the exact case that needs explaining: the CRDT says
+ * 'final' and the server has never recorded a transition (`implicit`). Once a
+ * document has any lifecycle row at all, the server's answer is simply the
+ * answer and the stale CRDT string is not worth a word of UI.
+ */
+export function legacyFinalClaim(
+  legacyCrdtStatus: string | null | undefined,
+  lifecycle: DocumentLifecycleView | null,
+): LegacyFinalClaim | null {
+  if (legacyCrdtStatus !== 'final') return null;
+  if (!lifecycle || !lifecycle.implicit) return null;
+  return { unreconciled: true, serverStatus: lifecycle.status };
+}
+
 export interface UseDocumentLifecycleOptions {
   documentId: string | null | undefined;
   idToken: string | null;
+  /**
+   * The Y.Doc's `meta.status`, passed in ONLY so the pre-lifecycle 'final'
+   * claim can be reported. It is never treated as a status and never written
+   * back. Omit it and the claim is simply never reported.
+   */
+  legacyCrdtStatus?: string | null;
 }
 
 export interface UseDocumentLifecycleReturn {
@@ -241,6 +339,17 @@ export interface UseDocumentLifecycleReturn {
   lifecycle: DocumentLifecycleView | null;
   /** Current state, defaulting to 'draft' before the first load. */
   status: DocumentLifecycleStatus;
+  /**
+   * True when the document is in a state nothing leaves. Equivalent to
+   * `availableActions` being empty for EVERY user rather than just this one,
+   * which is why it is derived from the status and not from the empty array.
+   */
+  terminal: boolean;
+  /**
+   * Set only for a document the old CRDT Finalize marked 'final' that has
+   * never had a server transition. See `LegacyFinalClaim`.
+   */
+  legacyClaim: LegacyFinalClaim | null;
   /** Actions the SERVER says this caller may take right now. */
   availableActions: LifecycleAction[];
   can: (action: LifecycleAction) => boolean;
@@ -264,7 +373,7 @@ export interface UseDocumentLifecycleReturn {
 export function useDocumentLifecycle(
   options: UseDocumentLifecycleOptions,
 ): UseDocumentLifecycleReturn {
-  const { documentId, idToken } = options;
+  const { documentId, idToken, legacyCrdtStatus } = options;
 
   const [lifecycle, setLifecycle] = useState<DocumentLifecycleView | null>(null);
   const [availableActions, setAvailableActions] = useState<LifecycleAction[]>([]);
@@ -437,11 +546,18 @@ export function useDocumentLifecycle(
   );
 
   const status = lifecycle?.status ?? 'draft';
+  const terminal = isTerminalLifecycleStatus(lifecycle?.status);
+  const legacyClaim = useMemo(
+    () => legacyFinalClaim(legacyCrdtStatus, lifecycle),
+    [legacyCrdtStatus, lifecycle],
+  );
 
   return useMemo(
     () => ({
       lifecycle,
       status,
+      terminal,
+      legacyClaim,
       availableActions,
       can,
       outstandingReviews,
@@ -455,6 +571,8 @@ export function useDocumentLifecycle(
     [
       lifecycle,
       status,
+      terminal,
+      legacyClaim,
       availableActions,
       can,
       outstandingReviews,

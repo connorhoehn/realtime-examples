@@ -3,10 +3,11 @@
 // Header bar with title, status, mode selector, participants, and export menu.
 
 import { useState } from 'react';
-import { ConfirmDialog } from '@connorhoehn/ui-components';
+import { Banner, Button, ConfirmDialog, StatusPill } from '@connorhoehn/ui-components';
 import type { ViewMode, DocumentMeta, Participant } from '../../types/document';
 import type {
   DocumentLifecycleStatus,
+  LegacyFinalClaim,
   LifecycleAction,
   LifecycleFailureKind,
 } from '../../hooks/useDocumentLifecycle';
@@ -50,7 +51,19 @@ interface DocumentHeaderProps {
   onBack?: () => void;
   onFollowUser?: (participant: Participant) => void;
   followingUserId?: string | null;
+  /**
+   * @deprecated Accepted and IGNORED. Nothing renders these.
+   *
+   * The CRDT Finalize/Unlock controls are deleted, not hidden — there is no
+   * element in this component wired to either handler, so passing one has no
+   * effect of any kind. They survive as props for exactly one reason:
+   * DocumentEditorPage still passes them, that file is owned by another change
+   * in flight, and removing the props would break its build rather than fix
+   * anything. Delete both the moment the page stops passing them; see the
+   * handover note in that file's section of the report.
+   */
   onFinalize?: () => void;
+  /** @deprecated Accepted and IGNORED. See `onFinalize`. */
   onUnlock?: () => void;
   pastCallsCount?: number;
 
@@ -60,8 +73,30 @@ interface DocumentHeaderProps {
   // SERVER says the caller may do and nothing else — there is deliberately no
   // client-side copy of the transition table or the role model here, because a
   // second copy of the rules is exactly what made the CRDT "Finalize" a lie.
-  /** Server's current status. Rendered next to the CRDT badge, not merged with it. */
+  //
+  // THE CRDT Finalize/Unlock PAIR THAT USED TO SIT HERE IS GONE, and the note
+  // explaining why the two control sets coexisted went with it. The reason it
+  // could not be removed before was that Finalize had no server transition to
+  // map onto — the server offered no route from draft to a locked document, so
+  // wiring the button to `submit_for_review` or `approve` would have
+  // misdescribed it. `finalize` now exists as a real, owner-only, terminal
+  // transition, so there is one vocabulary again and the duplicate set is not
+  // hidden, it has nothing left to represent.
+  //
+  // Note that Unlock did NOT survive either, and that is the substantive half
+  // of the change rather than a tidy-up: `finalized` is terminal, so there is
+  // no unlock for it, and `approved` is reopened through the server's `reopen`
+  // action, which arrives in `lifecycleActions` like every other action.
+  /** Server's current status. The only status this header renders. */
   lifecycleStatus?: DocumentLifecycleStatus;
+  /** True when nothing leaves the current state, for anyone. Says so in words. */
+  lifecycleTerminal?: boolean;
+  /**
+   * Set only for a document the pre-lifecycle CRDT Finalize marked 'final'
+   * that has never had a server transition. Rendered as an unresolved claim,
+   * never as a status — see LegacyFinalClaim in useDocumentLifecycle.
+   */
+  lifecycleLegacyClaim?: LegacyFinalClaim | null;
   /** Actions the server offered THIS caller. One button each; nothing else. */
   lifecycleActions?: LifecycleAction[];
   /** True during the first load / a refresh — the toolbar says so rather than showing nothing. */
@@ -137,23 +172,10 @@ const titleInput: React.CSSProperties = {
   color: 'var(--color-text-primary, #111827)',
 };
 
-const statusBadge = (status: DocumentMeta['status']): React.CSSProperties => {
-  const colors: Record<string, { bg: string; text: string }> = {
-    draft: { bg: 'var(--color-warning-bg, #fef3c7)', text: 'var(--color-warning-fg, #92400e)' },
-    review: { bg: 'var(--color-info-bg, #dbeafe)', text: 'var(--color-info-fg, #1e40af)' },
-    final: { bg: 'var(--color-success-bg, #d1fae5)', text: 'var(--color-success-fg, #065f46)' },
-  };
-  const c = colors[status] ?? colors.draft;
-  return {
-    display: 'inline-block',
-    fontSize: 11,
-    fontWeight: 600,
-    padding: '2px 10px',
-    borderRadius: 9999,
-    background: c.bg,
-    color: c.text,
-  };
-};
+// `statusBadge` used to live here, mapping the Y.Doc's draft/review/final onto
+// pill colours. It is gone with the CRDT status itself: the header renders the
+// server's status through ui-components' StatusPill, and there is no second
+// status left to paint.
 
 const modeLabels: { mode: ViewMode; label: string }[] = [
   { mode: 'editor', label: 'Editor' },
@@ -229,6 +251,7 @@ const lifecycleActionLabels: Record<LifecycleAction, string> = {
   request_changes: 'Request changes',
   revise: 'Back to draft',
   reopen: 'Reopen',
+  finalize: 'Finalize',
 };
 
 const lifecycleActionBlurb: Record<LifecycleAction, string> = {
@@ -238,7 +261,31 @@ const lifecycleActionBlurb: Record<LifecycleAction, string> = {
   request_changes: 'The document goes back to its owner with your objection attached.',
   revise: 'The document returns to draft so the requested changes can be made.',
   reopen: 'An approved document becomes editable again, and its sign-off no longer stands.',
+  // Every other blurb describes a move; this one has to describe a door
+  // closing. It says "no one" rather than "you cannot" on purpose: the
+  // previous Finalize was reversible by anyone with the page open, so a reader
+  // who knows the old button will assume Unlock is still somewhere.
+  finalize:
+    'The document is closed permanently. It becomes read-only for everyone, ' +
+    'and there is no unlock: no owner, reviewer or administrator can reopen ' +
+    'it afterwards, and no further reviews can be requested on it. This is ' +
+    'the only action in the document that cannot be undone.',
 };
+
+/** The word the finalize dialog asks the user to type. */
+const FINALIZE_CONFIRMATION_WORD = 'FINALIZE';
+
+/**
+ * Actions whose confirmation needs more than a click.
+ *
+ * `finalize` is the only irreversible transition, so it is the only one that
+ * asks the user to type a word. That is not ceremony for its own sake: every
+ * other dialog in this header guards something a second action can put back,
+ * and a confirm button in the same place with the same shape trains the reflex
+ * that the dialog is a formality. Typing breaks the reflex exactly once, on
+ * the one action where being wrong is permanent.
+ */
+const lifecycleTypedConfirmation: readonly LifecycleAction[] = ['finalize'];
 
 /**
  * Actions that hand the document BACK to someone. The person on the other end
@@ -246,6 +293,28 @@ const lifecycleActionBlurb: Record<LifecycleAction, string> = {
  * button stays disabled until there is one.
  */
 const lifecycleReasonRequired: readonly LifecycleAction[] = ['request_changes'];
+
+/**
+ * How each server status paints.
+ *
+ * `finalized` is `neutral` rather than `success` deliberately — green reads as
+ * "this went well", and the useful thing to convey about a terminal state is
+ * that it is closed, not that it is good news.
+ */
+const lifecycleStatusTone: Record<
+  DocumentLifecycleStatus,
+  'success' | 'error' | 'warning' | 'info' | 'neutral' | 'pending'
+> = {
+  draft: 'neutral',
+  in_review: 'pending',
+  changes_requested: 'warning',
+  approved: 'success',
+  finalized: 'neutral',
+};
+
+function lifecycleStatusLabel(status: DocumentLifecycleStatus): string {
+  return status.replace(/_/g, ' ');
+}
 
 /**
  * One lead sentence per refusal kind.
@@ -296,8 +365,6 @@ export default function DocumentHeader({
   onBack,
   onFollowUser,
   followingUserId,
-  onFinalize,
-  onUnlock,
   pastCallsCount,
   onShareToRoom,
   shareRoomName,
@@ -305,6 +372,8 @@ export default function DocumentHeader({
   shareStatus,
   onDismissShareStatus,
   lifecycleStatus,
+  lifecycleTerminal,
+  lifecycleLegacyClaim,
   lifecycleActions,
   lifecycleLoading,
   lifecycleBusy,
@@ -319,13 +388,25 @@ export default function DocumentHeader({
   // The action awaiting confirmation, and the reason typed into that dialog.
   const [pendingAction, setPendingAction] = useState<LifecycleAction | null>(null);
   const [reason, setReason] = useState('');
+  const [typedConfirmation, setTypedConfirmation] = useState('');
   const [confirmClaim, setConfirmClaim] = useState(false);
 
   const offeredActions = lifecycleActions ?? [];
   const reasonRequired = pendingAction != null && lifecycleReasonRequired.includes(pendingAction);
+  const typedRequired =
+    pendingAction != null && lifecycleTypedConfirmation.includes(pendingAction);
+  // Trimmed and case-insensitive: the point is to interrupt a reflex, not to
+  // fail someone whose shift key was late.
+  const typedSatisfied =
+    !typedRequired ||
+    typedConfirmation.trim().toUpperCase() === FINALIZE_CONFIRMATION_WORD;
   const ownerless = isOwnerlessRefusal(lifecycleError);
 
-  const closeLifecycleDialog = () => { setPendingAction(null); setReason(''); };
+  const closeLifecycleDialog = () => {
+    setPendingAction(null);
+    setReason('');
+    setTypedConfirmation('');
+  };
 
   // A destructive prompt that says "this document" tells the user nothing they
   // could act on — with several tabs open it is not even clear WHICH document
@@ -362,25 +443,33 @@ export default function DocumentHeader({
               (e.target as HTMLInputElement).style.borderColor = 'transparent';
             }}
           />
-          <span style={statusBadge(meta.status)}>{meta.status}</span>
-          {/* The server's status, shown SEPARATELY from the CRDT badge above.
-              Merging them would hide the fact that one of the two is a value
-              any connected client can set and the other is not. */}
+          {/* ONE status, and it is the server's.
+
+              The CRDT badge that used to sit here rendered `meta.status`, a
+              Y.Doc field any connected client could set. It was shown beside
+              the server's status rather than merged with it, because merging
+              two values that can disagree hides which one is authoritative.
+              There is now nothing to merge: the Y.Doc status is neither read
+              here nor written anywhere, and this pill is the document's
+              status. The disagreement it was guarding against cannot arise
+              because the second value is gone, not because it is hidden. */}
           {lifecycleStatus && (
-            <span
+            <StatusPill
               data-testid="lifecycle-status"
-              title="Review status, enforced by the server"
-              style={{
-                display: 'inline-block',
-                fontSize: 11,
-                fontWeight: 600,
-                padding: '2px 10px',
-                borderRadius: 9999,
-                background: 'var(--color-surface-hover, #f3f4f6)',
-                color: 'var(--color-text-secondary, #6b7280)',
-              }}
+              state={lifecycleStatusTone[lifecycleStatus]}
+              label={lifecycleStatusLabel(lifecycleStatus)}
+            />
+          )}
+          {/* Terminality is stated, not left to be inferred from an empty
+              toolbar. Without this the reader sees a status they do not
+              recognise and no buttons, which looks exactly like "still
+              loading" or "you lack a permission". */}
+          {lifecycleTerminal && (
+            <span
+              data-testid="lifecycle-terminal-note"
+              className="text-[11px] italic text-[var(--color-text-tertiary)]"
             >
-              {lifecycleStatus.replace(/_/g, ' ')}
+              Closed permanently — no further changes, for anyone
             </span>
           )}
           {mode === 'editor' && (
@@ -539,68 +628,63 @@ export default function DocumentHeader({
             );
           })()}
 
-          {/* Server-enforced lifecycle actions.
+          {/* Server-enforced lifecycle actions — the ONLY status controls.
 
               Every button here exists because the server named it in
               `availableActions` for THIS caller; an action it did not offer is
               not rendered, disabled, or hinted at. That is the entire reason
-              for asking the server instead of guessing locally.
+              for asking the server instead of guessing locally, and it is why
+              hiding a button is never the mechanism: the server refuses the
+              call too. A caller who reconstructs the POST by hand gets a 403
+              or a 409, which is what makes the absence of a button honest
+              rather than decorative.
 
-              WHY THIS SITS BESIDE Finalize/Unlock RATHER THAN REPLACING THEM:
-              the two vocabularies do not line up. Unlock maps cleanly onto the
-              server's `reopen` (approved -> draft, owner-only), but Finalize
-              has NO server equivalent — the server has no one-click route from
-              draft to approved. It requires `submit_for_review` (owner) and
-              then `approve` (a designated reviewer, once required reviews are
-              satisfied), which is the whole point of the state machine. Wiring
-              Finalize to either action would misdescribe what the button does.
-              So the real controls are added and the CRDT pair is left running
-              until the status field itself moves off the Y.Doc. */}
+              Finalize is in this list like everything else. It is not a
+              special-cased button — the server offers `finalize` only to the
+              owner of an `approved` document with no outstanding reviews, so
+              the toolbar shows it exactly then and never has to know why. */}
           {onLifecycleAction && (
-            <div data-testid="lifecycle-actions" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <div data-testid="lifecycle-actions" className="flex items-center gap-1.5">
               {lifecycleLoading && offeredActions.length === 0 && (
                 <span
                   data-testid="lifecycle-loading"
-                  style={{ fontSize: 12, color: 'var(--color-text-tertiary, #94a3b8)' }}
+                  className="text-xs text-[var(--color-text-tertiary)]"
                 >
                   Checking review status…
                 </span>
               )}
               {offeredActions.map((action) => (
-                <button
+                <Button
                   key={action}
                   type="button"
+                  size="sm"
+                  // Finalize is the one irreversible action in the toolbar, so
+                  // it is the one that does not look like its neighbours.
+                  variant={action === 'finalize' ? 'danger' : 'secondary'}
                   data-testid={`lifecycle-action-${action}`}
-                  style={{ ...exportBtnStyle, opacity: lifecycleBusy ? 0.6 : 1 }}
                   disabled={lifecycleBusy}
-                  onClick={() => { setReason(''); setPendingAction(action); }}
+                  onClick={() => {
+                    setReason('');
+                    setTypedConfirmation('');
+                    setPendingAction(action);
+                  }}
                 >
                   {lifecycleActionLabels[action]}
-                </button>
+                </Button>
               ))}
               {/* Ownership is claimed ONLY here, by hand. See onClaimOwnership. */}
               {onClaimOwnership && (
-                <button
+                <Button
                   type="button"
+                  size="sm"
+                  variant="secondary"
                   data-testid="claim-ownership-btn"
-                  style={exportBtnStyle}
                   onClick={() => setConfirmClaim(true)}
                 >
                   Take ownership
-                </button>
+                </Button>
               )}
             </div>
-          )}
-
-          {/* Finalize / Unlock */}
-          {meta.status === 'final' ? (
-            <button type="button" style={{ ...exportBtnStyle, background: 'var(--color-success-bg, #f0fdf4)', color: 'var(--color-success-fg, #065f46)', border: '1px solid var(--color-success-border, #86efac)' }} onClick={onUnlock}>
-              Unlock
-            </button>
-          ) : (
-            <button type="button" style={{ ...exportBtnStyle, background: 'var(--color-success-bg, #f0fdf4)', color: 'var(--color-success-fg, #065f46)', border: '1px solid var(--color-success-border, #86efac)' }} onClick={onFinalize}>
-              Finalize
-            </button>
           )}
 
           {/* ⋯ More — secondary actions + export */}
@@ -667,22 +751,22 @@ export default function DocumentHeader({
           `data-kind` is the machine-readable half of "these are three
           different situations". */}
       {lifecycleError && (
-        <div
-          role="status"
-          data-testid="lifecycle-error"
-          data-kind={lifecycleError.kind}
-          style={{
-            display: 'flex',
-            alignItems: 'flex-start',
-            gap: 8,
-            fontSize: 12,
-            lineHeight: 1.4,
-            color: lifecycleError.kind === 'conflict'
-              ? 'var(--color-warning-fg, #92400e)'
-              : 'var(--color-danger-fg, #dc2626)',
-          }}
+        <Banner
+          variant={lifecycleError.kind === 'conflict' ? 'warning' : 'error'}
+          {...(onDismissLifecycleError ? { onDismiss: onDismissLifecycleError } : {})}
         >
-          <span>
+          {/* The testid and `data-kind` sit together on this span rather than
+              on the Banner: `data-kind` is the machine-readable half of "these
+              are several different situations" and both the unit tests and the
+              e2e specs read it off the same element they find by testid.
+              Banner does not forward unknown props, so splitting them across
+              two elements would silently drop the attribute.
+
+              The lead sentence is rendered here too, rather than through
+              Banner's `title`, so that the element found by testid still
+              contains the whole message — a caller reading `.textContent` off
+              it gets the lead and the detail, exactly as before. */}
+          <span data-testid="lifecycle-error" data-kind={lifecycleError.kind}>
             <strong>{lifecycleRefusalLead[lifecycleError.kind]}</strong>{' '}
             <span data-testid="lifecycle-error-detail">{lifecycleError.message}</span>
             {ownerless && (
@@ -697,21 +781,37 @@ export default function DocumentHeader({
               </>
             )}
           </span>
-          {onDismissLifecycleError && (
-            <button
-              type="button"
-              aria-label="Dismiss status error"
-              data-testid="lifecycle-error-dismiss"
-              onClick={onDismissLifecycleError}
-              style={{
-                border: 'none', background: 'transparent', cursor: 'pointer',
-                color: 'inherit', fontSize: 12, padding: 0, fontFamily: 'inherit',
-              }}
-            >
-              ✕
-            </button>
-          )}
-        </div>
+        </Banner>
+      )}
+
+      {/* The pre-lifecycle "final" claim.
+
+          This is what a document finalized by the OLD button looks like now.
+          The Y.Doc says 'final'; the server has never recorded a transition on
+          it, so the server says draft — and the server is the status. Rather
+          than quietly unlocking a document its author believes is closed, or
+          quietly honouring a value any client could have written, the header
+          reports the disagreement and says which side won and what to do.
+
+          There is no "restore it" button here on purpose. A one-click path
+          from a CRDT string to a terminal server state would be the original
+          bug with a nicer interface; the way to close this document is the
+          ordinary route, which is exactly the point of having a state machine.
+          See LegacyFinalClaim in useDocumentLifecycle for why no automatic
+          migration is possible even in principle. */}
+      {lifecycleLegacyClaim && (
+        <Banner
+          variant="warning"
+          title="This document was marked final before the status moved to the server."
+          data-testid="lifecycle-legacy-claim"
+        >
+          Nothing on the server records it being finalized, reviewed or approved, so it
+          counts as{' '}
+          <strong>{lifecycleStatusLabel(lifecycleLegacyClaim.serverStatus)}</strong> and is
+          editable again. The old marker was a value any connected client could set, which
+          is why it is not being taken as a status. To close it for good, take it through
+          review and use Finalize — that route records who approved it and when.
+        </Banner>
       )}
 
       {/* The ask in front of every lifecycle transition.
@@ -724,12 +824,18 @@ export default function DocumentHeader({
           button is simply disabled until there is a reason. */}
       <ConfirmDialog
         open={pendingAction != null}
-        tone={reasonRequired ? 'caution' : 'info'}
+        // `destructive` for finalize — the red this header otherwise reserves
+        // for Clear Document. That reservation is deliberate elsewhere in this
+        // file ("red should keep meaning content is about to be gone"), and
+        // finalize earns it on the other axis: nothing is deleted, but nothing
+        // can be undone either, which is the property red is actually warning
+        // about.
+        tone={typedRequired ? 'destructive' : reasonRequired ? 'caution' : 'info'}
         title={pendingAction ? `${lifecycleActionLabels[pendingAction]} — “${docLabel}”?` : ''}
         body={pendingAction ? lifecycleActionBlurb[pendingAction] : ''}
         confirmLabel={pendingAction ? lifecycleActionLabels[pendingAction] : 'Confirm'}
-        cancelLabel="Cancel"
-        confirmDisabled={reasonRequired && reason.trim().length === 0}
+        cancelLabel={typedRequired ? 'Keep it open' : 'Cancel'}
+        confirmDisabled={(reasonRequired && reason.trim().length === 0) || !typedSatisfied}
         onConfirm={() => {
           const action = pendingAction;
           const text = reason.trim();
@@ -738,8 +844,27 @@ export default function DocumentHeader({
         }}
         onCancel={closeLifecycleDialog}
       >
+        {typedRequired && (
+          <div className="mb-3">
+            <label
+              className="mb-1 block text-xs font-semibold text-[var(--color-text-primary)]"
+              htmlFor="lifecycle-finalize-confirm"
+            >
+              Type {FINALIZE_CONFIRMATION_WORD} to confirm
+            </label>
+            <input
+              id="lifecycle-finalize-confirm"
+              data-testid="lifecycle-finalize-confirm-input"
+              value={typedConfirmation}
+              autoComplete="off"
+              onChange={(e) => setTypedConfirmation(e.target.value)}
+              placeholder={FINALIZE_CONFIRMATION_WORD}
+              className="w-full rounded-md border border-[var(--color-border-field)] bg-[var(--color-surface)] p-2 font-mono text-sm text-[var(--color-text-primary)]"
+            />
+          </div>
+        )}
         <label
-          style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}
+          className="mb-1 block text-xs font-semibold text-[var(--color-text-primary)]"
           htmlFor="lifecycle-reason"
         >
           {reasonRequired ? 'Reason (required)' : 'Reason (optional)'}
@@ -750,13 +875,14 @@ export default function DocumentHeader({
           value={reason}
           rows={3}
           onChange={(e) => setReason(e.target.value)}
-          placeholder={reasonRequired ? 'What needs to change, and why?' : 'Anything the others should know'}
-          style={{
-            width: '100%', fontFamily: 'inherit', fontSize: 13, padding: 8,
-            borderRadius: 6, border: '1px solid var(--color-border-field, #d1d5db)',
-            background: 'var(--color-surface, #fff)',
-            color: 'var(--color-text-primary, #111827)',
-          }}
+          placeholder={
+            reasonRequired
+              ? 'What needs to change, and why?'
+              : typedRequired
+                ? 'Recorded against this document permanently'
+                : 'Anything the others should know'
+          }
+          className="w-full rounded-md border border-[var(--color-border-field)] bg-[var(--color-surface)] p-2 text-[13px] text-[var(--color-text-primary)]"
         />
       </ConfirmDialog>
 
@@ -779,9 +905,10 @@ export default function DocumentHeader({
       />
 
       {/*
-        WHY this is a component and not `window.confirm`, here and for the
-        Delete ask in DocumentListPage and the Finalize ask in
-        DocumentEditorPage: the native dialog freezes the whole tab, cannot be
+        WHY this is a component and not `window.confirm`, here, for the Delete
+        ask in DocumentListPage, and for the finalize ask above (which used to
+        live in DocumentEditorPage, against the CRDT status, and now sits with
+        the real transition): the native dialog freezes the whole tab, cannot be
         themed (it stays light on a dark document and is chrome, not app), and
         announces itself as "localhost:15174 says" — so the most prominent text
         on screen is the origin rather than what is about to be destroyed. It

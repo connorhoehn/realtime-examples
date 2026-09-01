@@ -1,276 +1,136 @@
-// Pins what Finalize tells the author about review state.
+// Pins WHERE the review gate on finalize lives, which is now the server.
 //
-// applyFinalize used to be three lines that never read sectionReviews, so a
-// document where every section was rejected locked on one click and said only
-// that it would become read-only. The rule here is warn-not-block: the dialog
-// has to name what is outstanding and change its verb, and the author has to
-// still be able to go through. A version that hard-blocks fails these too.
+// THE ASSUMPTION THIS FILE USED TO ENCODE, AND WHY IT WAS REVERSED
+// ----------------------------------------------------------------
+// It used to pin "warn, don't block": finalizing with sections still asking
+// for changes had to name what was outstanding, change the confirm verb to
+// "Finalize anyway", and then let the author through. The reasoning was
+// written into the dialog copy — the outstanding requests "do not go away,
+// they just stop being actionable until someone unlocks it."
+//
+// That reasoning depended entirely on Unlock existing. `finalized` is terminal
+// now: there is no unlock, for anyone, ever. So "until someone unlocks it"
+// has no referent, and finalizing over a pending review does not defer it, it
+// makes it permanently unanswerable. An override that costs someone their
+// unanswered review forever is not a warning-shaped decision, so the override
+// is gone and the gate is real.
+//
+// The gate is enforced where a client cannot skip it. `finalize` carries
+// `requiresAllReviews` in the transition table, so the server answers 409
+// `reviews_outstanding` — see platform-api
+// lib/__tests__/document-lifecycle.test.ts ("finalize is gated on outstanding
+// reviews") and routes/__tests__/documentLifecycle.test.ts ("the OWNER is
+// refused with 409 while a review is outstanding"), plus the live curl
+// evidence in the change report.
+//
+// What is left to test HERE is the client half of that claim, and it is a
+// claim about absence: the header must not manufacture a finalize control of
+// its own, and must not offer a way around the server's answer. A header that
+// re-derived finalize-ability from CRDT section reviews would look right and
+// be exactly the second copy of the rules this change removed.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
 
-import type { ActiveSessionApi } from '../../../contexts/activeSession';
-import type { DocumentMeta, Section, SectionReview } from '../../../types/document';
-import type { UseWebSocketReturn } from '../../../hooks/useWebSocket';
+import DocumentHeader from '../DocumentHeader';
+import type { DocumentMeta } from '../../../types/document';
+import type { LifecycleAction } from '../../../hooks/useDocumentLifecycle';
 
-let hookImpl: (() => ActiveSessionApi) | undefined;
-vi.mock('../../../providers/HangoutDomainProvider', () => ({
-  get useActiveSession() {
-    return hookImpl;
-  },
-  HangoutDomainProvider: ({ children }: { children: React.ReactNode }) => children,
-  HangoutDomainOverlays: () => null,
-  useHangoutDomain: () => null,
-  useHangoutDomainOptional: () => null,
-}));
+const onLifecycleAction = vi.fn();
 
-const updateMeta = vi.fn();
-
-// The two stubs the tests drive: the sections that exist and the verdicts on
-// them. Everything else the editor touches is inert.
-let docSections: Section[] = [];
-let docReviews: Record<string, SectionReview[]> = {};
-
-vi.mock('../../../hooks/useCollaborativeDoc', () => ({
-  useCollaborativeDoc: () => ({
-    meta: {
-      id: 'doc-1',
-      title: 'Q3 Launch Plan',
-      sourceType: 'notes',
-      sourceId: '',
-      createdBy: 'u-1',
-      createdAt: '',
-      aiModel: '',
-      status: 'draft',
-    } satisfies DocumentMeta,
-    sections: docSections,
-    synced: true,
-    updateMeta,
-    addSection: vi.fn(),
-    updateSection: vi.fn(),
-    addItem: vi.fn(),
-    updateItem: vi.fn(),
-    removeItem: vi.fn(),
-    getSectionFragment: vi.fn(),
-    ydoc: null,
-    provider: null,
-    exportJSON: vi.fn(),
-    participants: [],
-    awareness: null,
-  }),
-}));
-vi.mock('../../../hooks/useSectionCursorGate', () => ({
-  useSectionCursorGate: () => ({ provider: null, focusSection: vi.fn(), blurSection: vi.fn() }),
-}));
-vi.mock('../../../hooks/useDocumentComments', () => ({
-  useDocumentComments: () => ({
-    comments: {},
-    addComment: vi.fn(),
-    resolveThread: vi.fn(),
-    unresolveThread: vi.fn(),
-  }),
-}));
-vi.mock('../../../hooks/useDocumentReviews', () => ({
-  useDocumentReviews: () => ({ sectionReviews: docReviews, reviewSection: vi.fn() }),
-}));
-vi.mock('../../../hooks/useDocumentItems', () => ({
-  useDocumentItems: () => ({
-    items: {},
-    addItem: vi.fn(async () => {}),
-    updateItem: vi.fn(async () => {}),
-    removeItem: vi.fn(async () => {}),
-  }),
-}));
-vi.mock('../../../hooks/useVersionHistory', () => ({
-  useVersionHistory: () => ({
-    versions: [],
-    fetchVersions: vi.fn(),
-    clearPreview: vi.fn(),
-    preview: null,
-    saveVersion: vi.fn(),
-    previewVersion: vi.fn(),
-    restoreVersion: vi.fn(),
-  }),
-}));
-vi.mock('../../../hooks/useMyMentionsAndTasks', () => ({ useMyMentionsAndTasks: () => [] }));
-vi.mock('../../../hooks/useVideoSessions', () => ({
-  useVideoSessions: () => ({ sessions: [], loading: false, error: null, refresh: vi.fn() }),
-}));
-vi.mock('../../../hooks/useDocumentTypes', () => ({
-  loadTypes: () => [],
-  refreshTypesFromServer: vi.fn(async () => []),
-}));
-vi.mock('../../../contexts/IdentityContext', () => ({
-  useIdentityContext: () => ({ idToken: null, identity: null }),
-}));
-vi.mock('../useDocumentActions', () => ({
-  useDocumentActions: () => ({
-    demoLoaded: false,
-    handleLoadDemo: vi.fn(),
-    handleClearDocument: vi.fn(),
-    handleExport: vi.fn(),
-  }),
-}));
-vi.mock('../../../lib/captureContext', () => ({ reportFocusedSection: vi.fn() }));
-vi.mock('../../../editor/suggestions/SuggestionModeContext', () => ({
-  SuggestionModeProvider: ({ children }: { children: React.ReactNode }) => children,
-}));
-vi.mock('../VideoCallPanel', () => ({ default: () => null }));
-vi.mock('../SectionList', () => ({ default: () => null }));
-vi.mock('../ReviewMode', () => ({ default: () => null }));
-vi.mock('../ReaderMode', () => ({ default: () => null }));
-vi.mock('../VersionHistoryPanel', () => ({ default: () => null }));
-vi.mock('../VideoHistoryPanel', () => ({ default: () => null }));
-vi.mock('../MyMentionsPanel', () => ({ default: () => null }));
-vi.mock('../AttachmentsPanel', () => ({ default: () => null }));
-vi.mock('../SectionComments', () => ({ default: () => null }));
-vi.mock('../TableOfContents', () => ({ default: () => null }));
-vi.mock('../WorkItemsPanel', () => ({ default: () => null }));
-
-import DocumentEditorPage from '../DocumentEditorPage';
-
-const activityPublish = vi.fn();
-
-function section(id: string, title: string): Section {
-  return { id, title, type: 'notes', content: '', items: [], order: 0 } as unknown as Section;
+function meta(patch: Partial<DocumentMeta> = {}): DocumentMeta {
+  return {
+    id: 'doc-1',
+    title: 'Q3 Launch Plan',
+    sourceType: 'notes',
+    sourceId: '',
+    createdBy: 'u-1',
+    createdAt: '',
+    aiModel: '',
+    status: 'draft',
+    ...patch,
+  };
 }
 
-function review(status: SectionReview['status'], userId = 'u-2'): SectionReview {
-  return { userId, displayName: 'Grace Hopper', status, timestamp: '2026-08-16T10:00:00.000Z' };
-}
-
-function renderPage() {
+function renderHeader(actions: LifecycleAction[], m: DocumentMeta = meta()) {
   return render(
-    <DocumentEditorPage
-      documentId="doc-1"
-      ws={{ sendMessage: vi.fn(), connectionState: 'connected' } as unknown as UseWebSocketReturn}
-      userId="u-1"
-      displayName="Ada"
-      onMessage={() => () => {}}
-      activityPublish={activityPublish}
-      activityEvents={[]}
+    <DocumentHeader
+      meta={m}
+      mode="editor"
+      onModeChange={vi.fn()}
+      participants={[]}
+      onUpdateMeta={vi.fn()}
+      onExport={vi.fn()}
+      onToggleHistory={vi.fn()}
+      onClearDocument={vi.fn()}
+      sections={[
+        { id: 's-1', title: 'Scope' },
+        { id: 's-2', title: 'Timeline' },
+        { id: 's-3', title: 'Budget' },
+      ]}
+      lifecycleStatus="approved"
+      lifecycleActions={actions}
+      onLifecycleAction={onLifecycleAction}
     />,
   );
 }
 
-const finalizeBtn = () => screen.getByRole('button', { name: 'Finalize' });
-const dialog = () => screen.getByRole('dialog');
-const confirmBtn = () => screen.getByTestId('confirm-dialog-confirm');
-
-beforeEach(() => {
-  vi.clearAllMocks();
-  hookImpl = undefined;
-  docSections = [section('s-1', 'Scope'), section('s-2', 'Timeline'), section('s-3', 'Budget')];
-  docReviews = {};
-});
+beforeEach(() => vi.clearAllMocks());
 afterEach(() => cleanup());
 
-describe('finalizing over outstanding change requests', () => {
-  beforeEach(() => {
-    docReviews = {
-      's-1': [review('changes_requested')],
-      's-2': [review('approved')],
-      's-3': [review('changes_requested')],
-    };
+describe('the header does not decide finalize-ability for itself', () => {
+  it('shows no finalize control when the server withheld it', () => {
+    // This is what an outstanding review looks like from the client: the
+    // server simply does not offer the action. The header has no other route
+    // to one — it never inspects section reviews to decide.
+    renderHeader(['reopen']);
+    expect(screen.queryByTestId('lifecycle-action-finalize')).toBeNull();
   });
 
-  it('names the count and the sections still asking for changes', () => {
-    renderPage();
-    fireEvent.click(finalizeBtn());
-
-    expect(dialog()).toHaveTextContent(/2 of 3 sections still have changes requested/i);
-    expect(dialog()).toHaveTextContent(/Scope/);
-    expect(dialog()).toHaveTextContent(/Budget/);
+  it('shows it when the server offers it, and only then', () => {
+    renderHeader(['reopen', 'finalize']);
+    expect(screen.getByTestId('lifecycle-action-finalize')).toBeInTheDocument();
   });
 
-  it('says what finalizing does to those requests', () => {
-    renderPage();
-    fireEvent.click(finalizeBtn());
-
-    expect(dialog()).toHaveTextContent(/requests do not go away/i);
-  });
-
-  it('keeps the read-only warning as well', () => {
-    renderPage();
-    fireEvent.click(finalizeBtn());
-
-    expect(dialog()).toHaveTextContent(/read-only for everyone in it, not just you/i);
-    expect(dialog()).toHaveTextContent(/Unlock/);
-  });
-
-  it('puts the weight on the confirm button', () => {
-    renderPage();
-    fireEvent.click(finalizeBtn());
-
-    expect(confirmBtn()).toHaveTextContent(/^Finalize anyway$/);
-  });
-
-  it('does not block — the override still finalizes', () => {
-    renderPage();
-    fireEvent.click(finalizeBtn());
-    expect(confirmBtn()).not.toBeDisabled();
-    fireEvent.click(confirmBtn());
-
-    expect(updateMeta).toHaveBeenCalledWith({ status: 'final' });
-    expect(activityPublish).toHaveBeenCalledWith(
-      'doc.finalize',
-      expect.objectContaining({ overrodeReviews: true, changesRequestedCount: 2 }),
-    );
+  it('offers no CRDT fallback when the server withholds everything', () => {
+    // The old header always had Finalize, whatever the server thought,
+    // because it came off `meta.status`. An empty offer must now mean an
+    // empty toolbar.
+    renderHeader([], meta({ status: 'final' }));
+    expect(screen.queryByTestId('lifecycle-action-finalize')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Finalize' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Unlock' })).toBeNull();
   });
 });
 
-describe('finalizing with nothing approved', () => {
-  it('says so even when no one rejected anything', () => {
-    docReviews = { 's-1': [review('reviewed')] };
-    renderPage();
-    fireEvent.click(finalizeBtn());
-
-    expect(dialog()).toHaveTextContent(/No section has been approved yet — 0 of 3 are signed off/i);
-    expect(confirmBtn()).toHaveTextContent(/^Finalize anyway$/);
+describe('the finalize ask offers no override', () => {
+  it('has no "anyway" verb on the confirm button', () => {
+    // "Finalize anyway" was the override. Its absence is the point: there is
+    // nothing left for the client to override, because the refusal is the
+    // server's and arrives as a 409 rather than as a disabled button.
+    renderHeader(['finalize']);
+    fireEvent.click(screen.getByTestId('lifecycle-action-finalize'));
+    expect(screen.getByTestId('confirm-dialog-confirm')).toHaveTextContent(/^Finalize$/);
+    expect(screen.queryByText(/anyway/i)).toBeNull();
   });
 
-  it('says so when the document was never reviewed at all', () => {
-    docReviews = {};
-    renderPage();
-    fireEvent.click(finalizeBtn());
+  it('says the door does not reopen, instead of saying reviews can wait', () => {
+    // The old copy promised the outstanding requests would become actionable
+    // again "until someone unlocks it". Promising that now would be false.
+    renderHeader(['finalize']);
+    fireEvent.click(screen.getByTestId('lifecycle-action-finalize'));
 
-    expect(dialog()).toHaveTextContent(/No section has been approved yet/i);
-  });
-});
-
-describe('finalizing a fully approved document', () => {
-  beforeEach(() => {
-    docReviews = {
-      's-1': [review('approved')],
-      's-2': [review('approved')],
-      's-3': [review('approved')],
-    };
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveTextContent(/no unlock/i);
+    expect(dialog).not.toHaveTextContent(/until someone unlocks/i);
+    expect(dialog).not.toHaveTextContent(/stop being actionable/i);
   });
 
-  it('shows the plain dialog with no review warning', () => {
-    renderPage();
-    fireEvent.click(finalizeBtn());
-
-    expect(dialog()).not.toHaveTextContent(/changes requested/i);
-    expect(dialog()).not.toHaveTextContent(/No section has been approved/i);
-    expect(dialog()).toHaveTextContent(/read-only for everyone in it, not just you/i);
-  });
-
-  it('keeps the plain verb on the confirm button', () => {
-    renderPage();
-    fireEvent.click(finalizeBtn());
-
-    expect(confirmBtn()).toHaveTextContent(/^Finalize$/);
-  });
-
-  it('records no override', () => {
-    renderPage();
-    fireEvent.click(finalizeBtn());
-    fireEvent.click(confirmBtn());
-
-    expect(activityPublish).toHaveBeenCalledWith('doc.finalize', {
-      documentId: 'doc-1',
-      documentTitle: 'Q3 Launch Plan',
-    });
+  it('states that no further reviews can be requested', () => {
+    // The consequence a user needs before choosing a terminal state, and the
+    // server enforces it too (a review request on a finalized document 409s).
+    renderHeader(['finalize']);
+    fireEvent.click(screen.getByTestId('lifecycle-action-finalize'));
+    expect(screen.getByRole('dialog')).toHaveTextContent(/no further reviews/i);
   });
 });
