@@ -120,6 +120,30 @@ spec:
               port: {{ $portName }}
             initialDelaySeconds: 5
             periodSeconds: 5
+            # Readiness was inheriting the k8s default of 1s — the exact
+            # "too twitchy for a CPU-throttled pod" default the liveness
+            # comment above warns about. platform-api answered /health in
+            # ~4ms yet still failed this with "context deadline exceeded",
+            # because a 500m CPU limit means a startup burst freezes the
+            # event loop for longer than the whole budget.
+            timeoutSeconds: {{ default 3 .readinessTimeoutSeconds }}
+          # Boot is the spikiest moment in the process's life — DDB TTL
+          # provisioning, the pipeline module and tracing all initialise at
+          # once — and until this existed those seconds were charged against
+          # LIVENESS, so a healthy-but-busy start got SIGTERMed into a
+          # crashloop that looked exactly like a crash (exit 0, graceful
+          # shutdown, no error in the log).
+          #
+          # A startupProbe suspends liveness until the first success, so slow
+          # starts cost restarts only after {{ default 30 .startupFailureThreshold }}×5s
+          # ≈ 2.5 minutes of genuinely never listening.
+          startupProbe:
+            httpGet:
+              path: {{ .readinessPath }}
+              port: {{ $portName }}
+            periodSeconds: 5
+            timeoutSeconds: {{ default 3 .readinessTimeoutSeconds }}
+            failureThreshold: {{ default 30 .startupFailureThreshold }}
           {{- end }}
           resources:
             {{- toYaml .resources | nindent 12 }}
