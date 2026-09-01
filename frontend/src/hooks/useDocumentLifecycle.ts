@@ -163,7 +163,16 @@ function looksLikeConcurrencyLoss(serverMessage: string): boolean {
 
 const CONFLICT_LEAD = 'Someone else changed this document.';
 
-export function classifyFailure(status: number, serverMessage: string): LifecycleFailure {
+export function classifyFailure(
+  status: number,
+  serverMessage: string,
+  /**
+   * The server's machine-readable code. Preferred over the prose below —
+   * the wording fallback exists only for a server that predates the codes,
+   * and should be deleted once none can.
+   */
+  serverCode = '',
+): LifecycleFailure {
   const detail = serverMessage.trim();
   const withDetail = (kind: LifecycleFailureKind, message: string): LifecycleFailure => ({
     kind,
@@ -178,6 +187,15 @@ export function classifyFailure(status: number, serverMessage: string): Lifecycl
   if (status === 403) {
     return withDetail('forbidden', detail || 'You are not allowed to make this change.');
   }
+  // Code first. The three 409s — illegal transition, outstanding reviews and a
+  // lost compare-and-swap — are indistinguishable by status alone, and telling
+  // them apart by wording is what this replaces.
+  if (serverCode === 'concurrent_modification') {
+    return withDetail('conflict', `${CONFLICT_LEAD} ${detail || 'Reload and try again.'}`.trim());
+  }
+  if (serverCode === 'illegal_transition' || serverCode === 'reviews_outstanding') {
+    return withDetail('invalid', detail || 'That change is not allowed right now.');
+  }
   if (status === 409 && looksLikeConcurrencyLoss(detail)) {
     return withDetail(
       'conflict',
@@ -190,14 +208,22 @@ export function classifyFailure(status: number, serverMessage: string): Lifecycl
   return withDetail('unknown', detail || `The server rejected the change (${status}).`);
 }
 
-/** Read `{ error: string }` off a failed response without letting parsing throw. */
-async function readServerError(res: Response): Promise<string> {
+/**
+ * Read `{ error, code }` off a failed response without letting parsing throw.
+ *
+ * `code` is the machine-readable half and is what classification should key
+ * on. `error` is prose for a human and may be reworded at any time — matching
+ * on it is a latent break, which is exactly what this pair replaced.
+ */
+async function readServerError(res: Response): Promise<{ message: string; code: string }> {
   try {
-    const body = (await res.json()) as { error?: unknown } | null;
-    const err = body?.error;
-    return typeof err === 'string' ? err : '';
+    const body = (await res.json()) as { error?: unknown; code?: unknown } | null;
+    return {
+      message: typeof body?.error === 'string' ? body.error : '',
+      code: typeof body?.code === 'string' ? body.code : '',
+    };
   } catch {
-    return '';
+    return { message: '', code: '' };
   }
 }
 
@@ -285,7 +311,10 @@ export function useDocumentLifecycle(
       if (seq !== requestSeqRef.current) return;
 
       if (!res.ok) {
-        setError(classifyFailure(res.status, await readServerError(res)));
+        {
+          const { message, code } = await readServerError(res);
+          setError(classifyFailure(res.status, message, code));
+        }
         return;
       }
 
@@ -370,7 +399,8 @@ export function useDocumentLifecycle(
         );
 
         if (!res.ok) {
-          const failure = classifyFailure(res.status, await readServerError(res));
+          const { message: errMessage, code: errCode } = await readServerError(res);
+          const failure = classifyFailure(res.status, errMessage, errCode);
           setError(failure);
           // A refusal means our idea of the state may be stale — that is the
           // whole point of the conflict case — so re-read rather than leaving

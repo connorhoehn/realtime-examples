@@ -378,3 +378,29 @@ describe('useDocumentLifecycle — network failure', () => {
     expect(result.current.error).toBeNull();
   });
 });
+
+// ---------------------------------------------------------------------------
+// The server now sends a machine-readable `code`; classification must use it.
+// ---------------------------------------------------------------------------
+describe('classifyFailure — code beats prose', () => {
+  it('separates the three 409s by code, not by wording', () => {
+    // Identical prose, identical status. Only the code differs — so a
+    // classifier that reads the message cannot tell these apart, which is
+    // precisely the bug the server-side codes were added to remove.
+    const prose = 'Something about the transition.';
+    expect(classifyFailure(409, prose, 'concurrent_modification').kind).toBe('conflict');
+    expect(classifyFailure(409, prose, 'illegal_transition').kind).toBe('invalid');
+    expect(classifyFailure(409, prose, 'reviews_outstanding').kind).toBe('invalid');
+  });
+
+  it('still classifies a server that sends no code, via the wording fallback', () => {
+    // Kept so an older server keeps working; delete when none can.
+    expect(classifyFailure(409, 'The document is no longer in state draft.').kind).toBe('conflict');
+    expect(classifyFailure(409, 'That transition is not allowed.').kind).toBe('invalid');
+  });
+
+  it('a code never turns a 403 into something softer', () => {
+    expect(classifyFailure(403, 'No established owner.', 'owner_not_established').kind)
+      .toBe('forbidden');
+  });
+});

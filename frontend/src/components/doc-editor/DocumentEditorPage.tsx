@@ -31,6 +31,8 @@ import { useVersionHistory } from '../../hooks/useVersionHistory';
 import { loadTypes, refreshTypesFromServer } from '../../hooks/useDocumentTypes';
 import { useMyMentionsAndTasks } from '../../hooks/useMyMentionsAndTasks';
 import { useVideoSessions } from '../../hooks/useVideoSessions';
+import { useDocumentLifecycle } from '../../hooks/useDocumentLifecycle';
+import type { LifecycleAction } from '../../hooks/useDocumentLifecycle';
 import { useDocumentActions } from './useDocumentActions';
 import { reportFocusedSection } from '../../lib/captureContext';
 import { useSidebarPanels } from './useSidebarPanels';
@@ -1054,6 +1056,52 @@ export default function DocumentEditorPage({
     activityPublish('doc.unlock', { documentId, documentTitle: meta?.title });
   }, [updateMeta, activityPublish, documentId, meta?.title]);
 
+  // ------ Server-enforced review lifecycle ---------------------------------
+  //
+  // The Finalize/Unlock pair above writes CRDT metadata over `crdt:update`, a
+  // path with no authorization at all — "final" is a boolean the client sets on
+  // itself. This hook talks to the real state machine instead. Both are on
+  // screen for now because they are not the same thing: `reopen` is Unlock, but
+  // nothing on the server matches Finalize's one-click draft -> final, so
+  // rewiring that button would misdescribe what it does. See DocumentHeader.
+  const docLifecycle = useDocumentLifecycle({ documentId, idToken });
+
+  const handleLifecycleAction = useCallback(
+    (action: LifecycleAction, reason?: string) => {
+      // `transition` never rejects — the refusal comes back as data and the
+      // hook has already put it in `error`, which the header renders per kind.
+      void docLifecycle.transition(action, reason).then((outcome) => {
+        if (outcome.ok) {
+          activityPublish('doc.lifecycle', {
+            documentId,
+            documentTitle: meta?.title,
+            action: outcome.action,
+            from: outcome.from,
+            to: outcome.to,
+          });
+        }
+      });
+    },
+    [docLifecycle, activityPublish, documentId, meta?.title],
+  );
+
+  // NOTE: there is deliberately no `onClaimOwnership` below.
+  //
+  // When the server refuses with 403 `owner_not_established` it is saying this
+  // document has no owner on record. There IS a claim endpoint that would fix
+  // that, and calling it here — on the error, or on mount — would recreate in
+  // two requests the trust-on-first-use hole the lifecycle was built to close:
+  // whoever OPENED a document first would silently become its owner. Claiming
+  // has to be a deliberate, named act by a user who understands they are taking
+  // the document on, which is why DocumentHeader only ever reaches it through a
+  // button behind a dialog that says as much.
+  //
+  // useDocumentLifecycle exposes no claim call today, so no handler is passed
+  // and the button does not appear. The refusal still explains itself (see the
+  // ownerless note in DocumentHeader). The correct fix is a `claimOwnership()`
+  // on the hook, next to `transition()`, wired to this prop — NOT a hand-rolled
+  // fetch here, which would put an unaudited permission grant in a page.
+
   // ------ Share this page into the room feed ------------------------------
 
   const shareToRoom = useShareToRoomSafe();
@@ -1212,6 +1260,13 @@ export default function DocumentEditorPage({
         followingUserId={followingUserId}
         onFinalize={handleFinalize}
         onUnlock={handleUnlock}
+        lifecycleStatus={docLifecycle.lifecycle ? docLifecycle.status : undefined}
+        lifecycleActions={docLifecycle.availableActions}
+        lifecycleLoading={docLifecycle.loading}
+        lifecycleBusy={docLifecycle.transitioning}
+        lifecycleError={docLifecycle.error}
+        onDismissLifecycleError={docLifecycle.clearError}
+        onLifecycleAction={handleLifecycleAction}
         pastCallsCount={videoSessions.sessions.length}
         // No handler when there is no room — that absence is what hides the
         // control instead of greying it out.
