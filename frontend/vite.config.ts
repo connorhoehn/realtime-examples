@@ -72,6 +72,34 @@ export default defineConfig(() => {
       '@tiptap/pm/state',
       '@tiptap/pm/transform',
       '@tiptap/pm/view',
+      // Same argument, one package further out, and it bites HARDER because
+      // the collision is on a plugin KEY rather than an instanceof check.
+      //
+      // ySyncPlugin is keyed. Pre-bundling inlines a second copy of it into
+      // the adapter chunk, and ProseMirror's Configuration constructor refuses
+      // two different instances sharing one key:
+      //
+      //   RangeError: Adding different instances of a keyed plugin (plugin$)
+      //     at Editor.createView
+      //
+      // which takes down the whole document page, not just a feature. The
+      // `alias` entries below pin the bare specifier and are NOT enough on
+      // their own — an aliased import and a pre-bundled inlined copy are still
+      // two modules.
+      //
+      // Safe to exclude for the same reason @tiptap/pm/* is: y-tiptap is
+      // `type: module` with a real ESM export, so both sides land on one URL.
+      // (Surfaced when realtime-modules' tiptap adapter began importing
+      // y-tiptap for the canvas Y.Doc binding.)
+      //
+      // ONLY y-tiptap. `yjs` and `y-protocols` belong in `include` even though
+      // they are also ESM, because realtime-modules' CJS client does a dynamic
+      // `require('y-protocols/awareness')` from GatewayProvider — excluding
+      // them turns that into "Dynamic require of y-protocols/awareness is not
+      // supported" and the app renders blank. Being ESM is necessary for
+      // exclusion here, not sufficient; nothing may be excluded if a CJS
+      // consumer requires it at runtime.
+      '@tiptap/y-tiptap',
     ],
   },
   resolve: {
