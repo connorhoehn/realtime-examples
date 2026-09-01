@@ -32,7 +32,7 @@ import { loadTypes, refreshTypesFromServer } from '../../hooks/useDocumentTypes'
 import { useMyMentionsAndTasks } from '../../hooks/useMyMentionsAndTasks';
 import { useVideoSessions } from '../../hooks/useVideoSessions';
 import { useDocumentLifecycle } from '../../hooks/useDocumentLifecycle';
-import type { LifecycleAction } from '../../hooks/useDocumentLifecycle';
+import type { DocumentLifecycleStatus, LifecycleAction } from '../../hooks/useDocumentLifecycle';
 import { useDocumentActions } from './useDocumentActions';
 import { reportFocusedSection } from '../../lib/captureContext';
 import { useSidebarPanels } from './useSidebarPanels';
@@ -50,8 +50,7 @@ import { useIsCanvasDocument } from './canvas/useIsCanvasDocument';
 import AttachmentsPanel from './AttachmentsPanel';
 import SectionComments from './SectionComments';
 import TableOfContents from './TableOfContents';
-import { Button as UIButton } from '@connorhoehn/ui-components';
-import { ConfirmDialog } from '@connorhoehn/ui-components';
+import { Button as UIButton, Banner } from '@connorhoehn/ui-components';
 import WorkItemsPanel from './WorkItemsPanel';
 import { SuggestionModeProvider } from '../../editor/suggestions/SuggestionModeContext';
 
@@ -161,6 +160,32 @@ export function deriveCallAffordance(
     return { label: 'Video', active: true, available: false, intent: 'close-local' };
   }
   return { label: 'Call', active: false, available: false, intent: 'start' };
+}
+
+/**
+ * The document is read-only, according to the server.
+ *
+ * Pure and exported so the rule can be pinned without mounting a page that
+ * wants a WebSocket — the same reason `deriveCallAffordance` above is shaped
+ * this way, and worth it here because this boolean is the ONLY thing standing
+ * between an approved document and someone typing into it.
+ *
+ * It used to be `meta.status === 'final'`: a Y.Doc scalar any connected client
+ * could set on itself over `crdt:update`, a path with no authorization at all.
+ * Status is the lifecycle API's now, and this reads that.
+ *
+ * Two states lock, for different reasons. `finalized` is TERMINAL — no action
+ * leaves it, for anyone. `approved` is signed off and comes back only through
+ * the server's `reopen`. `draft`, `in_review` and `changes_requested` are all
+ * states in which people are still expected to write, so none of them lock.
+ *
+ * `draft` is also what the hook reports before its first load completes, which
+ * makes an unloaded page editable. That is the right way round: a spurious
+ * lock on a slow network is a worse lie than a moment of optimism, and every
+ * write is authorized server-side regardless of what this returns.
+ */
+export function isDocumentLocked(status: DocumentLifecycleStatus): boolean {
+  return status === 'finalized' || status === 'approved';
 }
 
 /** What a page gets when nobody is answering: the contract's honest zero. */
@@ -995,88 +1020,49 @@ export default function DocumentEditorPage({
     status: 'draft',
   };
 
-  // ------ Finalize / unlock -----------------------------------------------
-
-  const isFinalized = headerMeta.status === 'final';
-
-  const [confirmFinalize, setConfirmFinalize] = useState(false);
-
-  // Finalize WARNS rather than blocks: an author locking a document over a
-  // reviewer's objection is a legitimate call (the reviewer may be wrong, or
-  // gone, or the deadline may have won). What is not legitimate is doing it
-  // without being told, which is what shipped before. So the dialog names the
-  // outstanding verdicts and the confirm button changes its verb; the door
-  // stays open.
-  const reviewStanding = useMemo(() => {
-    const blocked: string[] = [];
-    let approved = 0;
-    for (const s of sections) {
-      const reviews = sectionReviews[s.id] ?? [];
-      if (reviews.some((r) => r.status === 'changes_requested')) {
-        blocked.push(s.title?.trim() || 'Untitled section');
-      } else if (reviews.some((r) => r.status === 'approved')) {
-        approved += 1;
-      }
-    }
-    return { blocked, approved, total: sections.length };
-  }, [sections, sectionReviews]);
-
-  const finalizeWarning = useMemo(() => {
-    // A document with no sections has nothing to review — silence is honest.
-    if (reviewStanding.total === 0) return null;
-
-    const parts: string[] = [];
-    if (reviewStanding.blocked.length > 0) {
-      const names = reviewStanding.blocked.slice(0, 3).join(', ');
-      const rest = reviewStanding.blocked.length - 3;
-      const n = reviewStanding.blocked.length;
-      parts.push(
-        `${n} of ${reviewStanding.total} section${reviewStanding.total === 1 ? '' : 's'} ` +
-        `still ${n === 1 ? 'has' : 'have'} changes requested: ${names}${rest > 0 ? ` and ${rest} more` : ''}.`,
-      );
-    }
-    if (reviewStanding.approved === 0) {
-      parts.push(
-        reviewStanding.blocked.length > 0
-          ? 'No section has been approved.'
-          : `No section has been approved yet — 0 of ${reviewStanding.total} are signed off.`,
-      );
-    }
-    if (parts.length === 0) return null;
-
-    return `${parts.join(' ')} Finalizing now locks the document with that unresolved: the requests do not go away, they just stop being actionable until someone unlocks it. `;
-  }, [reviewStanding]);
-
-  const handleFinalize = useCallback(() => setConfirmFinalize(true), []);
-
-  const applyFinalize = useCallback(() => {
-    setConfirmFinalize(false);
-    updateMeta({ status: 'final' });
-    // Overriding review state is a decision worth a record, not just a dialog
-    // the author dismissed — the feed carries what was outstanding at the time.
-    activityPublish('doc.finalize', {
-      documentId,
-      documentTitle: meta?.title,
-      ...(finalizeWarning
-        ? { overrodeReviews: true, changesRequestedCount: reviewStanding.blocked.length, approvedCount: reviewStanding.approved }
-        : {}),
-    });
-  }, [updateMeta, activityPublish, documentId, meta?.title, finalizeWarning, reviewStanding]);
-
-  const handleUnlock = useCallback(() => {
-    updateMeta({ status: 'draft' });
-    activityPublish('doc.unlock', { documentId, documentTitle: meta?.title });
-  }, [updateMeta, activityPublish, documentId, meta?.title]);
+  // ------ Read-only, and where that fact lives now ------------------------
+  //
+  // It used to be `headerMeta.status === 'final'` — a CRDT scalar any connected
+  // client could set on itself over `crdt:update`, a path with no authorization
+  // at all. The whole point of the lifecycle work is that the SERVER owns this,
+  // so the lock reads from the server's answer and the Y.Doc's copy is dead.
+  //
+  // Two states lock the document, for different reasons: `finalized` is
+  // TERMINAL — nothing leaves it, for anyone — and `approved` is a signed-off
+  // document that only the server's `reopen` action brings back. Everything
+  // downstream (`editable` on sections and on the canvas, attachments, work
+  // items) hangs off this one boolean.
+  //
+  // Before the first load `docLifecycle.status` defaults to 'draft', so a page
+  // is editable until the server says otherwise. That is the right default: a
+  // spurious lock on a slow network would be a worse lie than a moment of
+  // optimism, and every write goes through the server anyway.
+  //
+  // The old client-side Finalize/Unlock pair — and the confirm dialog that
+  // warned about overriding outstanding reviews — is DELETED, not hidden. It
+  // was the only code left in the app that wrote status into the Y.Doc, and
+  // leaving it is what would have kept two sources of truth alive. Its
+  // replacement is `finalize`, an owner-only server transition that refuses
+  // while reviews are outstanding, which arrives in `lifecycleActions` like
+  // every other action.
 
   // ------ Server-enforced review lifecycle ---------------------------------
   //
-  // The Finalize/Unlock pair above writes CRDT metadata over `crdt:update`, a
-  // path with no authorization at all — "final" is a boolean the client sets on
-  // itself. This hook talks to the real state machine instead. Both are on
-  // screen for now because they are not the same thing: `reopen` is Unlock, but
-  // nothing on the server matches Finalize's one-click draft -> final, so
-  // rewiring that button would misdescribe what it does. See DocumentHeader.
-  const docLifecycle = useDocumentLifecycle({ documentId, idToken });
+  // The only status the app has. There is no client-side copy of the transition
+  // table here on purpose: a second copy of the rules is exactly what made the
+  // CRDT "Finalize" a lie.
+  const docLifecycle = useDocumentLifecycle({
+    documentId,
+    idToken,
+    // Read, never written. The hook turns a stale CRDT 'final' into a
+    // `legacyClaim` the header renders as an unresolved CLAIM rather than as
+    // a status — which is the only honest thing to do with a value the
+    // server has no record of.
+    legacyCrdtStatus: meta?.status,
+  });
+
+  /** See `isDocumentLocked`. */
+  const isFinalized = isDocumentLocked(docLifecycle.status);
 
   const handleLifecycleAction = useCallback(
     (action: LifecycleAction, reason?: string) => {
@@ -1188,18 +1174,15 @@ export default function DocumentEditorPage({
 
   // ------ Who may type ----------------------------------------------------
   //
-  // Three independent locks, and `editable=false` has to be REAL read-only —
-  // the canvas hides its toolbar AND puts the ProseMirror view in read-only
-  // mode, rather than greying out buttons over a still-typable document.
+  // Two locks, and `editable=false` has to be REAL read-only — the canvas hides
+  // its toolbar AND puts the ProseMirror view in read-only mode, rather than
+  // greying out buttons over a still-typable document. Verified in the browser:
+  // `contenteditable="false"`, no toolbar, and an insertText into the page is
+  // rejected.
   //
-  //   - reader/review modes are not editing surfaces at all
-  //   - `status: 'final'` is the CRDT flag the Finalize button sets
-  //   - `approved` is the SERVER's lifecycle state, which is the one that
-  //     actually holds against a client that decides otherwise
-  const canvasEditable =
-    mode === 'editor' &&
-    !isFinalized &&
-    !(docLifecycle.lifecycle !== null && docLifecycle.status === 'approved');
+  //   - reader and review modes are not editing surfaces at all
+  //   - `isFinalized` is the SERVER's lock — `finalized` or `approved`
+  const canvasEditable = mode === 'editor' && !isFinalized;
 
   const handleCanvasConverted = useCallback(
     (report: { sectionsConverted: number; dropped: number }) => {
@@ -1325,9 +1308,12 @@ export default function DocumentEditorPage({
         onBack={handleBack}
         onFollowUser={handleFollowUser}
         followingUserId={followingUserId}
-        onFinalize={handleFinalize}
-        onUnlock={handleUnlock}
         lifecycleStatus={docLifecycle.lifecycle ? docLifecycle.status : undefined}
+        lifecycleTerminal={docLifecycle.terminal}
+        // A document the OLD button marked 'final' that the server has never
+        // seen. Handed over so the header can render it as an unresolved claim
+        // — the one remaining reason to read the CRDT's status at all.
+        lifecycleLegacyClaim={docLifecycle.legacyClaim}
         lifecycleActions={docLifecycle.availableActions}
         lifecycleLoading={docLifecycle.loading}
         lifecycleBusy={docLifecycle.transitioning}
@@ -1367,21 +1353,18 @@ export default function DocumentEditorPage({
           if (!next || !e.currentTarget.contains(next)) cursorGate.blurSection();
         }}
       >
-        {/* Read-only banner for finalized documents */}
+        {/* The lock, said in words.
+            `finalized` and `approved` both make the page read-only but they are
+            not the same fact, and a banner that called both "finalized" would
+            tell someone their document is over when it is one `reopen` away
+            from editable. Library Banner rather than a hand-rolled yellow box:
+            the box it replaced was inline hex that could not follow the theme. */}
         {isFinalized && mode === 'editor' && (
-          <div style={{
-            background: '#fefce8',
-            border: '1px solid #fde68a',
-            borderRadius: 8,
-            padding: '10px 16px',
-            marginBottom: 12,
-            fontSize: 13,
-            fontWeight: 500,
-            color: '#92400e',
-            textAlign: 'center',
-          }}>
-            This document has been finalized and is read-only
-          </div>
+          <Banner variant="warning" data-testid="document-readonly-banner">
+            {docLifecycle.status === 'finalized'
+              ? 'This document is finalized. Nothing leaves that state, for anyone, so it is read-only from here on.'
+              : 'This document is approved and read-only. Reopening it — if the server offers you that action — is what makes it editable again.'}
+          </Banner>
         )}
 
         {/* Show demo loader when document is empty */}
@@ -1728,31 +1711,6 @@ export default function DocumentEditorPage({
           <TableOfContents sections={sections.map(s => ({ id: s.id, title: s.title }))} focusedSectionId={focusedSectionId} />
         </div>
       )}
-
-      {/*
-        `caution`, not `destructive`. Red is what the Clear and Delete asks use,
-        and it should keep meaning "content is about to be gone". Finalizing
-        destroys nothing and the same header offers Unlock, so painting it the
-        same red would either teach users that red is survivable or make them
-        fear a reversible action. What it DOES do — take editing away from
-        everyone at once, not just the person clicking — is the part the ask has
-        to spell out. See DocumentHeader for why this is not window.confirm.
-      */}
-      <ConfirmDialog
-        open={confirmFinalize}
-        tone="caution"
-        title={`Finalize “${headerMeta.title.trim() || 'Untitled document'}”?`}
-        body={
-          (finalizeWarning ?? '') +
-          'The document becomes read-only for everyone in it, not just you: no one can edit a ' +
-          'section, add an attachment, or act on a work item, and anyone typing right now stops ' +
-          'mid-edit. It stays locked until someone chooses Unlock in this header.'
-        }
-        confirmLabel={finalizeWarning ? 'Finalize anyway' : 'Finalize'}
-        cancelLabel="Keep editing"
-        onConfirm={applyFinalize}
-        onCancel={() => setConfirmFinalize(false)}
-      />
 
     </div>
     </SuggestionModeProvider>

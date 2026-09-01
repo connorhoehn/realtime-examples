@@ -11,12 +11,6 @@ import { TiptapEditor, type CollaborationProvider } from '@connorhoehn/realtime-
 // Style constants (shared with ReaderMode)
 // ---------------------------------------------------------------------------
 
-const STATUS_BADGE_COLORS: Record<string, { bg: string; text: string }> = {
-  draft: { bg: '#fef3c7', text: '#92400e' },
-  review: { bg: '#dbeafe', text: '#1e40af' },
-  final: { bg: '#d1fae5', text: '#065f46' },
-};
-
 const card: React.CSSProperties = {
   background: 'var(--color-surface, #fff)',
   border: '1px solid var(--color-border, #e2e8f0)',
@@ -118,7 +112,21 @@ export function HeaderBanner({
   meta: DocumentMeta;
   participantCount: number;
 }) {
-  const sc = STATUS_BADGE_COLORS[meta.status] ?? STATUS_BADGE_COLORS.draft;
+  // NO STATUS BADGE HERE.
+  //
+  // There used to be one, painted from `meta.status` — the Y.Doc scalar. That
+  // value is dead: the document's status is owned by the lifecycle API now, and
+  // its vocabulary is not even the same one ('in_review', 'changes_requested',
+  // 'approved', 'finalized' — none of which this badge had a colour for). A
+  // badge reading the CRDT would keep saying "draft" about an approved document
+  // and "final" about one the server never finalized, which is the exact
+  // two-sources-of-truth failure the lifecycle work exists to end.
+  //
+  // It is removed rather than rewired because DocumentHeader — which is on
+  // screen above this banner in every mode, reader included — already renders
+  // the server's status, its terminal-state note, and any unresolved legacy
+  // 'final' claim. A second copy here could only ever agree redundantly or
+  // disagree wrongly.
   return (
     <div
       style={{
@@ -142,20 +150,6 @@ export function HeaderBanner({
         >
           {meta.title || 'Untitled Document'}
         </h1>
-        <span
-          style={{
-            display: 'inline-block',
-            fontSize: 12,
-            fontWeight: 600,
-            padding: '3px 12px',
-            borderRadius: 9999,
-            background: sc.bg,
-            color: sc.text,
-            textTransform: 'capitalize',
-          }}
-        >
-          {meta.status}
-        </span>
       </div>
       <div style={{ fontSize: 12, color: 'var(--color-text-secondary, #64748b)' }}>
         {meta.createdBy && <>Created by {meta.createdByName || meta.createdBy}</>}
