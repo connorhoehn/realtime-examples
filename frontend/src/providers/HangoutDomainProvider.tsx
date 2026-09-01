@@ -20,6 +20,14 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { joinRoom as apiJoinRoom, RoomApiError, useHangoutRooms } from '@connorhoehn/realtime-modules/client/hangout-rooms';
+import { useHangoutMachine, type HangoutPhase } from '../hooks/useHangoutMachine';
+import {
+  NO_ACTIVE_SESSION,
+  type ActiveSession,
+  type ActiveSessionApi,
+  type ActiveSessionPhase,
+  type VideoDockTarget,
+} from '../contexts/activeSession';
 import { useWebSocketContext } from '../contexts/WebSocketContext';
 import { useIdentityContext } from '../contexts/IdentityContext';
 import { usePresenceContextOptional } from '../contexts/PresenceContext';
@@ -110,6 +118,17 @@ export interface HangoutDomainValue {
     targets: Array<{ userId: string; displayName: string }>,
     audioOnly?: boolean,
   ) => void;
+  /** "What session am I in, right now?" — see contexts/activeSession.ts.
+   *  Pure derivation over the state above; pages read it instead of
+   *  keeping their own call booleans. */
+  activeSession: ActiveSession;
+  /** Surfaces that have offered to host the call video. The widget needs
+   *  the elements to portal into and the labels for its "move to…" menu,
+   *  so the list is published alongside the id. */
+  dockTargets: VideoDockTarget[];
+  registerDockTarget: (target: VideoDockTarget) => () => void;
+  activeDockId: string | null;
+  dockTo: (id: string | null) => void;
 }
 
 const HangoutDomainContext = createContext<HangoutDomainValue | null>(null);
@@ -128,12 +147,56 @@ export function useHangoutDomainOptional(): HangoutDomainValue | null {
   return useContext(HangoutDomainContext);
 }
 
+// Session context — the narrow slice pages read. Separate from the bridge
+// above because a page that only wants "am I in a call?" must not re-render
+// every time the rooms list refetches or someone else's in-call dot flips.
+const ActiveSessionContext = createContext<ActiveSessionApi | null>(null);
+
+// Outside the provider a page still renders — the doc editor mounts in
+// component tests and in the standalone VideoCallPanel path — and the honest
+// answer there is "no session", not a crash. Frozen module constant so the
+// no-provider case never churns consumers either.
+const NO_ACTIVE_SESSION_API: ActiveSessionApi = {
+  session: NO_ACTIVE_SESSION,
+  registerDockTarget: () => () => { /* nothing owns the video here */ },
+  activeDockId: null,
+  dockTo: () => { /* nothing owns the video here */ },
+};
+
+export function useActiveSession(): ActiveSessionApi {
+  return useContext(ActiveSessionContext) ?? NO_ACTIVE_SESSION_API;
+}
+
+// The hangout machine is the one place the app decides what a call's phase
+// is; ActiveSessionPhase is that answer re-spelled for pages. 'reconnecting'
+// maps to 'active' for the same reason callWidgetStateForPhase does it:
+// media already flowed, the transport is retrying, and a page that offered
+// "Call" again would have the user hang up their own live call.
+function activeSessionPhaseFor(phase: HangoutPhase): ActiveSessionPhase {
+  switch (phase) {
+    case 'idle': return 'idle';
+    case 'creating': return 'creating';
+    case 'joining': return 'joining';
+    case 'connecting': return 'connecting';
+    case 'live':
+    case 'reconnecting': return 'active';
+    case 'failed': return 'ended';
+  }
+}
+
 // Internal context — full state for <HangoutDomainOverlays/>. Kept separate
 // so the shell-facing bridge stays minimal.
 interface HangoutInternalValue {
   hangout: HangoutState;
   closeHangout: () => void;
   openHangout: OpenHangout;
+  /**
+   * The overlay reports its own phase here. It renders in a sibling
+   * component, so the setter travels through this internal context rather
+   * than the public value — no consumer outside the overlay should be able
+   * to assert what phase the call is in.
+   */
+  reportSessionPhase: (phase: HangoutPhase) => void;
 }
 const HangoutInternalContext = createContext<HangoutInternalValue | null>(null);
 
@@ -586,6 +649,140 @@ export function HangoutDomainProvider({ children }: { children: ReactNode }) {
   const roomParticipantId =
     hangout.open && hangout.mode === 'room' ? hangout.participantId ?? undefined : undefined;
 
+  // ── Active session (selector) ──────────────────────────────────────
+  //
+  // Everything below reads the state this provider already owns. Nothing
+  // here is stored, because a stored copy of "am I in a call" is a second
+  // answer to a question that already has one, and the stale copy is the
+  // one the user sees.
+  //
+  // Two facts feed it:
+  //   • `hangout.open` — a session is in flight in this tab.
+  //   • the roster in `inCallUserIds` — the gateway's account of who is on
+  //     which lobby.
+  //
+  // Note the gateway fans `user-status` out with the SENDER EXCLUDED, so
+  // our own id reaches the roster only via `active-call` seeding. That
+  // makes the roster a conservative witness for our own join: it can lag
+  // behind 'live', never lead it. We take that trade deliberately —
+  // under-claiming shows a Call control as "connecting" for a beat, while
+  // over-claiming invites the click that drops a call mid-negotiation.
+
+  const sessionLobby = hangout.open ? hangout.lobbyName : null;
+
+  // One pass over the roster: who else is here, which call this is, and
+  // whether the gateway has confirmed US on it.
+  const { peerCount, rosterCallId, selfOnRoster } = useMemo(() => {
+    let peers = 0;
+    let callId: string | null = null;
+    let self = false;
+    if (sessionLobby) {
+      for (const [uid, call] of inCallUserIds) {
+        if (call.lobbyName !== sessionLobby) continue;
+        if (!callId && call.callId) callId = call.callId;
+        if (uid === userId) self = true;
+        else peers += 1;
+      }
+    }
+    return { peerCount: peers, rosterCallId: callId, selfOnRoster: self };
+  }, [sessionLobby, inCallUserIds, userId]);
+
+  // Reuse the machine rather than re-deriving a phase: it is the single
+  // place that decides what a call's phase is, and a second derivation
+  // would drift from it. This provider sees the REST lifecycle only as
+  // "open / not open" and the media lifecycle only through the roster —
+  // so the phases it can honestly produce are idle, connecting and live.
+  const derivedPhase = useHangoutMachine({
+    callState: hangout.open ? 'active' : 'idle',
+    isJoined: selfOnRoster,
+  });
+
+  // The overlay relays its own phase, and that one WINS.
+  //
+  // The roster-derived phase above under-reports for `room:` / `dm:` lobbies:
+  // `selfOnRoster` only becomes true via active-call seeding aimed at the
+  // global hangout, so a live room call can sit at `connecting` forever. A
+  // page reading that renders an INACTIVE call button during a live call —
+  // the exact complaint this work started from. The overlay sees
+  // connectionState and isJoined directly, so it is authoritative whenever it
+  // has spoken.
+  //
+  // Cleared when the overlay closes so a stale `active` cannot outlive the
+  // call and leave every page claiming a session that ended.
+  const [relayedPhase, setRelayedPhase] = useState<HangoutPhase | null>(null);
+  useEffect(() => {
+    if (!hangout.open) setRelayedPhase(null);
+  }, [hangout.open]);
+  const hangoutPhase = hangout.open ? (relayedPhase ?? derivedPhase) : derivedPhase;
+
+  // Room membership is minted by the server (`participantId` from
+  // apiJoinRoom) and deliberately OUTLIVES the widget: closing the call
+  // window does not resign you from the room, and "in the room, not on
+  // the call" is precisely the state a page should render as "Join".
+  const roomSlug =
+    hangout.mode === 'room' && hangout.participantId && hangout.lobbyName.startsWith('room:')
+      ? hangout.lobbyName.slice('room:'.length)
+      : null;
+  const roomName = useMemo(
+    () => (roomSlug ? hangoutRooms.rooms.find((r) => r.slug === roomSlug)?.name ?? null : null),
+    [roomSlug, hangoutRooms.rooms],
+  );
+
+  const activeSession = useMemo<ActiveSession>(() => {
+    const phase = activeSessionPhaseFor(hangoutPhase);
+    const inCall = phase === 'active';
+    return {
+      inCall,
+      phase,
+      lobbyName: sessionLobby,
+      roomSlug,
+      roomName,
+      callId: sessionLobby ? rosterCallId : null,
+      // The roster never contains us (sender-excluded fan-out), so add
+      // ourselves whenever a session is in flight — otherwise a 1:1 call
+      // reads as "1 in call" to the only two people in it.
+      participantCount: sessionLobby ? peerCount + 1 : 0,
+      inRoomNotOnCall: roomSlug !== null && !inCall,
+    };
+  }, [hangoutPhase, sessionLobby, roomSlug, roomName, rosterCallId, peerCount]);
+
+  // ── Video dock registry ────────────────────────────────────────────
+  //
+  // A page OFFERS a surface; it does not take the video. Keyed by id so a
+  // remount (StrictMode, a route that re-renders its gutter) replaces the
+  // stale element instead of leaving a detached node in the list.
+  const [dockTargets, setDockTargets] = useState<Map<string, VideoDockTarget>>(() => new Map());
+  const [activeDockId, setActiveDockId] = useState<string | null>(null);
+
+  const registerDockTarget = useCallback((target: VideoDockTarget) => {
+    setDockTargets((prev) => {
+      const next = new Map(prev);
+      next.set(target.id, target);
+      return next;
+    });
+    return () => {
+      setDockTargets((prev) => {
+        if (!prev.has(target.id)) return prev;
+        const next = new Map(prev);
+        next.delete(target.id);
+        return next;
+      });
+      // The page that was hosting the video is gone. Falling back to
+      // floating is the only safe answer — keeping the id would portal
+      // the widget into a node that is no longer in the document.
+      setActiveDockId((prev) => (prev === target.id ? null : prev));
+    };
+  }, []);
+
+  const dockTo = useCallback((id: string | null) => setActiveDockId(id), []);
+
+  const dockTargetList = useMemo(() => Array.from(dockTargets.values()), [dockTargets]);
+
+  const sessionApi = useMemo<ActiveSessionApi>(
+    () => ({ session: activeSession, registerDockTarget, activeDockId, dockTo }),
+    [activeSession, registerDockTarget, activeDockId, dockTo],
+  );
+
   const bridge = useMemo<HangoutDomainValue>(() => ({
     hangoutOpen: hangout.open,
     openHangout,
@@ -597,6 +794,11 @@ export function HangoutDomainProvider({ children }: { children: ReactNode }) {
     joinHangoutRoom,
     callUser,
     callUsers,
+    activeSession,
+    dockTargets: dockTargetList,
+    registerDockTarget,
+    activeDockId,
+    dockTo,
   }), [
     hangout.open,
     openHangout,
@@ -608,18 +810,25 @@ export function HangoutDomainProvider({ children }: { children: ReactNode }) {
     joinHangoutRoom,
     callUser,
     callUsers,
+    activeSession,
+    dockTargetList,
+    registerDockTarget,
+    activeDockId,
+    dockTo,
   ]);
 
   const internal = useMemo<HangoutInternalValue>(
-    () => ({ hangout, closeHangout, openHangout }),
+    () => ({ hangout, closeHangout, openHangout, reportSessionPhase: setRelayedPhase }),
     [hangout, closeHangout, openHangout],
   );
 
   return (
     <HangoutDomainContext.Provider value={bridge}>
-      <HangoutInternalContext.Provider value={internal}>
-        {children}
-      </HangoutInternalContext.Provider>
+      <ActiveSessionContext.Provider value={sessionApi}>
+        <HangoutInternalContext.Provider value={internal}>
+          {children}
+        </HangoutInternalContext.Provider>
+      </ActiveSessionContext.Provider>
     </HangoutDomainContext.Provider>
   );
 }
@@ -637,7 +846,7 @@ export function HangoutDomainProvider({ children }: { children: ReactNode }) {
 export function HangoutDomainOverlays() {
   const internal = useContext(HangoutInternalContext);
   if (!internal) throw new Error('HangoutDomainOverlays must be used within <HangoutDomainProvider>');
-  const { hangout, closeHangout, openHangout } = internal;
+  const { hangout, closeHangout, openHangout, reportSessionPhase } = internal;
   const { sendMessage, onMessage, connectionState } = useWebSocketContext();
   const { userId, idToken, displayName: myDisplayName } = useIdentityContext();
   const { toast } = useToast();
@@ -691,6 +900,7 @@ export function HangoutDomainOverlays() {
       <HangoutOverlay
         open={hangout.open}
         onClose={closeHangout}
+        onPhaseChange={reportSessionPhase}
         sendMessage={sendMessage}
         onMessage={onMessage}
         lobbyName={hangout.lobbyName}

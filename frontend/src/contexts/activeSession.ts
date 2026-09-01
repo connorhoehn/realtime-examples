@@ -1,0 +1,102 @@
+// frontend/src/contexts/activeSession.ts
+//
+// "What session am I in, right now, anywhere in the app?"
+//
+// This type is the coordination point for contextual video. Every page that
+// wants to behave differently while you are in a room or on a call reads this
+// one shape, so the answer cannot disagree between the document page, the
+// rooms list and the header.
+//
+// ## Why this exists
+//
+// `DocumentEditorPage` held `showVideoCall` as a LOCAL boolean. It had no way
+// to know you were already in a room, so its Call button rendered inactive
+// while a call was running three feet away in the overlay — the button was
+// not broken, it was uninformed. `HangoutDomainProvider` already owns the
+// call domain globally; what was missing was a selector a page could read.
+//
+// ## Deliberately a SELECTOR, not new state
+//
+// The call's real state lives in the hangout machine. Duplicating it here
+// would create two answers to one question, and the stale one always wins an
+// argument with a user. Everything below is derived.
+
+/** The call lifecycle, mirrored from `useHangoutMachine`'s HangoutPhase. */
+export type ActiveSessionPhase =
+  | 'idle'
+  | 'creating'
+  | 'joining'
+  | 'connecting'
+  | 'active'
+  | 'ended';
+
+export interface ActiveSession {
+  /**
+   * True only at `phase === 'active'`. Distinct from "the overlay is open" —
+   * a page showing a Call control as ACTIVE while the call is still
+   * negotiating is lying, and the user clicks it again and drops the call.
+   */
+  inCall: boolean;
+  phase: ActiveSessionPhase;
+  /**
+   * The SFU lobby. Two clients are in the SAME call when their lobbyName
+   * matches; `findOrCreate` keys on it.
+   */
+  lobbyName: string | null;
+  /** The room this session belongs to, when it came from one. */
+  roomSlug: string | null;
+  roomName: string | null;
+  callId: string | null;
+  /** How many people are on the call, for a "2 in call" affordance. */
+  participantCount: number;
+  /**
+   * True when the user is a member of a room but NOT currently on its call.
+   * This is the state that should read "Join" rather than "Call" — the
+   * distinction the document page could not previously make.
+   */
+  inRoomNotOnCall: boolean;
+}
+
+/** No session: the honest zero value, so consumers never branch on null. */
+export const NO_ACTIVE_SESSION: ActiveSession = {
+  inCall: false,
+  phase: 'idle',
+  lobbyName: null,
+  roomSlug: null,
+  roomName: null,
+  callId: null,
+  participantCount: 0,
+  inRoomNotOnCall: false,
+};
+
+/**
+ * Where a page has offered to host the call video.
+ *
+ * A page REGISTERS a dock target ("there is a gutter here that can hold the
+ * call"); the call widget decides whether to use it. Registration is not the
+ * same as docking — a page that always yanked the video into itself on mount
+ * would steal it from wherever the user had put it.
+ */
+export interface VideoDockTarget {
+  /** Stable id, so re-registering the same surface does not duplicate it. */
+  id: string;
+  /** Shown in the widget's "move to…" affordance. */
+  label: string;
+  /** The element the video should be portaled into. */
+  element: HTMLElement | null;
+}
+
+/** What a page contributes to, and reads from, the session. */
+export interface ActiveSessionApi {
+  session: ActiveSession;
+  /**
+   * Offers a surface as a home for the call video. Returns an unregister
+   * function; a page MUST call it on unmount or the widget will try to
+   * portal into a detached node.
+   */
+  registerDockTarget: (target: VideoDockTarget) => () => void;
+  /** The dock currently in use, or null when the video is floating. */
+  activeDockId: string | null;
+  /** Moves the video into a registered dock, or back to floating with null. */
+  dockTo: (id: string | null) => void;
+}

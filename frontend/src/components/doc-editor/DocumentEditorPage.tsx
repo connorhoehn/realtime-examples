@@ -15,6 +15,12 @@ import { useDocumentComments } from '../../hooks/useDocumentComments';
 import { useDocumentReviews } from '../../hooks/useDocumentReviews';
 import { useDocumentItems } from '../../hooks/useDocumentItems';
 import { useIdentityContext } from '../../contexts/IdentityContext';
+import { NO_ACTIVE_SESSION } from '../../contexts/activeSession';
+import type { ActiveSession, ActiveSessionApi, ActiveSessionPhase } from '../../contexts/activeSession';
+// Namespace import on purpose: `useActiveSession` is landing in this provider
+// separately, so the page must compile and run before the export exists. See
+// useActiveSessionSafe below.
+import * as HangoutDomainModule from '../../providers/HangoutDomainProvider';
 import { useVersionHistory } from '../../hooks/useVersionHistory';
 import { loadTypes, refreshTypesFromServer } from '../../hooks/useDocumentTypes';
 import { useMyMentionsAndTasks } from '../../hooks/useMyMentionsAndTasks';
@@ -54,6 +60,199 @@ function xmlFragmentToText(frag: { toString(): string }): string {
     .replace(/<[^>]+>/g, '')       // strip remaining inline tags (bold, italic, etc.)
     .replace(/\n{3,}/g, '\n\n')    // collapse excessive newlines
     .trim();
+}
+
+// ---------------------------------------------------------------------------
+// Contextual call affordance
+// ---------------------------------------------------------------------------
+//
+// WHY a local boolean could not carry this control:
+//
+// `showVideoCall` answers "is THIS page showing a video panel?". The Call
+// button was asked to answer "are you on a call?", which is a different
+// question with a different owner. The two agree only while the call happens
+// to live on this page; the moment it lives anywhere else — the floating
+// widget, or a room joined from the rooms list — the page renders an inactive
+// "Call" button on top of a running call, and pressing it mounts a second
+// panel and forks the call in two. The page cannot answer from its own state,
+// so it reads the session (`ActiveSession`) and derives the control from it.
+//
+// `showVideoCall` stays for the one case the session genuinely cannot cover:
+// the standalone/demo mount where there is no provider and the local panel IS
+// the whole story.
+
+/** Id this page registers its gutter under; also how it recognises "docked here". */
+const DOC_VIDEO_DOCK_ID = 'doc-editor-gutter';
+
+export type CallIntent =
+  /** Nothing is running anywhere — mounting the panel is what starts a call. */
+  | 'start'
+  /** Member of a room whose call we are not on. */
+  | 'join-room'
+  /** A call is already live elsewhere: MOVE it here, never start another. */
+  | 'bring-here'
+  /** It is docked here: hand it back to the floating widget. */
+  | 'pop-out'
+  /** Standalone/demo: no session exists, so the local panel is the call. */
+  | 'close-local';
+
+export interface CallAffordance {
+  label: string;
+  /** True only when a call is really running — see `ActiveSession.inCall`. */
+  active: boolean;
+  /** Offerable but not running, e.g. a room call waiting to be joined. */
+  available: boolean;
+  intent: CallIntent;
+}
+
+/**
+ * A call exists or is being born. Everything from `creating` onwards must be
+ * treated as "there is already a call", because the damage — a second call —
+ * is done by clicking during the negotiation window, not after it.
+ */
+function isCallInFlight(phase: ActiveSessionPhase): boolean {
+  return phase === 'creating' || phase === 'joining' || phase === 'connecting' || phase === 'active';
+}
+
+/**
+ * The whole button, as data. Pure so the four states can be pinned without a
+ * provider, a socket or an SFU anywhere near the test.
+ */
+export function deriveCallAffordance(
+  session: ActiveSession,
+  opts: { dockedHere: boolean; showVideoCall: boolean },
+): CallAffordance {
+  if (isCallInFlight(session.phase)) {
+    // Only `inCall` licenses the words "In call". Saying it while we are still
+    // negotiating invites the second click that drops the call.
+    const label = session.inCall ? 'In call' : 'Connecting…';
+    return opts.dockedHere
+      ? { label, active: true, available: false, intent: 'pop-out' }
+      : { label, active: true, available: false, intent: 'bring-here' };
+  }
+  if (session.inRoomNotOnCall) {
+    return {
+      label: `Join ${session.roomName ?? session.roomSlug ?? 'room'}`,
+      active: false,
+      available: true,
+      intent: 'join-room',
+    };
+  }
+  if (opts.showVideoCall) {
+    return { label: 'In call', active: true, available: false, intent: 'close-local' };
+  }
+  return { label: 'Call', active: false, available: false, intent: 'start' };
+}
+
+/** What a page gets when nobody is answering: the contract's honest zero. */
+const NO_SESSION_API: ActiveSessionApi = {
+  session: NO_ACTIVE_SESSION,
+  registerDockTarget: () => () => {},
+  activeDockId: null,
+  dockTo: () => {},
+};
+
+/**
+ * Reads the session without requiring it.
+ *
+ * Two absences have to degrade rather than crash: the export does not exist
+ * yet (it is being added to HangoutDomainProvider in parallel), and there is
+ * no provider above us at all (the editor is mounted standalone in demos and
+ * in tests). Hook order stays stable because whether the export exists is a
+ * module-load fact, not a render-time one.
+ */
+function useActiveSessionSafe(): ActiveSessionApi {
+  const hook = (HangoutDomainModule as unknown as {
+    useActiveSession?: () => ActiveSessionApi;
+  }).useActiveSession;
+  let api: ActiveSessionApi | undefined;
+  try {
+    api = hook?.();
+  } catch {
+    // A provider-less mount throws in the same place on every render, so the
+    // hook count does not drift.
+    api = undefined;
+  }
+  return api ?? NO_SESSION_API;
+}
+
+export interface DocumentCallAffordanceProps {
+  /** The page's local panel flag — only decides anything when no session exists. */
+  showVideoCall: boolean;
+  /** Mount the page's own panel. This STARTS a call, so it is intent-gated. */
+  onStartLocal: () => void;
+  /** Tear the page's own panel down. */
+  onCloseLocal: () => void;
+}
+
+/**
+ * The document page's call control. Also registers the page's gutter as a home
+ * for the call video, so "bring it here" has somewhere to land.
+ */
+export function DocumentCallAffordance({
+  showVideoCall,
+  onStartLocal,
+  onCloseLocal,
+}: DocumentCallAffordanceProps) {
+  const { session, registerDockTarget, activeDockId, dockTo } = useActiveSessionSafe();
+  const dockRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const element = dockRef.current;
+    if (!element) return;
+    // Registering only OFFERS the surface; the widget decides. Yanking the
+    // video in on mount would steal it from wherever the user put it.
+    return registerDockTarget({ id: DOC_VIDEO_DOCK_ID, label: 'This document', element });
+  }, [registerDockTarget]);
+
+  const affordance = deriveCallAffordance(session, {
+    dockedHere: activeDockId === DOC_VIDEO_DOCK_ID,
+    showVideoCall,
+  });
+
+  const handleClick = useCallback(() => {
+    switch (affordance.intent) {
+      case 'bring-here':
+        // The fix for the original bug: with a call in flight the only legal
+        // move is to relocate it. Nothing here mounts a panel.
+        dockTo(DOC_VIDEO_DOCK_ID);
+        break;
+      case 'pop-out':
+        dockTo(null);
+        break;
+      case 'close-local':
+        onCloseLocal();
+        break;
+      case 'join-room':
+        // Safe because `inRoomNotOnCall` means no call is running for us. The
+        // room's own call cannot be joined from here yet — ActiveSessionApi
+        // exposes no join — so we open this document's call instead.
+        onStartLocal();
+        break;
+      case 'start':
+        onStartLocal();
+        break;
+    }
+  }, [affordance.intent, dockTo, onStartLocal, onCloseLocal]);
+
+  return (
+    <div className="px-4">
+      <div className="flex items-center justify-end py-1">
+        <UIButton
+          size="sm"
+          variant={affordance.active ? 'primary' : affordance.available ? 'secondary' : 'ghost'}
+          onClick={handleClick}
+          aria-pressed={affordance.active}
+          data-testid="doc-call-button"
+          data-call-intent={affordance.intent}
+        >
+          {affordance.label}
+        </UIButton>
+      </div>
+      {/* The offered dock. Empty until the widget chooses to portal into it. */}
+      <div ref={dockRef} data-testid="doc-call-dock" />
+    </div>
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -535,10 +734,18 @@ export default function DocumentEditorPage({
   const handleToggleHistory = panelToggleHistory;
   const handleToggleVideoHistory = panelToggleVideoHistory;
 
-  const handleToggleVideoCall = useCallback(() => {
-    setShowVideoCall(v => !v);
+  // Split out of the old toggle: "open the panel" is the call-STARTING move and
+  // must stay reachable only through an intent that has established no call is
+  // running (see DocumentCallAffordance).
+  const handleStartLocalVideo = useCallback(() => {
+    setShowVideoCall(true);
     closePanel();
   }, [closePanel]);
+
+  const handleCloseLocalVideo = useCallback(() => {
+    setShowVideoCall(false);
+    if (isVideoDocked) onUndockVideo?.();
+  }, [isVideoDocked, onUndockVideo]);
 
   // Cmd+M / Ctrl+M to toggle My Items panel
   useEffect(() => {
@@ -769,9 +976,7 @@ export default function DocumentEditorPage({
         onUpdateMeta={updateMeta}
         onExport={handleExport}
         onToggleHistory={handleToggleHistory}
-        onToggleVideoCall={handleToggleVideoCall}
         onToggleVideoHistory={handleToggleVideoHistory}
-        isCallActive={!!meta?.activeCallSessionId}
         onClearDocument={handleClearDocument}
         onJumpToUser={handleJumpToUser}
         sections={sections.map(s => ({ id: s.id, title: s.title }))}
@@ -784,6 +989,16 @@ export default function DocumentEditorPage({
         onFinalize={handleFinalize}
         onUnlock={handleUnlock}
         pastCallsCount={videoSessions.sessions.length}
+      />
+      {/* The call control lives here rather than in DocumentHeader because the
+          header can only render two states off an `isCallActive` boolean —
+          exactly the shortfall this change exists to fix. `onToggleVideoCall`
+          is deliberately not passed above, so this is the page's only call
+          button. */}
+      <DocumentCallAffordance
+        showVideoCall={showVideoCall}
+        onStartLocal={handleStartLocalVideo}
+        onCloseLocal={handleCloseLocalVideo}
       />
       <FollowModeBar
         followingUserId={followingUserId}

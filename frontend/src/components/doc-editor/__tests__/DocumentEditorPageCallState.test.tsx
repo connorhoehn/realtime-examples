@@ -1,0 +1,322 @@
+// Pins the four states of the document page's call control.
+//
+// The bug this guards: the control used to be driven by `showVideoCall`, a
+// LOCAL boolean, so a call running anywhere else in the app was invisible to
+// it — it rendered "Call", inactive, on top of a live call, and clicking it
+// mounted a second panel. If this file goes green with the intent switch
+// collapsed back to a toggle, it is not testing anything: the load-bearing
+// assertion is that a click during `connecting` never reaches the
+// call-STARTING path.
+
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, screen, fireEvent, cleanup } from '@testing-library/react';
+
+import type {
+  ActiveSession,
+  ActiveSessionApi,
+  ActiveSessionPhase,
+  VideoDockTarget,
+} from '../../../contexts/activeSession';
+import { NO_ACTIVE_SESSION } from '../../../contexts/activeSession';
+
+// --- The session, faked at the hook boundary --------------------------------
+// Deliberately NOT the real provider: mounting it would drag in a hangout
+// machine and an SFU, and none of that is what these four states depend on.
+
+let hookImpl: (() => ActiveSessionApi) | undefined;
+
+vi.mock('../../../providers/HangoutDomainProvider', () => ({
+  // A getter, so a test can simulate the export not existing yet — which is
+  // exactly the state of the provider while this lands.
+  get useActiveSession() {
+    return hookImpl;
+  },
+  HangoutDomainProvider: ({ children }: { children: React.ReactNode }) => children,
+  HangoutDomainOverlays: () => null,
+  useHangoutDomain: () => null,
+  useHangoutDomainOptional: () => null,
+}));
+
+const dockTo = vi.fn();
+const registerDockTarget = vi.fn((_t: VideoDockTarget) => () => {});
+const onStartLocal = vi.fn();
+const onCloseLocal = vi.fn();
+
+function session(patch: Partial<ActiveSession> = {}): ActiveSession {
+  return { ...NO_ACTIVE_SESSION, ...patch };
+}
+
+/** Points the mocked hook at a session + dock state. */
+function withSession(s: ActiveSession, activeDockId: string | null = null) {
+  hookImpl = () => ({ session: s, registerDockTarget, activeDockId, dockTo });
+}
+
+/** A live call in a room, at whichever lifecycle phase the test cares about. */
+function callAt(phase: ActiveSessionPhase): ActiveSession {
+  return session({
+    phase,
+    inCall: phase === 'active',
+    lobbyName: 'lobby-42',
+    roomSlug: 'design-review',
+    roomName: 'Design Review',
+    callId: 'call-42',
+    participantCount: 2,
+  });
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  hookImpl = undefined;
+});
+afterEach(() => cleanup());
+
+// Imported after the mock is registered; the page module reads the provider
+// namespace lazily at render time, so the getter above is what it sees.
+import DocumentEditorPage, {
+  DocumentCallAffordance,
+  deriveCallAffordance,
+} from '../DocumentEditorPage';
+
+function renderAffordance(showVideoCall = false) {
+  return render(
+    <DocumentCallAffordance
+      showVideoCall={showVideoCall}
+      onStartLocal={onStartLocal}
+      onCloseLocal={onCloseLocal}
+    />,
+  );
+}
+
+const button = () => screen.getByTestId('doc-call-button');
+const DOCK_ID = 'doc-editor-gutter';
+
+describe('document call affordance — the four states', () => {
+  it('1. no room, no call → "Call", inactive, and clicking starts one', () => {
+    withSession(session());
+    renderAffordance();
+
+    expect(button()).toHaveTextContent('Call');
+    expect(button()).toHaveAttribute('aria-pressed', 'false');
+
+    fireEvent.click(button());
+    expect(onStartLocal).toHaveBeenCalledTimes(1);
+    expect(dockTo).not.toHaveBeenCalled();
+  });
+
+  it('2. in a room but not on its call → "Join <roomName>", offered not inactive', () => {
+    withSession(session({ inRoomNotOnCall: true, roomSlug: 'design-review', roomName: 'Design Review' }));
+    renderAffordance();
+
+    expect(button()).toHaveTextContent('Join Design Review');
+    // Not "active" — nothing is running — but it must not read as dead either.
+    expect(button()).toHaveAttribute('aria-pressed', 'false');
+    expect(button()).toHaveAttribute('data-call-intent', 'join-room');
+
+    // Safe to start here precisely because no call is in flight.
+    fireEvent.click(button());
+    expect(onStartLocal).toHaveBeenCalledTimes(1);
+  });
+
+  it('3. on a call elsewhere → "In call", ACTIVE, and clicking brings it here', () => {
+    withSession(callAt('active'), null);
+    renderAffordance();
+
+    expect(button()).toHaveTextContent('In call');
+    expect(button()).toHaveAttribute('aria-pressed', 'true');
+
+    fireEvent.click(button());
+    expect(dockTo).toHaveBeenCalledWith(DOCK_ID);
+    // The whole point: no second call.
+    expect(onStartLocal).not.toHaveBeenCalled();
+  });
+
+  it('4. on a call docked here → active, and clicking pops it back out', () => {
+    withSession(callAt('active'), DOCK_ID);
+    renderAffordance();
+
+    expect(button()).toHaveTextContent('In call');
+    expect(button()).toHaveAttribute('aria-pressed', 'true');
+
+    fireEvent.click(button());
+    expect(dockTo).toHaveBeenCalledWith(null);
+    expect(onStartLocal).not.toHaveBeenCalled();
+  });
+});
+
+describe('the second-call bug', () => {
+  it('clicking while phase === "connecting" does NOT start a call', () => {
+    withSession(callAt('connecting'));
+    renderAffordance();
+
+    // Not yet "In call" — claiming so during negotiation is the lie that gets
+    // the call dropped by a second click.
+    expect(button()).toHaveTextContent('Connecting');
+    expect(button()).toHaveAttribute('data-call-intent', 'bring-here');
+
+    fireEvent.click(button());
+    expect(onStartLocal).not.toHaveBeenCalled();
+    expect(dockTo).toHaveBeenCalledWith(DOCK_ID);
+  });
+
+  it.each<ActiveSessionPhase>(['creating', 'joining', 'connecting', 'active'])(
+    'phase %s never derives the call-starting intent',
+    (phase) => {
+      const a = deriveCallAffordance(callAt(phase), { dockedHere: false, showVideoCall: false });
+      expect(a.intent).not.toBe('start');
+      expect(a.active).toBe(true);
+    },
+  );
+
+  it('a stale local panel flag cannot override a live session', () => {
+    // showVideoCall true + a call in flight elsewhere: the session wins.
+    const a = deriveCallAffordance(callAt('active'), { dockedHere: false, showVideoCall: true });
+    expect(a.intent).toBe('bring-here');
+  });
+
+  it('registers this page as a dock target so "bring it here" has a home', () => {
+    withSession(callAt('active'));
+    renderAffordance();
+    expect(registerDockTarget).toHaveBeenCalledWith(
+      expect.objectContaining({ id: DOCK_ID, element: expect.anything() }),
+    );
+  });
+});
+
+describe('no session at all', () => {
+  it('renders the standalone toggle when the hook does not exist yet', () => {
+    hookImpl = undefined; // provider has not shipped useActiveSession
+    renderAffordance(false);
+    expect(button()).toHaveTextContent('Call');
+
+    cleanup();
+    renderAffordance(true); // local panel already open — today's behaviour
+    expect(button()).toHaveTextContent('In call');
+    fireEvent.click(button());
+    expect(onCloseLocal).toHaveBeenCalledTimes(1);
+  });
+
+  it('survives a hook that throws because no provider is mounted', () => {
+    hookImpl = () => {
+      throw new Error('useActiveSession must be used within HangoutDomainProvider');
+    };
+    renderAffordance();
+    expect(button()).toHaveTextContent('Call');
+  });
+});
+
+// --- The page itself, with no session context anywhere above it -------------
+// Everything the editor talks to is stubbed; the only thing under test is that
+// the page still mounts and shows exactly one, correctly-labelled call button.
+
+vi.mock('../../../hooks/useCollaborativeDoc', () => ({
+  useCollaborativeDoc: () => ({
+    meta: null,
+    sections: [],
+    synced: true,
+    updateMeta: vi.fn(),
+    addSection: vi.fn(),
+    updateSection: vi.fn(),
+    addItem: vi.fn(),
+    updateItem: vi.fn(),
+    removeItem: vi.fn(),
+    getSectionFragment: vi.fn(),
+    ydoc: null,
+    provider: null,
+    exportJSON: vi.fn(),
+    participants: [],
+    awareness: null,
+  }),
+}));
+vi.mock('../../../hooks/useSectionCursorGate', () => ({
+  useSectionCursorGate: () => ({ provider: null, focusSection: vi.fn(), blurSection: vi.fn() }),
+}));
+vi.mock('../../../hooks/useDocumentComments', () => ({
+  useDocumentComments: () => ({
+    comments: {},
+    addComment: vi.fn(),
+    resolveThread: vi.fn(),
+    unresolveThread: vi.fn(),
+  }),
+}));
+vi.mock('../../../hooks/useDocumentReviews', () => ({
+  useDocumentReviews: () => ({ sectionReviews: {}, reviewSection: vi.fn() }),
+}));
+vi.mock('../../../hooks/useDocumentItems', () => ({
+  useDocumentItems: () => ({
+    items: {},
+    addItem: vi.fn(async () => {}),
+    updateItem: vi.fn(async () => {}),
+    removeItem: vi.fn(async () => {}),
+  }),
+}));
+vi.mock('../../../hooks/useVersionHistory', () => ({
+  useVersionHistory: () => ({
+    versions: [],
+    fetchVersions: vi.fn(),
+    clearPreview: vi.fn(),
+    preview: null,
+    saveVersion: vi.fn(),
+    previewVersion: vi.fn(),
+    restoreVersion: vi.fn(),
+  }),
+}));
+vi.mock('../../../hooks/useMyMentionsAndTasks', () => ({ useMyMentionsAndTasks: () => [] }));
+vi.mock('../../../hooks/useVideoSessions', () => ({
+  useVideoSessions: () => ({ sessions: [], loading: false, error: null, refresh: vi.fn() }),
+}));
+vi.mock('../../../hooks/useDocumentTypes', () => ({
+  loadTypes: () => [],
+  refreshTypesFromServer: vi.fn(async () => []),
+}));
+vi.mock('../../../contexts/IdentityContext', () => ({
+  useIdentityContext: () => ({ idToken: null, identity: null }),
+}));
+vi.mock('../useDocumentActions', () => ({
+  useDocumentActions: () => ({
+    demoLoaded: false,
+    handleLoadDemo: vi.fn(),
+    handleClearDocument: vi.fn(),
+    handleExport: vi.fn(),
+  }),
+}));
+vi.mock('../../../lib/captureContext', () => ({ reportFocusedSection: vi.fn() }));
+vi.mock('../../../editor/suggestions/SuggestionModeContext', () => ({
+  SuggestionModeProvider: ({ children }: { children: React.ReactNode }) => children,
+}));
+vi.mock('../VideoCallPanel', () => ({ default: () => <div data-testid="video-call-panel" /> }));
+vi.mock('../SectionList', () => ({ default: () => null }));
+vi.mock('../ReviewMode', () => ({ default: () => null }));
+vi.mock('../ReaderMode', () => ({ default: () => null }));
+vi.mock('../VersionHistoryPanel', () => ({ default: () => null }));
+vi.mock('../VideoHistoryPanel', () => ({ default: () => null }));
+vi.mock('../MyMentionsPanel', () => ({ default: () => null }));
+vi.mock('../AttachmentsPanel', () => ({ default: () => null }));
+vi.mock('../SectionComments', () => ({ default: () => null }));
+vi.mock('../TableOfContents', () => ({ default: () => null }));
+vi.mock('../WorkItemsPanel', () => ({ default: () => null }));
+
+describe('DocumentEditorPage without any session context', () => {
+  it('renders, and shows exactly one call button reading "Call"', () => {
+    hookImpl = undefined;
+    render(
+      <DocumentEditorPage
+        documentId="doc-1"
+        ws={{
+          sendMessage: vi.fn(),
+          connectionState: 'connected',
+        } as unknown as import('../../../hooks/useWebSocket').UseWebSocketReturn}
+        userId="u-1"
+        displayName="Ada"
+        onMessage={() => () => {}}
+        activityPublish={vi.fn()}
+        activityEvents={[]}
+      />,
+    );
+
+    expect(screen.getByTestId('document-editor-page')).toBeInTheDocument();
+    // One control, not two: the header's own Call button is suppressed so the
+    // page cannot show two disagreeing answers to "are you on a call?".
+    expect(screen.getAllByRole('button', { name: /call/i })).toHaveLength(1);
+    expect(screen.getByTestId('doc-call-button')).toHaveTextContent('Call');
+  });
+});

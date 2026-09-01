@@ -30,7 +30,7 @@ import { WrappedMediaEffectsPreviewPanel } from '@connorhoehn/ui-components/inte
 import { Banner, Button, IconButton } from '@connorhoehn/ui-components';
 import { useVideoCall } from '../../hooks/useVideoCall';
 import { useRecordingState } from '../../hooks/useRecordingState';
-import { useHangoutMachine, callWidgetStateForPhase } from '../../hooks/useHangoutMachine';
+import { useHangoutMachine, callWidgetStateForPhase, type HangoutPhase } from '../../hooks/useHangoutMachine';
 import {
   useActiveSpeaker,
   RosterPanel,
@@ -189,6 +189,21 @@ interface HangoutSessionProps {
    *  show real names instead of the SFU's opaque msid string and the
    *  spotlight slot can switch when ANY participant starts sharing. */
   onMessage?: (handler: (msg: GatewayMessage) => void) => () => void;
+  /**
+   * Relays this session's phase to whoever owns app-wide session state.
+   *
+   * The phase computed in HangoutSessionBody is the AUTHORITATIVE one — it
+   * sees connectionState and isJoined from the live session.
+   * HangoutDomainProvider can only INFER a phase from the call roster, and
+   * that roster is seeded by a discovery query aimed at the global hangout,
+   * so for `room:` / `dm:` lobbies it under-reports: media is flowing while
+   * the provider still says `connecting`. That is precisely the bug where a
+   * document page shows an INACTIVE call button during a live room call.
+   *
+   * Relayed up rather than re-derived, so there stays exactly one source of
+   * truth. Fires on transition only, never on every render.
+   */
+  onPhaseChange?: (phase: HangoutPhase) => void;
 }
 
 /**
@@ -290,6 +305,7 @@ function HangoutSessionBody({
   onToggleMinimize,
   sendMessage,
   onMessage,
+  onPhaseChange,
 }: HangoutSessionProps) {
   const isRoom = mode === 'room';
   const roomSlug = isRoom ? lobbyName.replace(/^room:/, '') : '';
@@ -575,6 +591,15 @@ function HangoutSessionBody({
     isJoined,
     sessionError: error,
   });
+
+  // Relay the authoritative phase up. Keyed on `phase` alone so it fires on a
+  // real transition rather than whenever the parent re-renders and hands us a
+  // fresh callback identity — see the prop's doc comment for why the provider
+  // cannot work this out for itself.
+  useEffect(() => {
+    onPhaseChange?.(phase);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase]);
 
 
   // Fatal hangout error → fire onSessionError exactly once per
@@ -2081,6 +2106,8 @@ export interface HangoutOverlayProps {
    *   - 'room': persistent multi-party room (no invite broadcast, no
    *     lobby-wide `call.ended` on leave, ignore inbound ended-by-lobby). */
   mode?: 'dm' | 'room';
+  /** Relays the live session phase up — see HangoutSessionProps.onPhaseChange. */
+  onPhaseChange?: (phase: HangoutPhase) => void;
   /** A participant left the call we're in (see HangoutSessionProps). */
   onPeerLeft?: (info: { userId: string; name: string; reason: string }) => void;
   /** Someone joined a call we were already in. */
@@ -2119,6 +2146,7 @@ export function HangoutOverlay({
   audioOnly = false,
   isJoiner = false,
   mode = 'dm',
+  onPhaseChange,
 }: HangoutOverlayProps) {
   const isTargeted = targetUserIds.length > 0;
   const isRoom = mode === 'room';
@@ -2509,6 +2537,7 @@ export function HangoutOverlay({
       <HangoutSession
         audioOnly={audioOnly}
         isJoiner={isJoiner}
+        onPhaseChange={onPhaseChange}
         mode={mode}
         stageToken={stageToken}
         participantId={participantId}
