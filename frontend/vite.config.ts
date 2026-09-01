@@ -91,6 +91,45 @@ export default defineConfig(() => {
       '@tiptap/pm/state',
       '@tiptap/pm/transform',
       '@tiptap/pm/view',
+      // The BARE prosemirror packages, and they are NOT redundant with the four
+      // `@tiptap/pm/*` entries above. Those are thin re-exports, so excluding
+      // them only covers imports WRITTEN that way. realtime-modules' tiptap
+      // adapter is CommonJS and requires the bare packages, and it must stay in
+      // `include` for its CJS interop — so the optimizer walked into them and
+      // inlined a second copy of each into the adapter chunk, while
+      // ui-components (excluded) loaded the raw dist. Both URLs present at once,
+      // confirmed from performance.getEntriesByType('resource').
+      //
+      // The symptom was navigating between a canvas document and a sectioned one
+      // in one SPA session: "Adding different instances of a keyed plugin
+      // (plugin$56)". Always latent; it became REACHABLE when the canvas became
+      // the default document shape, because the two editor stacks now meet on
+      // ordinary navigation.
+      //
+      // THE WHOLE FAMILY, not just the package that happened to crash first.
+      // Excluding `prosemirror-state` ALONE makes it a singleton and immediately
+      // exposes the next duplicate: two copies of prosemirror-gapcursor both
+      // calling Selection.jsonID('gapcursor') on the now-shared state module ->
+      // "RangeError: Duplicate use of selection JSON ID gapcursor", and the app
+      // renders BLANK. Every one of these keeps a registry (selection JSON ids,
+      // plugin keys, node specs), so a half-deduped graph is worse than a fully
+      // duplicated one. Dedupe all of them or none.
+      //
+      // Safe: each is `"type": "module"` with a real ESM export and npm has
+      // exactly ONE physical copy of each on disk, so both sides resolve to the
+      // same module URL. (Verified per package before adding them.)
+      'prosemirror-state',
+      'prosemirror-model',
+      'prosemirror-transform',
+      'prosemirror-view',
+      'prosemirror-gapcursor',
+      'prosemirror-dropcursor',
+      'prosemirror-history',
+      'prosemirror-keymap',
+      'prosemirror-commands',
+      'prosemirror-schema-list',
+      'prosemirror-tables',
+      'prosemirror-changeset',
       // Same argument, one package further out, and it bites HARDER because
       // the collision is on a plugin KEY rather than an instanceof check.
       //

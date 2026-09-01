@@ -29,6 +29,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Editor } from '@tiptap/react';
 import type * as Y from 'yjs';
+import { isEditorLive } from './editorLifecycle';
 import {
   CanvasDocumentView,
   CommentGhostPopover,
@@ -294,7 +295,10 @@ export default function CanvasDocumentPane({
   // sync below because it is a different lifecycle — the doc changes when the
   // page navigates, the threads change when anyone comments.
   useEffect(() => {
-    if (!editor) return;
+    // isEditorLive, not `!editor`: a null check says nothing about whether the
+    // view still exists, and `editor.commands` dereferences it. See
+    // editorLifecycle.ts — this threw for real navigating canvas -> sections.
+    if (!isEditorLive(editor)) return;
     editor.commands.setCommentHighlightDocument(ydoc);
   }, [editor, ydoc]);
 
@@ -302,7 +306,7 @@ export default function CanvasDocumentPane({
   // an undo: an ordinary edit MAPS the decorations (a delete drops them), and
   // only a fresh build re-reads the anchors.
   useEffect(() => {
-    if (!editor) return;
+    if (!isEditorLive(editor)) return;
     editor.commands.setCommentHighlights([...highlights]);
   }, [editor, highlights]);
 

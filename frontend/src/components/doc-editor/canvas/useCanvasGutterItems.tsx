@@ -67,6 +67,7 @@ import {
 import type { Editor } from '@tiptap/react';
 import type * as Y from 'yjs';
 import type { CommentThread, Participant } from '../../../types/document';
+import { viewDom } from './editorLifecycle';
 
 /**
  * The live editor from `onEditorReady`.
@@ -155,7 +156,7 @@ function canvasThreads(comments: Record<string, CommentThread[]>): CanvasThread[
  * one and every thread is short by exactly that margin.
  */
 function pageOf(editor: Editor | null): HTMLElement | null {
-  const dom = editor?.view?.dom;
+  const dom = viewDom(editor);
   if (!dom) return null;
   return dom.closest('.doc-page') as HTMLElement | null;
 }
@@ -166,7 +167,7 @@ function pageOf(editor: Editor | null): HTMLElement | null {
  */
 function readHeadingOffsets(editor: Editor | null, page: HTMLElement | null): Map<string, number> {
   const out = new Map<string, number>();
-  const dom = editor?.view?.dom;
+  const dom = viewDom(editor);
   if (!dom || !page) return out;
   const pageTop = page.getBoundingClientRect().top;
   // Iterated rather than selected by id: a section id is a UUID and a UUID
@@ -328,7 +329,11 @@ export function useCanvasGutterItems({
   // fonts and images land after first paint (ResizeObserver on the sheet), and
   // the thread list itself changes (`threads` in the deps).
   useEffect(() => {
-    const dom = editor?.view?.dom;
+    // Both guards, and they are not the same guard: `viewDom` answers "is there
+    // a mounted view to measure against", while `!editor` is what lets the
+    // subscription below be attached and detached safely.
+    if (!editor) return;
+    const dom = viewDom(editor);
     if (!dom) return;
     measure();
     editor.on('update', measure);
