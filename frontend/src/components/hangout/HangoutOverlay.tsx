@@ -1807,7 +1807,13 @@ function HangoutSessionBody({
       // Screen share + effects live in the expanded chrome / settings
       // dialog (shrink-ladder audit: 8 mixed-size controls were 392px
       // into 296px usable).
-      onOpenAddParticipant={() => handleSidePanelTabChange('people')}
+      // No `onOpenAddParticipant`. It rendered a person-plus button whose ONLY
+      // action was `handleSidePanelTabChange('people')` — the exact thing the
+      // People side-panel tab already does, and the widget renders those tab
+      // toggles into this same control row. So the bar carried two adjacent
+      // person icons firing one handler, which reads as a broken duplicate
+      // rather than two features. The People tab is the survivor: it also
+      // shows the roster, which the button never did.
       controlsExtras={<>{reactionsTrigger}</>}
       sidePanelTabs={sidePanelTabs}
       activeSidePanelTab={activeSidePanelTab}
