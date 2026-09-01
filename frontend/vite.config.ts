@@ -38,10 +38,29 @@ export default defineConfig(() => {
       '@connorhoehn/realtime-modules/client/video',
       '@connorhoehn/realtime-modules/client/hangout-rooms',
       '@connorhoehn/realtime-modules/adapters/tiptap',
+      // Same CJS-subpath rule as every entry above: RM's excalidraw adapter
+      // dist is `"use strict"` + `exports.*`, so without pre-bundling the
+      // browser loads it as ESM and throws
+      //   does not provide an export named 'useCollaborativeDiagram'
+      // Each RM subpath is a separate optimizer entry — adding a new one to
+      // the package does not cover it.
+      '@connorhoehn/realtime-modules/adapters/excalidraw',
       // VideoCallPanel imports from lvs-react directly; pre-bundle it too
       // so the CJS exports are wrapped as ESM for the browser.
       '@connorhoehn/lvs-react',
       '@connorhoehn/lvs-client',
+      // Excalidraw is imported ONLY from inside ui-components' lazy
+      // `ExcalidrawCanvas` chunk, and ui-components is `exclude`d below — so
+      // Vite's cold-start dep scan never walks to it and it stays
+      // un-prebundled. It then loads as raw source, and its CommonJS
+      // transitive dep `es6-promise-pool` (no "module", no "type": "module")
+      // is served as-is, so the browser throws
+      //   does not provide an export named 'default'
+      // and the /diagram route dies inside its ErrorBoundary. Listing it here
+      // forces the CJS→ESM interop wrap. An `exclude`d package hides its whole
+      // import graph from the scanner; anything only it reaches must be
+      // named explicitly.
+      '@excalidraw/excalidraw',
     ],
     exclude: [
       '@connorhoehn/ui-components',
