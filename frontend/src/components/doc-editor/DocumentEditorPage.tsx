@@ -45,6 +45,8 @@ import MyMentionsPanel from './MyMentionsPanel';
 import ReviewMode from './ReviewMode';
 import ReaderMode from './ReaderMode';
 import SectionList from './SectionList';
+import CanvasDocumentPane from './canvas/CanvasDocumentPane';
+import { useIsCanvasDocument } from './canvas/useIsCanvasDocument';
 import AttachmentsPanel from './AttachmentsPanel';
 import SectionComments from './SectionComments';
 import TableOfContents from './TableOfContents';
@@ -509,6 +511,16 @@ export default function DocumentEditorPage({
     color,
     onMessage,
   });
+
+  // ---- Canvas gate --------------------------------------------------------
+  //
+  // `meta.schemaVersion >= 2` is the ONE branch between the two authoring
+  // surfaces. Above it the page is a single continuous document and `sections`
+  // is frozen legacy data; below it nothing changes at all. Read here rather
+  // than inside the pane because the section list, the section comment
+  // sidebar, the TOC and the "load the demo" empty state all have to stand
+  // down for a canvas, and those decisions are made above the pane.
+  const isCanvas = useIsCanvasDocument(ydoc);
 
   // ---- Caret gate ---------------------------------------------------------
   // Wrap the provider ONCE, here at the page boundary, before handing it to
@@ -1168,7 +1180,62 @@ export default function DocumentEditorPage({
 
   // ------ Render ---------------------------------------------------------
 
-  const isEmpty = sections.length === 0 && !demoLoaded;
+  // A canvas holds its content in `body`, not in `sections`, so the section
+  // count says nothing about whether the page is empty. Without this guard a
+  // converted document renders "No document content yet. Load Demo Document"
+  // on top of a page full of prose.
+  const isEmpty = !isCanvas && sections.length === 0 && !demoLoaded;
+
+  // ------ Who may type ----------------------------------------------------
+  //
+  // Three independent locks, and `editable=false` has to be REAL read-only —
+  // the canvas hides its toolbar AND puts the ProseMirror view in read-only
+  // mode, rather than greying out buttons over a still-typable document.
+  //
+  //   - reader/review modes are not editing surfaces at all
+  //   - `status: 'final'` is the CRDT flag the Finalize button sets
+  //   - `approved` is the SERVER's lifecycle state, which is the one that
+  //     actually holds against a client that decides otherwise
+  const canvasEditable =
+    mode === 'editor' &&
+    !isFinalized &&
+    !(docLifecycle.lifecycle !== null && docLifecycle.status === 'approved');
+
+  const handleCanvasConverted = useCallback(
+    (report: { sectionsConverted: number; dropped: number }) => {
+      activityPublish('doc.canvas_converted', {
+        documentId,
+        documentTitle: meta?.title,
+        sectionsConverted: report.sectionsConverted,
+        droppedFields: report.dropped,
+      });
+    },
+    [activityPublish, documentId, meta?.title],
+  );
+
+  const handleCanvasFollowUser = useCallback(
+    (targetId: string) => setFollowingUserId((prev) => (prev === targetId ? null : targetId)),
+    [],
+  );
+
+  // ------ Clearing the way for a conversion --------------------------------
+  //
+  // The section list and the canvas cannot be on screen together: SectionList
+  // renders realtime-modules' PRE-BUNDLED Tiptap adapter and the canvas renders
+  // ui-components' `optimizeDeps.exclude`d one, and ProseMirror refuses the two
+  // plugin sets in one page —
+  //
+  //   RangeError: Adding different instances of a keyed plugin (plugin$76)
+  //
+  // thrown from inside the SECTION editor, which drops the whole document page
+  // into its error boundary. Verified live on a real 7-section document: hiding
+  // the section list is the entire difference between a converted page and a
+  // blank one.
+  //
+  // So converting takes the section list off screen first. The pane asks
+  // (`onArm`), the conversion runs, and a REFUSAL brings it straight back —
+  // nobody is left looking at a page that does not exist yet.
+  const [canvasArmed, setCanvasArmed] = useState(false);
 
   // Single-mount VideoCallPanel. The portal container is a STABLE div (never
   // changes identity) — we move *that* div into either #inline-video-slot or
@@ -1349,8 +1416,67 @@ export default function DocumentEditorPage({
           </div>
         )}
 
+        {/* The canvas: one continuous page, in place of the section list.
+            Rendered in every mode — `editable` is what separates authoring
+            from reading, and a reader must still get the real page rather
+            than the section renderers, which have no content to show once the
+            document lives in `body`. */}
+        {isCanvas && ydoc && (
+          <CanvasDocumentPane
+            ydoc={ydoc}
+            // The RAW provider, not `editorProvider`: the section cursor gate
+            // drops caret writes that carry no sectionId, and a canvas has no
+            // sections. See CanvasDocumentPane's prop docs.
+            provider={provider}
+            user={{ name: displayName, color }}
+            editable={canvasEditable}
+            meta={meta}
+            sections={sections}
+            getSectionFragment={getSectionFragment}
+            comments={comments}
+            participants={participants}
+            onAddComment={handleAddComment}
+            onResolveThread={handleResolveThread}
+            onUnresolveThread={handleUnresolveThread}
+            onFollowUser={handleCanvasFollowUser}
+            followingUserId={followingUserId}
+            onConverted={handleCanvasConverted}
+            armed={canvasArmed}
+            onArm={setCanvasArmed}
+          />
+        )}
+
+        {/* The conversion offer for a document still on sections. The same
+            component, in its other state: it renders the prompt and nothing
+            else, and pressing it runs `migrateLegacyDocument` over this
+            document's real sections. Hidden when the page is read-only,
+            because converting IS an edit. */}
+        {!isCanvas && ydoc && mode === 'editor' && canvasEditable && (
+          <div className="mb-3">
+            <CanvasDocumentPane
+              ydoc={ydoc}
+              provider={provider}
+              user={{ name: displayName, color }}
+              editable={canvasEditable}
+              meta={meta}
+              sections={sections}
+              getSectionFragment={getSectionFragment}
+              comments={comments}
+              participants={participants}
+              onAddComment={handleAddComment}
+              onResolveThread={handleResolveThread}
+              onUnresolveThread={handleUnresolveThread}
+              onFollowUser={handleCanvasFollowUser}
+              followingUserId={followingUserId}
+              onConverted={handleCanvasConverted}
+              armed={canvasArmed}
+              onArm={setCanvasArmed}
+            />
+          </div>
+        )}
+
         {/* Editor mode — centered content with inline comment sidebar */}
-        {!isEmpty && mode === 'editor' && ydoc && (
+        {!isCanvas && !canvasArmed && !isEmpty && mode === 'editor' && ydoc && (
           <div ref={sectionListRef} style={{ display: 'flex', gap: '1rem', position: 'relative', minWidth: 0 }}>
 
             {/* Left: video sidebar — spacer reserves layout width; the actual
@@ -1488,7 +1614,7 @@ export default function DocumentEditorPage({
         )}
 
         {/* Review (ack) mode */}
-        {!isEmpty && mode === 'ack' && ydoc && (
+        {!isCanvas && !isEmpty && mode === 'ack' && ydoc && (
           <ReviewMode
             sections={sections}
             participants={participants}
@@ -1516,7 +1642,7 @@ export default function DocumentEditorPage({
         )}
 
         {/* Reader mode */}
-        {!isEmpty && mode === 'reader' && ydoc && (
+        {!isCanvas && !isEmpty && mode === 'reader' && ydoc && (
           <ReaderMode
             sections={sections}
             participants={participants}
@@ -1580,7 +1706,11 @@ export default function DocumentEditorPage({
       )}
 
       {/* Table of contents — fixed bottom-right */}
-      {showTOC && !commentSidebarOpen && sections.length > 1 && mode === 'editor' && (
+      {/* Legacy only: the TOC links to `#section-<id>` anchors that the
+          section renderers emit. On a canvas those elements do not exist —
+          the headings carry the ids instead — so the panel would be a list of
+          dead links. */}
+      {!isCanvas && showTOC && !commentSidebarOpen && sections.length > 1 && mode === 'editor' && (
         <div style={{
           position: 'fixed',
           bottom: 16,
