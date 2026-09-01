@@ -13,7 +13,7 @@
 // multi-person geometry (active speaker spotlight when sharing screen,
 // 1 / 2 / 2x2 / 3x3 grid otherwise).
 
-import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
+import { useState, useMemo, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import {
   CallWidget,
   ExpandableCallWidget,
@@ -1775,6 +1775,61 @@ function HangoutSessionBody({
   // People/invite) is a dock tab now — one surface, and never a modal
   // stacked over the call.
 
+  // ── The widget's single, permanent home ──────────────────────────────────
+  //
+  // `portalHost` is the ONE container the widget is ever portaled into. It is
+  // created once and only ever RE-PARENTED with appendChild, so React's
+  // `containerInfo` never changes and the subtree — the <video> nodes, their
+  // srcObject bindings, any state the widget chrome owns — survives a dock.
+  //
+  // This replaces `dockElement ? createPortal(widget, dockElement) : widget`,
+  // which claimed the same thing and did not deliver it. Flipping the returned
+  // child between a plain React element and a portal changes its `$$typeof`,
+  // and React's single-child reconciler cannot reconcile across that: it
+  // deletes the fiber and mounts a fresh one. Measured before this change, a
+  // dock took the <video> census from `v1:remote v2:local` to `v1:REMOVED
+  // v2:REMOVED v3:remote v4:local`, in both directions, on every move. It only
+  // looked harmless because RTCPeerConnection and MediaStream are owned by
+  // hooks in HangoutSession, ABOVE this boundary, so a replacement <video>
+  // picked the same stream straight back up.
+  //
+  // Two rules keep this invisible to layout and to Playwright:
+  //   • NO data-* attributes on the host or the anchor. The `hangout-overlay`
+  //     testid stays on CallWidget's own root (see `dataAttrs` below), so
+  //     `.first()` keeps resolving to the widget and not to a wrapper.
+  //   • `display: contents` on both, so neither generates a box. A previous
+  //     wrapper here was a plain <div>, which resolved to a 0×0 layout element
+  //     and made Playwright's toBeVisible reject the docked widget (see the
+  //     note above `const widget`). Set imperatively on a createElement node —
+  //     this is not a JSX inline style, so the no-inline-styles rule is intact.
+  const [portalHost] = useState<HTMLDivElement | null>(() => {
+    if (typeof document === 'undefined') return null;
+    const el = document.createElement('div');
+    el.style.display = 'contents';
+    return el;
+  });
+
+  // Where the host lives when the call is NOT docked: an anchor rendered by
+  // React at exactly the tree position the widget used to occupy directly.
+  // Not document.body — the widget inherits theme tokens, stacking context and
+  // cascade from the app shell that mounts HangoutDomainOverlays, and hoisting
+  // it to <body> would silently change all three.
+  const [floatAnchor, setFloatAnchor] = useState<HTMLElement | null>(null);
+
+  // Re-parent, never re-create. useLayoutEffect so the move lands in the same
+  // commit as the render that requested it — a paint with the video parked in
+  // a detached node would show as a flicker.
+  useLayoutEffect(() => {
+    if (!portalHost) return;
+    const parent = dockElement ?? floatAnchor;
+    if (!parent || portalHost.parentNode === parent) return;
+    parent.appendChild(portalHost);
+  }, [portalHost, dockElement, floatAnchor]);
+
+  // The host outlives every re-parent but not this component; without this it
+  // would be left behind in whichever dock last held it, as an empty div.
+  useEffect(() => () => { portalHost?.parentNode?.removeChild(portalHost); }, [portalHost]);
+
   // When expanded, render ExpandableCallWidget — it owns its own chrome
   // (header w/ mode buttons + controls strip + drag/resize handles +
   // Fullscreen API). Bypass the CallWidget chrome entirely.
@@ -2087,13 +2142,24 @@ function HangoutSessionBody({
     />
   );
 
-  // Portal into the page's dock when one is active. The container element is
-  // created ONCE by the page and only ever re-parented, so React keeps the
-  // same subtree — and therefore the same <video> and its live MediaStream —
-  // mounted across the move. Rendering the widget at a different position in
-  // the tree instead would unmount and remount it, tearing the stream down
-  // and dropping the call.
-  return dockElement ? createPortal(widget, dockElement) : widget;
+  // ALWAYS a portal, and always into the SAME container — see `portalHost`.
+  // Docking moves that container between the float anchor below and the page's
+  // dock element; React never sees a container swap, so the widget subtree
+  // (and the live <video> nodes in it) is never reconciled away.
+  //
+  // The anchor is an empty `display: contents` <span> holding the tree
+  // position the widget used to render into directly. Rendering it
+  // unconditionally is the point: it is what makes the returned child a portal
+  // in BOTH docked and floating states, which is the whole fix.
+  //
+  // Before portalHost exists (SSR / no document) fall back to rendering the
+  // widget in place, which is the pre-2026-09 behaviour.
+  return (
+    <>
+      <span ref={setFloatAnchor} className="contents" />
+      {portalHost ? createPortal(widget, portalHost) : widget}
+    </>
+  );
 }
 
 export interface HangoutOverlayProps {

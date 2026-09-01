@@ -740,28 +740,29 @@ test.describe('a live call docked into the document gutter', () => {
   // question — was the <video> node that was carrying the call still in the
   // document afterwards, or did React unmount it and mount a replacement?
   //
-  // Docking flips the returned child from a React ELEMENT to a React PORTAL,
+  // This test used to be marked `test.fail()`, because the claim was false.
+  // Docking flipped the returned child from a React ELEMENT to a React PORTAL,
   // and those carry different `$$typeof` tags, so React's single-child
-  // reconciler has to delete the old fiber and mount a new one. Keeping the
+  // reconciler had to delete the old fiber and mount a new one. Keeping the
   // dock TARGET element stable — which `DocumentEditorPageDock.test.tsx`
-  // already pins — does not prevent that: the element-vs-portal switch is the
-  // remount, not the container swap.
+  // already pins — did not prevent that: the element-vs-portal switch WAS the
+  // remount, not the container swap. Measured three times in one run and in
+  // both directions, docking took the census from `v1:remote v2:local` to
+  // `v1:REMOVED v2:REMOVED v3:remote v4:local`; undocking did it again, and so
+  // did the drag-and-drop dock.
   //
-  // MEASURED, three times in one run and in both directions: docking took the
-  // census from `v1:remote v2:local` to `v1:REMOVED v2:REMOVED v3:remote
-  // v4:local`. Undocking did it again (v3,v4 → v5,v6), and so did the
-  // drag-and-drop dock (v5,v6 → v7,v8). Every <video> is torn down and rebuilt
-  // on every move.
-  //
-  // `test.fail()` marks this as a known, unfixed defect rather than weakening
-  // it: the assertion below is unchanged and still runs on every execution.
-  // The annotation keeps the suite honest in both directions — the run stays
-  // green while the bug is open, and turns RED the moment someone fixes
-  // HangoutOverlay, which is the signal to delete this annotation.
+  // Fixed 2026-09-01 in `HangoutOverlay.tsx` (`portalHost`): the widget is now
+  // ALWAYS portaled, into one container created once and only ever re-PARENTED
+  // with appendChild, so `containerInfo` never changes and there is no
+  // element↔portal flip to reconcile across. The container and its floating
+  // anchor are both `display: contents` and carry no data-* attributes, so
+  // neither adds a layout box nor intercepts a `.first()` selector. Measured
+  // after the fix: the census stays `v1:remote v2:local` through all three
+  // moves, at 20.5 fps before the dock and 19.7 fps across it.
   //
   // It runs LAST so the three tests that answer the feature's actual question
   // report their verdict first.
-  test.fail('the <video> carrying the call is not unmounted by the move', () => {
+  test('the <video> carrying the call is not unmounted by the move', () => {
     for (const [move, { before, after }] of Object.entries(nodeIdentity)) {
       const carriers = before.remoteVideos.map((v) => v.tag);
       const censusAfter = new Map(after.allVideos.map((v) => [v.tag, v]));
