@@ -15,8 +15,9 @@ import {
   type PresenceAvatarUser,
   type PresenceMode,
 } from '@connorhoehn/ui-components/shared';
-import { NewDocumentModal } from '@connorhoehn/ui-components/doc-editor';
+import { NewDocumentModal, type DocumentShape } from '@connorhoehn/ui-components/doc-editor';
 import { identityToColor } from '../../utils/identity';
+import BulkMigrationDialog from './migration/BulkMigrationDialog';
 
 // ---------------------------------------------------------------------------
 // Exported types
@@ -51,7 +52,13 @@ export interface DocumentListPageProps {
   documents: DocumentInfo[];
   presence: Record<string, PresenceInfo[]>; // documentId -> users in that doc
   onOpenDocument: (documentId: string) => void;
-  onCreateDocument: (meta: { title: string; type: string; description?: string }) => void;
+  onCreateDocument: (meta: {
+    title: string;
+    type: string;
+    description?: string;
+    /** Which authoring surface the document opens in. See NewDocumentModal. */
+    shape?: DocumentShape;
+  }) => void;
   onDeleteDocument: (documentId: string) => void;
   onJumpToUser: (documentId: string, userId: string) => void;
   /** Hide the header row (title + new button) when controlled externally */
@@ -146,6 +153,7 @@ export default function DocumentListPage({
   hideHeader,
 }: DocumentListPageProps) {
   const [showModal, setShowModal] = useState(false);
+  const [showMigration, setShowMigration] = useState(false);
   const [hoveredCard, setHoveredCard] = useState<string | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
   // The card the × was clicked on, held until the user answers. Carrying the
@@ -190,6 +198,23 @@ export default function DocumentListPage({
           New Document
         </Button>
       </div>
+      )}
+
+      {/* Bulk conversion entry point.
+          Rendered outside the header row because the header is hidden when the
+          page is embedded in the app shell (`hideHeader`), and a migration you
+          can only reach from a hidden header is a migration nobody runs. */}
+      {documents.length > 0 && (
+        <div className="mb-3 flex items-center justify-end">
+          <Button
+            variant="secondary"
+            size="sm"
+            data-testid="bulk-migration-open"
+            onClick={() => setShowMigration(true)}
+          >
+            Convert documents to pages…
+          </Button>
+        </div>
       )}
 
       {/* Document cards */}
@@ -314,6 +339,14 @@ export default function DocumentListPage({
           </Button>
         </div>
       )}
+
+      {/* Bulk sectioned → page conversion. Client-side by necessity: it needs
+          each document's live Y.Doc and a live ProseMirror schema. */}
+      <BulkMigrationDialog
+        open={showMigration}
+        onClose={() => setShowMigration(false)}
+        documents={documents}
+      />
 
       {/* New document modal */}
       <NewDocumentModal

@@ -8,6 +8,7 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import type { ConnectionState, GatewayMessage } from '../types/gateway';
+import { enqueueCanvasSeed } from '../components/doc-editor/migration/canvasSeedQueue';
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -34,6 +35,29 @@ export interface DocumentPresenceUser {
   idle?: boolean;
 }
 
+/**
+ * Which authoring surface a new document opens in. Mirrors ui-components'
+ * `DocumentShape`, which is what the New Document modal reports.
+ */
+export type DocumentShape = 'page' | 'sections';
+
+/**
+ * What the New Document modal hands back.
+ *
+ * `shape` is the only field the server never sees: it is not document
+ * metadata, it is an instruction about the document's CRDT, and it is carried
+ * out on the client (see `canvasSeedQueue`).
+ */
+export interface CreateDocumentMeta {
+  title: string;
+  type: string;
+  description?: string;
+  icon?: string;
+  documentTypeId?: string;
+  /** Defaults to `sections` for callers that predate the choice. */
+  shape?: DocumentShape;
+}
+
 export interface UseDocumentsOptions {
   sendMessage: (msg: Record<string, unknown>) => void;
   onMessage: (handler: (msg: GatewayMessage) => void) => () => void;
@@ -44,7 +68,7 @@ export interface UseDocumentsReturn {
   documents: DocumentInfo[];
   presence: Record<string, DocumentPresenceUser[]>;
   loading: boolean;
-  createDocument: (meta: { title: string; type: string; description?: string }) => void;
+  createDocument: (meta: CreateDocumentMeta) => void;
   deleteDocument: (documentId: string) => void;
   updateDocumentMeta: (documentId: string, meta: Partial<DocumentInfo>) => void;
   refreshDocuments: () => void;
@@ -84,6 +108,17 @@ export function useDocuments(options: UseDocumentsOptions): UseDocumentsReturn {
   const pushTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** Set to true once we receive at least one push-based presence message. */
   const receivedPushRef = useRef(false);
+  /**
+   * Titles this hook instance asked to be created as PAGES, still waiting for
+   * the server to hand back an id.
+   *
+   * `documentCreated` is broadcast to every client and to every `useDocuments`
+   * in this tab, and the id is invented server-side — so matching the echo back
+   * to the request is the only way to know which new document the choice
+   * applies to. Titles are what both sides have; the window is one round trip
+   * and the New Document modal only lets one create be in flight at a time.
+   */
+  const pendingPageTitlesRef = useRef<string[]>([]);
 
   // Keep stable references for use inside effects without stale closures
   const sendMessageRef = useRef(sendMessage);
@@ -125,6 +160,14 @@ export function useDocuments(options: UseDocumentsOptions): UseDocumentsReturn {
         const doc = msg.document as DocumentInfo | undefined;
         if (doc) {
           setDocuments((prev) => sortByUpdatedAt([doc, ...prev]));
+          // If this is the document THIS instance asked to be a page, hand it
+          // to the seeder — it is the only thing in the app that can open the
+          // new Y.Doc and write `schemaVersion` onto it.
+          const idx = pendingPageTitlesRef.current.indexOf(doc.title);
+          if (idx !== -1) {
+            pendingPageTitlesRef.current.splice(idx, 1);
+            enqueueCanvasSeed(doc);
+          }
         }
         return;
       }
@@ -211,12 +254,19 @@ export function useDocuments(options: UseDocumentsOptions): UseDocumentsReturn {
 
   // ---- Actions --------------------------------------------------------------
 
-  const createDocument = useCallback(
-    (meta: { title: string; type: string; description?: string }) => {
-      sendMessageRef.current({ service: 'crdt', action: 'createDocument', meta });
-    },
-    [],
-  );
+  const createDocument = useCallback((meta: CreateDocumentMeta) => {
+    const { shape, ...wire } = meta;
+    const title = wire.title.trim();
+    // Stripped rather than forwarded: the shape is not document metadata and
+    // the server has no idea what to do with it. It is applied to the
+    // document's CRDT once the server tells us which document it is.
+    if (shape === 'page') pendingPageTitlesRef.current.push(title);
+    sendMessageRef.current({
+      service: 'crdt',
+      action: 'createDocument',
+      meta: { ...wire, title },
+    });
+  }, []);
 
   const deleteDocument = useCallback((documentId: string) => {
     sendMessageRef.current({ service: 'crdt', action: 'deleteDocument', documentId });
