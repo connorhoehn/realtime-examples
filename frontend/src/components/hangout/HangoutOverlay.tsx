@@ -30,6 +30,7 @@ import { WrappedMediaEffectsPreviewPanel } from '@connorhoehn/ui-components/inte
 import { Banner, Button, IconButton } from '@connorhoehn/ui-components';
 import { useVideoCall } from '../../hooks/useVideoCall';
 import { useRecordingState } from '../../hooks/useRecordingState';
+import { createPortal } from 'react-dom';
 import { useHangoutMachine, callWidgetStateForPhase, type HangoutPhase } from '../../hooks/useHangoutMachine';
 import {
   useActiveSpeaker,
@@ -204,6 +205,23 @@ interface HangoutSessionProps {
    * truth. Fires on transition only, never on every render.
    */
   onPhaseChange?: (phase: HangoutPhase) => void;
+  /** Dock destinations offered by pages, for the widget's "move to…" menu. */
+  dockTargets?: { id: string; label: string }[];
+  activeDockId?: string | null;
+  onDockTo?: (id: string | null) => void;
+  /**
+   * The element to portal the widget into while docked.
+   *
+   * A PORTAL, not a re-render in a new place: React reconciles a portal by
+   * CONTAINER IDENTITY, so a stable container keeps the same <video> node
+   * mounted and the MediaStream attached. Rendering the widget in a
+   * different tree position instead would unmount and remount it, which
+   * tears the stream down and drops the call.
+   *
+   * The page therefore creates this element ONCE and only ever re-parents
+   * it; see DocumentEditorPage's portal host.
+   */
+  dockElement?: HTMLElement | null;
 }
 
 /**
@@ -306,6 +324,10 @@ function HangoutSessionBody({
   sendMessage,
   onMessage,
   onPhaseChange,
+  dockTargets,
+  activeDockId,
+  onDockTo,
+  dockElement,
 }: HangoutSessionProps) {
   const isRoom = mode === 'room';
   const roomSlug = isRoom ? lobbyName.replace(/^room:/, '') : '';
@@ -1815,10 +1837,13 @@ function HangoutSessionBody({
   // No outer wrapper — CallWidget receives the same data-* attrs via
   // `dataAttrs` below, and an extra wrapping <div> made `.first()` resolve
   // to a 0×0 layout element that Playwright's `toBeVisible` rejected.
-  return (
+  const widget = (
     <CallWidget
       state={widgetState}
       mode="video"
+      dockTargets={dockTargets}
+      activeDockId={activeDockId ?? null}
+      onDockTo={onDockTo}
       participants={widgetRemote}
       localParticipant={widgetLocal}
       duration={duration}
@@ -2061,6 +2086,14 @@ function HangoutSessionBody({
       }
     />
   );
+
+  // Portal into the page's dock when one is active. The container element is
+  // created ONCE by the page and only ever re-parented, so React keeps the
+  // same subtree — and therefore the same <video> and its live MediaStream —
+  // mounted across the move. Rendering the widget at a different position in
+  // the tree instead would unmount and remount it, tearing the stream down
+  // and dropping the call.
+  return dockElement ? createPortal(widget, dockElement) : widget;
 }
 
 export interface HangoutOverlayProps {
@@ -2108,6 +2141,11 @@ export interface HangoutOverlayProps {
   mode?: 'dm' | 'room';
   /** Relays the live session phase up — see HangoutSessionProps.onPhaseChange. */
   onPhaseChange?: (phase: HangoutPhase) => void;
+  /** Dock wiring — see HangoutSessionProps for why dockElement is a portal. */
+  dockTargets?: { id: string; label: string }[];
+  activeDockId?: string | null;
+  onDockTo?: (id: string | null) => void;
+  dockElement?: HTMLElement | null;
   /** A participant left the call we're in (see HangoutSessionProps). */
   onPeerLeft?: (info: { userId: string; name: string; reason: string }) => void;
   /** Someone joined a call we were already in. */
@@ -2147,6 +2185,10 @@ export function HangoutOverlay({
   isJoiner = false,
   mode = 'dm',
   onPhaseChange,
+  dockTargets,
+  activeDockId,
+  onDockTo,
+  dockElement,
 }: HangoutOverlayProps) {
   const isTargeted = targetUserIds.length > 0;
   const isRoom = mode === 'room';
@@ -2538,6 +2580,10 @@ export function HangoutOverlay({
         audioOnly={audioOnly}
         isJoiner={isJoiner}
         onPhaseChange={onPhaseChange}
+        dockTargets={dockTargets}
+        activeDockId={activeDockId}
+        onDockTo={onDockTo}
+        dockElement={dockElement}
         mode={mode}
         stageToken={stageToken}
         participantId={participantId}

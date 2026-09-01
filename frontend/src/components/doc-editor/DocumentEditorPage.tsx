@@ -4,8 +4,10 @@
 // Switches between editor, ack (review), and reader modes.
 // Accepts WebSocket and identity props from the parent layout.
 
-import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import { useState, useEffect, useCallback, useRef, useMemo, type DragEvent } from 'react';
 import { createPortal } from 'react-dom';
+import { VideoDockSlot } from '@connorhoehn/ui-components/doc-editor';
+import { CALL_DOCK_DRAG_TYPE } from '@connorhoehn/ui-components/video';
 import type { ViewMode, DocumentMeta, Participant } from '../../types/document';
 import type { UseWebSocketReturn } from '../../hooks/useWebSocket';
 import type { GatewayMessage } from '../../types/gateway';
@@ -195,18 +197,61 @@ export function DocumentCallAffordance({
   onCloseLocal,
 }: DocumentCallAffordanceProps) {
   const { session, registerDockTarget, activeDockId, dockTo } = useActiveSessionSafe();
-  const dockRef = useRef<HTMLDivElement>(null);
+  const dockedHere = activeDockId === DOC_VIDEO_DOCK_ID;
+
+  // The node the live widget is portaled INTO, created once and never
+  // replaced. React reconciles a portal by its container: hand it a different
+  // container and it deletes the subtree and mounts a new one, which for a
+  // call means a fresh <video> and a torn-down MediaStream every time the user
+  // moves it. So the container's identity is constant and only its PARENT
+  // changes — the same single-mount trick this page already uses for its local
+  // VideoCallPanel (see `videoHost` below).
+  const [dockHost] = useState<HTMLDivElement | null>(() => {
+    if (typeof document === 'undefined') return null;
+    const el = document.createElement('div');
+    el.style.width = '100%';
+    el.style.height = '100%';
+    return el;
+  });
 
   useEffect(() => {
-    const element = dockRef.current;
-    if (!element) return;
+    if (!dockHost) return;
     // Registering only OFFERS the surface; the widget decides. Yanking the
     // video in on mount would steal it from wherever the user put it.
-    return registerDockTarget({ id: DOC_VIDEO_DOCK_ID, label: 'This document', element });
-  }, [registerDockTarget]);
+    return registerDockTarget({ id: DOC_VIDEO_DOCK_ID, label: 'This document', element: dockHost });
+  }, [registerDockTarget, dockHost]);
+
+  // The slot only renders its content area while docked, so the host lives in
+  // the document exactly as long as the call is ours to show. Undocked it is
+  // detached rather than hidden: a portal into a detached node costs nothing,
+  // where a hidden one keeps decoding video nobody can see.
+  const [slotBody, setSlotBody] = useState<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!dockHost) return;
+    if (slotBody) slotBody.appendChild(dockHost);
+    else dockHost.parentNode?.removeChild(dockHost);
+  }, [dockHost, slotBody]);
+  useEffect(() => () => { dockHost?.parentNode?.removeChild(dockHost); }, [dockHost]);
+
+  // A call that ended cannot still be docked. Without this the gutter keeps an
+  // empty video frame open after the hang-up, and the button reads "pop out"
+  // for a call that is gone.
+  useEffect(() => {
+    if (dockedHere && !isCallInFlight(session.phase)) dockTo(null);
+  }, [dockedHere, session.phase, dockTo]);
+
+  const handleDockDrop = useCallback((e: DragEvent<HTMLDivElement>) => {
+    // Only a call may land here. Text, a file or a link dragged into the
+    // gutter is a gesture aimed at the document; treating it as a dock request
+    // would move the video for something the user never asked to move.
+    if (!e.dataTransfer?.types?.includes(CALL_DOCK_DRAG_TYPE)) return;
+    dockTo(DOC_VIDEO_DOCK_ID);
+  }, [dockTo]);
+
+  const handleUndock = useCallback(() => dockTo(null), [dockTo]);
 
   const affordance = deriveCallAffordance(session, {
-    dockedHere: activeDockId === DOC_VIDEO_DOCK_ID,
+    dockedHere,
     showVideoCall,
   });
 
@@ -249,8 +294,25 @@ export function DocumentCallAffordance({
           {affordance.label}
         </UIButton>
       </div>
-      {/* The offered dock. Empty until the widget chooses to portal into it. */}
-      <div ref={dockRef} data-testid="doc-call-dock" />
+      {/* The gutter column beside the sheet. `canAccept` is the session, not
+          this page's opinion: with no call there is nothing to catch, and an
+          always-present empty frame advertises a feature that is not running
+          to every reader who never makes a call. */}
+      <div className="ml-auto w-72 max-w-full pb-2">
+        <VideoDockSlot
+          docked={dockedHere}
+          canAccept={session.inCall}
+          label="Call"
+          hint="Drop the call here to read alongside it"
+          undockLabel="Pop the call back out"
+          onRequestUndock={handleUndock}
+          onDrop={handleDockDrop}
+          data-testid="doc-call-dock"
+        >
+          {/* Landing pad for the live widget — see `dockHost`. */}
+          <div ref={setSlotBody} className="h-full w-full" />
+        </VideoDockSlot>
+      </div>
     </div>
   );
 }

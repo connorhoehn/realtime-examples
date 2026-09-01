@@ -847,6 +847,10 @@ export function HangoutDomainOverlays() {
   const internal = useContext(HangoutInternalContext);
   if (!internal) throw new Error('HangoutDomainOverlays must be used within <HangoutDomainProvider>');
   const { hangout, closeHangout, openHangout, reportSessionPhase } = internal;
+  // The dock registry lives on the public bridge (pages register into it);
+  // the overlay is its only consumer, since it owns the widget.
+  const { dockTargets, activeDockId, dockTo } = useHangoutDomain();
+  const dockElement = dockTargets.find((t) => t.id === activeDockId)?.element ?? null;
   const { sendMessage, onMessage, connectionState } = useWebSocketContext();
   const { userId, idToken, displayName: myDisplayName } = useIdentityContext();
   const { toast } = useToast();
@@ -901,6 +905,10 @@ export function HangoutDomainOverlays() {
         open={hangout.open}
         onClose={closeHangout}
         onPhaseChange={reportSessionPhase}
+        dockTargets={dockTargets.map((t) => ({ id: t.id, label: t.label }))}
+        activeDockId={activeDockId}
+        onDockTo={dockTo}
+        dockElement={dockElement}
         sendMessage={sendMessage}
         onMessage={onMessage}
         lobbyName={hangout.lobbyName}
