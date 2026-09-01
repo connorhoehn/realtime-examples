@@ -25,7 +25,16 @@
 // always was: optional, and the human's call.
 
 import { useMemo } from 'react';
-import { Button, Card, Chip, Select, EmptyState } from '@connorhoehn/ui-components';
+import {
+  Button,
+  Card,
+  Chip,
+  Select,
+  EmptyState,
+  ChangeReviewList,
+  type ChangeReviewStatus,
+  type ChangeReviewVerdict,
+} from '@connorhoehn/ui-components';
 import {
   ProposalCard,
   type ProposalApplyOutcome,
@@ -40,6 +49,14 @@ import {
 
 export interface WorkItemsPanelProps extends UseWorkItemsOptions {
   onClose?: () => void;
+  /**
+   * The document's title, for the review header.
+   *
+   * Optional: the panel is mounted by a page that does not currently pass it,
+   * and a missing title falls back to a neutral heading rather than inventing
+   * one or printing the documentId at a reader.
+   */
+  documentTitle?: string;
 }
 
 type Section = { id: string; title: string };
@@ -67,6 +84,91 @@ function targetLabel(item: WorkItem, sections: Section[]): string {
 function toStr(value: unknown): string {
   if (value === undefined || value === null) return '';
   return typeof value === 'string' ? value : JSON.stringify(value);
+}
+
+/**
+ * What KIND of change this is, in the reviewer's words.
+ *
+ * Leads the card, so it has to be the thing a person would say out loud —
+ * "Document title", not `meta.title`.
+ */
+function changeCategory(item: WorkItem, sections: Section[]): string {
+  const proposal = item.proposal;
+  if (proposal?.kind === 'field') {
+    if (proposal.change.path === 'meta.title') return 'Document title';
+    if (/^sections\..+\.title$/.test(proposal.change.path)) return 'Section title';
+    return proposal.change.path;
+  }
+  if (proposal?.kind === 'prose') {
+    const section = sections.find((s) => s.id === proposal.sectionId);
+    return section ? `Body text — ${section.title}` : 'Body text';
+  }
+  return 'Change';
+}
+
+/**
+ * WHERE the change lands, outermost first.
+ *
+ * A document-level field genuinely has no section, so it returns an empty path
+ * and `ChangeLocation` renders "Document level" rather than a fake breadcrumb.
+ */
+function changePath(item: WorkItem, sections: Section[]): string[] {
+  const proposal = item.proposal;
+  if (proposal?.kind === 'field') {
+    if (proposal.change.path === 'meta.title') return ['Header'];
+    const match = /^sections\.(.+)\.title$/.exec(proposal.change.path);
+    if (match) {
+      const section = sections.find((s) => s.id === match[1]);
+      return [section?.title ?? match[1] ?? '', 'Title'].filter(Boolean);
+    }
+    return proposal.change.path.split('.');
+  }
+  if (proposal?.kind === 'prose') {
+    const section = sections.find((s) => s.id === proposal.sectionId);
+    return [section?.title ?? proposal.sectionId];
+  }
+  return [];
+}
+
+/**
+ * Verdict fields, read defensively.
+ *
+ * The verdict producer is a SEPARATE service still being built against the
+ * shared `ChangeReviewVerdict` contract, so these keys may be absent from every
+ * item on the wire today — and `useWorkItems`' `WorkItem` type does not declare
+ * them. Reading them through a narrow cast means this surface renders the real
+ * verdict the moment the backend starts sending one, and renders the honest
+ * "not reviewed" state until then. It never invents one.
+ */
+type VerdictCarrier = {
+  verdict?: ChangeReviewVerdict;
+  verdictStatus?: ChangeReviewStatus;
+  verdictError?: string;
+  createdBy?: string;
+};
+
+function verdictOf(item: WorkItem): VerdictCarrier {
+  const carrier = item as unknown as VerdictCarrier & { proposal?: VerdictCarrier };
+  return {
+    ...(carrier.verdict ?? carrier.proposal?.verdict
+      ? { verdict: carrier.verdict ?? carrier.proposal?.verdict }
+      : {}),
+    ...(carrier.verdictStatus ? { verdictStatus: carrier.verdictStatus } : {}),
+    ...(carrier.verdictError ? { verdictError: carrier.verdictError } : {}),
+    ...(carrier.createdBy ? { createdBy: carrier.createdBy } : {}),
+  };
+}
+
+/**
+ * The proposal's revision, for staleness.
+ *
+ * `proposalId` is regenerated on every re-draft, so a verdict computed against
+ * an older draft will not match the current one and renders as stale — which is
+ * exactly the behaviour we want, and the reason this is passed rather than
+ * omitted.
+ */
+function proposalRevision(item: WorkItem): string | undefined {
+  return item.proposal?.proposalId;
 }
 
 function isUnplaced(item: WorkItem): boolean {
@@ -194,7 +296,7 @@ function PendingRemark({
   );
 }
 
-export default function WorkItemsPanel({ onClose, ...options }: WorkItemsPanelProps) {
+export default function WorkItemsPanel({ onClose, documentTitle, ...options }: WorkItemsPanelProps) {
   const { sections } = options;
   const {
     items,
@@ -222,18 +324,6 @@ export default function WorkItemsPanel({ onClose, ...options }: WorkItemsPanelPr
 
   return (
     <div className="flex flex-col gap-4 p-3" data-testid="work-items-panel">
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <h2 className="text-sm font-semibold text-text-primary">From what you said</h2>
-          <Chip tone="neutral" size="sm" mono>{items.length}</Chip>
-        </div>
-        {onClose && (
-          <Button size="sm" variant="ghost" onClick={onClose} data-testid="work-items-close">
-            Close
-          </Button>
-        )}
-      </div>
-
       {error && (
         <div
           className="rounded border border-danger-border bg-danger-bg px-2 py-1.5 text-xs text-danger-fg"
@@ -245,9 +335,34 @@ export default function WorkItemsPanel({ onClose, ...options }: WorkItemsPanelPr
 
       {loading && <div className="text-xs text-text-tertiary">Loading…</div>}
 
-      <section className="flex flex-col gap-2" data-testid="work-items-proposed">
+      {/* The DOCUMENT and the change count lead the panel — not the name of the
+          system that produced the queue. A reviewer arriving here should not
+          have to read a diff to learn what is about to change. */}
+      <ChangeReviewList
+        documentTitle={documentTitle ?? 'This document'}
+        changeCount={proposed.length}
+        documentMeta={
+          pending.length > 0
+            ? `${pending.length} remark${pending.length === 1 ? '' : 's'} not yet drafted`
+            : undefined
+        }
+        headerActions={
+          onClose && (
+            <Button size="sm" variant="ghost" onClick={onClose} data-testid="work-items-close">
+              Close
+            </Button>
+          )
+        }
+        emptyState={
+          pending.length > 0
+            ? <p className="text-xs text-text-tertiary">Nothing drafted yet — draft a remark below.</p>
+            : undefined
+        }
+        data-testid="work-items-review"
+      >
         {proposed.map((item) => {
           const proposal = item.proposal!;
+          const extra = verdictOf(item);
           return (
             <ProposalCard
               key={item.itemId}
@@ -258,6 +373,13 @@ export default function WorkItemsPanel({ onClose, ...options }: WorkItemsPanelPr
               confidence={item.confidenceTier ?? 'low'}
               {...(item.attachState ? { attachState: item.attachState } : {})}
               targetLabel={targetLabel(item, sections)}
+              category={changeCategory(item, sections)}
+              path={changePath(item, sections)}
+              {...(extra.createdBy ? { author: { name: extra.createdBy } } : {})}
+              {...(extra.verdict ? { verdict: extra.verdict } : {})}
+              {...(extra.verdictStatus ? { verdictStatus: extra.verdictStatus } : {})}
+              {...(extra.verdictError ? { verdictError: extra.verdictError } : {})}
+              {...(proposalRevision(item) ? { revision: proposalRevision(item) } : {})}
               {...(item.capturedContext?.reason
                 ? { targetReason: item.capturedContext.reason }
                 : {})}
@@ -283,7 +405,7 @@ export default function WorkItemsPanel({ onClose, ...options }: WorkItemsPanelPr
             />
           );
         })}
-      </section>
+      </ChangeReviewList>
 
       <section className="flex flex-col gap-2" data-testid="work-items-pending">
         {pending.map((item) => (
