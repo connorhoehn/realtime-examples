@@ -43,11 +43,47 @@ const typeBadgeColors: Record<Section['type'], { bg: string; text: string }> = {
   custom: { bg: '#e0e7ff', text: '#3730a3' },
 };
 
-const statusConfig: Record<SectionReview['status'], { label: string; color: string; bg: string; icon: string }> = {
+interface StatusStyle { label: string; color: string; bg: string; icon: string }
+
+const statusConfig: Record<SectionReview['status'], StatusStyle> = {
   approved: { label: 'Approved', color: '#166534', bg: '#dcfce7', icon: '\u2713' },
   reviewed: { label: 'Reviewed', color: 'var(--color-text-primary, #374151)', bg: '#f3f4f6', icon: '\u2014' },
   changes_requested: { label: 'Changes Requested', color: '#92400e', bg: '#fef3c7', icon: '!' },
 };
+
+/**
+ * This file is an app-local FORK of `@connorhoehn/ui-components`'s
+ * `doc-editor/ReviewMode` \u2014 the fork exists because the app grew review
+ * features (the required "what needs to change?" reason form, per-verdict
+ * reason blocks, reasons repeated in the summary) ahead of the library, and it
+ * kept the inline-style idiom the library has since moved off of Tailwind
+ * classes. The cost of that fork is drift, and `statusStyle()` below is the
+ * library's guard (`ui-components/src/components/doc-editor/ReviewMode.tsx`)
+ * ported back: same behaviour, this file's styling idiom.
+ *
+ * `SectionReview['status']` is a compile-time union, but reviews arrive from
+ * the Yjs `sectionReviews` map (whatever a peer wrote) or from the host's
+ * reviews API \u2014 which validates nothing beyond "status is truthy"
+ * (`platform-api/src/routes/sectionReviews.ts`). A peer on a build that knows
+ * a fourth status (say the lifecycle module's `in_review`) writes it and this
+ * one reads it back. Every `statusConfig[\u2026]` use was a bare property read, so
+ * one unmapped status threw a TypeError inside `sections.map`, blanking the
+ * ENTIRE review view: every other section, the progress bar and the comment
+ * threads went with it.
+ *
+ * Unknown statuses render AS themselves \u2014 the raw string, in neutral tokens \u2014
+ * rather than disappearing or being relabelled as one of the three known ones.
+ */
+function statusStyle(status: SectionReview['status']): StatusStyle {
+  return (
+    statusConfig[status] ?? {
+      label: String(status ?? 'Unknown'),
+      color: 'var(--color-text-secondary, #6b7280)',
+      bg: 'var(--color-surface-hover, #f3f4f6)',
+      icon: '\u2022',
+    }
+  );
+}
 
 // ---------------------------------------------------------------------------
 // Component
@@ -166,7 +202,7 @@ export default function ReviewMode({
                 borderRadius: 8,
                 padding: '1.25rem',
                 borderLeft: myReview
-                  ? `3px solid ${statusConfig[myReview.status].color}`
+                  ? `3px solid ${statusStyle(myReview.status).color}`
                   : '3px solid #d1d5db',
               }}
               onMouseEnter={() => onSectionFocus?.(section.id)}
@@ -348,11 +384,11 @@ export default function ReviewMode({
                         fontWeight: 600,
                         padding: '4px 10px',
                         borderRadius: 6,
-                        background: statusConfig[myReview.status].bg,
-                        color: statusConfig[myReview.status].color,
+                        background: statusStyle(myReview.status).bg,
+                        color: statusStyle(myReview.status).color,
                       }}>
-                      <span style={{ fontSize: 14 }}>{statusConfig[myReview.status].icon}</span>
-                      {statusConfig[myReview.status].label}
+                      <span style={{ fontSize: 14 }}>{statusStyle(myReview.status).icon}</span>
+                      {statusStyle(myReview.status).label}
                     </span>
                     <span style={{ fontSize: 12, color: 'var(--color-text-secondary, #6b7280)' }}>
                       by you &middot; {new Date(myReview.timestamp).toLocaleString(undefined, {
@@ -381,7 +417,7 @@ export default function ReviewMode({
                 {otherReviews.length > 0 && (
                   <div style={{ display: 'flex', gap: 4, marginLeft: 'auto', alignItems: 'center' }}>
                     {otherReviews.map((r) => {
-                      const cfg = statusConfig[r.status];
+                      const cfg = statusStyle(r.status);
                       const initials = r.displayName.split(' ').map((w) => w[0]).join('').toUpperCase().slice(0, 2);
                       return (
                         <div
@@ -523,13 +559,13 @@ export default function ReviewMode({
                           fontSize: 13,
                           padding: '8px 10px',
                           borderRadius: 6,
-                          borderLeft: `3px solid ${statusConfig[r.status].color}`,
+                          borderLeft: `3px solid ${statusStyle(r.status).color}`,
                           background: 'var(--color-surface-panel, #f8fafc)',
                           color: 'var(--color-text-primary, #1e293b)',
                         }}
                       >
-                        <span style={{ fontWeight: 600, color: statusConfig[r.status].color }}>
-                          {r.userId === userId ? 'You' : r.displayName} &middot; {statusConfig[r.status].label}
+                        <span style={{ fontWeight: 600, color: statusStyle(r.status).color }}>
+                          {r.userId === userId ? 'You' : r.displayName} &middot; {statusStyle(r.status).label}
                         </span>
                         <div style={{ marginTop: 2 }}>{r.comment}</div>
                       </div>
