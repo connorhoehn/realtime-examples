@@ -6,7 +6,7 @@
 
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import type { GatewayMessage } from '../types/gateway';
-import type { CommentData, CommentThread } from '../types/document';
+import type { CommentAnchor, CommentData, CommentThread } from '../types/document';
 import { PLATFORM_API_URL } from '../utils/platformApi';
 
 // ---------------------------------------------------------------------------
@@ -21,9 +21,33 @@ export interface UseDocumentCommentsOptions {
   connectionState: string;
 }
 
+/**
+ * The bucket anchored comments land in.
+ *
+ * A canvas page has no sections, so its comments arrive with no `sectionId`
+ * and `groupBySectionAndBuildTrees` files them here. The gutter positions
+ * these from their ANCHOR rather than from a heading, so the key is a routing
+ * detail and never a claim about where they are — which is why it is a
+ * recognisable sentinel rather than an empty string that could be mistaken for
+ * a real id.
+ */
+export const UNSECTIONED = '__unknown';
+
 export interface UseDocumentCommentsReturn {
   comments: Record<string, CommentThread[]>;  // sectionId -> threads
-  addComment: (sectionId: string, text: string, parentCommentId?: string | null) => Promise<void>;
+  /**
+   * Writes a comment.
+   *
+   * `sectionId` is empty for a canvas comment — it carries an `anchor` instead,
+   * and the API accepts either (or a `parentCommentId`, for a reply that is
+   * positioned by its thread).
+   */
+  addComment: (
+    sectionId: string,
+    text: string,
+    parentCommentId?: string | null,
+    anchor?: CommentAnchor | null,
+  ) => Promise<void>;
   resolveThread: (sectionId: string, commentId: string) => Promise<void>;
   unresolveThread: (sectionId: string, commentId: string) => Promise<void>;
   loading: boolean;
@@ -70,7 +94,7 @@ function groupBySectionAndBuildTrees(
 ): Record<string, CommentThread[]> {
   const bySection = new Map<string, CommentData[]>();
   for (const c of flatComments) {
-    const sid = (c as CommentData & { sectionId?: string }).sectionId ?? '__unknown';
+    const sid = (c as CommentData & { sectionId?: string }).sectionId ?? UNSECTIONED;
     if (!bySection.has(sid)) bySection.set(sid, []);
     bySection.get(sid)!.push(c);
   }
@@ -201,8 +225,18 @@ export function useDocumentComments(
 
   // ---- addComment -----------------------------------------------------------
   const addComment = useCallback(
-    async (sectionId: string, text: string, parentCommentId?: string | null): Promise<void> => {
+    async (
+      sectionId: string,
+      text: string,
+      parentCommentId?: string | null,
+      anchor?: CommentAnchor | null,
+    ): Promise<void> => {
       if (!idToken) return;
+
+      // `UNSECTIONED` is this hook's own routing key for comments that have no
+      // section — sending it back to the API would persist a section id that
+      // names nothing, and the next reader would try to position against it.
+      const realSectionId = sectionId && sectionId !== UNSECTIONED ? sectionId : undefined;
 
       const res = await fetch(
         `${PLATFORM_API_URL}/api/documents/${documentIdRef.current}/comments`,
@@ -210,9 +244,10 @@ export function useDocumentComments(
           method: 'POST',
           headers: authHeaders,
           body: JSON.stringify({
-            sectionId,
             text,
+            ...(realSectionId ? { sectionId: realSectionId } : {}),
             ...(parentCommentId ? { parentCommentId } : {}),
+            ...(anchor ? { anchor } : {}),
           }),
         },
       );

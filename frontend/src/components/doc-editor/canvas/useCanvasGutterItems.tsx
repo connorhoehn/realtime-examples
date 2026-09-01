@@ -1,31 +1,71 @@
 // frontend/src/components/doc-editor/canvas/useCanvasGutterItems.tsx
 //
-// The app's comment threads, positioned in the canvas margin.
+// The canvas's comment view model: every thread, reduced to the three things
+// the page needs to render it — a card in the margin, a painted range in the
+// prose, and a ghost to open when the margin is hidden. One hook because all
+// three answer the same question, "where is this comment?", and three
+// independent answers would be three chances to disagree about it.
 //
-// ## Where the position comes from, and what it is NOT
+// ## Where the position comes from
 //
-// The right answer is `anchors.ts` in realtime-modules: a Y.js relative
-// position that survives a collaborator typing above the comment. This app's
-// `CommentData` has no anchor field — there is nowhere to persist one — so that
-// path is unreachable today and is deliberately NOT faked here.
+// Preferred: the thread's ANCHOR. `anchors.ts` in realtime-modules stores a
+// Y.js relative position — a position named by the identity of the character it
+// sits beside, not by counting from the start of the document — so it rebases
+// itself when a collaborator types above the comment. `resolveAnchor` turns it
+// back into a plain-text range against the CURRENT document, `pmRangesFromPlain`
+// converts that to a ProseMirror position, and `coordsAtPos` turns that into a
+// pixel offset. Sentence-grained, and it stays on its sentence.
 //
-// What IS real is the section id. Every existing comment is keyed by the
-// section it was left on, and `migrateLegacyDocument` writes that same id onto
-// the heading the section became (`{ type: 'heading', level: 2, id: sectionId }`),
-// which `HeadingAnchor` renders as the element's `id`. So a thread is placed
-// beside its own heading, measured from the live DOM. That is section-grained
-// rather than sentence-grained, and it is honest about being so.
+// The reason this is not a character offset, restated because it is the whole
+// point: an integer offset does not fail loudly when someone types above it. It
+// keeps pointing at the same NUMBER, which is now different words. The comment
+// still renders, still looks confident, and is about the wrong thing.
 //
-// A thread whose section has no heading on the page — a comment on a document
-// authored as a canvas from the start, or on a section deleted since — is an
-// ORPHAN. It is stacked below the last positioned thread rather than pinned to
-// the top: `0` would read as a confident claim that the comment is about the
-// first paragraph, which is the worst available lie.
+// Fallback: the SECTION id, exactly as before. Every comment written before
+// anchors existed is keyed by the section it was left on, and
+// `migrateLegacyDocument` writes that id onto the heading the section became
+// (`{ type: 'heading', level: 2, id: sectionId }`), which `HeadingAnchor`
+// renders as the element's `id`. Section-grained rather than sentence-grained,
+// and honest about being so. Those comments are not a missing migration — they
+// genuinely never referred to a span of text, and inventing an anchor for them
+// would be fabricating a claim about which sentence someone meant.
+//
+// ## Three ways to have no position, and only one of them is a failure
+//
+//   ANCHORED   the anchor resolved. Card beside the sentence, range painted.
+//   SECTIONED  no anchor, but its heading is on the page. Card beside that.
+//   UNPLACED   no anchor and no heading — a pre-anchor comment on a document
+//              authored as a canvas from the start. Nothing is broken; there
+//              simply never was a position. Stacked below everything that has
+//              one.
+//   ORPHANED   an anchor that no longer resolves: the text it pointed at was
+//              deleted. This IS a failure, and it is the one the reader has to
+//              be told about, because the thread now discusses prose that is
+//              not in the document. It is stacked with the unplaced ones and
+//              carries a banner naming what it used to be about — see
+//              `OrphanedThread`.
+//
+// Nothing here ever positions a thread at 0 to mean "I don't know". A 0 reads
+// as a confident claim that the comment is about the first paragraph, which is
+// the worst available lie.
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { CommentThreadNode, type GutterItem } from '@connorhoehn/ui-components/doc-editor';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  CommentThreadNode,
+  type CommentGhostThread,
+  type GutterItem,
+} from '@connorhoehn/ui-components/doc-editor';
+import { Banner } from '@connorhoehn/ui-components';
 import { useMentionUsers } from '@connorhoehn/ui-components/hooks';
+import {
+  isCanvasAnchor,
+  pmRangesFromPlain,
+  resolveAnchor,
+  type CanvasAnchor,
+  type CommentHighlightRef,
+} from '@connorhoehn/realtime-modules/adapters/tiptap';
 import type { Editor } from '@tiptap/react';
+import type * as Y from 'yjs';
 import type { CommentThread, Participant } from '../../../types/document';
 
 /**
@@ -42,6 +82,14 @@ export interface UseCanvasGutterItemsOptions {
   comments: Record<string, CommentThread[]>;
   /** The live editor from `onEditorReady`. Null until it exists. */
   editor: Editor | null;
+  /**
+   * The document's Y.Doc — the SAME one the editor is bound to, not a copy.
+   * An anchor is a relative position into this doc's structure, so a different
+   * doc (even one synced from it moments ago) resolves it to stale offsets.
+   */
+  ydoc: Y.Doc | null;
+  /** The Y root the page renders (`CANVAS_BODY_KEY`). */
+  fragmentKey: string;
   participants: readonly Participant[];
   focusedId: string | null;
   onReply: (sectionId: string, text: string, parentCommentId?: string | null) => void;
@@ -49,23 +97,77 @@ export interface UseCanvasGutterItemsOptions {
   onUnresolveThread: (sectionId: string, commentId: string) => void;
 }
 
-/** Where an orphaned thread lands when nothing on the page matches its section. */
+export interface CanvasCommentView {
+  /** Thread cards for the margin. */
+  items: readonly GutterItem[];
+  /**
+   * The ranges to paint, for `CommentHighlight`. Only anchored threads appear:
+   * a comment with no anchor has no range to mark, and marking its whole
+   * section instead would claim a precision it does not have.
+   */
+  highlights: readonly CommentHighlightRef[];
+  /**
+   * The cards a painted mark opens into — the only way a discussion is
+   * discoverable once the gutter is switched off.
+   */
+  ghosts: readonly CommentGhostThread[];
+}
+
+/** Where the stack of unplaced threads starts when nothing else is positioned. */
 const ORPHAN_TOP = 24;
 
+/** How a single thread is placed on the page. */
+type Placement =
+  | { kind: 'anchored'; top: number }
+  | { kind: 'sectioned'; top: number }
+  | { kind: 'orphaned' }
+  | { kind: 'unplaced' };
+
+/** A thread paired with the position machinery it needs. */
+interface CanvasThread {
+  thread: CommentThread;
+  /** The bucket it arrived in — a real section id, or the unsectioned key. */
+  sectionId: string;
+  /** Its anchor, once it has passed the shape check. Null when it has none. */
+  anchor: CanvasAnchor | null;
+}
+
+/** Flattens the section→threads map, validating anchors once. */
+function canvasThreads(comments: Record<string, CommentThread[]>): CanvasThread[] {
+  const out: CanvasThread[] = [];
+  for (const [sectionId, threads] of Object.entries(comments)) {
+    for (const thread of threads) {
+      // Shape-checked here rather than trusted: a comment row comes back from
+      // storage, and one malformed anchor must cost one thread its position,
+      // not take down the placement of every other thread on the page.
+      const anchor = isCanvasAnchor(thread.anchor) ? thread.anchor : null;
+      out.push({ thread, sectionId, anchor });
+    }
+  }
+  return out;
+}
+
 /**
- * Reads every heading's offset from the top of the sheet.
+ * The sheet element the gutter column shares a top edge with.
  *
- * Measured against `.doc-page` — the sheet element CanvasDocumentView renders —
- * because that is what the gutter column is a flex sibling of, so the two share
- * a top edge. Measuring against the editor's own DOM instead would be short by
- * the sheet's page margin.
+ * Everything is measured against `.doc-page` rather than against the editor's
+ * own DOM, which sits a page margin (96px) lower — measure against the wrong
+ * one and every thread is short by exactly that margin.
  */
-function readHeadingOffsets(editor: Editor | null): Map<string, number> {
+function pageOf(editor: Editor | null): HTMLElement | null {
+  const dom = editor?.view?.dom;
+  if (!dom) return null;
+  return dom.closest('.doc-page') as HTMLElement | null;
+}
+
+/**
+ * Reads every heading's offset from the top of the sheet — the pre-anchor
+ * positioning path, unchanged.
+ */
+function readHeadingOffsets(editor: Editor | null, page: HTMLElement | null): Map<string, number> {
   const out = new Map<string, number>();
   const dom = editor?.view?.dom;
-  if (!dom) return out;
-  const page = dom.closest('.doc-page');
-  if (!page) return out;
+  if (!dom || !page) return out;
   const pageTop = page.getBoundingClientRect().top;
   // Iterated rather than selected by id: a section id is a UUID and a UUID
   // starting with a digit is not a valid CSS identifier, so `#<id>` throws.
@@ -78,35 +180,153 @@ function readHeadingOffsets(editor: Editor | null): Map<string, number> {
 }
 
 /**
- * Comment threads as `GutterItem[]`, re-measured whenever the page changes
- * shape.
+ * An anchor's offset from the top of the sheet.
+ *
+ * Three outcomes, deliberately distinct:
+ *   a number  the anchor resolved and we measured it
+ *   'orphan'  the anchor resolved to nothing — its text is gone
+ *   null      we could not measure THIS pass; try again next frame
+ *
+ * The third exists because `coordsAtPos` can be momentarily out of step with
+ * the Y.Doc: y-prosemirror flushes a ProseMirror change into the CRDT from its
+ * plugin view, after the transaction has already been applied, so for one frame
+ * the two can disagree about the document's length. Reporting that as an orphan
+ * would flash "this text was deleted" at the user every time they typed.
+ */
+function measureAnchor(
+  editor: Editor,
+  ydoc: Y.Doc,
+  fragmentKey: string,
+  anchor: CanvasAnchor,
+  pageTop: number,
+): number | 'orphan' | null {
+  // An anchor naming a different Y root belongs to another document's number
+  // line. Mapping it here would paint confident nonsense, so it is reported as
+  // an orphan — which is what it is, from this page's point of view.
+  if (anchor.key !== fragmentKey) return 'orphan';
+
+  let range: ReturnType<typeof resolveAnchor>;
+  try {
+    range = resolveAnchor(ydoc, anchor);
+  } catch {
+    // `resolveAnchor` is documented not to throw, but it reaches into the
+    // Y.Doc by name and `getXmlFragment` does throw when that name is already
+    // bound to another type.
+    return 'orphan';
+  }
+  if (!range) return 'orphan';
+
+  const [first] = pmRangesFromPlain(editor.state.doc, range.from, range.to);
+  if (!first) return null;
+
+  try {
+    const coords = editor.view.coordsAtPos(first.from);
+    return Math.max(0, Math.round(coords.top - pageTop));
+  } catch {
+    return null;
+  }
+}
+
+/** Everything measured in one pass, so a single state update carries it all. */
+interface Measurement {
+  headings: Map<string, number>;
+  /** thread id -> offset, for a thread whose anchor resolved. */
+  anchored: Map<string, number>;
+  /** thread ids whose anchor no longer resolves. */
+  orphaned: Set<string>;
+}
+
+const EMPTY_MEASUREMENT: Measurement = {
+  headings: new Map(),
+  anchored: new Map(),
+  orphaned: new Set(),
+};
+
+function sameMeasurement(a: Measurement, b: Measurement): boolean {
+  if (a.headings.size !== b.headings.size) return false;
+  for (const [id, top] of a.headings) if (b.headings.get(id) !== top) return false;
+  if (a.anchored.size !== b.anchored.size) return false;
+  for (const [id, top] of a.anchored) if (b.anchored.get(id) !== top) return false;
+  if (a.orphaned.size !== b.orphaned.size) return false;
+  for (const id of a.orphaned) if (!b.orphaned.has(id)) return false;
+  return true;
+}
+
+/**
+ * An orphaned thread, with the failure stated rather than swallowed.
+ *
+ * The alternative — rendering it as an ordinary unplaced card — leaves the
+ * reader with a comment sitting at the bottom of the margin about a sentence
+ * that is not in the document, and no way to tell that from a comment that
+ * simply predates anchors. The banner says which one this is, and the stored
+ * quote is what the comment was about, which is the only remaining evidence.
+ *
+ * `anchor.quote` deliberately, not a live re-read: there is nothing left to
+ * read. Re-finding the text by fuzzy matching is exactly the confident wrong
+ * answer this whole design refuses.
+ */
+function OrphanedThread({ quote, children }: { quote: string; children: React.ReactNode }) {
+  return (
+    <div className="flex flex-col gap-2">
+      <Banner variant="warning" title="The text this refers to was deleted">
+        {quote ? <span className="italic">“{quote}”</span> : 'No quoted text was recorded.'}
+      </Banner>
+      {children}
+    </div>
+  );
+}
+
+/**
+ * Comment threads as gutter cards, highlight ranges and ghost cards,
+ * re-measured whenever the page changes shape.
  */
 export function useCanvasGutterItems({
   comments,
   editor,
+  ydoc,
+  fragmentKey,
   participants,
   focusedId,
   onReply,
   onResolveThread,
   onUnresolveThread,
-}: UseCanvasGutterItemsOptions): readonly GutterItem[] {
-  const [offsets, setOffsets] = useState<Map<string, number>>(() => new Map());
+}: UseCanvasGutterItemsOptions): CanvasCommentView {
+  const threads = useMemo(() => canvasThreads(comments), [comments]);
+
+  // Read inside `measure`, which is installed as a long-lived editor listener
+  // and would otherwise capture the thread list from the render that installed
+  // it — so a comment added later would never be measured.
+  const threadsRef = useRef(threads);
+  threadsRef.current = threads;
+
+  const [measurement, setMeasurement] = useState<Measurement>(EMPTY_MEASUREMENT);
 
   const measure = useCallback(() => {
-    setOffsets((prev) => {
-      const next = readHeadingOffsets(editor);
-      if (next.size === prev.size) {
-        let same = true;
-        for (const [id, top] of next) if (prev.get(id) !== top) { same = false; break; }
-        if (same) return prev;
-      }
-      return next;
-    });
-  }, [editor]);
+    const page = pageOf(editor);
+    const next: Measurement = {
+      headings: readHeadingOffsets(editor, page),
+      anchored: new Map<string, number>(),
+      orphaned: new Set<string>(),
+    };
 
-  // Three triggers, because three different things move a heading: the user
-  // types (editor update), the window resizes (reflow), and fonts/images land
-  // after first paint (ResizeObserver on the sheet).
+    if (editor && ydoc && page) {
+      const pageTop = page.getBoundingClientRect().top;
+      for (const { thread, anchor } of threadsRef.current) {
+        if (!anchor) continue;
+        const top = measureAnchor(editor, ydoc, fragmentKey, anchor, pageTop);
+        if (top === 'orphan') next.orphaned.add(thread.id);
+        else if (top !== null) next.anchored.set(thread.id, top);
+      }
+    }
+
+    setMeasurement((prev) => (sameMeasurement(prev, next) ? prev : next));
+  }, [editor, ydoc, fragmentKey]);
+
+  // Four triggers, because four different things move a comment: the user
+  // types (editor update — which is also how a REMOTE edit arrives, since
+  // y-prosemirror applies one as an ordinary transaction), the window resizes,
+  // fonts and images land after first paint (ResizeObserver on the sheet), and
+  // the thread list itself changes (`threads` in the deps).
   useEffect(() => {
     const dom = editor?.view?.dom;
     if (!dom) return;
@@ -125,40 +345,127 @@ export function useCanvasGutterItems({
       ro?.disconnect();
       cancelAnimationFrame(raf);
     };
-  }, [editor, measure]);
+  }, [editor, measure, threads]);
 
   // The library's own hook, not a hand-rolled map: it dedupes by user id,
   // orders online participants first and adds the group entries, which is what
   // the @-menu inside a thread expects.
   const mentionUsers = useMentionUsers(participants as Parameters<typeof useMentionUsers>[0]);
 
-  return useMemo(() => {
-    // The bottom of the positioned threads, so orphans queue below them
-    // instead of colliding with the first paragraph.
-    let orphanTop = ORPHAN_TOP;
-    for (const top of offsets.values()) orphanTop = Math.max(orphanTop, top);
+  const placements = useMemo(() => {
+    const out = new Map<string, Placement>();
+    for (const { thread, sectionId, anchor } of threads) {
+      const anchoredTop = measurement.anchored.get(thread.id);
+      if (anchoredTop !== undefined) {
+        out.set(thread.id, { kind: 'anchored', top: anchoredTop });
+        continue;
+      }
+      if (measurement.orphaned.has(thread.id)) {
+        out.set(thread.id, { kind: 'orphaned' });
+        continue;
+      }
+      // An anchor that has not resolved YET (the body has not synced, the
+      // editor has not painted) is not a section comment, and falling through
+      // to the heading would move the card to a different sentence for a frame
+      // and then move it back.
+      if (!anchor) {
+        const headingTop = measurement.headings.get(sectionId);
+        if (headingTop !== undefined) {
+          out.set(thread.id, { kind: 'sectioned', top: headingTop });
+          continue;
+        }
+      }
+      out.set(thread.id, { kind: 'unplaced' });
+    }
+    return out;
+  }, [threads, measurement]);
 
-    const items: GutterItem[] = [];
-    for (const [sectionId, threads] of Object.entries(comments)) {
-      const top = offsets.get(sectionId);
-      for (const thread of threads) {
-        items.push({
-          id: thread.id,
-          top: top ?? orphanTop,
-          active: focusedId === thread.id,
-          content: (
-            <CommentThreadNode
-              comment={thread}
-              depth={0}
-              mentionUsers={mentionUsers}
-              onReply={(parentId, text) => onReply(sectionId, text, parentId)}
-              onResolveThread={(commentId) => onResolveThread(sectionId, commentId)}
-              onUnresolveThread={(commentId) => onUnresolveThread(sectionId, commentId)}
-            />
-          ),
-        });
+  const items = useMemo(() => {
+    // The bottom of everything that HAS a position, so the unplaced and the
+    // orphaned queue below them instead of colliding with the first paragraph.
+    //
+    // Measured against every heading on the page as well as against the placed
+    // threads, not just the latter: a document whose only comment is unplaced
+    // has no placed threads at all, and stacking from 24 would drop that card
+    // beside the title — which reads as a claim that the comment is about the
+    // opening line.
+    let stackTop = ORPHAN_TOP;
+    for (const top of measurement.headings.values()) stackTop = Math.max(stackTop, top);
+    for (const placement of placements.values()) {
+      if (placement.kind === 'anchored' || placement.kind === 'sectioned') {
+        stackTop = Math.max(stackTop, placement.top);
       }
     }
-    return items;
-  }, [comments, offsets, focusedId, mentionUsers, onReply, onResolveThread, onUnresolveThread]);
+
+    const out: GutterItem[] = [];
+    for (const { thread, sectionId, anchor } of threads) {
+      const placement = placements.get(thread.id) ?? { kind: 'unplaced' as const };
+      const card = (
+        <CommentThreadNode
+          comment={thread}
+          depth={0}
+          mentionUsers={mentionUsers}
+          onReply={(parentId, text) => onReply(sectionId, text, parentId)}
+          onResolveThread={(commentId) => onResolveThread(sectionId, commentId)}
+          onUnresolveThread={(commentId) => onUnresolveThread(sectionId, commentId)}
+        />
+      );
+
+      out.push({
+        id: thread.id,
+        top: placement.kind === 'anchored' || placement.kind === 'sectioned'
+          ? placement.top
+          : stackTop,
+        active: focusedId === thread.id,
+        content:
+          placement.kind === 'orphaned'
+            ? <OrphanedThread quote={anchor?.quote ?? ''}>{card}</OrphanedThread>
+            : card,
+      });
+    }
+    return out;
+  }, [threads, placements, measurement, focusedId, mentionUsers, onReply, onResolveThread, onUnresolveThread]);
+
+  const highlights = useMemo(() => {
+    const out: CommentHighlightRef[] = [];
+    for (const { thread, anchor } of threads) {
+      if (!anchor) continue;
+      // Only what actually resolved. Handing `CommentHighlight` an orphan is
+      // harmless — it resolves it again and paints nothing — but sending it
+      // keeps the two halves disagreeing about which threads are on the page.
+      if (placements.get(thread.id)?.kind !== 'anchored') continue;
+      out.push({
+        id: thread.id,
+        anchor,
+        // `active` outranks `resolved`: the mark the reader is looking at has
+        // to be findable from across the page, and a resolved thread they
+        // deliberately opened is still the one they are in.
+        state: focusedId === thread.id ? 'active' : thread.resolved ? 'resolved' : 'open',
+      });
+    }
+    return out;
+  }, [threads, placements, focusedId]);
+
+  const ghosts = useMemo(() => {
+    const out: CommentGhostThread[] = [];
+    for (const { thread, anchor } of threads) {
+      // A ghost opens FROM a painted mark, so a thread with no mark has no
+      // ghost. Unanchored threads stay gutter-only, which is the truth: there
+      // is no place in the prose to put them.
+      if (!anchor || placements.get(thread.id)?.kind !== 'anchored') continue;
+      out.push({
+        id: thread.id,
+        author: thread.displayName,
+        text: thread.text,
+        replyCount: thread.replies.length,
+        color: thread.color,
+        timestamp: thread.timestamp,
+        quote: anchor.quote,
+        ...(thread.resolved !== undefined ? { resolved: thread.resolved } : {}),
+      });
+    }
+    return out;
+  }, [threads, placements]);
+
+  return { items, highlights, ghosts };
 }

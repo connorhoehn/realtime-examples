@@ -26,11 +26,12 @@
 // legacy roots are never cleared either way, so the caller keeps rendering
 // `SectionList` until the flag flips.
 
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Editor } from '@tiptap/react';
 import type * as Y from 'yjs';
 import {
   CanvasDocumentView,
+  CommentGhostPopover,
   type CanvasUnsupportedForm,
 } from '@connorhoehn/ui-components/doc-editor';
 import { PresenceAvatars, Button } from '@connorhoehn/ui-components';
@@ -41,9 +42,12 @@ import {
   MarkdownClipboard,
   Callout,
   CanvasTextAlign,
+  CommentHighlight,
+  type CanvasAnchor,
 } from '@connorhoehn/realtime-modules/adapters/tiptap';
 import type { CommentThread, DocumentMeta, Participant, Section } from '../../../types/document';
 import { buildLegacyCanvasModel } from './legacyDocModel';
+import CanvasCommentComposer from './CanvasCommentComposer';
 import { useCanvasGutterItems } from './useCanvasGutterItems';
 import { useGutterPreference } from './useGutterPreference';
 
@@ -69,6 +73,23 @@ const CANVAS_EXTENSIONS = [
   CanvasTextAlign,
 ] as const;
 
+/**
+ * The comment highlight's stable half.
+ *
+ * `CommentHighlight` reads `onCommentClick` off the options it was CONFIGURED
+ * with, and ProseMirror builds its plugin list once at editor construction — so
+ * a fresh closure per render would be captured and then never consulted again.
+ * A module-scope indirection through a per-instance ref is the documented
+ * escape hatch: the extension holds one function forever, and that function
+ * asks the component what to do right now.
+ *
+ * The Y.Doc is deliberately NOT baked in here. It varies per document and is
+ * pushed in later with `setCommentHighlightDocument`, which routes through
+ * plugin state — the one place the command half and the plugin half can agree
+ * on a value.
+ */
+type CommentClickHandler = (id: string, event: MouseEvent) => void;
+
 export interface CanvasDocumentPaneProps {
   ydoc: Y.Doc;
   /**
@@ -90,7 +111,20 @@ export interface CanvasDocumentPaneProps {
   /** `sectionId -> threads`, from useDocumentComments. */
   comments: Record<string, CommentThread[]>;
   participants: readonly Participant[];
-  onAddComment: (sectionId: string, text: string, parentCommentId?: string | null) => void;
+  /**
+   * Writes a comment.
+   *
+   * `sectionId` is empty for a comment on this page: a canvas has no sections,
+   * and the position is the `anchor` instead — a Y.js relative-position range
+   * over the words the user selected. Replies carry neither; they are
+   * positioned by the thread they belong to.
+   */
+  onAddComment: (
+    sectionId: string,
+    text: string,
+    parentCommentId?: string | null,
+    anchor?: CanvasAnchor | null,
+  ) => void;
   onResolveThread: (sectionId: string, commentId: string) => void;
   onUnresolveThread: (sectionId: string, commentId: string) => void;
   onFollowUser?: (userId: string) => void;
@@ -190,15 +224,108 @@ export default function CanvasDocumentPane({
 
   const gutter = useGutterPreference();
 
-  const gutterItems = useCanvasGutterItems({
+  const {
+    items: gutterItems,
+    highlights,
+    ghosts,
+  } = useCanvasGutterItems({
     comments,
     editor,
+    ydoc,
+    fragmentKey: CANVAS_BODY_KEY,
     participants,
     focusedId: focusedThreadId,
     onReply: onAddComment,
     onResolveThread,
     onUnresolveThread,
   });
+
+  // ------------------------------------------------------------------------
+  // Comment marks in the prose
+  // ------------------------------------------------------------------------
+
+  /**
+   * What a click on a painted mark does, held in a ref so the extension can
+   * hold ONE function for the editor's whole life while still reaching the
+   * current render's behaviour. See `CommentClickHandler`.
+   *
+   * FOCUS ONLY. Opening the ghost card is `CommentGhostPopover`'s job, and it
+   * already does it: the card cannot be a React prop on a ProseMirror
+   * decoration, so the popover delegates its own click listener on the sheet
+   * and matches `[data-comment-id]`. Calling `openComment` from here as well
+   * made both paths handle the same click — the extension opened the card and
+   * the delegated listener, finding that id already open, treated it as a
+   * second click and closed it again. The card appeared and vanished within
+   * one frame, which reads exactly like a feature that does not work.
+   */
+  const commentClickRef = useRef<CommentClickHandler>(() => {});
+  commentClickRef.current = (id: string) => {
+    setFocusedThreadId(id);
+  };
+
+  /**
+   * The extension set, built ONCE.
+   *
+   * ProseMirror builds its schema and its plugin list at editor construction,
+   * so a new array here would either be ignored or — worse, if the editor
+   * remounted — re-register a keyed plugin. Empty deps is the whole point: the
+   * only per-render values (the Y.Doc, the thread list, the click handler)
+   * reach the plugin through commands and a ref rather than through this array.
+   */
+  const extensions = useMemo(
+    () => [
+      ...CANVAS_EXTENSIONS,
+      CommentHighlight.configure({
+        ydoc: null,
+        fragmentKey: CANVAS_BODY_KEY,
+        comments: [],
+        // Resolved threads stay painted, quietly. A resolved highlight is the
+        // evidence that a decision was made about this sentence, and deleting
+        // that evidence on resolve is how a document loses its own history.
+        hideResolved: false,
+        classPrefix: 'canvas-comment',
+        onCommentClick: (id: string, event: MouseEvent) => commentClickRef.current(id, event),
+      }),
+    ],
+    [],
+  );
+
+  // Point the extension at this document's Y.Doc. Separate from the thread
+  // sync below because it is a different lifecycle — the doc changes when the
+  // page navigates, the threads change when anyone comments.
+  useEffect(() => {
+    if (!editor) return;
+    editor.commands.setCommentHighlightDocument(ydoc);
+  }, [editor, ydoc]);
+
+  // Push the resolved threads in. This is also what repairs a highlight after
+  // an undo: an ordinary edit MAPS the decorations (a delete drops them), and
+  // only a fresh build re-reads the anchors.
+  useEffect(() => {
+    if (!editor) return;
+    editor.commands.setCommentHighlights([...highlights]);
+  }, [editor, highlights]);
+
+  // The sheet the marks are painted in, for the ghost popover's event
+  // delegation. Held in state and mirrored into a fresh ref object so that the
+  // popover's listener effect actually re-binds when the element appears —
+  // a stable ref whose `.current` changes silently would leave it bound to
+  // nothing.
+  const [pageEl, setPageEl] = useState<HTMLElement | null>(null);
+  const pageRef = useMemo(() => ({ current: pageEl }), [pageEl]);
+  useEffect(() => {
+    const dom = editor?.view?.dom;
+    if (!dom) {
+      setPageEl(null);
+      return;
+    }
+    const find = () => setPageEl((dom.closest('.doc-page') as HTMLElement | null) ?? null);
+    find();
+    // The sheet exists by the time the editor does, but one deferred pass
+    // costs nothing and covers a first paint that has not committed yet.
+    const raf = requestAnimationFrame(find);
+    return () => cancelAnimationFrame(raf);
+  }, [editor]);
 
   // Forms the ProseMirror schema could not express, from the last conversion.
   // Set even on success — a conversion can succeed AND have parked a form in a
@@ -270,6 +397,21 @@ export default function CanvasDocumentPane({
     );
   }, [canvas]);
 
+  /**
+   * A comment on the current selection.
+   *
+   * The empty section id is the honest one: a canvas page has no sections, so
+   * this comment's position is its ANCHOR and nothing else. `useDocumentComments`
+   * omits an empty section id from the request and the API accepts a comment
+   * carrying an anchor instead.
+   */
+  const handleAnchoredComment = useCallback(
+    (text: string, anchor: CanvasAnchor) => {
+      onAddComment('', text, null, anchor);
+    },
+    [onAddComment],
+  );
+
   const toolbarActions = (
     <>
       <PresenceAvatars
@@ -278,6 +420,13 @@ export default function CanvasDocumentPane({
         {...(onFollowUser ? { onFollowUser } : {})}
         followingUserId={followingUserId ?? null}
       />
+      <CanvasCommentComposer
+        editor={editor}
+        ydoc={ydoc}
+        fragmentKey={CANVAS_BODY_KEY}
+        editable={editable}
+        onSubmit={handleAnchoredComment}
+      />
       <Button size="sm" variant="ghost" onClick={handleCopyMarkdown} data-testid="canvas-copy-markdown">
         {copied ? 'Copied' : 'Copy markdown'}
       </Button>
@@ -285,6 +434,7 @@ export default function CanvasDocumentPane({
   );
 
   return (
+    <>
     <CanvasDocumentView
       isCanvas={canvas.isCanvas}
       body={canvas.body}
@@ -299,7 +449,7 @@ export default function CanvasDocumentPane({
       provider={provider}
       user={user}
       editable={editable}
-      extensions={CANVAS_EXTENSIONS}
+      extensions={extensions}
       toolbarActions={toolbarActions}
       gutterItems={gutterItems}
       onFocusGutterItem={setFocusedThreadId}
@@ -308,5 +458,37 @@ export default function CanvasDocumentPane({
       onEditorReady={(e) => handleEditorReady(e as Editor | null)}
       data-testid="canvas-document"
     />
+
+    {/* The ghosts — how a discussion stays discoverable once the margin is
+        gone. The marks in the prose are painted whether the gutter is on or
+        off (hiding threads is a LAYOUT preference and must not double as a
+        censor), and this is the card they open into.
+
+        Hover is enabled only when the page is read-only. InlinePopover moves
+        focus into the panel on open, so a card that appeared because the
+        pointer drifted across a commented word would yank the caret out of the
+        sentence someone was typing. In an editing page, click is the way in. */}
+    <CommentGhostPopover
+      // The ghost is what the gutter's ABSENCE needs. With the margin on
+      // screen the thread is already there in full, and a popover over the
+      // sentence would cover the prose to repeat a card the reader can see —
+      // so the popover is given no threads to recognise, and its documented
+      // behaviour for an unknown id is to leave the mark alone. Clicking a
+      // mark then only focuses its gutter card, which is the right answer.
+      threads={gutter.visible ? [] : ghosts}
+      containerRef={pageRef}
+      hoverEnabled={!editable}
+      onOpenChange={setFocusedThreadId}
+      // Opening the thread means showing the margin: the ghost card is a
+      // preview, and the full discussion — with its replies and its composer —
+      // only exists in the gutter.
+      onOpenThread={(id) => {
+        setFocusedThreadId(id);
+        if (!gutter.visible) gutter.toggle();
+      }}
+      onResolve={(id) => onResolveThread('', id)}
+      data-testid="canvas-comment-ghost"
+    />
+    </>
   );
 }

@@ -8,7 +8,7 @@ import { useState, useEffect, useCallback, useRef, useMemo, type DragEvent } fro
 import { createPortal } from 'react-dom';
 import { VideoDockSlot } from '@connorhoehn/ui-components/doc-editor';
 import { CALL_DOCK_DRAG_TYPE } from '@connorhoehn/ui-components/video';
-import type { ViewMode, DocumentMeta, Participant } from '../../types/document';
+import type { ViewMode, DocumentMeta, Participant, CommentAnchor } from '../../types/document';
 import type { UseWebSocketReturn } from '../../hooks/useWebSocket';
 import type { GatewayMessage } from '../../types/gateway';
 import { useCollaborativeDoc } from '../../hooks/useCollaborativeDoc';
@@ -821,8 +821,18 @@ export default function DocumentEditorPage({
 
   // ------ Section comments (Y.js-persisted) --------------------------------
 
-  const handleAddComment = useCallback((sectionId: string, text: string, parentCommentId?: string | null) => {
-    restAddComment(sectionId, text, parentCommentId);
+  // `anchor` is the canvas path: a comment on a SELECTION carries the Y.js
+  // relative-position range it points at, so it can be positioned and painted
+  // against the sentence rather than against a section that does not exist.
+  // Absent for every section comment and every reply, which is the honest
+  // shape — those comments never referred to a span of text.
+  const handleAddComment = useCallback((
+    sectionId: string,
+    text: string,
+    parentCommentId?: string | null,
+    anchor?: CommentAnchor | null,
+  ) => {
+    restAddComment(sectionId, text, parentCommentId, anchor);
     activityPublish('doc.comment', { sectionId, text: text.slice(0, 50), documentId, documentTitle: meta?.title });
 
     // Extract @mentions and publish targeted mention events

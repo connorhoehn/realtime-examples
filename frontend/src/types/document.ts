@@ -109,6 +109,35 @@ export interface Participant {
 
 export type ViewMode = 'editor' | 'ack' | 'reader';
 
+/**
+ * WHERE a comment points, on a canvas page.
+ *
+ * A Y.js relative position, encoded — see `anchors.ts` in realtime-modules,
+ * which creates and resolves these. The whole reason it is not a character
+ * offset: a relative position names the character it sits beside by identity,
+ * so it rebases automatically when a collaborator types above the comment. An
+ * offset would keep pointing at the same NUMBER, which after an edit is a
+ * different sentence — and it would do that silently.
+ *
+ * Structurally identical to realtime-modules' `CanvasAnchor` and to
+ * platform-api's `DocumentCommentAnchor`. Declared rather than imported so the
+ * app's type surface does not depend on a browser/CRDT library to describe a
+ * row it fetched over HTTP; `isCanvasAnchor` is the runtime check when one is
+ * about to be used.
+ */
+export interface CommentAnchor {
+  /** Encoding version (`CANVAS_ANCHOR_VERSION`). */
+  v: number;
+  /** The Y.js root the position is relative to — `'body'` for a canvas page. */
+  key: string;
+  /** base64 of the encoded relative position for the start of the range. */
+  start: string;
+  /** base64 of the encoded relative position for the end of the range. */
+  end: string;
+  /** The text the range covered when the comment was written. */
+  quote: string;
+}
+
 /** A flat comment as stored in Y.js. */
 export interface CommentData {
   id: string;
@@ -118,6 +147,17 @@ export interface CommentData {
   color: string;
   timestamp: string;
   parentCommentId: string | null;
+  /**
+   * The span of prose this comment is about, when there is one.
+   *
+   * OPTIONAL, permanently. Every comment written before anchors existed has
+   * none, and so does every reply (a reply is positioned by the thread it
+   * belongs to). Those threads render as unanchored — in the gutter, without a
+   * highlight — which is the truth about them. A migration that invented
+   * anchors for them would be fabricating a claim about which sentence someone
+   * meant.
+   */
+  anchor?: CommentAnchor;
   resolved?: boolean;
   resolvedBy?: string;
   resolvedAt?: string;
