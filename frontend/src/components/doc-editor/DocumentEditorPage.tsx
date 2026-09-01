@@ -141,7 +141,15 @@ export function deriveCallAffordance(
     };
   }
   if (opts.showVideoCall) {
-    return { label: 'In call', active: true, available: false, intent: 'close-local' };
+    // The local panel being OPEN is not being in a call — it is a panel that
+    // offers to start one ("Start a video call with collaborators on this
+    // document"). Labelling it "In call" was a lie the live page told
+    // immediately: click Call once and the button claimed a call that did not
+    // exist, while the panel beside it still asked you to start one.
+    //
+    // Only `isCallInFlight` above may say "In call". This branch describes the
+    // PANEL, so it names the panel.
+    return { label: 'Video', active: true, available: false, intent: 'close-local' };
   }
   return { label: 'Call', active: false, available: false, intent: 'start' };
 }

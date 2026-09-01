@@ -190,7 +190,12 @@ describe('no session at all', () => {
 
     cleanup();
     renderAffordance(true); // local panel already open — today's behaviour
-    expect(button()).toHaveTextContent('In call');
+    // "Video", not "In call". An open panel is one that OFFERS to start a
+    // call; on the live page it still reads "Start a video call" while the
+    // button claimed a call existed. Only a real in-flight session may say
+    // "In call" — this test previously encoded that lie.
+    expect(button()).toHaveTextContent('Video');
+    expect(button()).not.toHaveTextContent('In call');
     fireEvent.click(button());
     expect(onCloseLocal).toHaveBeenCalledTimes(1);
   });
