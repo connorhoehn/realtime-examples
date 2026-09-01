@@ -165,9 +165,13 @@ describe('what the widget is given to portal into', () => {
 describe('no provider at all', () => {
   it('mounts, and shows no dock, when the session hook is missing', () => {
     hookImpl = undefined;
-    renderAffordance();
+    const { container } = renderAffordance();
 
-    expect(screen.getByTestId('doc-call-button')).toBeInTheDocument();
+    // The button no longer lives here — it moved into DocumentHeader. What
+    // this test still guards is that the DOCK degrades safely with no
+    // provider: the component mounts, and offers no slot because there is no
+    // session that could put a call in it.
+    expect(container.firstChild).not.toBeNull();
     expect(slot()).toBeNull();
   });
 });

@@ -18,6 +18,18 @@ interface DocumentHeaderProps {
   onToggleVideoCall?: () => void;
   onToggleVideoHistory?: () => void;
   isCallActive?: boolean;
+  /**
+   * Four-state call control. The boolean above can only say on/off, but the
+   * page has to distinguish "no call", "a room call you could join", "on a
+   * call", and "docked here" — see deriveCallAffordance. Absent props keep
+   * the old boolean behaviour exactly.
+   *
+   * NOTE: the library's DocumentHeader gained the same props; this is the
+   * app's fork of that component and the two have to be kept in step until
+   * the fork is retired.
+   */
+  callVariant?: 'idle' | 'available' | 'active';
+  callLabel?: string;
   onClearDocument: () => void;
   onJumpToUser?: (participant: Participant) => void;
   sections?: { id: string; title: string }[];
@@ -150,6 +162,8 @@ export default function DocumentHeader({
   onToggleVideoCall,
   onToggleVideoHistory,
   isCallActive,
+  callVariant,
+  callLabel,
   onClearDocument,
   onJumpToUser,
   sections,
@@ -266,19 +280,35 @@ export default function DocumentHeader({
             My Items{myItemCount ? ` (${myItemCount})` : ''}
           </button>
 
-          {/* Call button — always visible when available */}
-          {onToggleVideoCall && (
-            <button
-              type="button"
-              style={{
-                ...exportBtnStyle,
-                ...(isCallActive ? { background: 'var(--color-success-bg, #dcfce7)', color: 'var(--color-success-fg, #166534)', border: '1px solid var(--color-success-border, #86efac)' } : {}),
-              }}
-              onClick={onToggleVideoCall}
-            >
-              {isCallActive ? 'In Call' : 'Call'}
-            </button>
-          )}
+          {/* Call control. Lives HERE rather than on its own row beneath the
+              header: a lone full-width row left a band of dead space between
+              the header and the document and read as a stray control instead
+              of part of this action group. */}
+          {onToggleVideoCall && (() => {
+            // Default from the legacy boolean so callers that pass only
+            // `isCallActive` are byte-identical to before.
+            const variant = callVariant ?? (isCallActive ? 'active' : 'idle');
+            const tone =
+              variant === 'active'
+                ? { background: 'var(--color-success-bg, #dcfce7)', color: 'var(--color-success-fg, #166534)', border: '1px solid var(--color-success-border, #86efac)' }
+                : variant === 'available'
+                  // Offered, not running — reads as available rather than dead,
+                  // which is the state the boolean could never express.
+                  ? { background: 'var(--color-info-bg, #eff6ff)', color: 'var(--color-info-fg, #1d4ed8)', border: '1px solid var(--color-info-border, #bfdbfe)' }
+                  : {};
+            return (
+              <button
+                type="button"
+                style={{ ...exportBtnStyle, ...tone }}
+                onClick={onToggleVideoCall}
+                aria-pressed={variant === 'active'}
+                data-call-variant={variant}
+                data-testid="doc-call-button"
+              >
+                {callLabel ?? (variant === 'active' ? 'In Call' : 'Call')}
+              </button>
+            );
+          })()}
 
           {/* Finalize / Unlock */}
           {meta.status === 'final' ? (

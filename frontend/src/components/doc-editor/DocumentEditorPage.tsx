@@ -197,14 +197,41 @@ export interface DocumentCallAffordanceProps {
 }
 
 /**
- * The document page's call control. Also registers the page's gutter as a home
- * for the call video, so "bring it here" has somewhere to land.
+ * The call control's state and click behaviour, without any markup.
+ *
+ * Extracted because the BUTTON now lives in DocumentHeader while the DOCK
+ * lives in the page body — two render sites, one answer. Deriving it twice
+ * would let the header and the dock disagree about whether a call is running,
+ * which is the class of bug this whole contract exists to prevent.
  */
-export function DocumentCallAffordance({
-  showVideoCall,
-  onStartLocal,
-  onCloseLocal,
-}: DocumentCallAffordanceProps) {
+export function useDocumentCallAffordance(opts: DocumentCallAffordanceProps) {
+  const { session, activeDockId, dockTo } = useActiveSessionSafe();
+  const dockedHere = activeDockId === DOC_VIDEO_DOCK_ID;
+  const affordance = deriveCallAffordance(session, {
+    dockedHere,
+    showVideoCall: opts.showVideoCall,
+  });
+
+  const onClick = useCallback(() => {
+    switch (affordance.intent) {
+      case 'bring-here': dockTo(DOC_VIDEO_DOCK_ID); break;
+      case 'pop-out': dockTo(null); break;
+      case 'close-local': opts.onCloseLocal(); break;
+      // 'start' and 'join-room' both mount the local panel today; joining a
+      // room's existing call needs an API the session contract does not yet
+      // expose (see ActiveSessionApi).
+      default: opts.onStartLocal(); break;
+    }
+  }, [affordance.intent, dockTo, opts]);
+
+  return { affordance, onClick };
+}
+
+/**
+ * The document page's call DOCK. Registers the page's gutter as a home for the
+ * call video, so "bring it here" has somewhere to land.
+ */
+export function DocumentCallAffordance() {
   const { session, registerDockTarget, activeDockId, dockTo } = useActiveSessionSafe();
   const dockedHere = activeDockId === DOC_VIDEO_DOCK_ID;
 
@@ -259,50 +286,18 @@ export function DocumentCallAffordance({
 
   const handleUndock = useCallback(() => dockTo(null), [dockTo]);
 
-  const affordance = deriveCallAffordance(session, {
-    dockedHere,
-    showVideoCall,
-  });
 
-  const handleClick = useCallback(() => {
-    switch (affordance.intent) {
-      case 'bring-here':
-        // The fix for the original bug: with a call in flight the only legal
-        // move is to relocate it. Nothing here mounts a panel.
-        dockTo(DOC_VIDEO_DOCK_ID);
-        break;
-      case 'pop-out':
-        dockTo(null);
-        break;
-      case 'close-local':
-        onCloseLocal();
-        break;
-      case 'join-room':
-        // Safe because `inRoomNotOnCall` means no call is running for us. The
-        // room's own call cannot be joined from here yet — ActiveSessionApi
-        // exposes no join — so we open this document's call instead.
-        onStartLocal();
-        break;
-      case 'start':
-        onStartLocal();
-        break;
-    }
-  }, [affordance.intent, dockTo, onStartLocal, onCloseLocal]);
-
+  // The BUTTON is not rendered here any more — it lives in DocumentHeader,
+  // which can now express all four states via `callVariant`/`callLabel`. It
+  // sat here only because the header used to render its label off a boolean;
+  // a lone button on its own full-width row left a band of dead space between
+  // the header and the document, and read as a stray control rather than part
+  // of the header's action group.
+  //
+  // What stays is the DOCK: the host element, its registration, and the slot.
+  // Those are page geometry, not a header concern.
   return (
     <div className="px-4">
-      <div className="flex items-center justify-end py-1">
-        <UIButton
-          size="sm"
-          variant={affordance.active ? 'primary' : affordance.available ? 'secondary' : 'ghost'}
-          onClick={handleClick}
-          aria-pressed={affordance.active}
-          data-testid="doc-call-button"
-          data-call-intent={affordance.intent}
-        >
-          {affordance.label}
-        </UIButton>
-      </div>
       {/* The gutter column beside the sheet. `canAccept` is the session, not
           this page's opinion: with no call there is nothing to catch, and an
           always-present empty frame advertises a feature that is not running
@@ -808,6 +803,14 @@ export default function DocumentEditorPage({
   // Split out of the old toggle: "open the panel" is the call-STARTING move and
   // must stay reachable only through an intent that has established no call is
   // running (see DocumentCallAffordance).
+  // One derivation, two render sites: the header draws the button, the page
+  // body draws the dock. See useDocumentCallAffordance.
+  const callAffordance = useDocumentCallAffordance({
+    showVideoCall,
+    onStartLocal: () => handleStartLocalVideo(),
+    onCloseLocal: () => handleCloseLocalVideo(),
+  });
+
   const handleStartLocalVideo = useCallback(() => {
     setShowVideoCall(true);
     closePanel();
@@ -1043,6 +1046,11 @@ export default function DocumentEditorPage({
     <div data-testid="document-editor-page" style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
       {videoPortal}
       <DocumentHeader
+        callVariant={callAffordance.affordance.active
+          ? 'active'
+          : callAffordance.affordance.available ? 'available' : 'idle'}
+        callLabel={callAffordance.affordance.label}
+        onToggleVideoCall={callAffordance.onClick}
         meta={headerMeta}
         mode={mode}
         onModeChange={handleModeChange}
@@ -1069,11 +1077,7 @@ export default function DocumentEditorPage({
           exactly the shortfall this change exists to fix. `onToggleVideoCall`
           is deliberately not passed above, so this is the page's only call
           button. */}
-      <DocumentCallAffordance
-        showVideoCall={showVideoCall}
-        onStartLocal={handleStartLocalVideo}
-        onCloseLocal={handleCloseLocalVideo}
-      />
+      <DocumentCallAffordance />
       <FollowModeBar
         followingUserId={followingUserId}
         participants={participants}

@@ -73,18 +73,41 @@ afterEach(() => cleanup());
 // Imported after the mock is registered; the page module reads the provider
 // namespace lazily at render time, so the getter above is what it sees.
 import DocumentEditorPage, {
+  useDocumentCallAffordance,
   DocumentCallAffordance,
   deriveCallAffordance,
 } from '../DocumentEditorPage';
 
-function renderAffordance(showVideoCall = false) {
-  return render(
-    <DocumentCallAffordance
-      showVideoCall={showVideoCall}
-      onStartLocal={onStartLocal}
-      onCloseLocal={onCloseLocal}
-    />,
+/**
+ * A stand-in for the header's call button.
+ *
+ * The button moved INTO DocumentHeader (a lone row beneath the header left a
+ * band of dead space and read as a stray control), while the dock stayed in
+ * the page body. Both now read one `useDocumentCallAffordance`, so this
+ * harness exercises exactly what the header renders from — the four states —
+ * without dragging the whole header and its twenty other props in.
+ */
+function CallButtonHarness({ showVideoCall }: { showVideoCall: boolean }) {
+  const { affordance, onClick } = useDocumentCallAffordance({
+    showVideoCall,
+    onStartLocal,
+    onCloseLocal,
+  });
+  return (
+    <button
+      type="button"
+      data-testid="doc-call-button"
+      data-call-intent={affordance.intent}
+      aria-pressed={affordance.active}
+      onClick={onClick}
+    >
+      {affordance.label}
+    </button>
   );
+}
+
+function renderAffordance(showVideoCall = false) {
+  return render(<CallButtonHarness showVideoCall={showVideoCall} />);
 }
 
 const button = () => screen.getByTestId('doc-call-button');
@@ -175,7 +198,10 @@ describe('the second-call bug', () => {
 
   it('registers this page as a dock target so "bring it here" has a home', () => {
     withSession(callAt('active'));
-    renderAffordance();
+    // The DOCK, not the harness: registration belongs to the component that
+    // owns the gutter host, which is the half that stayed in the page body
+    // when the button moved into the header.
+    render(<DocumentCallAffordance />);
     expect(registerDockTarget).toHaveBeenCalledWith(
       expect.objectContaining({ id: DOCK_ID, element: expect.anything() }),
     );
