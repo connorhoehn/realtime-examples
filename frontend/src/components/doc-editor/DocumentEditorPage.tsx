@@ -1524,6 +1524,10 @@ export default function DocumentEditorPage({
                   ydoc={ydoc}
                   sections={sections.map(s => ({ id: s.id, title: s.title }))}
                   enabled={!isFinalized}
+                  // The review list leads with the DOCUMENT, not the feature —
+                  // without this it falls back to "This document", which is the
+                  // same system-first framing the redesign existed to remove.
+                  documentTitle={meta?.title}
                   onClose={() => setShowWorkItems(false)}
                 />
               </div>
