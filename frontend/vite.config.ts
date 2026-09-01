@@ -91,31 +91,6 @@ export default defineConfig(() => {
       '@tiptap/pm/state',
       '@tiptap/pm/transform',
       '@tiptap/pm/view',
-      // The BARE specifiers, and they are NOT redundant with the four above.
-      //
-      // `@tiptap/pm/state` is a thin re-export of `prosemirror-state`. Excluding
-      // the re-export only covers imports written that way. realtime-modules'
-      // tiptap adapter is CommonJS and `require`s the bare package, and that
-      // adapter is in `include` above (its CJS needs the interop wrap) — so the
-      // optimizer walked into bare `prosemirror-state` and inlined a SECOND copy
-      // into the adapter chunk, while ui-components (excluded) loaded
-      // node_modules/prosemirror-state/dist/index.js raw. Confirmed from
-      // performance.getEntriesByType('resource'): both URLs present at once.
-      //
-      // Two copies means two `plugin$NN` counters, so which pair collides
-      // depends on editor construction order. The symptom is navigating between
-      // a canvas document and a sectioned one in a single SPA session:
-      //   Adding different instances of a keyed plugin (plugin$56)
-      // This was always latent; it became REACHABLE when the canvas became the
-      // default document shape, because the two editors now meet routinely.
-      //
-      // Safe to exclude: each ships real ESM ("exports": {"import": ...}) and
-      // npm has exactly ONE physical copy of each on disk, so both sides resolve
-      // to the same module URL.
-      'prosemirror-state',
-      'prosemirror-model',
-      'prosemirror-transform',
-      'prosemirror-view',
       // Same argument, one package further out, and it bites HARDER because
       // the collision is on a plugin KEY rather than an instanceof check.
       //
