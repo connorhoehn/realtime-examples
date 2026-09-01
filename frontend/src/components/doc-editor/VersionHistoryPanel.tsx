@@ -1,7 +1,15 @@
 // frontend/src/components/doc-editor/VersionHistoryPanel.tsx
 //
 // Slide-out sidebar for browsing and comparing document versions (view-only).
+//
+// Naming and restoring used to go through window.prompt/window.confirm. Native
+// dialogs were unacceptable for real actions: they are branded with the origin
+// ("localhost:15174 says"), cannot be themed, freeze the whole tab, and give a
+// single line of text with no room to say what is about to change or to reject
+// bad input before it is committed. Both flows are ui-components dialogs now.
 
+import { useState } from 'react';
+import { ConfirmDialog, Input } from '@connorhoehn/ui-components';
 import type { VersionEntry, SnapshotSection } from '../../hooks/useVersionHistory';
 import { Panel, PanelHeader, PanelBody, Button } from '../ui/Panel';
 import { colors, fontSize as fs, borderRadius } from '../../styles/tokens';
@@ -108,6 +116,31 @@ const authorStyle: React.CSSProperties = {
   display: 'block',
 };
 
+// Preview line inside the name dialog: says which snapshot is being named.
+const nameTargetStyle: React.CSSProperties = {
+  padding: '8px 10px',
+  marginBottom: 10,
+  borderRadius: borderRadius.sm,
+  background: '#f9fafb',
+  border: `1px solid ${colors.border}`,
+  fontSize: fs.xs,
+  color: colors.textMuted,
+};
+
+const nameLabelStyle: React.CSSProperties = {
+  display: 'block',
+  fontSize: fs.xs,
+  fontWeight: 600,
+  color: colors.textPrimary,
+  marginBottom: 4,
+};
+
+const nameHintStyle: React.CSSProperties = {
+  margin: '6px 0 0',
+  fontSize: fs.xs,
+  color: colors.textMuted,
+};
+
 const compareBtnStyle: React.CSSProperties = {
   padding: '3px 8px',
   fontSize: fs.xs,
@@ -141,17 +174,32 @@ export default function VersionHistoryPanel({
   currentSections,
   onRestore,
 }: VersionHistoryPanelProps) {
+  // `nameDialogAt` doubles as the open flag and as the moment the snapshot was
+  // taken, so the preview line stays stable instead of ticking on every render.
+  const [nameDialogAt, setNameDialogAt] = useState<number | null>(null);
+  const [versionName, setVersionName] = useState('');
+  const [restoreOpen, setRestoreOpen] = useState(false);
+
+  const trimmedName = versionName.trim();
+  const nameIsValid = trimmedName.length > 0;
+
   const handleClose = () => {
     onClearPreview();
     onClearCompare();
     onClose();
   };
 
-  const handleSaveVersion = () => {
-    const name = window.prompt('Enter a name for this version:');
-    if (name && name.trim()) {
-      onSaveVersion(name.trim());
-    }
+  const openNameDialog = () => {
+    setVersionName('');
+    setNameDialogAt(Date.now());
+  };
+
+  const submitName = () => {
+    // Enter has to honour the same rule the disabled button does, otherwise the
+    // keyboard path is the one that creates unnamed versions.
+    if (!nameIsValid) return;
+    onSaveVersion(trimmedName);
+    setNameDialogAt(null);
   };
 
   const handleCompare = (e: React.MouseEvent, timestamp: number) => {
@@ -176,7 +224,7 @@ export default function VersionHistoryPanel({
         title="Version History"
         onClose={handleClose}
         actions={
-          <Button size="sm" onClick={handleSaveVersion}>
+          <Button size="sm" onClick={openNameDialog}>
             Save Version
           </Button>
         }
@@ -242,17 +290,7 @@ export default function VersionHistoryPanel({
         <div style={{ padding: '0.75rem 1rem', borderTop: `1px solid ${colors.border}`, flexShrink: 0 }}>
           <Button
             variant="primary"
-            onClick={() => {
-              if (window.confirm(
-                'Restore this version?\n\n' +
-                'A checkpoint of the current state will be saved first. ' +
-                'All connected users will see the restored content. ' +
-                'Comments and reviews added after this version may be lost.'
-              )) {
-                onRestore(compareTimestamp);
-                onClearCompare();
-              }
-            }}
+            onClick={() => setRestoreOpen(true)}
             style={{
               width: '100%',
               padding: '10px 16px',
@@ -269,6 +307,70 @@ export default function VersionHistoryPanel({
         </div>
       )}
 
+      {/* Naming a version. The Input lives in ConfirmDialog's preview slot so
+          this reuses the same footer, Escape handling and focus trap as the
+          confirms below, instead of being a second dialog implementation. */}
+      <ConfirmDialog
+        open={nameDialogAt !== null}
+        title="Name this version"
+        body="The snapshot below is added to the history under this name, so you can find it and compare against it later."
+        confirmLabel="Save version"
+        cancelLabel="Cancel"
+        confirmDisabled={!nameIsValid}
+        onConfirm={submitName}
+        onCancel={() => setNameDialogAt(null)}
+      >
+        <div style={nameTargetStyle} data-testid="version-name-target">
+          Naming the document as it is right now —{' '}
+          {currentSections.length} section{currentSections.length === 1 ? '' : 's'}
+          {nameDialogAt !== null && <> · {new Date(nameDialogAt).toLocaleString()}</>}
+        </div>
+        <label style={nameLabelStyle} htmlFor="version-name-input">
+          Version name
+        </label>
+        <Input
+          id="version-name-input"
+          data-testid="version-name-input"
+          value={versionName}
+          placeholder="e.g. Ready for legal review"
+          onChange={(e) => setVersionName(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              submitName();
+            }
+          }}
+        />
+        {!nameIsValid && (
+          <p style={nameHintStyle} data-testid="version-name-hint">
+            Give the version a name — an unnamed version is impossible to pick out of the list later.
+          </p>
+        )}
+      </ConfirmDialog>
+
+      {/* Restore. The body leads with what happens to the CURRENT content,
+          because "restore" reads like a local preview and is not one: the
+          document is replaced for every connected editor. */}
+      {onRestore && compareTimestamp != null && (
+        <ConfirmDialog
+          open={restoreOpen}
+          tone="caution"
+          title={`Restore the version from ${new Date(compareTimestamp).toLocaleString()}?`}
+          body={
+            'The document’s current content is replaced for everyone connected — this is not a private preview. ' +
+            'A “Before restore” checkpoint of the current content is saved first, so you can come back to it, but ' +
+            'comments and reviews added after this version may be lost.'
+          }
+          confirmLabel="Restore version"
+          cancelLabel="Keep current content"
+          onConfirm={() => {
+            setRestoreOpen(false);
+            onRestore(compareTimestamp);
+            onClearCompare();
+          }}
+          onCancel={() => setRestoreOpen(false)}
+        />
+      )}
     </Panel>
   );
 }

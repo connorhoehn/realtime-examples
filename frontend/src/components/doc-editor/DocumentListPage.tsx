@@ -5,6 +5,7 @@
 
 import { useState, useCallback, useMemo } from 'react';
 import {
+  ConfirmDialog,
   PresenceAvatars,
   type PresenceAvatarUser,
   type PresenceMode,
@@ -157,6 +158,11 @@ export default function DocumentListPage({
   const [showModal, setShowModal] = useState(false);
   const [hoveredCard, setHoveredCard] = useState<string | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
+  // The card the × was clicked on, held until the user answers. Carrying the
+  // title along rather than re-deriving it from `documents` keeps the dialog
+  // showing the document the user actually aimed at even if the list re-sorts
+  // or re-pages underneath the open dialog.
+  const [pendingDelete, setPendingDelete] = useState<{ id: string; title: string } | null>(null);
 
   const DOCS_PER_PAGE = 10;
   const totalPages = Math.max(1, Math.ceil(documents.length / DOCS_PER_PAGE));
@@ -168,15 +174,20 @@ export default function DocumentListPage({
     return documents.slice(start, start + DOCS_PER_PAGE);
   }, [documents, safeCurrentPage]);
 
+  // The × sits on a card whose own click opens the document, so the
+  // stopPropagation is load-bearing in both the old and new flow.
   const handleDelete = useCallback(
     (e: React.MouseEvent, docId: string, title: string) => {
       e.stopPropagation();
-      if (window.confirm(`Delete "${title}"? This cannot be undone.`)) {
-        onDeleteDocument(docId);
-      }
+      setPendingDelete({ id: docId, title });
     },
-    [onDeleteDocument],
+    [],
   );
+
+  const confirmDelete = useCallback(() => {
+    if (pendingDelete) onDeleteDocument(pendingDelete.id);
+    setPendingDelete(null);
+  }, [pendingDelete, onDeleteDocument]);
 
   return (
     <div style={{ padding: '0 16px' }}>
@@ -436,6 +447,21 @@ export default function DocumentListPage({
         open={showModal}
         onClose={() => setShowModal(false)}
         onCreate={onCreateDocument}
+      />
+
+      {/* See DocumentHeader for why none of these three asks is window.confirm. */}
+      <ConfirmDialog
+        open={pendingDelete !== null}
+        tone="destructive"
+        title={`Delete “${pendingDelete?.title.trim() || 'Untitled document'}”?`}
+        body={
+          'The document leaves the workspace for everyone, not just you — its sections, comments ' +
+          'and version history go with it, and anyone who has it open loses it. There is no undo.'
+        }
+        confirmLabel="Delete"
+        cancelLabel="Keep document"
+        onConfirm={confirmDelete}
+        onCancel={() => setPendingDelete(null)}
       />
     </div>
   );

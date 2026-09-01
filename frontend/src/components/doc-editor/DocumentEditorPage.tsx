@@ -43,6 +43,7 @@ import AttachmentsPanel from './AttachmentsPanel';
 import SectionComments from './SectionComments';
 import TableOfContents from './TableOfContents';
 import { Button as UIButton } from '@connorhoehn/ui-components';
+import { ConfirmDialog } from '@connorhoehn/ui-components';
 import WorkItemsPanel from './WorkItemsPanel';
 import { SuggestionModeProvider } from '../../editor/suggestions/SuggestionModeContext';
 
@@ -948,11 +949,14 @@ export default function DocumentEditorPage({
 
   const isFinalized = headerMeta.status === 'final';
 
-  const handleFinalize = useCallback(() => {
-    if (window.confirm('Finalize this document? It will become read-only.')) {
-      updateMeta({ status: 'final' });
-      activityPublish('doc.finalize', { documentId, documentTitle: meta?.title });
-    }
+  const [confirmFinalize, setConfirmFinalize] = useState(false);
+
+  const handleFinalize = useCallback(() => setConfirmFinalize(true), []);
+
+  const applyFinalize = useCallback(() => {
+    setConfirmFinalize(false);
+    updateMeta({ status: 'final' });
+    activityPublish('doc.finalize', { documentId, documentTitle: meta?.title });
   }, [updateMeta, activityPublish, documentId, meta?.title]);
 
   const handleUnlock = useCallback(() => {
@@ -1386,6 +1390,30 @@ export default function DocumentEditorPage({
           <TableOfContents sections={sections.map(s => ({ id: s.id, title: s.title }))} focusedSectionId={focusedSectionId} />
         </div>
       )}
+
+      {/*
+        `caution`, not `destructive`. Red is what the Clear and Delete asks use,
+        and it should keep meaning "content is about to be gone". Finalizing
+        destroys nothing and the same header offers Unlock, so painting it the
+        same red would either teach users that red is survivable or make them
+        fear a reversible action. What it DOES do — take editing away from
+        everyone at once, not just the person clicking — is the part the ask has
+        to spell out. See DocumentHeader for why this is not window.confirm.
+      */}
+      <ConfirmDialog
+        open={confirmFinalize}
+        tone="caution"
+        title={`Finalize “${headerMeta.title.trim() || 'Untitled document'}”?`}
+        body={
+          'The document becomes read-only for everyone in it, not just you: no one can edit a ' +
+          'section, add an attachment, or act on a work item, and anyone typing right now stops ' +
+          'mid-edit. It stays locked until someone chooses Unlock in this header.'
+        }
+        confirmLabel="Finalize"
+        cancelLabel="Keep editing"
+        onConfirm={applyFinalize}
+        onCancel={() => setConfirmFinalize(false)}
+      />
 
     </div>
     </SuggestionModeProvider>

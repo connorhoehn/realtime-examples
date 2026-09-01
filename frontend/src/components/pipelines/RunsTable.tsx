@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { ConfirmDialog } from '@connorhoehn/ui-components';
 import Chip from '../shared/Chip';
 import { colors, tableCellStyle } from '../../constants/styles';
 import type { ErrorCategory, PipelineRun } from '../../types/pipeline';
@@ -52,6 +53,22 @@ export default function RunsTable({
   const pendingShiftRef = useRef(false);
   const lastClickedIdx = useRef<number | null>(null);
   const [forceFailError, setForceFailError] = useState<{ runId: string; message: string } | null>(null);
+  // Hold the whole run, not just the id: the confirm needs its pipelineId to
+  // fire the call, and its short id to say which run it is about to interrupt.
+  const [pendingForceFail, setPendingForceFail] = useState<PipelineRun | null>(null);
+
+  const runForceFail = async (run: PipelineRun) => {
+    setPendingForceFail(null);
+    setForceFailError(null);
+    try {
+      await forceFail(run.pipelineId, run.id);
+    } catch (err) {
+      setForceFailError({
+        runId: run.id,
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+  };
 
   const allSelected = filtered.length > 0 && filtered.every((r) => selected.has(r.id));
   const someSelected = !allSelected && filtered.some((r) => selected.has(r.id));
@@ -307,18 +324,9 @@ export default function RunsTable({
                   <button
                     type="button"
                     data-testid={`force-fail-${r.id}`}
-                    onClick={async (e) => {
+                    onClick={(e) => {
                       e.stopPropagation();
-                      if (!confirm(`Force-fail stuck run ${r.id.slice(0, 8)}? The run will be interrupted and you can retry from the stuck step.`)) return;
-                      setForceFailError(null);
-                      try {
-                        await forceFail(r.pipelineId, r.id);
-                      } catch (err) {
-                        setForceFailError({
-                          runId: r.id,
-                          message: err instanceof Error ? err.message : String(err),
-                        });
-                      }
+                      setPendingForceFail(r);
                     }}
                     title="Force-fail this stuck run so you can retry from the stuck step"
                     style={{
@@ -365,6 +373,26 @@ export default function RunsTable({
         })}
       </tbody>
       </table>
+
+      {/* Replaces a native confirm(): that dialog was origin-branded, unthemed,
+          froze the tab, and had one line to explain an irreversible-looking
+          action. 'caution' rather than 'destructive' because nothing already
+          completed is discarded — the run is interrupted and stays retryable.
+          Cancel is rendered first, so the modal's autofocus lands there. */}
+      <ConfirmDialog
+        open={pendingForceFail !== null}
+        tone="caution"
+        title={
+          pendingForceFail
+            ? `Force-fail stuck run ${pendingForceFail.id.slice(0, 8)}?`
+            : undefined
+        }
+        body="The run is interrupted and marked failed. Completed steps keep their results, so you can retry from the step it is stuck on."
+        confirmLabel="Force-fail run"
+        cancelLabel="Leave it running"
+        onConfirm={() => { if (pendingForceFail) void runForceFail(pendingForceFail); }}
+        onCancel={() => setPendingForceFail(null)}
+      />
     </>
   );
 }

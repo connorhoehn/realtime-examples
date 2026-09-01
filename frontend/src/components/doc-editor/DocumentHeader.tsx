@@ -3,6 +3,7 @@
 // Header bar with title, status, mode selector, participants, and export menu.
 
 import { useState } from 'react';
+import { ConfirmDialog } from '@connorhoehn/ui-components';
 import type { ViewMode, DocumentMeta, Participant } from '../../types/document';
 import ParticipantAvatars from './ParticipantAvatars';
 
@@ -163,6 +164,13 @@ export default function DocumentHeader({
   pastCallsCount,
 }: DocumentHeaderProps) {
   const [showMore, setShowMore] = useState(false);
+  const [confirmClear, setConfirmClear] = useState(false);
+
+  // A destructive prompt that says "this document" tells the user nothing they
+  // could act on — with several tabs open it is not even clear WHICH document
+  // is about to be emptied. Name it, and fall back to the same placeholder the
+  // title input shows so the dialog and the header agree.
+  const docLabel = meta.title.trim() || 'Untitled document';
 
   return (
     // testid: e2e/app-chrome-contrast.spec.ts uses this to prove the editor
@@ -325,7 +333,8 @@ export default function DocumentHeader({
                 <div style={{ borderTop: '1px solid var(--color-border-subtle, #f1f5f9)', margin: '4px 0' }} />
                 <button type="button"
                   style={{ ...dropdownItem, color: 'var(--color-danger-fg, #dc2626)' }}
-                  onClick={() => { setShowMore(false); if (window.confirm('Clear all document content? This cannot be undone.')) onClearDocument(); }}
+                  data-testid="clear-document-btn"
+                  onClick={() => { setShowMore(false); setConfirmClear(true); }}
                   onMouseEnter={(e) => { (e.target as HTMLElement).style.background = '#fff5f5'; }}
                   onMouseLeave={(e) => { (e.target as HTMLElement).style.background = 'transparent'; }}
                 >
@@ -337,6 +346,35 @@ export default function DocumentHeader({
 
         </div>
       </div>
+
+      {/*
+        WHY this is a component and not `window.confirm`, here and for the
+        Delete ask in DocumentListPage and the Finalize ask in
+        DocumentEditorPage: the native dialog freezes the whole tab, cannot be
+        themed (it stays light on a dark document and is chrome, not app), and
+        announces itself as "localhost:15174 says" — so the most prominent text
+        on screen is the origin rather than what is about to be destroyed. It
+        also gives one line, which is not enough room to say what is lost.
+
+        ConfirmDialog renders through a portal, so living inside <header> costs
+        nothing. Cancel is rendered FIRST in its footer, which is what makes it
+        the element Modal autofocuses — Enter on a reflex cannot empty the
+        document.
+      */}
+      <ConfirmDialog
+        open={confirmClear}
+        tone="destructive"
+        title={`Clear “${docLabel}”?`}
+        body={
+          'Every section and everything written in it is removed — for everyone in the document, ' +
+          'not just on your screen. There is no undo; the only way back is restoring an earlier ' +
+          'version from History.'
+        }
+        confirmLabel="Clear document"
+        cancelLabel="Keep content"
+        onConfirm={() => { setConfirmClear(false); onClearDocument(); }}
+        onCancel={() => setConfirmClear(false)}
+      />
     </header>
   );
 }
