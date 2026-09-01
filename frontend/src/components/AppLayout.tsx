@@ -31,7 +31,7 @@ import { useToast } from './shared/ToastProvider';
 import { CollapsibleSidebar } from './CollapsibleSidebar';
 import { CollapsedIconStrip } from './CollapsedIconStrip';
 import { ReactionsOverlay } from './ReactionsOverlay';
-import NewDocumentModal from './doc-editor/NewDocumentModal';
+import { NewDocumentModal } from '@connorhoehn/ui-components/doc-editor';
 import ShortcutsHelp from './shared/ShortcutsHelp';
 import { HangoutRoomsSection } from '@connorhoehn/ui-components/integrations/realtime-modules';
 import { ErrorBoundary } from './ErrorBoundary';

@@ -13,7 +13,7 @@ import { ConfirmDialog, Input } from '@connorhoehn/ui-components';
 import type { VersionEntry, SnapshotSection } from '../../hooks/useVersionHistory';
 import { Panel, PanelHeader, PanelBody, Button } from '../ui/Panel';
 import { colors, fontSize as fs, borderRadius } from '../../styles/tokens';
-import DiffViewer from './DiffViewer';
+import { DiffViewer } from '@connorhoehn/ui-components/doc-editor';
 
 // ---------------------------------------------------------------------------
 // Props

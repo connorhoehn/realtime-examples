@@ -10,7 +10,7 @@ import {
   type PresenceAvatarUser,
   type PresenceMode,
 } from '@connorhoehn/ui-components/shared';
-import NewDocumentModal from './NewDocumentModal';
+import { NewDocumentModal } from '@connorhoehn/ui-components/doc-editor';
 import { colors } from '../../constants/styles';
 import { identityToColor } from '../../utils/identity';
 
