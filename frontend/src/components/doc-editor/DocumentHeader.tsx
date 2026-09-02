@@ -46,6 +46,13 @@ interface DocumentHeaderProps {
   onJumpToUser?: (participant: Participant) => void;
   sections?: { id: string; title: string }[];
   onToggleMyItems?: () => void;
+  /**
+   * Host element for document-format actions that belong in the toolbar rather
+   * than above the content — currently just "Convert to page", which the canvas
+   * pane portals in. A ref rather than a node because the pane that owns the
+   * button is mounted elsewhere in the tree.
+   */
+  formatActionsRef?: (el: HTMLDivElement | null) => void;
   myItemCount?: number;
   commentCount?: number;
   onBack?: () => void;
@@ -327,6 +334,7 @@ export default function DocumentHeader({
   onJumpToUser,
   sections,
   onToggleMyItems,
+  formatActionsRef,
   myItemCount,
   commentCount,
   onBack,
@@ -490,6 +498,13 @@ export default function DocumentHeader({
           ))}
         </div>
         <div className="flex items-center gap-2">
+
+          {/* Format actions, portaled in by whoever owns them. Rendered only
+              when a host actually wants the slot — an always-present empty div
+              still costs a gap in this flex row. */}
+          {formatActionsRef && (
+            <div ref={formatActionsRef} className="flex items-center gap-2" />
+          )}
 
           {/* My Items — always visible */}
           <Button variant="secondary" size="sm" onClick={onToggleMyItems}>

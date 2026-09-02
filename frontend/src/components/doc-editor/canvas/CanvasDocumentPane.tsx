@@ -134,6 +134,11 @@ export interface CanvasDocumentPaneProps {
   /** Fired once the conversion succeeds, so the page can record it. */
   onConverted?: (report: { sectionsConverted: number; dropped: number }) => void;
   /**
+   * Toolbar element to portal the "Convert to page" button into. Without it the
+   * legacy document gets the full-width block prompt above its content.
+   */
+  convertSlot?: HTMLElement | null;
+  /**
    * True while the page has cleared the way for the conversion — see `onArm`.
    * Owned by the page, not by this component, because the thing it has to
    * clear away is the page's own section list.
@@ -202,6 +207,7 @@ export default function CanvasDocumentPane({
   onFollowUser,
   followingUserId,
   onConverted,
+  convertSlot = null,
   armed = false,
   onArm,
 }: CanvasDocumentPaneProps) {
@@ -496,6 +502,7 @@ export default function CanvasDocumentPane({
       isCanvas={canvas.isCanvas}
       body={canvas.body}
       onConvert={handleConvert}
+      convertSlot={convertSlot}
       unsupported={unsupported}
       // The empty canvas body, so the convert click has a LIVE schema to
       // materialise through — and only once the page has cleared the section

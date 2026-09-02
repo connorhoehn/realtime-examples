@@ -508,6 +508,10 @@ export default function DocumentEditorPage({
     return () => clearTimeout(t);
   }, [showVideoCall, updatePositions]);
   const [followingUserId, setFollowingUserId] = useState<string | null>(null);
+  // The toolbar slot the canvas pane portals "Convert to page" into. State, not
+  // a ref: the pane must RE-RENDER once the element exists, and a ref mutation
+  // would leave it portaling into null forever.
+  const [formatActionsEl, setFormatActionsEl] = useState<HTMLDivElement | null>(null);
   const [commentSidebarOpen, setCommentSidebarOpen] = useState(false);
   const [commentSectionId, setCommentSectionId] = useState<string | null>(null);
 
@@ -1307,6 +1311,9 @@ export default function DocumentEditorPage({
     <div data-testid="document-editor-page" className="flex flex-col h-full">
       {videoPortal}
       <DocumentHeader
+        // Only a legacy document has anything to offer here; on a canvas the
+        // slot would be an empty div costing a gap in the action row.
+        formatActionsRef={isCanvas ? undefined : setFormatActionsEl}
         callVariant={callAffordance.affordance.active
           ? 'active'
           : callAffordance.affordance.available ? 'available' : 'idle'}
@@ -1464,6 +1471,7 @@ export default function DocumentEditorPage({
               onFollowUser={handleCanvasFollowUser}
               followingUserId={followingUserId}
               onConverted={handleCanvasConverted}
+              convertSlot={formatActionsEl}
               armed={canvasArmed}
               onArm={setCanvasArmed}
             />
