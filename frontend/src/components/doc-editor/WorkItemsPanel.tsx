@@ -3,33 +3,23 @@
 // The visible end of the loop: everything a spoken remark turned into, and the
 // controls that make it land.
 //
-// Composition only. Every pixel comes from ui-components (ProposalCard, Card,
-// Button, Chip, Select, EmptyState); the decisions live in useWorkItems. That
-// split is what keeps "accept mutates the document" testable — the panel cannot
-// fake success, because it only ever renders the outcome the hook hands back.
+// Composition only. Every pixel comes from ui-components (ChangeReviewList,
+// ProposalCard, WorkItemRow, Button, EmptyState); the decisions live in
+// useWorkItems. That split is what keeps "accept mutates the document"
+// testable — the panel cannot fake success, because it only ever renders the
+// outcome the hook hands back.
 //
-// WHY AN UNPLACED REMARK CAN STILL BE DRAFTED
-//
-// The first version of this panel gave "Draft a change" only to remarks that had
-// been attached to a section, and offered unplaced ones nothing but a section
-// picker and a dismiss button. That made the operator's own example — "update
-// this document to have a different header" — unreachable: a remark about the
-// document as a whole has no section, so it is unplaced BY CONSTRUCTION, and the
-// only path to the one proposal shape that can change a header (`meta.title`)
-// was locked behind filing it under a section it does not belong to.
-//
-// Being unplaced is not the same as being unactionable. `POST /propose` already
-// handles a work item with no target section — it restricts the model to
-// `meta.title`, which is exactly right for a document-level remark. So the draft
-// action belongs on every remark, and filing under a section stays what it
-// always was: optional, and the human's call.
+// The two item states get the two matching library surfaces: a drafted proposal
+// is a `ProposalCard` inside the `ChangeReviewList`, and a remark that has not
+// been drafted yet is a `WorkItemRow`. `WorkItemRow` carries the argument for
+// why an UNPLACED remark can still be drafted — "update this document to have a
+// different header" has no section, so it is unplaced by construction, and
+// `POST /propose` handles exactly that by restricting the model to `meta.title`.
+// Read it there rather than restating it here, so the two cannot drift.
 
 import { useMemo } from 'react';
 import {
   Button,
-  Card,
-  Chip,
-  Select,
   EmptyState,
   ChangeReviewList,
   type ChangeReviewStatus,
@@ -37,6 +27,7 @@ import {
 } from '@connorhoehn/ui-components';
 import {
   ProposalCard,
+  WorkItemRow,
   type ProposalApplyOutcome,
 } from '@connorhoehn/ui-components/doc-editor';
 
@@ -178,10 +169,15 @@ function isUnplaced(item: WorkItem): boolean {
 /**
  * A remark that has not been turned into a proposal yet.
  *
- * The same card whether or not we managed to place it — the only difference is
- * the filing controls underneath. Deliberately NOT two components: the moment
- * "unplaced" gets its own layout, the actions available on it drift apart from
- * the placed one, which is precisely how the draft action went missing.
+ * The row itself is `WorkItemRow` in ui-components — one component for placed
+ * and unplaced alike, because the moment "unplaced" gets its own layout the
+ * actions available on it drift apart from the placed one, which is precisely
+ * how the draft action went missing. See that file for the full argument.
+ *
+ * What is left here is the only part that is genuinely ours: translating a
+ * `WorkItem` off the wire into the row's presentational props. The hook owns
+ * what "unplaced" means (`INBOX_SECTION_ID` / `attachState`); the library owns
+ * what it looks like.
  */
 function PendingRemark({
   item,
@@ -197,102 +193,23 @@ function PendingRemark({
   onDismiss: () => void;
 }) {
   const unplaced = isUnplaced(item);
-  const ranked = [...(item.candidates ?? [])].sort((a, b) => b.score - a.score);
-  const rankedIds = new Set(ranked.map((c) => c.sectionId));
-  const rest = sections.filter((s) => !rankedIds.has(s.id));
-  const drafting = item.proposalStatus === 'drafting';
 
   return (
-    <Card padding="sm" data-testid={`work-item-${item.itemId}`}>
-      <div className="flex flex-col gap-2">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <Chip tone={unplaced ? 'neutral' : 'success'} size="sm" uppercase>
-            {unplaced ? 'Unplaced' : targetLabel(item, sections)}
-          </Chip>
-          {item.capturedContext?.contextSplit && (
-            <Chip tone="caution" size="sm" data-testid={`work-item-${item.itemId}-split`}>
-              The screen moved while you spoke
-            </Chip>
-          )}
-        </div>
-
-        <blockquote className="border-l-2 border-border pl-2 text-sm italic text-text-primary">
-          “{item.utterance ?? item.text}”
-        </blockquote>
-
-        {item.capturedContext?.reason && (
-          <p className="text-xs text-text-tertiary">{item.capturedContext.reason}</p>
-        )}
-
-        {item.proposalError && (
-          <div
-            className="rounded border border-warning-border bg-warning-bg px-2 py-1.5 text-xs text-warning-fg"
-            data-testid={`work-item-${item.itemId}-draft-error`}
-          >
-            {item.proposalError}
-          </div>
-        )}
-
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            size="sm"
-            variant="primary"
-            disabled={drafting}
-            onClick={onPropose}
-            data-testid={`work-item-${item.itemId}-propose`}
-          >
-            {drafting ? 'Drafting…' : 'Draft a change'}
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={onDismiss}
-            data-testid={`work-item-${item.itemId}-dismiss`}
-          >
-            Not useful
-          </Button>
-        </div>
-
-        {/* Filing is offered, never required — a document-level remark has
-            nowhere to go and must stay actionable anyway. */}
-        {unplaced && ranked.length > 0 && (
-          <div className="flex flex-col gap-1">
-            <span className="text-[11px] uppercase tracking-wide text-text-tertiary">
-              Best guesses
-            </span>
-            {ranked.map((c) => (
-              <Button
-                key={c.sectionId}
-                size="sm"
-                variant="secondary"
-                onClick={() => onAttach(c.sectionId)}
-                data-testid={`work-item-${item.itemId}-candidate`}
-              >
-                {c.sectionTitle ?? c.sectionId} — {c.reason}
-              </Button>
-            ))}
-          </div>
-        )}
-
-        {unplaced && rest.length > 0 && (
-          <label className="flex flex-col gap-1">
-            <span className="text-[11px] uppercase tracking-wide text-text-tertiary">
-              Or file it under
-            </span>
-            <Select
-              size="sm"
-              value=""
-              placeholder="Choose a section…"
-              options={rest.map((s) => ({ value: s.id, label: s.title || s.id }))}
-              onChange={(e) => {
-                if (e.target.value) onAttach(e.target.value);
-              }}
-              data-testid={`work-item-${item.itemId}-file-under`}
-            />
-          </label>
-        )}
-      </div>
-    </Card>
+    <WorkItemRow
+      itemId={item.itemId}
+      utterance={item.utterance ?? item.text}
+      unplaced={unplaced}
+      {...(unplaced ? {} : { targetLabel: targetLabel(item, sections) })}
+      {...(item.capturedContext?.reason ? { reason: item.capturedContext.reason } : {})}
+      {...(item.capturedContext?.contextSplit ? { contextSplit: true } : {})}
+      drafting={item.proposalStatus === 'drafting'}
+      {...(item.proposalError ? { draftError: item.proposalError } : {})}
+      {...(item.candidates ? { candidates: item.candidates } : {})}
+      sections={sections}
+      onPropose={onPropose}
+      onAttach={onAttach}
+      onDismiss={onDismiss}
+    />
   );
 }
 
