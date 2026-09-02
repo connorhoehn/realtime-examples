@@ -13,7 +13,7 @@
 // WebSocketContext, IdentityContext, PresenceContext, Theme/Toast — remain
 // central in App.tsx; they are the security/connection boundary.
 
-import { useState, useRef, useEffect, useMemo, lazy, Suspense } from 'react';
+import { useState, useRef, useEffect, useMemo, useCallback, lazy, Suspense } from 'react';
 import { Outlet, useNavigate, useLocation, useOutletContext } from 'react-router';
 import type { GatewayError } from '../types/gateway';
 import type { EphemeralReaction } from '../hooks/useReactions';
@@ -23,8 +23,8 @@ import { useIdentityContext } from '../contexts/IdentityContext';
 import { usePresenceContext } from '../contexts/PresenceContext';
 import { useSharedNotifications } from '../contexts/NotificationsContext';
 
-import { ConnectionPill } from '@connorhoehn/ui-components/shared';
-import { ApiDegradedBanner, CallPresenceIndicator } from '@connorhoehn/ui-components';
+import { ConnectionPill, Chip } from '@connorhoehn/ui-components/shared';
+import { ApiDegradedBanner, CallPresenceIndicator, NavTabs, Button, IconButton } from '@connorhoehn/ui-components';
 import { summarizeActiveCall } from './hangout/activeCallSummary';
 import { useApiHealth } from '../hooks/useApiHealth';
 import { useToast } from './shared/ToastProvider';
@@ -277,6 +277,83 @@ function AppLayoutInner({
     [chatNotifications],
   );
 
+  // ---- Primary navigation, rendered in the header ------------------------
+  //
+  // `NavTabs` is link-based, so it needs hrefs and a renderer that routes
+  // through react-router rather than doing a full page load.
+  const mainNavItems = useMemo(
+    () => [
+      { label: 'Previews', to: '/previews' },
+      { label: 'Social', to: '/social' },
+      { label: 'Documents', to: '/documents' },
+      { label: 'Pipelines', to: '/pipelines' },
+      {
+        label: 'Messages',
+        to: '/messages',
+        badge: unreadChatCount > 0 ? (unreadChatCount > 99 ? '99+' : String(unreadChatCount)) : undefined,
+      },
+      { label: 'Recordings', to: '/recordings' },
+    ],
+    [unreadChatCount],
+  );
+
+  // Document Types and Data Types are their own routes but belong to the
+  // Documents section, so the tab has to stay lit while you are in them —
+  // NavTabs' own prefix match would not cover a sibling path.
+  const mainNavActiveHref =
+    activeView === 'doc-editor' || activeView === 'doc-types' || activeView === 'field-types'
+      ? '/documents'
+      : location.pathname;
+
+  const docNavItems = useMemo(
+    () => [
+      { label: 'Documents', to: '/documents' },
+      { label: 'Document Types', to: '/document-types' },
+      { label: 'Data Types', to: '/field-types' },
+    ],
+    [],
+  );
+
+  const pipelineNavItems = useMemo(
+    () => [
+      { label: 'All pipelines', to: '/pipelines' },
+      {
+        label: 'Pending approvals',
+        to: '/pipelines/approvals',
+        badge: pendingApprovalsCount > 0 ? String(pendingApprovalsCount) : undefined,
+      },
+      { label: 'Runs', to: '/pipelines/runs' },
+    ],
+    [pendingApprovalsCount],
+  );
+
+  // `/pipelines/:id` is a pipeline DETAIL page, which belongs under "All
+  // pipelines" — but a prefix match would also light up Approvals and Runs,
+  // since both are `/pipelines/...` too. Collapse anything that is not one of
+  // those two onto the list tab.
+  const pipelineNavActiveHref =
+    location.pathname === '/pipelines/approvals' || location.pathname === '/pipelines/runs'
+      ? location.pathname
+      : '/pipelines';
+
+  const renderNavLink = useCallback(
+    (item: { to: string }, props: React.AnchorHTMLAttributes<HTMLAnchorElement>) => (
+      <a
+        {...props}
+        href={item.to}
+        onClick={(e) => {
+          // Let modified clicks through, so "open in new tab" still works.
+          if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+          e.preventDefault();
+          navigate(item.to);
+        }}
+      >
+        {props.children}
+      </a>
+    ),
+    [navigate],
+  );
+
   const [showDevTools, setShowDevTools] = useState(false);
   const [showNewDocModal, setShowNewDocModal] = useState(false);
   // Global keyboard shortcut help overlay, toggled by `?`.
@@ -363,29 +440,37 @@ function AppLayoutInner({
           WebSocket Gateway
         </span>
 
-        {/* Center: connection status + active channel */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', flex: 1, justifyContent: 'center' }}>
+        {/* Center: primary navigation.
+            Lives in the header rather than in a strip below it because this
+            page already stacks a sub-nav, a breadcrumb and a document toolbar
+            underneath — four horizontal bands before any content. The tabs are
+            the one band that is the same everywhere, so they belong in the
+            chrome that is also the same everywhere. */}
+        <NavTabs
+          items={mainNavItems}
+          activeHref={mainNavActiveHref}
+          aria-label="Primary"
+          className="flex-1 justify-center border-b-0"
+          renderLink={renderNavLink}
+        />
+
+        {/* Right of the tabs: status, sized down to a glance.
+            It reports a condition that is almost always "fine", so it should
+            not compete with the navigation for the eye — `text-xs` cascades
+            into the pill's label, which sets no size of its own. */}
+        <div className="flex items-center gap-2 shrink-0">
           <ConnectionPill
             state={connectionState}
+            className="text-xs"
             data-testid={connectionState === 'connected' ? 'connected-indicator' : 'connection-status'}
           />
-          <span style={{
-            fontSize: '0.875rem',
-            color: 'var(--color-neutral)',
-            fontFamily: 'monospace',
-            background: 'var(--color-surface-hover)',
-            border: '1px solid var(--color-border)',
-            borderRadius: 6,
-            padding: '0.25rem 0.625rem',
-          }}>
-            {currentChannel}
-          </span>
+          <Chip size="xs" mono>{currentChannel}</Chip>
         </div>
 
         {/* Right: user email + sign out + hamburger menu */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexShrink: 0 }}>
+        <div className="flex items-center gap-3 shrink-0">
           {userEmail && (
-            <span style={{ fontSize: '0.875rem', color: 'var(--color-text-secondary)' }}>
+            <span className="text-sm text-text-secondary">
               {userEmail}
             </span>
           )}
@@ -409,37 +494,17 @@ function AppLayoutInner({
             onCallUsers={callUsers}
             onOpenHangout={(audioOnly) => openHangout('global-hangout', [], [], audioOnly)}
           />
-          <button
+          <IconButton
             onClick={toggleTheme}
             title={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
             aria-label="Toggle dark mode"
-            style={{
-              background: 'none',
-              border: `1px solid var(--color-border-emphasis)`,
-              borderRadius: 6,
-              padding: '0.25rem 0.5rem',
-              cursor: 'pointer',
-              fontSize: '1rem',
-              color: isDark ? '#fbbf24' : '#64748b',
-              lineHeight: 1,
-            }}
-          >
-            {isDark ? '☀' : '☽'}
-          </button>
-          <button
-            onClick={onSignOut}
-            style={{
-              background: 'none',
-              border: `1px solid var(--color-border-emphasis)`,
-              borderRadius: 6,
-              padding: '0.25rem 0.75rem',
-              cursor: 'pointer',
-              fontSize: '0.875rem',
-              color: 'var(--color-text-secondary)',
-            }}
-          >
+            variant="ghost"
+            size="sm"
+            icon={isDark ? '☀' : '☽'}
+          />
+          <Button onClick={onSignOut} variant="ghost" size="sm">
             Sign Out
-          </button>
+          </Button>
           {/* Hamburger — app-level menu */}
           <AppMenu
             activeView={activeView}
@@ -546,189 +611,47 @@ function AppLayoutInner({
           }}
         >
 
-          {/* Primary tab bar — sits flush against the 53px header. */}
+          {/* Section sub-navigation. The primary tabs used to sit above this
+              in a strip of their own; they now live in the header, so on most
+              routes this container renders nothing at all instead of an empty
+              bordered band. */}
           {(() => {
             const inContent = activeView === 'doc-editor' || activeView === 'doc-types' || activeView === 'field-types';
             return (
               <div style={{ position: 'sticky', top: 53, background: 'var(--color-surface-panel)', zIndex: 33, padding: '0 2rem', transition: 'background 200ms ease' }}>
-                {/* Main tabs */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '6px 4px', borderBottom: `1px solid var(--color-border)` }}>
-                  {([
-                    ['/previews', 'panels', 'Previews'],
-                    ['/social', 'social', 'Social'],
-                    ['/documents', 'doc-editor', 'Documents'],
-                    ['/pipelines', 'pipelines', 'Pipelines'],
-                    ['/messages', 'messages', 'Messages'],
-                    ['/recordings', 'recordings', 'Recordings'],
-                  ] as const).map(([path, view, label]) => {
-                    const isActive = view === 'doc-editor' ? inContent : activeView === view;
-                    return (
-                      <button
-                        key={view}
-                        onClick={() => navigate(path)}
-                        style={{
-                          padding: '6px 14px',
-                          border: 'none',
-                          borderRadius: 6,
-                          background: isActive ? ('var(--color-primary-bg)') : 'transparent',
-                          color: isActive ? ('var(--color-primary-fg)') : ('var(--color-neutral)'),
-                          fontWeight: isActive ? 600 : 500,
-                          fontSize: '0.875rem',
-                          cursor: 'pointer',
-                          fontFamily: 'inherit',
-                          transition: 'background 120ms ease, color 120ms ease',
-                        }}
-                        onMouseEnter={e => {
-                          if (!isActive) (e.currentTarget as HTMLElement).style.background = 'var(--color-surface-hover)';
-                        }}
-                        onMouseLeave={e => {
-                          if (!isActive) (e.currentTarget as HTMLElement).style.background = 'transparent';
-                        }}
-                      >
-                        {label}
-                        {view === 'messages' && unreadChatCount > 0 && (
-                          <span
-                            data-testid="messages-unread-badge"
-                            style={{
-                              marginLeft: 6, padding: '1px 6px', borderRadius: 9999,
-                              background: 'var(--color-danger)', color: '#fff',
-                              fontSize: 10, fontWeight: 700, verticalAlign: 'middle',
-                            }}
-                          >
-                            {unreadChatCount > 99 ? '99+' : unreadChatCount}
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
-                  {/* New Document button */}
-                  {activeView === 'doc-editor' && location.pathname === '/documents' && (
-                    <button
-                      data-testid="new-document-btn"
-                      onClick={() => setShowNewDocModal(true)}
-                      style={{
-                        marginLeft: 'auto',
-                        display: 'flex', alignItems: 'center', gap: 4,
-                        padding: '5px 12px', fontSize: 13, fontWeight: 600,
-                        border: 'none', borderRadius: 6,
-                        background: 'var(--color-primary)', color: '#ffffff',
-                        cursor: 'pointer', fontFamily: 'inherit',
-                      }}
-                    >
-                      + New Document
-                    </button>
-                  )}
-                </div>
 
-                {/* Sub-nav — visible when in Documents section */}
+                {/* Documents sub-nav */}
                 {inContent && (
-                  <div style={{
-                    display: 'flex', alignItems: 'center', gap: 4,
-                    padding: '6px 4px',
-                    borderBottom: '1px solid var(--color-border)',
-                    background: 'var(--color-surface-panel)',
-                  }}>
-                    {([
-                      ['/documents',      'doc-editor',  'Documents'],
-                      ['/document-types', 'doc-types',   'Document Types'],
-                      ['/field-types',    'field-types', 'Data Types'],
-                    ] as const).map(([path, view, label]) => {
-                      const isActive = activeView === view;
-                      return (
-                        <button
-                          key={view}
-                          onClick={() => navigate(path)}
-                          style={{
-                            padding: '5px 12px',
-                            border: 'none',
-                            borderRadius: 6,
-                            background: isActive ? 'var(--color-primary-bg)' : 'transparent',
-                            color: isActive ? 'var(--color-primary-fg)' : 'var(--color-neutral)',
-                            fontWeight: isActive ? 600 : 500,
-                            fontSize: '0.8125rem',
-                            cursor: 'pointer',
-                            fontFamily: 'inherit',
-                            transition: 'background 120ms ease, color 120ms ease',
-                          }}
-                          onMouseEnter={e => {
-                            if (!isActive) (e.currentTarget as HTMLElement).style.background = 'var(--color-surface-hover)';
-                          }}
-                          onMouseLeave={e => {
-                            if (!isActive) (e.currentTarget as HTMLElement).style.background = 'transparent';
-                          }}
-                        >
-                          {label}
-                        </button>
-                      );
-                    })}
+                  <div className="flex items-center gap-1 border-b border-border">
+                    <NavTabs
+                      items={docNavItems}
+                      activeHref={location.pathname}
+                      aria-label="Documents"
+                      className="border-b-0"
+                      renderLink={renderNavLink}
+                    />
+                    {activeView === 'doc-editor' && location.pathname === '/documents' && (
+                      <Button
+                        data-testid="new-document-btn"
+                        variant="primary"
+                        size="sm"
+                        className="ml-auto"
+                        onClick={() => setShowNewDocModal(true)}
+                      >
+                        + New Document
+                      </Button>
+                    )}
                   </div>
                 )}
 
                 {/* Pipelines sub-nav */}
                 {activeView === 'pipelines' && (
-                  <div style={{
-                    display: 'flex', alignItems: 'center', gap: 4,
-                    padding: '6px 4px',
-                    borderBottom: '1px solid var(--color-border)',
-                    background: 'var(--color-surface-panel)',
-                  }}>
-                    {([
-                      ['/pipelines',           'All pipelines',     (p: string) => p === '/pipelines' || (p.startsWith('/pipelines/') && p !== '/pipelines/approvals' && p !== '/pipelines/runs')],
-                      ['/pipelines/approvals', 'Pending approvals', (p: string) => p === '/pipelines/approvals'],
-                      ['/pipelines/runs',      'Runs',              (p: string) => p === '/pipelines/runs'],
-                    ] as const).map(([path, label, isActiveFn]) => {
-                      const isActive = isActiveFn(location.pathname);
-                      const showBadge = path === '/pipelines/approvals' && pendingApprovalsCount > 0;
-                      return (
-                        <button
-                          key={path}
-                          onClick={() => navigate(path)}
-                          style={{
-                            display: 'flex', alignItems: 'center', gap: 6,
-                            padding: '5px 12px',
-                            border: 'none',
-                            borderRadius: 6,
-                            background: isActive ? 'var(--color-primary-bg)' : 'transparent',
-                            color: isActive ? 'var(--color-primary-fg)' : 'var(--color-neutral)',
-                            fontWeight: isActive ? 600 : 500,
-                            fontSize: '0.8125rem',
-                            cursor: 'pointer',
-                            fontFamily: 'inherit',
-                            transition: 'background 120ms ease, color 120ms ease',
-                          }}
-                          onMouseEnter={e => {
-                            if (!isActive) (e.currentTarget as HTMLElement).style.background = 'var(--color-surface-hover)';
-                          }}
-                          onMouseLeave={e => {
-                            if (!isActive) (e.currentTarget as HTMLElement).style.background = 'transparent';
-                          }}
-                        >
-                          <span>{label}</span>
-                          {showBadge && (
-                            <span
-                              data-testid="pending-approvals-badge"
-                              style={{
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                minWidth: 18,
-                                height: 18,
-                                padding: '0 6px',
-                                borderRadius: 9,
-                                fontSize: 11,
-                                fontWeight: 700,
-                                background: '#f59e0b',
-                                color: '#fff',
-                                lineHeight: 1,
-                              }}
-                            >
-                              {pendingApprovalsCount}
-                            </span>
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
+                  <NavTabs
+                    items={pipelineNavItems}
+                    activeHref={pipelineNavActiveHref}
+                    aria-label="Pipelines"
+                    renderLink={renderNavLink}
+                  />
                 )}
 
               </div>
@@ -761,7 +684,7 @@ function AppLayoutInner({
           {dockedVideoDocId && location.pathname !== `/documents/${dockedVideoDocId}` && (
             <ErrorBoundary name="DockedVideoEditor">
               <Suspense fallback={<div>Loading...</div>}>
-              <div style={{ display: 'none' }}>
+              <div className="hidden">
                 <DocumentEditorPage
                   documentId={dockedVideoDocId}
                   ws={ws}
