@@ -68,6 +68,19 @@ export interface CreateDocumentMeta {
 }
 
 export interface UseDocumentsOptions {
+  /**
+   * Fired when a document THIS tab asked to create comes back from the server.
+   *
+   * Creation is asymmetric: `crdt:createDocument` carries a title, the server
+   * invents the id, and the new document is broadcast to everyone. So the
+   * creator cannot navigate at call time — it does not yet know where to go —
+   * and cannot navigate on any `documentCreated` either, or every open tab would
+   * jump to a document a colleague just made.
+   *
+   * Matching the echo against the titles this tab is waiting on is what makes
+   * "open the thing I just created" possible at all.
+   */
+  onCreatedHere?: (doc: DocumentInfo) => void;
   sendMessage: (msg: Record<string, unknown>) => void;
   onMessage: (handler: (msg: GatewayMessage) => void) => () => void;
   connectionState: ConnectionState;
@@ -105,7 +118,11 @@ function sortByUpdatedAt(docs: DocumentInfo[]): DocumentInfo[] {
 // ---------------------------------------------------------------------------
 
 export function useDocuments(options: UseDocumentsOptions): UseDocumentsReturn {
-  const { sendMessage, onMessage, connectionState } = options;
+  const { sendMessage, onMessage, connectionState, onCreatedHere } = options;
+  // Held in a ref so a caller passing an inline arrow does not re-subscribe the
+  // websocket handler on every render.
+  const onCreatedHereRef = useRef(onCreatedHere);
+  onCreatedHereRef.current = onCreatedHere;
 
   // ---- State ---------------------------------------------------------------
   const [documents, setDocuments] = useState<DocumentInfo[]>([]);
@@ -128,6 +145,15 @@ export function useDocuments(options: UseDocumentsOptions): UseDocumentsReturn {
    * and the New Document modal only lets one create be in flight at a time.
    */
   const pendingPageTitlesRef = useRef<Array<{ title: string; shape: 'page' | 'diagram' }>>([]);
+  /**
+   * Titles this tab asked to create, ANY shape.
+   *
+   * Separate from the seed queue above: that one only tracks the shapes whose
+   * CRDT needs writing (`page`, `diagram`), while this one exists so a
+   * `sections` document opens after creation too. Conflating them would have
+   * quietly made "open on create" a canvas-only behaviour.
+   */
+  const pendingOpenTitlesRef = useRef<string[]>([]);
 
   // Keep stable references for use inside effects without stale closures
   const sendMessageRef = useRef(sendMessage);
@@ -176,6 +202,15 @@ export function useDocuments(options: UseDocumentsOptions): UseDocumentsReturn {
           if (idx !== -1) {
             const [pending] = pendingPageTitlesRef.current.splice(idx, 1);
             enqueueCanvasSeed(doc, pending!.shape);
+          }
+          // Then hand it to whoever asked to be told. AFTER the seed is queued,
+          // so a canvas document is already on its way to having a
+          // `schemaVersion` by the time the editor mounts — otherwise the page
+          // opens as a sectioned document and flips a moment later.
+          const openIdx = pendingOpenTitlesRef.current.indexOf(doc.title);
+          if (openIdx !== -1) {
+            pendingOpenTitlesRef.current.splice(openIdx, 1);
+            onCreatedHereRef.current?.(doc);
           }
         }
         return;
@@ -274,6 +309,7 @@ export function useDocuments(options: UseDocumentsOptions): UseDocumentsReturn {
     if (shape === 'page' || shape === 'diagram') {
       pendingPageTitlesRef.current.push({ title, shape });
     }
+    pendingOpenTitlesRef.current.push(title);
     sendMessageRef.current({
       service: 'crdt',
       action: 'createDocument',

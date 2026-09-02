@@ -1,3 +1,4 @@
+import { useNavigate } from 'react-router';
 // frontend/src/providers/DocumentsDomainProvider.tsx
 //
 // Documents domain provider — extracted from AppLayout (Wave C3).
@@ -31,10 +32,19 @@ export function useDocumentsDomain(): DocumentsDomainValue {
 export function DocumentsDomainProvider({ children }: { children: ReactNode }) {
   const { sendMessage, onMessage, connectionState } = useWebSocketContext();
 
+  const navigate = useNavigate();
+
   const { documents, createDocument } = useDocuments({
     sendMessage,
     onMessage,
     connectionState,
+    // Open the document you just made.
+    //
+    // Wired HERE rather than in either New Document modal because there are two
+    // of them (the header button and the list page) and both would need the same
+    // handler; and because this provider outlives the navigation, while a modal
+    // unmounts the moment it closes — which is before the server's echo arrives.
+    onCreatedHere: (doc) => navigate(`/documents/${doc.id}`),
   });
 
   return (

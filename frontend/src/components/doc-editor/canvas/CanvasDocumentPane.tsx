@@ -260,7 +260,13 @@ export default function CanvasDocumentPane({
     if (seededDiagramRef.current) return;
     if (!editor.isEmpty) { seededDiagramRef.current = true; return; }
     seededDiagramRef.current = true;
-    editor.chain().insertContent({ type: 'macro', attrs: { name: 'diagram' } }).run();
+    // The extension's OWN command, not a hand-built node. Inserting
+    // `{ type: 'macro', attrs: { name: 'diagram' } }` silently produced nothing:
+    // the attribute is `macroName`, the node is a `text*` textblock that needs a
+    // YAML body, and it wants a trailing paragraph because the macro node is
+    // `isolating`. Reaching past the command to assemble that by hand is how you
+    // get a document that looks fine and has no diagram in it.
+    editor.chain().insertDiagram().run();
   }, [isDiagramDoc, editor]);
 
   const [focusedThreadId, setFocusedThreadId] = useState<string | null>(null);
