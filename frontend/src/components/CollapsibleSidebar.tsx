@@ -5,6 +5,7 @@
 // sidebar in AppLayout.
 
 import { useState, useMemo } from 'react';
+import { ConversationList } from '@connorhoehn/ui-components/social';
 import type { ActivityEvent } from '../hooks/useActivityBus';
 import type { DocumentInfo } from '../hooks/useDocuments';
 import { identityToColor, identityToInitials, presenceColorKey } from '../utils/identity';
@@ -37,6 +38,11 @@ export interface CollapsibleSidebarProps {
   onDisconnect: () => void;
   onReconnect: () => void;
   onCollapse?: () => void;
+  /**
+   * Opens a conversation with this person. Absent leaves the rows inert rather
+   * than pretending to navigate somewhere.
+   */
+  onOpenConversation?: (userId: string) => void;
 
   // Channels / presence
   presenceUsers: PresenceUser[];
@@ -275,6 +281,7 @@ export function CollapsibleSidebar({
   onDisconnect,
   onReconnect,
   onCollapse,
+  onOpenConversation,
   presenceUsers,
   currentClientId,
   currentChannel,
@@ -313,6 +320,34 @@ export function CollapsibleSidebar({
   // Map selected userIds → {userId, displayName} pairs by looking up the
   // latest displayName from presenceUsers. Drops anyone who's since gone
   // offline (their row disappeared between selection and CTA click).
+  // The channel plus everyone present, as one list. Self is excluded: a row
+  // offering to open a conversation with yourself is not an offer, and the
+  // old roster's "(you)" line existed only to stop the self-row flickering
+  // between two different shapes.
+  const sidebarConversations = useMemo(() => {
+    const rows = [
+      {
+        channel: currentChannel,
+        kind: 'channel' as const,
+        name: currentChannel,
+        peers: [],
+      },
+    ];
+    for (const u of presenceUsers) {
+      const userId = u.metadata.userId as string | undefined;
+      if (!userId || userId === currentClientId) continue;
+      const displayName =
+        (u.metadata.displayName as string | undefined) ?? u.clientId.slice(0, 8);
+      rows.push({
+        channel: userId,
+        kind: 'dm' as const,
+        name: displayName,
+        peers: [{ userId, displayName, online: true }],
+      } as never);
+    }
+    return rows;
+  }, [currentChannel, presenceUsers, currentClientId]);
+
   const selectedTargets = useMemo(() => {
     if (selectedUserIds.size === 0) return [];
     const byUserId = new Map<string, string>(); // userId → displayName
@@ -338,227 +373,28 @@ export function CollapsibleSidebar({
 
 
 
-      {/* ---- Channels ---- */}
-      <CollapsibleSection title="Channels">
-        <div style={{ paddingBottom: 8 }}>
-          <div style={{
-            fontSize: 13,
-            fontWeight: 600,
-            color: 'var(--color-text-primary)',
-            fontFamily: 'monospace',
-            marginBottom: 6,
-          }}>
-            # {currentChannel}
-          </div>
+      {/* ---- Conversations ----
+           This was a 220-line roster: the current channel, then every present
+           user as a row carrying a CHECKBOX and a 📞 button, plus a
+           multi-select "call these people" CTA above them.
 
-          {/* Multi-select call CTA — appears once ≥1 user is checked. The
-              individual 📞 buttons still work as a 1:1 shortcut; this is
-              the path for group calls. */}
-          {selectionAvailable && selectedTargets.length > 0 && (
-            <div style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 6,
-              padding: '4px 8px',
-              marginBottom: 6,
-              borderRadius: 6,
-              background: 'var(--color-primary-bg)',
-              border: '1px solid var(--color-primary-border)',
-              fontSize: 12,
-              color: 'var(--color-primary-fg)',
-              fontFamily: 'system-ui, -apple-system, sans-serif',
-            }}>
-              <span style={{ flex: 1, minWidth: 0 }}>
-                {selectedTargets.length} selected
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  onCallUsers!(selectedTargets);
-                  setSelectedUserIds(new Set());
-                }}
-                title={`Call ${selectedTargets.length} selected ${selectedTargets.length === 1 ? 'user' : 'users'}`}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 4,
-                  padding: '2px 8px',
-                  border: 'none',
-                  borderRadius: 4,
-                  background: 'var(--color-primary)',
-                  color: 'var(--color-text-inverse)',
-                  fontSize: 12,
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                  fontFamily: 'inherit',
-                }}
-              >
-                📞 Call
-              </button>
-              <button
-                type="button"
-                onClick={() => setSelectedUserIds(new Set())}
-                title="Clear selection"
-                aria-label="Clear selection"
-                style={{
-                  width: 18,
-                  height: 18,
-                  border: 'none',
-                  background: 'transparent',
-                  color: 'var(--color-neutral)',
-                  fontSize: 13,
-                  lineHeight: 1,
-                  cursor: 'pointer',
-                  padding: 0,
-                }}
-              >
-                {'✕'}
-              </button>
-            </div>
-          )}
-
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-            {presenceUsers.map(user => {
-              const name = (user.metadata.displayName as string | undefined) ?? user.clientId.slice(0, 8);
-              // Compare by userId (cognitoSub) — stable across WS
-              // reconnects. clientId is a per-WS UUID that changes every
-              // time the library issues a new session, which caused the
-              // self-row to flicker between `(you)` and `[checkbox + 📞]`
-              // on each reconnect cycle. Fall back to clientId only when
-              // metadata.userId is unset (legacy / anonymous sessions).
-              const presenceUserId =
-                (user.metadata.userId as string | undefined) ?? null;
-              const isSelf = presenceUserId
-                ? presenceUserId === userId
-                : user.clientId === currentClientId;
-              // Colour is hashed from the STABLE human id, never the per-WS
-              // clientId — otherwise one person renders in a different colour
-              // in every tab-row they own (audit 2026-08-25).
-              const color = identityToColor(
-                presenceColorKey(presenceUserId, name, user.clientId)
-              );
-              const initials = identityToInitials(name);
-              // The presence service stores Cognito sub as metadata.userId
-              // (auth-middleware writes it on connect). Required to target a
-              // call invite at all of that user's tabs.
-              const targetUserId =
-                (user.metadata.userId as string | undefined) ?? null;
-              // Don't surface 📞 for offline users — presence rows can briefly
-              // include them after a disconnect heartbeat miss before the
-              // gateway removes them, and we don't want to send invites that
-              // won't reach anyone.
-              const isReachable = user.status === 'online' || user.status === 'typing';
-              const canCall = !isSelf && !!onCallUser && !!targetUserId && isReachable;
-              const canSelect = !isSelf && selectionAvailable && !!targetUserId && isReachable;
-              const isSelected = !!targetUserId && selectedUserIds.has(targetUserId);
-
-              return (
-                <div
-                  key={user.clientId}
-                  data-testid="presence-row"
-                  data-presence-user-id={presenceUserId ?? ''}
-                  data-presence-name={name}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 8,
-                    padding: '3px 0',
-                    fontSize: 13,
-                    color: isSelf ? 'var(--color-text-primary)' : 'var(--color-text-secondary)',
-                    fontFamily: 'system-ui, -apple-system, sans-serif',
-                  }}
-                >
-                  {canSelect && (
-                    <input
-                      type="checkbox"
-                      checked={isSelected}
-                      onChange={() => toggleSelected(targetUserId!)}
-                      title={isSelected ? `Deselect ${name}` : `Select ${name} for group call`}
-                      aria-label={`Select ${name} for group call`}
-                      style={{
-                        width: 13,
-                        height: 13,
-                        margin: 0,
-                        cursor: 'pointer',
-                        flexShrink: 0,
-                      }}
-                    />
-                  )}
-                  <span style={{
-                    width: 22,
-                    height: 22,
-                    borderRadius: '50%',
-                    background: color,
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    fontSize: 10,
-                    fontWeight: 700,
-                    color: '#fff',
-                    flexShrink: 0,
-                  }}>
-                    {initials}
-                  </span>
-                  <span style={{ fontWeight: isSelf ? 600 : 400, flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {name}{isSelf ? ' (you)' : ''}
-                  </span>
-                  {/* W10 — in-call dot. Pulses softly to draw the eye
-                      without nagging. Sits in the existing call-button
-                      slot so layout doesn't reflow when state flips. */}
-                  {!isSelf && targetUserId && inCallUserIds?.has(targetUserId) && (
-                    <span
-                      title="In a call — click 📞 to join"
-                      aria-label="In a call"
-                      style={{
-                        width: 8,
-                        height: 8,
-                        borderRadius: '50%',
-                        background: 'var(--color-success)',
-                        boxShadow: '0 0 0 2px rgba(34, 197, 94, 0.25)',
-                        flexShrink: 0,
-                        marginRight: 4,
-                        animation: 'sidebar-incall-pulse 1.8s ease-in-out infinite',
-                      }}
-                    />
-                  )}
-                  {canCall && (
-                    <button
-                      type="button"
-                      data-testid={`presence-call-${targetUserId}`}
-                      onClick={() => onCallUser!(targetUserId!, name)}
-                      title={targetUserId && inCallUserIds?.has(targetUserId) ? `Join ${name}'s call` : `Call ${name}`}
-                      aria-label={targetUserId && inCallUserIds?.has(targetUserId) ? `Join ${name}'s call` : `Call ${name}`}
-                      style={{
-                        width: 22,
-                        height: 22,
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        border: 'none',
-                        background: 'transparent',
-                        borderRadius: 4,
-                        cursor: 'pointer',
-                        fontSize: 13,
-                        color: 'var(--color-neutral)',
-                        padding: 0,
-                        flexShrink: 0,
-                      }}
-                      onMouseEnter={e => { (e.currentTarget as HTMLElement).style.background = 'var(--color-surface-emphasis)'; (e.currentTarget as HTMLElement).style.color = 'var(--color-text-primary)'; }}
-                      onMouseLeave={e => { (e.currentTarget as HTMLElement).style.background = 'transparent'; (e.currentTarget as HTMLElement).style.color = 'var(--color-neutral)'; }}
-                    >
-                      📞
-                    </button>
-                  )}
-                </div>
-              );
-            })}
-            {presenceUsers.length === 0 && (
-              <span style={{ fontSize: 12, color: 'var(--color-text-tertiary)', fontStyle: 'italic' }}>
-                No users online
-              </span>
-            )}
-          </div>
-        </div>
+           All three are gone. The checkboxes and phone buttons duplicated
+           `CallPickerPopover`, which the header's Call button already opens and
+           which does group calls properly — so the sidebar was a second, worse
+           way to start a call wedged into a list whose job is navigation. What
+           is left is one ConversationList, the same component the social panel
+           uses, so the two lists finally look like the same product. */}
+      <CollapsibleSection title="Conversations">
+        <ConversationList
+          items={sidebarConversations}
+          activeChannel={currentChannel}
+          onSelect={(id) => {
+            if (id === currentChannel) return;
+            onOpenConversation?.(id);
+          }}
+          emptyLabel="Nobody here yet"
+          data-testid="sidebar-conversations"
+        />
       </CollapsibleSection>
 
       <hr style={separatorStyle} />

@@ -620,6 +620,10 @@ function AppLayoutInner({
               connectionState={connectionState}
               onDisconnect={onDisconnect}
               onReconnect={onReconnect}
+              // Selecting a person in the sidebar takes you to the merged
+              // conversation surface rather than starting a call — calls are
+              // started from inside a conversation now.
+              onOpenConversation={() => navigate('/social/chat')}
               presenceUsers={presenceUsers}
               currentClientId={currentClientId ?? ''}
               currentChannel={currentChannel}
