@@ -40,13 +40,22 @@ import { useRunCost } from './cost/useRunCost';
 import { formatUsd } from './cost/llmPricing';
 import { colors } from '../../constants/styles';
 import type { NodeType, PipelineRun } from '../../types/pipeline';
+import { imageDisplayUrl } from '../../lib/imageUpload';
 import { formatDate } from './utils/formatTime';
 import { downloadJSON } from './utils/fileUtils';
 import { statusChipVariant } from './utils/statusColors';
-import { StepTree } from './steps/StepTree';
+// The run-detail step timeline lives in ui-components — this page composes it
+// rather than owning a copy. The local fork it replaced had drifted: it was
+// missing the library's ordering fix (a running step sorted to the Unix epoch
+// and rendered above steps that had already finished) and painted its status
+// colours as literal hex, so the panel never followed the dark theme.
+import {
+  StepTree,
+  ExecutorLog,
+  PipelineEditorServicesProvider,
+} from '@connorhoehn/ui-components/pipelines';
 import Button from './ui/Button';
 import IconButton from './ui/IconButton';
-import ExecutorLog from './ExecutorLog';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -158,15 +167,27 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
   // the live context has a sparse version of the run (e.g. page opened after
   // events already fired, or WS reconnection lost intermediate step events).
   const [fetchedRun, setFetchedRun] = useState<PipelineRun | null>(null);
+  // `getPipelineRun` resolves null ONLY for a real 404 and rejects for
+  // transport/5xx/401. Keeping the two apart is the whole point: without it an
+  // unreachable API rendered "may have been trimmed from history", which tells
+  // the operator their run was garbage-collected when the server is simply
+  // down — and offers no way back other than reloading the page.
+  const [runFetchError, setRunFetchError] = useState<string | null>(null);
+  const [runFetchAttempt, setRunFetchAttempt] = useState(0);
+  const retryRunFetch = useCallback(() => setRunFetchAttempt((n) => n + 1), []);
   useEffect(() => {
     let cancelled = false;
-    import('../../api/pipelineRuns').then(({ getPipelineRun }) => {
+    setRunFetchError(null);
+    import('../../api/pipelineRuns').then(({ getPipelineRun }) =>
       getPipelineRun(pipelineId, runId).then((r) => {
         if (!cancelled && r) setFetchedRun(r);
-      });
+      }),
+    ).catch((err: unknown) => {
+      if (cancelled) return;
+      setRunFetchError(err instanceof Error ? err.message : String(err));
     });
     return () => { cancelled = true; };
-  }, [pipelineId, runId]);
+  }, [pipelineId, runId, runFetchAttempt]);
 
   const run: PipelineRun | undefined = useMemo(() => {
     const live = runs.runs[runId];
@@ -338,15 +359,19 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
   }, [run, pipelineId, navigate]);
 
   // ── Re-run ───────────────────────────────────────────────────────────
+  // A failed re-run used to be console-only: the operator clicked Re-run,
+  // nothing navigated, and nothing on screen said why. Surface it the same
+  // way resume failures already are.
+  const [reRunError, setReRunError] = useState<string | null>(null);
   const handleReRun = useCallback(async () => {
+    setReRunError(null);
     if (!run) {
       // No known run — still allow a fresh run with an empty payload.
       try {
         const newRunId = await runs.triggerRun(pipelineId);
         navigate(`/pipelines/${pipelineId}/runs/${newRunId}`);
       } catch (err) {
-        // eslint-disable-next-line no-console
-        console.error('[PipelineRunReplay] re-run failed', err);
+        setReRunError(err instanceof Error ? err.message : String(err));
       }
       return;
     }
@@ -357,8 +382,7 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
       );
       navigate(`/pipelines/${pipelineId}/runs/${newRunId}`);
     } catch (err) {
-      // eslint-disable-next-line no-console
-      console.error('[PipelineRunReplay] re-run failed', err);
+      setReRunError(err instanceof Error ? err.message : String(err));
     }
   }, [run, runs, pipelineId, navigate]);
 
@@ -391,8 +415,9 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
 
   // ── Missing-run fallback ─────────────────────────────────────────────
   if (!run) {
+    const loadFailed = runFetchError !== null;
     return (
-      <div style={pageStyle} data-testid="pipeline-replay-missing">
+      <div style={pageStyle} data-testid={loadFailed ? 'pipeline-replay-error' : 'pipeline-replay-missing'}>
         <div style={topBarStyle}>
           <IconButton
             onClick={() => navigate(`/pipelines/${pipelineId}`)}
@@ -423,14 +448,37 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
             textAlign: 'center',
           }}
         >
-          <div style={{ fontSize: 14, color: colors.textSecondary }}>
-            Run not available — it may have been trimmed from history.
-          </div>
-          <Button
-            onClick={() => navigate(`/pipelines/${pipelineId}`)}
-          >
-            Back to pipeline
-          </Button>
+          {loadFailed ? (
+            <>
+              <div style={{ fontSize: 14, color: colors.textSecondary }} data-testid="replay-load-error">
+                Couldn&apos;t load this run — the pipeline API is unreachable.
+                The run has not necessarily been deleted.
+              </div>
+              <div
+                style={{ fontSize: 12, color: colors.state.failed, fontFamily: 'monospace' }}
+                data-testid="replay-load-error-detail"
+              >
+                {runFetchError}
+              </div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <Button onClick={retryRunFetch} data-testid="replay-retry">
+                  Retry
+                </Button>
+                <Button variant="secondary" onClick={() => navigate(`/pipelines/${pipelineId}`)}>
+                  Back to pipeline
+                </Button>
+              </div>
+            </>
+          ) : (
+            <>
+              <div style={{ fontSize: 14, color: colors.textSecondary }}>
+                Run not available — it may have been trimmed from history.
+              </div>
+              <Button onClick={() => navigate(`/pipelines/${pipelineId}`)}>
+                Back to pipeline
+              </Button>
+            </>
+          )}
         </div>
       </div>
     );
@@ -529,12 +577,14 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
           <IconButton
             onClick={() => setMenuOpen((x) => !x)}
             aria-label="More actions"
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
             data-testid="replay-overflow-btn"
           >
             ⋯
           </IconButton>
           {menuOpen ? (
-            <div style={popoverStyle} role="menu">
+            <div style={popoverStyle} role="menu" aria-label="More actions">
               <button style={menuBtnStyle} role="menuitem" onClick={handleCopyRunId}>
                 Copy runId
               </button>
@@ -625,6 +675,12 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
           {resumeError && (
             <Banner title="Resume failed:" style={{ marginBottom: 16 }} data-testid="resume-error-banner">
               {resumeError}
+            </Banner>
+          )}
+
+          {reRunError && (
+            <Banner title="Re-run failed:" style={{ marginBottom: 16 }} data-testid="rerun-error-banner">
+              {reRunError}
             </Banner>
           )}
 
@@ -740,14 +796,19 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
           </div>
 
           {activeTab === 'steps' ? (
-            /* Threaded step list with fork nesting */
-            <StepTree
-              steps={run.steps}
-              nodeDataMap={nodeDataMap}
-              edges={definition?.edges}
-              onRetryFromStep={openRetryModal}
-              onResumeFromStep={run.status === 'failed' ? handleResumeFromHere : undefined}
-            />
+            /* Threaded step list with fork nesting. The services provider is
+               here only so steps that produced images can resolve an imageId
+               to a URL — that is a host concern, and without it the library
+               omits the thumbnails rather than guessing at our API layout. */
+            <PipelineEditorServicesProvider services={{ getImageUrl: imageDisplayUrl }}>
+              <StepTree
+                steps={run.steps}
+                nodeDataMap={nodeDataMap}
+                edges={definition?.edges}
+                onRetryFromStep={openRetryModal}
+                onResumeFromStep={run.status === 'failed' ? handleResumeFromHere : undefined}
+              />
+            </PipelineEditorServicesProvider>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', minHeight: 400, height: '60vh' }}>
               <ExecutorLog
