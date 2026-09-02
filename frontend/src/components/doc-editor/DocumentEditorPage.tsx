@@ -1412,6 +1412,7 @@ export default function DocumentEditorPage({
             provider={provider}
             user={{ userId, displayName, color }}
             editable={canvasEditable}
+            followUserId={followingUserId}
           />
         )}
 

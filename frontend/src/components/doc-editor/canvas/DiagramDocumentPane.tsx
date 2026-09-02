@@ -57,6 +57,14 @@ export interface DiagramDocumentPaneProps {
    * still drag a shape is not a viewer.
    */
   editable: boolean;
+  /**
+   * Whose camera to mirror, or null for local control.
+   *
+   * Following on a page means scrolling to a section; a board has neither
+   * sections nor scroll, only a viewport — so the same control has to mean
+   * "match their scroll and zoom" here or it does nothing at all.
+   */
+  followUserId?: string | null;
 }
 
 export default function DiagramDocumentPane({
@@ -64,6 +72,7 @@ export default function DiagramDocumentPane({
   provider,
   user,
   editable,
+  followUserId = null,
 }: DiagramDocumentPaneProps) {
   // Claim the frame: collapse the sidebar, drop the route padding, keep the
   // toolbar, and restore both on the way out. An infinite canvas is the one
@@ -87,6 +96,7 @@ export default function DiagramDocumentPane({
         awareness={awareness as never}
         user={user}
         editable={editable}
+        followUserId={followUserId}
         className="flex-1 min-h-0"
       />
     </div>
