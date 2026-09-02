@@ -511,8 +511,13 @@ function GatewayDemo({
                   anything of its own — a section root that shows a fourth
                   variant of the same list is just another thing to keep in
                   sync. */}
-              <Route path="/social" element={<Navigate to="/social/channels" replace />} />
-              <Route path="/social/channels" element={
+              <Route path="/social" element={<Navigate to="/social/chat" replace />} />
+              {/* Channels and DMs were two destinations above ONE merged list,
+                  so the tabs contradicted the sidebar they sat on top of. They
+                  are one route now; both old paths redirect. */}
+              <Route path="/social/channels" element={<Navigate to="/social/chat" replace />} />
+              <Route path="/social/dms" element={<Navigate to="/social/chat" replace />} />
+              <Route path="/social/chat" element={
                 <ErrorBoundary name="SocialPanels">
                   <SocialRoute
                     userId={clientId ?? 'anonymous'}
@@ -681,7 +686,10 @@ function GatewayDemo({
                   <RoomAdminPage />
                 </ErrorBoundary>
               } />
-              <Route path="/social/dms" element={
+              {/* The standalone DM inbox. Still routable for anyone who wants
+                  the DM-only view, but no longer a top-level destination — the
+                  merged conversation list covers it. */}
+              <Route path="/social/inbox" element={
                 <ErrorBoundary name="Messages">
                   <MessagesPage />
                 </ErrorBoundary>
@@ -700,7 +708,7 @@ function GatewayDemo({
                   deleted: they are in bookmarks, in links people have already
                   shared, and in the hamburger menu — and a dead link is a
                   worse outcome than a permanent three-line map. */}
-              <Route path="/messages" element={<Navigate to="/social/dms" replace />} />
+              <Route path="/messages" element={<Navigate to="/social/chat" replace />} />
               <Route path="/recordings" element={<Navigate to="/social/recordings" replace />} />
               <Route path="/recordings/:recordingId" element={<LegacyRecordingRedirect />} />
 

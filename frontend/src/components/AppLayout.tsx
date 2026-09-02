@@ -267,8 +267,8 @@ function AppLayoutInner({
   // on the way to Social.
   const activeView: AppView =
     location.pathname.startsWith('/pipelines') ? 'pipelines' :
-    location.pathname.startsWith('/social/dms') ? 'messages' :
     location.pathname.startsWith('/social/recordings') ? 'recordings' :
+    location.pathname.startsWith('/social/inbox') ? 'messages' :
     location.pathname.startsWith('/social') ? 'social' :
     location.pathname.startsWith('/recordings') ? 'recordings' :
     location.pathname.startsWith('/messages') ? 'messages' :
@@ -300,7 +300,7 @@ function AppLayoutInner({
       { label: 'Previews', to: '/previews' },
       {
         label: 'Social',
-        to: '/social/channels',
+        to: '/social/chat',
         // Messages lives UNDER Social now, so its unread count has to climb to
         // the parent. A badge that only appears once you are already inside the
         // section cannot tell you to go there — a DM would sit unseen behind a
@@ -323,9 +323,9 @@ function AppLayoutInner({
     // These must equal the tab's own `to`, not just its section prefix:
     // NavTabs compares activeHref against the item href, and '/social' never
     // matched a tab pointing at '/social/channels'.
-    social: '/social/channels',
-    messages: '/social/channels',
-    recordings: '/social/channels',
+    social: '/social/chat',
+    messages: '/social/chat',
+    recordings: '/social/chat',
   };
   const mainNavActiveHref = SECTION_OF[activeView] ?? location.pathname;
 
@@ -333,8 +333,10 @@ function AppLayoutInner({
     () => [
       // "Rooms", not "Social": repeating the section name on its own first tab
       // teaches the reader nothing, and this page IS the room list.
-      { label: 'Channels', to: '/social/channels' },
-      { label: 'Direct messages', to: '/social/dms', badge: unreadBadge },
+      // One destination, because the list underneath already holds channels
+      // and DMs together. Two tabs over one merged list told the reader they
+      // were looking at half of something.
+      { label: 'Chat', to: '/social/chat', badge: unreadBadge },
       { label: 'Recordings', to: '/social/recordings' },
     ],
     [unreadBadge],
