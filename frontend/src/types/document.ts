@@ -15,6 +15,15 @@ export interface DocumentMeta {
   documentType?: string;   // template type identifier (e.g. 'meeting', 'retro', 'sprint')
   updatedAt?: string;      // ISO timestamp of last modification
   activeCallSessionId?: string;  // video session ID when a video call is active
+  /**
+   * Which canvas surface this document is, when it is not an ordinary page.
+   *
+   * Written once by the seeder at creation. Read rather than inferred from the
+   * body, because the body arrives over CRDT sync: "is it exactly one diagram
+   * macro" is UNKNOWN for the first frames, and treating unknown as "no" flashes
+   * a normal page and thrashes the sidebar on every open.
+   */
+  docShape?: 'diagram';
 }
 
 export interface TaskItem {

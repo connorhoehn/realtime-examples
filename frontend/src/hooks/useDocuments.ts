@@ -39,7 +39,16 @@ export interface DocumentPresenceUser {
  * Which authoring surface a new document opens in. Mirrors ui-components'
  * `DocumentShape`, which is what the New Document modal reports.
  */
-export type DocumentShape = 'page' | 'sections';
+/**
+ * Re-exported from the modal that produces it, NOT redeclared.
+ *
+ * This was a local copy, and it drifted the moment the library gained a third
+ * shape: the modal reported `diagram` and this file's type said no such thing,
+ * so the two disagreed at the exact boundary they exist to describe. A duplicate
+ * of someone else's union is a copy that is only correct until they change it.
+ */
+import type { DocumentShape } from '@connorhoehn/ui-components/doc-editor';
+export type { DocumentShape };
 
 /**
  * What the New Document modal hands back.
@@ -118,7 +127,7 @@ export function useDocuments(options: UseDocumentsOptions): UseDocumentsReturn {
    * applies to. Titles are what both sides have; the window is one round trip
    * and the New Document modal only lets one create be in flight at a time.
    */
-  const pendingPageTitlesRef = useRef<string[]>([]);
+  const pendingPageTitlesRef = useRef<Array<{ title: string; shape: 'page' | 'diagram' }>>([]);
 
   // Keep stable references for use inside effects without stale closures
   const sendMessageRef = useRef(sendMessage);
@@ -163,10 +172,10 @@ export function useDocuments(options: UseDocumentsOptions): UseDocumentsReturn {
           // If this is the document THIS instance asked to be a page, hand it
           // to the seeder — it is the only thing in the app that can open the
           // new Y.Doc and write `schemaVersion` onto it.
-          const idx = pendingPageTitlesRef.current.indexOf(doc.title);
+          const idx = pendingPageTitlesRef.current.findIndex((p) => p.title === doc.title);
           if (idx !== -1) {
-            pendingPageTitlesRef.current.splice(idx, 1);
-            enqueueCanvasSeed(doc);
+            const [pending] = pendingPageTitlesRef.current.splice(idx, 1);
+            enqueueCanvasSeed(doc, pending!.shape);
           }
         }
         return;
@@ -260,7 +269,11 @@ export function useDocuments(options: UseDocumentsOptions): UseDocumentsReturn {
     // Stripped rather than forwarded: the shape is not document metadata and
     // the server has no idea what to do with it. It is applied to the
     // document's CRDT once the server tells us which document it is.
-    if (shape === 'page') pendingPageTitlesRef.current.push(title);
+    // Both are canvas documents; the shape only decides what the body starts
+    // with. `sections` needs no seeding — it is the server's default.
+    if (shape === 'page' || shape === 'diagram') {
+      pendingPageTitlesRef.current.push({ title, shape });
+    }
     sendMessageRef.current({
       service: 'crdt',
       action: 'createDocument',

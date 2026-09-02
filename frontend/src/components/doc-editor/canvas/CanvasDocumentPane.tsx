@@ -52,6 +52,7 @@ import { buildLegacyCanvasModel } from './legacyDocModel';
 import CanvasCommentComposer from './CanvasCommentComposer';
 import { useCanvasGutterItems } from './useCanvasGutterItems';
 import { useGutterPreference } from './useGutterPreference';
+import { useFullBleedRoute } from '../../AppLayout';
 
 /**
  * The canvas extension set.
@@ -221,6 +222,46 @@ export default function CanvasDocumentPane({
     editorRef.current = e;
     setEditor(e);
   }, []);
+
+  // ------------------------------------------------------------------------
+  // Diagram documents
+  // ------------------------------------------------------------------------
+
+  /**
+   * A document created with the Diagram shape: one board, full width.
+   *
+   * Read from META, not inferred from the body. The body arrives over CRDT sync,
+   * so "is this exactly one diagram macro" is UNKNOWN for the first frames —
+   * and answering "no" while you do not know flashes a normal padded page and
+   * yanks the sidebar shut a moment later, on every single open.
+   */
+  const isDiagramDoc = meta?.docShape === 'diagram';
+
+  // Claims the frame: collapses the sidebar, drops the route padding, keeps the
+  // toolbar, and restores all of it on the way out. An infinite canvas is the one
+  // shape with no width it wants, so reserved chrome is drawing surface lost.
+  useFullBleedRoute(isDiagramDoc);
+
+  /**
+   * Put the board in the document, once.
+   *
+   * Done HERE rather than in the seeder because inserting a macro needs the live
+   * ProseMirror schema, and the seeder only has a Y.Doc — it would be
+   * hand-assembling CRDT nodes and hoping they match the schema. The editor
+   * already has the real one.
+   *
+   * Guarded on the body being EMPTY, so this can never overwrite a document
+   * someone has already drawn in or typed into: a re-mount, a reconnect, or a
+   * second tab must all be no-ops.
+   */
+  const seededDiagramRef = useRef(false);
+  useEffect(() => {
+    if (!isDiagramDoc || !editor || editor.isDestroyed) return;
+    if (seededDiagramRef.current) return;
+    if (!editor.isEmpty) { seededDiagramRef.current = true; return; }
+    seededDiagramRef.current = true;
+    editor.chain().insertContent({ type: 'macro', attrs: { name: 'diagram' } }).run();
+  }, [isDiagramDoc, editor]);
 
   const [focusedThreadId, setFocusedThreadId] = useState<string | null>(null);
 

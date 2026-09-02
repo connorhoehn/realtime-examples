@@ -18,35 +18,48 @@
 //
 // The queue holds the document itself rather than just its id, because the
 // seeder writes the document's opening metadata too — see `CanvasSeedHost`.
+//
+// It also carries the SHAPE. `page` and `diagram` are both canvas documents and
+// differ only in what the body starts with, and that choice exists solely in the
+// creating tab — the server never sees it — so it has to ride along here or be
+// lost.
 
 import type { DocumentInfo } from '../../../hooks/useDocuments';
 
 type Listener = () => void;
 
-let queue: readonly DocumentInfo[] = [];
+let queue: readonly CanvasSeed[] = [];
 const listeners = new Set<Listener>();
 
 function emit() {
   for (const l of listeners) l();
 }
 
-/** Marks a freshly created document as one the user asked to be a page. */
-export function enqueueCanvasSeed(doc: DocumentInfo): void {
-  if (queue.some((d) => d.id === doc.id)) return;
-  queue = [...queue, doc];
+/** Which canvas surface the creator asked for. */
+export type SeedShape = 'page' | 'diagram';
+
+export interface CanvasSeed {
+  doc: DocumentInfo;
+  shape: SeedShape;
+}
+
+/** Marks a freshly created document as one the user asked to be a canvas. */
+export function enqueueCanvasSeed(doc: DocumentInfo, shape: SeedShape = 'page'): void {
+  if (queue.some((s) => s.doc.id === doc.id)) return;
+  queue = [...queue, { doc, shape }];
   emit();
 }
 
 /** Called by the seeder once the document's CRDT has been written. */
 export function completeCanvasSeed(documentId: string): void {
-  const next = queue.filter((d) => d.id !== documentId);
+  const next = queue.filter((s) => s.doc.id !== documentId);
   if (next.length === queue.length) return;
   queue = next;
   emit();
 }
 
 /** Stable snapshot, for `useSyncExternalStore`. */
-export function getCanvasSeeds(): readonly DocumentInfo[] {
+export function getCanvasSeeds(): readonly CanvasSeed[] {
   return queue;
 }
 

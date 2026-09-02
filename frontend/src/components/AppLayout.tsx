@@ -110,7 +110,7 @@ export interface AppChromeContext extends DockVideoContext {
  * expand control — and that is deliberate: a page-driven layout change the user
  * cannot undo without navigating away is a trap, not a feature.
  */
-export function useFullBleedRoute(): AppChromeContext {
+export function useFullBleedRoute(enabled: boolean = true): AppChromeContext {
   const chrome = useOutletContext<AppChromeContext>();
   const { setSidebarOpen, setFullBleed } = chrome;
   // Captured once, in a ref: reading `sidebarOpen` in the cleanup would close
@@ -120,6 +120,10 @@ export function useFullBleedRoute(): AppChromeContext {
   const restoreSidebarTo = useRef(chrome.sidebarOpen);
 
   useEffect(() => {
+    // `enabled` rather than a conditional call: a page decides whether it wants
+    // the frame from its own data (a diagram document does, an ordinary page in
+    // the same component does not), and hooks cannot be called conditionally.
+    if (!enabled) return;
     setSidebarOpen(false);
     setFullBleed(true);
     const restore = restoreSidebarTo.current;
@@ -130,7 +134,7 @@ export function useFullBleedRoute(): AppChromeContext {
     // Setters only: re-running this when `sidebarOpen` changes would fight the
     // user every time they expanded it from the icon strip.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [setSidebarOpen, setFullBleed]);
+  }, [enabled, setSidebarOpen, setFullBleed]);
 
   return chrome;
 }

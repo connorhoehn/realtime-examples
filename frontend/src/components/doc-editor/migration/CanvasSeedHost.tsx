@@ -29,6 +29,7 @@ import type { DocumentInfo } from '../../../hooks/useDocuments';
 import {
   completeCanvasSeed,
   getCanvasSeeds,
+  type SeedShape,
   subscribeCanvasSeeds,
 } from './canvasSeedQueue';
 
@@ -38,7 +39,7 @@ const CANVAS_SCHEMA_VERSION = 2;
 /** Give up rather than hold a subscription open forever on a document that never syncs. */
 const SYNC_TIMEOUT_MS = 15_000;
 
-function CanvasSeeder({ doc }: { doc: DocumentInfo }) {
+function CanvasSeeder({ doc, shape }: { doc: DocumentInfo; shape: SeedShape }) {
   const { ws, onMessage } = useWebSocketContext();
   const { ydoc, synced } = useYjsDoc({ documentId: doc.id, ws, onMessage });
 
@@ -69,12 +70,19 @@ function CanvasSeeder({ doc }: { doc: DocumentInfo }) {
       if (doc.type) yMeta.set('documentType', doc.type);
       // A page starts blank — no sections are created for it.
       yMeta.set('templateApplied', true);
+      // The one thing that distinguishes a diagram from a page. An explicit
+      // marker rather than inferring it later from "the body is exactly one
+      // diagram macro": the body arrives over CRDT sync, so that inference is
+      // UNKNOWN for the first frames, and treating unknown as "no" would flash a
+      // normal page and thrash the sidebar on every open. Meta arrives with the
+      // document, so the marker is known before the first paint.
+      if (shape === 'diagram') yMeta.set('docShape', 'diagram');
       // Last, and in the same transaction as everything above.
       yMeta.set('schemaVersion', CANVAS_SCHEMA_VERSION);
     });
 
     completeCanvasSeed(doc.id);
-  }, [synced, ydoc, doc]);
+  }, [synced, ydoc, doc, shape]);
 
   // A document that never syncs must not pin this component (and its WebSocket
   // subscription) open for the rest of the session. Dropping it means the
@@ -93,8 +101,8 @@ export default function CanvasSeedHost() {
 
   return (
     <>
-      {seeds.map((doc) => (
-        <CanvasSeeder key={doc.id} doc={doc} />
+      {seeds.map(({ doc, shape }) => (
+        <CanvasSeeder key={doc.id} doc={doc} shape={shape} />
       ))}
     </>
   );
