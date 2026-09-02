@@ -281,29 +281,50 @@ function AppLayoutInner({
   //
   // `NavTabs` is link-based, so it needs hrefs and a renderer that routes
   // through react-router rather than doing a full page load.
+  const unreadBadge =
+    unreadChatCount > 0 ? (unreadChatCount > 99 ? '99+' : String(unreadChatCount)) : undefined;
+
   const mainNavItems = useMemo(
     () => [
       { label: 'Previews', to: '/previews' },
-      { label: 'Social', to: '/social' },
+      {
+        label: 'Social',
+        to: '/social',
+        // Messages lives UNDER Social now, so its unread count has to climb to
+        // the parent. A badge that only appears once you are already inside the
+        // section cannot tell you to go there — a DM would sit unseen behind a
+        // tab that looked idle.
+        badge: unreadBadge,
+      },
       { label: 'Documents', to: '/documents' },
       { label: 'Pipelines', to: '/pipelines' },
-      {
-        label: 'Messages',
-        to: '/messages',
-        badge: unreadChatCount > 0 ? (unreadChatCount > 99 ? '99+' : String(unreadChatCount)) : undefined,
-      },
-      { label: 'Recordings', to: '/recordings' },
     ],
-    [unreadChatCount],
+    [unreadBadge],
   );
 
-  // Document Types and Data Types are their own routes but belong to the
-  // Documents section, so the tab has to stay lit while you are in them —
-  // NavTabs' own prefix match would not cover a sibling path.
-  const mainNavActiveHref =
-    activeView === 'doc-editor' || activeView === 'doc-types' || activeView === 'field-types'
-      ? '/documents'
-      : location.pathname;
+  // Sections whose members are separate top-level routes. NavTabs' own prefix
+  // match cannot cover these: `/messages` is not under `/social`, and the URLs
+  // deliberately stay flat so existing links and bookmarks keep working.
+  const SECTION_OF: Record<string, string> = {
+    'doc-editor': '/documents',
+    'doc-types': '/documents',
+    'field-types': '/documents',
+    social: '/social',
+    messages: '/social',
+    recordings: '/social',
+  };
+  const mainNavActiveHref = SECTION_OF[activeView] ?? location.pathname;
+
+  const socialNavItems = useMemo(
+    () => [
+      // "Rooms", not "Social": repeating the section name on its own first tab
+      // teaches the reader nothing, and this page IS the room list.
+      { label: 'Rooms', to: '/social' },
+      { label: 'Messages', to: '/messages', badge: unreadBadge },
+      { label: 'Recordings', to: '/recordings' },
+    ],
+    [unreadBadge],
+  );
 
   const docNavItems = useMemo(
     () => [
@@ -646,6 +667,17 @@ function AppLayoutInner({
                       </Button>
                     )}
                   </div>
+                )}
+
+                {/* Social sub-nav — rooms, DMs and past calls are all
+                    "people" surfaces, so they share one section. */}
+                {(activeView === 'social' || activeView === 'messages' || activeView === 'recordings') && (
+                  <NavTabs
+                    items={socialNavItems}
+                    activeHref={location.pathname}
+                    aria-label="Social"
+                    renderLink={renderNavLink}
+                  />
                 )}
 
                 {/* Pipelines sub-nav */}
