@@ -24,7 +24,7 @@ import { usePresenceContext } from '../contexts/PresenceContext';
 import { useSharedNotifications } from '../contexts/NotificationsContext';
 
 import { ConnectionPill, Chip } from '@connorhoehn/ui-components/shared';
-import { ApiDegradedBanner, CallPresenceIndicator, NavTabs, Button, IconButton } from '@connorhoehn/ui-components';
+import { ApiDegradedBanner, CallPresenceIndicator, NavTabs, Button } from '@connorhoehn/ui-components';
 import { summarizeActiveCall } from './hangout/activeCallSummary';
 import { useApiHealth } from '../hooks/useApiHealth';
 import { useToast } from './shared/ToastProvider';
@@ -494,14 +494,18 @@ function AppLayoutInner({
             onCallUsers={callUsers}
             onOpenHangout={(audioOnly) => openHangout('global-hangout', [], [], audioOnly)}
           />
-          <IconButton
+          {/* Button, not IconButton: every other control in this row is
+              bordered, and IconButton has no bordered variant — as a ghost it
+              rendered as a bare glyph floating between two outlined buttons. */}
+          <Button
             onClick={toggleTheme}
             title={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
             aria-label="Toggle dark mode"
             variant="ghost"
             size="sm"
-            icon={isDark ? '☀' : '☽'}
-          />
+          >
+            {isDark ? '☀' : '☽'}
+          </Button>
           <Button onClick={onSignOut} variant="ghost" size="sm">
             Sign Out
           </Button>
