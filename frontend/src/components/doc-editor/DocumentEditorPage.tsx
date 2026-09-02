@@ -46,6 +46,7 @@ import ReviewMode from './ReviewMode';
 import ReaderMode from './ReaderMode';
 import SectionList from './SectionList';
 import CanvasDocumentPane from './canvas/CanvasDocumentPane';
+import DiagramDocumentPane from './canvas/DiagramDocumentPane';
 import { useIsCanvasDocument } from './canvas/useIsCanvasDocument';
 import { AttachmentsPanel } from '@connorhoehn/ui-components/doc-editor';
 import SectionComments from './SectionComments';
@@ -368,6 +369,8 @@ export function DocumentCallAffordance() {
         <VideoDockSlot
           docked={dockedHere}
           canAccept={session.inCall}
+          // Also reachable by dragging the widget's body, not just its grip.
+          dockId={DOC_VIDEO_DOCK_ID}
           label="Call"
           hint="Drop the call here to read alongside it"
           undockLabel="Pop the call back out"
@@ -546,6 +549,14 @@ export default function DocumentEditorPage({
   // sidebar, the TOC and the "load the demo" empty state all have to stand
   // down for a canvas, and those decisions are made above the pane.
   const isCanvas = useIsCanvasDocument(ydoc);
+  /**
+   * A document that IS a whiteboard, rather than a page containing one.
+   *
+   * Read from meta, not from the body: the body arrives over CRDT sync, so
+   * inspecting it answers "unknown" for the first frames, and treating unknown
+   * as "not a diagram" renders the page surface and swaps it a moment later.
+   */
+  const isDiagramDoc = meta?.docShape === 'diagram';
 
   // ---- Caret gate ---------------------------------------------------------
   // Wrap the provider ONCE, here at the page boundary, before handing it to
@@ -1392,7 +1403,19 @@ export default function DocumentEditorPage({
             from reading, and a reader must still get the real page rather
             than the section renderers, which have no content to show once the
             document lives in `body`. */}
-        {isCanvas && ydoc && (
+        {/* A diagram document is its OWN surface — not the canvas page with a
+            board embedded in it. Checked before `isCanvas` because a diagram
+            document is also schemaVersion 2, and the canvas branch would win. */}
+        {isDiagramDoc && ydoc && (
+          <DiagramDocumentPane
+            ydoc={ydoc}
+            provider={provider}
+            user={{ userId, displayName, color }}
+            editable={canvasEditable}
+          />
+        )}
+
+        {isCanvas && !isDiagramDoc && ydoc && (
           <CanvasDocumentPane
             ydoc={ydoc}
             // The RAW provider, not `editorProvider`: the section cursor gate
