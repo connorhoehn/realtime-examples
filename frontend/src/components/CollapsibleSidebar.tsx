@@ -5,7 +5,6 @@
 // sidebar in AppLayout.
 
 import { useState, useMemo } from 'react';
-import { ConnectionPill } from '@connorhoehn/ui-components/shared';
 import type { ActivityEvent } from '../hooks/useActivityBus';
 import type { DocumentInfo } from '../hooks/useDocuments';
 import { identityToColor, identityToInitials, presenceColorKey } from '../utils/identity';
@@ -293,7 +292,6 @@ export function CollapsibleSidebar({
 }: CollapsibleSidebarProps) {
   ensureKeyframes();
 
-  const isConnected = connectionState === 'connected';
   const recentEvents = useMemo(() => activityEvents.slice(0, 5), [activityEvents]);
   const recentDocs = useMemo(() => documents.slice(0, 5), [documents]);
   const pipelineList = pipelines ?? [];
@@ -338,75 +336,7 @@ export function CollapsibleSidebar({
     // colour of every section heading here in BOTH themes.
     <div data-testid="collapsible-sidebar" style={{ display: 'flex', flexDirection: 'column', gap: 0 }}>
 
-      {/* ---- Connection controls ----
-           The canonical pill is `<ConnectionPill>` from ui-components/shared;
-           we render it `compact` here (dot-only) so the header carries the
-           labeled badge and the sidebar still functions as the controls
-           surface. Audit A7 + handoff #402 (v2.14.0). */}
-      <div
-        style={{ padding: '4px 0 8px', display: 'flex', alignItems: 'center', gap: 8 }}
-      >
-        <ConnectionPill state={connectionState} compact />
-        <div style={{ marginLeft: 'auto', display: 'flex', gap: 4 }}>
-          {isConnected ? (
-            <button
-              onClick={onDisconnect}
-              style={{
-                fontSize: 11,
-                padding: '2px 8px',
-                border: '1px solid var(--color-border)',
-                borderRadius: 4,
-                background: 'var(--color-surface)',
-                color: 'var(--color-neutral)',
-                cursor: 'pointer',
-                fontFamily: 'system-ui, -apple-system, sans-serif',
-              }}
-            >
-              Disconnect
-            </button>
-          ) : (
-            <button
-              onClick={onReconnect}
-              style={{
-                fontSize: 11,
-                padding: '2px 8px',
-                border: '1px solid var(--color-info-border)',
-                borderRadius: 4,
-                background: 'var(--color-info-bg)',
-                color: 'var(--color-info-fg)',
-                cursor: 'pointer',
-                fontFamily: 'system-ui, -apple-system, sans-serif',
-              }}
-            >
-              Reconnect
-            </button>
-          )}
-          {onCollapse && (
-            <button
-              onClick={onCollapse}
-              title="Collapse sidebar"
-              aria-label="Collapse sidebar"
-              style={{
-                width: 22,
-                height: 22,
-                border: 'none',
-                background: 'transparent',
-                color: 'var(--color-text-tertiary)',
-                cursor: 'pointer',
-                fontSize: 14,
-                lineHeight: 1,
-                padding: 0,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                borderRadius: 4,
-              }}
-            >{'\u2715'}</button>
-          )}
-        </div>
-      </div>
 
-      <hr style={separatorStyle} />
 
       {/* ---- Channels ---- */}
       <CollapsibleSection title="Channels">

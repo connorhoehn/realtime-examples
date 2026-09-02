@@ -24,7 +24,7 @@ import { usePresenceContext } from '../contexts/PresenceContext';
 import { useSharedNotifications } from '../contexts/NotificationsContext';
 
 import { ConnectionPill, Chip } from '@connorhoehn/ui-components/shared';
-import { ApiDegradedBanner, CallPresenceIndicator, NavTabs, Button } from '@connorhoehn/ui-components';
+import { ApiDegradedBanner, CallPresenceIndicator, NavTabs, Button, IconButton } from '@connorhoehn/ui-components';
 import { summarizeActiveCall } from './hangout/activeCallSummary';
 import { useApiHealth } from '../hooks/useApiHealth';
 import { useToast } from './shared/ToastProvider';
@@ -588,6 +588,20 @@ function AppLayoutInner({
         >
           {sidebarOpen ? (
             <>
+              {/* Collapse, at the TOP of the column rather than buried between
+                  sections. It used to sit in a row of connection controls under
+                  ROOMS; with those gone it was a lone ✕ floating mid-sidebar,
+                  attached to nothing. */}
+              <div className="flex justify-end">
+                <IconButton
+                  aria-label="Collapse sidebar"
+                  title="Collapse sidebar"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setSidebarOpen(false)}
+                  icon={'\u2715'}
+                />
+              </div>
               {/* Persistent hangout rooms — sourced from platform-api room
                   registry via the realtime-modules client hook (now owned by
                   HangoutDomainProvider). Placed ABOVE Channels so room
@@ -604,7 +618,6 @@ function AppLayoutInner({
               connectionState={connectionState}
               onDisconnect={onDisconnect}
               onReconnect={onReconnect}
-              onCollapse={() => setSidebarOpen(false)}
               presenceUsers={presenceUsers}
               currentClientId={currentClientId ?? ''}
               currentChannel={currentChannel}
