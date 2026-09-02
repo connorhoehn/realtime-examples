@@ -14,7 +14,7 @@
 // central in App.tsx; they are the security/connection boundary.
 
 import { useState, useRef, useEffect, useMemo, lazy, Suspense } from 'react';
-import { Outlet, useNavigate, useLocation } from 'react-router';
+import { Outlet, useNavigate, useLocation, useOutletContext } from 'react-router';
 import type { GatewayError } from '../types/gateway';
 import type { EphemeralReaction } from '../hooks/useReactions';
 import type { LogEntry } from './TabbedEventLog';
@@ -52,6 +52,87 @@ const DocumentEditorPage = lazy(() => import('./doc-editor/DocumentEditorPage'))
 export interface DockVideoContext {
   dockedVideoDocId: string | null;
   setDockedVideoDocId: (id: string | null) => void;
+}
+
+/**
+ * The chrome a routed page is allowed to ask the shell for.
+ *
+ * ## Why a page gets to move the shell at all
+ *
+ * Almost no page should. This exists for the one shape that genuinely cannot
+ * work inside the standard frame: an INFINITE CANVAS. A document has a width
+ * it wants (816px of paper) and a list has rows; a diagram has neither, and
+ * every pixel the shell keeps is a pixel of drawing surface the user does not
+ * get. 260px of channel list plus 32px of page padding on each side is a
+ * quarter of a 1280px screen.
+ *
+ * Extends `DockVideoContext` rather than replacing it — `useOutletContext` has
+ * one slot, and the docked-video fields already occupy it. Adding keys is
+ * backwards compatible; every existing consumer keeps destructuring what it
+ * always did.
+ *
+ * `useFullBleedRoute` is the intended way to use this. Reach for the raw
+ * context only if you need one half without the other.
+ */
+export interface AppChromeContext extends DockVideoContext {
+  sidebarOpen: boolean;
+  /**
+   * Collapse or expand the left sidebar.
+   *
+   * Collapsing does NOT hide it — the 56px `CollapsedIconStrip` stays on
+   * screen with its expand control, which is what makes a page-driven collapse
+   * something the user can undo without leaving the page.
+   */
+  setSidebarOpen: (open: boolean) => void;
+  fullBleed: boolean;
+  /** Drops the route container's 2rem side padding and its 1rem stack gap. */
+  setFullBleed: (on: boolean) => void;
+}
+
+/**
+ * Claim the whole frame for a route: collapse the sidebar and drop the route
+ * container's padding, then put both back on the way out.
+ *
+ * ## Why it restores
+ *
+ * A page that collapses the shell and leaves it collapsed has redecorated the
+ * app on the user's behalf. They came for one diagram; every other page is now
+ * missing its channel list and they have to work out which control brings it
+ * back. Restoring on unmount keeps the change scoped to the page that wanted it.
+ *
+ * ## Why it restores the PREVIOUS value, not `true`
+ *
+ * Someone who had already collapsed the sidebar themselves should still find it
+ * collapsed afterwards. Forcing it open would be the same failure in the other
+ * direction.
+ *
+ * The user can still expand it while here — the `CollapsedIconStrip` keeps its
+ * expand control — and that is deliberate: a page-driven layout change the user
+ * cannot undo without navigating away is a trap, not a feature.
+ */
+export function useFullBleedRoute(): AppChromeContext {
+  const chrome = useOutletContext<AppChromeContext>();
+  const { setSidebarOpen, setFullBleed } = chrome;
+  // Captured once, in a ref: reading `sidebarOpen` in the cleanup would close
+  // over whatever it was on the last render — including a value this hook
+  // itself set — so the restore would put back the collapsed state, not the
+  // state the user arrived with.
+  const restoreSidebarTo = useRef(chrome.sidebarOpen);
+
+  useEffect(() => {
+    setSidebarOpen(false);
+    setFullBleed(true);
+    const restore = restoreSidebarTo.current;
+    return () => {
+      setSidebarOpen(restore);
+      setFullBleed(false);
+    };
+    // Setters only: re-running this when `sidebarOpen` changes would fight the
+    // user every time they expanded it from the icon strip.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [setSidebarOpen, setFullBleed]);
+
+  return chrome;
 }
 
 // ---------------------------------------------------------------------------
@@ -203,6 +284,13 @@ function AppLayoutInner({
   // not a fully-hidden surface (the previous behavior left the main content
   // edge-to-edge with only an overlay hamburger as the entry point).
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  /**
+   * A route has asked for the whole frame (see `AppChromeContext`).
+   *
+   * Owned HERE rather than by the page, because the padding it removes belongs
+   * to the shell — a page cannot un-pad a container it does not render.
+   */
+  const [fullBleed, setFullBleed] = useState(false);
   const SIDEBAR_COLLAPSED_WIDTH = 56;
   const SIDEBAR_OPEN_WIDTH = 260;
   const SIDEBAR_WIDTH = sidebarOpen ? SIDEBAR_OPEN_WIDTH : SIDEBAR_COLLAPSED_WIDTH;
@@ -646,11 +734,19 @@ function AppLayoutInner({
           {/* Route content — rendered by React Router. Wrapped in a
               padded container so the tab bar above stays flush to the
               header but the page content below has breathing room. */}
-          <div style={{ padding: '1rem 2rem 1.5rem', display: 'flex', flexDirection: 'column', gap: '1rem', flex: 1, minHeight: 0 }}>
+          {/* Full-bleed drops the padding and the stack gap. An infinite canvas
+              has no width it wants, so every reserved pixel is drawing surface
+              the user does not get. */}
+          <div style={{
+            padding: fullBleed ? 0 : '1rem 2rem 1.5rem',
+            display: 'flex', flexDirection: 'column',
+            gap: fullBleed ? 0 : '1rem',
+            flex: 1, minHeight: 0,
+          }}>
             <ApiDegradedBanner health={apiHealth} />
             <ErrorBoundary name="RouteContent">
               <Suspense fallback={<div>Loading...</div>}>
-                <Outlet context={{ dockedVideoDocId, setDockedVideoDocId } satisfies DockVideoContext} />
+                <Outlet context={{ dockedVideoDocId, setDockedVideoDocId, sidebarOpen, setSidebarOpen, fullBleed, setFullBleed } satisfies AppChromeContext} />
               </Suspense>
             </ErrorBoundary>
           </div>

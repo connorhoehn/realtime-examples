@@ -33,6 +33,7 @@ import { CollaborativeExcalidraw } from '@connorhoehn/ui-components/diagram';
 import { ChannelHeader, Banner, Button } from '@connorhoehn/ui-components/shared';
 import { useCanvasCapture } from '@connorhoehn/realtime-modules/client';
 import { useIdentityContext } from '../contexts/IdentityContext';
+import { useFullBleedRoute } from '../components/AppLayout';
 import { useHangoutDomainOptional } from '../providers/HangoutDomainProvider';
 import { getGatewayConfig } from '../config/gateway';
 import { identityToColor } from '../utils/identity';
@@ -45,6 +46,21 @@ const CAPTURE_FPS = 5;
 export function DiagramBoardPage() {
   const params = useParams();
   const diagramId = params.diagramId ?? DEFAULT_DIAGRAM_ID;
+
+  // Take the whole frame: collapse the sidebar and drop the route padding, then
+  // put both back on the way out. A board is an INFINITE canvas — unlike a
+  // document (816px of paper) or a list (rows), it has no width it wants, so
+  // 260px of channel list plus 2rem of padding each side is drawing surface the
+  // user simply does not get.
+  //
+  // The toolbar is untouched by design: the operator asked for the canvas to
+  // grow, not for the controls to go away, and a drawing surface with no tools
+  // is a picture.
+  //
+  // The sidebar COLLAPSES rather than disappearing — the icon strip keeps its
+  // expand control — so this is something the user can undo without leaving the
+  // page.
+  useFullBleedRoute();
 
   const { userId, displayName, idToken } = useIdentityContext();
   // Optional so a board rendered outside the app shell degrades to a
