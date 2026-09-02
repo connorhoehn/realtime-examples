@@ -501,7 +501,18 @@ function GatewayDemo({
                   />
                 </ErrorBoundary>
               } />
-              <Route path="/social" element={
+              {/* The conversation surface. Channels, DMs and past calls are
+                  one section because they are one thing to the server: a room
+                  carries `type: 'standalone' | 'group' | 'dm'`, and the old
+                  split into /social + /messages + /recordings was three UIs
+                  over that single primitive.
+
+                  The bare /social lands on Channels rather than rendering
+                  anything of its own — a section root that shows a fourth
+                  variant of the same list is just another thing to keep in
+                  sync. */}
+              <Route path="/social" element={<Navigate to="/social/channels" replace />} />
+              <Route path="/social/channels" element={
                 <ErrorBoundary name="SocialPanels">
                   <SocialRoute
                     userId={clientId ?? 'anonymous'}
@@ -670,21 +681,29 @@ function GatewayDemo({
                   <RoomAdminPage />
                 </ErrorBoundary>
               } />
-              <Route path="/messages" element={
+              <Route path="/social/dms" element={
                 <ErrorBoundary name="Messages">
                   <MessagesPage />
                 </ErrorBoundary>
               } />
-              <Route path="/recordings" element={
+              <Route path="/social/recordings" element={
                 <ErrorBoundary name="Recordings">
                   <RecordingsPage />
                 </ErrorBoundary>
               } />
-              <Route path="/recordings/:recordingId" element={
+              <Route path="/social/recordings/:recordingId" element={
                 <ErrorBoundary name="Recordings">
                   <RecordingsPage />
                 </ErrorBoundary>
               } />
+              {/* The pre-consolidation URLs. Kept as redirects rather than
+                  deleted: they are in bookmarks, in links people have already
+                  shared, and in the hamburger menu — and a dead link is a
+                  worse outcome than a permanent three-line map. */}
+              <Route path="/messages" element={<Navigate to="/social/dms" replace />} />
+              <Route path="/recordings" element={<Navigate to="/social/recordings" replace />} />
+              <Route path="/recordings/:recordingId" element={<LegacyRecordingRedirect />} />
+
               <Route index element={<Navigate to="/previews" replace />} />
               <Route path="*" element={<Navigate to="/previews" replace />} />
             </Route>
@@ -706,6 +725,12 @@ function GatewayDemo({
 // ---------------------------------------------------------------------------
 // Route wrapper components — read URL params and provide view-specific props
 // ---------------------------------------------------------------------------
+
+/** Carries :recordingId across the /recordings → /social/recordings move. */
+function LegacyRecordingRedirect() {
+  const { recordingId } = useParams();
+  return <Navigate to={`/social/recordings/${recordingId}`} replace />;
+}
 
 function SocialRoute(props: {
   userId: string;

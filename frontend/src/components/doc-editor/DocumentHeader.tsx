@@ -161,8 +161,13 @@ const HEADER_CLASS =
   'sticky top-[53px] z-[34] flex shrink-0 flex-col gap-1.5 border-b border-border ' +
   'bg-surface px-4 py-2 text-text-primary';
 
+// `flex-1`, not just a min-width: an <input> has a fixed intrinsic width of
+// about 20 characters and does not grow to its content, so "Q2 Sprint Planning
+// - Meeting Notes" rendered as "Q2 Sprint Planning - Mee" — clipped mid-word,
+// with no ellipsis to admit it. The min-width stays as the floor for when the
+// row is crowded.
 const TITLE_INPUT_CLASS =
-  'min-w-[180px] rounded-[4px] border border-transparent bg-transparent px-2 py-1 ' +
+  'flex-1 min-w-[180px] rounded-[4px] border border-transparent bg-transparent px-2 py-1 ' +
   'font-[inherit] text-[16px] font-semibold text-text-primary outline-none ' +
   'focus:border-primary';
 
@@ -394,8 +399,10 @@ export default function DocumentHeader({
     // really rendered before it makes any claim about the editor's theming.
     <header data-testid="document-header" className={HEADER_CLASS}>
       {/* Row 1: breadcrumb + title + status + participants */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-[10px]">
+      <div className="flex items-center justify-between gap-2">
+        {/* `min-w-0` lets this group actually shrink; without it a long title
+            pushes the participants off the right edge instead of yielding. */}
+        <div className="flex flex-1 min-w-0 items-center gap-[10px]">
           {onBack && (
             <Button
               variant="ghost"

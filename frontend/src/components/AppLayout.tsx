@@ -255,13 +255,24 @@ function AppLayoutInner({
     lastErrorCodeRef.current = lastError?.code ?? null;
   }, [lastError, toast, onReconnect]);
 
-  // Derive active view from URL path
+  // Derive active view from URL path.
+  //
+  // The /social/* arms come FIRST and are ordered longest-prefix-first: with
+  // `/social` tested before `/social/dms`, every conversation route collapsed
+  // onto 'social' and the sub-nav lit the wrong tab.
+  //
+  // The bare /messages and /recordings arms are the pre-consolidation URLs.
+  // They redirect, but this runs on the render before the redirect commits,
+  // and an unmatched path there would flash 'panels' — the Previews tab —
+  // on the way to Social.
   const activeView: AppView =
     location.pathname.startsWith('/pipelines') ? 'pipelines' :
+    location.pathname.startsWith('/social/dms') ? 'messages' :
+    location.pathname.startsWith('/social/recordings') ? 'recordings' :
+    location.pathname.startsWith('/social') ? 'social' :
     location.pathname.startsWith('/recordings') ? 'recordings' :
     location.pathname.startsWith('/messages') ? 'messages' :
     location.pathname.startsWith('/documents') ? 'doc-editor' :
-    location.pathname.startsWith('/social') ? 'social' :
     location.pathname.startsWith('/dashboard') ? 'dashboard' :
     location.pathname.startsWith('/document-types') ? 'doc-types' :
     location.pathname.startsWith('/field-types') ? 'field-types' : 'panels';
@@ -289,7 +300,7 @@ function AppLayoutInner({
       { label: 'Previews', to: '/previews' },
       {
         label: 'Social',
-        to: '/social',
+        to: '/social/channels',
         // Messages lives UNDER Social now, so its unread count has to climb to
         // the parent. A badge that only appears once you are already inside the
         // section cannot tell you to go there — a DM would sit unseen behind a
@@ -309,9 +320,12 @@ function AppLayoutInner({
     'doc-editor': '/documents',
     'doc-types': '/documents',
     'field-types': '/documents',
-    social: '/social',
-    messages: '/social',
-    recordings: '/social',
+    // These must equal the tab's own `to`, not just its section prefix:
+    // NavTabs compares activeHref against the item href, and '/social' never
+    // matched a tab pointing at '/social/channels'.
+    social: '/social/channels',
+    messages: '/social/channels',
+    recordings: '/social/channels',
   };
   const mainNavActiveHref = SECTION_OF[activeView] ?? location.pathname;
 
@@ -319,9 +333,9 @@ function AppLayoutInner({
     () => [
       // "Rooms", not "Social": repeating the section name on its own first tab
       // teaches the reader nothing, and this page IS the room list.
-      { label: 'Rooms', to: '/social' },
-      { label: 'Messages', to: '/messages', badge: unreadBadge },
-      { label: 'Recordings', to: '/recordings' },
+      { label: 'Channels', to: '/social/channels' },
+      { label: 'Direct messages', to: '/social/dms', badge: unreadBadge },
+      { label: 'Recordings', to: '/social/recordings' },
     ],
     [unreadBadge],
   );

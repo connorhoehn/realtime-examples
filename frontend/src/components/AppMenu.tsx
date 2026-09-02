@@ -29,35 +29,14 @@ export function AppMenu({
   const navigate = useNavigate();
   const location = useLocation();
 
+  // What the TABS do not already offer.
+  //
+  // This menu used to repeat Document Types, Data Types, Pipelines and Past
+  // Calls — all of which are now one click away in the header tabs or a section
+  // sub-nav. Duplicating them buried the one destination with no other entry
+  // point (Live Activity) among items the reader had already seen, so a second
+  // route to a visible tab cost more than it bought.
   const sections: DropdownMenuSection[] = [
-    {
-      label: 'Content',
-      items: [
-        {
-          icon: '📋',
-          label: 'Document Types',
-          active: activeView === 'doc-types',
-          onSelect: () => navigate('/document-types'),
-        },
-        {
-          icon: '🧩',
-          label: 'Data Types',
-          active: activeView === 'field-types',
-          onSelect: () => navigate('/field-types'),
-        },
-      ],
-    },
-    {
-      label: 'Automation',
-      items: [
-        {
-          icon: '🔀',
-          label: 'Pipelines',
-          active: activeView === 'pipelines',
-          onSelect: () => navigate('/pipelines'),
-        },
-      ],
-    },
     {
       label: 'Analytics',
       items: [
@@ -113,12 +92,6 @@ export function AppMenu({
           label: 'Hangout Demo',
           active: location.pathname === '/hangout-demo',
           onSelect: () => navigate('/hangout-demo'),
-        },
-        {
-          icon: '🎞️',
-          label: 'Past Calls',
-          active: location.pathname.startsWith('/recordings'),
-          onSelect: () => navigate('/recordings'),
         },
       ],
     },
