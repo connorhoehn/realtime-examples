@@ -36,6 +36,7 @@ import {
   type CanvasUnsupportedForm,
 } from '@connorhoehn/ui-components/doc-editor';
 import { PresenceAvatars, Button } from '@connorhoehn/ui-components';
+import { DiagramMacro, type DiagramMacroContext } from '@connorhoehn/ui-components/diagram';
 import { useCanvasDocument, CANVAS_BODY_KEY } from '@connorhoehn/realtime-modules/client';
 import {
   MacroNode,
@@ -264,6 +265,30 @@ export default function CanvasDocumentPane({
     setFocusedThreadId(id);
   };
 
+  // ------------------------------------------------------------------------
+  // Diagrams
+  // ------------------------------------------------------------------------
+
+  /**
+   * What a `macro:diagram` block needs that the document does not carry.
+   *
+   * Same ref indirection, same reason as `commentClickRef`: the extension list
+   * is built once, so a Y.Doc baked into `DiagramMacro.configure` would be the
+   * one this component saw on its first render and would still be the one a
+   * diagram binds to after navigating to another document.
+   *
+   * The RAW provider's awareness, deliberately. A diagram's pointers are a
+   * sibling key (`diagram`) on the same awareness channel the carets use — one
+   * socket, one presence path — and the section cursor gate would drop them for
+   * carrying no `sectionId`.
+   */
+  const diagramContextRef = useRef<DiagramMacroContext>({ ydoc, user });
+  diagramContextRef.current = {
+    ydoc,
+    awareness: (provider as { awareness?: unknown } | null)?.awareness as never,
+    user: { name: user.name, color: user.color },
+  };
+
   /**
    * The extension set, built ONCE.
    *
@@ -276,6 +301,11 @@ export default function CanvasDocumentPane({
   const extensions = useMemo(
     () => [
       ...CANVAS_EXTENSIONS,
+      // The diagram block. It registers a node view on the `macro` node rather
+      // than adding a node of its own, so a document containing a diagram still
+      // opens in a client that lacks this extension — as a YAML fence, which is
+      // what the macro format promises. See ui-components' `DiagramMacro.tsx`.
+      DiagramMacro.configure({ getContext: () => diagramContextRef.current }),
       CommentHighlight.configure({
         ydoc: null,
         fragmentKey: CANVAS_BODY_KEY,
@@ -416,8 +446,31 @@ export default function CanvasDocumentPane({
     [onAddComment],
   );
 
+  /**
+   * Puts a diagram on the page.
+   *
+   * The toolbar's `actions` slot is the documented home for "insert-macro
+   * menus", and it is already only rendered when the page is editable and the
+   * editor is live — so this is the smallest honest affordance rather than a
+   * new control surface. `isEditorLive` because a click can land during the
+   * teardown that navigating away triggers, and `editor.chain()` dereferences
+   * a view that is already gone.
+   */
+  const handleInsertDiagram = useCallback(() => {
+    if (!isEditorLive(editor)) return;
+    editor.chain().focus().insertDiagram().run();
+  }, [editor]);
+
   const toolbarActions = (
     <>
+      <Button
+        size="sm"
+        variant="ghost"
+        onClick={handleInsertDiagram}
+        data-testid="canvas-insert-diagram"
+      >
+        Insert diagram
+      </Button>
       <PresenceAvatars
         users={presenceUsers}
         size={24}
