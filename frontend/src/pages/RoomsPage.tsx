@@ -32,6 +32,7 @@ import {
   type RoomState,
 } from '@connorhoehn/realtime-modules/client/hangout-rooms';
 import { useIdentityContext } from '../contexts/IdentityContext';
+import { useHangoutDomainOptional } from '../providers/HangoutDomainProvider';
 import { PLATFORM_API_URL } from '../utils/platformApi';
 
 // The platform-api `?q=<text>` filter is being added in parallel by
@@ -63,6 +64,9 @@ function relativeTime(iso: string | undefined): string {
 }
 
 export function RoomsPage() {
+  // Optional: this page also renders in a chat-only embed with no call stack,
+  // where Join falls back to the URL rather than costing the whole page.
+  const hangout = useHangoutDomainOptional();
   const { idToken } = useIdentityContext();
   const navigate = useNavigate();
 
@@ -122,11 +126,28 @@ export function RoomsPage() {
     return list;
   }, [rooms, sortMode]);
 
+  // Join the room directly rather than routing the intent through a URL.
+  //
+  // This used to `navigate('/?joinRoom=<slug>')` and let an effect in
+  // HangoutDomainProvider pick the param back up. It never fired: `/`
+  // redirects to `/previews`, and the redirect strips the query string
+  // before the effect reads it — so clicking Join made ZERO API calls and
+  // silently did nothing. Verified 2026-09-05 from the network log.
+  //
+  // A URL is the right carrier for a link someone PASTES (that path still
+  // works, and the share link still produces one). It is the wrong carrier
+  // for a button on a page that can already reach the domain function.
   const onJoinClick = useCallback(
     (slug: string) => {
+      if (hangout) {
+        hangout.joinRoomBySlug(slug);
+        return;
+      }
+      // No hangout provider (chat-only embed): fall back to the URL, which is
+      // at least honest about needing a page that has one.
       navigate(`/?joinRoom=${encodeURIComponent(slug)}`);
     },
-    [navigate],
+    [hangout, navigate],
   );
 
   const onCreateClick = useCallback(() => {

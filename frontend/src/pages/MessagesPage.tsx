@@ -501,19 +501,23 @@ export function MessagesPage() {
 
   // A `room:` conversation is a PLACE, not a set of people: you enter it
   // rather than ringing anyone, so it has no call targets and the ring path
-  // below refuses it. #asdf shows nine recorded calls in its Calls tab and
-  // offers no way to start a tenth from the conversation — a real gap, and
-  // the wiring for it is ready (`hangout.joinRoomBySlug`).
-  //
-  // NOT enabled yet, because entering a room does not currently render any
-  // call UI. Verified 2026-09-05: the room join and the video-session join
-  // both return 200 and LVS creates the session, but no widget ever mounts
-  // (`data-testid="hangout-overlay"` never appears across 10s of polling)
-  // while a DM audio call in the same browser renders fine. A button that
-  // starts a live media session with nothing on screen is worse than no
-  // button, so this stays off until the room widget renders.
+  // below would refuse it. #asdf showed nine recorded calls in its Calls tab
+  // and offered no way to start a tenth from the conversation.
+  const roomSlug = activeChannel?.startsWith('room:')
+    ? activeChannel.slice('room:'.length)
+    : null;
+
   const startCall = useCallback((audioOnly: boolean) => {
-    if (!hangout || callTargets.length === 0) return;
+    if (!hangout) return;
+    if (roomSlug) {
+      // `audioOnly` is deliberately ignored: a room's own settings decide
+      // whether it is an audio or a video room, and entering one does not get
+      // to redefine how it is set up — the same way joining a call already in
+      // progress inherits its settings rather than imposing yours.
+      hangout.joinRoomBySlug(roomSlug);
+      return;
+    }
+    if (callTargets.length === 0) return;
     if (peerCall) {
       hangout.openHangout(
         peerCall.lobbyName,
@@ -525,7 +529,7 @@ export function MessagesPage() {
       return;
     }
     hangout.callUsers(callTargets, audioOnly);
-  }, [hangout, callTargets, peerCall]);
+  }, [hangout, callTargets, peerCall, roomSlug]);
 
   // Jumping to a message is two things, and only one of them is scrolling:
   // you also have to be told WHICH message you landed on, or arriving in the
@@ -724,7 +728,7 @@ export function MessagesPage() {
               onViewChange={setView}
               // Calling is offered only when there is somebody to call and a
               // hangout provider to call them with.
-              onStartCall={hangout && callTargets.length > 0 ? startCall : undefined}
+              onStartCall={hangout && (callTargets.length > 0 || roomSlug) ? startCall : undefined}
               callInProgress={!!peerCall}
               files={files}
               thumbnailSrc={(a) =>
