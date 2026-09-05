@@ -29,6 +29,7 @@ import {
 import { InviteCandidateList, Modal, ViewportFillRegion } from '@connorhoehn/ui-components';
 import {
   ALL_CONVERSATION_FEATURES as CONVERSATION_FEATURES,
+  ChannelMentionsPanel,
   type ChannelFileItem,
   type ChannelMentionItem,
   type ConversationFeature,
@@ -232,6 +233,9 @@ export function MessagesPage() {
 
   const handleSelect = useCallback((channel: string) => {
     setActiveChannel(channel);
+    // Opening a conversation leaves the shelf: two things cannot both own the
+    // pane, and the one you just clicked is the one you meant.
+    setShelfView(null);
   }, []);
 
   // ── Opening a conversation from outside this page ────────────────────
@@ -380,6 +384,15 @@ export function MessagesPage() {
     window.open(`/documents/${documentId}`, '_blank', 'noopener');
   }, []);
   const [view, setView] = useState<ConversationFeature>('chat');
+  /**
+   * A destination from the shelf, which is NOT a conversation.
+   *
+   * Mentions span channels, so they cannot live inside the surface for one:
+   * gated behind `activeChannel`, clicking Mentions with nothing open did
+   * nothing at all, and a channel tab showing every channel's mentions was
+   * lying about its own scope either way.
+   */
+  const [shelfView, setShelfView] = useState<'mentions' | null>(null);
 
   // ── What this conversation actually offers ───────────────────────────
   // Two gates. The app DECLARES what it ships — documents drop out when it is
@@ -387,7 +400,13 @@ export function MessagesPage() {
   // looks like from here. The gateway says what it PROVISIONS, per channel,
   // and the surface renders the intersection.
   const declaredFeatures = useMemo(
-    () => CONVERSATION_FEATURES.filter((f) => f !== 'documents' || !!docsDomain),
+    () =>
+      CONVERSATION_FEATURES
+        // Mentions are a SHELF destination, not a view of one channel: they
+        // span every conversation, so a per-channel tab for them claimed a
+        // scope it did not have.
+        .filter((f) => f !== 'mentions')
+        .filter((f) => f !== 'documents' || !!docsDomain),
     [docsDomain],
   );
   const capabilityNames = useMemo(
@@ -615,7 +634,7 @@ export function MessagesPage() {
             where it is answerable without reading a row. */}
         <ConversationShelf
           className="shrink-0 px-2 pt-2"
-          activeId={view === 'mentions' ? 'mentions' : null}
+          activeId={shelfView}
           items={[
             {
               id: 'mentions',
@@ -625,7 +644,7 @@ export function MessagesPage() {
               urgent: true,
             },
           ]}
-          onSelect={() => setView('mentions')}
+          onSelect={() => setShelfView('mentions')}
           data-testid="dm-shelf"
         />
         <ConversationList
@@ -639,7 +658,19 @@ export function MessagesPage() {
       </aside>
 
       <section className="flex min-w-0 flex-1 flex-col">
-        {activeChannel ? (
+        {shelfView === 'mentions' ? (
+          <ChannelMentionsPanel
+            className="min-h-0 flex-1"
+            mentions={mentions}
+            onJump={(channel: string, messageId: string) => {
+              // Land in the conversation the mention happened in, then scroll
+              // to it — a mentions list that only tells you where something is
+              // has made you do the navigation yourself.
+              if (channel) handleSelect(channel);
+              jumpToMessage(messageId);
+            }}
+          />
+        ) : activeChannel ? (
           <WrappedConversationSurface
               className="min-h-0 flex-1"
               data-testid="dm-thread"
