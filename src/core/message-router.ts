@@ -1911,13 +1911,29 @@ class MessageRouter {
       // dead — most commonly a pre-restart registration living out its
       // 4h TTL. Without this, restart ghosts pass every liveness filter
       // (e.g. the call status query advertised joinable ghost calls).
+      //
+      // The peer count is only evidence once it has actually been
+      // measured. NodeManager seeds the snapshot with
+      // `{gossipPeers: 0, redisPeers: 0}` and fills in real values only
+      // after attachClusterManager()/attachPeerRegister() and the first
+      // `_refreshClusterHealthSnapshot()`. Reading the seed as "I am
+      // alone" declared every peer-node client DEAD — so on a real
+      // two-node cluster CallService dropped the invite before sending
+      // it (`dropped 1 non-OPEN local client`, `planned: 0`) and the
+      // callee never rang, with no error anywhere the caller could see.
+      // `_clusterHealthLastRefreshAt` is what separates a measured zero
+      // from an unmeasured one.
       try {
-        const snap: any = (this.nodeManager as any)?._clusterHealthSnapshot;
-        const peers = Math.max(
-          Number(snap?.gossipPeers) || 0,
-          Number(snap?.redisPeers) || 0,
-        );
-        if (peers === 0) return false;
+        const nm: any = this.nodeManager as any;
+        const measuredAt = Number(nm?._clusterHealthLastRefreshAt) || 0;
+        if (measuredAt > 0) {
+          const snap: any = nm._clusterHealthSnapshot;
+          const peers = Math.max(
+            Number(snap?.gossipPeers) || 0,
+            Number(snap?.redisPeers) || 0,
+          );
+          if (peers === 0) return false;
+        }
       } catch { /* fall through to unknown */ }
       return null;
     }

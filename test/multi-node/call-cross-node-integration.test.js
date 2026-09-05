@@ -59,7 +59,10 @@ const CROSS_NODE_DEPARTED_TOPIC = 'call:client-departed';
 const silentLogger = {
   debug() { /* */ },
   info() { /* */ },
-  warn() { /* */ },
+  // Surfaced under WSG_HARNESS_DEBUG: this is where a dropped invite says so
+  // ("findClientsForUsers dropped N non-OPEN local client(s)"), which is the
+  // only visible trace when fan-out silently plans zero recipients.
+  warn(...args) { if (process.env.WSG_HARNESS_DEBUG === 'true') console.warn('[call-svc]', ...args); },
   error(...args) { if (process.env.WSG_HARNESS_DEBUG === 'true') console.error('[call-svc]', ...args); },
 };
 
@@ -198,13 +201,20 @@ describe('call cross-node integration (two-node harness + real RedisCallStateSto
     pubsubA = await makeCallCrossNodePubSub(REDIS_URL);
     pubsubB = await makeCallCrossNodePubSub(REDIS_URL);
 
+    // rejoinGraceMs: 0 — same opt-in the unit sibling took in b758946a. The
+    // rejoin grace defers the synthetic `ended` by 30s, which is the very
+    // fan-out this test exists to verify; grace behavior has its own suite in
+    // realtime-modules. Without it the caller-disconnect step just waits out
+    // its timeout.
     serviceA = new CallService({
+      rejoinGraceMs: 0,
       messageRouter: harness.nodeA.messageRouter,
       logger: silentLogger,
       stateStore: storeA,
       crossNodePubSub: pubsubA,
     });
     serviceB = new CallService({
+      rejoinGraceMs: 0,
       messageRouter: harness.nodeB.messageRouter,
       logger: silentLogger,
       stateStore: storeB,
