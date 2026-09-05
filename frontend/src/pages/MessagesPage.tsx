@@ -13,7 +13,7 @@
 // joins data sources.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChatPanel, ConversationList, type ConversationItem } from '@connorhoehn/ui-components';
+import { ChatPanel, ConversationList, QuoteBlock, type ConversationItem } from '@connorhoehn/ui-components';
 import { InviteCandidateList, Modal, ViewportFillRegion } from '@connorhoehn/ui-components';
 import { useGateway } from '@connorhoehn/realtime-modules/client';
 import { useSharedNotifications } from '../contexts/NotificationsContext';
@@ -22,6 +22,7 @@ import { useIdentityContext } from '../contexts/IdentityContext';
 import { usePeopleDirectory } from '../hooks/usePeopleDirectory';
 import { useConversations } from '../hooks/useConversations';
 import { useChat } from '../hooks/useChat';
+import { useReactions } from '@connorhoehn/realtime-modules/client';
 import { RichChatSurface } from '../components/social/RichChatSurface';
 import { dmChatChannelFor, dmChannelMembers } from '../lib/dmChannel';
 import type { ConnectionState } from '../types/gateway';
@@ -191,10 +192,47 @@ export function MessagesPage() {
   // `extra` is load-bearing: the rich composer sends the html body, mentions
   // and attachment descriptors through it. Dropping the second argument threw
   // all three away, so a link the sender created arrived as plain words.
+  // Reactions are channel-scoped and keyed per message via targetId. The
+  // gateway stores them and replays the channel's set on subscribe, so they
+  // survive a reload and nothing here polls or caches.
+  const { reactions, reactionsFor, toggle } = useReactions(activeChannel ?? '');
+
+  // The message being quoted, held until send. Kept in the page rather than in
+  // the composer because "reply" starts on a MESSAGE and ends in the composer:
+  // two components, one intent.
+  const [replyTo, setReplyTo] = useState<{
+    messageId: string; author: string; text: string; timestamp?: string;
+  } | null>(null);
+
+  const reactionsForMessage = useCallback(
+    (messageId: string) =>
+      reactionsFor(messageId).map((r) => ({
+        emoji: r.emoji,
+        userId: (r as { userId?: string; clientId?: string }).userId
+          ?? (r as { clientId?: string }).clientId
+          ?? '',
+        displayName: (r as { displayName?: string }).displayName,
+      })),
+    [reactionsFor, reactions],
+  );
+
+  // A chip is a toggle, so clicking the one you already placed takes it back.
+  // The hook decides which way it goes from the list it already holds — the
+  // page only has to say who "you" are.
+  const toggleReaction = useCallback(
+    (messageId: string, emoji: string) =>
+      toggle(emoji, { targetId: messageId, userId: identity.userId }),
+    [toggle, identity.userId],
+  );
+
   const sendAndRefresh = useCallback((content: string, extra?: Record<string, unknown>) => {
-    chat.send(content, extra);
+    // The quote rides `metadata.replyTo`, which DdbChatStore persists and
+    // replays verbatim — so a reply keeps its context through history and a
+    // reload, with no second store to reconcile.
+    chat.send(content, replyTo ? { ...(extra ?? {}), replyTo } : extra);
+    setReplyTo(null);
     window.setTimeout(refresh, 800);
-  }, [chat, refresh]);
+  }, [chat, refresh, replyTo]);
 
   // A chat notification for some other thread means new activity — bump
   // the list so previews/ordering stay fresh without waiting for the poll.
@@ -268,12 +306,28 @@ export function MessagesPage() {
                 // The rich composer replaces ChatPanel's plain one: formatting,
                 // @mentions that notify, `:` emoji, and attachments that upload
                 // over HTTP before the message is sent.
+                currentUserId={identity.userId}
+                reactionsFor={reactionsForMessage}
+                onToggleReaction={toggleReaction}
+                onReply={(m) =>
+                  setReplyTo({
+                    messageId: m.id ?? '',
+                    author: m.displayName ?? 'Unknown',
+                    text: m.content,
+                    timestamp: m.timestamp,
+                  })
+                }
                 composer={
-                  <RichChatSurface
-                    channel={activeChannel ?? ''}
-                    onSend={sendAndRefresh}
-                    placeholder="Write a message…"
-                  />
+                  <div className="flex flex-col gap-1.5">
+                    {replyTo && (
+                      <QuoteBlock quote={replyTo} onDismiss={() => setReplyTo(null)} />
+                    )}
+                    <RichChatSurface
+                      channel={activeChannel ?? ''}
+                      onSend={sendAndRefresh}
+                      placeholder={replyTo ? `Reply to ${replyTo.author}…` : 'Write a message…'}
+                    />
+                  </div>
                 }
               />
             </div>

@@ -85,6 +85,8 @@ import { ChatService } from '@connorhoehn/realtime-modules/chat';
 import {
     ChannelAwareChatStore,
     DdbConversationsStore,
+    DdbMessageReactionsStore,
+    DdbPinsStore,
     OwnershipGatedChatStore,
     MentionNotifyingChatStore,
 } from './realtime-fanout/chat/adapters';
@@ -246,6 +248,11 @@ class DistributedWebSocketServer {
     // ChatRoom CRDs to override the global DYNAMODB_CHAT_TABLE default.
     _channelAwareChatStore: ChannelAwareChatStore | null;
     _conversationsStore: DdbConversationsStore | null;
+    // Durable reactions on messages + the channel pin index. Both are chat
+    // state that outlives the connection that set it; both are read back by
+    // HTTP routes as well as by the reaction service's replay-on-subscribe.
+    _messageReactionsStore: DdbMessageReactionsStore | null;
+    _pinsStore: DdbPinsStore | null;
     // PR-W2.2: late-bound RoomOwnershipService handle. The CRDT snapshot
     // gate consults this via a closure; it stays null until the singleton
     // resolves in `_attachPeerMessagingWhenReady`, at which point all
@@ -331,6 +338,8 @@ class DistributedWebSocketServer {
         this._controlPlane = null; // DC v0.36.0: started in initialize() after pubSub is ready
         this._channelAwareChatStore = null; // initialized in _initializeServices when chat is enabled
         this._conversationsStore = null;     // initialized alongside the chat service
+        this._messageReactionsStore = null;  // initialized alongside the chat service
+        this._pinsStore = null;              // initialized alongside the chat service
 
         // HTTP server and WebSocket server
         this.httpServer = null;
@@ -738,6 +747,21 @@ class DistributedWebSocketServer {
                 tableName: tableName(process.env.DYNAMODB_CHAT_CONVERSATIONS_TABLE || 'chat-conversations'),
                 logger: this.logger,
             });
+            // Reactions and pins are chat state, but they are not the chat
+            // service's business: reactions belong to ReactionService (wired
+            // below as its durable store) and pins are read and written over
+            // HTTP. Both are built here because both key on channelId and
+            // share the chat table's 90-day retention.
+            this._messageReactionsStore = new DdbMessageReactionsStore({
+                ddbClient: this.dynamoClient,
+                tableName: tableName(process.env.DYNAMODB_CHAT_REACTIONS_TABLE || 'chat-reactions'),
+                logger: this.logger,
+            });
+            this._pinsStore = new DdbPinsStore({
+                ddbClient: this.dynamoClient,
+                tableName: tableName(process.env.DYNAMODB_CHAT_PINS_TABLE || 'chat-pins'),
+                logger: this.logger,
+            });
             // PR-W2.9: wrap the per-channel router with the ownership gate.
             // `ChatService.handleSendMessage` fires `chatStore.putMessage`
             // on whichever gateway node received the inbound WS frame; under
@@ -962,6 +986,13 @@ class DistributedWebSocketServer {
                 config: {
                     maxHistorySize: REACTION_MAX_HISTORY,
                     maxChannelNameLength: MAX_CHANNEL_NAME_LENGTH,
+                    // Durable reactions (rm >= 0.33). Only reactions that name
+                    // a target reach this store — the floating emoji thrown at
+                    // a call stays ephemeral and keeps going to the event
+                    // catalog through onReaction below. Null when the chat
+                    // service is disabled, which correctly leaves reactions
+                    // ephemeral rather than half-persisted.
+                    store: this._messageReactionsStore,
                     authorizeChannel: (clientId: string, channel: string): boolean => {
                         // enforceChannelPermission already calls service.sendError
                         // on denial with the rich AUTHZ_CHANNEL_DENIED envelope.
@@ -1850,6 +1881,14 @@ class DistributedWebSocketServer {
                 // self-scoped). Distinct from the HMAC'd /api/chat/:channel
                 // dispatcher family.
                 this.handleChatConversations(req, res);
+            } else if (
+                (req.method === 'GET' || req.method === 'POST' || req.method === 'DELETE' || req.method === 'OPTIONS')
+                && urlPathOnly === '/api/chat/pins'
+            ) {
+                // Pinned messages, per channel. Browser-facing (bearer JWT),
+                // authorized the same way chat history is: anyone in a DM can
+                // pin in it, anyone logged in can pin in a named channel.
+                this.handleChatPins(req, res);
             } else if ((req.method === 'GET' || req.method === 'OPTIONS') && urlPathOnly.startsWith('/api/chat/channel/')) {
                 // Browser-facing chat history with dm-membership authz.
                 this.handleChatChannelHistorySnapshot(req, res, urlPathOnly);
@@ -3452,6 +3491,131 @@ class DistributedWebSocketServer {
             res.writeHead(500, { 'Content-Type': 'application/json', ...auth.corsHeaders });
             res.end(JSON.stringify({ error: { code: 'INTERNAL_ERROR', message: 'failed to read conversations' } }));
         }
+    }
+
+    /**
+     * /api/chat/pins?channel=… — the channel's pinned messages.
+     *
+     *   GET    → { channel, pins: PinnedMessage[] }   newest pin first
+     *   POST   → pin       body { channel, messageId, text, author }
+     *   DELETE → unpin     body { channel, messageId }
+     *
+     * A pin is CHANNEL state rather than message content: anyone in the
+     * channel can pin anyone's message, and unpinning is not restricted to
+     * whoever pinned it — a pin the room has moved past should be clearable
+     * by the room. `pinnedBy` is always the authenticated subject, never a
+     * field the caller supplies.
+     */
+    async handleChatPins(req: any, res: any): Promise<void> {
+        const auth = await this._authBrowserRoute(req, res);
+        if (!auth) return;
+
+        const store = this._pinsStore;
+        if (!store) {
+            res.writeHead(503, { 'Content-Type': 'application/json', ...auth.corsHeaders });
+            res.end(JSON.stringify({ error: { code: 'SERVICE_UNAVAILABLE', message: 'pin index not available' } }));
+            return;
+        }
+
+        const fail = (status: number, code: string, message: string) => {
+            res.writeHead(status, { 'Content-Type': 'application/json', ...auth.corsHeaders });
+            res.end(JSON.stringify({ error: { code, message } }));
+        };
+
+        // Membership is the same rule chat history uses: a DM is private to
+        // the people named in its channel; everything else needs only a login.
+        const authorizedForChannel = (channel: string): boolean =>
+            !channel.startsWith('chat:dm:') || channel.split(':').slice(2).includes(auth.userId);
+
+        if (req.method === 'GET') {
+            const channel = new URL(req.url ?? '', 'http://x').searchParams.get('channel') ?? '';
+            if (!channel) return fail(400, 'BAD_REQUEST', 'channel is required');
+            if (!authorizedForChannel(channel)) {
+                return fail(403, 'CHAT_DM_FORBIDDEN', 'not a member of this conversation');
+            }
+            try {
+                const pins = await store.list(channel);
+                res.writeHead(200, { 'Content-Type': 'application/json', ...auth.corsHeaders });
+                res.end(JSON.stringify({ channel, pins }));
+            } catch (err: any) {
+                this.logger.error('[chat-pins] read failed', { channel, error: err && err.message });
+                fail(500, 'INTERNAL_ERROR', 'failed to read pins');
+            }
+            return;
+        }
+
+        let body: any;
+        try {
+            body = await this._readJsonBody(req);
+        } catch (err: any) {
+            return fail(err?.statusCode === 413 ? 413 : 400, 'BAD_REQUEST', err?.message || 'invalid body');
+        }
+
+        const channel = typeof body?.channel === 'string' ? body.channel : '';
+        const messageId = typeof body?.messageId === 'string' ? body.messageId : '';
+        if (!channel || !messageId) return fail(400, 'BAD_REQUEST', 'channel and messageId are required');
+        if (!authorizedForChannel(channel)) {
+            return fail(403, 'CHAT_DM_FORBIDDEN', 'not a member of this conversation');
+        }
+
+        try {
+            if (req.method === 'POST') {
+                const pin = await store.pin({
+                    channelId: channel,
+                    messageId,
+                    pinnedBy: auth.userId,
+                    text: typeof body.text === 'string' ? body.text : '',
+                    author: typeof body.author === 'string' ? body.author : '',
+                });
+                res.writeHead(200, { 'Content-Type': 'application/json', ...auth.corsHeaders });
+                res.end(JSON.stringify({ pin }));
+            } else {
+                await store.unpin(channel, messageId);
+                res.writeHead(200, { 'Content-Type': 'application/json', ...auth.corsHeaders });
+                res.end(JSON.stringify({ ok: true }));
+            }
+        } catch (err: any) {
+            this.logger.error('[chat-pins] write failed', { channel, messageId, error: err && err.message });
+            fail(500, 'INTERNAL_ERROR', 'failed to update pins');
+        }
+    }
+
+    /**
+     * Collect and parse a JSON request body, capped at 256 KiB. Rejects with
+     * a `statusCode`-carrying error so callers map the two failure kinds
+     * (too big / not JSON) onto different responses.
+     */
+    _readJsonBody(req: any, maxBytes = 256 * 1024): Promise<any> {
+        return new Promise((resolve, reject) => {
+            const chunks: Buffer[] = [];
+            let received = 0;
+            let tooLarge = false;
+            req.on('data', (chunk: Buffer) => {
+                if (tooLarge) return;
+                received += chunk.length;
+                if (received > maxBytes) {
+                    tooLarge = true;
+                    return;
+                }
+                chunks.push(chunk);
+            });
+            req.on('error', reject);
+            req.on('end', () => {
+                if (tooLarge) {
+                    const err: any = new Error('payload too large');
+                    err.statusCode = 413;
+                    reject(err);
+                    return;
+                }
+                const raw = Buffer.concat(chunks).toString('utf8').trim();
+                if (!raw) return resolve({});
+                try {
+                    resolve(JSON.parse(raw));
+                } catch {
+                    reject(new Error('body must be JSON'));
+                }
+            });
+        });
     }
 
     /**

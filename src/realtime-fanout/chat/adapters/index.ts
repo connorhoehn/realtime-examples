@@ -31,3 +31,6 @@ export type {
 // message's own metadata.
 export { DdbPinsStore } from './DdbPinsStore';
 export type { DdbPinsStoreOpts, PinnedMessage } from './DdbPinsStore';
+
+export { DdbMessageReactionsStore } from './DdbMessageReactionsStore';
+export type { DdbMessageReactionsStoreOpts } from './DdbMessageReactionsStore';

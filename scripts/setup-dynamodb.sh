@@ -110,6 +110,20 @@ ct --table-name "${PREFIX}chat-conversations" \
    --attribute-definitions AttributeName=userId,AttributeType=S AttributeName=channel,AttributeType=S \
    --key-schema AttributeName=userId,KeyType=HASH AttributeName=channel,KeyType=RANGE
 
+# Durable reactions on messages — written by ReactionService through
+# DdbMessageReactionsStore, replayed to every client that subscribes to the
+# channel. PK channelId / SK "<targetId>|<emoji>|<userId>", which makes
+# reacting twice one row and un-reacting a delete by key.
+ct --table-name "${PREFIX}chat-reactions" \
+   --attribute-definitions AttributeName=channelId,AttributeType=S AttributeName=reactionKey,AttributeType=S \
+   --key-schema AttributeName=channelId,KeyType=HASH AttributeName=reactionKey,KeyType=RANGE
+
+# Pinned messages per channel — set by one person, seen by everyone. Read by
+# GET /api/chat/pins, written by POST/DELETE on the same path.
+ct --table-name "${PREFIX}chat-pins" \
+   --attribute-definitions AttributeName=channelId,AttributeType=S AttributeName=messageId,AttributeType=S \
+   --key-schema AttributeName=channelId,KeyType=HASH AttributeName=messageId,KeyType=RANGE
+
 ct --table-name "${PREFIX}document-video-sessions" \
    --attribute-definitions AttributeName=documentId,AttributeType=S AttributeName=sessionId,AttributeType=S \
    --key-schema AttributeName=documentId,KeyType=HASH AttributeName=sessionId,KeyType=RANGE
