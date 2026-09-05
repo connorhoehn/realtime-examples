@@ -520,7 +520,26 @@ function GatewayDemo({
                   are one route now; both old paths redirect. */}
               <Route path="/social/channels" element={<Navigate to="/social/chat" replace />} />
               <Route path="/social/dms" element={<Navigate to="/social/chat" replace />} />
+              {/* The chat surface is MessagesPage — the one built on the CHAT
+                  transport (useChat + the conversations index), which is what
+                  actually carries DMs, history, mentions and attachments.
+
+                  SocialTabContent used to serve this route and looked broken
+                  for a structural reason: its ChatRoom renders `usePosts`, the
+                  social FEED api. Different store, different data, no chat
+                  history — so the panel showed "No messages yet" over threads
+                  that were full. Two chat surfaces, one of them wired to the
+                  wrong backend, is the duplication that made this page feel
+                  weird; it is resolved by having one.
+
+                  SocialTabContent remains for the rooms/posts surface it was
+                  actually written for. */}
               <Route path="/social/chat" element={
+                <ErrorBoundary name="Messages">
+                  <MessagesPage />
+                </ErrorBoundary>
+              } />
+              <Route path="/social/rooms" element={
                 <ErrorBoundary name="SocialPanels">
                   <SocialRoute
                     userId={clientId ?? 'anonymous'}
