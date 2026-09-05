@@ -649,6 +649,9 @@ export function MessagesPage() {
         />
         <ConversationList
           items={items}
+          // Channels and people are different kinds of destination, and at
+          // forty rows a flat mix of them stops being scannable.
+          grouped
           activeChannel={activeChannel}
           onSelect={handleSelect}
           onNewChat={() => setPickerOpen(true)}
