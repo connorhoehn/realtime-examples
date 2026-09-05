@@ -620,10 +620,13 @@ function AppLayoutInner({
               connectionState={connectionState}
               onDisconnect={onDisconnect}
               onReconnect={onReconnect}
-              // Selecting a person in the sidebar takes you to the merged
-              // conversation surface rather than starting a call — calls are
-              // started from inside a conversation now.
-              onOpenConversation={() => navigate('/social/chat')}
+              // Carries WHO was clicked. Navigating to '/social/chat' alone
+              // was a no-op from that page — the user clicked a name and
+              // nothing happened. The route opens (or creates) the DM named
+              // by `?dm=`.
+              onOpenConversation={(userId) =>
+                navigate(`/social/chat?dm=${encodeURIComponent(userId)}`)
+              }
               presenceUsers={presenceUsers}
               currentClientId={currentClientId ?? ''}
               currentChannel={currentChannel}

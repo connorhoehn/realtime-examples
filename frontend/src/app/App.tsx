@@ -28,6 +28,9 @@ import { judgmentApi } from '../api/judgments';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import { useDocuments } from '../hooks/useDocuments';
 import { useRooms } from '../hooks/useRooms';
+import { useConversations } from '../hooks/useConversations';
+import { usePeopleDirectory } from '../hooks/usePeopleDirectory';
+import { useIdentityContext } from '../contexts/IdentityContext';
 import type { RoomItem } from '../hooks/useRooms';
 import type { LogEntry } from '../components/TabbedEventLog';
 import type { ConnectionState, GatewayMessage, GatewayError } from '../types/gateway';
@@ -752,6 +755,12 @@ function SocialRoute(props: {
   onSwitchChannel: (channel: string) => void;
 }) {
   const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
+  // `?dm=<userId>` — how the shell sidebar opens a conversation with someone.
+  // The sidebar lives outside this route and cannot reach room state, so the
+  // person travels in the URL. It also makes a DM linkable, which a click
+  // handler alone never is.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const dmWith = searchParams.get('dm');
   const {
     rooms,
     createRoom,
@@ -765,11 +774,81 @@ function SocialRoute(props: {
     onMessage: props.onMessage,
   });
 
+  // DM threads come from the GATEWAY's conversations index, not from
+  // `GET /api/rooms` — that endpoint is platform-api's HANGOUT (video) room
+  // registry, which is why this panel reported "No conversations yet" while
+  // real DMs and their history existed. MessagesPage has always read the right
+  // source; this panel was reading the wrong one.
+  //
+  // Merged rather than swapped: a hangout room is still a conversation (it has
+  // a chat channel), it is simply not the whole list.
+  const { conversations: dmThreads } = useConversations(props.idToken ?? null);
+  const people = usePeopleDirectory({ includeSelf: true });
+  // The AUTH SUBJECT, not props.userId — that is the per-connection clientId
+  // (see `userId={clientId}` at the route), so comparing peers against it never
+  // matched and every DM row was labelled with the viewer's own name.
+  const selfUserId = useIdentityContext().userId;
+
+  const allRooms = useMemo<RoomItem[]>(() => {
+    const byChannel = new Map(rooms.map((r) => [r.channelId, r]));
+    for (const c of dmThreads) {
+      if (byChannel.has(c.channel)) continue;
+      const peerId = c.peers.find((p) => p !== selfUserId) ?? c.peers[0];
+      const peer = people.find((p) => p.userId === peerId);
+      byChannel.set(c.channel, {
+        roomId: c.channel,
+        channelId: c.channel,
+        // Falls back to the id: a DM row with no label is unusable, and an id
+        // at least says who it is.
+        name: peer?.displayName ?? peerId ?? 'Direct message',
+        type: 'dm',
+        ownerId: props.userId,
+        dmPeerUserId: peerId,
+        createdAt: c.lastMessageAt,
+      } as RoomItem);
+    }
+    return [...byChannel.values()];
+  }, [rooms, dmThreads, people, selfUserId, props.userId]);
+
   const handleRoomSelect = useCallback((room: RoomItem) => {
     setActiveRoomId(room.roomId);
     props.onSwitchChannel(room.channelId);
     props.sendMessage({ service: 'social', action: 'subscribe', channelId: room.channelId });
   }, [props.onSwitchChannel, props.sendMessage]);
+
+  // Open the DM named by `?dm=<userId>`.
+  //
+  // Clicking a person in the shell sidebar used to call navigate('/social/chat')
+  // — the page the user was already on — so the click did nothing observable.
+  // The sidebar cannot reach room state (it lives outside this route), so the
+  // person travels in the URL instead, which also makes a DM linkable.
+  //
+  // The param is cleared once handled: leaving it would re-open that DM on
+  // every later render, so a user who navigated away could not stay away.
+  const openedDmRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!dmWith || openedDmRef.current === dmWith) return;
+    const existing = rooms.find(
+      (r) => r.type === 'dm' && r.dmPeerUserId === dmWith,
+    );
+    openedDmRef.current = dmWith;
+    const clear = () => {
+      setSearchParams((prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete('dm');
+        return next;
+      }, { replace: true });
+    };
+    if (existing) {
+      handleRoomSelect(existing);
+      clear();
+      return;
+    }
+    // No thread yet — create one. This is the "message this person" path, and
+    // it has to work from a cold start or the sidebar only functions for
+    // people you have already spoken to.
+    void createDM(dmWith).then(clear).catch(() => clear());
+  }, [dmWith, rooms, createDM, handleRoomSelect, setSearchParams]);
 
   return (
     <SocialTabContent
@@ -778,7 +857,7 @@ function SocialRoute(props: {
       userEmail={props.userEmail ?? ''}
       connectionState={props.connectionState}
       idToken={props.idToken}
-      rooms={rooms}
+      rooms={allRooms}
       createRoom={createRoom}
       createDM={createDM}
       createGroupRoom={createGroupRoom}
