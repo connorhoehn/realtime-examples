@@ -14,6 +14,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { PLATFORM_API_URL } from '../utils/platformApi';
 
+/** LVS's own words for where the compose job got to. */
+export type RecordingComposeStatus =
+  | 'queued' | 'running' | 'ok' | 'degraded' | 'failed' | 'skipped';
+
 export interface ChannelRecording {
   recordingId: string;
   startedAt?: string;
@@ -21,8 +25,30 @@ export interface ChannelRecording {
   participantCount?: number;
   participants?: Array<{ userId: string; displayName?: string }>;
   thumbnailUrl?: string;
-  composedUrl?: string;
+  composeStatus?: RecordingComposeStatus;
   playable?: boolean;
+}
+
+/**
+ * Can this row be opened?
+ *
+ * NOT `!!composedUrl`, which is what this used to ask: platform-api never
+ * assigns `composedUrl` (its own source says so), so that test marked every
+ * recording unplayable — the exact opposite of the failure it was written to
+ * prevent, and it would have hidden all ten recordings in this workspace.
+ *
+ * `composeStatus` is the real signal, and the rule splits three ways:
+ *   ok / degraded      → composed; degraded is imperfect, not absent
+ *   queued / running   → not yet, and saying so beats an empty player
+ *   failed / skipped   → never
+ *
+ * An ABSENT status opens. Half the rows here predate the field, the detail
+ * view resolves the true state on selection anyway, and hiding a working
+ * recording is a worse error than opening one that turns out not to be there.
+ */
+export function isRecordingPlayable(status?: RecordingComposeStatus): boolean {
+  if (!status) return true;
+  return status === 'ok' || status === 'degraded';
 }
 
 /**
@@ -80,11 +106,14 @@ export function useChannelRecordings(
               ? (r.participants as Array<{ userId: string; displayName?: string }>)
               : undefined,
             thumbnailUrl: typeof r.thumbnailUrl === 'string' ? r.thumbnailUrl : undefined,
-            composedUrl: typeof r.composedUrl === 'string' ? r.composedUrl : undefined,
-            // Most solo recordings in this stack never compose, and a row that
-            // opens an empty player reads as a broken product. The list says
-            // so instead.
-            playable: typeof r.composedUrl === 'string' && r.composedUrl.length > 0,
+            composeStatus: typeof r.composeStatus === 'string'
+              ? (r.composeStatus as RecordingComposeStatus)
+              : undefined,
+            playable: isRecordingPlayable(
+              typeof r.composeStatus === 'string'
+                ? (r.composeStatus as RecordingComposeStatus)
+                : undefined,
+            ),
           })).filter((r) => r.recordingId),
         );
       } catch {

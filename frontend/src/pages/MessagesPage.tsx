@@ -729,7 +729,19 @@ export function MessagesPage() {
                 if (channel && channel !== activeChannel) handleSelect(channel);
                 jumpToMessage(messageId);
               }}
-              recordings={recordings}
+              recordings={recordings.map((r) => ({
+                ...r,
+                // Same rule as document editors and pinned-by: a displayName
+                // that IS the userId is not a name. Resolve through the
+                // directory, then let the panel fall back to a count rather
+                // than print "dev-grace" where a person belongs.
+                participants: r.participants?.map((pt) => {
+                  const known = peopleById.get(pt.userId)?.displayName;
+                  const stamped =
+                    pt.displayName && pt.displayName !== pt.userId ? pt.displayName : undefined;
+                  return { userId: pt.userId, displayName: known ?? stamped };
+                }),
+              }))}
               onOpenRecording={(recordingId) => navigate(`/social/recordings/${recordingId}`)}
               onJumpToMessage={jumpToMessage}
             >
