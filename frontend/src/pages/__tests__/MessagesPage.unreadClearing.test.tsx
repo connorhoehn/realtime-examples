@@ -22,6 +22,16 @@ vi.mock('../../contexts/NotificationsContext', () => ({
 }));
 vi.mock('@connorhoehn/realtime-modules/client', () => ({
   useGateway: () => ({ send: vi.fn(), onMessage: () => () => {}, connectionState: 'connected' }),
+  // The composer uploads attachments over HTTP before sending. These tests are
+  // about unread counts, so the transport just has to exist.
+  useFileUpload: () => ({
+    upload: vi.fn(async () => ({ transferId: 'transfer-1' })),
+    uploads: [],
+    transfers: [],
+    cancel: vi.fn(),
+    cancelTransfer: vi.fn(),
+    removeCompleted: vi.fn(),
+  }),
 }));
 vi.mock('../../contexts/IdentityContext', () => ({
   useIdentityContext: () => ({

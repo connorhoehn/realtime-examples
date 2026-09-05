@@ -47,6 +47,15 @@ export default defineConfig(() => {
       '@connorhoehn/realtime-modules/adapters/excalidraw',
       // VideoCallPanel imports from lvs-react directly; pre-bundle it too
       // so the CJS exports are wrapped as ESM for the browser.
+      // react-markdown and its chain reach the browser ONLY through
+      // ui-components' dist (MarkdownView / SummaryPanel), and ui-components is
+      // `exclude`d below — so the cold-start scanner never sees them. Several
+      // links in that chain are CJS (`style-to-js` in particular), which the
+      // browser then loads as ESM and throws
+      //   does not provide an export named 'default'
+      // Listing the roots makes the optimizer pull the whole graph as ESM.
+      'react-markdown',
+      'remark-gfm',
       '@connorhoehn/lvs-react',
       '@connorhoehn/lvs-client',
       // Excalidraw is imported ONLY from inside ui-components' lazy

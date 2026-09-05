@@ -22,6 +22,7 @@ import { useIdentityContext } from '../contexts/IdentityContext';
 import { usePeopleDirectory } from '../hooks/usePeopleDirectory';
 import { useConversations } from '../hooks/useConversations';
 import { useChat } from '../hooks/useChat';
+import { RichChatSurface } from '../components/social/RichChatSurface';
 import { dmChatChannelFor, dmChannelMembers } from '../lib/dmChannel';
 import type { ConnectionState } from '../types/gateway';
 
@@ -254,6 +255,23 @@ export function MessagesPage() {
                 onLoadMore={handleLoadMore}
                 hasMore={hasMoreHistory}
                 loadingMore={loadingMore}
+                // Image attachments render as thumbnails; anything else gets
+                // the generic file row. The descriptor already carries a URL,
+                // so there is nothing to resolve — this just hands it over.
+                attachmentSrc={(a) =>
+                  (a as { url?: string; preview?: string }).url
+                  ?? (a as { preview?: string }).preview
+                }
+                // The rich composer replaces ChatPanel's plain one: formatting,
+                // @mentions that notify, `:` emoji, and attachments that upload
+                // over HTTP before the message is sent.
+                composer={
+                  <RichChatSurface
+                    channel={activeChannel ?? ''}
+                    onSend={sendAndRefresh}
+                    placeholder="Write a message…"
+                  />
+                }
               />
             </div>
           </>

@@ -1,0 +1,194 @@
+// frontend/src/components/social/RichChatSurface.tsx
+//
+// The app's binding of ui-components' RichChatComposer to the real transports.
+//
+// The composer is deliberately transport-free: it hands back a ComposedMessage
+// ({ html, text, mentions, files }) and knows nothing about gateways, uploads
+// or channels. This is the piece that gives those four fields somewhere to go,
+// and it is the only place in the app that knows how they map onto the wire.
+//
+// ## The three destinations, and why they are different
+//
+//   text/html  → the chat message body.
+//   mentions   → message `metadata.mentions`. The gateway's
+//                MentionNotifyingChatStore reads exactly this key and turns
+//                each entry into a notification for that user.
+//   files      → NOT the message. They go over HTTP first (the gateway brokers
+//                a presigned PUT; see useFileUpload), and only once they land
+//                does the message get sent, carrying their descriptors in
+//                `metadata.attachments`.
+//
+// ## Why the message waits for the upload
+//
+// The alternative — send the text immediately and let attachments arrive as
+// their own later messages — is what the old drop-to-send behaviour did, and it
+// splits one human act into two conversation entries that can arrive out of
+// order. An attachment is part of a message. So `onSend` awaits the uploads and
+// then sends once, which also means a failed upload never produces a message
+// promising a file that is not there.
+//
+// ## Why metadata rather than new wire fields
+//
+// `metadata` is already persisted and replayed verbatim by DdbChatStore, so
+// attachments and mentions inherit ordering, history and retention from the
+// text they belong to — no second store to reconcile, and no gateway change.
+
+import { useCallback, useMemo, useRef, useState } from 'react';
+import { RichChatComposer, type ComposedMessage } from '@connorhoehn/ui-components/social/rich-composer';
+import { useFileUpload } from '@connorhoehn/realtime-modules/client';
+import { usePeopleDirectory } from '../../hooks/usePeopleDirectory';
+import { useIdentityContext } from '../../contexts/IdentityContext';
+
+export interface RichChatSurfaceProps {
+  /** Chat channel this composer sends into. Also scopes the upload session. */
+  channel: string;
+  /** Sends the message. `extraMetadata` rides the wire verbatim. */
+  onSend: (text: string, extraMetadata?: Record<string, unknown>) => void;
+  disabled?: boolean;
+  placeholder?: string;
+  /**
+   * Capability switches, so a host can ship chat-only. Defaults follow the
+   * conservative rule used across this stack: files and emoji are opted INTO.
+   */
+  allowAttachments?: boolean;
+  allowEmoji?: boolean;
+  allowMentions?: boolean;
+  className?: string;
+  'data-testid'?: string;
+}
+
+/** What one uploaded file looks like inside `metadata.attachments`. */
+export interface ChatAttachmentDescriptor {
+  id: string;
+  name: string;
+  size: number;
+  contentType: string;
+  url: string;
+  width?: number;
+  height?: number;
+  preview?: string;
+}
+
+export function RichChatSurface({
+  channel,
+  onSend,
+  disabled = false,
+  placeholder,
+  allowAttachments = true,
+  allowEmoji = true,
+  allowMentions = true,
+  className,
+  'data-testid': testId = 'rich-chat-surface',
+}: RichChatSurfaceProps) {
+  const people = usePeopleDirectory();
+  const identity = useIdentityContext();
+  const [busy, setBusy] = useState(false);
+
+  // Completions arrive on EVERY participant's client. The sender's own are the
+  // only ones this surface may turn into a message, and `mine` is the hook's
+  // answer to which those are — see CompletedTransfer.mine.
+  const pending = useRef(new Map<string, (a: ChatAttachmentDescriptor) => void>());
+
+  const { upload } = useFileUpload(channel, {
+    displayName: identity.displayName,
+    onComplete: (t) => {
+      if (!t.mine) return;
+      const resolve = pending.current.get(t.transferId);
+      if (!resolve) return;
+      pending.current.delete(t.transferId);
+      resolve({
+        id: t.transferId,
+        name: t.filename,
+        size: t.size,
+        contentType: t.contentType,
+        url: t.downloadUrl,
+        ...(t.width ? { width: t.width } : {}),
+        ...(t.height ? { height: t.height } : {}),
+        ...(t.preview ? { preview: t.preview } : {}),
+      });
+    },
+  });
+
+  const searchPeople = useCallback(
+    (query: string) => {
+      const q = query.trim().toLowerCase();
+      return people
+        .filter((p) => !q || p.displayName.toLowerCase().includes(q))
+        .slice(0, 8)
+        .map((p) => ({
+          id: p.userId,
+          label: p.displayName,
+          avatarUrl: p.avatarUrl,
+          color: p.color,
+          hint: p.online ? 'Online' : p.lastSeenLabel,
+        }));
+    },
+    [people],
+  );
+
+  /** Uploads one file and resolves once the gateway confirms it landed. */
+  const uploadOne = useCallback(
+    async (file: File): Promise<ChatAttachmentDescriptor> => {
+      const state = await upload(file);
+      const transferId = (state as { transferId?: string; id?: string }).transferId
+        ?? (state as { id?: string }).id;
+      if (!transferId) throw new Error('upload returned no transfer id');
+      return new Promise<ChatAttachmentDescriptor>((resolve, reject) => {
+        pending.current.set(transferId, resolve);
+        // A transfer that never completes must not wedge the composer with the
+        // user's text trapped inside it.
+        setTimeout(() => {
+          if (pending.current.delete(transferId)) {
+            reject(new Error(`upload timed out: ${file.name}`));
+          }
+        }, 60_000);
+      });
+    },
+    [upload],
+  );
+
+  const handleSend = useCallback(
+    async (msg: ComposedMessage) => {
+      if (disabled || busy) return;
+      const metadata: Record<string, unknown> = {};
+      if (msg.mentions.length > 0) metadata.mentions = msg.mentions;
+      if (msg.html) metadata.html = msg.html;
+
+      if (msg.files.length === 0) {
+        onSend(msg.text, Object.keys(metadata).length ? metadata : undefined);
+        return;
+      }
+
+      setBusy(true);
+      try {
+        const attachments = await Promise.all(msg.files.map(uploadOne));
+        metadata.attachments = attachments;
+        // Sent once, AFTER the files land — a message promising a file that
+        // failed to upload is worse than a slightly later message.
+        onSend(msg.text, metadata);
+      } finally {
+        setBusy(false);
+      }
+    },
+    [disabled, busy, onSend, uploadOne],
+  );
+
+  const composer = useMemo(
+    () => (
+      <RichChatComposer
+        onSend={(m) => void handleSend(m)}
+        onSearchPeople={allowMentions ? searchPeople : undefined}
+        allowAttachments={allowAttachments}
+        allowEmoji={allowEmoji}
+        disabled={disabled || busy}
+        placeholder={placeholder}
+        data-testid={testId}
+      />
+    ),
+    [handleSend, searchPeople, allowMentions, allowAttachments, allowEmoji, disabled, busy, placeholder, testId],
+  );
+
+  return <div className={className}>{composer}</div>;
+}
+
+export default RichChatSurface;
