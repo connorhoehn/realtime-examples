@@ -138,7 +138,7 @@ describe('MessagesPage — unread clears while the thread is on screen', () => {
 
   it('marks messages that arrive AFTER the thread is open as read', async () => {
     const view = await openThread();
-    await waitFor(() => expect(screen.getByTestId('dm-chat-panel')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId('dm-thread-chat')).toBeInTheDocument());
 
     // Three DMs land while Carol sits in the thread.
     notifications = [chatNotif('a', OPEN), chatNotif('b', OPEN), chatNotif('c', OPEN)];
@@ -151,7 +151,7 @@ describe('MessagesPage — unread clears while the thread is on screen', () => {
 
   it('does not touch unread counts for threads that are NOT open', async () => {
     const view = await openThread();
-    await waitFor(() => expect(screen.getByTestId('dm-chat-panel')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId('dm-thread-chat')).toBeInTheDocument());
 
     notifications = [chatNotif('mine', OPEN), chatNotif('theirs', OTHER)];
     view.rerender(<MemoryRouter><MessagesPage /></MemoryRouter>);

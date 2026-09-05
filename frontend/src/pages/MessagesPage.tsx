@@ -26,17 +26,12 @@ import { useNavigate } from 'react-router';
 import { ChatPanel, ConversationList, QuoteBlock, type ConversationItem } from '@connorhoehn/ui-components';
 import { InviteCandidateList, Modal, ViewportFillRegion } from '@connorhoehn/ui-components';
 import {
-  ChannelHeader,
-  ChannelFilesPanel,
-  ChannelMentionsPanel,
-  ChannelDocumentsPanel,
-  ChannelRecordingsPanel,
-  PinnedMessagesPanel,
-  Tabs,
+  ALL_CONVERSATION_FEATURES as CONVERSATION_FEATURES,
+  ConversationSurface,
   type ChannelFileItem,
   type ChannelMentionItem,
+  type ConversationFeature,
 } from '@connorhoehn/ui-components';
-import { IconButton } from '@connorhoehn/ui-components';
 import { useChannelPins } from '../hooks/useChannelPins';
 import { useChannelRecordings } from '../hooks/useChannelRecordings';
 import { useHangoutDomainOptional } from '../providers/HangoutDomainProvider';
@@ -235,9 +230,7 @@ export function MessagesPage() {
   // Which one you are looking at is per-page, not per-channel: switching
   // conversations while on Files should show that channel's files, not throw
   // you back to the transcript.
-  const [view, setView] = useState<
-    'chat' | 'files' | 'docs' | 'pinned' | 'mentions' | 'recordings'
-  >('chat');
+  const [view, setView] = useState<ConversationFeature>('chat');
 
   const activePeers = useMemo(() => {
     const row = items.find((r) => r.channel === activeChannel);
@@ -333,7 +326,7 @@ export function MessagesPage() {
     window.requestAnimationFrame(() => {
       const escaped = window.CSS?.escape ? window.CSS.escape(messageId) : messageId;
       document
-        .querySelector(`[data-testid="dm-chat-panel"] [data-message-id="${escaped}"]`)
+        .querySelector(`[data-testid="dm-thread-chat"] [data-message-id="${escaped}"]`)
         ?.scrollIntoView({ block: 'center', behavior: 'smooth' });
     });
   }, []);
@@ -454,140 +447,60 @@ export function MessagesPage() {
 
       <section className="flex min-w-0 flex-1 flex-col">
         {activeChannel ? (
-          <>
-            <ChannelHeader
+          <ConversationSurface
+              className="min-h-0 flex-1"
+              data-testid="dm-thread"
               name={activePeers.map((p) => p.displayName).join(', ') || 'Conversation'}
               online={activePeers.some((p) => p.online)}
-              data-testid="dm-thread-title"
-              actions={
-                hangout && callTargets.length > 0 ? (
-                  <>
-                    <IconButton
-                      aria-label={peerCall ? 'Join the call' : 'Start an audio call'}
-                      title={peerCall ? 'Join the call' : 'Audio call'}
-                      data-testid="dm-audio-call"
-                      onClick={() => startCall(true)}
-                    >
-                      📞
-                    </IconButton>
-                    <IconButton
-                      aria-label={peerCall ? 'Join the call with video' : 'Start a video call'}
-                      title={peerCall ? 'Join the call' : 'Video call'}
-                      data-testid="dm-video-call"
-                      variant={peerCall ? 'primary' : 'ghost'}
-                      onClick={() => startCall(false)}
-                    >
-                      🎥
-                    </IconButton>
-                  </>
-                ) : undefined
+              // What this deployment offers. Documents drop out when the app
+              // is mounted without their provider, which is what an embed
+              // shipping chat-plus-calls looks like from here.
+              features={CONVERSATION_FEATURES.filter((f) => f !== 'documents' || !!docsDomain)}
+              view={view}
+              onViewChange={setView}
+              // Calling is offered only when there is somebody to call and a
+              // hangout provider to call them with.
+              onStartCall={hangout && callTargets.length > 0 ? startCall : undefined}
+              callInProgress={!!peerCall}
+              files={files}
+              thumbnailSrc={(a) =>
+                (a as { url?: string; preview?: string }).url
+                ?? (a as { preview?: string }).preview
               }
-              tabs={
-                <Tabs
-                  variant="underline"
-                  size="sm"
-                  aria-label="Views of this conversation"
-                  value={view}
-                  onValueChange={(id) => setView(id as typeof view)}
-                  items={[
-                    { id: 'chat', label: 'Chat' },
-                    // Counts, not dots: "Files" tells you a tab exists,
-                    // "Files 3" tells you whether opening it is worth it.
-                    { id: 'files', label: 'Files', badge: files.length || undefined },
-                    { id: 'pinned', label: 'Pinned', badge: pins.pins.length || undefined },
-                    ...(docsDomain
-                      ? [{
-                          id: 'docs',
-                          label: 'Documents',
-                          badge: channelDocuments.length || undefined,
-                        }]
-                      : []),
-                    { id: 'recordings', label: 'Calls', badge: recordings.length || undefined },
-                    {
-                      id: 'mentions',
-                      label: 'Mentions',
-                      badge: mentions.filter((m) => m.unread).length || undefined,
-                    },
-                  ]}
-                />
+              documents={channelDocuments}
+              onOpenDocument={(documentId) => navigate(`/documents/${documentId}`)}
+              onCreateDocument={
+                docsDomain
+                  ? () =>
+                      docsDomain.createDocument({
+                        title: 'Untitled',
+                        type: 'custom',
+                        shape: 'page',
+                        // The binding is the whole point: a document started
+                        // here has to come back here, not land loose in the
+                        // workspace.
+                        channel: activeChannel ?? undefined,
+                      })
+                  : undefined
               }
-            />
-            {/* `fill` is what stops the list rendering as a 200px sliver in
-                a 900px pane — without it ChatPanel keeps its card default
-                and ~550px sat empty below the composer. */}
-            {view === 'files' && (
-              <ChannelFilesPanel
-                className="min-h-0 flex-1"
-                files={files}
-                thumbnailSrc={(a) =>
-                  (a as { url?: string; preview?: string }).url
-                  ?? (a as { preview?: string }).preview
-                }
-                onJump={(messageId) => { setView('chat'); jumpToMessage(messageId); }}
-              />
-            )}
-            {view === 'pinned' && (
-              <PinnedMessagesPanel
-                className="min-h-0 flex-1"
-                pins={pins.pins.map((p) => ({
-                  ...p,
-                  // The store keys pins by userId, which is what makes them
-                  // attributable; a panel that shows "pinned by dev-bob" has
-                  // leaked the key.
-                  // "you" rather than your own name: the people directory
-                  // does not list the viewer, and "pinned by Bob Martinez"
-                  // reads as somebody else when Bob is the one reading.
-                  pinnedBy: p.pinnedBy === identity.userId
-                    ? 'you'
-                    : peopleById.get(p.pinnedBy)?.displayName ?? p.pinnedBy,
-                }))}
-                onUnpin={(messageId) => { void pins.unpin(messageId); }}
-                onJump={(messageId) => { setView('chat'); jumpToMessage(messageId); }}
-              />
-            )}
-            {view === 'docs' && docsDomain && (
-              <ChannelDocumentsPanel
-                className="min-h-0 flex-1"
-                documents={channelDocuments}
-                onOpen={(documentId) => navigate(`/documents/${documentId}`)}
-                onCreate={() =>
-                  docsDomain.createDocument({
-                    title: 'Untitled',
-                    type: 'custom',
-                    shape: 'page',
-                    // The binding is the whole point: a document started here
-                    // has to come back here, not land loose in the workspace.
-                    channel: activeChannel ?? undefined,
-                  })
-                }
-              />
-            )}
-            {view === 'recordings' && (
-              <ChannelRecordingsPanel
-                className="min-h-0 flex-1"
-                recordings={recordings}
-                onOpen={(recordingId) => navigate(`/social/recordings/${recordingId}`)}
-              />
-            )}
-            {view === 'mentions' && (
-              <ChannelMentionsPanel
-                className="min-h-0 flex-1"
-                mentions={mentions}
-                onJump={(channel, messageId) => {
-                  setView('chat');
-                  if (channel && channel !== activeChannel) handleSelect(channel);
-                  jumpToMessage(messageId);
-                }}
-              />
-            )}
-            <div
-              className="min-h-0 flex-1"
-              data-testid="dm-chat-panel"
-              // Kept MOUNTED behind the other views rather than unmounted:
-              // remounting re-joins the channel, which re-fetches history and
-              // loses the scroll position every time somebody glances at the
-              // file list.
-              hidden={view !== 'chat'}
+              pins={pins.pins.map((p) => ({
+                ...p,
+                // "you" rather than your own name: the people directory does
+                // not list the viewer, and "pinned by Bob Martinez" reads as
+                // somebody else when Bob is the one reading.
+                pinnedBy: p.pinnedBy === identity.userId
+                  ? 'you'
+                  : peopleById.get(p.pinnedBy)?.displayName ?? p.pinnedBy,
+              }))}
+              onUnpin={(messageId) => { void pins.unpin(messageId); }}
+              mentions={mentions}
+              onOpenMention={(channel, messageId) => {
+                if (channel && channel !== activeChannel) handleSelect(channel);
+                jumpToMessage(messageId);
+              }}
+              recordings={recordings}
+              onOpenRecording={(recordingId) => navigate(`/social/recordings/${recordingId}`)}
+              onJumpToMessage={jumpToMessage}
             >
               <ChatPanel
                 fill
@@ -647,8 +560,7 @@ export function MessagesPage() {
                   </div>
                 }
               />
-            </div>
-          </>
+          </ConversationSurface>
         ) : (
           <div
             className="flex h-full flex-col items-center justify-center gap-2 text-text-tertiary"
