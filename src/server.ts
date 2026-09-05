@@ -146,6 +146,11 @@ import { SocialService } from '@connorhoehn/realtime-modules/social';
 // done via the `recordCallAction` callback supplied at the wiring site below.
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { CallService } = require('./realtime-fanout/call/CallService') as { CallService: any };
+// The call ↔ conversation mapping, shared with the frontend rather than
+// reimplemented here — see realtime-modules/call/lobbyChannel.
+const { channelForLobby } = require('@connorhoehn/realtime-modules/call') as {
+    channelForLobby: (lobby: string | null | undefined) => string | null;
+};
 // RoomService: slug-addressed room-occupancy WS service. Separate from
 // CallService — `subscribe`/`subscribe-index` surface, plus a thin
 // membership-ingress hook called from CallService for `room:*` lobbies
@@ -1391,6 +1396,83 @@ class DistributedWebSocketServer {
                         });
                     }
                     : undefined,
+                // A call that happened in a conversation says so in that
+                // conversation — the same rule documents follow via
+                // onDocumentCreated. Before this, a call left NO trace in the
+                // thread: you could not tell from the transcript that one had
+                // happened, who was in it, or how long it took. The
+                // recordings tab answers some of that afterwards; the thread
+                // is where people actually look.
+                //
+                // Posted when the call ENDS, not when it starts. A stored
+                // message is replayed forever, so a "call in progress" row
+                // would still be advertising a call hours after it finished.
+                // Whether a call is live right now is live state, and the
+                // conversation header already owns it (Join vs Call).
+                onCallEnded: async (summary: {
+                    callId: string;
+                    lobbyName: string;
+                    callerId: string;
+                    callerName?: string;
+                    endedAt: number;
+                    durationMs?: number;
+                    participantClientIds: string[];
+                }) => {
+                    const chatService: any = this.services?.get?.('chat');
+                    if (!chatService?.postSystemMessage) return;
+
+                    // One shared rule rather than a second local copy — see
+                    // realtime-modules/call/lobbyChannel. A lobby that maps to
+                    // no channel (an ad-hoc lobby with no conversation behind
+                    // it) has nowhere to post, which is an answer, not an error.
+                    const channel = channelForLobby(summary.lobbyName);
+                    if (!channel) return;
+
+                    // participantClientIds are CONNECTIONS: the same person
+                    // on two tabs is two entries, and a clientId is not a
+                    // person. Resolve to userIds and dedupe, because a card
+                    // showing one person twice is wrong twice over.
+                    const router: any = callMessageRouterRef;
+                    const byUser = new Map<string, { userId: string; displayName?: string }>();
+                    for (const cid of summary.participantClientIds ?? []) {
+                        const userId = typeof router?.getUserIdForClient === 'function'
+                            ? router.getUserIdForClient(cid)
+                            : null;
+                        if (!userId || byUser.has(userId)) continue;
+                        const ctx = router?.localClients?.get?.(cid)?.metadata?.userContext;
+                        byUser.set(userId, {
+                            userId,
+                            displayName: typeof ctx?.displayName === 'string' ? ctx.displayName : undefined,
+                        });
+                    }
+                    const participants = Array.from(byUser.values());
+
+                    const who = summary.callerName || summary.callerId || 'Someone';
+                    try {
+                        await chatService.postSystemMessage(
+                            channel,
+                            `${who} started a call`,
+                            {
+                                // `kind` is what turns the row into a card
+                                // rather than a line of grey text.
+                                kind: 'call',
+                                callId: summary.callId,
+                                lobbyName: summary.lobbyName,
+                                endedAt: new Date(summary.endedAt).toISOString(),
+                                ...(typeof summary.durationMs === 'number'
+                                    ? { durationMs: summary.durationMs }
+                                    : {}),
+                                participants,
+                                displayName: summary.callerName ?? undefined,
+                            },
+                        );
+                    } catch (e: any) {
+                        // Recording a call must never break ending one.
+                        this.logger.warn(
+                            `[call→chat] failed to post call record for ${summary.callId}: ${e?.message ?? e}`,
+                        );
+                    }
+                },
                 recordCallAction: (action: string, targetKind: 'targeted' | 'broadcast') => {
                     // Prom shadow counter (bounded label cardinality enforced
                     // at registration time in src/observability/metrics.ts).

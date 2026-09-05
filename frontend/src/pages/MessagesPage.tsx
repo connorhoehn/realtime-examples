@@ -376,6 +376,32 @@ export function MessagesPage() {
     [docsDomain?.presence, peopleById, identity.userId, identity.displayName],
   );
 
+  // A call record arrives from the gateway carrying userIds — the gateway
+  // knows who was on the call but not what to call them, because display
+  // names live in the people directory this page already has. Same rule as
+  // document editors and pinned-by: never a raw id where a person should be,
+  // and "Someone" rather than a key when we genuinely do not know.
+  const callParticipants = useCallback(
+    (callId: string) => {
+      const record = chat.messages.find(
+        (m) => (m.metadata as { kind?: string; callId?: string } | undefined)?.kind === 'call'
+          && (m.metadata as { callId?: string }).callId === callId,
+      );
+      const raw = (record?.metadata as { participants?: Array<{ userId?: string; displayName?: string }> })
+        ?.participants ?? [];
+      return raw
+        .filter((p): p is { userId: string; displayName?: string } => typeof p.userId === 'string')
+        .map((p) => ({
+          userId: p.userId,
+          displayName:
+            peopleById.get(p.userId)?.displayName
+            ?? (p.userId === identity.userId ? identity.displayName : undefined)
+            ?? p.displayName,
+        }));
+    },
+    [chat.messages, peopleById, identity.userId, identity.displayName],
+  );
+
   // A document is a place you go INTO. Navigating there in place makes the
   // conversation something you have left, with no visible way back beyond the
   // browser button — and the half-written reply goes with it. Opening
@@ -778,6 +804,7 @@ export function MessagesPage() {
                 onJumpToMessage={jumpToMessage}
                 highlightedMessageId={highlighted}
                 documentEditors={documentEditors}
+                callParticipants={callParticipants}
                 onOpenDocument={openDocument}
                 onReply={(m) =>
                   setReplyTo({

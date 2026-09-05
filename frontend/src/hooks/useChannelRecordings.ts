@@ -13,6 +13,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { PLATFORM_API_URL } from '../utils/platformApi';
+import { lobbyForChannel } from '@connorhoehn/realtime-modules/call';
 
 /** LVS's own words for where the compose job got to. */
 export type RecordingComposeStatus =
@@ -63,12 +64,12 @@ export function isRecordingPlayable(status?: RecordingComposeStatus): boolean {
  * Calls tab fetching the whole account's history and labelling it "this
  * conversation".
  */
-export function lobbyForChannel(channel: string | null): string | null {
-  if (!channel) return null;
-  if (channel.startsWith('chat:dm:')) return channel.slice('chat:'.length);
-  if (channel.startsWith('room:')) return channel;
-  return null;
-}
+
+// The lobby ↔ channel rule now lives in realtime-modules, in both
+// directions, because the gateway needs the inverse to post a finished call
+// into its thread and two copies of one rule drift silently. Re-exported here
+// so this module's existing importers are unaffected.
+export { lobbyForChannel };
 
 export function useChannelRecordings(
   channel: string | null,
