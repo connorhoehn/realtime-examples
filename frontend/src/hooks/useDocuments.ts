@@ -25,6 +25,13 @@ export interface DocumentInfo {
   icon: string;
   description?: string;
   activeCallSessionId?: string;
+  /**
+   * The conversation this document was created in, when it was created in
+   * one. Server-persisted (crdt-documents.channel), so it survives a restart
+   * and is the same answer on every node — unlike `icon`, which lives in the
+   * server's per-process wire sidecar.
+   */
+  channel?: string;
 }
 
 export interface DocumentPresenceUser {
@@ -65,6 +72,13 @@ export interface CreateDocumentMeta {
   documentTypeId?: string;
   /** Defaults to `sections` for callers that predate the choice. */
   shape?: DocumentShape;
+  /**
+   * Bind the new document to a conversation. Set by surfaces that create a
+   * document FROM a thread; absent everywhere else, because a document made
+   * from the workspace belongs to no conversation and guessing one would file
+   * it in a thread it was never part of.
+   */
+  channel?: string;
 }
 
 export interface UseDocumentsOptions {

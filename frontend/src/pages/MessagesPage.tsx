@@ -29,6 +29,7 @@ import {
   ChannelHeader,
   ChannelFilesPanel,
   ChannelMentionsPanel,
+  ChannelDocumentsPanel,
   ChannelRecordingsPanel,
   PinnedMessagesPanel,
   Tabs,
@@ -39,6 +40,7 @@ import { IconButton } from '@connorhoehn/ui-components';
 import { useChannelPins } from '../hooks/useChannelPins';
 import { useChannelRecordings } from '../hooks/useChannelRecordings';
 import { useHangoutDomainOptional } from '../providers/HangoutDomainProvider';
+import { useDocumentsDomainOptional } from '../providers/DocumentsDomainProvider';
 import { useGateway } from '@connorhoehn/realtime-modules/client';
 import { useSharedNotifications } from '../contexts/NotificationsContext';
 import type { GatewayMessage } from '../types/gateway';
@@ -233,7 +235,9 @@ export function MessagesPage() {
   // Which one you are looking at is per-page, not per-channel: switching
   // conversations while on Files should show that channel's files, not throw
   // you back to the transcript.
-  const [view, setView] = useState<'chat' | 'files' | 'pinned' | 'mentions' | 'recordings'>('chat');
+  const [view, setView] = useState<
+    'chat' | 'files' | 'docs' | 'pinned' | 'mentions' | 'recordings'
+  >('chat');
 
   const activePeers = useMemo(() => {
     const row = items.find((r) => r.channel === activeChannel);
@@ -244,6 +248,30 @@ export function MessagesPage() {
   // A call that happened in this thread should be findable FROM this thread,
   // not only from a separate top-level page.
   const { recordings } = useChannelRecordings(activeChannel, identity.idToken);
+
+  // ── Documents written in this conversation ───────────────────────────
+  // The gateway now persists the channel a document was created in, and the
+  // document list is already broadcast to every client — so this is a filter
+  // over data the app has, not a second subscription. Documents created from
+  // the workspace carry no channel and correctly appear in no thread.
+  const docsDomain = useDocumentsDomainOptional();
+  const channelDocuments = useMemo(
+    () =>
+      (docsDomain?.documents ?? [])
+        .filter((d) => d.channel && d.channel === activeChannel)
+        .map((d) => ({
+          documentId: d.id,
+          title: d.title,
+          icon: d.icon,
+          // Same rule as pins: the store keys by userId, and a panel that
+          // renders "dev-bob" has leaked the key rather than named a person.
+          createdBy: d.createdBy === identity.userId
+            ? 'you'
+            : peopleById.get(d.createdBy)?.displayName ?? d.createdBy,
+          updatedAt: d.updatedAt,
+        })),
+    [docsDomain?.documents, activeChannel, identity.userId, peopleById],
+  );
 
   // ── Calling the people you are already talking to ────────────────────
   // A conversation and a call are the same conversation. Starting one from
@@ -467,6 +495,13 @@ export function MessagesPage() {
                     // "Files 3" tells you whether opening it is worth it.
                     { id: 'files', label: 'Files', badge: files.length || undefined },
                     { id: 'pinned', label: 'Pinned', badge: pins.pins.length || undefined },
+                    ...(docsDomain
+                      ? [{
+                          id: 'docs',
+                          label: 'Documents',
+                          badge: channelDocuments.length || undefined,
+                        }]
+                      : []),
                     { id: 'recordings', label: 'Calls', badge: recordings.length || undefined },
                     {
                       id: 'mentions',
@@ -508,6 +543,23 @@ export function MessagesPage() {
                 }))}
                 onUnpin={(messageId) => { void pins.unpin(messageId); }}
                 onJump={(messageId) => { setView('chat'); jumpToMessage(messageId); }}
+              />
+            )}
+            {view === 'docs' && docsDomain && (
+              <ChannelDocumentsPanel
+                className="min-h-0 flex-1"
+                documents={channelDocuments}
+                onOpen={(documentId) => navigate(`/documents/${documentId}`)}
+                onCreate={() =>
+                  docsDomain.createDocument({
+                    title: 'Untitled',
+                    type: 'custom',
+                    shape: 'page',
+                    // The binding is the whole point: a document started here
+                    // has to come back here, not land loose in the workspace.
+                    channel: activeChannel ?? undefined,
+                  })
+                }
               />
             )}
             {view === 'recordings' && (

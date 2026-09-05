@@ -276,3 +276,85 @@ describe('DdbMetadataStore.deleteDocument', () => {
         expect(cmd.input.TableName).toBe('meta');
     });
 });
+
+// ---------------------------------------------------------------------------
+// The conversation a document belongs to (channel binding)
+//
+// The binding is only useful if it survives the round trip through DynamoDB.
+// These pin the boundary: written when present, ABSENT rather than empty when
+// not, read back, and filterable.
+// ---------------------------------------------------------------------------
+
+describe('DdbMetadataStore channel binding', () => {
+    const CHANNEL = 'chat:dm:dev-bob:dev-hank';
+
+    const base = (over = {}) => ({
+        documentId: 'doc-1',
+        title: 'RFC',
+        createdAt: 1_700_000_000_000,
+        updatedAt: 1_700_000_000_000,
+        ...over,
+    });
+
+    it('writes the channel when the document has one', async () => {
+        const ddb = makeDdb();
+        const store = new DdbMetadataStore({ ddbClient: ddb, tableName: 'crdt-documents' });
+        await store.putDocument(base({ channel: CHANNEL }));
+        expect(ddb._calls[0].input.Item.channel).toEqual({ S: CHANNEL });
+    });
+
+    // An empty-string attribute reads back as "bound to a channel named ''".
+    it('omits the attribute entirely for an unbound document', async () => {
+        const ddb = makeDdb();
+        const store = new DdbMetadataStore({ ddbClient: ddb, tableName: 'crdt-documents' });
+        await store.putDocument(base());
+        expect(ddb._calls[0].input.Item.channel).toBeUndefined();
+    });
+
+    it('reads the binding back off the row', async () => {
+        const ddb = makeDdb({
+            GetItemCommand: {
+                Item: {
+                    documentId: { S: 'doc-1' },
+                    title: { S: 'RFC' },
+                    channel: { S: CHANNEL },
+                    createdAt: { S: '2026-09-05T08:00:00.000Z' },
+                    updatedAt: { S: '2026-09-05T08:00:00.000Z' },
+                },
+            },
+        });
+        const store = new DdbMetadataStore({ ddbClient: ddb, tableName: 'crdt-documents' });
+        expect((await store.getDocument('doc-1')).channel).toBe(CHANNEL);
+    });
+
+    it('leaves channel undefined for rows written before the binding existed', async () => {
+        const ddb = makeDdb({
+            GetItemCommand: {
+                Item: {
+                    documentId: { S: 'doc-1' },
+                    title: { S: 'RFC' },
+                    createdAt: { S: '2026-09-05T08:00:00.000Z' },
+                    updatedAt: { S: '2026-09-05T08:00:00.000Z' },
+                },
+            },
+        });
+        const store = new DdbMetadataStore({ ddbClient: ddb, tableName: 'crdt-documents' });
+        expect((await store.getDocument('doc-1')).channel).toBeUndefined();
+    });
+
+    it('lists only the documents bound to the asked-for conversation', async () => {
+        const row = (id, channel) => ({
+            documentId: { S: id },
+            title: { S: id },
+            ...(channel ? { channel: { S: channel } } : {}),
+            createdAt: { S: '2026-09-05T08:00:00.000Z' },
+            updatedAt: { S: '2026-09-05T08:00:00.000Z' },
+        });
+        const ddb = makeDdb({
+            ScanCommand: { Items: [row('a', CHANNEL), row('b', 'chat:dm:other'), row('c', null)] },
+        });
+        const store = new DdbMetadataStore({ ddbClient: ddb, tableName: 'crdt-documents' });
+        const docs = await store.listDocuments({ channel: CHANNEL });
+        expect(docs.map((d) => d.documentId)).toEqual(['a']);
+    });
+});

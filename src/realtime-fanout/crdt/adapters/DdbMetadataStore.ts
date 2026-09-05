@@ -70,6 +70,13 @@ export class DdbMetadataStore implements MetadataStore {
         if (meta.description) {
             item.description = { S: meta.description };
         }
+        // The conversation this document belongs to. Written only when there
+        // is one — a document created from the workspace has no channel, and
+        // an empty-string attribute would read as "bound to nothing named
+        // ''" on the way back out.
+        if (meta.channel) {
+            item.channel = { S: meta.channel };
+        }
 
         await this.ddbClient.send(new PutItemCommand({
             TableName: this.tableName,
@@ -89,6 +96,7 @@ export class DdbMetadataStore implements MetadataStore {
     async listDocuments(opts?: {
         ownerId?: string;
         docType?: string;
+        channel?: string;
         limit?: number;
     }): Promise<DocumentMeta[]> {
         // Gateway origin used Scan; preserved here. A non-trivial filter
@@ -103,6 +111,9 @@ export class DdbMetadataStore implements MetadataStore {
         }
         if (opts?.docType !== undefined) {
             docs = docs.filter((d: DocumentMeta) => d.docType === opts.docType);
+        }
+        if (opts?.channel !== undefined) {
+            docs = docs.filter((d: DocumentMeta) => d.channel === opts.channel);
         }
         docs.sort((a: DocumentMeta, b: DocumentMeta) => b.updatedAt - a.updatedAt);
         if (opts?.limit !== undefined && opts.limit >= 0) {
@@ -128,6 +139,7 @@ export class DdbMetadataStore implements MetadataStore {
             description: item.description ? item.description.S : undefined,
             docType: item.type ? item.type.S : 'custom',
             ownerId: item.createdBy ? item.createdBy.S : undefined,
+            channel: item.channel ? item.channel.S : undefined,
             createdAt: new Date(createdAtIso).getTime(),
             updatedAt: new Date(updatedAtIso).getTime(),
         };

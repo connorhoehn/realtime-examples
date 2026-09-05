@@ -29,6 +29,17 @@ export function useDocumentsDomain(): DocumentsDomainValue {
   return ctx;
 }
 
+/**
+ * Same value, null instead of a throw when there is no provider.
+ *
+ * Surfaces that are ALSO shipped without documents — an embedded chat, a test
+ * that mounts one page — need to ask whether documents exist here rather than
+ * assume it. A missing provider should cost the documents tab, not the page.
+ */
+export function useDocumentsDomainOptional(): DocumentsDomainValue | null {
+  return useContext(DocumentsDomainContext);
+}
+
 export function DocumentsDomainProvider({ children }: { children: ReactNode }) {
   const { sendMessage, onMessage, connectionState } = useWebSocketContext();
 
