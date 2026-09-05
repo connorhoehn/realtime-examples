@@ -194,6 +194,9 @@ export function AppLayout(props: AppLayoutProps) {
   );
 }
 
+/** Where the collapsed/open choice is remembered between loads. */
+const SIDEBAR_STORAGE_KEY = 'gw:shell:sidebar';
+
 function AppLayoutInner({
   currentChannel,
   onDisconnect,
@@ -420,7 +423,32 @@ function AppLayoutInner({
   // Collapsible left sidebar — collapsed state shows a 56px icon strip,
   // not a fully-hidden surface (the previous behavior left the main content
   // edge-to-edge with only an overlay hamburger as the entry point).
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  //
+  // Persisted, because a preference the app forgets is not a preference. The
+  // control already existed and worked — it just reset to open on every
+  // reload and every full-bleed route, so collapsing the sidebar was
+  // something you did again and again and it never stayed done.
+  //
+  // Reads are guarded: localStorage throws outright in some contexts (a
+  // private window with site data blocked, a screenshot/thumbnail renderer),
+  // and the shell must still mount there. An unreadable preference is simply
+  // the default.
+  const [sidebarOpen, setSidebarOpen] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(SIDEBAR_STORAGE_KEY) !== 'collapsed';
+    } catch {
+      return true;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(SIDEBAR_STORAGE_KEY, sidebarOpen ? 'open' : 'collapsed');
+    } catch {
+      // Nothing to do: the sidebar still works, it just will not be
+      // remembered. Failing the render over a storage quota would be worse.
+    }
+  }, [sidebarOpen]);
   /**
    * A route has asked for the whole frame (see `AppChromeContext`).
    *
