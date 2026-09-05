@@ -167,6 +167,17 @@ interface ApiRoutesDeps {
     // config isn't registered for the queried name. Optional — absent falls
     // back to the legacy CRD-only behaviour.
     enabledServices?: string[] | null;
+    /**
+     * Is this service actually running on this node?
+     *
+     * ENABLED_SERVICES lists only the WS services an operator can switch off
+     * (chat, presence, cursor, reaction, crdt, subscribe). Call, notification
+     * and file upload are registered unconditionally and appear in NEITHER
+     * that list nor a CRD — so a capability answered from ENABLED_SERVICES
+     * alone reports three working features as absent. The service registry is
+     * the truthful signal; this is the read-only view of it.
+     */
+    hasService?: (name: string) => boolean;
 }
 
 /** A feature-flag store that can enumerate its full flag set. */
@@ -898,6 +909,29 @@ export async function handleActivityDlq(
 //
 // Auth: gated behind requireServiceAuthRawHttp (same as all /api/* routes).
 
+/**
+ * Composite capabilities: a name a PRODUCT asks about, expressed in terms of
+ * the services that have to be running for it to work.
+ *
+ * A conversation surface asks "do you provision documents here?", and the
+ * gateway's honest answer is "is the CRDT service enabled?". Without this
+ * table every such question falls through to `no-config-registered` and the
+ * feature is reported absent on a gateway that is perfectly capable of it —
+ * which is the failure that makes a capability gate worse than no gate.
+ *
+ * Every listed service must be enabled: `conversation.files` needs both the
+ * upload path and somewhere for the file to land.
+ */
+const COMPOSITE_CAPABILITIES: Record<string, readonly string[]> = {
+    'conversation.files': ['chat', 'fileupload'],
+    'conversation.documents': ['crdt'],
+    // Pins are chat state served over HTTP by this gateway; the chat service
+    // is what makes a channel a thing you can pin inside.
+    'conversation.pins': ['chat'],
+    'conversation.mentions': ['chat', 'notification'],
+    'conversation.calls': ['call'],
+};
+
 export async function handleCapabilityQuery(
     req: http.IncomingMessage,
     res: http.ServerResponse,
@@ -929,6 +963,25 @@ export async function handleCapabilityQuery(
                 name,
                 channel: channel ?? null,
                 source: 'enabled-services',
+            });
+            return;
+        }
+        // Composite name: enabled when every service it rests on is.
+        const required = COMPOSITE_CAPABILITIES[name];
+        if (required) {
+            const services = Array.isArray(deps.enabledServices) ? deps.enabledServices : [];
+            const running = (svc: string) =>
+                services.includes(svc) || deps.hasService?.(svc) === true;
+            const missing = required.filter((svc) => !running(svc));
+            writeJson(res, 200, {
+                enabled: missing.length === 0,
+                name,
+                channel: channel ?? null,
+                source: 'composite',
+                // Naming what is missing is the difference between "turn on the
+                // CRDT service" and an operator guessing.
+                ...(missing.length > 0 ? { reason: `requires: ${missing.join(', ')}` } : {}),
+                metadata: { requires: [...required] },
             });
             return;
         }
@@ -1173,10 +1226,18 @@ async function _dispatchApiRouteInner(
     // pass-through can no longer be entered by merely forgetting a secret.
     const guarded = guardServiceAuthRawHttp(onAuthed, {
         allowedServices,
+        // Bound, not copied. `deps.logger` is a class instance whose methods
+        // call `this.shouldLog`, so lifting them onto a literal detaches the
+        // receiver and every call throws. That turned the guard's own
+        // fail-closed path — the one place that explains SERVICE_AUTH_SECRET
+        // is unset — into an opaque 500, so the message a operator needs to
+        // read was the one message that could not be logged.
         logger: {
-            warn: deps.logger.warn ?? (() => {}),
-            error: deps.logger.error ?? (() => {}),
-            ...(deps.logger.info ? { info: deps.logger.info } : {}),
+            warn: deps.logger.warn ? (...args: any[]) => (deps.logger.warn as any)(...args) : () => {},
+            error: deps.logger.error ? (...args: any[]) => (deps.logger.error as any)(...args) : () => {},
+            ...(deps.logger.info
+                ? { info: (...args: any[]) => (deps.logger.info as any)(...args) }
+                : {}),
         },
         readBody: async () => (cachedBody !== null ? cachedBody : ''),
     });

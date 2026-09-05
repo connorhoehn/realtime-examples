@@ -1939,11 +1939,22 @@ class DistributedWebSocketServer {
                         // matching an ENABLED_SERVICES entry when no CRD config
                         // is registered.
                         enabledServices: config.server.enabledServices,
+                        // The registry, not the env list: call, notification
+                        // and fileupload are registered unconditionally and
+                        // appear in ENABLED_SERVICES for nobody.
+                        hasService: (name: string) => !!this.services?.has?.(name),
                         // Redis-backed idempotency cache (built in initializeRedis);
                         // falls back to in-memory when Redis is unavailable.
                         idempotency: this._idempotencyCache ?? createIdempotencyCache(null),
                     }).catch((err: any) => {
-                        this.logger.error('[api-routes] dispatch failed', { error: err && err.message });
+                        // Stack, not just message: this dispatcher fans out to
+                        // every /api/* handler, so "dispatch failed" on its own
+                        // names neither the route nor the line.
+                        this.logger.error('[api-routes] dispatch failed', {
+                            url: req.url,
+                            error: err && err.message,
+                            stack: err && err.stack,
+                        });
                         try {
                             if (!res.headersSent) {
                                 res.writeHead(500, { 'Content-Type': 'application/json' });
