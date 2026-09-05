@@ -16,3 +16,12 @@ export type {
 
 export { DdbConversationsStore } from './DdbConversationsStore';
 export type { DdbConversationsStoreOptions, ConversationRow } from './DdbConversationsStore';
+
+// MentionNotifyingChatStore — turns an @-mention into a notification on the
+// same seam the other chat decorators use. Closes the FOLLOW-UP in
+// notify-route.ts about wiring concrete mention producers.
+export { MentionNotifyingChatStore } from './MentionNotifyingChatStore';
+export type {
+    MentionNotifyingChatStoreOpts,
+    MentionNotifier,
+} from './MentionNotifyingChatStore';

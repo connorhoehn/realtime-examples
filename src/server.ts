@@ -86,6 +86,7 @@ import {
     ChannelAwareChatStore,
     DdbConversationsStore,
     OwnershipGatedChatStore,
+    MentionNotifyingChatStore,
 } from './realtime-fanout/chat/adapters';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const PresenceService = require('./realtime-fanout/presence-service') as any;
@@ -749,8 +750,31 @@ class DistributedWebSocketServer {
             // (early boot, or NullRoomOwnershipService) we fail OPEN — writes
             // proceed, preserving the N=1 contract.
             const chatOwnershipRef = this._roomOwnershipSvcRef;
-            const chatStore = new OwnershipGatedChatStore({
+
+            // @-mention → notification, between the DDB write and the ownership gate.
+            //
+            // INSIDE the ownership gate deliberately: the gate short-circuits
+            // non-owner replicas, so under N>1 exactly one node reaches this
+            // decorator and each mention notifies once. Wrapping the other way round
+            // would fan out once per replica that fielded the frame.
+            //
+            // The notifier resolves at CALL time, not construction time:
+            // NotificationService is registered later in boot than the chat store is
+            // built, so capturing it here would capture undefined.
+            const chatServicesRef = this.services;
+            const mentionAwareChatStore = new MentionNotifyingChatStore({
                 inner: channelAwareChatStore,
+                notifier: {
+                    notifyUser: async (userId: string, input: any) => {
+                        const svc: any = chatServicesRef?.get?.('notification');
+                        if (!svc?.notifyUser) return undefined;
+                        return svc.notifyUser(userId, input);
+                    },
+                },
+                logger: this.logger,
+            });
+            const chatStore = new OwnershipGatedChatStore({
+                inner: mentionAwareChatStore,
                 isLocal: (channelId: string) => {
                     const svc = chatOwnershipRef.current;
                     if (!svc || typeof svc.isEnabled !== 'function' || !svc.isEnabled()) {
