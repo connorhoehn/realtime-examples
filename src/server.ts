@@ -1919,6 +1919,34 @@ class DistributedWebSocketServer {
                 //   GET  /api/activity/:channel/history
                 // matchApiRoute returns null for /api/ paths the dispatcher
                 // doesn't handle — fall through to 404 in that case.
+                // CORS for the browser callers on this family.
+                //
+                // These routes were service-to-service only, so they never
+                // needed it. `useCapabilities` made them browser-facing: the
+                // page is served from the vite origin and the gateway answers
+                // on its own port, so without these headers every capability
+                // query fails — which the capability gate cannot distinguish
+                // from "provisions nothing".
+                const origin = (req.headers && (req.headers.origin || req.headers.Origin)) as string | undefined;
+                if (origin) {
+                    res.setHeader('Access-Control-Allow-Origin', origin);
+                    res.setHeader('Access-Control-Allow-Credentials', 'true');
+                    res.setHeader('Vary', 'Origin');
+                }
+                res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+                res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Service-Auth, X-Signature');
+
+                // Answered BEFORE matchApiRoute, not inside it. A preflight is
+                // an OPTIONS request and the matcher only knows the real verbs,
+                // so matching first 404s every preflight — and it must also
+                // land before the HMAC guard, since a preflight carries no
+                // Authorization header by definition.
+                if ((req.method || '') === 'OPTIONS') {
+                    res.writeHead(204);
+                    res.end();
+                    return;
+                }
+
                 const apiMatch = matchApiRoute(req.method || 'GET', urlPathOnly);
                 if (apiMatch) {
                     dispatchApiRoute(req, res, apiMatch, {
