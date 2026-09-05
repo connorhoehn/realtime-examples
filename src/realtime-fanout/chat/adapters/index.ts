@@ -25,3 +25,9 @@ export type {
     MentionNotifyingChatStoreOpts,
     MentionNotifier,
 } from './MentionNotifyingChatStore';
+
+// DdbPinsStore — pinned messages per channel. A pin is CHANNEL state (set by
+// one person, seen by everyone), which is why it lives here rather than in the
+// message's own metadata.
+export { DdbPinsStore } from './DdbPinsStore';
+export type { DdbPinsStoreOpts, PinnedMessage } from './DdbPinsStore';
