@@ -37,6 +37,9 @@ import { useDocumentActions } from './useDocumentActions';
 import { reportFocusedSection } from '../../lib/captureContext';
 import { useSidebarPanels } from './useSidebarPanels';
 import DocumentHeader from './DocumentHeader';
+// Optional: this page is also mounted in tests with no ToastProvider above it,
+// and a missing provider should cost the toast, not the page.
+import { useToastOptional } from '@connorhoehn/ui-components';
 import { FollowModeBar } from '@connorhoehn/ui-components/doc-editor';
 import VersionHistoryPanel from './VersionHistoryPanel';
 import VideoCallPanel from './VideoCallPanel';
@@ -906,6 +909,10 @@ export default function DocumentEditorPage({
   // running (see DocumentCallAffordance).
   // One derivation, two render sites: the header draws the button, the page
   // body draws the dock. See useDocumentCallAffordance.
+  // Insert-diagram moved off the toolbar into the ⋯ menu; the editor that can
+  // perform it lives in the canvas pane, so the pane hands the action up.
+  const [insertDiagram, setInsertDiagram] = useState<(() => void) | null>(null);
+
   const callAffordance = useDocumentCallAffordance({
     showVideoCall,
     onStartLocal: () => handleStartLocalVideo(),
@@ -1179,6 +1186,21 @@ export default function DocumentEditorPage({
       ? ({ tone: 'success', text: shareSuccess } as const)
       : null;
 
+  // Sharing is a fire-and-forget action whose RESULT lands somewhere you are
+  // not looking — another channel. An inline status next to the button reads
+  // as "Sharing…" and then quietly stops, which is indistinguishable from
+  // nothing having happened. A toast is the one piece of chrome that survives
+  // you looking away, so say it there too.
+  const { toast } = useToastOptional() ?? {};
+  const toastedShareRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!shareStatus) { toastedShareRef.current = null; return; }
+    const key = `${shareStatus.tone}:${shareStatus.text}`;
+    if (toastedShareRef.current === key) return;
+    toastedShareRef.current = key;
+    toast?.(shareStatus.text, { type: shareStatus.tone === 'error' ? 'error' : 'success' });
+  }, [shareStatus, toast]);
+
   const dismissShareStatus = useCallback(() => {
     shareToRoom.clearError();
     setShareSuccess(null);
@@ -1315,6 +1337,11 @@ export default function DocumentEditorPage({
     <div data-testid="document-editor-page" className="flex flex-col h-full">
       {videoPortal}
       <DocumentHeader
+        extraMenuItems={
+          insertDiagram
+            ? [{ id: 'insert-diagram', label: 'Insert diagram', onSelect: insertDiagram }]
+            : undefined
+        }
         // Only a legacy document has anything to offer here; on a canvas the
         // slot would be an empty div costing a gap in the action row.
         formatActionsRef={isCanvas ? undefined : setFormatActionsEl}
@@ -1458,6 +1485,7 @@ export default function DocumentEditorPage({
             // the document, sits next to the text rather than over it, and
             // costs no vertical band above the toolbar.
             gutterLead={<DocumentCallAffordance />}
+            registerInsertDiagram={setInsertDiagram}
           />
         )}
 

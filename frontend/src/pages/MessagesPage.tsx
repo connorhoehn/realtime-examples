@@ -475,7 +475,8 @@ export function MessagesPage() {
         .filter((n) => (n.type as string) === 'mention')
         .map((n) => {
           const payload = (n.payload ?? {}) as {
-            messageId?: string; channel?: string; author?: string; text?: string;
+            messageId?: string; channel?: string; senderUserId?: string;
+            senderName?: string; text?: string;
           };
           const channel = notificationChannel(n) ?? '';
           // A named channel is not a DM, so it has no members to name it by —
@@ -485,8 +486,16 @@ export function MessagesPage() {
             messageId: payload.messageId ?? n.id,
             channel,
             channelLabel: peers.map((id) => peopleById.get(id)?.displayName ?? id).join(', ') || undefined,
-            author: payload.author ?? 'Someone',
-            excerpt: payload.text ?? '',
+            // Name, then directory, then honest fallback. The payload used to
+            // carry neither the name nor the text, which is why every row read
+            // "Someone · general" with nothing quoted.
+            author:
+              payload.senderName
+              ?? (payload.senderUserId ? peopleById.get(payload.senderUserId)?.displayName : undefined)
+              ?? 'Someone',
+            // `body` is the notification's own preview of the message and
+            // predates the payload field, so older notifications still quote.
+            excerpt: payload.text ?? (n as { body?: string }).body ?? '',
             at: (n as { createdAt?: string }).createdAt,
             unread: !n.read,
           };

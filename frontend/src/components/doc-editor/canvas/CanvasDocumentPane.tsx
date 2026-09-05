@@ -35,7 +35,7 @@ import {
   CommentGhostPopover,
   type CanvasUnsupportedForm,
 } from '@connorhoehn/ui-components/doc-editor';
-import { PresenceAvatars, Button } from '@connorhoehn/ui-components';
+import { PresenceAvatars } from '@connorhoehn/ui-components';
 import { DiagramMacro, type DiagramMacroContext } from '@connorhoehn/ui-components/diagram';
 import { useCanvasDocument, CANVAS_BODY_KEY } from '@connorhoehn/realtime-modules/client';
 import {
@@ -105,6 +105,12 @@ export interface CanvasDocumentPaneProps {
   provider: Parameters<typeof CanvasDocumentView>[0]['provider'];
   /** Pinned to the top of the gutter — the document's call dock. */
   gutterLead?: React.ReactNode;
+  /**
+   * Hands the insert-diagram action to whoever draws the menus. The editor
+   * lives in here, so the action cannot be built outside; the alternative was
+   * a permanent toolbar button for something used occasionally.
+   */
+  registerInsertDiagram?: (fn: (() => void) | null) => void;
   user: { name: string; color: string };
   /** False makes the page REALLY read-only — no toolbar, no typing. */
   editable: boolean;
@@ -213,6 +219,7 @@ export default function CanvasDocumentPane({
   armed = false,
   onArm,
   gutterLead,
+  registerInsertDiagram,
 }: CanvasDocumentPaneProps) {
   const canvas = useCanvasDocument({ ydoc });
 
@@ -429,16 +436,6 @@ export default function CanvasDocumentPane({
     [participants],
   );
 
-  const [copied, setCopied] = useState(false);
-  const handleCopyMarkdown = useCallback(() => {
-    // Reads the CRDT, not the editor — the same text an export endpoint would
-    // produce, so what lands on the clipboard is the document, not the view.
-    const markdown = canvas.exportMarkdown();
-    void navigator.clipboard?.writeText(markdown).then(
-      () => { setCopied(true); setTimeout(() => setCopied(false), 2000); },
-      () => { /* clipboard denied — the button simply does not confirm */ },
-    );
-  }, [canvas]);
 
   /**
    * A comment on the current selection.
@@ -470,16 +467,20 @@ export default function CanvasDocumentPane({
     editor.chain().focus().insertDiagram().run();
   }, [editor]);
 
+  useEffect(() => {
+    registerInsertDiagram?.(handleInsertDiagram);
+    return () => registerInsertDiagram?.(null);
+  }, [registerInsertDiagram, handleInsertDiagram]);
+
+  // Insert-diagram and Copy-markdown are gone from this bar.
+  //
+  // Copy markdown duplicated "Export → Markdown", already in the document's ⋯
+  // menu — two controls for one outcome, which is the kind of thing that makes
+  // a toolbar unreadable. Insert diagram is real but occasional, so it moved
+  // into that same menu rather than holding a permanent slot next to the
+  // formatting controls people use constantly.
   const toolbarActions = (
     <>
-      <Button
-        size="sm"
-        variant="ghost"
-        onClick={handleInsertDiagram}
-        data-testid="canvas-insert-diagram"
-      >
-        Insert diagram
-      </Button>
       <PresenceAvatars
         users={presenceUsers}
         size={24}
@@ -493,9 +494,6 @@ export default function CanvasDocumentPane({
         editable={editable}
         onSubmit={handleAnchoredComment}
       />
-      <Button size="sm" variant="ghost" onClick={handleCopyMarkdown} data-testid="canvas-copy-markdown">
-        {copied ? 'Copied' : 'Copy markdown'}
-      </Button>
     </>
   );
 

@@ -135,6 +135,17 @@ export class MentionNotifyingChatStore implements ChatStore {
                             messageId: message.id,
                             channel: message.channel,
                             senderUserId: sender,
+                            // The name and the text, not just the ids.
+                            //
+                            // They existed only inside `title` and `body`,
+                            // which are display strings for a toast — so a
+                            // mentions LIST built from the payload had a
+                            // sender it could not name and a message it could
+                            // not quote, and rendered "Someone · general" with
+                            // no excerpt. A surface should not have to parse
+                            // "X mentioned you" back apart to find X.
+                            senderName: who,
+                            ...(body ? { text: body } : {}),
                         },
                     });
                 } catch (err) {

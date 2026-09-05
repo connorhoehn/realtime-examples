@@ -20,6 +20,12 @@ export interface LifecycleErrorView {
 }
 
 interface DocumentHeaderProps {
+  /**
+   * Extra rows for the ⋯ menu — actions that are real but not frequent enough
+   * to earn a permanent button. The alternative is a toolbar that grows one
+   * control per feature until none of them are findable.
+   */
+  extraMenuItems?: ReadonlyArray<{ id: string; label: string; onSelect: () => void }>;
   meta: DocumentMeta;
   mode: ViewMode;
   onModeChange: (mode: ViewMode) => void;
@@ -329,6 +335,7 @@ export default function DocumentHeader({
   participants,
   onUpdateMeta,
   onExport,
+  extraMenuItems,
   onToggleHistory,
   onToggleVideoCall,
   onToggleVideoHistory,
@@ -681,6 +688,17 @@ export default function DocumentHeader({
                     Past Calls ({pastCallsCount})
                   </button>
                 )}
+                {extraMenuItems?.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    data-testid={`document-header-menu-${item.id}`}
+                    className={DROPDOWN_ITEM_CLASS}
+                    onClick={() => { item.onSelect(); setShowMore(false); }}
+                  >
+                    {item.label}
+                  </button>
+                ))}
                 <div className={DROPDOWN_SEPARATOR_CLASS} />
                 {(['markdown', 'pdf', 'json'] as const).map((fmt) => (
                   <button
