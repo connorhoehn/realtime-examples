@@ -8,13 +8,32 @@
 // derives the deterministic channel and opens it immediately — the
 // thread materializes in the index on the first message.
 //
-// All chrome is ui-components composites (ConversationList,
+// The thread's own header carries the channel's OTHER views — the files
+// shared in it, the messages pinned to it, the times you were named in it.
+// Those are the same conversation seen from a different angle and they belong
+// to the channel, not to some separate corner of the app; putting them on the
+// channel's own bar is what keeps them one place rather than a navigation
+// errand. They sit INLINE on that bar: a row of tabs under a row of identity
+// under the app nav is three horizontal bars before any content.
+//
+// All chrome is ui-components composites (ChannelHeader, Tabs,
+// ConversationList, ChannelFilesPanel, PinnedMessagesPanel, MentionsPanel,
 // InviteCandidateList, ChatPanel, Modal-hosted picker); this page only
 // joins data sources.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChatPanel, ConversationList, QuoteBlock, type ConversationItem } from '@connorhoehn/ui-components';
 import { InviteCandidateList, Modal, ViewportFillRegion } from '@connorhoehn/ui-components';
+import {
+  ChannelHeader,
+  ChannelFilesPanel,
+  ChannelMentionsPanel,
+  PinnedMessagesPanel,
+  Tabs,
+  type ChannelFileItem,
+  type ChannelMentionItem,
+} from '@connorhoehn/ui-components';
+import { useChannelPins } from '../hooks/useChannelPins';
 import { useGateway } from '@connorhoehn/realtime-modules/client';
 import { useSharedNotifications } from '../contexts/NotificationsContext';
 import type { GatewayMessage } from '../types/gateway';
@@ -204,6 +223,86 @@ export function MessagesPage() {
     messageId: string; author: string; text: string; timestamp?: string;
   } | null>(null);
 
+  // ── The channel's other views ────────────────────────────────────────
+  // Which one you are looking at is per-page, not per-channel: switching
+  // conversations while on Files should show that channel's files, not throw
+  // you back to the transcript.
+  const [view, setView] = useState<'chat' | 'files' | 'pinned' | 'mentions'>('chat');
+
+  const pins = useChannelPins(activeChannel, identity.idToken);
+
+  // Jumping to a message is two things, and only one of them is scrolling:
+  // you also have to be told WHICH message you landed on, or arriving in the
+  // middle of a transcript is indistinguishable from having scrolled there
+  // yourself. The highlight is owned here rather than by ChatPanel so the
+  // panel keeps no timer of its own.
+  const [highlighted, setHighlighted] = useState<string | null>(null);
+  const highlightTimer = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (highlightTimer.current) window.clearTimeout(highlightTimer.current);
+  }, []);
+
+  const jumpToMessage = useCallback((messageId: string) => {
+    if (!messageId) return;
+    setHighlighted(messageId);
+    if (highlightTimer.current) window.clearTimeout(highlightTimer.current);
+    highlightTimer.current = window.setTimeout(() => setHighlighted(null), 2000);
+    // Next frame: coming from another view, the transcript is still hidden
+    // when this runs, and a hidden element has no position to scroll to.
+    window.requestAnimationFrame(() => {
+      const escaped = window.CSS?.escape ? window.CSS.escape(messageId) : messageId;
+      document
+        .querySelector(`[data-testid="dm-chat-panel"] [data-message-id="${escaped}"]`)
+        ?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    });
+  }, []);
+
+  // Files are not a second store. Every attachment already rides the message
+  // it arrived on, so the file list is a projection of the transcript —
+  // newest first, which is the order people look for a file in.
+  const files = useMemo<ChannelFileItem[]>(() => {
+    const out: ChannelFileItem[] = [];
+    for (const m of chat.messages) {
+      for (const a of m.attachments ?? []) {
+        out.push({
+          messageId: m.id ?? '',
+          attachment: a,
+          author: m.displayName ?? 'Unknown',
+          sentAt: m.timestamp,
+        });
+      }
+    }
+    return out.reverse();
+  }, [chat.messages]);
+
+  // Mentions come from the notification stream rather than from the
+  // transcript: being named in a channel you have not opened is exactly the
+  // case that matters, and those messages are not loaded here.
+  const mentions = useMemo<ChannelMentionItem[]>(
+    () =>
+      notifications
+        .filter((n) => (n.type as string) === 'mention')
+        .map((n) => {
+          const payload = (n.payload ?? {}) as {
+            messageId?: string; channel?: string; author?: string; text?: string;
+          };
+          const channel = notificationChannel(n) ?? '';
+          // A named channel is not a DM, so it has no members to name it by —
+          // the label falls back to the channel itself.
+          const peers = (dmChannelMembers(channel) ?? []).filter((id) => id !== identity.userId);
+          return {
+            messageId: payload.messageId ?? n.id,
+            channel,
+            channelLabel: peers.map((id) => peopleById.get(id)?.displayName ?? id).join(', ') || undefined,
+            author: payload.author ?? 'Someone',
+            excerpt: payload.text ?? '',
+            at: (n as { createdAt?: string }).createdAt,
+            unread: !n.read,
+          };
+        }),
+    [notifications, identity.userId, peopleById],
+  );
+
   const reactionsForMessage = useCallback(
     (messageId: string) =>
       reactionsFor(messageId).map((r) => ({
@@ -280,17 +379,91 @@ export function MessagesPage() {
       <section className="flex min-w-0 flex-1 flex-col">
         {activeChannel ? (
           <>
-            <header className="border-b border-border bg-surface px-4 py-3">
-              <h2 className="m-0 text-sm font-semibold text-text-primary" data-testid="dm-thread-title">
-                {activePeers.map((p) => p.displayName).join(', ') || 'Conversation'}
-              </h2>
-            </header>
+            <ChannelHeader
+              name={activePeers.map((p) => p.displayName).join(', ') || 'Conversation'}
+              online={activePeers.some((p) => p.online)}
+              data-testid="dm-thread-title"
+              tabs={
+                <Tabs
+                  variant="underline"
+                  size="sm"
+                  aria-label="Views of this conversation"
+                  value={view}
+                  onValueChange={(id) => setView(id as typeof view)}
+                  items={[
+                    { id: 'chat', label: 'Chat' },
+                    // Counts, not dots: "Files" tells you a tab exists,
+                    // "Files 3" tells you whether opening it is worth it.
+                    { id: 'files', label: 'Files', badge: files.length || undefined },
+                    { id: 'pinned', label: 'Pinned', badge: pins.pins.length || undefined },
+                    {
+                      id: 'mentions',
+                      label: 'Mentions',
+                      badge: mentions.filter((m) => m.unread).length || undefined,
+                    },
+                  ]}
+                />
+              }
+            />
             {/* `fill` is what stops the list rendering as a 200px sliver in
                 a 900px pane — without it ChatPanel keeps its card default
                 and ~550px sat empty below the composer. */}
-            <div className="min-h-0 flex-1" data-testid="dm-chat-panel">
+            {view === 'files' && (
+              <ChannelFilesPanel
+                className="min-h-0 flex-1"
+                files={files}
+                thumbnailSrc={(a) =>
+                  (a as { url?: string; preview?: string }).url
+                  ?? (a as { preview?: string }).preview
+                }
+                onJump={(messageId) => { setView('chat'); jumpToMessage(messageId); }}
+              />
+            )}
+            {view === 'pinned' && (
+              <PinnedMessagesPanel
+                className="min-h-0 flex-1"
+                pins={pins.pins.map((p) => ({
+                  ...p,
+                  // The store keys pins by userId, which is what makes them
+                  // attributable; a panel that shows "pinned by dev-bob" has
+                  // leaked the key.
+                  // "you" rather than your own name: the people directory
+                  // does not list the viewer, and "pinned by Bob Martinez"
+                  // reads as somebody else when Bob is the one reading.
+                  pinnedBy: p.pinnedBy === identity.userId
+                    ? 'you'
+                    : peopleById.get(p.pinnedBy)?.displayName ?? p.pinnedBy,
+                }))}
+                onUnpin={(messageId) => { void pins.unpin(messageId); }}
+                onJump={(messageId) => { setView('chat'); jumpToMessage(messageId); }}
+              />
+            )}
+            {view === 'mentions' && (
+              <ChannelMentionsPanel
+                className="min-h-0 flex-1"
+                mentions={mentions}
+                onJump={(channel, messageId) => {
+                  setView('chat');
+                  if (channel && channel !== activeChannel) handleSelect(channel);
+                  jumpToMessage(messageId);
+                }}
+              />
+            )}
+            <div
+              className="min-h-0 flex-1"
+              data-testid="dm-chat-panel"
+              // Kept MOUNTED behind the other views rather than unmounted:
+              // remounting re-joins the channel, which re-fetches history and
+              // loses the scroll position every time somebody glances at the
+              // file list.
+              hidden={view !== 'chat'}
+            >
               <ChatPanel
                 fill
+                // ChannelHeader already names the conversation; the panel's
+                // own "Chat (n)" heading would be the second title on the
+                // same pane.
+                showHeader={false}
                 messages={chat.messages}
                 onSend={sendAndRefresh}
                 onLoadMore={handleLoadMore}
@@ -309,6 +482,19 @@ export function MessagesPage() {
                 currentUserId={identity.userId}
                 reactionsFor={reactionsForMessage}
                 onToggleReaction={toggleReaction}
+                pinnedMessageIds={pins.pinnedIds}
+                onTogglePin={(m) => {
+                  const messageId = m.id ?? '';
+                  if (!messageId) return;
+                  if (pins.pinnedIds.has(messageId)) void pins.unpin(messageId);
+                  else void pins.pin({
+                    messageId,
+                    text: m.content,
+                    author: m.displayName ?? 'Unknown',
+                  });
+                }}
+                onJumpToMessage={jumpToMessage}
+                highlightedMessageId={highlighted}
                 onReply={(m) =>
                   setReplyTo({
                     messageId: m.id ?? '',

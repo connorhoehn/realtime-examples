@@ -67,8 +67,15 @@ export interface ChatMessage {
   timestamp: string;  // ISO string from server
   displayName?: string;
   avatarUrl?: string; // optional sender avatar URL, surfaced via metadata
-  /** Rich body from the composer (sanitized at render, never trusted). */
-  metadata?: { html?: string };
+  /**
+   * Sender-authored extras that ride the wire verbatim:
+   *   html    — how the message was written (sanitized at render, never trusted)
+   *   replyTo — the message this one answers, so a quote survives history
+   */
+  metadata?: {
+    html?: string;
+    replyTo?: { messageId: string; author: string; text: string; timestamp?: string };
+  };
   /**
    * Files shared with (or instead of) the text.
    *
@@ -126,6 +133,7 @@ function toChatMessage(m: LibraryChatMessage): ChatMessage {
     avatarUrl?: unknown;
     attachments?: unknown;
     html?: unknown;
+    replyTo?: unknown;
   };
   // Attachments arrive as whatever the sender put in metadata, so treat them
   // as untrusted: keep only entries that structurally look like one. A junk
@@ -151,9 +159,25 @@ function toChatMessage(m: LibraryChatMessage): ChatMessage {
     // The composer's rich body, forwarded under `metadata` so ChatPanel can
     // render links, bold runs and mention chips. Flattening it onto the message
     // would lose the distinction between "the text" and "how it was written".
-    ...(typeof meta.html === 'string' && meta.html
-      ? { metadata: { html: meta.html } }
-      : {}),
+    // `html` is how it was written; `replyTo` is what it answers. Both ride
+    // metadata, which DdbChatStore persists and replays verbatim, so a reply
+    // keeps its quote through history and a reload.
+    ...(() => {
+      const out: Record<string, unknown> = {};
+      if (typeof meta.html === 'string' && meta.html) out.html = meta.html;
+      const rt = meta.replyTo as { messageId?: unknown; author?: unknown; text?: unknown } | undefined;
+      if (rt && typeof rt === 'object' && typeof rt.messageId === 'string' && rt.messageId) {
+        out.replyTo = {
+          messageId: rt.messageId,
+          author: typeof rt.author === 'string' ? rt.author : 'Unknown',
+          text: typeof rt.text === 'string' ? rt.text : '',
+          ...(typeof (rt as { timestamp?: unknown }).timestamp === 'string'
+            ? { timestamp: (rt as { timestamp: string }).timestamp }
+            : {}),
+        };
+      }
+      return Object.keys(out).length > 0 ? { metadata: out as ChatMessage['metadata'] } : {};
+    })(),
   };
 }
 
