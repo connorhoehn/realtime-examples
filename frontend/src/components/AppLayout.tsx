@@ -624,8 +624,12 @@ function AppLayoutInner({
               // was a no-op from that page — the user clicked a name and
               // nothing happened. The route opens (or creates) the DM named
               // by `?dm=`.
-              onOpenConversation={(userId) =>
-                navigate(`/social/chat?dm=${encodeURIComponent(userId)}`)
+              onOpenConversation={(id, kind) =>
+                navigate(
+                  kind === 'channel'
+                    ? `/social/chat?channel=${encodeURIComponent(id)}`
+                    : `/social/chat?dm=${encodeURIComponent(id)}`,
+                )
               }
               presenceUsers={presenceUsers}
               currentClientId={currentClientId ?? ''}

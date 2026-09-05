@@ -42,7 +42,12 @@ export interface CollapsibleSidebarProps {
    * Opens a conversation with this person. Absent leaves the rows inert rather
    * than pretending to navigate somewhere.
    */
-  onOpenConversation?: (userId: string) => void;
+  /**
+   * Open a conversation. The KIND is load-bearing: this list holds channels
+   * and people, and routing a channel as if its name were a userId opened a
+   * DM with nobody. The caller decides where each goes.
+   */
+  onOpenConversation?: (id: string, kind: 'dm' | 'channel') => void;
 
   // Channels / presence
   presenceUsers: PresenceUser[];
@@ -389,8 +394,8 @@ export function CollapsibleSidebar({
           items={sidebarConversations}
           activeChannel={currentChannel}
           onSelect={(id) => {
-            if (id === currentChannel) return;
-            onOpenConversation?.(id);
+            const row = sidebarConversations.find((r) => r.channel === id);
+            onOpenConversation?.(id, row?.kind === 'channel' ? 'channel' : 'dm');
           }}
           emptyLabel="Nobody here yet"
           data-testid="sidebar-conversations"

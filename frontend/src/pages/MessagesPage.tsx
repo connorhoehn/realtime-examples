@@ -22,7 +22,7 @@
 // joins data sources.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router';
+import { useNavigate, useSearchParams } from 'react-router';
 import { ChatPanel, ConversationList, QuoteBlock, type ConversationItem } from '@connorhoehn/ui-components';
 import { InviteCandidateList, Modal, ViewportFillRegion } from '@connorhoehn/ui-components';
 import {
@@ -89,8 +89,14 @@ export function MessagesPage() {
   const { conversations, refresh } = useConversations(identity.idToken);
   const { notifications, markAsRead } = useSharedNotifications();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const [activeChannel, setActiveChannel] = useState<string | null>(null);
+  // Named channels this page knows about. A channel is not a DM and has no
+  // row in the DM index, so without this the conversation surface — pins,
+  // files, documents, calls and all — was reachable for people and not for
+  // channels.
+  const [namedChannels, setNamedChannels] = useState<string[]>([]);
   const [pickerOpen, setPickerOpen] = useState(false);
 
   const peopleById = useMemo(() => {
@@ -132,14 +138,23 @@ export function MessagesPage() {
       lastMessageAt: at,
       unreadCount: unreadByChannel.get(channel) ?? 0,
     });
-    const rows = conversations.map((c) =>
-      toItem(c.channel, c.peers, c.lastMessagePreview, c.lastMessageAt));
+    const rows: ConversationItem[] = namedChannels.map((channel) => ({
+      channel,
+      kind: 'channel' as const,
+      // A channel is not the sum of its members: #general does not want forty
+      // stacked avatars, and its identity survives everyone leaving.
+      name: channel,
+      peers: [],
+      unreadCount: unreadByChannel.get(channel) ?? 0,
+    }));
+    rows.push(...conversations.map((c) =>
+      toItem(c.channel, c.peers, c.lastMessagePreview, c.lastMessageAt)));
     if (activeChannel && !rows.some((r) => r.channel === activeChannel)) {
       const members = dmChannelMembers(activeChannel) ?? [];
       rows.unshift(toItem(activeChannel, members));
     }
     return rows;
-  }, [conversations, activeChannel, peopleById, unreadByChannel, identity.userId]);
+  }, [conversations, namedChannels, activeChannel, peopleById, unreadByChannel, identity.userId]);
 
   // Live chat on the selected channel via the app adapter (join +
   // history + reconnect re-join + sender metadata).
@@ -158,6 +173,47 @@ export function MessagesPage() {
   const handleSelect = useCallback((channel: string) => {
     setActiveChannel(channel);
   }, []);
+
+  // ── Opening a conversation from outside this page ────────────────────
+  //
+  // The shell sidebar lives outside this route and cannot reach its state, so
+  // what to open travels in the URL — which also makes a conversation
+  // linkable, something a click handler never is.
+  //
+  //   ?dm=<userId>   → the DM with that person, created if it does not exist
+  //   ?channel=<id>  → a named channel
+  //
+  // Both were being set and NEITHER was read: clicking a name in the sidebar
+  // changed the URL and opened nothing, and clicking a channel did not even
+  // do that. The param is cleared once handled, or navigating away would be
+  // undone on the next render.
+  const openedParamRef = useRef<string | null>(null);
+  useEffect(() => {
+    const dm = searchParams.get('dm');
+    const named = searchParams.get('channel');
+    const wanted = dm ? `dm:${dm}` : named ? `ch:${named}` : null;
+    if (!wanted || openedParamRef.current === wanted) return;
+    openedParamRef.current = wanted;
+
+    const clear = () => setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.delete('dm');
+      next.delete('channel');
+      return next;
+    }, { replace: true });
+
+    if (named) {
+      setNamedChannels((prev) => (prev.includes(named) ? prev : [...prev, named]));
+      handleSelect(named);
+      clear();
+      return;
+    }
+    // A DM channel is derived from the two ids, so "message this person" works
+    // from a cold start rather than only for people you have already met.
+    void dmChatChannelFor([identity.userId, dm!])
+      .then((channel) => { handleSelect(channel); })
+      .finally(clear);
+  }, [searchParams, setSearchParams, identity.userId, handleSelect]);
 
   // Clear on VIEW, not on select and not on unmount.
   //
@@ -469,7 +525,12 @@ export function MessagesPage() {
           <WrappedConversationSurface
               className="min-h-0 flex-1"
               data-testid="dm-thread"
-              name={activePeers.map((p) => p.displayName).join(', ') || 'Conversation'}
+              name={
+                activePeers.map((p) => p.displayName).join(', ')
+                || (activeChannel && namedChannels.includes(activeChannel)
+                  ? `#${activeChannel}`
+                  : 'Conversation')
+              }
               online={activePeers.some((p) => p.online)}
               declare={declaredFeatures}
               capabilities={caps.enabled}
