@@ -37,6 +37,7 @@ import {
 import {
   WrappedConversationSurface,
   capabilityNamesFor,
+  conversationFeaturesFor,
 } from '@connorhoehn/ui-components/integrations/realtime-modules';
 import { useChannelRecordings } from '../hooks/useChannelRecordings';
 import { useHangoutDomainOptional } from '../providers/HangoutDomainProvider';
@@ -426,14 +427,12 @@ export function MessagesPage() {
   // looks like from here. The gateway says what it PROVISIONS, per channel,
   // and the surface renders the intersection.
   const declaredFeatures = useMemo(
-    () =>
-      CONVERSATION_FEATURES
-        // Mentions are a SHELF destination, not a view of one channel: they
-        // span every conversation, so a per-channel tab for them claimed a
-        // scope it did not have.
-        .filter((f) => f !== 'mentions')
-        .filter((f) => f !== 'documents' || !!docsDomain),
-    [docsDomain],
+    () => conversationFeaturesFor({
+      channel: activeChannel,
+      hasDocuments: !!docsDomain,
+      from: CONVERSATION_FEATURES,
+    }),
+    [docsDomain, activeChannel],
   );
   const capabilityNames = useMemo(
     () => capabilityNamesFor(declaredFeatures),
@@ -500,6 +499,19 @@ export function MessagesPage() {
     return null;
   }, [activePeers, hangout]);
 
+  // A `room:` conversation is a PLACE, not a set of people: you enter it
+  // rather than ringing anyone, so it has no call targets and the ring path
+  // below refuses it. #asdf shows nine recorded calls in its Calls tab and
+  // offers no way to start a tenth from the conversation — a real gap, and
+  // the wiring for it is ready (`hangout.joinRoomBySlug`).
+  //
+  // NOT enabled yet, because entering a room does not currently render any
+  // call UI. Verified 2026-09-05: the room join and the video-session join
+  // both return 200 and LVS creates the session, but no widget ever mounts
+  // (`data-testid="hangout-overlay"` never appears across 10s of polling)
+  // while a DM audio call in the same browser renders fine. A button that
+  // starts a live media session with nothing on screen is worse than no
+  // button, so this stays off until the room widget renders.
   const startCall = useCallback((audioOnly: boolean) => {
     if (!hangout || callTargets.length === 0) return;
     if (peerCall) {

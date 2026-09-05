@@ -118,6 +118,15 @@ export interface HangoutDomainValue {
     targets: Array<{ userId: string; displayName: string }>,
     audioOnly?: boolean,
   ) => void;
+  /**
+   * Enter a room's hangout by slug.
+   *
+   * A room call is not a ring: nobody is invited, you join a place. That
+   * needs a platform-api round-trip for a participantId, which is why this
+   * is a domain function rather than something a page can assemble from
+   * openHangout alone.
+   */
+  joinRoomBySlug: (slug: string) => void;
   /** "What session am I in, right now?" — see contexts/activeSession.ts.
    *  Pure derivation over the state above; pages read it instead of
    *  keeping their own call booleans. */
@@ -242,6 +251,80 @@ export function HangoutDomainProvider({ children }: { children: ReactNode }) {
   // RoomsPage navigates here via `/?joinRoom=<slug>` so the user lands
   // back in the main app shell. joinedSlugRef guards against re-entry
   // on re-renders / token refreshes.
+  /**
+   * Join a room by slug and open its hangout.
+   *
+   * Extracted from the `?joinRoom=` deep-link effect so it is reachable from
+   * anywhere a room can be entered — the deep link, and the conversation
+   * surface for a `room:` conversation, which could previously SEE a room's
+   * past calls and had no way to start another.
+   *
+   * The platform-api round-trip is the part that cannot be skipped: a room
+   * call needs a participantId, which is what distinguishes joining a room
+   * from ringing a person.
+   */
+  const joinRoomBySlug = useCallback(
+    (slug: string, source: 'deep-link' | 'conversation' = 'conversation') => {
+      if (!idToken || !slug) return;
+      void apiJoinRoom(
+        { baseUrl: PLATFORM_API_URL, getAuthToken: () => idToken },
+        slug,
+      )
+        .then((result) => {
+          // NOTE: result.token + result.sessionId are intentionally dropped.
+          // HangoutOverlay re-mints via useVideoCall.startCall against the
+          // same lobby — LVS keys by lobbyName so we converge on the same
+          // channel. Threading the token through would skip a round-trip
+          // but requires extending useVideoCall to accept pre-minted
+          // creds — separate follow-up.
+          openHangout(
+            `room:${slug}`,
+            [],
+            [],
+            result.room.settings.audioOnly,
+            true /* isJoiner — no invite ring for room joins */,
+            'room',
+            result.participantId,
+          );
+        })
+        .catch((err) => {
+          // Surface the failure. Prior to 2026-06-05 this was a silent
+          // console.warn, which left users on a share URL pasted to a
+          // never-created room with no feedback at all — the hangout
+          // overlay just never opened. The 404 / 410 cases are by far
+          // the most common (room slug doesn't exist, room archived),
+          // so we split them out with actionable copy.
+          if (err instanceof RoomApiError) {
+            if (err.status === 404) {
+              toast(
+                `That room link isn't valid anymore — the host may not have created it yet, or the room has been deleted.`,
+                { type: 'error', durationMs: 8000 },
+              );
+            } else if (err.status === 410) {
+              toast(`That room has been archived — ask the host to create a new one.`, {
+                type: 'error',
+                durationMs: 8000,
+              });
+            } else if (err.status === 401 || err.status === 403) {
+              toast(`You don't have access to that room.`, { type: 'error', durationMs: 6000 });
+            } else {
+              toast(`Couldn't join the room (HTTP ${err.status}). Try again in a moment.`, {
+                type: 'error',
+                durationMs: 6000,
+              });
+            }
+          } else {
+            toast(`Couldn't reach the room service. Check your network and try again.`, {
+              type: 'error',
+              durationMs: 6000,
+            });
+          }
+          console.warn(`[hangout-rooms] joinRoom (${source}) failed`, err);
+        });
+    },
+    [idToken, openHangout, toast],
+  );
+
   const joinedSlugRef = useRef<string | null>(null);
   useEffect(() => {
     if (!idToken) return;
@@ -251,61 +334,7 @@ export function HangoutDomainProvider({ children }: { children: ReactNode }) {
     joinedSlugRef.current = slug;
     // Clear the param so a refresh doesn't re-trigger the join.
     history.replaceState(null, '', '/');
-    void apiJoinRoom(
-      { baseUrl: PLATFORM_API_URL, getAuthToken: () => idToken },
-      slug,
-    )
-      .then((result) => {
-        // NOTE: result.token + result.sessionId are intentionally dropped.
-        // HangoutOverlay re-mints via useVideoCall.startCall against the
-        // same lobby — LVS keys by lobbyName so we converge on the same
-        // channel. Threading the token through would skip a round-trip
-        // but requires extending useVideoCall to accept pre-minted
-        // creds — separate follow-up.
-        openHangout(
-          `room:${slug}`,
-          [],
-          [],
-          result.room.settings.audioOnly,
-          true /* isJoiner — no invite ring for room joins */,
-          'room',
-          result.participantId,
-        );
-      })
-      .catch((err) => {
-        // Surface the failure. Prior to 2026-06-05 this was a silent
-        // console.warn, which left users on a share URL pasted to a
-        // never-created room with no feedback at all — the hangout
-        // overlay just never opened. The 404 / 410 cases are by far
-        // the most common (room slug doesn't exist, room archived),
-        // so we split them out with actionable copy.
-        if (err instanceof RoomApiError) {
-          if (err.status === 404) {
-            toast(
-              `That room link isn't valid anymore — the host may not have created it yet, or the room has been deleted.`,
-              { type: 'error', durationMs: 8000 },
-            );
-          } else if (err.status === 410) {
-            toast(`That room has been archived — ask the host to create a new one.`, {
-              type: 'error',
-              durationMs: 8000,
-            });
-          } else if (err.status === 401 || err.status === 403) {
-            toast(`You don't have access to that room.`, { type: 'error', durationMs: 6000 });
-          } else {
-            toast(`Couldn't join the room (HTTP ${err.status}). Try again in a moment.`, {
-              type: 'error',
-              durationMs: 6000,
-            });
-          }
-        } else {
-          toast(`Couldn't reach the room service. Check your network and try again.`, {
-            type: 'error',
-            durationMs: 6000,
-          });
-        }
-        console.warn('[hangout-rooms] joinRoom (deep-link) failed', err);
-      });
+    joinRoomBySlug(slug, 'deep-link');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [idToken]);
 
@@ -794,6 +823,7 @@ export function HangoutDomainProvider({ children }: { children: ReactNode }) {
     joinHangoutRoom,
     callUser,
     callUsers,
+    joinRoomBySlug,
     activeSession,
     dockTargets: dockTargetList,
     registerDockTarget,
@@ -810,6 +840,7 @@ export function HangoutDomainProvider({ children }: { children: ReactNode }) {
     joinHangoutRoom,
     callUser,
     callUsers,
+    joinRoomBySlug,
     activeSession,
     dockTargetList,
     registerDockTarget,
