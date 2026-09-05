@@ -62,6 +62,8 @@ export interface ChatAttachment {
 
 export interface ChatMessage {
   id?: string;        // server-assigned message ID for deduplication
+  /** Authenticated sender. Survives reconnects; `clientId` does not. */
+  userId?: string;
   clientId: string;
   content: string;
   timestamp: string;  // ISO string from server
@@ -166,6 +168,12 @@ function toChatMessage(m: LibraryChatMessage): ChatMessage {
   return {
     id: m.id,
     clientId: m.clientId,
+    // Carried through so the thread can tell your messages from everyone
+    // else's. The gateway stamps it from the connection's authenticated
+    // context; clientId cannot answer that question across a reconnect.
+    ...(typeof (m as { userId?: unknown }).userId === 'string'
+      ? { userId: (m as { userId: string }).userId }
+      : {}),
     content: m.message,
     timestamp: m.timestamp,
     displayName: typeof meta.displayName === 'string' ? meta.displayName : undefined,
