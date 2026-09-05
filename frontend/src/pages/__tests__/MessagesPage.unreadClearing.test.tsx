@@ -10,6 +10,9 @@
 // Counting was never the bug (it was accurate and survived reload); clearing
 // was. These tests pin the CLEARING rule.
 
+// The page opens a recording by route, so it needs a Router. The library
+// panels it composes stay router-free — the routing lives in the app.
+import { MemoryRouter } from 'react-router';
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
@@ -127,7 +130,7 @@ describe('MessagesPage — unread clears while the thread is on screen', () => {
   afterEach(() => { vi.useRealTimers(); });
 
   async function openThread() {
-    const view = render(<MessagesPage />);
+    const view = render(<MemoryRouter><MessagesPage /></MemoryRouter>);
     const row = (await screen.findAllByTestId('conversation-row'))[0];
     fireEvent.click(row);
     return view;
@@ -139,7 +142,7 @@ describe('MessagesPage — unread clears while the thread is on screen', () => {
 
     // Three DMs land while Carol sits in the thread.
     notifications = [chatNotif('a', OPEN), chatNotif('b', OPEN), chatNotif('c', OPEN)];
-    view.rerender(<MessagesPage />);
+    view.rerender(<MemoryRouter><MessagesPage /></MemoryRouter>);
 
     await waitFor(() => {
       expect(markAsRead.mock.calls.map((c) => c[0])).toEqual(['a', 'b', 'c']);
@@ -151,7 +154,7 @@ describe('MessagesPage — unread clears while the thread is on screen', () => {
     await waitFor(() => expect(screen.getByTestId('dm-chat-panel')).toBeInTheDocument());
 
     notifications = [chatNotif('mine', OPEN), chatNotif('theirs', OTHER)];
-    view.rerender(<MessagesPage />);
+    view.rerender(<MemoryRouter><MessagesPage /></MemoryRouter>);
 
     await waitFor(() => expect(markAsRead).toHaveBeenCalledWith('mine'));
     expect(markAsRead).not.toHaveBeenCalledWith('theirs');
@@ -165,7 +168,7 @@ describe('MessagesPage — unread clears while the thread is on screen', () => {
 
   it('clears nothing before a thread is opened', () => {
     notifications = [chatNotif('a', OPEN), chatNotif('b', OTHER)];
-    render(<MessagesPage />);
+    render(<MemoryRouter><MessagesPage /></MemoryRouter>);
     expect(markAsRead).not.toHaveBeenCalled();
   });
 });

@@ -22,12 +22,14 @@
 // joins data sources.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router';
 import { ChatPanel, ConversationList, QuoteBlock, type ConversationItem } from '@connorhoehn/ui-components';
 import { InviteCandidateList, Modal, ViewportFillRegion } from '@connorhoehn/ui-components';
 import {
   ChannelHeader,
   ChannelFilesPanel,
   ChannelMentionsPanel,
+  ChannelRecordingsPanel,
   PinnedMessagesPanel,
   Tabs,
   type ChannelFileItem,
@@ -35,6 +37,7 @@ import {
 } from '@connorhoehn/ui-components';
 import { IconButton } from '@connorhoehn/ui-components';
 import { useChannelPins } from '../hooks/useChannelPins';
+import { useChannelRecordings } from '../hooks/useChannelRecordings';
 import { useHangoutDomainOptional } from '../providers/HangoutDomainProvider';
 import { useGateway } from '@connorhoehn/realtime-modules/client';
 import { useSharedNotifications } from '../contexts/NotificationsContext';
@@ -86,6 +89,7 @@ export function MessagesPage() {
   const people = usePeopleDirectory();
   const { conversations, refresh } = useConversations(identity.idToken);
   const { notifications, markAsRead } = useSharedNotifications();
+  const navigate = useNavigate();
 
   const [activeChannel, setActiveChannel] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -229,7 +233,7 @@ export function MessagesPage() {
   // Which one you are looking at is per-page, not per-channel: switching
   // conversations while on Files should show that channel's files, not throw
   // you back to the transcript.
-  const [view, setView] = useState<'chat' | 'files' | 'pinned' | 'mentions'>('chat');
+  const [view, setView] = useState<'chat' | 'files' | 'pinned' | 'mentions' | 'recordings'>('chat');
 
   const activePeers = useMemo(() => {
     const row = items.find((r) => r.channel === activeChannel);
@@ -237,6 +241,9 @@ export function MessagesPage() {
   }, [items, activeChannel]);
 
   const pins = useChannelPins(activeChannel, identity.idToken);
+  // A call that happened in this thread should be findable FROM this thread,
+  // not only from a separate top-level page.
+  const { recordings } = useChannelRecordings(activeChannel, identity.idToken);
 
   // ── Calling the people you are already talking to ────────────────────
   // A conversation and a call are the same conversation. Starting one from
@@ -460,6 +467,7 @@ export function MessagesPage() {
                     // "Files 3" tells you whether opening it is worth it.
                     { id: 'files', label: 'Files', badge: files.length || undefined },
                     { id: 'pinned', label: 'Pinned', badge: pins.pins.length || undefined },
+                    { id: 'recordings', label: 'Calls', badge: recordings.length || undefined },
                     {
                       id: 'mentions',
                       label: 'Mentions',
@@ -500,6 +508,13 @@ export function MessagesPage() {
                 }))}
                 onUnpin={(messageId) => { void pins.unpin(messageId); }}
                 onJump={(messageId) => { setView('chat'); jumpToMessage(messageId); }}
+              />
+            )}
+            {view === 'recordings' && (
+              <ChannelRecordingsPanel
+                className="min-h-0 flex-1"
+                recordings={recordings}
+                onOpen={(recordingId) => navigate(`/social/recordings/${recordingId}`)}
               />
             )}
             {view === 'mentions' && (
