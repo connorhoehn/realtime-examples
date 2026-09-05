@@ -25,10 +25,23 @@ export interface ChannelRecording {
   playable?: boolean;
 }
 
-/** The call lobby a chat channel's calls run in, or null when it has none. */
+/**
+ * The call lobby a chat channel's calls run in, or null when it has none.
+ *
+ *   `chat:dm:a:b` → `dm:a:b`   the DM's ring lobby, the same string minus the
+ *                              `chat:` prefix
+ *   `room:standup` → itself    a room's chat channel IS its lobby; one name
+ *                              for one place
+ *
+ * Anything else has no lobby of its own, and returning null is what stops the
+ * Calls tab fetching the whole account's history and labelling it "this
+ * conversation".
+ */
 export function lobbyForChannel(channel: string | null): string | null {
   if (!channel) return null;
-  return channel.startsWith('chat:dm:') ? channel.slice('chat:'.length) : null;
+  if (channel.startsWith('chat:dm:')) return channel.slice('chat:'.length);
+  if (channel.startsWith('room:')) return channel;
+  return null;
 }
 
 export function useChannelRecordings(

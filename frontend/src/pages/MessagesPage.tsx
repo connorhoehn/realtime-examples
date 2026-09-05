@@ -50,6 +50,18 @@ import { RichChatSurface } from '../components/social/RichChatSurface';
 import { dmChatChannelFor, dmChannelMembers } from '../lib/dmChannel';
 import type { ConnectionState } from '../types/gateway';
 
+/**
+ * How a named channel calls itself.
+ *
+ * A room's chat channel is `room:<slug>` — one name for one place, so the
+ * conversation and the call are the same room. But the prefix is plumbing:
+ * rendering `#room:asdf` leaks the key the same way "pinned by dev-bob" leaks
+ * a userId. The room is called asdf.
+ */
+export function channelLabel(channel: string): string {
+  return channel.startsWith('room:') ? channel.slice('room:'.length) : channel;
+}
+
 /** The chat channel a notification belongs to, top-level or nested. */
 function notificationChannel(n: { channel?: unknown; payload?: unknown }): string | undefined {
   const top = n.channel;
@@ -143,7 +155,7 @@ export function MessagesPage() {
       kind: 'channel' as const,
       // A channel is not the sum of its members: #general does not want forty
       // stacked avatars, and its identity survives everyone leaving.
-      name: channel,
+      name: channelLabel(channel),
       peers: [],
       unreadCount: unreadByChannel.get(channel) ?? 0,
     }));
@@ -528,7 +540,7 @@ export function MessagesPage() {
               name={
                 activePeers.map((p) => p.displayName).join(', ')
                 || (activeChannel && namedChannels.includes(activeChannel)
-                  ? `#${activeChannel}`
+                  ? `#${channelLabel(activeChannel)}`
                   : 'Conversation')
               }
               online={activePeers.some((p) => p.online)}

@@ -615,6 +615,13 @@ function AppLayoutInner({
                 occupancyAdapter={subscribeRoomsIndex}
                 participantId={roomParticipantId}
                 onJoinRoom={joinHangoutRoom}
+                // A room's chat channel IS its call lobby: `room:<slug>`. One
+                // name for one place, so the conversation and the call are
+                // the same room rather than two things that happen to share a
+                // label.
+                onOpenConversation={(room) =>
+                  navigate(`/social/chat?channel=${encodeURIComponent(`room:${room.slug}`)}`)
+                }
               />
               <CollapsibleSidebar
               connectionState={connectionState}
