@@ -188,8 +188,11 @@ export function MessagesPage() {
 
   // The index row appears server-side on the first send — refresh the
   // list shortly after our own sends so a new thread materializes.
-  const sendAndRefresh = useCallback((content: string) => {
-    chat.send(content);
+  // `extra` is load-bearing: the rich composer sends the html body, mentions
+  // and attachment descriptors through it. Dropping the second argument threw
+  // all three away, so a link the sender created arrived as plain words.
+  const sendAndRefresh = useCallback((content: string, extra?: Record<string, unknown>) => {
+    chat.send(content, extra);
     window.setTimeout(refresh, 800);
   }, [chat, refresh]);
 

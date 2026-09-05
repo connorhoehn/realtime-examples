@@ -67,6 +67,8 @@ export interface ChatMessage {
   timestamp: string;  // ISO string from server
   displayName?: string;
   avatarUrl?: string; // optional sender avatar URL, surfaced via metadata
+  /** Rich body from the composer (sanitized at render, never trusted). */
+  metadata?: { html?: string };
   /**
    * Files shared with (or instead of) the text.
    *
@@ -123,6 +125,7 @@ function toChatMessage(m: LibraryChatMessage): ChatMessage {
     displayName?: unknown;
     avatarUrl?: unknown;
     attachments?: unknown;
+    html?: unknown;
   };
   // Attachments arrive as whatever the sender put in metadata, so treat them
   // as untrusted: keep only entries that structurally look like one. A junk
@@ -145,6 +148,12 @@ function toChatMessage(m: LibraryChatMessage): ChatMessage {
     displayName: typeof meta.displayName === 'string' ? meta.displayName : undefined,
     avatarUrl: typeof meta.avatarUrl === 'string' ? meta.avatarUrl : undefined,
     ...(attachments && attachments.length > 0 ? { attachments } : {}),
+    // The composer's rich body, forwarded under `metadata` so ChatPanel can
+    // render links, bold runs and mention chips. Flattening it onto the message
+    // would lose the distinction between "the text" and "how it was written".
+    ...(typeof meta.html === 'string' && meta.html
+      ? { metadata: { html: meta.html } }
+      : {}),
   };
 }
 
