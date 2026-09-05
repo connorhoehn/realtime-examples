@@ -142,7 +142,12 @@ export interface UseChatReturn {
 // Mapping
 // ---------------------------------------------------------------------------
 
-function toChatMessage(m: LibraryChatMessage): ChatMessage {
+/**
+ * Library message → app message. Exported for tests: the metadata rules here
+ * have twice been the reason a rendered feature silently did nothing, and they
+ * are worth asserting directly rather than through a mounted hook.
+ */
+export function toChatMessage(m: LibraryChatMessage): ChatMessage {
   const meta = (m.metadata ?? {}) as {
     displayName?: unknown;
     avatarUrl?: unknown;
@@ -189,8 +194,29 @@ function toChatMessage(m: LibraryChatMessage): ChatMessage {
     // metadata, which DdbChatStore persists and replays verbatim, so a reply
     // keeps its quote through history and a reload.
     ...(() => {
-      const out: Record<string, unknown> = {};
-      if (typeof meta.html === 'string' && meta.html) out.html = meta.html;
+      // Everything the sender put in metadata, EXCEPT the two fields below
+      // that are re-derived because their shape is not trustworthy.
+      //
+      // This used to be an allow-list, and it was the wrong default: a field
+      // the mapper did not name was a field the renderer never saw, silently.
+      // It cost the same bug twice — a document event rendered as grey text
+      // and a shared document as a line of text with a URL in it — and both
+      // times everything typechecked, every test passed, and the only symptom
+      // was in the browser. A producer adding metadata should not have to know
+      // this function exists.
+      //
+      // Safe to pass through: the GATEWAY already bounds metadata (key count
+      // and byte size, see validateMetadata) before it is stored or fanned
+      // out, so this is not the layer holding that line. What this layer still
+      // owns is SHAPE — the two fields below are consumed structurally, so a
+      // malformed one is a render crash rather than a bad string.
+      const { attachments: _rawAttachments, replyTo: _rawReplyTo, ...passthrough } = meta as
+        Record<string, unknown>;
+      const out: Record<string, unknown> = { ...passthrough };
+      // `replyTo` is rebuilt rather than trusted: the quote is rendered as a
+      // structure (author, text, jump target), so a malformed one crashes the
+      // row instead of showing a bad string. Everything else is text the
+      // renderer treats as text.
       const rt = meta.replyTo as { messageId?: unknown; author?: unknown; text?: unknown } | undefined;
       if (rt && typeof rt === 'object' && typeof rt.messageId === 'string' && rt.messageId) {
         out.replyTo = {
@@ -201,26 +227,6 @@ function toChatMessage(m: LibraryChatMessage): ChatMessage {
             ? { timestamp: (rt as { timestamp: string }).timestamp }
             : {}),
         };
-      }
-      // A document event: the server posted this, not a person, and the
-      // thread renders it as a card rather than as the sentence. Carried
-      // through explicitly like everything else here — this mapper is an
-      // allow-list, so a field it does not name is a field the renderer never
-      // sees, which is exactly how the card silently came out as grey text.
-      if (meta.kind === 'document' && typeof meta.documentId === 'string' && meta.documentId) {
-        out.kind = 'document';
-        out.documentId = meta.documentId;
-        if (typeof meta.title === 'string') out.title = meta.title;
-        if (typeof meta.icon === 'string') out.icon = meta.icon;
-      }
-      // Share-to-room's shape for the same fact. It has been sending this
-      // since the feature shipped and nothing read it — the allow-list here
-      // dropped it, so a shared document arrived as a line of text with a URL
-      // in it. ChatPanel understands both shapes; this just stops the field
-      // being thrown away on the way.
-      const share = meta.share as { kind?: unknown; id?: unknown } | undefined;
-      if (share && typeof share === 'object' && share.kind === 'document' && typeof share.id === 'string') {
-        out.share = share;
       }
       return Object.keys(out).length > 0 ? { metadata: out as ChatMessage['metadata'] } : {};
     })(),
