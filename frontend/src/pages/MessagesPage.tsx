@@ -33,7 +33,9 @@ import {
   type ChannelFileItem,
   type ChannelMentionItem,
 } from '@connorhoehn/ui-components';
+import { IconButton } from '@connorhoehn/ui-components';
 import { useChannelPins } from '../hooks/useChannelPins';
+import { useHangoutDomainOptional } from '../providers/HangoutDomainProvider';
 import { useGateway } from '@connorhoehn/realtime-modules/client';
 import { useSharedNotifications } from '../contexts/NotificationsContext';
 import type { GatewayMessage } from '../types/gateway';
@@ -229,7 +231,51 @@ export function MessagesPage() {
   // you back to the transcript.
   const [view, setView] = useState<'chat' | 'files' | 'pinned' | 'mentions'>('chat');
 
+  const activePeers = useMemo(() => {
+    const row = items.find((r) => r.channel === activeChannel);
+    return row?.peers ?? [];
+  }, [items, activeChannel]);
+
   const pins = useChannelPins(activeChannel, identity.idToken);
+
+  // ── Calling the people you are already talking to ────────────────────
+  // A conversation and a call are the same conversation. Starting one from
+  // anywhere other than the thread you are reading means re-picking the
+  // people you already have on screen.
+  //
+  // Optional on purpose: this page is also mounted in tests and in embeds
+  // that ship chat WITHOUT video, and a missing provider should cost the
+  // call button, not the page.
+  const hangout = useHangoutDomainOptional();
+  const callTargets = useMemo(
+    () => activePeers.map((p) => ({ userId: p.userId, displayName: p.displayName })),
+    [activePeers],
+  );
+  // Someone here is already on a call: the button becomes Join. Ringing a
+  // person who is mid-call in this very conversation would start a SECOND
+  // call rather than putting you in theirs.
+  const peerCall = useMemo(() => {
+    for (const p of activePeers) {
+      const call = hangout?.inCallUserCalls.get(p.userId);
+      if (call) return call;
+    }
+    return null;
+  }, [activePeers, hangout]);
+
+  const startCall = useCallback((audioOnly: boolean) => {
+    if (!hangout || callTargets.length === 0) return;
+    if (peerCall) {
+      hangout.openHangout(
+        peerCall.lobbyName,
+        callTargets.map((t) => t.userId),
+        callTargets.map((t) => t.displayName),
+        audioOnly,
+        true,
+      );
+      return;
+    }
+    hangout.callUsers(callTargets, audioOnly);
+  }, [hangout, callTargets, peerCall]);
 
   // Jumping to a message is two things, and only one of them is scrolling:
   // you also have to be told WHICH message you landed on, or arriving in the
@@ -342,11 +388,6 @@ export function MessagesPage() {
     lastNotifCount.current = chatNotifs;
   }, [notifications, refresh]);
 
-  const activePeers = useMemo(() => {
-    const row = items.find((r) => r.channel === activeChannel);
-    return row?.peers ?? [];
-  }, [items, activeChannel]);
-
   const pickerCandidates = useMemo(
     () => people.map((p) => ({
       userId: p.userId,
@@ -383,6 +424,29 @@ export function MessagesPage() {
               name={activePeers.map((p) => p.displayName).join(', ') || 'Conversation'}
               online={activePeers.some((p) => p.online)}
               data-testid="dm-thread-title"
+              actions={
+                hangout && callTargets.length > 0 ? (
+                  <>
+                    <IconButton
+                      aria-label={peerCall ? 'Join the call' : 'Start an audio call'}
+                      title={peerCall ? 'Join the call' : 'Audio call'}
+                      data-testid="dm-audio-call"
+                      onClick={() => startCall(true)}
+                    >
+                      📞
+                    </IconButton>
+                    <IconButton
+                      aria-label={peerCall ? 'Join the call with video' : 'Start a video call'}
+                      title={peerCall ? 'Join the call' : 'Video call'}
+                      data-testid="dm-video-call"
+                      variant={peerCall ? 'primary' : 'ghost'}
+                      onClick={() => startCall(false)}
+                    >
+                      🎥
+                    </IconButton>
+                  </>
+                ) : undefined
+              }
               tabs={
                 <Tabs
                   variant="underline"
