@@ -360,12 +360,16 @@ export function DocumentCallAffordance() {
   // What stays is the DOCK: the host element, its registration, and the slot.
   // Those are page geometry, not a header concern.
   return (
-    <div className="px-4">
-      {/* The gutter column beside the sheet. `canAccept` is the session, not
-          this page's opinion: with no call there is nothing to catch, and an
-          always-present empty frame advertises a feature that is not running
-          to every reader who never makes a call. */}
-      <div className="ml-auto w-72 max-w-full pb-2">
+    // Fills the gutter column it is rendered into. The old `px-4` +
+    // `ml-auto w-72` was page-band geometry from when this floated above the
+    // toolbar — 288px of content pushed into a 280px column, which is what
+    // clipped the video off its right edge.
+    //
+    // `canAccept` is the session, not this page's opinion: with no call there
+    // is nothing to catch, and an always-present empty frame advertises a
+    // feature that is not running to every reader who never makes a call.
+    <div className="w-full pb-2">
+      <div className="w-full">
         <VideoDockSlot
           docked={dockedHere}
           canAccept={session.inCall}
@@ -1362,7 +1366,12 @@ export default function DocumentEditorPage({
           exactly the shortfall this change exists to fix. `onToggleVideoCall`
           is deliberately not passed above, so this is the page's only call
           button. */}
-      <DocumentCallAffordance />
+      {/* A canvas document puts the dock in its GUTTER, beside the sheet —
+          see the `gutterLead` prop below. Rendering it here as well would
+          register the same dock target twice and leave the old band of empty
+          page above the toolbar. Sectioned documents have no gutter, so they
+          keep it here. */}
+      {!isCanvas && <DocumentCallAffordance />}
       <FollowModeBar
         followingUserId={followingUserId}
         participants={participants}
@@ -1445,6 +1454,10 @@ export default function DocumentEditorPage({
             onConverted={handleCanvasConverted}
             armed={canvasArmed}
             onArm={setCanvasArmed}
+            // The call lives in the margin beside the page: it scrolls with
+            // the document, sits next to the text rather than over it, and
+            // costs no vertical band above the toolbar.
+            gutterLead={<DocumentCallAffordance />}
           />
         )}
 

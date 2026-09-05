@@ -103,6 +103,8 @@ export interface CanvasDocumentPaneProps {
    * silently suppress every remote caret on the page.
    */
   provider: Parameters<typeof CanvasDocumentView>[0]['provider'];
+  /** Pinned to the top of the gutter — the document's call dock. */
+  gutterLead?: React.ReactNode;
   user: { name: string; color: string };
   /** False makes the page REALLY read-only — no toolbar, no typing. */
   editable: boolean;
@@ -210,6 +212,7 @@ export default function CanvasDocumentPane({
   convertSlot = null,
   armed = false,
   onArm,
+  gutterLead,
 }: CanvasDocumentPaneProps) {
   const canvas = useCanvasDocument({ ydoc });
 
@@ -516,6 +519,7 @@ export default function CanvasDocumentPane({
       extensions={extensions}
       toolbarActions={toolbarActions}
       gutterItems={gutterItems}
+      gutterLead={gutterLead}
       onFocusGutterItem={setFocusedThreadId}
       gutterVisible={gutter.visible}
       onToggleGutter={gutter.toggle}

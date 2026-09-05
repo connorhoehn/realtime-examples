@@ -1857,6 +1857,11 @@ function HangoutSessionBody({
         subtitle={`${widgetRemote.length + 1} in call`}
         durationSeconds={duration}
         persistKey={`lvs:widget:${lobbyName}`}
+        // Docked into a document's gutter, the widget is a block in a column,
+        // not a window over the page. Without this it kept `position: fixed`
+        // and its own pixel width — floating above the document it was docked
+        // into, and clipped by the column it overflowed.
+        inline={!!dockElement}
         defaultMode="docked"
         onModeChange={onExpandableModeChange}
         controls={
