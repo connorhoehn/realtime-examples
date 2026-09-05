@@ -20,6 +20,8 @@ import type { EphemeralReaction } from '../hooks/useReactions';
 import type { LogEntry } from './TabbedEventLog';
 import { useWebSocketContext } from '../contexts/WebSocketContext';
 import { useIdentityContext } from '../contexts/IdentityContext';
+import { useConversations } from '../hooks/useConversations';
+import { usePeopleDirectory } from '../hooks/usePeopleDirectory';
 import { usePresenceContext } from '../contexts/PresenceContext';
 import { useSharedNotifications } from '../contexts/NotificationsContext';
 
@@ -205,7 +207,24 @@ function AppLayoutInner({
 }: AppLayoutProps) {
   // Pull shared state from contexts
   const { connectionState, ws, clientId, sessionToken, onMessage } = useWebSocketContext();
-  const { userId, displayName, userEmail, onSignOut } = useIdentityContext();
+  const { userId, displayName, userEmail, onSignOut, idToken } = useIdentityContext();
+
+  // The sidebar's conversation list, from the DM index rather than from who
+  // happens to be online.
+  //
+  // It used to be built from presence, so it was a different list on every
+  // load — the people you actually talk to appeared and disappeared with
+  // their connection, and someone you have never messaged outranked someone
+  // you message daily. Membership is durable; presence only decorates it.
+  const { conversations: dmConversations } = useConversations(idToken);
+  // Names for people who are NOT online. Presence alone left an offline peer
+  // rendered as "dev-dave" — the same id-where-a-person-belongs leak as
+  // "pinned by dev-bob".
+  const people = usePeopleDirectory();
+  const peopleNames = useMemo(
+    () => new Map(people.map((p) => [p.userId, p.displayName])),
+    [people],
+  );
   const { presenceUsers, currentClientId } = usePresenceContext();
   const { theme, toggleTheme } = useTheme();
   const navigate = useNavigate();
@@ -639,6 +658,8 @@ function AppLayoutInner({
                 )
               }
               presenceUsers={presenceUsers}
+              conversations={dmConversations}
+              peopleNames={peopleNames}
               currentClientId={currentClientId ?? ''}
               currentChannel={currentChannel}
               activityEvents={activityEvents}

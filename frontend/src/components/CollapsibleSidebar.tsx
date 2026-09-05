@@ -48,6 +48,18 @@ export interface CollapsibleSidebarProps {
    * DM with nobody. The caller decides where each goes.
    */
   onOpenConversation?: (id: string, kind: 'dm' | 'channel') => void;
+  /**
+   * The user's DM threads, from the gateway's conversations index.
+   *
+   * This list used to be built from PRESENCE — whoever was online at that
+   * moment — so it changed on every load, someone you have never messaged
+   * outranked someone you message daily, and a conversation vanished the
+   * instant its other party disconnected. Membership is durable; presence
+   * only decorates it with the online dot.
+   */
+  conversations?: ReadonlyArray<{ channel: string; peers: string[] }>;
+  /** userId → display name, for peers who are not currently online. */
+  peopleNames?: ReadonlyMap<string, string>;
 
   // Channels / presence
   presenceUsers: PresenceUser[];
@@ -287,6 +299,8 @@ export function CollapsibleSidebar({
   onReconnect,
   onCollapse,
   onOpenConversation,
+  conversations = [],
+  peopleNames,
   presenceUsers,
   currentClientId,
   currentChannel,
@@ -330,6 +344,17 @@ export function CollapsibleSidebar({
   // old roster's "(you)" line existed only to stop the self-row flickering
   // between two different shapes.
   const sidebarConversations = useMemo(() => {
+    // Presence is a LOOKUP here, not the source of the list: it supplies the
+    // name and the online dot for people the index already says you talk to.
+    const online = new Map<string, { displayName: string }>();
+    for (const u of presenceUsers) {
+      const uid = u.metadata.userId as string | undefined;
+      if (!uid) continue;
+      online.set(uid, {
+        displayName: (u.metadata.displayName as string | undefined) ?? uid,
+      });
+    }
+
     const rows = [
       {
         channel: currentChannel,
@@ -338,20 +363,25 @@ export function CollapsibleSidebar({
         peers: [],
       },
     ];
-    for (const u of presenceUsers) {
-      const userId = u.metadata.userId as string | undefined;
-      if (!userId || userId === currentClientId) continue;
-      const displayName =
-        (u.metadata.displayName as string | undefined) ?? u.clientId.slice(0, 8);
+
+    for (const c of conversations) {
+      const peers = c.peers.filter((p) => p !== userId);
+      if (peers.length === 0) continue;
       rows.push({
-        channel: userId,
-        kind: 'dm' as const,
-        name: displayName,
-        peers: [{ userId, displayName, online: true }],
+        channel: c.channel,
+        kind: (peers.length > 1 ? 'group' : 'dm') as never,
+        // Presence first (it has the freshest name), then the directory for
+        // anyone offline, and only then the raw id.
+        name: peers.map((p) => online.get(p)?.displayName ?? peopleNames?.get(p) ?? p).join(', '),
+        peers: peers.map((p) => ({
+          userId: p,
+          displayName: online.get(p)?.displayName ?? peopleNames?.get(p) ?? p,
+          online: online.has(p),
+        })),
       } as never);
     }
     return rows;
-  }, [currentChannel, presenceUsers, currentClientId]);
+  }, [currentChannel, presenceUsers, conversations, peopleNames, userId]);
 
   const selectedTargets = useMemo(() => {
     if (selectedUserIds.size === 0) return [];

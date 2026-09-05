@@ -23,7 +23,9 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
-import { ChatPanel, ConversationList, QuoteBlock, type ConversationItem } from '@connorhoehn/ui-components';
+import {
+  ChatPanel, ConversationList, ConversationShelf, QuoteBlock, type ConversationItem,
+} from '@connorhoehn/ui-components';
 import { InviteCandidateList, Modal, ViewportFillRegion } from '@connorhoehn/ui-components';
 import {
   ALL_CONVERSATION_FEATURES as CONVERSATION_FEATURES,
@@ -104,11 +106,10 @@ export function MessagesPage() {
   const [searchParams, setSearchParams] = useSearchParams();
 
   const [activeChannel, setActiveChannel] = useState<string | null>(null);
-  // Named channels this page knows about. A channel is not a DM and has no
-  // row in the DM index, so without this the conversation surface — pins,
-  // files, documents, calls and all — was reachable for people and not for
-  // channels.
-  const [namedChannels, setNamedChannels] = useState<string[]>([]);
+  // Channels opened from a URL this session. Merged below with the ones this
+  // user is actually in — on its own this would make the list depend on how
+  // you arrived, which is exactly the instability being fixed.
+  const [visitedChannels, setVisitedChannels] = useState<string[]>([]);
   const [pickerOpen, setPickerOpen] = useState(false);
 
   const peopleById = useMemo(() => {
@@ -127,6 +128,51 @@ export function MessagesPage() {
     }
     return counts;
   }, [notifications]);
+
+  // Mentions, kept SEPARATE from unread. "There is traffic here" and "someone
+  // is waiting on you" are different facts, and rolling them into one number
+  // is how a mention gets lost inside a busy channel's forty unread.
+  const mentionsByChannel = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const n of notifications) {
+      if (n.read || (n.type as string) !== 'mention') continue;
+      const ch = notificationChannel(n);
+      if (!ch) continue;
+      counts.set(ch, (counts.get(ch) ?? 0) + 1);
+    }
+    return counts;
+  }, [notifications]);
+  const unreadMentionCount = useMemo(
+    () => notifications.filter((n) => !n.read && (n.type as string) === 'mention').length,
+    [notifications],
+  );
+
+  // ── The channels this user is in ─────────────────────────────────────
+  //
+  // The rail used to show whoever happened to be ONLINE, so it was a different
+  // list on every load and the people you actually talk to came and went with
+  // their connection. Membership is not presence: it is the channel this
+  // session is connected to, plus the rooms this user belongs to, plus
+  // anything opened by URL. All three are durable, so the rail is the same
+  // list every time — and presence only decorates it.
+  const hangoutForRooms = useHangoutDomainOptional();
+  const roomChannels = useMemo(
+    () =>
+      (hangoutForRooms?.hangoutRooms?.rooms ?? [])
+        .map((r: { slug?: string }) => (r.slug ? `room:${r.slug}` : ''))
+        .filter(Boolean),
+    [hangoutForRooms?.hangoutRooms?.rooms],
+  );
+  const namedChannels = useMemo(() => {
+    const out: string[] = [];
+    const add = (c: string | null | undefined) => {
+      if (c && !c.startsWith('chat:dm:') && !out.includes(c)) out.push(c);
+    };
+    add(gateway.currentChannel as string | undefined);
+    roomChannels.forEach(add);
+    visitedChannels.forEach(add);
+    return out;
+  }, [gateway.currentChannel, roomChannels, visitedChannels]);
 
   // Conversation rows for the list — index rows joined with the people
   // directory, plus a synthetic row for a just-started thread that has
@@ -149,6 +195,7 @@ export function MessagesPage() {
       lastMessagePreview: preview,
       lastMessageAt: at,
       unreadCount: unreadByChannel.get(channel) ?? 0,
+      mentioned: (mentionsByChannel.get(channel) ?? 0) > 0,
     });
     const rows: ConversationItem[] = namedChannels.map((channel) => ({
       channel,
@@ -158,6 +205,7 @@ export function MessagesPage() {
       name: channelLabel(channel),
       peers: [],
       unreadCount: unreadByChannel.get(channel) ?? 0,
+      mentioned: (mentionsByChannel.get(channel) ?? 0) > 0,
     }));
     rows.push(...conversations.map((c) =>
       toItem(c.channel, c.peers, c.lastMessagePreview, c.lastMessageAt)));
@@ -166,7 +214,7 @@ export function MessagesPage() {
       rows.unshift(toItem(activeChannel, members));
     }
     return rows;
-  }, [conversations, namedChannels, activeChannel, peopleById, unreadByChannel, identity.userId]);
+  }, [conversations, namedChannels, activeChannel, peopleById, unreadByChannel, mentionsByChannel, identity.userId]);
 
   // Live chat on the selected channel via the app adapter (join +
   // history + reconnect re-join + sender metadata).
@@ -215,7 +263,7 @@ export function MessagesPage() {
     }, { replace: true });
 
     if (named) {
-      setNamedChannels((prev) => (prev.includes(named) ? prev : [...prev, named]));
+      setVisitedChannels((prev) => (prev.includes(named) ? prev : [...prev, named]));
       handleSelect(named);
       clear();
       return;
@@ -561,6 +609,25 @@ export function MessagesPage() {
     // the list. ViewportFillRegion pins the pane to the window.
     <ViewportFillRegion bottomGap={24} className="flex" data-testid="messages-page">
       <aside className="flex w-80 shrink-0 flex-col border-r border-border bg-surface">
+        {/* Above the churn: a destination that does not appear and disappear
+            as people talk. A mention in a channel you have not opened is
+            invisible in a list you have to scroll, so the count lives here
+            where it is answerable without reading a row. */}
+        <ConversationShelf
+          className="shrink-0 px-2 pt-2"
+          activeId={view === 'mentions' ? 'mentions' : null}
+          items={[
+            {
+              id: 'mentions',
+              label: 'Mentions',
+              icon: '@',
+              count: unreadMentionCount,
+              urgent: true,
+            },
+          ]}
+          onSelect={() => setView('mentions')}
+          data-testid="dm-shelf"
+        />
         <ConversationList
           items={items}
           activeChannel={activeChannel}
