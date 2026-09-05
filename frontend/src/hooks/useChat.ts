@@ -88,6 +88,8 @@ export interface ChatMessage {
     documentId?: string;
     title?: string;
     icon?: string;
+    /** Share-to-room's shape for the same fact. See ChatPanel's normalizer. */
+    share?: { kind?: string; id?: string; title?: string; url?: string };
   };
   /**
    * Files shared with (or instead of) the text.
@@ -151,6 +153,7 @@ function toChatMessage(m: LibraryChatMessage): ChatMessage {
     documentId?: unknown;
     title?: unknown;
     icon?: unknown;
+    share?: unknown;
   };
   // Attachments arrive as whatever the sender put in metadata, so treat them
   // as untrusted: keep only entries that structurally look like one. A junk
@@ -209,6 +212,15 @@ function toChatMessage(m: LibraryChatMessage): ChatMessage {
         out.documentId = meta.documentId;
         if (typeof meta.title === 'string') out.title = meta.title;
         if (typeof meta.icon === 'string') out.icon = meta.icon;
+      }
+      // Share-to-room's shape for the same fact. It has been sending this
+      // since the feature shipped and nothing read it — the allow-list here
+      // dropped it, so a shared document arrived as a line of text with a URL
+      // in it. ChatPanel understands both shapes; this just stops the field
+      // being thrown away on the way.
+      const share = meta.share as { kind?: unknown; id?: unknown } | undefined;
+      if (share && typeof share === 'object' && share.kind === 'document' && typeof share.id === 'string') {
+        out.share = share;
       }
       return Object.keys(out).length > 0 ? { metadata: out as ChatMessage['metadata'] } : {};
     })(),

@@ -109,12 +109,21 @@ export interface UseShareToRoomResult {
 /**
  * The chat channel that IS a room's conversation.
  *
- * Byte-for-byte the same derivation HangoutOverlay uses for the in-call
- * thread, including the >100-char hash fallback — if these two ever disagree
- * the card lands in a thread nobody is reading, which is indistinguishable
- * from the share having failed.
+ * A ROOM has a durable conversation of its own — `room:<slug>`, the same
+ * string as its call lobby — and that is where a share belongs. It used to go
+ * to `chat:call:<lobby>`, the in-call thread, which was correct when the call
+ * thread was the only conversation a room had: since it is not, a document
+ * shared during a call was filed in a thread that empties when the call ends,
+ * and the room's own conversation never heard about it.
+ *
+ * Everything else — a DM call, an ad-hoc lobby — still has no conversation
+ * but the call's, so those keep the in-call thread. Byte-for-byte the same
+ * derivation HangoutOverlay uses for it, including the >100-char hash
+ * fallback: if those two ever disagree the card lands in a thread nobody is
+ * reading, which is indistinguishable from the share having failed.
  */
 export function roomFeedChannel(lobbyName: string): string {
+  if (lobbyName.startsWith('room:')) return lobbyName;
   const plain = `chat:call:${lobbyName}`;
   if (plain.length <= MAX_CHANNEL_NAME_LENGTH) return plain;
   let h = 0;
@@ -246,8 +255,32 @@ export function useShareToRoom(): UseShareToRoomResult {
       cleanupRef.current = () => finish(false, null);
 
       try {
+        // The send, held until the gateway says we are in the channel.
+        const sendShare = () => {
+          sendRef.current({
+            service: 'chat',
+            action: 'send',
+            channel,
+            message: composeBody(doc.title, url),
+            metadata: {
+              ...(displayNameRef.current ? { displayName: displayNameRef.current } : {}),
+              share: ref,
+              shareId,
+            },
+          });
+        };
+
         unsubscribe = onMessageRef.current((msg: GatewayMessage) => {
           if (!msg) return;
+          // Joining is ASYNC, and sending before the ack is rejected outright
+          // ("You must join the channel before sending messages"). This was
+          // invisible while shares went to the in-call thread, because the
+          // call had already joined that channel — pointing them at the room's
+          // own conversation, which nobody had joined, is what surfaced it.
+          if (msg.type === 'chat' && msg.action === 'joined' && msg.channel === channel) {
+            sendShare();
+            return;
+          }
           // Our own echo, matched on the nonce — the receipt that the room
           // actually has this card.
           if (msg.type === 'chat' && msg.action === 'message' && msg.channel === channel) {
@@ -263,17 +296,9 @@ export function useShareToRoom(): UseShareToRoomResult {
         });
 
         sendRef.current({ service: 'chat', action: 'join', channel });
-        sendRef.current({
-          service: 'chat',
-          action: 'send',
-          channel,
-          message: composeBody(doc.title, url),
-          metadata: {
-            ...(displayNameRef.current ? { displayName: displayNameRef.current } : {}),
-            share: ref,
-            shareId,
-          },
-        });
+        // No send here — `sendShare` fires on the join ack above. The ACK
+        // timeout below still covers a join that never lands, so a silent
+        // gateway fails the same way it did before rather than hanging.
       } catch (err) {
         finish(false, (err as Error)?.message ?? 'Could not send the share.');
         return;

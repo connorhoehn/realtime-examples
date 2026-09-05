@@ -88,6 +88,20 @@ function sendFrames() {
     .filter((f) => f.service === 'chat' && f.action === 'send');
 }
 
+/**
+ * Replay the gateway's `chat/joined` ack.
+ *
+ * Load-bearing, not ceremony: joining is async and the gateway rejects a send
+ * on a channel it has not yet acked, so the hook holds the share until this
+ * arrives. Tests that skipped it were asserting a send that a real gateway
+ * would have refused.
+ */
+function joinAck(channel: string) {
+  h.state.handlers.forEach((fn) =>
+    fn({ type: 'chat', action: 'joined', channel } as unknown as GatewayMessage),
+  );
+}
+
 /** Replay the gateway's echo of a frame we sent, which is the hook's receipt. */
 function echo(frame: Record<string, unknown>) {
   const msg: GatewayMessage = {
@@ -140,14 +154,17 @@ describe('useShareToRoom', () => {
     let pending!: Promise<boolean>;
     act(() => { pending = result.current.share(DOC); });
 
-    const frames = sendFrames();
-    expect(frames).toHaveLength(1);
-    const frame = frames[0];
-
-    // Joined before sending — the gateway rejects a send on an unjoined channel.
+    // Joined FIRST, and nothing sent until the gateway acks it.
     expect(h.state.sendMessage).toHaveBeenCalledWith(
       expect.objectContaining({ service: 'chat', action: 'join', channel: roomFeedChannel('room:design') }),
     );
+    expect(sendFrames()).toHaveLength(0);
+
+    act(() => { joinAck(roomFeedChannel('room:design')); });
+
+    const frames = sendFrames();
+    expect(frames).toHaveLength(1);
+    const frame = frames[0];
     expect(frame.channel).toBe(roomFeedChannel('room:design'));
 
     // The card names the document, and the link is absolute so it reopens
@@ -176,6 +193,8 @@ describe('useShareToRoom', () => {
       first = result.current.share(DOC);
       second = result.current.share(DOC);
     });
+
+    act(() => { joinAck(roomFeedChannel('room:design')); });
 
     expect(sendFrames()).toHaveLength(1);
     await expect(second).resolves.toBe(false);
@@ -218,5 +237,47 @@ describe('useShareToRoom', () => {
     });
 
     expect(result.current.error).toBe('socket closed');
+  });
+});
+
+describe('roomFeedChannel — where a share lands', () => {
+  // A room has a durable conversation of its own, and that is where a shared
+  // document belongs. Sending it to the in-call thread filed it somewhere
+  // that empties when the call ends.
+  it('sends a room share to the room conversation', () => {
+    expect(roomFeedChannel('room:asdf')).toBe('room:asdf');
+  });
+
+  // A DM call has no conversation but the call's, so nothing changes there.
+  it('still uses the in-call thread for a lobby that is not a room', () => {
+    expect(roomFeedChannel('dm:a:b')).toBe('chat:call:dm:a:b');
+  });
+
+  it('keeps the hash fallback for a name too long to be a channel', () => {
+    const long = `x${'y'.repeat(200)}`;
+    const out = roomFeedChannel(long);
+    expect(out.length).toBeLessThanOrEqual(100);
+    expect(out.startsWith('chat:call:')).toBe(true);
+  });
+});
+
+describe('waiting for the join', () => {
+  // The gateway rejects a send on a channel it has not acked. This was
+  // invisible while shares went to the in-call thread, which the call had
+  // already joined; pointing them at the room's own conversation surfaced it
+  // as "You must join the channel before sending messages".
+  it('sends nothing until the gateway acks the join', () => {
+    inRoom();
+    const { result } = renderHook(() => useShareToRoom());
+    act(() => { void result.current.share(DOC); });
+    expect(sendFrames()).toHaveLength(0);
+  });
+
+  it('ignores an ack for a different channel', () => {
+    inRoom();
+    const { result } = renderHook(() => useShareToRoom());
+    act(() => { void result.current.share(DOC); });
+    act(() => { joinAck('some:other:channel'); });
+    expect(sendFrames()).toHaveLength(0);
   });
 });
