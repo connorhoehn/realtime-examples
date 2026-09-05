@@ -35,7 +35,6 @@ import {
   WrappedConversationSurface,
   capabilityNamesFor,
 } from '@connorhoehn/ui-components/integrations/realtime-modules';
-import { useChannelPins } from '../hooks/useChannelPins';
 import { useChannelRecordings } from '../hooks/useChannelRecordings';
 import { useHangoutDomainOptional } from '../providers/HangoutDomainProvider';
 import { useDocumentsDomainOptional } from '../providers/DocumentsDomainProvider';
@@ -46,7 +45,7 @@ import { useIdentityContext } from '../contexts/IdentityContext';
 import { usePeopleDirectory } from '../hooks/usePeopleDirectory';
 import { useConversations } from '../hooks/useConversations';
 import { useChat } from '../hooks/useChat';
-import { useCapabilities, useReactions } from '@connorhoehn/realtime-modules/client';
+import { useCapabilities, usePins, useReactions } from '@connorhoehn/realtime-modules/client';
 import { RichChatSurface } from '../components/social/RichChatSurface';
 import { dmChatChannelFor, dmChannelMembers } from '../lib/dmChannel';
 import type { ConnectionState } from '../types/gateway';
@@ -256,7 +255,9 @@ export function MessagesPage() {
     return row?.peers ?? [];
   }, [items, activeChannel]);
 
-  const pins = useChannelPins(activeChannel, identity.idToken);
+  // Pins come from the library now: they are channel state served by the
+  // gateway's REST half, which is not this app's business to know how to call.
+  const pins = usePins(activeChannel);
   // A call that happened in this thread should be findable FROM this thread,
   // not only from a separate top-level page.
   const { recordings } = useChannelRecordings(activeChannel, identity.idToken);

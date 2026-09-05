@@ -32,6 +32,11 @@ vi.mock('@connorhoehn/realtime-modules/client', () => ({
   useReactions: () => ({
     reactions: [], react: vi.fn(), reactionsFor: () => [], unreact: vi.fn(), toggle: vi.fn(),
   }),
+  // Pins are channel state fetched over the gateway's REST half. These tests
+  // are about unread counts, so the channel has none.
+  usePins: () => ({
+    pins: [], pinnedIds: new Set(), pin: vi.fn(), unpin: vi.fn(), refresh: vi.fn(), isLoading: false,
+  }),
   // The conversation's views are capability-gated. These tests are about
   // unread counts, so the gate answers "everything is provisioned" and gets
   // out of the way.
