@@ -214,8 +214,16 @@ describe('src/server.ts wires the pre-session queue at the right points', () => 
     });
 
     test('no bare message listener bypasses the queue in the connection handler', () => {
-        // Exactly one ws.on('message', ...) registration — the queue feed.
-        const matches = SERVER_SRC.match(/ws\.on\(\s*['"]message['"]/g) || [];
-        expect(matches.length).toBe(1);
+        // What this guards is a listener that CONSUMES a frame outside the
+        // queue. Counting registrations conflated that with listeners that
+        // merely observe the event: the liveness sweep added
+        // `ws.on('message', () => { ws.isAlive = true; })`, which takes no
+        // frame argument and so cannot swallow one, and the count-based
+        // assertion failed on a change that was correct.
+        //
+        // So: exactly one listener that RECEIVES the message — the queue feed.
+        const consumers = SERVER_SRC.match(/ws\.on\(\s*['"]message['"]\s*,\s*(?:async\s*)?\(\s*[A-Za-z_$]/g) || [];
+        expect(consumers).toHaveLength(1);
+        expect(SERVER_SRC).toContain('preSessionFrames.offer(message)');
     });
 });

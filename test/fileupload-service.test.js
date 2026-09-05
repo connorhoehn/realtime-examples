@@ -115,6 +115,14 @@ async function requestAndLand(svc, router, metadataRepo, {
     return { clientId, channel, correlationId, mintedId };
 }
 
+// A transfer is channel state (realtime-modules, 2026-08-26): `request-upload`
+// now broadcasts `fileupload:started` so every tab sees the row appear, not
+// only the uploader's. Tests that care about the COMPLETION broadcast select
+// it by type rather than counting everything on the channel — a raw count
+// silently re-breaks every time the protocol grows.
+const completions = (router) =>
+    router.toChannel.filter((b) => b.message.type === 'fileupload:complete');
+
 describe('FileUploadService.handleAction', () => {
     test('request-upload persists a pending row under a SERVER-minted id and echoes the correlation id', async () => {
         const { svc, router, metadataRepo } = makeService();
@@ -192,9 +200,12 @@ describe('FileUploadService.handleAction', () => {
 
         // Broadcast with the download URL pointing at the minted storage id,
         // but the wire `id` echoing the client correlation id.
-        expect(router.toChannel).toHaveLength(1);
-        expect(router.toChannel[0].channel).toBe('room-1');
-        expect(router.toChannel[0].message).toMatchObject({
+        // Started first, then complete: the channel watched the whole transfer.
+        expect(router.toChannel.map((b) => b.message.type))
+            .toEqual(['fileupload:started', 'fileupload:complete']);
+        expect(completions(router)).toHaveLength(1);
+        expect(completions(router)[0].channel).toBe('room-1');
+        expect(completions(router)[0].message).toMatchObject({
             type: 'fileupload:complete',
             channel: 'room-1',
             id: 'corr-9',
@@ -214,7 +225,9 @@ describe('FileUploadService.handleAction', () => {
 
         await svc.handleAction('client-1', 'complete', { channel: 'room-1', id: 'corr-pending' });
 
-        expect(router.toChannel).toHaveLength(0);
+        // The started broadcast is legitimate — the transfer did begin. What
+        // must not appear is a completion for bytes that never landed.
+        expect(completions(router)).toHaveLength(0);
         const failures = router.toClient.filter((c) => c.message.type === 'fileupload:failed');
         expect(failures[0].message.id).toBe('corr-pending');
     });
@@ -329,11 +342,11 @@ describe('FileUploadService channel authorization', () => {
 
         await svc.handleAction('client-1', 'complete', { channel: 'room-1', id: correlationId });
 
-        expect(router.toChannel).toHaveLength(1);
+        expect(completions(router)).toHaveLength(1);
         // excludeClientId stays null (sender-echo); publisherClientId names the
         // authz subject so the router's publisher-role check runs.
-        expect(router.toChannel[0].excludeClientId).toBeNull();
-        expect(router.toChannel[0].opts).toMatchObject({ publisherClientId: 'client-1' });
+        expect(completions(router)[0].excludeClientId).toBeNull();
+        expect(completions(router)[0].opts).toMatchObject({ publisherClientId: 'client-1' });
     });
 
     test('admin / public channels bypass the membership list (authz still runs)', async () => {

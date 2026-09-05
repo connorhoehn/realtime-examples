@@ -2,7 +2,7 @@
   "_meta": {
     "producer": "websocket-gateway",
     "eventCatalogVersion": "0.3.59",
-    "count": 25
+    "count": 23
   },
   "produced": [
     {
@@ -139,24 +139,6 @@
         "websocket-gateway"
       ],
       "schemaFingerprint": "4d344336ee757a3572b4edc9f7bc0bfda401f932fd5a458482b2969520e9e1b5"
-    },
-    {
-      "name": "ingest",
-      "transport": "signal",
-      "namespace": "ws",
-      "producer": [
-        "websocket-gateway"
-      ],
-      "schemaFingerprint": "0b9e94952d63c3f38b19d70a1da67b342cd65052897e653e42e1fdd9bc164760"
-    },
-    {
-      "name": "ingest:event",
-      "transport": "signal",
-      "namespace": "ws",
-      "producer": [
-        "websocket-gateway"
-      ],
-      "schemaFingerprint": "16bd965d1f8779b440b4ec7a5f7f70b7df4b3cf38ebede00e462b8bf125fa2e4"
     },
     {
       "name": "pipeline",

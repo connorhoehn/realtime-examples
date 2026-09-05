@@ -114,9 +114,11 @@ describe('event-catalog consumer contract (task#68)', () => {
     }
   });
 
-  test('all 25 gateway-owned event names are present in the snapshot', () => {
+  test('all 23 gateway-owned event names are present in the snapshot', () => {
     // Pins the current known cardinality as a regression guard.
     // 24 → 25: call:reaction.recorded (durable in-call reaction capture).
-    expect(snapshot.produced.length).toBe(25);
+    // 25 → 23: `ingest` and `ingest:event` went with the ingest scope removal;
+    // the snapshot had been stale ever since, so this file failed on every run.
+    expect(snapshot.produced.length).toBe(23);
   });
 });
