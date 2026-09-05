@@ -27,11 +27,14 @@ import { ChatPanel, ConversationList, QuoteBlock, type ConversationItem } from '
 import { InviteCandidateList, Modal, ViewportFillRegion } from '@connorhoehn/ui-components';
 import {
   ALL_CONVERSATION_FEATURES as CONVERSATION_FEATURES,
-  ConversationSurface,
   type ChannelFileItem,
   type ChannelMentionItem,
   type ConversationFeature,
 } from '@connorhoehn/ui-components';
+import {
+  WrappedConversationSurface,
+  capabilityNamesFor,
+} from '@connorhoehn/ui-components/integrations/realtime-modules';
 import { useChannelPins } from '../hooks/useChannelPins';
 import { useChannelRecordings } from '../hooks/useChannelRecordings';
 import { useHangoutDomainOptional } from '../providers/HangoutDomainProvider';
@@ -43,7 +46,7 @@ import { useIdentityContext } from '../contexts/IdentityContext';
 import { usePeopleDirectory } from '../hooks/usePeopleDirectory';
 import { useConversations } from '../hooks/useConversations';
 import { useChat } from '../hooks/useChat';
-import { useReactions } from '@connorhoehn/realtime-modules/client';
+import { useCapabilities, useReactions } from '@connorhoehn/realtime-modules/client';
 import { RichChatSurface } from '../components/social/RichChatSurface';
 import { dmChatChannelFor, dmChannelMembers } from '../lib/dmChannel';
 import type { ConnectionState } from '../types/gateway';
@@ -230,7 +233,23 @@ export function MessagesPage() {
   // Which one you are looking at is per-page, not per-channel: switching
   // conversations while on Files should show that channel's files, not throw
   // you back to the transcript.
+  const docsDomain = useDocumentsDomainOptional();
   const [view, setView] = useState<ConversationFeature>('chat');
+
+  // ── What this conversation actually offers ───────────────────────────
+  // Two gates. The app DECLARES what it ships — documents drop out when it is
+  // mounted without their provider, which is what a chat-plus-calls embed
+  // looks like from here. The gateway says what it PROVISIONS, per channel,
+  // and the surface renders the intersection.
+  const declaredFeatures = useMemo(
+    () => CONVERSATION_FEATURES.filter((f) => f !== 'documents' || !!docsDomain),
+    [docsDomain],
+  );
+  const capabilityNames = useMemo(
+    () => capabilityNamesFor(declaredFeatures),
+    [declaredFeatures],
+  );
+  const caps = useCapabilities(capabilityNames, activeChannel ?? undefined);
 
   const activePeers = useMemo(() => {
     const row = items.find((r) => r.channel === activeChannel);
@@ -247,7 +266,6 @@ export function MessagesPage() {
   // document list is already broadcast to every client — so this is a filter
   // over data the app has, not a second subscription. Documents created from
   // the workspace carry no channel and correctly appear in no thread.
-  const docsDomain = useDocumentsDomainOptional();
   const channelDocuments = useMemo(
     () =>
       (docsDomain?.documents ?? [])
@@ -447,15 +465,17 @@ export function MessagesPage() {
 
       <section className="flex min-w-0 flex-1 flex-col">
         {activeChannel ? (
-          <ConversationSurface
+          <WrappedConversationSurface
               className="min-h-0 flex-1"
               data-testid="dm-thread"
               name={activePeers.map((p) => p.displayName).join(', ') || 'Conversation'}
               online={activePeers.some((p) => p.online)}
-              // What this deployment offers. Documents drop out when the app
-              // is mounted without their provider, which is what an embed
-              // shipping chat-plus-calls looks like from here.
-              features={CONVERSATION_FEATURES.filter((f) => f !== 'documents' || !!docsDomain)}
+              declare={declaredFeatures}
+              capabilities={caps.enabled}
+              // A gateway that is momentarily failing is not a gateway that
+              // provisions nothing: without this, one 500 silently strips
+              // every view until it recovers.
+              capabilitiesError={caps.error}
               view={view}
               onViewChange={setView}
               // Calling is offered only when there is somebody to call and a
@@ -560,7 +580,7 @@ export function MessagesPage() {
                   </div>
                 }
               />
-          </ConversationSurface>
+          </WrappedConversationSurface>
         ) : (
           <div
             className="flex h-full flex-col items-center justify-center gap-2 text-text-tertiary"

@@ -29,7 +29,23 @@ vi.mock('@connorhoehn/realtime-modules/client', () => ({
   // about unread counts, so the transport just has to exist.
   // Reactions are channel-scoped and gateway-driven. These tests are about
   // unread counts, so the transport just has to exist and stay empty.
-  useReactions: () => ({ reactions: [], react: vi.fn(), reactionsFor: () => [] }),
+  useReactions: () => ({
+    reactions: [], react: vi.fn(), reactionsFor: () => [], unreact: vi.fn(), toggle: vi.fn(),
+  }),
+  // The conversation's views are capability-gated. These tests are about
+  // unread counts, so the gate answers "everything is provisioned" and gets
+  // out of the way.
+  useCapabilities: () => ({
+    capabilities: {},
+    enabled: {
+      'conversation.files': true,
+      'conversation.documents': true,
+      'conversation.pins': true,
+      'conversation.mentions': true,
+      'conversation.calls': true,
+    },
+    isLoading: false,
+  }),
   useFileUpload: () => ({
     upload: vi.fn(async () => ({ transferId: 'transfer-1' })),
     uploads: [],

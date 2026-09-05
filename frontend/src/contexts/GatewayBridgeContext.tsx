@@ -13,7 +13,7 @@
 
 import { useMemo } from 'react';
 import type { ReactNode } from 'react';
-import { GatewayContext } from '@connorhoehn/realtime-modules/client';
+import { GatewayContext, createGatewayRest } from '@connorhoehn/realtime-modules/client';
 import type { GatewayContextValue } from '@connorhoehn/realtime-modules/client';
 import type { ConnectionState, GatewayMessage } from '../types/gateway';
 import type { UseWebSocketReturn } from '../hooks/useWebSocket';
@@ -25,6 +25,19 @@ export interface GatewayBridgeProviderProps {
   onMessage: (handler: (msg: GatewayMessage) => void) => () => void;
   /** The app's useWebSocket return — supplies connectionState / clientId / etc. */
   ws: UseWebSocketReturn;
+  /**
+   * The socket URL, used to derive the gateway's REST origin.
+   *
+   * Load-bearing, and easy to miss: riding the app's existing socket means
+   * GatewaySocketProvider — which builds this shim by default — is never
+   * mounted. Without it the capability hooks find nothing to ask, take their
+   * optimistic fallback and report every capability enabled, so a
+   * capability-gated surface renders every view whether or not the gateway
+   * provisions it. The gate is complete on both sides and never fires.
+   */
+  wsUrl?: string;
+  /** Bearer token for the REST calls, when the deployment authenticates them. */
+  idToken?: string | null;
   children: ReactNode;
 }
 
@@ -32,8 +45,15 @@ export function GatewayBridgeProvider({
   sendMessage,
   onMessage,
   ws,
+  wsUrl,
+  idToken,
   children,
 }: GatewayBridgeProviderProps) {
+  const rest = useMemo(
+    () => (wsUrl ? createGatewayRest(wsUrl, idToken ?? undefined) : null),
+    [wsUrl, idToken],
+  );
+
   const value = useMemo<GatewayContextValue>(() => {
     return {
       // UseWebSocketReturn surface (from the app's connection).
@@ -56,8 +76,10 @@ export function GatewayBridgeProvider({
         sendMessage({ ...frame, channel }),
       // Post-init message bus for child feature hooks.
       onMessage,
+      // The non-socket half: capability resolution.
+      rest,
     };
-  }, [sendMessage, onMessage, ws]);
+  }, [sendMessage, onMessage, ws, rest]);
 
   return (
     <GatewayContext.Provider value={value}>

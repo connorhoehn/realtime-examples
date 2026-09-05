@@ -455,6 +455,10 @@ function GatewayDemo({
           sendMessage={loggedSendMessage}
           onMessage={onMessage}
           ws={wsReturn}
+          // The REST origin is derived from the socket URL, so a cell-resolved
+          // connection asks the cell it is actually on.
+          wsUrl={config.wsUrl}
+          idToken={auth.idToken}
         >
         <PresenceBridge options={presenceOptions}>
         <ChatBridge options={chatOptions}>
