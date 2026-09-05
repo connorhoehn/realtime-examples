@@ -1182,6 +1182,34 @@ class DistributedWebSocketServer {
                 metricsCollector: this.metricsCollector,
                 authz: (clientId: string, channel: string, svc: any) =>
                     enforceChannelPermission(svc, clientId, channel),
+                // A document created inside a conversation says so in that
+                // conversation. The thread is where people look for what
+                // happened, and a document that appears only in a tab nobody
+                // opened may as well not have been created.
+                //
+                // A real, persisted chat message rather than a live-only
+                // frame: an event only the people watching at the time saw is
+                // not a record of anything, and the thread would disagree with
+                // itself on the next reload.
+                onDocumentCreated: (doc) => {
+                    const chatService: any = this.services?.get?.('chat');
+                    if (!chatService?.postSystemMessage) return;
+                    const who = doc.createdByName || doc.createdBy;
+                    return chatService.postSystemMessage(
+                        doc.channel,
+                        `${who} created ${doc.title || 'a document'}`,
+                        {
+                            // `kind` is what turns the row into a card rather
+                            // than a line of grey text.
+                            kind: 'document',
+                            documentId: doc.documentId,
+                            title: doc.title,
+                            icon: doc.icon,
+                            createdBy: doc.createdBy,
+                            displayName: doc.createdByName ?? undefined,
+                        },
+                    );
+                },
             });
             this.services.set('crdt', crdtService);
             this.logger.info('✅ CRDT service initialized');

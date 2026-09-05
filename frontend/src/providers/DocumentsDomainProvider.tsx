@@ -19,6 +19,16 @@ import CanvasSeedHost from '../components/doc-editor/migration/CanvasSeedHost';
 export interface DocumentsDomainValue {
   documents: ReturnType<typeof useDocuments>['documents'];
   createDocument: ReturnType<typeof useDocuments>['createDocument'];
+  /**
+   * Who is in each document right now, keyed by documentId.
+   *
+   * Already tracked by useDocuments off the gateway's `documents:presence`
+   * frames and, until now, only consumed by the documents list. The
+   * conversation needs it too: a document with two people in it is a
+   * different object from the same document sitting idle, and that difference
+   * is the reason to open it before finishing the message you were typing.
+   */
+  presence: ReturnType<typeof useDocuments>['presence'];
 }
 
 const DocumentsDomainContext = createContext<DocumentsDomainValue | null>(null);
@@ -45,7 +55,7 @@ export function DocumentsDomainProvider({ children }: { children: ReactNode }) {
 
   const navigate = useNavigate();
 
-  const { documents, createDocument } = useDocuments({
+  const { documents, createDocument, presence } = useDocuments({
     sendMessage,
     onMessage,
     connectionState,
@@ -55,11 +65,23 @@ export function DocumentsDomainProvider({ children }: { children: ReactNode }) {
     // of them (the header button and the list page) and both would need the same
     // handler; and because this provider outlives the navigation, while a modal
     // unmounts the moment it closes — which is before the server's echo arrives.
-    onCreatedHere: (doc) => navigate(`/documents/${doc.id}`),
+    //
+    // A document created FROM A CONVERSATION opens alongside instead. Yanking
+    // the tab to the document abandons the thread the document was made for —
+    // and the half-written message in it — with no visible way back. The
+    // conversation stays put and the document arrives next to it; the thread
+    // also now carries a card for it, so nothing is lost by not navigating.
+    onCreatedHere: (doc) => {
+      if ((doc as { channel?: string }).channel) {
+        window.open(`/documents/${doc.id}`, '_blank', 'noopener');
+        return;
+      }
+      navigate(`/documents/${doc.id}`);
+    },
   });
 
   return (
-    <DocumentsDomainContext.Provider value={{ documents, createDocument }}>
+    <DocumentsDomainContext.Provider value={{ documents, createDocument, presence }}>
       {/* Applies "Page" from the New Document modal to the new document's
           CRDT. Mounted here — above both New Document modals and above the
           routed pages — because it must survive the navigation that usually

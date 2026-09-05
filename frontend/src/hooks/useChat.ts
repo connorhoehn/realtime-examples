@@ -75,6 +75,17 @@ export interface ChatMessage {
   metadata?: {
     html?: string;
     replyTo?: { messageId: string; author: string; text: string; timestamp?: string };
+    /**
+     * A document event, posted by the SERVER rather than a person: a document
+     * was created in this channel. The thread renders it as a card — what the
+     * document is, who is in it right now, and a way in — instead of the
+     * sentence, which stays in `content` for anywhere that only has room for
+     * text (notification previews, the conversation list).
+     */
+    kind?: 'document';
+    documentId?: string;
+    title?: string;
+    icon?: string;
   };
   /**
    * Files shared with (or instead of) the text.
@@ -134,6 +145,10 @@ function toChatMessage(m: LibraryChatMessage): ChatMessage {
     attachments?: unknown;
     html?: unknown;
     replyTo?: unknown;
+    kind?: unknown;
+    documentId?: unknown;
+    title?: unknown;
+    icon?: unknown;
   };
   // Attachments arrive as whatever the sender put in metadata, so treat them
   // as untrusted: keep only entries that structurally look like one. A junk
@@ -175,6 +190,17 @@ function toChatMessage(m: LibraryChatMessage): ChatMessage {
             ? { timestamp: (rt as { timestamp: string }).timestamp }
             : {}),
         };
+      }
+      // A document event: the server posted this, not a person, and the
+      // thread renders it as a card rather than as the sentence. Carried
+      // through explicitly like everything else here — this mapper is an
+      // allow-list, so a field it does not name is a field the renderer never
+      // sees, which is exactly how the card silently came out as grey text.
+      if (meta.kind === 'document' && typeof meta.documentId === 'string' && meta.documentId) {
+        out.kind = 'document';
+        out.documentId = meta.documentId;
+        if (typeof meta.title === 'string') out.title = meta.title;
+        if (typeof meta.icon === 'string') out.icon = meta.icon;
       }
       return Object.keys(out).length > 0 ? { metadata: out as ChatMessage['metadata'] } : {};
     })(),

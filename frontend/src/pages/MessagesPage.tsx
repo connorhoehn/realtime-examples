@@ -301,6 +301,36 @@ export function MessagesPage() {
   // conversations while on Files should show that channel's files, not throw
   // you back to the transcript.
   const docsDomain = useDocumentsDomainOptional();
+
+  // Who is in a document right now. The thread's document cards read this, so
+  // "Hank and Bob are editing now" is live rather than a record of a creation
+  // that happened an hour ago.
+  const documentEditors = useCallback(
+    (documentId: string) =>
+      (docsDomain?.presence?.[documentId] ?? []).map((u) => {
+        // Document presence stamps a truncated CLIENT id as the display name
+        // when it has nothing better, so "6ea7c8fd is editing now" is the
+        // same leak as "pinned by dev-bob" — an id standing where a person
+        // should be. Prefer the directory, then your own name, and let the
+        // card fall back to "Someone" rather than print the id.
+        const known = peopleById.get(u.userId)?.displayName;
+        const self = u.userId === identity.userId ? identity.displayName : undefined;
+        const stamped =
+          u.displayName && u.displayName !== u.userId && !u.userId.startsWith(u.displayName)
+            ? u.displayName
+            : undefined;
+        return { userId: u.userId, displayName: known ?? self ?? stamped };
+      }),
+    [docsDomain?.presence, peopleById, identity.userId, identity.displayName],
+  );
+
+  // A document is a place you go INTO. Navigating there in place makes the
+  // conversation something you have left, with no visible way back beyond the
+  // browser button — and the half-written reply goes with it. Opening
+  // alongside keeps the thread where it was.
+  const openDocument = useCallback((documentId: string) => {
+    window.open(`/documents/${documentId}`, '_blank', 'noopener');
+  }, []);
   const [view, setView] = useState<ConversationFeature>('chat');
 
   // ── What this conversation actually offers ───────────────────────────
@@ -562,7 +592,7 @@ export function MessagesPage() {
                 ?? (a as { preview?: string }).preview
               }
               documents={channelDocuments}
-              onOpenDocument={(documentId) => navigate(`/documents/${documentId}`)}
+              onOpenDocument={openDocument}
               onCreateDocument={
                 docsDomain
                   ? () =>
@@ -633,6 +663,8 @@ export function MessagesPage() {
                 }}
                 onJumpToMessage={jumpToMessage}
                 highlightedMessageId={highlighted}
+                documentEditors={documentEditors}
+                onOpenDocument={openDocument}
                 onReply={(m) =>
                   setReplyTo({
                     messageId: m.id ?? '',
