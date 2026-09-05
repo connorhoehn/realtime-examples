@@ -105,7 +105,26 @@ vi.mock('@connorhoehn/lvs-react', async () => {
 
 import { HangoutOverlay } from './HangoutOverlay';
 
-function hookReturn(connectionState: 'connected' | 'reconnecting' | 'failed' | 'connecting', isJoined: boolean) {
+function hookReturn(
+    connectionState: 'connected' | 'reconnecting' | 'failed' | 'connecting',
+    isJoined: boolean,
+    // Somebody else in the call. The pill also requires a second leg (a solo
+    // recording never composes), so the phase cases below supply one and
+    // vary only the phase.
+    withRemote = true,
+) {
+    const remote = {
+        memberId: 'them-pid-1',
+        participantId: 'them-pid-1',
+        displayName: 'Dave Williams',
+        userId: 'dev-dave',
+        sessionId: 'arn:test:channel/abc',
+        isSelf: false,
+        isOwner: true,
+        streams: [],
+        tracks: [{ kind: 'audio' as const, muted: false }],
+        connectionQuality: 'excellent' as const,
+    };
     return {
         members: [
             {
@@ -120,6 +139,7 @@ function hookReturn(connectionState: 'connected' | 'reconnecting' | 'failed' | '
                 tracks: [],
                 connectionQuality: 'excellent' as const,
             },
+            ...(withRemote ? [remote] : []),
         ],
         isJoined,
         isScreenSharing: false,
@@ -172,6 +192,15 @@ describe('HangoutOverlay — REC pill gated on phase==="live" (hub#1262)', () =>
 
     it('does NOT render the REC pill when phase is "failed" (transport dead)', () => {
         mockUseLVSHangout.mockReturnValue(hookReturn('failed', true));
+        renderOverlay();
+        expect(screen.queryByTestId('hangout-recording-pill')).not.toBeInTheDocument();
+    });
+
+    // The caller is live and recording the instant they join, so this fires
+    // while the callee's phone is still ringing. A one-leg recording never
+    // composes, which makes the badge a promise of a file that will not exist.
+    it('does NOT render the REC pill while the caller is alone, ringing', () => {
+        mockUseLVSHangout.mockReturnValue(hookReturn('connected', true, false));
         renderOverlay();
         expect(screen.queryByTestId('hangout-recording-pill')).not.toBeInTheDocument();
     });

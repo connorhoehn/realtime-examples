@@ -88,7 +88,7 @@ describe('opening from the URL', () => {
   it('puts the channel in the conversation list', async () => {
     renderAt('/social/chat?channel=general');
     await waitFor(() =>
-      expect(screen.getByTestId('dm-conversation-list')).toHaveTextContent('general'),
+      expect(screen.getByTestId('dm-rail-list')).toHaveTextContent('general'),
     );
   });
 });

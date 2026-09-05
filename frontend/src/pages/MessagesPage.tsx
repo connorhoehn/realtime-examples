@@ -24,7 +24,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import {
-  ChatPanel, ConversationList, ConversationShelf, QuoteBlock, type ConversationItem,
+  ChatPanel, ConversationRail, QuoteBlock, type ConversationItem,
 } from '@connorhoehn/ui-components';
 import { InviteCandidateList, Modal, ViewportFillRegion } from '@connorhoehn/ui-components';
 import {
@@ -627,38 +627,30 @@ export function MessagesPage() {
     // the composer off the bottom of the window instead of scrolling inside
     // the list. ViewportFillRegion pins the pane to the window.
     <ViewportFillRegion bottomGap={24} className="flex" data-testid="messages-page">
-      <aside className="flex w-80 shrink-0 flex-col border-r border-border bg-surface">
-        {/* Above the churn: a destination that does not appear and disappear
-            as people talk. A mention in a channel you have not opened is
-            invisible in a list you have to scroll, so the count lives here
-            where it is answerable without reading a row. */}
-        <ConversationShelf
-          className="shrink-0 px-2 pt-2"
-          activeId={shelfView}
-          items={[
-            {
-              id: 'mentions',
-              label: 'Mentions',
-              icon: '@',
-              count: unreadMentionCount,
-              urgent: true,
-            },
-          ]}
-          onSelect={() => setShelfView('mentions')}
-          data-testid="dm-shelf"
-        />
-        <ConversationList
-          items={items}
-          // Channels and people are different kinds of destination, and at
-          // forty rows a flat mix of them stops being scannable.
-          grouped
-          activeChannel={activeChannel}
-          onSelect={handleSelect}
-          onNewChat={() => setPickerOpen(true)}
-          className="min-h-0 flex-1 overflow-y-auto p-2"
-          data-testid="dm-conversation-list"
-        />
-      </aside>
+      {/* The rail owns one selection, not two: the shelf and the list both
+          answer "what is the pane showing", and a host that tracks them
+          separately eventually highlights both. Mentions sit above the churn
+          because a mention in a channel you have not opened is invisible in a
+          list you have to scroll. */}
+      <ConversationRail
+        shelf={[
+          { id: 'mentions', label: 'Mentions', icon: '@', count: unreadMentionCount, urgent: true },
+        ]}
+        conversations={items}
+        selected={
+          shelfView
+            ? { kind: 'shelf', id: shelfView }
+            : activeChannel
+              ? { kind: 'conversation', channel: activeChannel }
+              : null
+        }
+        onSelect={(sel) => {
+          if (sel.kind === 'shelf') setShelfView('mentions');
+          else handleSelect(sel.channel);
+        }}
+        onNewChat={() => setPickerOpen(true)}
+        data-testid="dm-rail"
+      />
 
       <section className="flex min-w-0 flex-1 flex-col">
         {shelfView === 'mentions' ? (

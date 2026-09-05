@@ -25,6 +25,7 @@ import {
   type CallWidgetParticipant,
   type CallWidgetMode,
   type HangoutLayoutParticipant,
+  CallParticipantStrip,
 } from '@connorhoehn/ui-components/video';
 import { WrappedMediaEffectsPreviewPanel } from '@connorhoehn/ui-components/integrations/realtime-modules';
 import { Banner, Button, IconButton } from '@connorhoehn/ui-components';
@@ -302,6 +303,7 @@ function HangoutSession(props: HangoutSessionProps) {
 
 function HangoutSessionBody({
   isJoiner = false,
+  audioOnly = false,
   mode = 'dm',
   stageToken,
   participantId,
@@ -547,7 +549,12 @@ function HangoutSessionBody({
   // sibling-guessing code is gone (see the participant-state section below).
 
   const [isMuted, setIsMuted] = useState(false);
-  const [isCameraOn, setIsCameraOn] = useState(true);
+  // An audio-only call publishes no video track, so starting this at `true`
+  // was a straight lie: the camera button read "on", the stage rendered a
+  // tile for a camera that was never opened, and the caller stared at a black
+  // rectangle with their own name on it. Toggling the button still turns the
+  // camera on mid-call — that is how an audio call becomes a video one.
+  const [isCameraOn, setIsCameraOn] = useState(!audioOnly);
   const [duration, setDuration] = useState(0);
 
   // Lifecycle guards for `leave()` + late-arriving setState during
@@ -1603,6 +1610,26 @@ function HangoutSessionBody({
   }, []);
   const onClickExpand = useCallback(() => setWidgetExpanded(true), []);
 
+  // An audio call rendered on a video stage is a black rectangle with a
+  // name on it — which is exactly what a caller sees while the other end is
+  // still ringing. So the widget starts in audio mode and UPGRADES the
+  // moment any camera is actually on, at either end: the stage is then
+  // showing something, and the in-call camera button stays the way you turn
+  // an audio call into a video one.
+  const anyCameraOn = isCameraOn || layoutRemotes.some((r) => !!r.videoElement);
+  const widgetMode: 'audio' | 'video' = audioOnly && !anyCameraOn ? 'audio' : 'video';
+  // The strip takes the same people the tiles would have — minus the video,
+  // which is the whole point.
+  const stripParticipants = layoutRemotes.map((r) => ({
+    id: r.id,
+    displayName: r.displayName,
+    isMuted: r.isMuted,
+    isSpeaking: r.id === activeSpeakerId,
+  }));
+  const stripLocal = layoutLocal
+    ? { id: layoutLocal.id, displayName: layoutLocal.displayName, isMuted, isSpeaking: false }
+    : undefined;
+
   // Shared inner layout — rendered identically by both CallWidget and
   // ExpandableCallWidget so swapping modes doesn't change the visual
   // composition of the participant tiles.
@@ -1610,6 +1637,19 @@ function HangoutSessionBody({
     <ErrorBoundary name="HangoutOverlay.layout">
       <div className="relative flex h-full w-full">
         <div className="relative min-w-0 flex-1">
+{widgetMode === 'audio' ? (
+            // No video anywhere: the people, not empty tiles. Sits in the
+            // same slot as HangoutLayout so every overlay below — ringing
+            // pill, captions, reactions, banners — keeps working.
+            <div className="flex h-full w-full items-center justify-center bg-video-stage">
+              <CallParticipantStrip
+                participants={stripParticipants}
+                localFallback={stripLocal}
+                maxVisible={4}
+                avatarSize={44}
+              />
+            </div>
+          ) : (
           <HangoutLayout
             participants={layoutRemotes}
             localParticipant={layoutLocal}
@@ -1621,6 +1661,7 @@ function HangoutSessionBody({
             pipWidth={widgetExpanded ? 128 : 96}
             filmstripTileWidth={widgetExpanded ? 160 : 128}
           />
+          )}
           <CallingStatusPill
             show={isTargeted && remoteMembers.length === 0 && !calleeAccepted}
             label={ringPillLabel}
@@ -1708,7 +1749,11 @@ function HangoutSessionBody({
           </div>
         ),
       },
-      ...(effectsForSwap
+      // Camera off — an audio call, or a video call with video muted — means
+      // every effect in here (filters, background blur, face FX) has no track
+      // to attach to, and the panel opens on an empty preview. The tab comes
+      // back the moment the camera does.
+      ...(effectsForSwap && isCameraOn
         ? [{
             // Effects live in the dock too, for the same reason — and it
             // fixes a real bug: inside the modal the Apply/Cancel footer sat
@@ -1739,7 +1784,7 @@ function HangoutSessionBody({
       },
     ],
     [callChat.messages, callChat.send, rosterRows, activeSpeakerId, captionLines,
-     inviteCandidates, handleInvite, isRoom, roomSlug, effectsForSwap, activeSidePanelTab],
+     inviteCandidates, handleInvite, isRoom, roomSlug, effectsForSwap, isCameraOn, activeSidePanelTab],
   );
 
   // Opening "Captions" must actually arm the audio tap — otherwise the tab
@@ -1900,7 +1945,7 @@ function HangoutSessionBody({
   const widget = (
     <CallWidget
       state={widgetState}
-      mode="video"
+      mode={widgetMode}
       dockTargets={dockTargets}
       activeDockId={activeDockId ?? null}
       onDockTo={onDockTo}
@@ -1956,6 +2001,16 @@ function HangoutSessionBody({
         <ErrorBoundary name="HangoutOverlay.layout">
         <div className="relative flex h-full w-full">
           <div className="relative min-w-0 flex-1">
+{widgetMode === 'audio' ? (
+              <div className="flex h-full w-full items-center justify-center bg-video-stage">
+                <CallParticipantStrip
+                  participants={stripParticipants}
+                  localFallback={stripLocal}
+                  maxVisible={4}
+                  avatarSize={44}
+                />
+              </div>
+            ) : (
             <HangoutLayout
               participants={layoutRemotes}
               localParticipant={layoutLocal}
@@ -1964,6 +2019,7 @@ function HangoutSessionBody({
               spotlightContent={spotlightContent}
               spotlightContentLabel={spotlightSharerLabel}
             />
+            )}
             <CallingStatusPill
               show={isTargeted && remoteMembers.length === 0 && !calleeAccepted}
               label={ringPillLabel}
@@ -2050,7 +2106,12 @@ function HangoutSessionBody({
                 even connected — confusing. As of hub#1262, this gate
                 now reads `phase` from useHangoutMachine so the single
                 canonical "live" state drives every visible affordance. */}
-            {phase === 'live' && recordingState.isRecording && (
+            {/* And gated on somebody else being here (2026-09-05). A
+                recording with one leg never composes — the compose job wants
+                >= 2 — so a REC badge painted while the callee is still
+                ringing promises a recording that will not exist. Waiting for
+                the second leg makes the badge mean what it says. */}
+            {phase === 'live' && recordingState.isRecording && remoteMembers.length > 0 && (
               <div
                 data-testid="hangout-recording-pill"
                 className="pointer-events-none absolute right-2 top-3 z-20 flex items-center gap-1.5 rounded-full px-2.5 py-1 font-semibold uppercase text-white shadow-lg"
