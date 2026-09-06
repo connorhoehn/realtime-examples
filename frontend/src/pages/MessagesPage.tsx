@@ -36,10 +36,12 @@ import {
 } from '@connorhoehn/ui-components';
 import {
   WrappedConversationSurface,
+  WrappedStreamStage,
   capabilityNamesFor,
   conversationFeaturesFor,
 } from '@connorhoehn/ui-components/integrations/realtime-modules';
 import { useChannelRecordings } from '../hooks/useChannelRecordings';
+import { useWatchableStream } from '../hooks/useWatchableStream';
 import { useHangoutDomainOptional } from '../providers/HangoutDomainProvider';
 import { useDocumentsDomainOptional } from '../providers/DocumentsDomainProvider';
 import { useGateway } from '@connorhoehn/realtime-modules/client';
@@ -507,6 +509,24 @@ export function MessagesPage() {
     ? activeChannel.slice('room:'.length)
     : null;
 
+  // Watching is the other way into a conversation: near-realtime HLS, which a
+  // CDN carries to any audience, instead of a peer connection per head. Only
+  // offered when something is actually live — a Watch button for a stream
+  // that has not started is a promise the product cannot keep.
+  // One name for the conversation, shared by its header and its stream viewer
+  // — two places calling the same thing something different is how a product
+  // starts feeling like two products.
+  const conversationName =
+    activePeers.map((p) => p.displayName).join(', ')
+    || (activeChannel && namedChannels.includes(activeChannel)
+      ? `#${channelLabel(activeChannel)}`
+      : 'Conversation');
+
+  const watchable = useWatchableStream(activeChannel, identity.idToken);
+  const [watching, setWatching] = useState(false);
+  // Leaving the conversation must close the viewer with it.
+  useEffect(() => { setWatching(false); }, [activeChannel]);
+
   const startCall = useCallback((audioOnly: boolean) => {
     if (!hangout) return;
     if (roomSlug) {
@@ -711,12 +731,7 @@ export function MessagesPage() {
           <WrappedConversationSurface
               className="min-h-0 flex-1"
               data-testid="dm-thread"
-              name={
-                activePeers.map((p) => p.displayName).join(', ')
-                || (activeChannel && namedChannels.includes(activeChannel)
-                  ? `#${channelLabel(activeChannel)}`
-                  : 'Conversation')
-              }
+              name={conversationName}
               online={activePeers.some((p) => p.online)}
               declare={declaredFeatures}
               capabilities={caps.enabled}
@@ -729,6 +744,7 @@ export function MessagesPage() {
               // Calling is offered only when there is somebody to call and a
               // hangout provider to call them with.
               onStartCall={hangout && (callTargets.length > 0 || roomSlug) ? startCall : undefined}
+              onWatch={watchable.channelArn ? () => setWatching(true) : undefined}
               callInProgress={!!peerCall}
               files={files}
               thumbnailSrc={(a) =>
@@ -854,6 +870,29 @@ export function MessagesPage() {
           </div>
         )}
       </section>
+
+      {/* Watching, not joining: near-realtime HLS. The viewer is a modal rather
+          than a docked widget because watching is a whole-attention activity —
+          unlike a call, which people keep in the corner while they work. */}
+      <Modal
+        open={watching}
+        onClose={() => setWatching(false)}
+        title={`Watching ${conversationName}`}
+      >
+        <div className="h-[60vh] w-[70vw] max-w-[900px]">
+          <WrappedStreamStage
+            channelArn={watchable.channelArn}
+            mode="near-realtime"
+            // Passed explicitly: the hook's fallback is realtime-modules'
+            // LVSProvider, and this app mounts @connorhoehn/lvs-react's
+            // provider instead. Without it the stage renders "none" — a
+            // viewer staring at a placeholder while the stream is live.
+            baseUrl={import.meta.env.VITE_VIDEO_ENDPOINT || 'http://localhost:3901'}
+            title={conversationName}
+            placeholder="Waiting for the stream…"
+          />
+        </div>
+      </Modal>
 
       <Modal
         open={pickerOpen}
