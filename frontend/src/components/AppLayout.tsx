@@ -533,7 +533,19 @@ function AppLayoutInner({
           items={mainNavItems}
           activeHref={mainNavActiveHref}
           aria-label="Primary"
-          className="flex-1 justify-center border-b-0"
+          // Left-aligned beside the brand, NOT centred.
+          //
+          // `flex-1 justify-center` centred the tabs inside whatever space was
+          // left over, which is not the middle of anything: the brand is 156px
+          // and the status + account cluster is ~690px, so the tabs sat 276px
+          // left of the window centre and read as misaligned. True centring
+          // does not fit either — at 1728px a centred layout leaves ~660px a
+          // side for a right cluster that needs ~690, so it would clip the
+          // account controls.
+          //
+          // So they sit where a nav that cannot be centred belongs: next to
+          // the wordmark, on the same left edge the section sub-nav below uses.
+          className="shrink-0 border-b-0"
           renderLink={renderNavLink}
         />
 
@@ -541,7 +553,9 @@ function AppLayoutInner({
             It reports a condition that is almost always "fine", so it should
             not compete with the navigation for the eye — `text-xs` cascades
             into the pill's label, which sets no size of its own. */}
-        <div className="flex items-center gap-2 shrink-0">
+        {/* `ml-auto` is what pushes the whole right-hand cluster to the edge
+            now that the nav no longer expands to fill the row. */}
+        <div className="ml-auto flex items-center gap-2 shrink-0">
           <ConnectionPill
             state={connectionState}
             className="text-xs"
