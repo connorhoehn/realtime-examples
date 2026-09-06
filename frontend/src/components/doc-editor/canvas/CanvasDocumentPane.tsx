@@ -105,6 +105,8 @@ export interface CanvasDocumentPaneProps {
   provider: Parameters<typeof CanvasDocumentView>[0]['provider'];
   /** Pinned to the top of the gutter — the document's call dock. */
   gutterLead?: React.ReactNode;
+  /** Show the outline column beside the page. */
+  showOutline?: boolean;
   /**
    * Hands the insert-diagram action to whoever draws the menus. The editor
    * lives in here, so the action cannot be built outside; the alternative was
@@ -219,6 +221,7 @@ export default function CanvasDocumentPane({
   armed = false,
   onArm,
   gutterLead,
+  showOutline,
   registerInsertDiagram,
 }: CanvasDocumentPaneProps) {
   const canvas = useCanvasDocument({ ydoc });
@@ -518,6 +521,7 @@ export default function CanvasDocumentPane({
       toolbarActions={toolbarActions}
       gutterItems={gutterItems}
       gutterLead={gutterLead}
+      showOutline={showOutline}
       onFocusGutterItem={setFocusedThreadId}
       gutterVisible={gutter.visible}
       onToggleGutter={gutter.toggle}

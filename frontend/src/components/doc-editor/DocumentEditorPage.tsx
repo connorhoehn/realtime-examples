@@ -1271,6 +1271,11 @@ export default function DocumentEditorPage({
   // nobody is left looking at a page that does not exist yet.
   const [canvasArmed, setCanvasArmed] = useState(false);
 
+  // Off by default: whether a document is long enough to need navigating is a
+  // reader's judgement, and an outline beside a two-paragraph note is a column
+  // of emptiness next to the thing you came to read.
+  const [showOutline, setShowOutline] = useState(false);
+
   // Is there a call that could live in the margin?
   //
   // CanvasDocumentView opens the gutter when a `gutterLead` is PRESENT, and
@@ -1352,11 +1357,18 @@ export default function DocumentEditorPage({
     <div data-testid="document-editor-page" className="flex flex-col h-full">
       {videoPortal}
       <DocumentHeader
-        extraMenuItems={
-          insertDiagram
+        extraMenuItems={[
+          ...(isCanvas
+            ? [{
+                id: 'toggle-outline',
+                label: showOutline ? 'Hide outline' : 'Show outline',
+                onSelect: () => setShowOutline((v) => !v),
+              }]
+            : []),
+          ...(insertDiagram
             ? [{ id: 'insert-diagram', label: 'Insert diagram', onSelect: insertDiagram }]
-            : undefined
-        }
+            : []),
+        ]}
         // Only a legacy document has anything to offer here; on a canvas the
         // slot would be an empty div costing a gap in the action row.
         formatActionsRef={isCanvas ? undefined : setFormatActionsEl}
@@ -1521,6 +1533,7 @@ export default function DocumentEditorPage({
                 </>
               ) : undefined
             }
+            showOutline={showOutline}
             registerInsertDiagram={setInsertDiagram}
           />
         )}
