@@ -21,7 +21,20 @@ const css = readFileSync(cssPath, 'utf8');
 
 const available = new Set();
 for (const m of css.matchAll(/\.((?:[a-zA-Z0-9_%.:@[\]/-]|\\.)+)/g)) {
-  available.add(m[1].replace(/\\(.)/g, '$1'));
+  // Stop at the first UNESCAPED colon: that is where the class name ends and
+  // a pseudo-class begins. Tailwind escapes the colon inside a variant, so
+  // `.hover\:bg-surface-hover:hover` is the class `hover:bg-surface-hover`
+  // plus the `:hover` pseudo — and taking the whole run made every hover,
+  // focus and disabled utility in the library look absent. A guard that
+  // reports false missing classes is a guard people learn to ignore.
+  const raw = m[1];
+  let name = '';
+  for (let i = 0; i < raw.length; i += 1) {
+    if (raw[i] === '\\') { name += raw[i] + (raw[i + 1] ?? ''); i += 1; continue; }
+    if (raw[i] === ':') break;
+    name += raw[i];
+  }
+  available.add(name.replace(/\\(.)/g, '$1'));
 }
 
 // Structural utilities that carry no declarations of their own.

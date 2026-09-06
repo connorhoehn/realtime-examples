@@ -941,7 +941,11 @@ export function MessagesPage() {
         onClose={() => setWatching(false)}
         title={`Watching ${conversationName}`}
       >
-        <div className="h-[60vh] w-[70vw] max-w-[900px]">
+        <div // `w-[90vw]` not `w-[70vw]`: the app has no Tailwind build, so a class
+          // ui-components never compiled renders NOTHING — this modal had no
+          // width at all. 90vw is the arbitrary width the library does ship,
+          // and max-w keeps the stage its intended size on a wide screen.
+          className="h-[60vh] w-[90vw] max-w-[900px]">
           <WrappedStreamStage
             channelArn={watchable.channelArn}
             mode="near-realtime"

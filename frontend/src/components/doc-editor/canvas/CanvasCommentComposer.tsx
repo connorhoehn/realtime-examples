@@ -70,6 +70,9 @@ export default function CanvasCommentComposer({
   const [anchor, setAnchor] = useState<CanvasAnchor | null>(null);
   // True while the editor reports a selection that covers actual characters.
   const [hasSelection, setHasSelection] = useState(false);
+  // Where the selection is on screen, so the margin affordance can sit beside
+  // it. Null whenever there is nothing selected to sit beside.
+  const [selectionAt, setSelectionAt] = useState<{ top: number; left: number } | null>(null);
 
   // ProseMirror does not re-render React when the selection moves, so the
   // button's enabled state has to be driven from the editor's own events.
@@ -86,7 +89,26 @@ export default function CanvasCommentComposer({
       // still contain no characters (the gap between two blocks, a lone inline
       // atom). `plainRangeFromPm` is the same check the anchor itself uses, so
       // the button cannot be enabled for something `createAnchor` would refuse.
-      setHasSelection(plainRangeFromPm(editor.state.doc, from, to) !== null);
+      const selectable = plainRangeFromPm(editor.state.doc, from, to) !== null;
+      setHasSelection(selectable);
+
+      // The margin affordance's position. Measured from the live DOM
+      // selection rather than from ProseMirror coordinates, because what it
+      // has to line up with is the highlighted TEXT the reader can see.
+      if (!selectable) {
+        setSelectionAt(null);
+        return;
+      }
+      const domSel = typeof window !== 'undefined' ? window.getSelection() : null;
+      const range = domSel && domSel.rangeCount > 0 ? domSel.getRangeAt(0) : null;
+      const rect = range?.getBoundingClientRect();
+      const page = editor.view.dom.closest('.doc-page');
+      const pageRect = page?.getBoundingClientRect();
+      if (!rect || !pageRect || (rect.top === 0 && rect.height === 0)) {
+        setSelectionAt(null);
+        return;
+      }
+      setSelectionAt({ top: rect.top, left: pageRect.right + 12 });
     };
     sync();
     editor.on('selectionUpdate', sync);
@@ -146,6 +168,36 @@ export default function CanvasCommentComposer({
           Comment
         </Button>
       </span>
+
+      {/* The margin affordance.
+          A disabled button in the toolbar reading "Select some text to
+          comment" is a hint, not an invitation — it sits far from the words
+          being read and looks broken until it is not. Every document editor
+          worth imitating puts a comment button in the margin, level with the
+          selection, the moment you make one. Same handler, same composer;
+          only the place it is offered changes. */}
+      {hasSelection && selectionAt && !open && (
+        <button
+          type="button"
+          onMouseDown={(e) => { e.preventDefault(); }}
+          onClick={start}
+          title="Comment on the selected text"
+          aria-label="Comment on the selected text"
+          data-testid="canvas-comment-margin-button"
+          className="fixed z-30 grid h-8 w-8 place-items-center rounded-full border border-border bg-surface text-text-secondary shadow-md transition-colors hover:bg-surface-hover hover:text-text-primary"
+          style={{ top: selectionAt.top, left: selectionAt.left }}
+        >
+          <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+            <path
+              d="M2.5 3.5h11a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H7l-3 2.5V11.5H2.5a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1Z"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.3"
+              strokeLinejoin="round"
+            />
+          </svg>
+        </button>
+      )}
 
       <InlinePopover
         trigger={triggerRef}
