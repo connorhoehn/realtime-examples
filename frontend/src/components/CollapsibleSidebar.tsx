@@ -58,6 +58,15 @@ export interface CollapsibleSidebarProps {
   // Channels / presence
   presenceUsers: PresenceUser[];
   currentChannel: string;
+  /**
+   * Channels with a call happening in them right now.
+   *
+   * Discovery, not decoration: the thread only posts a card once a call has
+   * ENDED, so before this the only way to find one in progress was to already
+   * be looking at the conversation it was in. For anything meant to be watched
+   * by an audience that is the whole problem.
+   */
+  liveChannels?: ReadonlySet<string>;
 
   // Activity
   activityEvents: ActivityEvent[];
@@ -272,6 +281,7 @@ export function CollapsibleSidebar({
   peopleNames,
   presenceUsers,
   currentChannel,
+  liveChannels,
   activityEvents,
   userId,
   documents,
@@ -311,6 +321,7 @@ export function CollapsibleSidebar({
         kind: 'channel' as const,
         name: currentChannel,
         peers: [],
+        live: liveChannels?.has(currentChannel) ?? false,
       },
     ];
 
@@ -318,6 +329,7 @@ export function CollapsibleSidebar({
       const peers = c.peers.filter((p) => p !== userId);
       if (peers.length === 0) continue;
       rows.push({
+        live: liveChannels?.has(c.channel) ?? false,
         channel: c.channel,
         kind: (peers.length > 1 ? 'group' : 'dm') as never,
         // Presence first (it has the freshest name), then the directory for
@@ -331,7 +343,7 @@ export function CollapsibleSidebar({
       } as never);
     }
     return rows;
-  }, [currentChannel, presenceUsers, conversations, peopleNames, userId]);
+  }, [currentChannel, presenceUsers, conversations, peopleNames, userId, liveChannels]);
 
 
   return (

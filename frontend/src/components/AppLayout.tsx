@@ -43,6 +43,7 @@ import { CallToolbarControls } from './call/CallToolbarControls';
 import { DevToolsPanel } from './DevToolsPanel';
 import { SocialNotifications } from './notifications/SocialNotifications';
 import { PipelinesDomainProvider, usePipelinesDomain } from '../providers/PipelinesDomainProvider';
+import { channelForLobby } from '@connorhoehn/realtime-modules/call';
 import { HangoutDomainProvider, HangoutDomainOverlays, useHangoutDomain } from '../providers/HangoutDomainProvider';
 import { DocumentsDomainProvider, useDocumentsDomain } from '../providers/DocumentsDomainProvider';
 
@@ -260,6 +261,22 @@ function AppLayoutInner({
     }
     return summarizeActiveCall(inCallUserCalls, nameByUserId);
   }, [inCallUserCalls, presenceUsers]);
+
+  // Which conversations have a call in them right now.
+  //
+  // The client already knows — it tracks every live call it can see, keyed by
+  // participant — and nothing was turning that into something a reader could
+  // see in the list. `channelForLobby` is the same mapping the gateway uses to
+  // post a call's record into its conversation, so a live badge and the card
+  // that follows it land on the same row.
+  const liveChannels = useMemo(() => {
+    const out = new Set<string>();
+    for (const call of inCallUserCalls.values()) {
+      const channel = channelForLobby(call.lobbyName);
+      if (channel) out.add(channel);
+    }
+    return out;
+  }, [inCallUserCalls]);
 
   // Surface a single, consolidated toast when the WebSocket retry budget is
   // exhausted. The hook silences per-attempt console noise and emits exactly
@@ -710,6 +727,7 @@ function AppLayoutInner({
               }
               presenceUsers={presenceUsers}
               conversations={dmConversations}
+              liveChannels={liveChannels}
               peopleNames={peopleNames}
               currentChannel={currentChannel}
               activityEvents={activityEvents}
