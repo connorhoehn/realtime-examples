@@ -167,7 +167,35 @@ export function useTranscribeControl(): TranscribeControl {
       toast('Not connected — transcripts can’t come back right now.', { type: 'error' });
       return;
     }
-    capture.start();
+
+    // The fourth way this can be a void: the microphone works, the socket is
+    // up, and the TRANSCRIBER is not running. platform-api has published
+    // `/api/voice-capture/health` for exactly this distinction — "you have no
+    // microphone" and "the transcriber is down" need different words in front
+    // of someone who just spoke a sentence — and nothing ever called it. So a
+    // user held the mic open, talked, and got a 503 per audio chunk.
+    //
+    // Checked at the press rather than on mount: a sidecar that starts later
+    // then works without a reload, and there is no stale "unavailable" state
+    // to get wrong.
+    void (async () => {
+      let available = false;
+      try {
+        const res = await fetch(`${PLATFORM_API_URL}/api/voice-capture/health`, {
+          signal: AbortSignal.timeout(3000),
+        });
+        available = res.ok && ((await res.json()) as { available?: boolean }).available === true;
+      } catch {
+        available = false;
+      }
+      if (!available) {
+        toast('Transcription is unavailable — the live-captions service isn’t running.', {
+          type: 'error',
+        });
+        return;
+      }
+      capture.start();
+    })();
   }, [capture, idToken, socketReady, toast]);
 
   const stop = useCallback(() => {
@@ -182,15 +210,33 @@ export function useTranscribeControl(): TranscribeControl {
   }, [capture.micActive, start, stop]);
 
   // Surface capture errors once each rather than silently.
-  const [reported, setReported] = useState<Error | null>(null);
+  //
+  // Keyed on the MESSAGE, not the Error object. Capture fails per audio chunk
+  // and mints a fresh Error each time, so identity never matched and a
+  // sidecar that was simply down produced one toast per chunk — a column of
+  // thirteen identical "capture proxy 503" cards down the side of the screen,
+  // arriving faster than they could be dismissed.
+  const [reported, setReported] = useState<string | null>(null);
   useEffect(() => {
-    if (!capture.error || capture.error === reported) return;
-    setReported(capture.error);
-    const msg = /permission|not allowed|NotAllowed/i.test(capture.error.message)
-      ? 'Microphone permission was denied.'
-      : `Voice capture error: ${capture.error.message}`;
-    toast(msg, { type: 'error' });
-  }, [capture.error, reported, toast]);
+    const message = capture.error?.message ?? null;
+    if (!message || message === reported) return;
+    setReported(message);
+    const denied = /permission|not allowed|NotAllowed/i.test(message);
+    toast(
+      denied ? 'Microphone permission was denied.' : `Voice capture error: ${message}`,
+      { type: 'error' },
+    );
+    // Holding a live microphone that transcribes nothing is the worst of the
+    // available states: the recording light is on, the user keeps talking, and
+    // every chunk fails on arrival. Release it and let them press again once
+    // whatever broke is back.
+    capture.stop();
+  }, [capture, capture.error, reported, toast]);
+
+  // A fresh attempt is allowed to report a fresh failure.
+  useEffect(() => {
+    if (capture.micActive) setReported(null);
+  }, [capture.micActive]);
 
   return useMemo(
     () => ({
