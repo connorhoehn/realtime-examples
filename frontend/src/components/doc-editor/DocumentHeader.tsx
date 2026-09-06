@@ -579,6 +579,36 @@ export default function DocumentHeader({
             </div>
           )}
 
+          {/* The same status, for a share that did NOT come from that button.
+              A document can be sent to any conversation from the ⋯ menu, and
+              the button is only present when you happen to be in a room — so
+              the receipt used to render nowhere for exactly the shares that
+              needed it most. Sharing puts something in a place you are not
+              looking; saying nothing at all is the one unacceptable answer. */}
+          {!onShareToRoom && shareStatus && (
+            <span
+              role="status"
+              data-testid="share-to-room-status"
+              data-tone={shareStatus.tone}
+              className={`inline-flex items-center gap-1 text-[12px] ${
+                shareStatus.tone === 'error' ? 'text-danger-fg' : 'text-success-fg'
+              }`}
+            >
+              {shareStatus.text}
+              {shareStatus.tone === 'error' && onDismissShareStatus && (
+                <IconButton
+                  aria-label="Dismiss share error"
+                  variant="ghost"
+                  size="sm"
+                  onClick={onDismissShareStatus}
+                  className="border-none p-0 text-[12px] text-current"
+                >
+                  ✕
+                </IconButton>
+              )}
+            </span>
+          )}
+
           {/* Call control. Lives HERE rather than on its own row beneath the
               header: a lone full-width row left a band of dead space between
               the header and the document and read as a stray control instead

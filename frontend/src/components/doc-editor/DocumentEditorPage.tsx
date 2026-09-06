@@ -1192,22 +1192,41 @@ export default function DocumentEditorPage({
   const { conversations: shareConversations } = useConversations(idToken);
   const shareDestinations = useMemo(() => {
     const out: Array<{ channel: string; label: string }> = [];
+    const seen = new Set<string>();
+    const add = (channel: string | null | undefined, label: string) => {
+      if (!channel || seen.has(channel)) return;
+      seen.add(channel);
+      out.push({ channel, label });
+    };
+
+    // Where the reader currently is, first: sending a page to the conversation
+    // you just came from is the common case, and the first listed destination
+    // is the one that gets used.
+    if (ws.currentChannel) add(ws.currentChannel, `#${ws.currentChannel}`);
+    // The room a call is happening in, if there is one.
     const slug = docCallSession.roomSlug;
-    if (shareToRoom.roomName && slug) {
-      out.push({ channel: `room:${slug}`, label: `#${shareToRoom.roomName}` });
-    }
+    if (shareToRoom.roomName && slug) add(`room:${slug}`, `#${shareToRoom.roomName}`);
+    // Then every person you talk to. Listing only DMs and the session's room
+    // meant that on a normal page — no call in progress, no DMs yet — the menu
+    // offered nowhere at all, which is a share feature that cannot share.
+    //
+    // Rooms are deliberately NOT listed here. `useRooms` reaches for `useToast`
+    // internally, so pulling it in makes this page throw without a
+    // ToastProvider — and this file degrades without its providers on purpose
+    // (see useActiveSessionSafe / useShareToRoomSafe). A room you are actually
+    // in already appears above as the current channel.
     for (const c of shareConversations) {
       const others = c.peers.filter((p) => p !== userId);
       if (others.length === 0) continue;
-      out.push({
-        channel: c.channel,
-        // No directory on this page, so the id is the honest label — better
-        // a recognisable id than a confident wrong name.
-        label: others.join(', '),
-      });
+      // No directory on this page, so the id is the honest label — better
+      // a recognisable id than a confident wrong name.
+      add(c.channel, others.join(', '));
     }
     return out.slice(0, 12);
-  }, [shareToRoom.roomName, docCallSession.roomSlug, shareConversations, userId]);
+  }, [
+    ws.currentChannel, shareToRoom.roomName, docCallSession.roomSlug,
+    shareConversations, userId,
+  ]);
 
   const handleShareTo = useCallback(async (channel: string, label: string) => {
     const path = `/documents/${documentId}`;
