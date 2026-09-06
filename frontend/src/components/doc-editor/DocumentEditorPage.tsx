@@ -1586,7 +1586,17 @@ export default function DocumentEditorPage({
               ) : undefined
             }
             showOutline={showOutline}
-            registerInsertDiagram={setInsertDiagram}
+            // Wrapped, NOT passed as the setter itself.
+            //
+            // `setInsertDiagram(fn)` does not store `fn` — React reads a
+            // function argument as an updater and CALLS it. So handing the
+            // setter to `registerInsertDiagram` meant that registering the
+            // insert-diagram callback INSERTED A DIAGRAM, every time the canvas
+            // editor mounted. Every new page was born with a drawing canvas in
+            // it, and a document reopened often enough collected one per mount
+            // (measured: 14 in one real document). The extra arrow makes the
+            // function the value instead of the instruction.
+            registerInsertDiagram={(fn) => setInsertDiagram(() => fn)}
           />
         )}
 
