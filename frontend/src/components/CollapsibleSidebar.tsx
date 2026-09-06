@@ -8,7 +8,6 @@ import { useState, useMemo } from 'react';
 import { ConversationList } from '@connorhoehn/ui-components/social';
 import type { ActivityEvent } from '../hooks/useActivityBus';
 import type { DocumentInfo } from '../hooks/useDocuments';
-import { identityToColor, identityToInitials, presenceColorKey } from '../utils/identity';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -22,8 +21,6 @@ export interface PresenceUser {
   metadata: Record<string, unknown>;
 }
 
-type ConnectionState = 'idle' | 'connecting' | 'connected' | 'reconnecting' | 'disconnected';
-
 export interface PipelineSidebarEntry {
   id: string;
   name: string;
@@ -32,12 +29,9 @@ export interface PipelineSidebarEntry {
   icon?: string;
 }
 
+// Connection controls are NOT here. They live on the header's ConnectionPill,
+// beside the state they act on; this sidebar is navigation.
 export interface CollapsibleSidebarProps {
-  // Connection
-  connectionState: ConnectionState;
-  onDisconnect: () => void;
-  onReconnect: () => void;
-  onCollapse?: () => void;
   /**
    * Opens a conversation with this person. Absent leaves the rows inert rather
    * than pretending to navigate somewhere.
@@ -63,7 +57,6 @@ export interface CollapsibleSidebarProps {
 
   // Channels / presence
   presenceUsers: PresenceUser[];
-  currentClientId: string;
   currentChannel: string;
 
   // Activity
@@ -82,28 +75,8 @@ export interface CollapsibleSidebarProps {
   // Docked video panel slot (rendered between Activity and Documents)
   videoSlot?: React.ReactNode;
 
-  /**
-   * Optional handler — when provided, each non-self user in the presence list
-   * gets a 📞 button that calls onCallUser(targetUserId, targetDisplayName).
-   * Wires to the targeted-invite path on the gateway's call-service.
-   */
-  onCallUser?: (targetUserId: string, targetDisplayName: string) => void;
-
-  /**
-   * Optional handler — when provided, a "📞 Call N selected" pill appears
-   * above the user list once one or more rows are selected via the multi-
-   * select checkboxes. Fires with the deduped target list. The per-row 📞
-   * shortcut still works independently for 1:1 calls.
-   */
-  onCallUsers?: (targets: Array<{ userId: string; displayName: string }>) => void;
-
-  /**
-   * W10 — userIds currently in an active call. Drives a small "in call"
-   * dot next to the user's name + repurposes the per-row 📞 button to
-   * "join their call" semantics (parent's onCallUser implementation
-   * looks up the existing lobby instead of computing a fresh dm: one).
-   */
-  inCallUserIds?: Set<string>;
+  // Calling is NOT here either — see the note above the ConversationList
+  // below. CallPickerPopover, opened from the header, owns it.
 }
 
 // ---------------------------------------------------------------------------
@@ -294,15 +267,10 @@ function CollapsibleSection({
 // ---------------------------------------------------------------------------
 
 export function CollapsibleSidebar({
-  connectionState,
-  onDisconnect,
-  onReconnect,
-  onCollapse,
   onOpenConversation,
   conversations = [],
   peopleNames,
   presenceUsers,
-  currentClientId,
   currentChannel,
   activityEvents,
   userId,
@@ -312,9 +280,6 @@ export function CollapsibleSidebar({
   onOpenPipeline,
   onSeeAllPipelines,
   videoSlot,
-  onCallUser,
-  onCallUsers,
-  inCallUserIds,
 }: CollapsibleSidebarProps) {
   ensureKeyframes();
 
@@ -324,21 +289,6 @@ export function CollapsibleSidebar({
   const visiblePipelines = useMemo(() => pipelineList.slice(0, 12), [pipelineList]);
   const showPipelinesSection = pipelines !== undefined;
 
-  // Multi-select state for group calls. Keyed by userId (Cognito sub) so a
-  // user with multiple tabs only counts once even though presence has one
-  // row per clientId. Drives the "Call N selected" CTA below.
-  const [selectedUserIds, setSelectedUserIds] = useState<Set<string>>(new Set());
-  const toggleSelected = (id: string) => {
-    setSelectedUserIds(prev => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  };
-  // Map selected userIds → {userId, displayName} pairs by looking up the
-  // latest displayName from presenceUsers. Drops anyone who's since gone
-  // offline (their row disappeared between selection and CTA click).
   // The channel plus everyone present, as one list. Self is excluded: a row
   // offering to open a conversation with yourself is not an offer, and the
   // old roster's "(you)" line existed only to stop the self-row flickering
@@ -383,23 +333,6 @@ export function CollapsibleSidebar({
     return rows;
   }, [currentChannel, presenceUsers, conversations, peopleNames, userId]);
 
-  const selectedTargets = useMemo(() => {
-    if (selectedUserIds.size === 0) return [];
-    const byUserId = new Map<string, string>(); // userId → displayName
-    for (const u of presenceUsers) {
-      const uid = u.metadata.userId as string | undefined;
-      if (!uid) continue;
-      const name = (u.metadata.displayName as string | undefined) ?? u.clientId.slice(0, 8);
-      byUserId.set(uid, name);
-    }
-    const out: Array<{ userId: string; displayName: string }> = [];
-    for (const id of selectedUserIds) {
-      const name = byUserId.get(id);
-      if (name) out.push({ userId: id, displayName: name });
-    }
-    return out;
-  }, [selectedUserIds, presenceUsers]);
-  const selectionAvailable = !!onCallUsers;
 
   return (
     // testid: e2e/app-chrome-contrast.spec.ts measures the real rendered

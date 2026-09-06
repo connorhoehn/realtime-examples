@@ -228,7 +228,7 @@ function AppLayoutInner({
     () => new Map(people.map((p) => [p.userId, p.displayName])),
     [people],
   );
-  const { presenceUsers, currentClientId } = usePresenceContext();
+  const { presenceUsers } = usePresenceContext();
   const { theme, toggleTheme } = useTheme();
   const navigate = useNavigate();
   const location = useLocation();
@@ -242,7 +242,6 @@ function AppLayoutInner({
   const {
     hangoutOpen,
     openHangout,
-    inCallUserIds,
     inCallUserCalls,
     hangoutRooms,
     subscribeRoomsIndex,
@@ -547,6 +546,19 @@ function AppLayoutInner({
             state={connectionState}
             className="text-xs"
             data-testid={connectionState === 'connected' ? 'connected-indicator' : 'connection-status'}
+            // Drop and restore the socket from the one place that shows its
+            // state. These handlers used to reach a hand-rolled panel that a
+            // sidebar refactor left rendered nowhere, so the app threaded a
+            // disconnect capability from App.tsx down to nothing. Mid-flight
+            // states get no action: there is nothing useful to ask for while
+            // the socket is already changing its mind.
+            action={
+              connectionState === 'connected'
+                ? { label: 'Disconnect', onClick: onDisconnect, 'data-testid': 'ws-disconnect' }
+                : connectionState === 'disconnected' || connectionState === 'idle'
+                  ? { label: 'Reconnect', onClick: onReconnect, 'data-testid': 'ws-reconnect' }
+                  : undefined
+            }
           />
           <Chip size="xs" mono>{currentChannel}</Chip>
         </div>
@@ -671,9 +683,6 @@ function AppLayoutInner({
                 }
               />
               <CollapsibleSidebar
-              connectionState={connectionState}
-              onDisconnect={onDisconnect}
-              onReconnect={onReconnect}
               // Carries WHO was clicked. Navigating to '/social/chat' alone
               // was a no-op from that page — the user clicked a name and
               // nothing happened. The route opens (or creates) the DM named
@@ -688,7 +697,6 @@ function AppLayoutInner({
               presenceUsers={presenceUsers}
               conversations={dmConversations}
               peopleNames={peopleNames}
-              currentClientId={currentClientId ?? ''}
               currentChannel={currentChannel}
               activityEvents={activityEvents}
               userId={userId}
@@ -700,9 +708,6 @@ function AppLayoutInner({
               onOpenPipeline={(id: string) => navigate(`/pipelines/${id}`)}
               onSeeAllPipelines={() => navigate('/pipelines')}
               videoSlot={dockedVideoDocId ? <div id="sidebar-video-slot" /> : undefined}
-              onCallUser={callUser}
-              onCallUsers={callUsers}
-              inCallUserIds={inCallUserIds}
             />
             </>
           ) : (
