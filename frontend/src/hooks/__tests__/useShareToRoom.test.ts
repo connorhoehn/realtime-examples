@@ -132,11 +132,27 @@ beforeEach(() => {
 // ---------------------------------------------------------------------------
 
 describe('useShareToRoom', () => {
-  it('canShare is false when there is no room, so the caller can hide the action', () => {
+  // Sharing needs a live socket, not a room. Requiring a room hid the control
+  // in exactly the case a destination picker exists to solve: you are reading
+  // a document and want to send it to a channel you are not currently sitting
+  // in.
+  it('can share outside a room, with no room to name', () => {
     const { result } = renderHook(() => useShareToRoom());
 
-    expect(result.current.canShare).toBe(false);
+    expect(result.current.canShare).toBe(true);
     expect(result.current.roomName).toBeNull();
+  });
+
+  it('refuses when there is no destination and no room to fall back on', async () => {
+    const { result } = renderHook(() => useShareToRoom());
+
+    let ok: boolean | undefined;
+    await act(async () => {
+      ok = await result.current.share({ id: 'd1', title: 'Doc', url: '/documents/d1' });
+    });
+
+    expect(ok).toBe(false);
+    expect(result.current.error).toMatch(/pick somewhere/i);
   });
 
   it('canShare is true in a room and names it', () => {
@@ -145,6 +161,38 @@ describe('useShareToRoom', () => {
 
     expect(result.current.canShare).toBe(true);
     expect(result.current.roomName).toBe('Design');
+  });
+
+  // The point of the picker: a document goes where the person sending it says
+  // it goes, which is usually not the room they happen to be sitting in.
+  it('sends to an explicitly chosen conversation', async () => {
+    inRoom(); // in a room, and deliberately sharing somewhere else
+    const { result } = renderHook(() => useShareToRoom());
+
+    act(() => { void result.current.share(DOC, { channel: 'chat:dm:alice:bob' }); });
+
+    expect(h.state.sendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ service: 'chat', action: 'join', channel: 'chat:dm:alice:bob' }),
+    );
+    act(() => { joinAck('chat:dm:alice:bob'); });
+
+    const frames = sendFrames();
+    expect(frames).toHaveLength(1);
+    expect(frames[0].channel).toBe('chat:dm:alice:bob');
+    // The room's own feed is untouched — sharing elsewhere must not also post
+    // into wherever you were standing.
+    expect(frames.some((f) => f.channel === roomFeedChannel('room:design'))).toBe(false);
+  });
+
+  it('shares to a plain channel with no room in play at all', async () => {
+    const { result } = renderHook(() => useShareToRoom());
+
+    act(() => { void result.current.share(DOC, { channel: 'general' }); });
+    act(() => { joinAck('general'); });
+
+    const frames = sendFrames();
+    expect(frames).toHaveLength(1);
+    expect(frames[0].channel).toBe('general');
   });
 
   it('posts exactly one chat message carrying the title and a reopening link', async () => {

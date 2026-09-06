@@ -17,6 +17,7 @@ import { useDocumentComments } from '../../hooks/useDocumentComments';
 import { useDocumentReviews } from '../../hooks/useDocumentReviews';
 import { useDocumentItems } from '../../hooks/useDocumentItems';
 import { useIdentityContext } from '../../contexts/IdentityContext';
+import { useConversations } from '../../hooks/useConversations';
 import { NO_ACTIVE_SESSION } from '../../contexts/activeSession';
 import type { ActiveSession, ActiveSessionApi, ActiveSessionPhase } from '../../contexts/activeSession';
 // Namespace import on purpose: `useActiveSession` is landing in this provider
@@ -1180,6 +1181,48 @@ export default function DocumentEditorPage({
     activityPublish('doc.share_to_room', { documentId, documentTitle: meta?.title, room: shareToRoom.roomName });
   }, [shareToRoom, documentId, meta?.title, activityPublish]);
 
+  // Where a document can be sent.
+  //
+  // Sharing used to mean "post into the room I am sitting in" and nothing
+  // else: no channel, no DM, not even a room you were not currently in. A
+  // document that cannot be sent to a person is not connected to the chat in
+  // any useful sense — sending someone a page you are writing is the whole
+  // reason the two surfaces are in the same product.
+  const { session: docCallSession } = useActiveSessionSafe();
+  const { conversations: shareConversations } = useConversations(idToken);
+  const shareDestinations = useMemo(() => {
+    const out: Array<{ channel: string; label: string }> = [];
+    const slug = docCallSession.roomSlug;
+    if (shareToRoom.roomName && slug) {
+      out.push({ channel: `room:${slug}`, label: `#${shareToRoom.roomName}` });
+    }
+    for (const c of shareConversations) {
+      const others = c.peers.filter((p) => p !== userId);
+      if (others.length === 0) continue;
+      out.push({
+        channel: c.channel,
+        // No directory on this page, so the id is the honest label — better
+        // a recognisable id than a confident wrong name.
+        label: others.join(', '),
+      });
+    }
+    return out.slice(0, 12);
+  }, [shareToRoom.roomName, docCallSession.roomSlug, shareConversations, userId]);
+
+  const handleShareTo = useCallback(async (channel: string, label: string) => {
+    const path = `/documents/${documentId}`;
+    const url = typeof window !== 'undefined'
+      ? new URL(path, window.location.origin).toString()
+      : path;
+    const ok = await shareToRoom.share(
+      { id: documentId, title: (meta?.title ?? '').trim() || 'Untitled document', url },
+      { channel },
+    );
+    if (!ok) return;
+    setShareSuccess(`Shared to ${label}`);
+    activityPublish('doc.share_to_room', { documentId, documentTitle: meta?.title, room: label });
+  }, [shareToRoom, documentId, meta?.title, activityPublish]);
+
   const shareStatus = shareToRoom.error
     ? ({ tone: 'error', text: shareToRoom.error } as const)
     : shareSuccess
@@ -1288,7 +1331,6 @@ export default function DocumentEditorPage({
   // Mounting it only during a call is also when its dock registration matters:
   // "dock into this document" is an offer about a live call, and there is
   // nothing to catch otherwise.
-  const { session: docCallSession } = useActiveSessionSafe();
   const callCouldDockHere = isCallInFlight(docCallSession.phase);
 
   // Single-mount VideoCallPanel. The portal container is a STABLE div (never
@@ -1358,6 +1400,11 @@ export default function DocumentEditorPage({
       {videoPortal}
       <DocumentHeader
         extraMenuItems={[
+          ...shareDestinations.map((d) => ({
+            id: `share-to-${d.channel}`,
+            label: `Share to ${d.label}`,
+            onSelect: () => { void handleShareTo(d.channel, d.label); },
+          })),
           ...(isCanvas
             ? [{
                 id: 'toggle-outline',
@@ -1409,7 +1456,12 @@ export default function DocumentEditorPage({
         pastCallsCount={videoSessions.sessions.length}
         // No handler when there is no room — that absence is what hides the
         // control instead of greying it out.
-        onShareToRoom={shareToRoom.canShare ? handleShareToRoom : undefined}
+        // The BUTTON is the quick action for the room you are already in, so it
+        // still needs one — `canShare` no longer implies a room, it only means
+        // the socket is live. Everywhere else to send this lives in the ⋯ menu.
+        onShareToRoom={
+          shareToRoom.canShare && shareToRoom.roomName ? handleShareToRoom : undefined
+        }
         shareRoomName={shareToRoom.roomName}
         sharingToRoom={shareToRoom.sharing}
         shareStatus={shareStatus}

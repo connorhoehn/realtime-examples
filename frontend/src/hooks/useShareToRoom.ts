@@ -83,21 +83,30 @@ export interface SharedDocumentRef {
   url: string;
 }
 
+/** Where to put the share. Omit to use the room the session is in. */
+export interface ShareOptions {
+  /** A chat channel — `room:design`, `chat:dm:a:b`, or a plain channel name. */
+  channel?: string;
+}
+
 export interface UseShareToRoomResult {
   /**
-   * False when there is no room to share into. Callers should HIDE the
-   * action on false rather than render it disabled — an inert Share button
-   * on a page with no room reads as "broken", not as "not applicable".
+   * False when a share cannot be sent at all — no live socket. Callers should
+   * HIDE the action on false rather than render it disabled: an inert Share
+   * button reads as "broken", not as "not applicable".
+   *
+   * This used to also require being inside a room, which hid the control in
+   * exactly the case a destination picker exists to solve.
    */
   canShare: boolean;
-  /** For labelling the action ("Share to #design"), null when canShare is false. */
+  /** The session's room, for labelling a default destination. Null when not in one. */
   roomName: string | null;
   /** True from click until the gateway acks or the attempt fails. */
   sharing: boolean;
   /** Human-readable failure, or null. Never thrown — always surfaced here. */
   error: string | null;
   /** Resolves true when the room has the card, false on any failure. */
-  share: (doc: ShareableDocument) => Promise<boolean>;
+  share: (doc: ShareableDocument, opts?: ShareOptions) => Promise<boolean>;
   /** Dismiss a surfaced error (e.g. when the user closes the toast). */
   clearError: () => void;
 }
@@ -202,18 +211,30 @@ export function useShareToRoom(): UseShareToRoomResult {
   // calling from reports only the slug, and the lobby name is derivable.
   const lobbyName =
     session.lobbyName ?? (session.roomSlug ? `room:${session.roomSlug}` : null);
-  const canShare = Boolean(session.roomSlug) && Boolean(lobbyName);
+  // Sharing needs a live socket, not a room. Gating on `roomSlug` made the
+  // control disappear exactly when a picker would have been useful.
+  const canShare = connectionState === 'connected';
 
   const lobbyRef = useRef(lobbyName);
   lobbyRef.current = lobbyName;
 
   const clearError = useCallback(() => setError(null), []);
 
-  const share = useCallback(async (doc: ShareableDocument): Promise<boolean> => {
+  const share = useCallback(async (
+    doc: ShareableDocument,
+    opts?: ShareOptions,
+  ): Promise<boolean> => {
     if (inFlightRef.current) return false; // double-click: the first one owns it
     const lobby = lobbyRef.current;
-    if (!lobby) {
-      setError('You are not in a room to share into.');
+    // An explicit destination wins. Deriving the channel from the session made
+    // "share" mean "share into the room I happen to be sitting in", so a
+    // document could not be sent to a channel, to a DM, or to a room you were
+    // not currently in — which is most of the places anyone would want to send
+    // one. The session-derived lobby stays as the default for callers that
+    // have no picker.
+    const target = opts?.channel ?? (lobby ? roomFeedChannel(lobby) : null);
+    if (!target) {
+      setError('Pick somewhere to share this into.');
       return false;
     }
     if (!doc || !doc.id) {
@@ -230,7 +251,7 @@ export function useShareToRoom(): UseShareToRoomResult {
     setSharing(true);
     setError(null);
 
-    const channel = roomFeedChannel(lobby);
+    const channel = target;
     const url = toAbsoluteUrl(doc.url);
     const shareId = `share-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
     const ref: SharedDocumentRef = { kind: 'document', id: doc.id, title: doc.title, url };
