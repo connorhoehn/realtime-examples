@@ -1447,7 +1447,15 @@ class DistributedWebSocketServer {
                     }
                     const participants = Array.from(byUser.values());
 
-                    const who = summary.callerName || summary.callerId || 'Someone';
+                    // A DM invite carries `callerName`; a room's
+                    // participant-state envelope does not, so fall back to the
+                    // same directory the participant faces are resolved from.
+                    // Never the raw id — "dev-hank started a call" names
+                    // someone by their key.
+                    const starter = summary.callerName
+                        || byUser.get(summary.callerId)?.displayName
+                        || undefined;
+                    const who = starter ?? 'Someone';
                     try {
                         await chatService.postSystemMessage(
                             channel,
@@ -1463,7 +1471,7 @@ class DistributedWebSocketServer {
                                     ? { durationMs: summary.durationMs }
                                     : {}),
                                 participants,
-                                displayName: summary.callerName ?? undefined,
+                                displayName: starter,
                             },
                         );
                     } catch (e: any) {
