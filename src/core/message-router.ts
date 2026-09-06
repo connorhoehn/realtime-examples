@@ -693,6 +693,23 @@ class MessageRouter {
       // cross-node userId index cleanup below.
       const userId = client.metadata && client.metadata.userContext && client.metadata.userContext.userId;
 
+      // SUPERSEDED CHECK. The unsubscribes above are awaited, and a client
+      // that reconnects with a session token RESTORES ITS CLIENTID — so a new
+      // socket can register under this same key while this teardown is still
+      // in flight. Deleting by key then evicted the LIVE connection, leaving a
+      // client that is connected and authenticated but that the router has no
+      // record of: every subsequent subscribe answered "Attempted to subscribe
+      // unknown client", and document presence could not resolve it to a
+      // person, so the same human showed up in a document twice — once by name
+      // and once as an anonymous "Someone" keyed on the raw clientId.
+      //
+      // Identity, not key: only tear down the entry we started on. Everything
+      // below this point belongs to the NEW connection once it has taken over.
+      if (this.localClients.get(clientId) !== client) {
+        this.logger.info('Unregister superseded by a reconnect — keeping the live client', { clientId });
+        return;
+      }
+
       this.localClients.delete(clientId);
       this.rateLimiter.removeClient(clientId);
 
