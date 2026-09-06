@@ -12,6 +12,16 @@ import { colors, fontSize } from '../../styles/tokens';
 // ---------------------------------------------------------------------------
 
 interface MyMentionsPanelProps {
+  /**
+   * Render INSIDE the layout rather than as a fixed drawer over it.
+   *
+   * The floating form is `position: fixed`, full viewport height, portalled to
+   * document.body — so it covered the document rather than sitting beside it,
+   * and in an embedded context it would cover the host's chrome too. Docked,
+   * it takes the surface it is placed in (the canvas margin, beside the page
+   * it describes) and the layout reflows around it like any other column.
+   */
+  docked?: boolean;
   items: MyItem[];
   onNavigateToSection: (sectionId: string) => void;
   onClose: () => void;
@@ -269,6 +279,7 @@ export default function MyMentionsPanel({
   items,
   onNavigateToSection,
   onClose,
+  docked = false,
 }: MyMentionsPanelProps) {
   const [filter, setFilter] = useState<FilterTab>('all');
   const [dismissed, setDismissed] = useState<Set<string>>(new Set());
@@ -298,8 +309,8 @@ export default function MyMentionsPanel({
     return item.kind === 'task';
   });
 
-  return (
-    <Panel width={340}>
+  const body = (
+    <>
       <PanelHeader
         title="My Mentions &amp; Tasks"
         onClose={onClose}
@@ -350,6 +361,16 @@ export default function MyMentionsPanel({
           ),
         )}
       </PanelBody>
-    </Panel>
+    </>
+  );
+
+  // Docked: no wrapper of its own. The column it is placed in owns the
+  // surface, so the panel cannot escape the layout it belongs to.
+  return docked ? (
+    <div data-testid="my-items-docked" className="w-full">
+      {body}
+    </div>
+  ) : (
+    <Panel width={340}>{body}</Panel>
   );
 }

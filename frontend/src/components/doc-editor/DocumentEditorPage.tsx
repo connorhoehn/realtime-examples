@@ -1499,7 +1499,28 @@ export default function DocumentEditorPage({
             // The call lives in the margin beside the page: it scrolls with
             // the document, sits next to the text rather than over it, and
             // costs no vertical band above the toolbar.
-            gutterLead={callCouldDockHere ? <DocumentCallAffordance /> : undefined}
+            // The margin column, and everything that belongs beside the page
+            // rather than over it. My Items used to be a fixed, full-height
+            // drawer portalled to document.body: it covered the document
+            // instead of the layout reflowing around it, and in an embedded
+            // context it would cover the host's chrome too. Docked here it
+            // sits next to the text it is about, and closing it gives the
+            // page its full width back.
+            gutterLead={
+              callCouldDockHere || showMyItems ? (
+                <>
+                  {callCouldDockHere && <DocumentCallAffordance />}
+                  {showMyItems && (
+                    <MyMentionsPanel
+                      docked
+                      items={myItems}
+                      onNavigateToSection={handleNavigateToSection}
+                      onClose={closePanel}
+                    />
+                  )}
+                </>
+              ) : undefined
+            }
             registerInsertDiagram={setInsertDiagram}
           />
         )}
@@ -1749,8 +1770,11 @@ export default function DocumentEditorPage({
         />
       )}
 
-      {/* My mentions & tasks sidebar */}
-      {showMyItems && (
+      {/* My mentions & tasks. On a CANVAS this is docked into the margin
+          column beside the page (see `gutterLead` above); the floating form
+          survives only for legacy section documents, which have no margin to
+          dock into. */}
+      {showMyItems && !isCanvas && (
         <MyMentionsPanel
           items={myItems}
           onNavigateToSection={handleNavigateToSection}
