@@ -55,7 +55,7 @@ import { useConversations } from '../hooks/useConversations';
 import { useChat } from '../hooks/useChat';
 import { useCapabilities, usePins, useReactions } from '@connorhoehn/realtime-modules/client';
 import { RichChatSurface } from '../components/social/RichChatSurface';
-import { dmChatChannelFor, dmChannelMembers } from '../lib/dmChannel';
+import { dmChatChannelFor, dmChannelMembers, isDmChatChannel } from '../lib/dmChannel';
 import type { ConnectionState } from '../types/gateway';
 
 /**
@@ -172,7 +172,7 @@ export function MessagesPage() {
   const namedChannels = useMemo(() => {
     const out: string[] = [];
     const add = (c: string | null | undefined) => {
-      if (c && !c.startsWith('chat:dm:') && !out.includes(c)) out.push(c);
+      if (c && !isDmChatChannel(c) && !out.includes(c)) out.push(c);
     };
     add(gateway.currentChannel as string | undefined);
     roomChannels.forEach(add);

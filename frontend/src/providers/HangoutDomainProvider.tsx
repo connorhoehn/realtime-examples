@@ -39,6 +39,7 @@ import { CallEndedNotice, type CallEndedNoticeInfo } from '../components/hangout
 import { IncomingCallToast } from '../components/hangout/IncomingCallToast';
 import { ResumeCallController } from '../components/hangout/ResumeCallController';
 import { ActiveCallDiscoveryController } from '../components/hangout/ActiveCallDiscoveryController';
+import { shouldKnockToJoin } from '@connorhoehn/realtime-modules/call';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -621,11 +622,11 @@ export function HangoutDomainProvider({ children }: { children: ReactNode }) {
       void verifyLobbyActive(inCall.lobbyName).then((live) => {
         if (live) {
           const lobby = inCall.lobbyName;
-          const isPrivate = lobby.startsWith('dm:');
-          // `dm:<sorted userIds>` — we're a party to it if our id is one
-          // of the segments.
-          const iAmAParty = isPrivate && lobby.split(':').slice(1).includes(me);
-          if (isPrivate && !iAmAParty) {
+          // Private + provably a party ⇒ walk in; otherwise knock. A hashed
+          // `dmg:` group proves nothing (the hash is one-way), so it knocks:
+          // a group that outgrew the channel-name cap must not become
+          // joinable by anyone who clicks a participant.
+          if (shouldKnockToJoin(lobby, me)) {
             knock(lobby);
             return;
           }

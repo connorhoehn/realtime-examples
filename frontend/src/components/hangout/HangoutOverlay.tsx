@@ -70,6 +70,7 @@ import { usePresenceContextOptional } from '../../contexts/PresenceContext';
 import { useHangoutDomainOptional } from '../../providers/HangoutDomainProvider';
 import type { GatewayMessage } from '../../types/gateway';
 import { ErrorBoundary } from '../ErrorBoundary';
+import { isDmLobby } from '@connorhoehn/realtime-modules/call';
 
 /** True when the URL has `?debug=1` — gates the dev panel render. */
 function isDebugEnabled(): boolean {
@@ -2664,9 +2665,9 @@ export function HangoutOverlay({
       // a stale tab running the old build — or any future regression
       // that re-broadcasts `ended` — can't tear down a live call it
       // isn't even a callId-participant of.
-      const isDmLobby = typeof lobbyName === 'string' && lobbyName.startsWith('dm:');
+      const isDm = isDmLobby(lobbyName);
       const isServerSynthetic = typeof data.reason === 'string' && data.reason.length > 0;
-      if (isRoom || !isDmLobby) {
+      if (isRoom || !isDm) {
         if (!callIdMatches) return;
       } else if (!callIdMatches && !(lobbyMatches && isServerSynthetic)) {
         return;

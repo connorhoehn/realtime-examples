@@ -37,3 +37,19 @@ export function dmChannelMembers(channel: string): string[] | null {
   const members = channel.slice(DM_CHANNEL_PREFIX.length).split(':').filter(Boolean);
   return members.length >= 2 ? members : null;
 }
+
+/**
+ * True for BOTH dm channel forms — member-addressed (`chat:dm:...`) and hashed
+ * group (`chat:dmg:...`). Mirrors `isDmChatChannel` in realtime-modules, with
+ * a widened signature: the app reads channels off optional state, and a
+ * missing channel is simply not a DM.
+ *
+ * Use this rather than `startsWith(DM_CHANNEL_PREFIX)`. The prefixes are
+ * disjoint — `chat:dmg:x` does NOT start with `chat:dm:` — so a lone
+ * startsWith excludes every group that outgrew the 100-char cap, and the
+ * conversation then shows up wherever non-DM channels go.
+ */
+export function isDmChatChannel(channel: string | null | undefined): boolean {
+  if (!channel) return false;
+  return channel.startsWith(DM_CHANNEL_PREFIX) || channel.startsWith(DM_GROUP_CHANNEL_PREFIX);
+}

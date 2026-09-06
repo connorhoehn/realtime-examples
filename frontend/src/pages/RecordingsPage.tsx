@@ -23,6 +23,7 @@ import { useComposedUrlRefresh } from '../hooks/useComposedUrlRefresh';
 import { usePlaybackReactions } from '../hooks/usePlaybackReactions';
 import { RecordingMediaNotice } from '../components/recordings/RecordingMediaNotice';
 import { ComposeStatusChip } from '../components/recordings/ComposeStatusChip';
+import { isDmLobby } from '@connorhoehn/realtime-modules/call';
 
 interface RecordingSummary {
   callId: string;
@@ -80,7 +81,9 @@ function peopleOf(r: RecordingSummary | null): RecordingPerson[] {
 /**
  * `dm:userA:userB` → ['userA', 'userB']. Fallback only, for rows written
  * before the API denormalized identities onto the fan-out index. Returns
- * [] for non-DM lobbies (room:, doc:, global, etc.).
+ * [] for non-DM lobbies (room:, doc:, global, etc.) — and also for hashed
+ * `dmg:` groups, which ARE DMs but whose members the name cannot reveal. Use
+ * isDmLobby, never a non-empty result here, to ask whether a lobby is a DM.
  */
 function deriveDmParticipantIds(lobbyName: string): string[] {
   if (!lobbyName || !lobbyName.startsWith('dm:')) return [];
@@ -321,7 +324,7 @@ export function RecordingsPage() {
   const labelFor = (r: RecordingSummary): string => {
     const lobbyName = r.lobbyName;
     if (!lobbyName) return '—';
-    if (lobbyName.startsWith('dm:')) {
+    if (isDmLobby(lobbyName)) {
       const names = peopleOf(r).map((p) => p.name);
       if (names.length === 2) return `DM · ${names[0]} & ${names[1]}`;
       // "1 person", not "1 people" — a ghost row with a single known
@@ -489,7 +492,7 @@ export function RecordingsPage() {
               )}
               <div className="rounded-lg border border-[var(--color-border)] bg-black/20 px-4 py-3 text-sm flex flex-col gap-2">
                 <div className="flex items-center gap-2 flex-wrap">
-                  {selected.lobbyName?.startsWith('dm:') && (
+                  {isDmLobby(selected.lobbyName) && (
                     <Chip tone="purple" size="sm" data-testid="recording-dm-badge">
                       DM
                     </Chip>
