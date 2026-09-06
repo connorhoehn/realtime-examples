@@ -29,6 +29,8 @@ import {
 import { InviteCandidateList, Modal, ViewportFillRegion } from '@connorhoehn/ui-components';
 import {
   ALL_CONVERSATION_FEATURES as CONVERSATION_FEATURES,
+  callRefFromMetadata,
+  documentRefFromMetadata,
   ChannelMentionsPanel,
   type ChannelFileItem,
   type ChannelMentionItem,
@@ -522,6 +524,32 @@ export function MessagesPage() {
       ? `#${channelLabel(activeChannel)}`
       : 'Conversation');
 
+  // The tail of the conversation, shaped for the stream's overlay ticker.
+  // Newest last, and only a handful: an overlay is glanceable, not a
+  // transcript — anyone who wants the whole thread closes the viewer, which
+  // is one click away.
+  const streamTicker = useMemo(
+    () =>
+      chat.messages
+        // Event rows are CARDS in the thread, not sentences, and a ticker can
+        // only show a sentence. Asked via the library's own readers rather
+        // than a local rule: a shared document carries `metadata.share.kind`
+        // while a created one carries `metadata.kind`, and a hand-rolled
+        // check for one of them let the other through — which is exactly what
+        // happened here.
+        .filter((m) => !!m.content
+          && !documentRefFromMetadata(m.metadata)
+          && !callRefFromMetadata(m.metadata))
+        .slice(-12)
+        .map((m, i) => ({
+          id: m.id ?? `${m.timestamp}-${i}`,
+          displayName: m.displayName ?? 'Someone',
+          content: m.content,
+          timestamp: m.timestamp,
+        })),
+    [chat.messages],
+  );
+
   const watchable = useWatchableStream(activeChannel, identity.idToken);
   const [watching, setWatching] = useState(false);
   // Leaving the conversation must close the viewer with it.
@@ -883,6 +911,11 @@ export function MessagesPage() {
           <WrappedStreamStage
             channelArn={watchable.channelArn}
             mode="near-realtime"
+            // The conversation IS the stream's chat. A viewer watching a room
+            // with the room's own thread hidden behind the modal would be
+            // reading a silent broadcast while people talk in the next tab —
+            // and the ticker was sitting here unused.
+            chatMessages={streamTicker}
             // Passed explicitly: the hook's fallback is realtime-modules'
             // LVSProvider, and this app mounts @connorhoehn/lvs-react's
             // provider instead. Without it the stage renders "none" — a
