@@ -44,6 +44,8 @@ import {
 } from '@connorhoehn/ui-components/integrations/realtime-modules';
 import { useChannelRecordings } from '../hooks/useChannelRecordings';
 import { useWatchableStream } from '../hooks/useWatchableStream';
+import { channelForLobby } from '@connorhoehn/realtime-modules/call';
+import { useActiveSession } from '../providers/HangoutDomainProvider';
 import { useHangoutDomainOptional } from '../providers/HangoutDomainProvider';
 import { useDocumentsDomainOptional } from '../providers/DocumentsDomainProvider';
 import { useGateway } from '@connorhoehn/realtime-modules/client';
@@ -162,6 +164,7 @@ export function MessagesPage() {
   // anything opened by URL. All three are durable, so the rail is the same
   // list every time — and presence only decorates it.
   const hangoutForRooms = useHangoutDomainOptional();
+  const activeSession = useActiveSession();
   const roomChannels = useMemo(
     () =>
       (hangoutForRooms?.hangoutRooms?.rooms ?? [])
@@ -183,6 +186,27 @@ export function MessagesPage() {
   // Conversation rows for the list — index rows joined with the people
   // directory, plus a synthetic row for a just-started thread that has
   // no messages (and so no index row) yet.
+  // Conversations with a call happening in them right now.
+  //
+  // The same derivation the app shell does, because this rail is the list
+  // people actually read — the shell's sidebar does not even list rooms, so
+  // wiring the badge only there meant a live room call was marked nowhere.
+  const liveChannels = useMemo(() => {
+    const out = new Set<string>();
+    // Everyone else's calls, as the gateway reports them.
+    for (const call of hangoutForRooms?.inCallUserCalls?.values() ?? []) {
+      const channel = channelForLobby(call.lobbyName);
+      if (channel) out.add(channel);
+    }
+    // And your own. `inCallUserCalls` is built from broadcasts ABOUT other
+    // participants, so a call you are in by yourself appears in it nowhere —
+    // the room you are actually calling from was the one row that never lit
+    // up. Whose call it is has no bearing on whether the conversation has one.
+    const own = channelForLobby(activeSession?.session?.lobbyName ?? null);
+    if (own && activeSession?.session?.phase !== 'idle') out.add(own);
+    return out;
+  }, [hangoutForRooms?.inCallUserCalls, activeSession?.session?.lobbyName, activeSession?.session?.phase]);
+
   const items = useMemo<ConversationItem[]>(() => {
     const toItem = (channel: string, peers: string[], preview?: string, at?: string): ConversationItem => ({
       channel,
@@ -202,6 +226,7 @@ export function MessagesPage() {
       lastMessageAt: at,
       unreadCount: unreadByChannel.get(channel) ?? 0,
       mentioned: (mentionsByChannel.get(channel) ?? 0) > 0,
+      live: liveChannels.has(channel),
     });
     const rows: ConversationItem[] = namedChannels.map((channel) => ({
       channel,
@@ -212,6 +237,7 @@ export function MessagesPage() {
       peers: [],
       unreadCount: unreadByChannel.get(channel) ?? 0,
       mentioned: (mentionsByChannel.get(channel) ?? 0) > 0,
+      live: liveChannels.has(channel),
     }));
     rows.push(...conversations.map((c) =>
       toItem(c.channel, c.peers, c.lastMessagePreview, c.lastMessageAt)));
