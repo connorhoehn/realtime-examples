@@ -772,7 +772,15 @@ export function MessagesPage() {
               // Calling is offered only when there is somebody to call and a
               // hangout provider to call them with.
               onStartCall={hangout && (callTargets.length > 0 || roomSlug) ? startCall : undefined}
-              onWatch={watchable.channelArn ? () => setWatching(true) : undefined}
+              // Rooms only. A DM has exactly two parties, so if a call is live
+              // there you are one of the people it is FOR — the right action is
+              // Join, which this header already offers. "Watch the conversation
+              // you are in, two seconds late" is never what anyone wants.
+              // Watching earns its place when the audience is larger than the
+              // set of speakers.
+              onWatch={
+                roomSlug && watchable.channelArn ? () => setWatching(true) : undefined
+              }
               callInProgress={!!peerCall}
               files={files}
               thumbnailSrc={(a) =>
