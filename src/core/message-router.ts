@@ -645,9 +645,27 @@ class MessageRouter {
   /**
    * Unregister a local WebSocket connection
    */
-  async unregisterLocalClient(clientId: string): Promise<void> {
+  async unregisterLocalClient(clientId: string, expectedWs?: any): Promise<void> {
     const client = this.localClients.get(clientId);
     if (client) {
+      // OWNERSHIP CHECK, taken at the moment of destruction.
+      //
+      // A reconnect with a session token RESTORES the clientId, so this key
+      // can be re-pointed at a NEW socket at any time. The caller's takeover
+      // guard is evaluated once, synchronously, at close — but the teardown
+      // that follows awaits every service's disconnect handler first, and the
+      // reconnect lands inside that window. By the time we get here the entry
+      // may already belong to a live socket, and tearing it down leaves a
+      // client that is connected and authenticated while the router has no
+      // record of it: subscribes answer "unknown client" and presence cannot
+      // resolve it to a person.
+      //
+      // Callers that know which socket closed pass it; the check is skipped
+      // for those that do not, which is the pre-existing behaviour.
+      if (expectedWs !== undefined && client.ws !== expectedWs) {
+        this.logger.info('Unregister skipped — clientId taken over by a newer socket', { clientId });
+        return;
+      }
       // Collect channels before deletion to ensure cleanup
       const channels = Array.from(client.channels) as string[];
 
@@ -693,18 +711,9 @@ class MessageRouter {
       // cross-node userId index cleanup below.
       const userId = client.metadata && client.metadata.userContext && client.metadata.userContext.userId;
 
-      // SUPERSEDED CHECK. The unsubscribes above are awaited, and a client
-      // that reconnects with a session token RESTORES ITS CLIENTID — so a new
-      // socket can register under this same key while this teardown is still
-      // in flight. Deleting by key then evicted the LIVE connection, leaving a
-      // client that is connected and authenticated but that the router has no
-      // record of: every subsequent subscribe answered "Attempted to subscribe
-      // unknown client", and document presence could not resolve it to a
-      // person, so the same human showed up in a document twice — once by name
-      // and once as an anonymous "Someone" keyed on the raw clientId.
-      //
-      // Identity, not key: only tear down the entry we started on. Everything
-      // below this point belongs to the NEW connection once it has taken over.
+      // Second window: the unsubscribes above are themselves awaited, so a
+      // reconnect can arrive between the ownership check and here. Identity,
+      // not key — only delete the entry we started on.
       if (this.localClients.get(clientId) !== client) {
         this.logger.info('Unregister superseded by a reconnect — keeping the live client', { clientId });
         return;

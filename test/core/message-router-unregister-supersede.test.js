@@ -102,6 +102,38 @@ describe('MessageRouter.unregisterLocalClient — reconnect supersede', () => {
         expect(router.localClients.get(CID)?.metadata?.userContext?.userId).toBe('dev-hank');
     });
 
+    // The window the caller's own takeover guard cannot cover: it is
+    // evaluated once at close, and the teardown then awaits service disconnect
+    // handlers. A reconnect landing inside that window means the entry already
+    // belongs to a live socket by the time anything is destroyed. Passing the
+    // closing socket is what lets the teardown notice.
+    it('refuses to tear down a clientId that a newer socket already owns', async () => {
+        const router = makeRouter();
+        const oldWs = ws();
+        router.registerLocalClient(CID, oldWs, { userContext: { userId: 'dev-hank' } });
+        await router.subscribeToChannel(CID, 'general');
+
+        // The reconnect has ALREADY taken over before teardown begins — which
+        // is the real ordering, because the caller awaits service handlers
+        // first.
+        const newWs = ws();
+        router.registerLocalClient(CID, newWs, { userContext: { userId: 'dev-hank' } });
+
+        await router.unregisterLocalClient(CID, oldWs);
+
+        expect(router.localClients.get(CID)?.ws).toBe(newWs);
+        await expect(router.subscribeToChannel(CID, 'doc:d1')).resolves.toBe(true);
+    });
+
+    it('still tears down when the closing socket is the one that owns it', async () => {
+        const router = makeRouter();
+        const onlyWs = ws();
+        router.registerLocalClient(CID, onlyWs, { userContext: { userId: 'dev-hank' } });
+        await router.subscribeToChannel(CID, 'general');
+        await router.unregisterLocalClient(CID, onlyWs);
+        expect(router.localClients.has(CID)).toBe(false);
+    });
+
     // The ordinary path must still clean up completely.
     it('still unregisters a client that was NOT superseded', async () => {
         const router = makeRouter();

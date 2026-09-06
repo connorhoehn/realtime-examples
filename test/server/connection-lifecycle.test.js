@@ -574,7 +574,23 @@ describe('src/server.ts connection handler — source contract', () => {
         expect(closeAt).toBeGreaterThan(-1);
         expect(errorAt).toBeGreaterThan(-1);
         // handleClientDisconnect appears inside each handler region.
-        expect(handlerBody.indexOf('this.handleClientDisconnect(clientId, clientIP)', closeAt)).toBeGreaterThan(closeAt);
+        //
+        // Matched WITHOUT pinning the argument list. This asserted the exact
+        // string `(clientId, clientIP)`, so adding the closing socket as a
+        // third argument failed a test whose stated subject — that both
+        // handlers route here — was still true. What matters is the routing.
+        const routes = /this\.handleClientDisconnect\(\s*clientId,\s*clientIP\b/g;
+        const at = [...handlerBody.matchAll(routes)].map((m) => m.index);
+        expect(at.some((i) => i > closeAt)).toBe(true);
+        expect(at.some((i) => i > errorAt)).toBe(true);
+    });
+
+    // The socket is threaded through so the teardown can re-check ownership at
+    // the moment it destroys something: a session-restore reconnect REUSES the
+    // clientId, and the close-time guard is evaluated once while the teardown
+    // that follows awaits every service's disconnect handler.
+    test('the closing socket is handed to handleClientDisconnect', () => {
+        expect(handlerBody).toMatch(/this\.handleClientDisconnect\(\s*clientId,\s*clientIP,\s*ws\s*\)/);
     });
 
     test('the failure path abandons the pre-session queue and closes with 1011', () => {

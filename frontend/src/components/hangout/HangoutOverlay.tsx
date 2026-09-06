@@ -1717,7 +1717,21 @@ function HangoutSessionBody({
         id: 'chat',
         label: 'Chat',
         content: (
-          <ChatPanel messages={callChat.messages} onSend={callChat.send} tone="dark" />
+          // Same panel as the main thread, and now told WHO IS LOOKING — so
+          // your own messages sit right in a bubble and everyone else's sit
+          // left, exactly as they do in the conversation. Without
+          // currentUserId nothing is ever "mine", so the call chat rendered as
+          // a flat left-aligned list where every line repeated the sender's
+          // name and avatar.
+          //
+          // Pinning is deliberately absent: no onTogglePin, so no pin control.
+          // A call chat is a scratchpad for the call, not channel state.
+          <ChatPanel
+            messages={callChat.messages}
+            onSend={callChat.send}
+            tone="dark"
+            currentUserId={identityUserId}
+          />
         ),
       },
       {
@@ -1783,7 +1797,7 @@ function HangoutSessionBody({
         ),
       },
     ],
-    [callChat.messages, callChat.send, rosterRows, activeSpeakerId, captionLines,
+    [callChat.messages, callChat.send, identityUserId, rosterRows, activeSpeakerId, captionLines,
      inviteCandidates, handleInvite, isRoom, roomSlug, effectsForSwap, isCameraOn, activeSidePanelTab],
   );
 

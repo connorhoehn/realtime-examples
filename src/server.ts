@@ -2490,7 +2490,7 @@ class DistributedWebSocketServer {
                         },
                         'Client disconnected',
                     );
-                    this.handleClientDisconnect(clientId, clientIP);
+                    this.handleClientDisconnect(clientId, clientIP, ws);
                 });
 
                 ws.on('error', (error: any) => {
@@ -2502,7 +2502,7 @@ class DistributedWebSocketServer {
                         this.releaseConnectionSlot(clientIP);
                         return;
                     }
-                    this.handleClientDisconnect(clientId, clientIP);
+                    this.handleClientDisconnect(clientId, clientIP, ws);
                 });
 
                 this.sendToClient(clientId, {
@@ -2716,7 +2716,15 @@ class DistributedWebSocketServer {
         }
     }
 
-    async handleClientDisconnect(clientId: string, clientIP: string): Promise<void> {
+    /**
+     * @param ws  The socket that closed. Threaded through so the teardown can
+     *   re-check ownership at the moment it destroys something: the
+     *   `ownsRegistration()` guard at the close site is evaluated once,
+     *   synchronously, but everything below awaits — and a session-restore
+     *   reconnect lands inside that window, after which this clientId belongs
+     *   to a live socket that must not be torn down.
+     */
+    async handleClientDisconnect(clientId: string, clientIP: string, ws?: any): Promise<void> {
         this.releaseConnectionSlot(clientIP);
 
         await withSpan(
@@ -2734,8 +2742,12 @@ class DistributedWebSocketServer {
                     }
                 }
 
-                await this.messageRouter.unregisterLocalClient(clientId);
-                this.connections.delete(clientId);
+                await this.messageRouter.unregisterLocalClient(clientId, ws);
+                // Same reason: only drop the connection entry if it is still
+                // the socket that closed. Deleting a newer socket's entry here
+                // is what left `sendToClient` unable to find a live client.
+                const conn = this.connections.get(clientId);
+                if (!ws || !conn || conn.ws === ws) this.connections.delete(clientId);
             },
         );
     }
