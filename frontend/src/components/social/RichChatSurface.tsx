@@ -66,6 +66,12 @@ export interface ChatAttachmentDescriptor {
   url: string;
   width?: number;
   height?: number;
+  /**
+   * Only ever present on messages sent BEFORE previews were dropped from the
+   * wire — see the note in `onComplete`. Read it if it is there; do not start
+   * writing it again, it costs ~1.3KB of a 4096-byte metadata budget and
+   * `url` renders the same pixels.
+   */
   preview?: string;
 }
 
@@ -104,7 +110,20 @@ export function RichChatSurface({
         url: t.downloadUrl,
         ...(t.width ? { width: t.width } : {}),
         ...(t.height ? { height: t.height } : {}),
-        ...(t.preview ? { preview: t.preview } : {}),
+        // `preview` is deliberately NOT carried into the message.
+        //
+        // It is a base64 data URI — `canvas.toDataURL('image/jpeg', 0.5)` of a
+        // 32px thumbnail — which measures 1124-1376 characters for real
+        // images. Chat metadata has a 4096-byte budget, so three screenshots
+        // blew it on previews alone and the whole metadata envelope was
+        // discarded: attachments, @mentions and the reply, all gone, with the
+        // send still reporting success.
+        //
+        // Nothing renders it anyway. `attachmentSrc` below resolves
+        // `url ?? preview`, and `url` is always present on a completed
+        // transfer, so the preview was ~85% of the payload and 0% of the
+        // pixels. It stays where it is useful — in the composer, before the
+        // upload finishes.
       });
     },
   });
