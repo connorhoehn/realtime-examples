@@ -1271,6 +1271,21 @@ export default function DocumentEditorPage({
   // nobody is left looking at a page that does not exist yet.
   const [canvasArmed, setCanvasArmed] = useState(false);
 
+  // Is there a call that could live in the margin?
+  //
+  // CanvasDocumentView opens the gutter when a `gutterLead` is PRESENT, and
+  // DocumentCallAffordance always returned a wrapper element — empty when
+  // nobody is on a call, but not null. So every document permanently reserved
+  // a 280px margin column for a call that was not happening: the page sat
+  // off-centre with a wide band of nothing beside it, on every document, for
+  // every reader who never makes a call.
+  //
+  // Mounting it only during a call is also when its dock registration matters:
+  // "dock into this document" is an offer about a live call, and there is
+  // nothing to catch otherwise.
+  const { session: docCallSession } = useActiveSessionSafe();
+  const callCouldDockHere = isCallInFlight(docCallSession.phase);
+
   // Single-mount VideoCallPanel. The portal container is a STABLE div (never
   // changes identity) — we move *that* div into either #inline-video-slot or
   // #sidebar-video-slot via appendChild. React's portal reconciliation treats
@@ -1484,7 +1499,7 @@ export default function DocumentEditorPage({
             // The call lives in the margin beside the page: it scrolls with
             // the document, sits next to the text rather than over it, and
             // costs no vertical band above the toolbar.
-            gutterLead={<DocumentCallAffordance />}
+            gutterLead={callCouldDockHere ? <DocumentCallAffordance /> : undefined}
             registerInsertDiagram={setInsertDiagram}
           />
         )}
