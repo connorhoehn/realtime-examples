@@ -4,6 +4,7 @@
 
 import { useState } from 'react';
 import { Banner, Button, Chip, ConfirmDialog, IconButton, StatusPill } from '@connorhoehn/ui-components';
+import { DocumentOwnership, type DocumentPerson } from '@connorhoehn/ui-components/doc-editor';
 import type { ViewMode, DocumentMeta, Participant } from '../../types/document';
 import type {
   DocumentLifecycleStatus,
@@ -102,6 +103,16 @@ interface DocumentHeaderProps {
   // action, which arrives in `lifecycleActions` like every other action.
   /** Server's current status. The only status this header renders. */
   lifecycleStatus?: DocumentLifecycleStatus;
+  /**
+   * Who the document belongs to. Rendered beside the status, because "whose is
+   * this" is the first question anyone opening someone else's page asks and
+   * the status pill cannot answer it.
+   */
+  owner?: DocumentPerson | null;
+  /** Everyone else with access, owner excluded. */
+  collaborators?: readonly DocumentPerson[];
+  /** Opens the share surface. Omit and no Share control is offered. */
+  onShare?: () => void;
   /** True when nothing leaves the current state, for anyone. Says so in words. */
   lifecycleTerminal?: boolean;
   /**
@@ -359,6 +370,9 @@ export default function DocumentHeader({
   shareStatus,
   onDismissShareStatus,
   lifecycleStatus,
+  owner,
+  collaborators,
+  onShare,
   lifecycleTerminal,
   lifecycleLegacyClaim,
   lifecycleActions,
@@ -446,6 +460,13 @@ export default function DocumentHeader({
               label={lifecycleStatusLabel(lifecycleStatus)}
             />
           )}
+          {/* Beside the status, not behind a menu: the state of a document and
+              whose it is are read together. */}
+          <DocumentOwnership
+            owner={owner ?? null}
+            collaborators={collaborators ?? []}
+            {...(onShare ? { onShare } : {})}
+          />
           {/* Terminality is stated, not left to be inferred from an empty
               toolbar. Without this the reader sees a status they do not
               recognise and no buttons, which looks exactly like "still

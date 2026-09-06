@@ -18,6 +18,13 @@ import { useDocumentReviews } from '../../hooks/useDocumentReviews';
 import { useDocumentItems } from '../../hooks/useDocumentItems';
 import { useIdentityContext } from '../../contexts/IdentityContext';
 import { useConversations } from '../../hooks/useConversations';
+import {
+  DocumentShareDialog,
+  type DocumentPerson,
+  type GeneralAccess,
+  type ShareEntry,
+  type ShareRole,
+} from '@connorhoehn/ui-components/doc-editor';
 import { NO_ACTIVE_SESSION } from '../../contexts/activeSession';
 import type { ActiveSession, ActiveSessionApi, ActiveSessionPhase } from '../../contexts/activeSession';
 // Namespace import on purpose: `useActiveSession` is landing in this provider
@@ -1338,6 +1345,48 @@ export default function DocumentEditorPage({
   // of emptiness next to the thing you came to read.
   const [showOutline, setShowOutline] = useState(false);
 
+  // Ownership, from the document's own metadata. The owner is REAL — it is
+  // whoever created the document — and so are the collaborators, who are the
+  // people currently in it. What is mocked is the org half: `generalAccess`
+  // and role changes are held in local state because there is no org model or
+  // ACL to persist them to yet, and inventing one behind a dialog would make
+  // this surface lie about who can actually open the page.
+  const [shareOpen, setShareOpen] = useState(false);
+  const [generalAccess, setGeneralAccess] = useState<GeneralAccess>('restricted');
+  const [mockRoles, setMockRoles] = useState<Record<string, ShareRole>>({});
+
+  const documentOwner = useMemo<DocumentPerson | null>(() => {
+    const id = meta?.createdBy;
+    if (!id) return null;
+    // Documents created before `createdByName` was recorded carry only an id,
+    // and "Owned by dev-eve" is a worse answer than the name the same person
+    // is publishing through presence right now. The id stays the last resort:
+    // a recognisable id beats a confidently wrong name.
+    const fromPresence = participants.find((p) => p.userId === id)?.displayName;
+    const self = id === userId ? displayName : undefined;
+    return { userId: id, displayName: meta?.createdByName || fromPresence || self || id };
+  }, [meta?.createdBy, meta?.createdByName, participants, userId, displayName]);
+
+  const documentCollaborators = useMemo<DocumentPerson[]>(() => {
+    const seen = new Set<string>([documentOwner?.userId ?? '']);
+    const out: DocumentPerson[] = [];
+    for (const p of participants) {
+      if (!p.userId || seen.has(p.userId)) continue;
+      seen.add(p.userId);
+      out.push({ userId: p.userId, displayName: p.displayName });
+    }
+    return out;
+  }, [participants, documentOwner?.userId]);
+
+  const sharePeople = useMemo<ShareEntry[]>(() => {
+    const rows: ShareEntry[] = [];
+    if (documentOwner) rows.push({ ...documentOwner, role: 'owner' });
+    for (const p of documentCollaborators) {
+      rows.push({ ...p, role: mockRoles[p.userId] ?? 'editor' });
+    }
+    return rows;
+  }, [documentOwner, documentCollaborators, mockRoles]);
+
   // Is there a call that could live in the margin?
   //
   // CanvasDocumentView opens the gutter when a `gutterLead` is PRESENT, and
@@ -1478,6 +1527,9 @@ export default function DocumentEditorPage({
         // The BUTTON is the quick action for the room you are already in, so it
         // still needs one — `canShare` no longer implies a room, it only means
         // the socket is live. Everywhere else to send this lives in the ⋯ menu.
+        owner={documentOwner}
+        collaborators={documentCollaborators}
+        onShare={() => setShareOpen(true)}
         onShareToRoom={
           shareToRoom.canShare && shareToRoom.roomName ? handleShareToRoom : undefined
         }
@@ -1863,6 +1915,27 @@ export default function DocumentEditorPage({
           onRestore={versionHistory.restoreVersion}
         />
       )}
+
+      {/* Sharing. The people are real — the owner is whoever created the
+          document, the rest are who is in it — while general access and role
+          changes are local state until there is an org model to persist them
+          to. Mocking the org half is honest; inventing an ACL behind this
+          dialog would not be. */}
+      <DocumentShareDialog
+        open={shareOpen}
+        onClose={() => setShareOpen(false)}
+        documentTitle={meta?.title}
+        people={sharePeople}
+        generalAccess={generalAccess}
+        orgName="your organisation"
+        onChangeGeneralAccess={setGeneralAccess}
+        onChangeRole={(uid, role) => setMockRoles((prev) => ({ ...prev, [uid]: role }))}
+        onCopyLink={() => {
+          if (typeof navigator !== 'undefined' && navigator.clipboard) {
+            void navigator.clipboard.writeText(window.location.href);
+          }
+        }}
+      />
 
       {/* My mentions & tasks. On a CANVAS this is docked into the margin
           column beside the page (see `gutterLead` above); the floating form

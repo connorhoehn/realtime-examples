@@ -193,7 +193,11 @@ describe('sharing a document into the room feed', () => {
     // Absent, not disabled: an inert control on a page with no room reads as
     // broken chrome rather than as "not applicable here".
     expect(shareBtn()).toBeNull();
-    expect(screen.queryByRole('button', { name: /share/i })).toBeNull();
+    // Specifically the ROOM share. The header also carries a plain "Share"
+    // for document ACCESS, which is a different action with a different
+    // audience and is not conditional on being in a room — a name-based query
+    // cannot tell the two apart.
+    expect(screen.queryByRole('button', { name: /share to #/i })).toBeNull();
   });
 
   it('names the destination room in the label', () => {
