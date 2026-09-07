@@ -30,8 +30,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useYjsDoc, useCanvasDocument } from '@connorhoehn/realtime-modules/client';
 import type { Editor } from '@tiptap/react';
 import { useWebSocketContext } from '../../../contexts/WebSocketContext';
-import { useDocumentMetadata } from '../../../hooks/useDocumentMetadata';
-import { useSectionList } from '../../../hooks/useSectionList';
+import { useDocumentMetadata } from '@connorhoehn/ui-components/hooks';
+import { useSectionList } from '@connorhoehn/ui-components/hooks';
 import { buildLegacyCanvasModel } from '../canvas/legacyDocModel';
 import type { DocumentMigrationResult, DocumentScanResult } from './types';
 

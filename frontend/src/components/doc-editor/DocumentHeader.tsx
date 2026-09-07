@@ -13,6 +13,7 @@ import type {
   LifecycleFailureKind,
 } from '../../hooks/useDocumentLifecycle';
 import ParticipantAvatars from './ParticipantAvatars';
+import type { DocumentExportFormat } from './useDocumentActions';
 
 /** The subset of the hook's failure the header needs to render. */
 export interface LifecycleErrorView {
@@ -32,7 +33,7 @@ interface DocumentHeaderProps {
   onModeChange: (mode: ViewMode) => void;
   participants: Participant[];
   onUpdateMeta: (patch: Partial<DocumentMeta>) => void;
-  onExport: (format: 'markdown' | 'pdf' | 'json') => void;
+  onExport: (format: DocumentExportFormat) => void;
   onToggleHistory: () => void;
   onToggleVideoCall?: () => void;
   onToggleVideoHistory?: () => void;
@@ -751,10 +752,31 @@ export default function DocumentHeader({
                   </button>
                 ))}
                 <div className={DROPDOWN_SEPARATOR_CLASS} />
+                {/* Print is not an export and does not sit in the export group.
+                    It writes no file — it hands the page to the browser's own
+                    print dialog, which is also where "Save as PDF" lives, so
+                    this is the row that gets you a PDF of the REAL page
+                    (tables, images, the sheet's margins) rather than the
+                    flattened re-render "Export Pdf" produces from markdown.
+
+                    ⌘P is shown because it works: the same sheet is mounted on
+                    the browser's own `beforeprint`, so the shortcut and this
+                    row cannot print different documents. */}
+                <button
+                  type="button"
+                  data-testid="document-header-print"
+                  className={`${DROPDOWN_ITEM_CLASS} flex items-center justify-between gap-4`}
+                  onClick={() => { onExport('print'); setShowMore(false); }}
+                >
+                  <span>Print</span>
+                  <span aria-hidden className="text-text-tertiary text-xs">⌘P</span>
+                </button>
+                <div className={DROPDOWN_SEPARATOR_CLASS} />
                 {(['markdown', 'pdf', 'json'] as const).map((fmt) => (
                   <button
                     key={fmt}
                     type="button"
+                    data-testid={`document-header-export-${fmt}`}
                     className={DROPDOWN_ITEM_CLASS}
                     onClick={() => { onExport(fmt); setShowMore(false); }}
                   >

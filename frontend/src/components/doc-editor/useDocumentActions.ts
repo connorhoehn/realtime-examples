@@ -3,7 +3,7 @@
 // Custom hook encapsulating demo loading, document clear, and export logic.
 // Extracted from DocumentEditorPage to reduce that file's responsibilities.
 
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import type { UseWebSocketReturn } from '../../hooks/useWebSocket';
 import type { XmlFragment } from 'yjs';
 import type { CommentThread } from '../../types/document';
@@ -207,6 +207,253 @@ function downloadBlob(blob: Blob, filename: string) {
 }
 
 // ---------------------------------------------------------------------------
+// Print
+//
+// Print is the third format and it is NOT a file write — it is a stylesheet.
+// The rules live in @connorhoehn/ui-components' styles.css (search for
+// "BEGIN: print"); this module's only job is to put ONE element on the page for
+// those rules to point at.
+//
+// ## Why a detached sheet rather than printing the editor where it stands
+//
+// The tempting version is `@media print { .app-chrome { display: none } }` over
+// the live DOM. It does not survive contact with this editor:
+//
+//   * the sheet lives inside a `overflow-y-auto` workspace with a MEASURED
+//     pixel height. A print of a scroll container is one screenful, and the
+//     rest of the document is simply not on the paper — silently.
+//   * the sheet carries an inline `zoom` from the status bar. `zoom: 1.5` on
+//     paper is a document printed at 150%.
+//   * `px-[11.76cqi]` is a percentage of a CONTAINER that does not exist once
+//     the page is laid out against physical paper.
+//   * the chrome that must go (sidebar, header, toolbar, ruler, gutter,
+//     outline, status bar, suggestion pane, the floating call widget) lives in
+//     six files owned by four other people, and a print rule naming each one
+//     goes stale the first time a seventh appears.
+//
+// So the printed page is BUILT: a fresh `.doc-page` with no width, no zoom, no
+// container padding and no scroll parent, holding a clone of the live prose.
+// The stylesheet then hides every body child that is not it — one rule, and it
+// keeps working when the app grows another panel.
+// ---------------------------------------------------------------------------
+
+/**
+ * The formats the ⋯ menu offers.
+ *
+ * `print` is the odd one out: the other three produce a file, and this one
+ * produces the page. It is listed here rather than in a separate union so that
+ * a caller cannot offer it in the menu without the handler knowing about it.
+ */
+export type DocumentExportFormat = 'markdown' | 'pdf' | 'json' | 'print';
+
+/** The id the print stylesheet targets. There is only ever one. */
+export const PRINT_ROOT_ID = 'doc-print-root';
+
+/** What `buildPrintRoot` needs to know about a section-shaped document. */
+export interface PrintSection {
+  id: string;
+  title: string;
+  items?: ReadonlyArray<{ id: string; text: string; status?: string }>;
+}
+
+export interface BuildPrintRootArgs {
+  /** `meta.schemaVersion >= 2`. Never `sections.length === 0` — see `isCanvas`. */
+  isCanvas: boolean;
+  title?: string;
+  /** Legacy shape only. Ignored on a canvas. */
+  sections?: ReadonlyArray<PrintSection>;
+  /**
+   * Used only when there is no live prose in the DOM to clone — printing from
+   * a mode that does not mount the editor, for instance. Without it that case
+   * prints a title and a blank sheet, which is the same silent half-answer the
+   * markdown export used to give.
+   */
+  fallbackMarkdown?: string;
+}
+
+/**
+ * Nodes inside the prose that are PRESENCE, not content.
+ *
+ * A remote caret is a claim about who is looking at the document right now.
+ * On paper it is a coloured tick with someone's name floating beside it and no
+ * way to tell what it meant. Removed here rather than hidden in CSS because
+ * the label is absolutely positioned and would still reserve a line box.
+ */
+const LIVE_ONLY_SELECTORS = [
+  '[data-testid="remote-cursor"]',
+  '[data-testid="remote-selection"]',
+  '[data-remote-user]',
+  '.ProseMirror-gapcursor',
+  '.ProseMirror-trailingBreak',
+  '.ProseMirror-separator',
+] as const;
+
+/**
+ * A clone of live prose, with the editing apparatus taken off it.
+ *
+ * The `ProseMirror` class is deliberately KEPT: every document typography rule
+ * in the library is `.doc-page .ProseMirror …`, so stripping it would print the
+ * page in the browser's default serif with no heading scale — a page that still
+ * "prints" and is unrecognisable as the document on screen.
+ */
+export function normalizeProseForPrint(el: HTMLElement): HTMLElement {
+  el.removeAttribute('contenteditable');
+  el.removeAttribute('tabindex');
+  el.removeAttribute('role');
+  el.setAttribute('spellcheck', 'false');
+  for (const sel of LIVE_ONLY_SELECTORS) {
+    for (const node of Array.from(el.querySelectorAll(sel))) node.remove();
+  }
+  for (const node of Array.from(el.querySelectorAll('[contenteditable]'))) {
+    node.removeAttribute('contenteditable');
+  }
+  // A placeholder is an invitation to type. Nobody types on paper.
+  for (const node of Array.from(el.querySelectorAll('[data-placeholder]'))) {
+    node.removeAttribute('data-placeholder');
+  }
+  return el;
+}
+
+/**
+ * The view-mode class the reader currently has selected, if any.
+ *
+ * `suggestion-view-simple-markup` is what makes Word's "Simple Markup" read
+ * clean, and it is set on an ancestor of the editor — an ancestor the detached
+ * print sheet does not have. Without carrying it across, a reader who had
+ * chosen the clean view would print full markup, which is the opposite of what
+ * they asked for and exactly the kind of thing nobody checks before handing a
+ * document to someone.
+ */
+export function suggestionViewClass(from: Element | null): string | null {
+  for (let el: Element | null = from; el; el = el.parentElement) {
+    for (const cls of Array.from(el.classList)) {
+      if (cls.startsWith('suggestion-view-')) return cls;
+    }
+  }
+  return null;
+}
+
+/**
+ * Build the sheet that will be printed. Pure apart from reading the live DOM.
+ *
+ * BOTH shapes land here, and they differ only in where the prose comes from:
+ *
+ *   canvas   ONE `.doc-page .ProseMirror`, cloned whole. Tables, images and
+ *            headings come across as rendered, which is the whole reason to
+ *            clone rather than re-render from markdown.
+ *   legacy   one `.ProseMirror` per section, each under its section title,
+ *            with the section's task items after it. The section shape has no
+ *            paper on screen at all — it is a stack of cards — so there is no
+ *            sheet to clone and the sheet is composed instead.
+ */
+export function buildPrintRoot(
+  args: BuildPrintRootArgs,
+  doc: Document = document,
+): HTMLElement {
+  const host = doc.createElement('div');
+  host.id = PRINT_ROOT_ID;
+  // Not `aria-hidden`: on screen the element is display:none, and during a
+  // print it is the only thing on the page — hiding it from AT would hide the
+  // document from a screen reader driving the print preview.
+  host.setAttribute('data-shape', args.isCanvas ? 'canvas' : 'sections');
+
+  const sheet = doc.createElement('article');
+  sheet.className = 'doc-page doc-print-sheet';
+  const body = doc.createElement('div');
+  body.className = 'doc-page__body';
+  sheet.appendChild(body);
+  host.appendChild(sheet);
+
+  const liveSheet = args.isCanvas ? doc.querySelector('.doc-page') : null;
+  const viewClass = suggestionViewClass(liveSheet);
+  if (viewClass) host.classList.add(viewClass);
+
+  const prose: HTMLElement[] = [];
+
+  if (args.isCanvas) {
+    const live = doc.querySelector('.doc-page .ProseMirror');
+    if (live) prose.push(normalizeProseForPrint(live.cloneNode(true) as HTMLElement));
+  } else {
+    for (const section of args.sections ?? []) {
+      const heading = doc.createElement('h2');
+      heading.textContent = section.title;
+      prose.push(heading);
+
+      const live = doc.getElementById(`section-${section.id}`)?.querySelector('.ProseMirror');
+      if (live) prose.push(normalizeProseForPrint(live.cloneNode(true) as HTMLElement));
+
+      if (section.items && section.items.length > 0) {
+        const list = doc.createElement('ul');
+        list.className = 'doc-print-tasks';
+        for (const item of section.items) {
+          const li = doc.createElement('li');
+          // The glyph, not a live checkbox: a printed checkbox input renders as
+          // an empty box in some engines regardless of its checked state, so
+          // the one thing the reader needs — done or not — is the thing that
+          // goes missing.
+          const done = item.status === 'done' || item.status === 'acked';
+          li.textContent = `${done ? '☑' : '☐'} ${item.text}`;
+          list.appendChild(li);
+        }
+        prose.push(list);
+      }
+    }
+  }
+
+  // Nothing to clone — the editor is not mounted in this mode. Re-render from
+  // markdown rather than print an empty sheet.
+  if (prose.length === 0 && args.fallbackMarkdown) {
+    const rendered = doc.createElement('div');
+    rendered.className = 'ProseMirror';
+    rendered.innerHTML = simpleMarkdownToHtml(args.fallbackMarkdown);
+    prose.push(rendered);
+  }
+
+  // The title, once.
+  //
+  // A canvas page normally opens with its own <h1>, and a second one above it
+  // prints the name of the document twice. A section-shaped document keeps its
+  // title in the header chrome, which is not on the paper, so there it is the
+  // only place the title can come from.
+  const firstIsHeading = prose[0]?.firstElementChild?.tagName === 'H1';
+  if (args.title && !(args.isCanvas && firstIsHeading)) {
+    const h1 = doc.createElement('h1');
+    h1.className = 'doc-print-title';
+    h1.textContent = args.title;
+    body.appendChild(h1);
+  }
+
+  for (const node of prose) body.appendChild(node);
+  return host;
+}
+
+/**
+ * Set on <html> for exactly as long as the sheet is mounted.
+ *
+ * The stylesheet's "hide every body child that is not the sheet" rule is scoped
+ * to this class, and that scope is load-bearing in the OTHER direction: without
+ * it, printing any page in the app that has no document on it — a pipeline, a
+ * chat — hides everything and produces a blank sheet. That is a failure only a
+ * user finds, on paper, after the fact.
+ */
+export const PRINTING_CLASS = 'doc-printing';
+
+/** Put the sheet on the page. Idempotent — a second call replaces the first. */
+export function mountPrintRoot(args: BuildPrintRootArgs, doc: Document = document): HTMLElement {
+  unmountPrintRoot(doc);
+  const root = buildPrintRoot(args, doc);
+  doc.body.appendChild(root);
+  doc.documentElement.classList.add(PRINTING_CLASS);
+  return root;
+}
+
+/** Take it off again. Safe to call when nothing is mounted. */
+export function unmountPrintRoot(doc: Document = document): void {
+  doc.getElementById(PRINT_ROOT_ID)?.remove();
+  doc.documentElement.classList.remove(PRINTING_CLASS);
+}
+
+// ---------------------------------------------------------------------------
 // Hook
 // ---------------------------------------------------------------------------
 
@@ -252,6 +499,71 @@ export function useDocumentActions({
 }: UseDocumentActionsArgs) {
   const [demoLoaded, setDemoLoaded] = useState(false);
 
+  // Read at print time, not at listener-registration time: `beforeprint` fires
+  // from Cmd-P at any moment, and a listener closed over the first render's
+  // `isCanvas` would print the pre-conversion shape of a document somebody
+  // converted five minutes ago.
+  const printSourceRef = useRef({ isCanvas, exportJSON, getCanvasFragment });
+  printSourceRef.current = { isCanvas, exportJSON, getCanvasFragment };
+
+  /** What goes on the paper, resolved fresh. */
+  const printArgs = useCallback((): BuildPrintRootArgs => {
+    const { isCanvas: canvas, exportJSON: read, getCanvasFragment: getBody } =
+      printSourceRef.current;
+    const data = read();
+    const title = data?.meta?.title ?? '';
+    if (canvas) {
+      return {
+        isCanvas: true,
+        title,
+        fallbackMarkdown: canvasFragmentToMarkdown(getBody?.() ?? null),
+      };
+    }
+    return {
+      isCanvas: false,
+      title,
+      sections: (data?.sections ?? []) as unknown as PrintSection[],
+      fallbackMarkdown: data ? exportToMarkdown(data) : '',
+    };
+  }, []);
+
+  // Cmd-P must print the same thing the menu prints. Hanging the mount off
+  // `beforeprint` rather than off the menu handler is what gets that for free:
+  // `window.print()` fires it too, so there is exactly one code path and no way
+  // for the two to drift into printing different documents.
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+    const before = () => { mountPrintRoot(printArgs()); };
+    const after = () => { unmountPrintRoot(); };
+    window.addEventListener('beforeprint', before);
+    window.addEventListener('afterprint', after);
+    return () => {
+      window.removeEventListener('beforeprint', before);
+      window.removeEventListener('afterprint', after);
+      // A sheet left behind by an interrupted print would sit in the DOM until
+      // the next reload. It is display:none on screen, so nothing would show
+      // the mistake until someone printed a stale copy of a closed document.
+      unmountPrintRoot();
+    };
+  }, [printArgs]);
+
+  const handlePrint = useCallback(() => {
+    // Mounted here as well as in `beforeprint`. `mountPrintRoot` is idempotent,
+    // and this is what makes the menu work in an environment whose `print()`
+    // does not fire the event.
+    mountPrintRoot(printArgs());
+    try {
+      if (typeof window !== 'undefined' && typeof window.print === 'function') {
+        // Blocking in every engine that ships it: control returns once the
+        // dialog closes, so this is also the fallback teardown for a browser
+        // that never fires `afterprint`.
+        window.print();
+      }
+    } finally {
+      unmountPrintRoot();
+    }
+  }, [printArgs]);
+
   const handleLoadDemo = useCallback(() => {
     const parsed = parseMarkdownToSections(DEMO_MARKDOWN);
 
@@ -288,7 +600,14 @@ export function useDocumentActions({
     setDemoLoaded(false);
   }, [ws, documentId]);
 
-  const handleExport = useCallback((format: 'markdown' | 'pdf' | 'json') => {
+  const handleExport = useCallback((format: DocumentExportFormat) => {
+    // Print writes no file. It is the only format whose output is the page
+    // itself, so it leaves before anything here touches a Blob.
+    if (format === 'print') {
+      handlePrint();
+      return;
+    }
+
     const data = exportJSON();
     if (!data) return;
 
@@ -328,12 +647,13 @@ export function useDocumentActions({
     }
 
     writeExport(format, data.meta.title, exportToMarkdown(data), data);
-  }, [exportJSON, getSectionFragment, getCanvasFragment, isCanvas, comments]);
+  }, [exportJSON, getSectionFragment, getCanvasFragment, isCanvas, comments, handlePrint]);
 
   return {
     demoLoaded,
     handleLoadDemo,
     handleClearDocument,
     handleExport,
+    handlePrint,
   };
 }

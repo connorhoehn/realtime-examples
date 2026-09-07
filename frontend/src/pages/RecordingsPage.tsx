@@ -18,7 +18,7 @@ import {
 } from '@connorhoehn/ui-components/video';
 import { Banner, Button, Chip, PageHeader, PresenceAvatars } from '@connorhoehn/ui-components';
 import { useIdentityContext } from '../contexts/IdentityContext';
-import { useTranscript } from '../hooks/useTranscript';
+import { useTranscript, summaryPanelStatus, formatWaited } from '../hooks/useTranscript';
 import { useComposedUrlRefresh } from '../hooks/useComposedUrlRefresh';
 import { usePlaybackReactions } from '../hooks/usePlaybackReactions';
 import { RecordingMediaNotice } from '../components/recordings/RecordingMediaNotice';
@@ -100,6 +100,7 @@ function formatDuration(totalSec: number): string {
   const m = Math.floor(s / 60);
   return `${m}:${String(s % 60).padStart(2, '0')}`;
 }
+
 
 const PLATFORM_API_URL =
   (import.meta as any).env?.VITE_PLATFORM_API_URL ?? '/api';
@@ -207,6 +208,36 @@ export function RecordingsPage() {
       + 'The job was accepted but nothing has picked it up — the transcription '
       + 'worker is most likely not running. This will not resolve on its own.'
     : undefined;
+
+  // How long the job has actually been sitting there, on the server's own
+  // clock (`waitedFrom` = when it last saw the job move; see the hook).
+  //
+  // The banner used to have no number, which was at least honest. The
+  // temptation was to fill the gap from `endedAt` — the only timestamp
+  // this page already had — and that is wrong in exactly the case worth
+  // reporting: a job re-queued today against a month-old recording would
+  // have been announced as "waiting for 31 days". Take the server's
+  // number or print none.
+  const stalledWaitedLabel = formatWaited(transcript.waitedFrom);
+
+  // The summary is a second job over the transcript, and it fails on its
+  // own. A ready transcript with a failed summary is NOT a failed
+  // recording — the transcript below is complete and readable — so the
+  // transcript panel is left entirely alone and only this panel changes.
+  //
+  // 'none' is not a failure either: it means no summary was ever produced
+  // (the "no audible legs" branch, and rows predating summarisation). It
+  // used to arrive as the server's placeholder sentence rendered inside a
+  // panel headed "Summary", which reads as a summary that came out badly.
+  const summaryStatus = summaryPanelStatus(transcript.status, transcript.summaryStatus);
+
+  const summaryErrorMessage = transcript.summaryFailed
+    ? (transcript.summaryError
+        ? `Summarising this transcript failed: ${transcript.summaryError}. `
+        : 'Summarising this transcript failed. ')
+      + 'The transcription itself succeeded — the full transcript is below '
+      + 'and is unaffected.'
+    : (transcript.errorMessage ?? undefined);
 
   // A deep-linked recording that is not in the list we fetched.
   //
@@ -642,9 +673,15 @@ export function RecordingsPage() {
                   title="Transcription hasn’t started"
                   data-testid="transcript-stalled"
                 >
-                  We&rsquo;ve stopped waiting. The job was accepted but nothing
-                  picked it up — most likely the transcription worker isn&rsquo;t
-                  running. This won&rsquo;t finish on its own.{' '}
+                  {/* The server's own clock, or no number at all — see
+                      `formatWaited`. "No progress" rather than "queued":
+                      `waitedFrom` is when the job last MOVED, which for a
+                      job stuck in `processing` is not when it was queued. */}
+                  {stalledWaitedLabel
+                    ? `No progress on this job for ${stalledWaitedLabel}. `
+                    : 'The job was accepted but nothing picked it up. '}
+                  We&rsquo;ve stopped waiting — most likely the transcription
+                  worker isn&rsquo;t running. This won&rsquo;t finish on its own.{' '}
                   <Button
                     variant="ghost"
                     size="sm"
@@ -667,12 +704,28 @@ export function RecordingsPage() {
                   was captured. This is the finished answer, not a partial one.
                 </Banner>
               )}
+              {/* The summary carries its own status. When the transcript
+                  is ready the two are independent: a failed summary paints
+                  THIS panel red and leaves the transcript panel below
+                  completely normal, because the transcript is fine. */}
               <SummaryPanel
-                status={transcript.status}
-                markdown={transcript.summaryMarkdown}
-                errorMessage={transcript.errorMessage ?? undefined}
-                pendingMessage={transcriptPendingMessage}
+                status={summaryStatus}
+                markdown={transcript.summaryFailed ? null : transcript.summaryMarkdown}
+                errorMessage={summaryErrorMessage}
+                pendingMessage={
+                  transcript.status === 'ready'
+                    ? 'The transcript is ready. Summarising it is still running.'
+                    : transcriptPendingMessage
+                }
+                idleState={
+                  transcript.status === 'ready'
+                    ? 'No summary was generated for this recording. The transcript below is the complete record.'
+                    : undefined
+                }
               />
+              {/* Deliberately reads only `transcript.*`. Whatever the
+                  summary did, a ready transcript renders as a ready
+                  transcript. */}
               <TranscriptPanel
                 status={transcript.status}
                 segments={transcript.segments ?? undefined}
