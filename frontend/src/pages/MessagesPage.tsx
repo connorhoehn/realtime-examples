@@ -45,6 +45,7 @@ import {
 import { useChannelRecordings } from '../hooks/useChannelRecordings';
 import { useAuthedAttachmentSrc } from '../hooks/useAuthedAttachmentSrc';
 import { useWatchableStream } from '../hooks/useWatchableStream';
+import { useLiveLobbies } from '../hooks/useLiveLobbies';
 import { channelForLobby } from '@connorhoehn/realtime-modules/call';
 import { useActiveSession } from '../providers/HangoutDomainProvider';
 import { useHangoutDomainOptional } from '../providers/HangoutDomainProvider';
@@ -192,8 +193,13 @@ export function MessagesPage() {
   // The same derivation the app shell does, because this rail is the list
   // people actually read — the shell's sidebar does not even list rooms, so
   // wiring the badge only there meant a live room call was marked nowhere.
+  // Everything already on the air when this client arrived. See the hook: the
+  // signal below only reports what starts while you are connected, so without
+  // this a broadcast in progress is badged nowhere.
+  const liveOnArrival = useLiveLobbies(identity.idToken);
+
   const liveChannels = useMemo(() => {
-    const out = new Set<string>();
+    const out = new Set<string>(liveOnArrival);
     // Everyone else's calls, as the gateway reports them.
     for (const call of hangoutForRooms?.inCallUserCalls?.values() ?? []) {
       const channel = channelForLobby(call.lobbyName);
@@ -206,7 +212,12 @@ export function MessagesPage() {
     const own = channelForLobby(activeSession?.session?.lobbyName ?? null);
     if (own && activeSession?.session?.phase !== 'idle') out.add(own);
     return out;
-  }, [hangoutForRooms?.inCallUserCalls, activeSession?.session?.lobbyName, activeSession?.session?.phase]);
+  }, [
+    liveOnArrival,
+    hangoutForRooms?.inCallUserCalls,
+    activeSession?.session?.lobbyName,
+    activeSession?.session?.phase,
+  ]);
 
   const items = useMemo<ConversationItem[]>(() => {
     const toItem = (channel: string, peers: string[], preview?: string, at?: string): ConversationItem => ({
