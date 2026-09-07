@@ -69,7 +69,12 @@ const SocialTabContent = lazy(() => import('@connorhoehn/ui-components/social').
 const BigBrotherPanel = lazy(() => import('../components/BigBrotherPanel').then(m => ({ default: m.BigBrotherPanel })));
 const DocumentEditorPage = lazy(() => import('../components/doc-editor/DocumentEditorPage'));
 const DocumentListPage = lazy(() => import('../components/doc-editor/DocumentListPage'));
-const DocumentTypesPage = lazy(() => import('../components/doc-types/DocumentTypesPage').then(m => ({ default: m.DocumentTypesPage })));
+// De-forked 2026-09-07: the app carried its own copy of this page only
+// because ui-components/doc-types was not a build entry and had no import
+// path. It is one now (uic 2.184.0), and the library's version is the
+// better one -- design tokens instead of inline hex, forms/ composites
+// instead of raw <input>.
+const DocumentTypesPage = lazy(() => import('@connorhoehn/ui-components/doc-types').then(m => ({ default: m.DocumentTypesPage })));
 const FieldTypesPage = lazy(() => import('../components/field-types/FieldTypesPage'));
 const PipelinesPage = lazy(() => import('../components/pipelines/PipelinesPage'));
 const PipelineEditorPage = lazy(() => import('../components/pipelines/PipelineEditorPage'));

@@ -263,21 +263,30 @@ DEBT components/ui/IconButton.tsx  # shared-primitive fork, diverged vs ui-compo
 DEBT components/ui/Panel.tsx  # shared-primitive fork, diverged vs ui-components/src/components/ui/Panel.tsx
 
 # ---------------------------------------------------------------------------
-# components/doc-types/** + components/typed-documents/** — typed-document surfaces.
-#   12 entries
+# components/doc-types/** + components/typed-documents/** — typed-document
+# surfaces. 0 entries, and the zero is real this time.
+#
+# The history is worth keeping because the same number meant three different
+# things in one day. 12 entries on the morning of 2026-09-07; 0 at midday, when
+# the LIBRARY side was deleted as "dead" — the wrong diagnosis, since it had no
+# consumer for a REACHABILITY reason (no build entry in vite.config.ts, no
+# export block, so nothing there ever reached dist and the app had no import
+# path to copy from); 10 that evening when the library's files were restored.
+#
+# Now 0 because the fork is actually gone. ui-components 2.184.0 added the
+# 'doc-types' vite entry and the "./doc-types" export block, and App.tsx
+# lazy-loads DocumentTypesPage from '@connorhoehn/ui-components/doc-types'.
+# The library's copies were always the better ones: Tailwind tokens instead of
+# inline hex, forms/ composites instead of raw <input>, and StepIndicator /
+# WizardStepNavigation / FieldDefinitionEditor split out of the 1000-line
+# wizard. What the app had and the library did not was merged back first — the
+# inline export-schema error (the library used to alert()) and the accurate
+# remote-first wording on idToken.
+#
+# typed-documents went the other way and needs no entries either: the app's
+# pages were imported by nothing outside their own directory — dead in the app
+# as well as the library — so the honest cleanup was deletion, not promotion.
 # ---------------------------------------------------------------------------
-DEBT components/doc-types/CookbooksModal.tsx  # typed-documents fork, diverged vs ui-components/src/components/doc-types/CookbooksModal.tsx
-DEBT components/doc-types/DocumentTypeWizard.tsx  # typed-documents fork, diverged vs ui-components/src/components/doc-types/DocumentTypeWizard.tsx
-DEBT components/doc-types/DocumentTypesPage.tsx  # typed-documents fork, diverged vs ui-components/src/components/doc-types/DocumentTypesPage.tsx
-DEBT components/doc-types/__tests__/CookbooksModal.test.tsx  # typed-documents fork, diverged vs ui-components/src/components/doc-types/__tests__/CookbooksModal.test.tsx
-DEBT components/doc-types/__tests__/DocumentTypeWizard.test.tsx  # typed-documents fork, diverged vs ui-components/src/components/doc-types/__tests__/DocumentTypeWizard.test.tsx
-DEBT components/doc-types/__tests__/DocumentTypesPage.test.tsx  # typed-documents fork, diverged vs ui-components/src/components/doc-types/__tests__/DocumentTypesPage.test.tsx
-DEBT components/doc-types/cookbooks/index.ts  # typed-documents fork, identical vs ui-components/src/components/doc-types/cookbooks/index.ts
-DEBT components/typed-documents/TypedDocumentForm.test.tsx  # typed-documents fork, diverged vs ui-components/src/components/typed-documents/__tests__/TypedDocumentForm.test.tsx
-DEBT components/typed-documents/TypedDocumentForm.tsx  # typed-documents fork, diverged vs ui-components/src/components/typed-documents/TypedDocumentForm.tsx
-DEBT components/typed-documents/TypedDocumentsPage.tsx  # typed-documents fork, diverged vs ui-components/src/components/typed-documents/TypedDocumentsPage.tsx
-DEBT components/typed-documents/__tests__/TypedDocumentsPage.bulkImport.test.tsx  # typed-documents fork, diverged vs ui-components/src/components/typed-documents/__tests__/TypedDocumentsPage.bulkImport.test.tsx
-DEBT components/typed-documents/displayMode.ts  # typed-documents fork, diverged vs ui-components/src/components/typed-documents/displayMode.ts
 
 # ---------------------------------------------------------------------------
 # components/** (other) — one-off component forks.
