@@ -6,6 +6,7 @@
 import { useState } from 'react';
 import type { Participant } from '../../types/document';
 import type { ActivityEvent } from '../../hooks/useActivityBus';
+import { activityPhrase } from '../shared/activityText';
 
 // ---------------------------------------------------------------------------
 // Props
@@ -143,73 +144,9 @@ function eventIcon(eventType: string): string {
   return '\u2022';
 }
 
-/** "Ada", "Ada and Bo", "Ada, Bo and 2 others" \u2014 a list a person would say out loud. */
-function formatNames(value: unknown): string {
-  const names = Array.isArray(value) ? value.filter((n): n is string => typeof n === 'string' && n.length > 0) : [];
-  if (names.length === 0) return 'someone';
-  if (names.length === 1) return names[0];
-  if (names.length === 2) return `${names[0]} and ${names[1]}`;
-  return `${names[0]}, ${names[1]} and ${names.length - 2} other${names.length === 3 ? '' : 's'}`;
-}
-
-/** Map event type + detail to human-readable description */
-function eventDescription(eventType: string, detail: Record<string, unknown>): string {
-  const docCtx = detail.documentTitle ? ` in ${detail.documentTitle}` : '';
-  // Same title, but as the object of a verb rather than a place: "shared X", not "shared in X".
-  const docName = detail.documentTitle ? `"${detail.documentTitle}"` : 'this document';
-  switch (eventType) {
-    case 'doc.ack':
-      return `acknowledged "${(detail.itemText as string) || 'item'}"${docCtx}`;
-    case 'doc.reject':
-      return `rejected "${(detail.itemText as string) || 'item'}"${docCtx}`;
-    case 'doc.add_item':
-      return `added task in "${(detail.sectionTitle as string) || 'section'}"${docCtx}`;
-    case 'doc.add_section':
-      return `added new section${docCtx}`;
-    case 'doc.edit_section':
-      return `edited "${(detail.sectionTitle as string) || 'section'}"${docCtx}`;
-    case 'doc.remove_item':
-      return `removed "${(detail.itemText as string) || 'item'}"${docCtx}`;
-    case 'doc.comment':
-      return `commented: "${(detail.text as string) || '...'}"${docCtx}`;
-    case 'doc.mention':
-      return `mentioned ${formatNames(detail.mentionedNames)}: "${(detail.commentText as string) || '...'}"${docCtx}`;
-    case 'doc.resolve_thread':
-      return `resolved a comment thread${docCtx}`;
-    case 'doc.unresolve_thread':
-      return `reopened a comment thread${docCtx}`;
-    case 'doc.share_to_room':
-      return `shared ${docName} with ${(detail.room as string) || 'a conversation'}`;
-    case 'doc.canvas_converted': {
-      const n = typeof detail.sectionsConverted === 'number' ? detail.sectionsConverted : 0;
-      return `converted ${docName} to a canvas page${n ? ` (${n} section${n === 1 ? '' : 's'})` : ''}`;
-    }
-    case 'doc.lifecycle':
-      return `${(detail.action as string) || 'moved'}${docCtx}${detail.to ? ` \u2192 ${detail.to}` : ''}`;
-    // Pipeline run-lifecycle events (relayed via usePipelineActivityRelay)
-    case 'pipeline.run.started': {
-      const pid = (detail.pipelineId as string) ?? '';
-      return pid ? `triggered pipeline ${pid}` : 'triggered a pipeline';
-    }
-    case 'pipeline.run.completed':
-      return typeof detail.durationMs === 'number'
-        ? `pipeline run completed in ${detail.durationMs}ms`
-        : 'pipeline run completed';
-    case 'pipeline.run.failed':
-      return `pipeline run failed: ${(detail.error as string) ?? 'unknown error'}`;
-    case 'pipeline.approval.requested':
-      return 'approval requested';
-    default:
-      // For social.* or unknown events, use detail.description if available
-      if (detail.description) return String(detail.description);
-      return eventType;
-  }
-}
-
 function getInitials(name: string): string {
   return name.split(' ').map(w => w[0] ?? '').join('').toUpperCase().slice(0, 2);
 }
-
 function formatTime(ts: string): string {
   try {
     const d = new Date(ts);
@@ -218,7 +155,6 @@ function formatTime(ts: string): string {
     return '';
   }
 }
-
 function modeLabel(mode: Participant['mode']): string {
   switch (mode) {
     case 'editor': return 'editing';
@@ -275,7 +211,7 @@ export default function ActivityFeed({ events, participants }: ActivityFeedProps
                     <span style={{ fontWeight: 600, color: 'var(--color-text-secondary, #334155)' }}>{event.displayName || 'Unknown'}</span>
                     {' '}
                     <span style={{ color: 'var(--color-text-secondary, #64748b)' }}>
-                      {eventIcon(event.eventType)} {eventDescription(event.eventType, event.detail)}
+                      {eventIcon(event.eventType)} {activityPhrase(event.eventType, event.detail)}
                     </span>
                   </div>
                   <span style={timeStyle}>{formatTime(event.timestamp)}</span>

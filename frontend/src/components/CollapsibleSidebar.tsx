@@ -8,6 +8,7 @@ import { useState, useMemo } from 'react';
 import { ConversationList } from '@connorhoehn/ui-components/social';
 import type { ActivityEvent } from '../hooks/useActivityBus';
 import type { DocumentInfo } from '../hooks/useDocuments';
+import { activityPhrase } from './shared/activityText';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -142,36 +143,18 @@ function eventIcon(eventType: string): string {
   if (eventType.includes('reaction')) return '\u2764';   // heart
   if (eventType.includes('join')) return '\u2192';        // arrow
   if (eventType.includes('leave')) return '\u2190';       // arrow
-  if (eventType.includes('doc') || eventType.includes('edit')) return '\u270E'; // pencil
   if (eventType.includes('mention')) return '@';
+  if (eventType.includes('share')) return '\u21AA';        // share arrow
+  if (eventType.includes('comment')) return '\u201C';      // quote
+  if (eventType.includes('resolve')) return '\u2713';      // check
+  if (eventType.includes('doc') || eventType.includes('edit')) return '\u270E'; // pencil
   if (eventType.includes('presence')) return '\u25CF';    // dot
   return '\u2022'; // bullet
 }
 
 function eventDescription(event: ActivityEvent): string {
   const who = event.displayName ?? event.userId?.slice(0, 8) ?? 'Someone';
-  const detail = event.detail;
-
-  if (event.eventType.includes('chat')) {
-    const text = typeof detail.text === 'string' ? detail.text : '';
-    return `${who}: ${text}`;
-  }
-  if (event.eventType.includes('join')) return `${who} joined`;
-  if (event.eventType.includes('leave')) return `${who} left`;
-  if (event.eventType.includes('reaction')) {
-    const emoji = typeof detail.emoji === 'string' ? detail.emoji : '';
-    return `${who} reacted ${emoji}`;
-  }
-  if (event.eventType.includes('mention')) {
-    const section = typeof detail.sectionTitle === 'string' ? detail.sectionTitle : '';
-    return `${who} mentioned you${section ? ` in ${section}` : ''}`;
-  }
-  if (event.eventType.includes('edit') || event.eventType.includes('doc')) {
-    const title = typeof detail.title === 'string' ? detail.title : '';
-    return `${who} edited${title ? ` ${title}` : ''}`;
-  }
-
-  return `${who}: ${event.eventType}`;
+  return `${who} ${activityPhrase(event.eventType, event.detail)}`;
 }
 
 function isMentionEvent(event: ActivityEvent, userId: string): boolean {
