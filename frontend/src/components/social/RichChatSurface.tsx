@@ -149,9 +149,14 @@ export function RichChatSurface({
   const uploadOne = useCallback(
     async (file: File): Promise<ChatAttachmentDescriptor> => {
       const state = await upload(file);
-      const transferId = (state as { transferId?: string; id?: string }).transferId
-        ?? (state as { id?: string }).id;
-      if (!transferId) throw new Error('upload returned no transfer id');
+      // ONLY the server-minted id — never a fallback to `state.id`, the local
+      // correlation id. `onComplete` is keyed by `transferId`, so a pending
+      // map keyed by anything else never matches and the composer sat wedged
+      // for the full 60s timeout with the file already safely stored.
+      const { transferId } = state;
+      if (!transferId) {
+        throw new Error(`upload returned no transfer id: ${file.name}`);
+      }
       return new Promise<ChatAttachmentDescriptor>((resolve, reject) => {
         pending.current.set(transferId, resolve);
         // A transfer that never completes must not wedge the composer with the

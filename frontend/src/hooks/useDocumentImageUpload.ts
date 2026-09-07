@@ -91,9 +91,16 @@ export function useDocumentImageUpload(
       const state = await upload(file);
       if (state.status === 'failed') throw new Error(state.error || `Could not upload ${file.name}`);
 
-      const transferId =
-        (state as { transferId?: string }).transferId ?? (state as { id?: string }).id;
-      if (!transferId) throw new Error('Upload returned no transfer id');
+      // ONLY the server-minted id. There used to be a `?? state.id` fallback
+      // to the local correlation id here, and it was worse than no fallback:
+      // `onComplete` is keyed by `transferId`, so a map keyed by the
+      // correlation id never matches, and the caller sat through the full
+      // 60s timeout with the bytes already stored. Failing here says what is
+      // actually wrong, immediately.
+      const { transferId } = state;
+      if (!transferId) {
+        throw new Error('Upload returned no transfer id — the gateway never issued one');
+      }
 
       return new Promise<string>((resolve, reject) => {
         pending.current.set(transferId, { resolve, reject });
