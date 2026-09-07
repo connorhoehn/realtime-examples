@@ -8,7 +8,10 @@
  * the app's light/dark themes for free. This frontend has NO Tailwind build, so
  * there is no utility class to reach for here either way.
  *
- * Imported by frontend/src/editor/suggestions/index.ts.
+ * Imported by SuggestionModeContext.tsx — the module every consumer actually
+ * loads. It used to be imported by ./index.ts alone, and NOTHING imports
+ * ./index.ts, so none of this ever reached a page: the marks rendered with the
+ * browser's default <ins>/<del> styling and carried no attribution at all.
  */
 
 .ProseMirror .suggestion {
@@ -51,6 +54,40 @@
 .ProseMirror .suggestion-pilcrow {
   opacity: 0.55;
   user-select: none;
+}
+
+/* Attribution, in the prose.
+ *
+ * The mark already renders `data-suggestion-username`, so the author's name can
+ * be shown from CSS alone — no node view, no React, nothing that could disagree
+ * with the mark it describes. It is the answer to "who proposed this?" without
+ * having to open a panel, which matters because an unreviewed suggestion is
+ * visible to everyone the moment it exists and the name on it is the only thing
+ * separating a proposal from an agreed edit.
+ *
+ * `position: relative` on the mark itself would break the inline layout of a
+ * suggestion that wraps across lines, so the anchor is a wrapper-free absolute
+ * box positioned against the editor and revealed on hover only. */
+.ProseMirror .suggestion[data-suggestion-username] {
+  position: relative;
+}
+
+.ProseMirror .suggestion[data-suggestion-username]:hover::after {
+  content: attr(data-suggestion-username);
+  position: absolute;
+  left: 0;
+  bottom: 100%;
+  z-index: 5;
+  white-space: nowrap;
+  pointer-events: none;
+  font-size: 11px;
+  line-height: 1.4;
+  padding: 1px 5px;
+  border-radius: 3px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text-secondary);
+  text-decoration: none;
 }
 
 /* Currently focused suggestion — set by the review panel via selectSuggestion. */

@@ -18,6 +18,7 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -26,6 +27,32 @@ import {
 import type { Editor } from '@tiptap/core';
 import type { Extensions } from '@tiptap/react';
 import { SuggestChanges, type SuggestionUser } from './SuggestChanges';
+import { listSuggestions, type SuggestionSummary } from './listSuggestions';
+import { viewModeClassName, type SuggestionViewMode } from './viewModes';
+
+// The stylesheet that colours the <ins>/<del> marks ProseMirror renders.
+//
+// It used to be imported by `./index.ts` alone — and NOTHING imports
+// `./index.ts`; every consumer reaches for `./SuggestionModeContext` directly.
+// So the marks reached the document and were painted with the browser's default
+// underline/strikethrough: no author colour, no tint, no hover attribution. The
+// import belongs on the module that is actually loaded.
+import './suggestions.css';
+
+/**
+ * The section id the CANVAS document body registers under.
+ *
+ * A canvas has no sections — it is one editor over `meta.body` — but the
+ * registry is keyed by section id, so it needs a name. Constant rather than a
+ * literal at the call site because the pane that registers it and the panes
+ * that look it up are in different files.
+ */
+export const CANVAS_SUGGESTION_SECTION_ID = 'canvas:body';
+
+/** One suggestion, plus which section editor holds it. */
+export interface DocumentSuggestion extends SuggestionSummary {
+  sectionId: string;
+}
 
 export interface SuggestionModeValue {
   /** Whether suggestion mode is on for this document. */
@@ -63,6 +90,45 @@ export interface SuggestionModeValue {
   editorCount: () => number;
   /** Section ids with a mounted editor, in registration order. */
   registeredSections: () => string[];
+
+  /**
+   * Fires when anything a suggestion view renders from has changed: an editor
+   * mounted or unmounted, or one of them dispatched a transaction.
+   *
+   * A transaction is the right granularity because it is also how a REMOTE
+   * peer's suggestion arrives. y-prosemirror applies a peer's update as an
+   * ordinary transaction on the local state, so a panel that re-reads here sees
+   * the other person's proposal with no extra plumbing — which is the whole
+   * requirement for suggestions to be visible to both people.
+   */
+  subscribe: (listener: () => void) => () => void;
+
+  /**
+   * Every suggestion in the document, in section-registration order, each
+   * tagged with the section that holds it.
+   *
+   * A snapshot, not a hook: call it from a `subscribe` callback. Suggestions
+   * live in N independent ProseMirror states and there is no single doc to
+   * read, so this is the only place they can be brought together.
+   */
+  suggestions: () => DocumentSuggestion[];
+
+  /** Accept/reject one suggestion, routed to the editor that actually holds it. */
+  acceptOne: (suggestion: DocumentSuggestion) => void;
+  rejectOne: (suggestion: DocumentSuggestion) => void;
+  /** Put the caret on a suggestion, so the reader can see it in context. */
+  focusOne: (suggestion: DocumentSuggestion) => void;
+
+  /**
+   * Word's review views. Only the two that render the LIVE document are
+   * settable here: 'all-markup' (every mark visible) and 'simple-markup' (the
+   * result reads clean). 'final' and 'original' render a derived throwaway doc
+   * and need a second read-only EditorView the host owns — see viewModes.ts.
+   */
+  viewMode: SuggestionViewMode;
+  setViewMode: (mode: SuggestionViewMode) => void;
+  /** Class the editor container carries so the CSS for `viewMode` applies. */
+  viewClassName: string;
 }
 
 const SuggestionModeContext = createContext<SuggestionModeValue | null>(null);
@@ -75,6 +141,12 @@ export function SuggestionModeProvider({
   children: ReactNode;
 }) {
   const [enabled, setEnabledState] = useState(false);
+  const [viewMode, setViewMode] = useState<SuggestionViewMode>('all-markup');
+  // Panels that want to re-render when a suggestion appears, disappears or is
+  // resolved. A plain Set, not React state: it is written from an editor event
+  // handler on every keystroke and going through setState there would re-render
+  // the entire document subtree per character.
+  const listenersRef = useRef(new Set<() => void>());
   // sectionId -> live editor. A Map rather than the Set this used to be: without
   // the key there is no way to answer "which editor holds section 3", which is
   // the exact question an AI proposal asks, since a proposal names one section.
@@ -90,24 +162,46 @@ export function SuggestionModeProvider({
   const userId = user.id;
   const userName = user.name;
 
-  const register = useCallback((sectionId: string, editor: Editor) => {
-    editorsRef.current.set(sectionId, editor);
-    // A section that mounts while the mode is already on must come up in
-    // suggestion mode too, or edits in a newly-added section would land as
-    // direct changes while every other section tracked them.
-    if (enabledRef.current) {
-      editor.commands.setSuggestionMode(true);
-    }
+  const notify = useCallback(() => {
+    for (const listener of listenersRef.current) listener();
+  }, []);
+
+  const subscribe = useCallback((listener: () => void) => {
+    listenersRef.current.add(listener);
     return () => {
-      // Only delete if we are still the current holder. A remount can register
-      // the new editor before the old one's destroy hook runs, and an
-      // unconditional delete would drop the live editor and leave the section
-      // unreachable.
-      if (editorsRef.current.get(sectionId) === editor) {
-        editorsRef.current.delete(sectionId);
-      }
+      listenersRef.current.delete(listener);
     };
   }, []);
+
+  const register = useCallback(
+    (sectionId: string, editor: Editor) => {
+      editorsRef.current.set(sectionId, editor);
+      // A section that mounts while the mode is already on must come up in
+      // suggestion mode too, or edits in a newly-added section would land as
+      // direct changes while every other section tracked them.
+      if (enabledRef.current) {
+        editor.commands.setSuggestionMode(true);
+      }
+      // `on`/`off` are guarded because a test double is a plausible editor here
+      // and the registry must not require the full Tiptap surface just to hold
+      // a reference.
+      const canListen = typeof editor.on === 'function' && typeof editor.off === 'function';
+      if (canListen) editor.on('transaction', notify);
+      notify();
+      return () => {
+        if (canListen) editor.off('transaction', notify);
+        // Only delete if we are still the current holder. A remount can register
+        // the new editor before the old one's destroy hook runs, and an
+        // unconditional delete would drop the live editor and leave the section
+        // unreachable.
+        if (editorsRef.current.get(sectionId) === editor) {
+          editorsRef.current.delete(sectionId);
+        }
+        notify();
+      };
+    },
+    [notify],
+  );
 
   const extensionsFor = useCallback(
     (sectionId: string): Extensions => {
@@ -157,15 +251,19 @@ export function SuggestionModeProvider({
 
   const registeredSections = useCallback(() => [...editorsRef.current.keys()], []);
 
-  const setEnabled = useCallback((next: boolean) => {
-    enabledRef.current = next;
-    setEnabledState(next);
-    for (const editor of editorsRef.current.values()) {
-      // A destroyed editor that outlived its unregister would throw here and
-      // strand the rest of the document in the old mode.
-      if (!editor.isDestroyed) editor.commands.setSuggestionMode(next);
-    }
-  }, []);
+  const setEnabled = useCallback(
+    (next: boolean) => {
+      enabledRef.current = next;
+      setEnabledState(next);
+      for (const editor of editorsRef.current.values()) {
+        // A destroyed editor that outlived its unregister would throw here and
+        // strand the rest of the document in the old mode.
+        if (!editor.isDestroyed) editor.commands.setSuggestionMode(next);
+      }
+      notify();
+    },
+    [notify],
+  );
 
   const toggle = useCallback(() => setEnabled(!enabledRef.current), [setEnabled]);
 
@@ -173,15 +271,63 @@ export function SuggestionModeProvider({
     for (const editor of editorsRef.current.values()) {
       if (!editor.isDestroyed) editor.commands.acceptAllSuggestions();
     }
-  }, []);
+    notify();
+  }, [notify]);
 
   const rejectAll = useCallback(() => {
     for (const editor of editorsRef.current.values()) {
       if (!editor.isDestroyed) editor.commands.rejectAllSuggestions();
     }
-  }, []);
+    notify();
+  }, [notify]);
 
   const editorCount = useCallback(() => editorsRef.current.size, []);
+
+  const suggestions = useCallback((): DocumentSuggestion[] => {
+    const all: DocumentSuggestion[] = [];
+    for (const [sectionId, editor] of editorsRef.current) {
+      if (editor.isDestroyed) continue;
+      // A stand-in editor with no state contributes nothing rather than
+      // throwing: the registry is also how AI proposals find a section, and
+      // that path must not depend on this one.
+      const doc = editor.state?.doc;
+      if (!doc) continue;
+      for (const summary of listSuggestions(doc)) {
+        all.push({ ...summary, sectionId });
+      }
+    }
+    return all;
+  }, []);
+
+  const resolve = useCallback(
+    (suggestion: DocumentSuggestion, how: 'accept' | 'reject' | 'focus') => {
+      const editor = editorsRef.current.get(suggestion.sectionId);
+      // Silently doing nothing is the one outcome this feature cannot afford,
+      // so an unroutable suggestion is loud. It means the section unmounted
+      // between render and click — a collapsed section, a remote delete.
+      if (!editor || editor.isDestroyed) {
+        throw new Error(
+          `Cannot ${how} a suggestion in section "${suggestion.sectionId}": its editor is not mounted.`,
+        );
+      }
+      const chain = editor.chain().focus();
+      if (how === 'accept') chain.acceptSuggestion(suggestion.id).run();
+      else if (how === 'reject') chain.rejectSuggestion(suggestion.id).run();
+      else chain.selectSuggestion(suggestion.id).run();
+      notify();
+    },
+    [notify],
+  );
+
+  const acceptOne = useCallback(
+    (s: DocumentSuggestion) => resolve(s, 'accept'),
+    [resolve],
+  );
+  const rejectOne = useCallback(
+    (s: DocumentSuggestion) => resolve(s, 'reject'),
+    [resolve],
+  );
+  const focusOne = useCallback((s: DocumentSuggestion) => resolve(s, 'focus'), [resolve]);
 
   const value = useMemo<SuggestionModeValue>(
     () => ({
@@ -194,8 +340,32 @@ export function SuggestionModeProvider({
       rejectAll,
       editorCount,
       registeredSections,
+      subscribe,
+      suggestions,
+      acceptOne,
+      rejectOne,
+      focusOne,
+      viewMode,
+      setViewMode,
+      viewClassName: viewModeClassName(viewMode),
     }),
-    [enabled, setEnabled, toggle, extensionsFor, editorFor, acceptAll, rejectAll, editorCount, registeredSections],
+    [
+      enabled,
+      setEnabled,
+      toggle,
+      extensionsFor,
+      editorFor,
+      acceptAll,
+      rejectAll,
+      editorCount,
+      registeredSections,
+      subscribe,
+      suggestions,
+      acceptOne,
+      rejectOne,
+      focusOne,
+      viewMode,
+    ],
   );
 
   return (
@@ -206,4 +376,30 @@ export function SuggestionModeProvider({
 /** Null when no provider is mounted — suggestion mode is opt-in per surface. */
 export function useSuggestionModeOptional(): SuggestionModeValue | null {
   return useContext(SuggestionModeContext);
+}
+
+/**
+ * Every suggestion in the document, re-read whenever any section editor changes.
+ *
+ * Deliberately NOT `useSyncExternalStore`: that requires a cached snapshot with
+ * referential stability, and the snapshot here is a fresh array walked out of N
+ * ProseMirror docs. Recomputing into state on notification is the same
+ * correctness with none of the caching, and it keeps the "re-read on every
+ * transaction" property that makes a REMOTE peer's suggestion appear.
+ */
+export function useDocumentSuggestions(): DocumentSuggestion[] {
+  const ctx = useSuggestionModeOptional();
+  const [list, setList] = useState<DocumentSuggestion[]>([]);
+
+  useEffect(() => {
+    if (!ctx) {
+      setList([]);
+      return;
+    }
+    const sync = () => setList(ctx.suggestions());
+    sync();
+    return ctx.subscribe(sync);
+  }, [ctx]);
+
+  return list;
 }
