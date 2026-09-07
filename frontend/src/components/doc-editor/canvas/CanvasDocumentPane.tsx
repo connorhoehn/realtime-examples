@@ -47,6 +47,7 @@ import {
   CommentHighlight,
   type CanvasAnchor,
 } from '@connorhoehn/realtime-modules/adapters/tiptap';
+import { TextStyleKit } from '@tiptap/extension-text-style';
 import type { CommentThread, DocumentMeta, Participant, Section } from '../../../types/document';
 import { buildLegacyCanvasModel } from './legacyDocModel';
 import CanvasCommentComposer from './CanvasCommentComposer';
@@ -66,13 +67,27 @@ import { useGutterPreference } from './useGutterPreference';
  * `TiptapEditor` does not expose — registering it anyway would put two `link`
  * marks in one schema. The cost is that `mention:` hrefs stay plain text; the
  * fix belongs in TiptapEditor, not here.
+ *
+ * EXPORTED because the schema this list builds is the schema a bulk migration
+ * has to write through. `materialize()` writes into a live ProseMirror schema,
+ * so a probe built from a shorter list has no `macro` node and no `callout`
+ * node, and every action item, decision and field it produces comes back
+ * `unsupported` and lands on the page as plain text. The migration used to
+ * keep its own copy of this array with a comment admitting it was a drift
+ * hazard; an extension added here and not there degraded every bulk-converted
+ * document, silently.
  */
-const CANVAS_EXTENSIONS = [
+export const CANVAS_EXTENSIONS = [
   MacroNode,
   HeadingAnchor,
   MarkdownClipboard,
   Callout,
   CanvasTextAlign,
+  // Typeface, size and colour — what makes the toolbar a word processor's
+  // rather than a rich-text widget's. The kit registers the `textStyle` mark
+  // once and hangs the rest off it; registering the pieces separately would
+  // put several definitions of that mark in one schema.
+  TextStyleKit,
 ] as const;
 
 /**
