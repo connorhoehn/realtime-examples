@@ -43,6 +43,7 @@ import {
   conversationFeaturesFor,
 } from '@connorhoehn/ui-components/integrations/realtime-modules';
 import { useChannelRecordings } from '../hooks/useChannelRecordings';
+import { useAuthedAttachmentSrc } from '../hooks/useAuthedAttachmentSrc';
 import { useWatchableStream } from '../hooks/useWatchableStream';
 import { channelForLobby } from '@connorhoehn/realtime-modules/call';
 import { useActiveSession } from '../providers/HangoutDomainProvider';
@@ -254,6 +255,9 @@ export function MessagesPage() {
     (handler: (msg: GatewayMessage) => void) => gateway.onMessage(handler as never),
     [gateway],
   );
+  // Attachment thumbnails need the viewer's bearer; see the hook.
+  const attachmentSrc = useAuthedAttachmentSrc();
+
   const chat = useChat({
     sendMessage: gateway.send as (msg: Record<string, unknown>) => void,
     onMessage,
@@ -900,12 +904,11 @@ export function MessagesPage() {
                 hasMore={hasMoreHistory}
                 loadingMore={loadingMore}
                 // Image attachments render as thumbnails; anything else gets
-                // the generic file row. The descriptor already carries a URL,
-                // so there is nothing to resolve — this just hands it over.
-                attachmentSrc={(a) =>
-                  (a as { url?: string; preview?: string }).url
-                  ?? (a as { preview?: string }).preview
-                }
+                // the generic file row. There IS something to resolve: the
+                // descriptor's URL is the gateway's authenticated download
+                // route, and an <img src> pointed at it carries no credential
+                // and comes back 403. See useAuthedAttachmentSrc.
+                attachmentSrc={attachmentSrc}
                 // The rich composer replaces ChatPanel's plain one: formatting,
                 // @mentions that notify, `:` emoji, and attachments that upload
                 // over HTTP before the message is sent.

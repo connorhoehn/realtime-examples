@@ -20,6 +20,9 @@ vi.mock('@connorhoehn/realtime-modules/client', () => ({
     clientId: 'c1',
     currentChannel: 'general',
   }),
+  // The page resolves authenticated attachment URLs through this. Null is the
+  // honest answer here: there is no socket in a component test.
+  useGatewayOptional: () => null,
   useReactions: () => ({
     reactions: [], react: vi.fn(), reactionsFor: () => [], unreact: vi.fn(), toggle: vi.fn(),
   }),

@@ -25,6 +25,7 @@ vi.mock('../../contexts/NotificationsContext', () => ({
 }));
 vi.mock('@connorhoehn/realtime-modules/client', () => ({
   useGateway: () => ({ send: vi.fn(), onMessage: () => () => {}, connectionState: 'connected' }),
+  useGatewayOptional: () => null,
   // The composer uploads attachments over HTTP before sending. These tests are
   // about unread counts, so the transport just has to exist.
   // Reactions are channel-scoped and gateway-driven. These tests are about
