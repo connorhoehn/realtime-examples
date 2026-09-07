@@ -269,7 +269,10 @@ function sameMeasurement(a: Measurement, b: Measurement): boolean {
 function OrphanedThread({ quote, children }: { quote: string; children: React.ReactNode }) {
   return (
     <div className="flex flex-col gap-2">
-      <Banner variant="warning" title="The text this refers to was deleted">
+      {/* Stacked: the gutter is 280px wide, and an inline banner splits that
+          between the title and the quote — measured, the quote got 68px and
+          wrapped into a tower about six characters wide. */}
+      <Banner variant="warning" layout="stacked" title="The text this refers to was deleted">
         {quote ? <span className="italic">“{quote}”</span> : 'No quoted text was recorded.'}
       </Banner>
       {children}
