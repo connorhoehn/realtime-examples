@@ -26,7 +26,7 @@ import { useNavigate, useSearchParams } from 'react-router';
 import {
   ChatPanel, ConversationRail, QuoteBlock, type ConversationItem,
 } from '@connorhoehn/ui-components';
-import { InviteCandidateList, Modal, ViewportFillRegion } from '@connorhoehn/ui-components';
+import { Button, InviteCandidateList, Modal, ViewportFillRegion } from '@connorhoehn/ui-components';
 import {
   ALL_CONVERSATION_FEATURES as CONVERSATION_FEATURES,
   callRefFromMetadata,
@@ -59,6 +59,12 @@ import { useConversations } from '../hooks/useConversations';
 import { useChat } from '../hooks/useChat';
 import { useCapabilities, usePins, useReactions } from '@connorhoehn/realtime-modules/client';
 import { RichChatSurface } from '../components/social/RichChatSurface';
+import { ShareDocumentPicker } from '../components/conversation-docs/ShareDocumentPicker';
+import {
+  composeDocumentShare,
+  documentUrl,
+  mergeChannelDocuments,
+} from '../components/conversation-docs/channelDocuments';
 import { dmChatChannelFor, dmChannelMembers, isDmChatChannel } from '../lib/dmChannel';
 import type { ConnectionState } from '../types/gateway';
 
@@ -497,27 +503,65 @@ export function MessagesPage() {
   // not only from a separate top-level page.
   const { recordings } = useChannelRecordings(activeChannel, identity.idToken);
 
-  // ── Documents written in this conversation ───────────────────────────
-  // The gateway now persists the channel a document was created in, and the
-  // document list is already broadcast to every client — so this is a filter
+  // ── Documents written in this conversation, or put into it ───────────
+  // The gateway persists the channel a document was created in, and the
+  // document list is already broadcast to every client — so this is a merge
   // over data the app has, not a second subscription. Documents created from
   // the workspace carry no channel and correctly appear in no thread.
+  //
+  // The second half is new. A document also belongs to a conversation when
+  // somebody SHARED it here, and that fact has been sitting in the transcript
+  // as `metadata.share` all along: the card scrolled away and the tab whose
+  // whole job is "this conversation's documents" said the document did not
+  // exist. `mergeChannelDocuments` reads both, and supplies the live editor
+  // count the panel has always rendered and this page never sent.
+  const resolveCreator = useCallback(
+    // Same rule as pins: the store keys by userId, and a panel that renders
+    // "dev-bob" has leaked the key rather than named a person. "you" rather
+    // than your own name — the directory does not list the viewer.
+    (userId: string) =>
+      userId === identity.userId
+        ? 'you'
+        : peopleById.get(userId)?.displayName ?? userId,
+    [identity.userId, peopleById],
+  );
   const channelDocuments = useMemo(
     () =>
-      (docsDomain?.documents ?? [])
-        .filter((d) => d.channel && d.channel === activeChannel)
+      mergeChannelDocuments({
+        channel: activeChannel,
+        documents: docsDomain?.documents ?? [],
+        messages: chat.messages,
+        presence: docsDomain?.presence,
+        resolveCreator,
+      }),
+    [docsDomain?.documents, docsDomain?.presence, activeChannel, chat.messages, resolveCreator],
+  );
+
+  // ── Putting a document INTO the conversation ─────────────────────────
+  //
+  // The document editor could already send a page to a conversation; the
+  // conversation could not send for one. From a thread the only document
+  // action was "New document", so referring to a page that already existed
+  // meant leaving the conversation, finding the page, opening its ⋯ menu and
+  // picking out of a list the conversation you had just left. The card this
+  // posts is byte-compatible with the editor's, so both land in the same
+  // renderer (ChatPanel's DocumentActivityCard) and the same Documents tab.
+  const [shareDocOpen, setShareDocOpen] = useState(false);
+  const shareableDocuments = useMemo(
+    () =>
+      [...(docsDomain?.documents ?? [])]
+        .sort((a, b) => Date.parse(b.updatedAt ?? '') - Date.parse(a.updatedAt ?? ''))
         .map((d) => ({
           documentId: d.id,
           title: d.title,
-          icon: d.icon,
-          // Same rule as pins: the store keys by userId, and a panel that
-          // renders "dev-bob" has leaked the key rather than named a person.
-          createdBy: d.createdBy === identity.userId
-            ? 'you'
-            : peopleById.get(d.createdBy)?.displayName ?? d.createdBy,
-          updatedAt: d.updatedAt,
+          ...(d.icon ? { icon: d.icon } : {}),
+          ...(d.createdBy ? { createdBy: resolveCreator(d.createdBy) } : {}),
+          ...(d.updatedAt ? { updatedAt: d.updatedAt } : {}),
+          ...((docsDomain?.presence?.[d.id] ?? []).length
+            ? { activeEditors: (docsDomain?.presence?.[d.id] ?? []).length }
+            : {}),
         })),
-    [docsDomain?.documents, activeChannel, identity.userId, peopleById],
+    [docsDomain?.documents, docsDomain?.presence, resolveCreator],
   );
 
   // ── Calling the people you are already talking to ────────────────────
@@ -773,6 +817,28 @@ export function MessagesPage() {
     window.setTimeout(refresh, 800);
   }, [chat, refresh, replyTo]);
 
+  /**
+   * Post the chosen document into the open conversation.
+   *
+   * No join handshake and no echo receipt, unlike the document editor's share
+   * (useShareToRoom): this channel is the one the page is already subscribed
+   * to and reading, so the transcript IS the receipt — the card appears in the
+   * thread under the reader's eyes, or it does not.
+   */
+  const shareDocumentHere = useCallback(
+    (documentId: string) => {
+      const doc = (docsDomain?.documents ?? []).find((d) => d.id === documentId);
+      if (!doc) return;
+      const { content, metadata } = composeDocumentShare(
+        { id: doc.id, title: doc.title, ...(doc.icon ? { icon: doc.icon } : {}) },
+        documentUrl(doc.id),
+      );
+      sendAndRefresh(content, metadata);
+      setShareDocOpen(false);
+    },
+    [docsDomain?.documents, sendAndRefresh],
+  );
+
   // A chat notification for some other thread means new activity — bump
   // the list so previews/ordering stay fresh without waiting for the poll.
   const lastNotifCount = useRef(0);
@@ -986,6 +1052,23 @@ export function MessagesPage() {
                       onSend={sendAndRefresh}
                       placeholder={replyTo ? `Reply to ${replyTo.author}…` : 'Write a message…'}
                     />
+                    {/* Referring to a page that already exists is a message,
+                        not a navigation errand. Offered only where documents
+                        exist at all — the same gate the Documents tab uses,
+                        so a chat-only embed loses the button rather than the
+                        composer. */}
+                    {docsDomain && (
+                      <div className="flex items-center gap-2">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setShareDocOpen(true)}
+                          data-testid="share-document-open"
+                        >
+                          📄 Share a document
+                        </Button>
+                      </div>
+                    )}
                   </div>
                 }
               />
@@ -1054,6 +1137,14 @@ export function MessagesPage() {
           data-testid="dm-people-picker"
         />
       </Modal>
+
+      <ShareDocumentPicker
+        open={shareDocOpen}
+        onClose={() => setShareDocOpen(false)}
+        documents={shareableDocuments}
+        conversationName={conversationName}
+        onPick={shareDocumentHere}
+      />
     </ViewportFillRegion>
   );
 }
