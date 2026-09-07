@@ -6,6 +6,7 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
 import * as Y from 'yjs';
 import { fromBase64 } from 'lib0/buffer';
+import { CANVAS_BODY_KEY } from '@connorhoehn/realtime-modules/client';
 import type { GatewayMessage } from '../types/gateway';
 
 // ---------------------------------------------------------------------------
@@ -66,11 +67,40 @@ export interface UseVersionHistoryReturn {
 // Helpers
 // ---------------------------------------------------------------------------
 
+/** Strip XML markup down to comparable plain text. */
+function fragmentText(frag: { toString(): string } | null | undefined): string {
+  if (!frag || typeof frag.toString !== 'function') return '';
+  return frag.toString().replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
 /**
  * Extract sections as plain JSON from a Y.Doc.
- * Reads the Y.Array<Y.Map> at 'sections' and converts each to a SnapshotSection.
+ *
+ * Handles BOTH document shapes, and it has to be this one function that does
+ * so: the hook feeds it the current doc AND the historical compare doc. Teach
+ * only one side about canvases and every diff renders the whole page as
+ * "added" — a louder lie than the silence it replaced.
+ *
+ * On a page-shaped document (`meta.schemaVersion >= 2`) there is no section
+ * array to walk, so a diff of two versions compared `[]` against `[]` and
+ * reported "no changes" no matter what had been written, while the save-version
+ * dialog offered "0 sections". The body becomes ONE pseudo-section, which is
+ * what the DiffViewer already knows how to render.
+ *
+ * The legacy `sections` root is deliberately NOT consulted at that point:
+ * conversion leaves it populated and frozen, so reading it would diff the
+ * document as it was BEFORE conversion and call that the current version.
  */
-function extractSectionsFromDoc(doc: Y.Doc): SnapshotSection[] {
+export function extractSectionsFromDoc(doc: Y.Doc): SnapshotSection[] {
+  const schemaVersion = doc.getMap('meta').get('schemaVersion');
+  if (typeof schemaVersion === 'number' && schemaVersion >= 2) {
+    const body = fragmentText(doc.getXmlFragment(CANVAS_BODY_KEY));
+    // An empty page is a version with nothing in it, not a version that
+    // failed to load — return the pseudo-section either way so two empty
+    // versions compare equal rather than compare absent.
+    return [{ id: CANVAS_BODY_KEY, type: 'page', title: '', textContent: body, items: [] }];
+  }
+
   const yArr = doc.getArray('sections');
   const result: SnapshotSection[] = [];
 
@@ -104,10 +134,7 @@ function extractSectionsFromDoc(doc: Y.Doc): SnapshotSection[] {
     const content = yMap.get('content');
     if (content && typeof (content as Y.XmlFragment).toString === 'function') {
       // XmlFragment.toString() returns XML markup; strip tags for plain text comparison
-      textContent = (content as Y.XmlFragment).toString()
-        .replace(/<[^>]+>/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim();
+      textContent = fragmentText(content as Y.XmlFragment);
     }
 
     result.push({ id, type, title, textContent, items });
