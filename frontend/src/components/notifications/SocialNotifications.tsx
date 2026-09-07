@@ -102,6 +102,7 @@ export function SocialNotifications() {
             mentionedNames?: string[];
             sectionId?: string;
             sectionTitle?: string;
+            documentTitle?: string;
             authorName?: string;
           };
           userId?: string;
@@ -116,8 +117,17 @@ export function SocialNotifications() {
           )
         ) {
           const author = payload.detail!.authorName ?? 'Someone';
-          const section = payload.detail!.sectionTitle ?? 'a section';
-          message = `${author} mentioned you in ${section}`;
+          // A canvas document has no sections, and the publisher sends
+          // `sectionTitle: ''` for one — which `??` happily accepts, because
+          // an empty string is not nullish. The notification then read
+          // "Ana mentioned you in " with a dangling preposition. Naming the
+          // DOCUMENT is also the more useful answer: "in Q3 Plan" tells you
+          // where to go, "in a section" does not.
+          const where =
+            payload.detail!.sectionTitle?.trim() ||
+            payload.detail!.documentTitle?.trim() ||
+            'a document';
+          message = `${author} mentioned you in ${where}`;
           type = 'mention';
           sectionId = payload.detail!.sectionId;
         }

@@ -214,7 +214,10 @@ function MentionRow({
       </div>
       <div style={itemBodyStyle}>
         <div style={commentTextStyle}>{item.commentText}</div>
-        <div style={sectionLabelStyle}>{item.sectionTitle}</div>
+        {/* A canvas document has no sections, so this is empty for most
+            documents now — and an empty label is a blank line of dead space
+            above every row, not a subtle omission. */}
+        {item.sectionTitle && <div style={sectionLabelStyle}>{item.sectionTitle}</div>}
       </div>
       <div style={timestampStyle}>{formatRelativeTime(item.timestamp)}</div>
       <button
@@ -255,7 +258,10 @@ function TaskRow({
           {item.taskText}
           <span style={statusBadgeStyle(item.status)}>{item.status}</span>
         </div>
-        <div style={sectionLabelStyle}>{item.sectionTitle}</div>
+        {/* A canvas document has no sections, so this is empty for most
+            documents now — and an empty label is a blank line of dead space
+            above every row, not a subtle omission. */}
+        {item.sectionTitle && <div style={sectionLabelStyle}>{item.sectionTitle}</div>}
       </div>
       <button
         type="button"
