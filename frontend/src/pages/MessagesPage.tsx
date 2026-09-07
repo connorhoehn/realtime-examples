@@ -21,7 +21,7 @@
 // InviteCandidateList, ChatPanel, Modal-hosted picker); this page only
 // joins data sources.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import {
   ChatPanel, ConversationRail, QuoteBlock, type ConversationItem,
@@ -66,6 +66,15 @@ import {
   mergeChannelDocuments,
 } from '../components/conversation-docs/channelDocuments';
 import { dmChatChannelFor, dmChannelMembers, isDmChatChannel } from '../lib/dmChannel';
+// Namespace import, on purpose, for ONE symbol.
+//
+// `GoLiveButton` is new in ui-components SOURCE and is not in the SHA the app
+// currently pins, so a named import of it would be an unresolved export and
+// would fail the whole module — taking this page down to ship a control that
+// is off by default. Reading it off the namespace yields `undefined` on an
+// older pin instead, and the render below is guarded on that. Once the pin
+// carries it this can become an ordinary named import.
+import * as UIC from '@connorhoehn/ui-components';
 import type { ConnectionState } from '../types/gateway';
 
 /**
@@ -111,6 +120,43 @@ export function notificationsClearedByViewing(
 const JOIN_HISTORY_LIMIT = 20;
 /** How many more to ask for on each "Load earlier messages". */
 const HISTORY_PAGE = 50;
+
+/**
+ * The "Go live" prototype, OFF unless someone turns it on.
+ *
+ * Today a broadcast is a side effect: you start a call, LVS happens to publish
+ * its channel, and whether anyone in the room is offered a Watch button
+ * depends on whether the manifest had started by the time they last looked.
+ * Nobody ever decides to broadcast and the audience is never told one is
+ * coming. That is a PRODUCT question — is a broadcast a distinct thing you
+ * announce, or is every room call implicitly watchable? — and this flag exists
+ * so the smallest version of the answer can be tried without shipping it.
+ *
+ * `VITE_GO_LIVE=1` in .env.local. Deliberately not documented in .env.example
+ * until the question is settled; a flag in the example file reads as a feature
+ * that is merely switched off, and this one is a question that is merely
+ * asked.
+ */
+const GO_LIVE_ENABLED = import.meta.env.VITE_GO_LIVE === '1';
+
+/**
+ * Resolved off the namespace rather than named-imported — see the import.
+ * `undefined` on a ui-components pin that predates the component, and every
+ * render site is guarded on it, so an older pin loses the button rather than
+ * the page.
+ */
+const GoLiveButton = (UIC as unknown as {
+  GoLiveButton?: (props: {
+    live?: boolean;
+    starting?: boolean;
+    onGoLive?: () => void;
+    viewerCount?: number | null;
+    label?: string;
+    disabled?: boolean;
+    className?: string;
+    'data-testid'?: string;
+  }) => ReactElement | null;
+}).GoLiveButton;
 
 export function MessagesPage() {
   const identity = useIdentityContext();
@@ -651,6 +697,35 @@ export function MessagesPage() {
 
   const watchable = useWatchableStream(activeChannel, identity.idToken);
   const [watching, setWatching] = useState(false);
+
+  // Who is on the other end of the broadcast.
+  //
+  // An audio-only stream — which is what a call from a machine with a busy
+  // camera produces, and the common case here — has NO picture to identify
+  // it by, so the stage falls back to a generic mic glyph. That glyph says
+  // "some audio" where the viewer's actual question is "whose".
+  //
+  // Same rule as pins, document editors and call participants on this page:
+  // the session repository keys people by subject, so resolve through the
+  // directory first, then your own name (the directory deliberately does not
+  // list the viewer), and pass NOTHING rather than a raw `dev-bob` — the
+  // stage's own fallback is honest, and an id printed where a person belongs
+  // is worse than no name at all.
+  //
+  // KNOWN LIMIT: `startedBy` is who OPENED the session, not who is speaking
+  // right now — in a room where the starter left and someone else kept
+  // talking, this names the wrong person. It is nonetheless the best answer
+  // available: `by-lobby` deliberately withholds the participant list, because
+  // watching is a weaker right than joining. Naming the actual speaker needs
+  // an active-speaker signal on the watch path, which does not exist yet.
+  const broadcaster = useMemo(() => {
+    const id = watchable.startedBy;
+    if (!id) return undefined;
+    const known = peopleById.get(id);
+    if (known) return { name: known.displayName, avatarUrl: known.avatarUrl };
+    if (id === identity.userId) return { name: identity.displayName, avatarUrl: undefined };
+    return undefined;
+  }, [watchable.startedBy, peopleById, identity.userId, identity.displayName]);
   // Leaving the conversation must close the viewer with it.
   useEffect(() => { setWatching(false); }, [activeChannel]);
 
@@ -817,6 +892,43 @@ export function MessagesPage() {
     window.setTimeout(refresh, 800);
   }, [chat, refresh, replyTo]);
 
+  // ── Going live on purpose (prototype, off by default) ────────────────────
+  //
+  // Two halves, and the second is the whole point.
+  //
+  // Starting the broadcast is the part that already worked: joining the room's
+  // call is what makes LVS publish its channel, so this reuses that path
+  // rather than inventing a second one — a "broadcast" that is a different
+  // mechanism from a call would be two things to keep alive, and the audience
+  // cannot tell them apart anyway.
+  //
+  // ANNOUNCING it is what is missing today. A broadcast nobody is told about
+  // has the same audience as no broadcast, which is exactly the state we are
+  // in: the Watch button appears silently, only for people who happen to be
+  // looking at the conversation at the moment it flips. The message goes into
+  // the channel's own transcript because that is the surface everyone in the
+  // room already reads, and it survives — someone who arrives ten minutes
+  // late can still see that a broadcast was started and by whom.
+  const [goingLive, setGoingLive] = useState(false);
+  const goLive = useCallback(() => {
+    if (!hangout || !roomSlug || !activeChannel) return;
+    setGoingLive(true);
+    hangout.joinRoomBySlug(roomSlug);
+    sendAndRefresh(
+      `🔴 ${identity.displayName} started a broadcast in #${channelLabel(activeChannel)} — press Watch to join the audience.`,
+      // A plain-text announcement, deliberately: a card kind nothing renders
+      // yet would be an invisible message, and the ticker over the stream can
+      // only show a sentence. The metadata is there for whatever decides to
+      // read it later without changing what the message SAYS today.
+      { kind: 'broadcast', roomSlug },
+    );
+  }, [hangout, roomSlug, activeChannel, identity.displayName, sendAndRefresh]);
+  // The button stops saying "Going live…" when the session says it is, not on
+  // a timer — a spinner that clears itself has claimed something it did not
+  // check.
+  useEffect(() => { if (broadcastingHere) setGoingLive(false); }, [broadcastingHere]);
+  useEffect(() => { setGoingLive(false); }, [activeChannel]);
+
   /**
    * Post the chosen document into the open conversation.
    *
@@ -914,7 +1026,28 @@ export function MessagesPage() {
             }}
           />
         ) : activeChannel ? (
-          <WrappedConversationSurface
+          <>
+            {/* Going live on purpose — PROTOTYPE, off unless VITE_GO_LIVE=1.
+                Rooms only: a DM has exactly two parties, so there is no
+                audience larger than the set of speakers to broadcast to.
+                Guarded on the symbol as well as the flag, because the
+                component is newer than the pinned ui-components dist. */}
+            {GO_LIVE_ENABLED && GoLiveButton && roomSlug && (
+              <div className="flex items-center gap-2 border-b border-border px-4 py-2">
+                <GoLiveButton
+                  live={broadcastingHere}
+                  starting={goingLive}
+                  onGoLive={goLive}
+                  data-testid="room-go-live"
+                />
+                <span className="text-xs text-text-tertiary">
+                  {broadcastingHere
+                    ? 'Everyone in this channel was told.'
+                    : 'Starts this room and posts it to the channel.'}
+                </span>
+              </div>
+            )}
+            <WrappedConversationSurface
               className="min-h-0 flex-1"
               data-testid="dm-thread"
               name={conversationName}
@@ -1082,6 +1215,7 @@ export function MessagesPage() {
                 }
               />
           </WrappedConversationSurface>
+          </>
         ) : (
           <div
             className="flex h-full flex-col items-center justify-center gap-2 text-text-tertiary"
@@ -1125,6 +1259,12 @@ export function MessagesPage() {
             // viewer staring at a placeholder while the stream is live.
             baseUrl={import.meta.env.VITE_VIDEO_ENDPOINT || 'http://localhost:3901'}
             title={conversationName}
+            // Who is talking. Only ever a resolved person — see `broadcaster`.
+            // Omitted rather than passed as undefined-with-a-key so the
+            // stage's own "Audio only" wording is what shows when nobody has
+            // been identified, instead of a blank where a name should be.
+            speakerName={broadcaster?.name}
+            speakerAvatarUrl={broadcaster?.avatarUrl}
             placeholder="Waiting for the stream…"
           />
         </div>

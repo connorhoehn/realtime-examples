@@ -20,6 +20,21 @@ import { lobbyForChannel } from '@connorhoehn/realtime-modules/call';
 export interface WatchableStream {
   /** LVS channel to watch, or null when nothing is live. */
   channelArn: string | null;
+  /**
+   * The userId of whoever started this broadcast, or null when unknown.
+   *
+   * A RAW ID, deliberately: this hook talks to the session repository, which
+   * keys people by subject and has no idea what to call them. Resolving it to
+   * a person is the caller's job, because the caller is the one holding the
+   * people directory — and printing `dev-bob` where a name belongs is the same
+   * leak this page already refuses everywhere else.
+   *
+   * It matters because an audio-only broadcast has no picture to identify it
+   * by. Without a name the stage shows a generic mic glyph, which is the
+   * "black rectangle" failure wearing a friendlier icon: a viewer cannot tell
+   * whose broadcast they have arrived at, or that they arrived at one at all.
+   */
+  startedBy: string | null;
   /** True while resolving — distinct from "nothing is live". */
   loading: boolean;
   /** Re-ask. A broadcast that starts after the page loaded is the normal case. */
@@ -31,6 +46,7 @@ export function useWatchableStream(
   idToken: string | null,
 ): WatchableStream {
   const [channelArn, setChannelArn] = useState<string | null>(null);
+  const [startedBy, setStartedBy] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [nonce, setNonce] = useState(0);
   const idTokenRef = useRef(idToken);
@@ -39,8 +55,11 @@ export function useWatchableStream(
   const lobby = lobbyForChannel(channel);
 
   useEffect(() => {
-    // Another conversation's stream must never linger under this one.
+    // Another conversation's stream must never linger under this one — and
+    // neither must its broadcaster. A stale name over a different room's
+    // stream is a more confident lie than no name at all.
     setChannelArn(null);
+    setStartedBy(null);
     if (!lobby || !idTokenRef.current) return;
 
     let cancelled = false;
@@ -54,13 +73,23 @@ export function useWatchableStream(
         if (cancelled) return;
         // Still tolerant of a non-2xx: an older platform-api answers 404 here,
         // and either way "cannot watch" is the safe reading.
-        if (!res.ok) { setChannelArn(null); return; }
-        const body = (await res.json()) as { live?: boolean; channelArn?: string | null };
-        if (!cancelled) setChannelArn(body.live === false ? null : (body.channelArn ?? null));
+        if (!res.ok) { setChannelArn(null); setStartedBy(null); return; }
+        const body = (await res.json()) as {
+          live?: boolean;
+          channelArn?: string | null;
+          startedBy?: string | null;
+        };
+        if (cancelled) return;
+        const live = body.live !== false;
+        setChannelArn(live ? (body.channelArn ?? null) : null);
+        // Tied to the same liveness verdict as the channel: a `startedBy` from
+        // a session the route has just disbelieved names the person who
+        // started something that is over.
+        setStartedBy(live ? (body.startedBy ?? null) : null);
       } catch {
         // Offline or the service is down — "cannot watch" is the safe answer,
         // and the caller shows no affordance rather than a broken one.
-        if (!cancelled) setChannelArn(null);
+        if (!cancelled) { setChannelArn(null); setStartedBy(null); }
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -69,5 +98,5 @@ export function useWatchableStream(
   }, [lobby, nonce]);
 
   const refresh = useCallback(() => setNonce((n) => n + 1), []);
-  return { channelArn, loading, refresh };
+  return { channelArn, startedBy, loading, refresh };
 }
