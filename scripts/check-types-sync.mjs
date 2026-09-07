@@ -4,6 +4,11 @@
 //   2. distributed-core/src/applications/pipeline/types.ts (mirror, optional)
 //   3. websocket-gateway/schemas/pipeline.schema.json
 //   4. websocket-gateway/social-api/openapi/pipelines.yaml
+//   5. ui-components/src/types/pipeline.ts + pipeline-contracts.ts (mirror,
+//      optional) — the published component library ships its own fork of both
+//      files through its `./types` export, so a run-status divergence there
+//      reaches every embedder. Vocabulary-only compare; the two pipeline.ts
+//      copies are intentionally forked on node-type surface.
 //
 // Strategy: regex-based extraction of top-level type/interface declarations.
 // Schema + OpenAPI are checked by name coverage (their hand-maintained shapes
@@ -29,6 +34,18 @@ const SCHEMA     = resolve(REPO_ROOT, 'schemas/pipeline.schema.json');
 // moved with it. Sibling-checkout compare — a local-dev nicety like DCORE_TS;
 // skipped gracefully when the sibling isn't present.
 const OPENAPI    = resolve(REPO_ROOT, '../platform-api/openapi/pipelines.yaml');
+// ui-components is consumed as an npm dep whose tarball ships dist/ only, so
+// like DCORE_TS this is a sibling-checkout compare. See section 5.
+const UIC_TS       = resolve(REPO_ROOT, '../ui-components/src/types/pipeline.ts');
+const UIC_WIRE_TS  = resolve(REPO_ROOT, '../ui-components/src/types/pipeline-contracts.ts');
+const GATEWAY_WIRE_TS = resolve(REPO_ROOT, 'frontend/src/types/pipeline-contracts.ts');
+
+// Set TYPES_SYNC_REQUIRE_SIBLINGS=1 to turn the "sibling checkout not present"
+// skips (dcore / platform-api / ui-components) into hard failures. Off by
+// default so a bare clone still passes; CI runs a single-repo checkout, where
+// every cross-repo section below is otherwise a silent no-op.
+const REQUIRE_SIBLINGS = process.env.TYPES_SYNC_REQUIRE_SIBLINGS === '1';
+let skippedSiblings = 0;
 
 // Kernel/SDK split: dcore keeps LLMProvider as `string`, no UI-only
 // publishedSnapshot, PipelineWireEvent gateway-first.
@@ -122,6 +139,38 @@ function memberNames(body) {
   return names;
 }
 
+/**
+ * Pull the string-literal members of a named type alias, e.g.
+ *   export type RunStatus = | 'pending' | 'running';
+ * `extractTypeBlocks` cannot see these — its body regex is single-line, so
+ * every multi-line union in the file (RunStatus, StepStatus, NodeType) is
+ * invisible to the schema/openapi coverage checks above. This reads them
+ * directly off the source.
+ */
+function unionMembers(src, name) {
+  const re = new RegExp(`\\btype\\s+${name}\\s*=([\\s\\S]*?);`, 'm');
+  const m = re.exec(src);
+  if (!m) return null;
+  return new Set([...m[1].matchAll(/'([^']+)'/g)].map((x) => x[1]));
+}
+
+/**
+ * Pull the string-literal members of an object PROPERTY union, e.g. the
+ * `status:` field of `PipelineRunSummary`. Scoped to the interface body so a
+ * same-named property elsewhere in the file cannot answer instead.
+ */
+function propertyUnionMembers(src, iface, prop) {
+  const body = new RegExp(`\\binterface\\s+${iface}\\s*{([\\s\\S]*?)\\n}`, 'm').exec(src);
+  if (!body) return null;
+  const stripped = body[1].replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+  const m = new RegExp(`\\b${prop}\\s*\\??\\s*:([\\s\\S]*?);`, 'm').exec(stripped);
+  if (!m) return null;
+  return new Set([...m[1].matchAll(/'([^']+)'/g)].map((x) => x[1]));
+}
+
+const setEq = (a, b) => a.size === b.size && [...a].every((x) => b.has(x));
+const only = (a, b) => [...a].filter((x) => !b.has(x));
+
 // 1. Canonical gateway file --------------------------------------------------
 if (!existsSync(GATEWAY_TS)) {
   console.error(`✗ canonical types missing: ${GATEWAY_TS}`);
@@ -158,7 +207,9 @@ if (existsSync(DCORE_TS)) {
     }
   }
 } else {
-  console.warn('⚠  distributed-core types not present; cross-repo compare skipped.');
+  skippedSiblings++;
+  if (REQUIRE_SIBLINGS) fail('sibling-missing', 'distributed-core', DCORE_TS);
+  else console.warn('⚠  distributed-core types not present; cross-repo compare skipped.');
 }
 
 // 3. JSON Schema name coverage ----------------------------------------------
@@ -181,7 +232,9 @@ if (!existsSync(SCHEMA)) {
 
 // 4. OpenAPI name coverage + endpoints --------------------------------------
 if (!existsSync(OPENAPI)) {
-  console.warn('⚠  platform-api sibling checkout not present; openapi compare skipped.');
+  skippedSiblings++;
+  if (REQUIRE_SIBLINGS) fail('sibling-missing', 'platform-api', OPENAPI);
+  else console.warn('⚠  platform-api sibling checkout not present; openapi compare skipped.');
 } else {
   const yamlSrc = read(OPENAPI);
   const schemaNames = new Set();
@@ -214,6 +267,80 @@ if (!existsSync(OPENAPI)) {
   }
   if (!/Idempotency-Key/.test(yamlSrc) || !/X-Idempotency-Replay/.test(yamlSrc)) {
     fail('openapi-missing-idempotency', 'POST /pipelines/{pipelineId}/runs');
+  }
+}
+
+// 5. ui-components run-status vocabulary compare -----------------------------
+//
+// ui-components carries its own fork of BOTH pipeline.ts and
+// pipeline-contracts.ts and re-exports them publicly via its `./types` entry,
+// so every embedder parses runs through that copy. The two pipeline.ts files
+// are intentionally forked on node-type surface (uic ships AgentCore palette
+// nodes the app does not; the app ships image/vision nodes uic does not), so a
+// blanket member diff would be pure noise. What must NOT diverge is the run
+// lifecycle vocabulary — the fork that actually mis-parsed real runs, where
+// uic's wire union read `succeeded`/`canceled` while every comparison site in
+// the same library keyed off `completed`/`cancelled`.
+if (!existsSync(UIC_TS) || !existsSync(UIC_WIRE_TS)) {
+  skippedSiblings++;
+  if (REQUIRE_SIBLINGS) fail('sibling-missing', 'ui-components', UIC_TS);
+  else console.warn('⚠  ui-components sibling checkout not present; uic compare skipped.');
+} else {
+  const gSrc = read(GATEWAY_TS);
+  const uSrc = read(UIC_TS);
+  const uWireSrc = read(UIC_WIRE_TS);
+  const gWireSrc = existsSync(GATEWAY_WIRE_TS) ? read(GATEWAY_WIRE_TS) : null;
+
+  // 5a. RunStatus / StepStatus must be member-identical in both copies.
+  for (const name of ['RunStatus', 'StepStatus']) {
+    const g = unionMembers(gSrc, name);
+    const u = unionMembers(uSrc, name);
+    if (!g) { fail('uic-unparsed', name, `not found in ${GATEWAY_TS}`); continue; }
+    if (!u) { fail('uic-missing', name, 'not found in ui-components'); continue; }
+    if (!setEq(g, u)) {
+      fail('uic-divergent', name,
+        `gateway-only: [${only(g, u).join(',')}] uic-only: [${only(u, g).join(',')}]`);
+    }
+  }
+
+  // 5b. The wire union on PipelineRunSummary.status must be member-identical.
+  if (!gWireSrc) {
+    fail('uic-unparsed', 'PipelineRunSummary.status', `missing ${GATEWAY_WIRE_TS}`);
+  } else {
+    const g = propertyUnionMembers(gWireSrc, 'PipelineRunSummary', 'status');
+    const u = propertyUnionMembers(uWireSrc, 'PipelineRunSummary', 'status');
+    if (!g || !u) {
+      fail('uic-unparsed', 'PipelineRunSummary.status', 'could not read the union in one copy');
+    } else if (!setEq(g, u)) {
+      fail('uic-divergent', 'PipelineRunSummary.status',
+        `gateway-only: [${only(g, u).join(',')}] uic-only: [${only(u, g).join(',')}]`);
+    }
+  }
+
+  // 5c. Each copy's wire union must cover its own RunStatus. This is the
+  //     runtime-visible invariant: pipelineRuns.ts casts the wire shape onto
+  //     PipelineRun without translating status, so a RunStatus the wire union
+  //     cannot carry is a status the UI silently drops. uic and the app each
+  //     assert this at compile time via `WireCarriesEveryRunStatus`; this
+  //     re-checks it here so the guard cannot be deleted unnoticed.
+  const pairs = [
+    ['gateway', gSrc, gWireSrc],
+    ['ui-components', uSrc, uWireSrc],
+  ];
+  for (const [label, tsSrc, wireSrc] of pairs) {
+    if (!wireSrc) continue;
+    if (!/WireCarriesEveryRunStatus/.test(tsSrc)) {
+      fail('uic-guard-missing', label,
+        'WireCarriesEveryRunStatus compile-time guard absent from pipeline.ts');
+    }
+    const rs = unionMembers(tsSrc, 'RunStatus');
+    const wire = propertyUnionMembers(wireSrc, 'PipelineRunSummary', 'status');
+    if (!rs || !wire) continue;
+    const uncovered = only(rs, wire);
+    if (uncovered.length) {
+      fail('uic-wire-uncovered', label,
+        `wire union cannot carry RunStatus member(s): ${uncovered.join(',')}`);
+    }
   }
 }
 

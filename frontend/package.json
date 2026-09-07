@@ -10,6 +10,7 @@
     "prebuild": "node ../scripts/fetch-media-effects-assets.mjs",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
+    "check:forks": "node scripts/check-forks.mjs",
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",

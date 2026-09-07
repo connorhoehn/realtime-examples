@@ -1,0 +1,52 @@
+# check-forks.symbols.allowlist.txt — duplicated exports across
+# realtime-modules/src and live-video-streaming/packages/lvs-react/src.
+#
+# This is the useLVSHangout shape. Both packages export a hook of that name;
+# the app imports lvs-react's. A fix landed in realtime-modules therefore did
+# nothing on screen — twice. Same day, 2026-08:
+#   rm         5462118  "a busy camera must not cost you the call"
+#   lvs-react  a65f547  "a busy camera must not cost you the call"
+#
+# Seeded 2026-09-07 from the state of both repos on that day, so the ratchet
+# is green on arrival and fires only on a NEW duplicated export.
+#
+# Line format:  <KIND>  <exported name>  # one-line reason
+#   OK    deliberate — the two names mean different things, or one genuinely
+#         re-exports the other. Not debt.
+#   DEBT  the same implementation exists twice. Counted as fork debt.
+#
+# The whole of realtime-modules/src/client/video is mirrored by lvs-react.
+# Collapsing it means picking ONE home and having the other re-export — at
+# which point these lines get deleted and the number goes to zero.
+#
+# "app runs:" below is measured, not remembered. Re-check with:
+#   CHECK_FORKS_VERBOSE=1 npm run check:forks
+
+
+DEBT LVSApiError  # duplicated video API: rm src/client/video/index.ts vs lvs-react src/index.js; app runs not imported by name in the app
+DEBT LVSHangoutSessionContext  # duplicated video API: rm src/client/video/index.ts vs lvs-react src/index.js; app runs not imported by name in the app
+DEBT LVSHangoutSessionProvider  # duplicated video API: rm src/client/video/index.ts vs lvs-react src/index.js; app runs lvs-react (3 site(s))
+DEBT LVSProvider  # duplicated video API: rm src/client/video/LVSProvider.tsx vs lvs-react src/LVSProvider.js; app runs lvs-react (1 site(s))
+DEBT acquireLocalMedia  # duplicated video API: rm src/client/video/useLVSHangout.ts vs lvs-react src/useLVSHangout.js; app runs not imported by name in the app
+DEBT classifyNetQ  # duplicated video API: rm src/client/video/index.ts vs lvs-react src/index.js; app runs not imported by name in the app
+DEBT decodeArn  # duplicated video API: rm src/client/video/index.ts vs lvs-react src/index.js; app runs lvs-react (2 site(s))
+DEBT decodeJwt  # duplicated video API: rm src/client/video/index.ts vs lvs-react src/index.js; app runs not imported by name in the app
+DEBT fetchIceServers  # duplicated video API: rm src/client/video/index.ts vs lvs-react src/index.js; app runs not imported by name in the app
+DEBT formatBitrate  # duplicated video API: rm src/client/video/index.ts vs lvs-react src/index.js; app runs not imported by name in the app
+DEBT jwtSecondsRemaining  # duplicated video API: rm src/client/video/lib/jwt.ts vs lvs-react src/index.js; app runs not imported by name in the app
+DEBT resolveLVSConfig  # duplicated video API: rm src/client/video/LVSProvider.tsx vs lvs-react src/LVSProvider.js; app runs not imported by name in the app
+DEBT useLVSContext  # duplicated video API: rm src/client/video/LVSProvider.tsx vs lvs-react src/LVSProvider.js; app runs not imported by name in the app
+DEBT useLVSHangout  # duplicated video API: rm src/client/video/index.ts vs lvs-react src/index.js; app runs realtime-modules (1 site(s))
+DEBT useLVSHangoutShared  # duplicated video API: rm src/client/video/index.ts vs lvs-react src/index.js; app runs lvs-react (3 site(s))
+DEBT useLVSHlsPlayer  # duplicated video API: rm src/client/video/index.ts vs lvs-react src/index.js; app runs not imported by name in the app
+DEBT useLVSPublisher  # duplicated video API: rm src/client/video/index.ts vs lvs-react src/index.js; app runs not imported by name in the app
+DEBT useLVSRecordings  # duplicated video API: rm src/client/video/index.ts vs lvs-react src/index.js; app runs not imported by name in the app
+DEBT useLVSSubscriber  # duplicated video API: rm src/client/video/index.ts vs lvs-react src/index.js; app runs not imported by name in the app
+DEBT useLiveCaptions  # duplicated video API: rm src/client/video/index.ts vs lvs-react src/index.js; app runs not imported by name in the app
+DEBT useSafeLVSContext  # duplicated video API: rm src/client/video/LVSProvider.tsx vs lvs-react src/LVSProvider.js; app runs not imported by name in the app
+DEBT waitForIceGather  # duplicated video API: rm src/client/video/index.ts vs lvs-react src/index.js; app runs not imported by name in the app
+DEBT whepPublish  # duplicated video API: rm src/client/video/index.ts vs lvs-react src/index.js; app runs not imported by name in the app
+DEBT whepTeardown  # duplicated video API: rm src/client/video/lib/transport.ts vs lvs-react src/index.js; app runs not imported by name in the app
+DEBT whipPublish  # duplicated video API: rm src/client/video/index.ts vs lvs-react src/index.js; app runs not imported by name in the app
+
+# FORK DEBT at seeding (2026-09-07): 25 duplicated export name(s).
