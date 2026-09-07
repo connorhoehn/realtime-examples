@@ -830,13 +830,22 @@ export function MessagesPage() {
       const doc = (docsDomain?.documents ?? []).find((d) => d.id === documentId);
       if (!doc) return;
       const { content, metadata } = composeDocumentShare(
-        { id: doc.id, title: doc.title, ...(doc.icon ? { icon: doc.icon } : {}) },
+        {
+          id: doc.id,
+          title: doc.title,
+          ...(doc.icon ? { icon: doc.icon } : {}),
+          // Resolved to a display name here, not left as a raw user id: the
+          // card renders this verbatim under "Created by", and a reader
+          // should never be shown an id. Without it the card falls back to
+          // the message sender and credits the sharer with writing it.
+          ...(doc.createdBy ? { createdBy: resolveCreator(doc.createdBy) } : {}),
+        },
         documentUrl(doc.id),
       );
       sendAndRefresh(content, metadata);
       setShareDocOpen(false);
     },
-    [docsDomain?.documents, sendAndRefresh],
+    [docsDomain?.documents, sendAndRefresh, resolveCreator],
   );
 
   // A chat notification for some other thread means new activity — bump

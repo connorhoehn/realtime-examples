@@ -179,6 +179,8 @@ export interface ShareableConversationDocument {
   id: string;
   title: string;
   icon?: string;
+  /** Display name of whoever wrote it — NOT whoever is sharing it. */
+  createdBy?: string;
 }
 
 /**
@@ -217,6 +219,10 @@ export function composeDocumentShare(
         title: label,
         url,
         ...(doc.icon ? { icon: doc.icon } : {}),
+        // Who WROTE it. The card's label is "Created by", and without this it
+        // falls back to the message sender — so sharing a colleague's document
+        // credited the sharer with writing it.
+        ...(doc.createdBy ? { createdBy: doc.createdBy } : {}),
       },
     },
   };
