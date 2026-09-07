@@ -52,10 +52,11 @@ export function useWatchableStream(
           { headers: { Authorization: `Bearer ${idTokenRef.current}` } },
         );
         if (cancelled) return;
-        // 404 is not an error: it means nothing is live yet.
+        // Still tolerant of a non-2xx: an older platform-api answers 404 here,
+        // and either way "cannot watch" is the safe reading.
         if (!res.ok) { setChannelArn(null); return; }
-        const body = (await res.json()) as { channelArn?: string };
-        if (!cancelled) setChannelArn(body.channelArn ?? null);
+        const body = (await res.json()) as { live?: boolean; channelArn?: string | null };
+        if (!cancelled) setChannelArn(body.live === false ? null : (body.channelArn ?? null));
       } catch {
         // Offline or the service is down — "cannot watch" is the safe answer,
         // and the caller shows no affordance rather than a broken one.
