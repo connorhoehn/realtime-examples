@@ -116,6 +116,8 @@ export interface CanvasDocumentPaneProps {
   user: { name: string; color: string };
   /** False makes the page REALLY read-only — no toolbar, no typing. */
   editable: boolean;
+  /** May this reader comment even when they may not type? Defaults to `editable`. */
+  canComment?: boolean;
   /** Legacy substrate, read only to build the conversion's starting model. */
   meta: DocumentMeta | null;
   sections: readonly Section[];
@@ -206,6 +208,7 @@ export default function CanvasDocumentPane({
   provider,
   user,
   editable,
+  canComment,
   meta,
   sections,
   getSectionFragment,
@@ -528,6 +531,24 @@ export default function CanvasDocumentPane({
       onEditorReady={(e) => handleEditorReady(e as Editor | null)}
       data-testid="canvas-document"
     />
+
+    {/* Review mode: read-only, and still commentable.
+        The composer above lives in `toolbarActions`, and no toolbar renders on
+        a read-only page — so hanging commenting off the toolbar made the one
+        mode named for REVIEWING the only mode you could not leave a remark in.
+        This mount has no toolbar button; the margin affordance is the whole
+        interface. */}
+    {!editable && canComment && (
+      <CanvasCommentComposer
+        editor={editor}
+        ydoc={ydoc}
+        fragmentKey={CANVAS_BODY_KEY}
+        editable={false}
+        canComment
+        showInlineTrigger={false}
+        onSubmit={handleAnchoredComment}
+      />
+    )}
 
     {/* The ghosts — how a discussion stays discoverable once the margin is
         gone. The marks in the prose are painted whether the gutter is on or

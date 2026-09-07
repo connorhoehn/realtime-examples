@@ -1325,6 +1325,11 @@ export default function DocumentEditorPage({
   //   - `isFinalized` is the SERVER's lock — `finalized` or `approved`
   const canvasEditable = mode === 'editor' && !isFinalized;
 
+  // Reviewing is reading plus remarking. Review is deliberately not an editing
+  // surface, but hanging commenting off `editable` made it identical to Read.
+  // The server's lock still wins: a finalized document is closed to everyone.
+  const canvasCanComment = (mode === 'editor' || mode === 'ack') && !isFinalized;
+
   const handleCanvasConverted = useCallback(
     (report: { sectionsConverted: number; dropped: number }) => {
       activityPublish('doc.canvas_converted', {
@@ -1650,6 +1655,7 @@ export default function DocumentEditorPage({
             onFollowUser={handleCanvasFollowUser}
             followingUserId={followingUserId}
             onConverted={handleCanvasConverted}
+            canComment={canvasCanComment}
             armed={canvasArmed}
             onArm={setCanvasArmed}
             // The call lives in the margin beside the page: it scrolls with

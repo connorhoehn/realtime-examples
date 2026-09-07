@@ -48,6 +48,19 @@ export interface CanvasCommentComposerProps {
   fragmentKey: string;
   /** False in a read-only page: a reader may not start a thread. */
   editable: boolean;
+  /**
+   * May this reader leave a comment? Defaults to `editable`.
+   *
+   * Separate because commenting is not editing: a reviewer works on a page
+   * they must not change, and that is the whole point of them being there.
+   */
+  canComment?: boolean;
+  /**
+   * Render the toolbar button. False when mounted OUTSIDE a toolbar — in
+   * read-only review, where no toolbar exists and the margin affordance
+   * beside the selection is the only way in.
+   */
+  showInlineTrigger?: boolean;
   /** Writes the comment. The anchor is what makes it land on the sentence. */
   onSubmit: (text: string, anchor: CanvasAnchor) => void;
 }
@@ -57,6 +70,8 @@ export default function CanvasCommentComposer({
   ydoc,
   fragmentKey,
   editable,
+  canComment,
+  showInlineTrigger = true,
   onSubmit,
 }: CanvasCommentComposerProps) {
   // On a wrapper, not on the Button: `Button` is a plain function component
@@ -73,6 +88,8 @@ export default function CanvasCommentComposer({
   // Where the selection is on screen, so the margin affordance can sit beside
   // it. Null whenever there is nothing selected to sit beside.
   const [selectionAt, setSelectionAt] = useState<{ top: number; left: number } | null>(null);
+  // The popover anchors to whichever trigger is on screen.
+  const marginRef = useRef<HTMLButtonElement | null>(null);
 
   // ProseMirror does not re-render React when the selection moves, so the
   // button's enabled state has to be driven from the editor's own events.
@@ -84,6 +101,14 @@ export default function CanvasCommentComposer({
       return;
     }
     const sync = () => {
+      // Frozen while the composer is open, and this is load-bearing.
+      //
+      // Clicking the margin button moves focus and COLLAPSES the DOM
+      // selection. The measurement below then reads a zero-size rect, clears
+      // `selectionAt`, and unmounts the very button InlinePopover anchors to —
+      // which computes its position once, finds a null ref, and renders
+      // nothing. The composer opened and was invisible.
+      if (openRef.current) return;
       const { from, to } = editor.state.selection;
       // Not `from !== to`: a selection can span two ProseMirror positions and
       // still contain no characters (the gap between two blocks, a lone inline
@@ -119,6 +144,11 @@ export default function CanvasCommentComposer({
     };
   }, [editor]);
 
+  // Read inside `sync`, which is registered on the editor once and would
+  // otherwise close over the first value of `open` forever.
+  const openRef = useRef(false);
+  useEffect(() => { openRef.current = open; }, [open]);
+
   const close = useCallback(() => {
     setOpen(false);
     setText('');
@@ -149,10 +179,14 @@ export default function CanvasCommentComposer({
     close();
   }, [text, anchor, onSubmit, close]);
 
-  if (!editable) return null;
+  // Commenting is not editing. Review mode makes the page read-only, and
+  // hanging the comment affordance off `editable` made the one mode named for
+  // reviewing the only mode you could not leave a remark in.
+  if (!(canComment ?? editable)) return null;
 
   return (
     <>
+      {showInlineTrigger && (
       <span ref={triggerRef} className="inline-flex">
         <Button
           size="sm"
@@ -168,6 +202,7 @@ export default function CanvasCommentComposer({
           Comment
         </Button>
       </span>
+      )}
 
       {/* The margin affordance.
           A disabled button in the toolbar reading "Select some text to
@@ -176,13 +211,17 @@ export default function CanvasCommentComposer({
           worth imitating puts a comment button in the margin, level with the
           selection, the moment you make one. Same handler, same composer;
           only the place it is offered changes. */}
-      {hasSelection && selectionAt && !open && (
+      {/* Stays mounted while the composer is open: the button that opens a
+          popover cannot be the button that disappears when it opens. */}
+      {hasSelection && selectionAt && (
         <button
           type="button"
           onMouseDown={(e) => { e.preventDefault(); }}
           onClick={start}
           title="Comment on the selected text"
           aria-label="Comment on the selected text"
+          ref={marginRef}
+          aria-expanded={open}
           data-testid="canvas-comment-margin-button"
           className="fixed z-30 grid h-8 w-8 place-items-center rounded-full border border-border bg-surface text-text-secondary shadow-md transition-colors hover:bg-surface-hover hover:text-text-primary"
           style={{ top: selectionAt.top, left: selectionAt.left }}
@@ -200,7 +239,7 @@ export default function CanvasCommentComposer({
       )}
 
       <InlinePopover
-        trigger={triggerRef}
+        trigger={showInlineTrigger ? triggerRef : marginRef}
         open={open}
         onClose={close}
         placement="bottom-end"
