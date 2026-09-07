@@ -240,6 +240,25 @@ export default defineConfig(() => {
       'Cache-Control': 'no-store',
     },
     proxy: {
+      // File bytes go to the GATEWAY, not platform-api.
+      //
+      // The gateway's file-upload service issues ROOT-RELATIVE upload and
+      // download URLs (`/api/uploads/<id>`) on the documented assumption that
+      // the browser's origin is the gateway's own — true in a deployment
+      // where one host fronts both. In local dev it is not: the origin is
+      // this dev server, and everything under `/api` was proxied to
+      // platform-api, which has no such route. So every upload PUT 404'd and
+      // every download 404'd after it, with the failure surfacing as
+      // "Upload failed: HTTP 404" and no hint that the bytes went to the
+      // wrong service entirely.
+      //
+      // Listed FIRST because Vite matches proxy keys in insertion order.
+      '/api/uploads': {
+        // Project-prefixed port — see Tiltfile HOST_PORT_GATEWAY, and
+        // VITE_WS_URL in .env, which points at the same process.
+        target: 'http://localhost:18080',
+        changeOrigin: true,
+      },
       '/api': {
         // Project-prefixed port — see Tiltfile HOST_PORT_PLATFORM_API.
         target: 'http://localhost:13001',

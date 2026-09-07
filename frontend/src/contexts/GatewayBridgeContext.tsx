@@ -78,8 +78,17 @@ export function GatewayBridgeProvider({
       onMessage,
       // The non-socket half: capability resolution.
       rest,
+      // And the half that is neither socket nor REST: file bytes.
+      //
+      // An upload PUTs to the gateway's own HTTP surface, which checks that
+      // the caller is the user who requested the upload id. Riding the app's
+      // existing socket means GatewaySocketProvider — the thing that normally
+      // puts the token on the context — is never mounted, so without this the
+      // PUT went out unauthenticated and came back 403 with the bytes
+      // discarded.
+      ...(idToken ? { authToken: idToken } : {}),
     };
-  }, [sendMessage, onMessage, ws, rest]);
+  }, [sendMessage, onMessage, ws, rest, idToken]);
 
   return (
     <GatewayContext.Provider value={value}>

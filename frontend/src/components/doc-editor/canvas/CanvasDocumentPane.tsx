@@ -48,6 +48,7 @@ import {
   type CanvasAnchor,
 } from '@connorhoehn/realtime-modules/adapters/tiptap';
 import { TextStyleKit } from '@tiptap/extension-text-style';
+import { AuthedImage } from './AuthedImage';
 import type { CommentThread, DocumentMeta, Participant, Section } from '../../../types/document';
 import { buildLegacyCanvasModel } from './legacyDocModel';
 import CanvasCommentComposer from './CanvasCommentComposer';
@@ -88,6 +89,10 @@ export const CANVAS_EXTENSIONS = [
   // once and hangs the rest off it; registering the pieces separately would
   // put several definitions of that mark in one schema.
   TextStyleKit,
+  // Pictures. The node view fetches the bytes with the reader's credentials —
+  // the gateway serves an upload only to the uploader or a channel member, and
+  // a plain `<img src>` carries no credential at all. See AuthedImage.tsx.
+  AuthedImage,
 ] as const;
 
 /**
@@ -128,6 +133,18 @@ export interface CanvasDocumentPaneProps {
    * a permanent toolbar button for something used occasionally.
    */
   registerInsertDiagram?: (fn: (() => void) | null) => void;
+  /**
+   * Puts a picture on the page: takes the file, returns the URL to point at.
+   *
+   * The pane owns WHEN an image is inserted — a toolbar click, a paste, a
+   * drop — and nothing about WHERE the bytes go. Its absence disables all
+   * three: no button, and a pasted screenshot falls through to ProseMirror's
+   * own handling (which drops it) rather than being swallowed by a handler
+   * that has nowhere to send it.
+   */
+  uploadImage?: (file: File) => Promise<string>;
+  /** Told about a failed upload, so the page can say so where the user is looking. */
+  onImageError?: (message: string) => void;
   user: { name: string; color: string };
   /** False makes the page REALLY read-only — no toolbar, no typing. */
   editable: boolean;
@@ -241,6 +258,8 @@ export default function CanvasDocumentPane({
   gutterLead,
   showOutline,
   registerInsertDiagram,
+  uploadImage,
+  onImageError,
 }: CanvasDocumentPaneProps) {
   const canvas = useCanvasDocument({ ydoc });
 
@@ -493,6 +512,95 @@ export default function CanvasDocumentPane({
     return () => registerInsertDiagram?.(null);
   }, [registerInsertDiagram, handleInsertDiagram]);
 
+  // -------------------------------------------------------------------------
+  // Pictures
+  // -------------------------------------------------------------------------
+  //
+  // Three ways in, one path through: the toolbar button, a paste, and a drop
+  // all end at `insertImages`. Google Docs answers all three the same way and
+  // so does this; a page where ⌘V works but dragging does not is a page that
+  // feels broken in a way no error message explains.
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const uploadImageRef = useRef(uploadImage);
+  const onImageErrorRef = useRef(onImageError);
+  useEffect(() => {
+    uploadImageRef.current = uploadImage;
+    onImageErrorRef.current = onImageError;
+  });
+
+  /**
+   * Uploads each file and puts it on the page as it lands.
+   *
+   * Sequential on purpose. Uploads race each other for the same socket, and
+   * more importantly the insertion point moves: inserting at the caret after
+   * an await means the second image lands wherever the first one left the
+   * cursor, which is the order the user chose the files in. Parallel uploads
+   * would arrive in completion order — i.e. smallest first.
+   */
+  const insertImages = useCallback(async (files: readonly File[]) => {
+    const upload = uploadImageRef.current;
+    if (!upload) return;
+    for (const file of files) {
+      try {
+        const src = await upload(file);
+        // Re-checked per file, not once up front: an upload takes seconds and
+        // the user can navigate away inside one.
+        if (!isEditorLive(editor)) return;
+        editor.chain().focus().setImage({ src, alt: file.name }).run();
+      } catch (err) {
+        onImageErrorRef.current?.((err as Error).message || `Could not upload ${file.name}`);
+      }
+    }
+  }, [editor]);
+
+  const handleInsertImage = useCallback(() => {
+    fileInputRef.current?.click();
+  }, []);
+
+  // Paste and drop, straight onto the editor's own DOM node.
+  //
+  // Capture phase, because ProseMirror's own handlers are bound to this same
+  // element and a pasted image otherwise reaches them first — where it is
+  // dropped silently, since the schema will not accept a file. Only calls
+  // preventDefault when there is actually an image to take, so pasting TEXT
+  // still goes through ProseMirror (and MarkdownClipboard) untouched.
+  useEffect(() => {
+    if (!uploadImage) return;
+    const dom = editor?.view?.dom;
+    if (!dom || !editable) return;
+
+    const imagesFrom = (list: FileList | null | undefined): File[] =>
+      [...(list ?? [])].filter((f) => f.type.startsWith('image/'));
+
+    const onPaste = (event: ClipboardEvent) => {
+      const files = imagesFrom(event.clipboardData?.files);
+      if (files.length === 0) return;
+      event.preventDefault();
+      void insertImages(files);
+    };
+    const onDrop = (event: DragEvent) => {
+      const files = imagesFrom(event.dataTransfer?.files);
+      if (files.length === 0) return;
+      event.preventDefault();
+      void insertImages(files);
+    };
+    // Without this the browser NAVIGATES to the dropped file and the document
+    // disappears — the single most destructive default on the page.
+    const onDragOver = (event: DragEvent) => {
+      if ((event.dataTransfer?.types ?? []).includes('Files')) event.preventDefault();
+    };
+
+    dom.addEventListener('paste', onPaste as EventListener, true);
+    dom.addEventListener('drop', onDrop as EventListener, true);
+    dom.addEventListener('dragover', onDragOver as EventListener, true);
+    return () => {
+      dom.removeEventListener('paste', onPaste as EventListener, true);
+      dom.removeEventListener('drop', onDrop as EventListener, true);
+      dom.removeEventListener('dragover', onDragOver as EventListener, true);
+    };
+  }, [editor, editable, uploadImage, insertImages]);
+
   // Insert-diagram and Copy-markdown are gone from this bar.
   //
   // Copy markdown duplicated "Export → Markdown", already in the document's ⋯
@@ -543,9 +651,31 @@ export default function CanvasDocumentPane({
       onFocusGutterItem={setFocusedThreadId}
       gutterVisible={gutter.visible}
       onToggleGutter={gutter.toggle}
+      {...(uploadImage && editable ? { onInsertImage: handleInsertImage } : {})}
       onEditorReady={(e) => handleEditorReady(e as Editor | null)}
       data-testid="canvas-document"
     />
+
+    {/* The picker behind the toolbar's image button. A native input rather
+        than a modal: the OS file dialog is the control every user already
+        knows, and `value = ''` on each change is what lets the same file be
+        chosen twice in a row (the input fires nothing when its value does not
+        change). */}
+    {uploadImage && editable && (
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/*"
+        multiple
+        hidden
+        data-testid="canvas-document-image-input"
+        onChange={(e) => {
+          const files = [...(e.target.files ?? [])];
+          e.target.value = '';
+          if (files.length > 0) void insertImages(files);
+        }}
+      />
+    )}
 
     {/* Review mode: read-only, and still commentable.
         The composer above lives in `toolbarActions`, and no toolbar renders on

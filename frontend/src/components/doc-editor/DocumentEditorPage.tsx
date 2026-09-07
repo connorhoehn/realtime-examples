@@ -67,6 +67,7 @@ import TableOfContents from './TableOfContents';
 import { Button as UIButton, Banner, EmptyState } from '@connorhoehn/ui-components';
 import WorkItemsPanel from './WorkItemsPanel';
 import { SuggestionModeProvider } from '../../editor/suggestions/SuggestionModeContext';
+import { useDocumentImageUpload } from '../../hooks/useDocumentImageUpload';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -1293,6 +1294,20 @@ export default function DocumentEditorPage({
   // nothing having happened. A toast is the one piece of chrome that survives
   // you looking away, so say it there too.
   const { toast } = useToastOptional() ?? {};
+
+  // Pictures on the page. The channel is the document's own, so a transfer is
+  // announced to the people who have this page open and to nobody else.
+  const { uploadImage } = useDocumentImageUpload(documentId, displayName);
+  const handleImageError = useCallback(
+    (message: string) => {
+      // A failed upload is invisible otherwise: nothing appears on the page and
+      // the user is left to guess whether the file was too big, the wrong type,
+      // or simply slow.
+      if (toast) toast(message, { type: 'error' });
+      else console.error('[document] image upload failed:', message);
+    },
+    [toast],
+  );
   const toastedShareRef = useRef<string | null>(null);
   useEffect(() => {
     if (!shareStatus) { toastedShareRef.current = null; return; }
@@ -1654,6 +1669,8 @@ export default function DocumentEditorPage({
             // sections. See CanvasDocumentPane's prop docs.
             provider={provider}
             user={{ name: displayName, color }}
+            uploadImage={uploadImage}
+            onImageError={handleImageError}
             editable={canvasEditable}
             meta={meta}
             sections={sections}
