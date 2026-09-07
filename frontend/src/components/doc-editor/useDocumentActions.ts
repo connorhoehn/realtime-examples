@@ -49,8 +49,30 @@ export function canvasFragmentToMarkdown(frag: { toString(): string } | null): s
 
   const textOf = (el: Element) => (el.textContent ?? '').replace(/\s+/g, ' ').trim();
 
+  /**
+   * ProseMirror's node names, recovered from what yjs actually serialises.
+   *
+   * `Y.XmlFragment.toString()` calls `nodeName.toLocaleLowerCase()`, so a
+   * `bulletList` node comes back as `<bulletlist>`. Matching the camelCase
+   * schema names therefore worked only by ACCIDENT, for `heading` and
+   * `paragraph`, which are already lowercase — every list, task list, code
+   * block and rule missed its case, fell through to `default`, and was
+   * flattened into loose paragraph text. An exported document lost all of its
+   * structure while still opening and still looking plausible.
+   */
+  const CANONICAL: Record<string, string> = {
+    bulletlist: 'bulletList',
+    orderedlist: 'orderedList',
+    tasklist: 'taskList',
+    listitem: 'listItem',
+    taskitem: 'taskItem',
+    codeblock: 'codeBlock',
+    horizontalrule: 'horizontalRule',
+  };
+  const nameOf = (el: Element) => CANONICAL[el.nodeName.toLowerCase()] ?? el.nodeName.toLowerCase();
+
   const block = (el: Element, depth: number): string[] => {
-    const name = el.nodeName;
+    const name = nameOf(el);
     const indent = '  '.repeat(depth);
     switch (name) {
       case 'heading': {
@@ -72,7 +94,7 @@ export function canvasFragmentToMarkdown(frag: { toString(): string } | null): s
         let n = 1;
         for (const li of Array.from(el.children)) {
           const marker =
-            li.nodeName === 'taskItem'
+            nameOf(li) === 'taskItem'
               ? (li.getAttribute('checked') === 'true' ? '- [x] ' : '- [ ] ')
               : name === 'orderedList'
                 ? `${n++}. `

@@ -17,7 +17,7 @@
 import { renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
-import { useDocumentActions } from '../useDocumentActions';
+import { useDocumentActions, canvasFragmentToMarkdown } from '../useDocumentActions';
 import {
   CANVAS_BODY_KEY,
   canvasShapedDoc,
@@ -216,5 +216,68 @@ describe('the shape gate itself', () => {
     result.current.handleExport('markdown');
     // No body key invented on a document that has no page.
     expect(downloaded[0]!.text).not.toContain('undefined');
+  });
+});
+
+
+describe('canvas markdown keeps the document\'s structure', () => {
+  // yjs lowercases every nodeName on serialisation — `Y.XmlFragment.toString()`
+  // calls `nodeName.toLocaleLowerCase()`, so a `bulletList` arrives as
+  // `<bulletlist>`. Matching the camelCase schema names therefore worked ONLY
+  // for `heading` and `paragraph`, which are already lowercase. Everything
+  // else missed its case and was flattened into loose text, so an exported
+  // document lost every list, checkbox, code block and rule — silently, with
+  // a file that still opened and still looked plausible.
+  function fragmentWith(build: (f: Y.XmlFragment) => void): Y.XmlFragment {
+    const doc = new Y.Doc();
+    const frag = doc.getXmlFragment('body');
+    build(frag);
+    return frag;
+  }
+
+  const el = (name: string, text: string) => {
+    const e = new Y.XmlElement(name);
+    e.insert(0, [new Y.XmlText(text)]);
+    return e;
+  };
+
+  it('renders a bullet list as bullets, not a paragraph', () => {
+    const frag = fragmentWith((f) => {
+      const ul = new Y.XmlElement('bulletList');
+      ul.insert(0, [el('listItem', 'first'), el('listItem', 'second')]);
+      f.insert(0, [ul]);
+    });
+    const md = canvasFragmentToMarkdown(frag);
+    expect(md).toContain('- first');
+    expect(md).toContain('- second');
+  });
+
+  it('numbers an ordered list', () => {
+    const frag = fragmentWith((f) => {
+      const ol = new Y.XmlElement('orderedList');
+      ol.insert(0, [el('listItem', 'alpha'), el('listItem', 'beta')]);
+      f.insert(0, [ol]);
+    });
+    const md = canvasFragmentToMarkdown(frag);
+    expect(md).toContain('1. alpha');
+    expect(md).toContain('2. beta');
+  });
+
+  it('keeps a task list\'s checkboxes, including which are ticked', () => {
+    const frag = fragmentWith((f) => {
+      const tl = new Y.XmlElement('taskList');
+      const done = el('taskItem', 'shipped');
+      done.setAttribute('checked', 'true');
+      tl.insert(0, [done, el('taskItem', 'pending')]);
+      f.insert(0, [tl]);
+    });
+    const md = canvasFragmentToMarkdown(frag);
+    expect(md).toContain('- [x] shipped');
+    expect(md).toContain('- [ ] pending');
+  });
+
+  it('fences a code block', () => {
+    const frag = fragmentWith((f) => { f.insert(0, [el('codeBlock', 'const x = 1;')]); });
+    expect(canvasFragmentToMarkdown(frag)).toContain('```');
   });
 });
