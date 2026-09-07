@@ -581,6 +581,34 @@ export function MessagesPage() {
   // Leaving the conversation must close the viewer with it.
   useEffect(() => { setWatching(false); }, [activeChannel]);
 
+  // The audience arrives BEFORE the broadcast.
+  //
+  // `useWatchableStream` resolves once per conversation, which is exactly
+  // wrong for the people watching a stream is for: someone already sitting in
+  // the channel when it goes live was never offered a Watch button at all —
+  // they had to leave the conversation and come back to be asked again. The
+  // one group the feature exists to serve was the one group it did not reach.
+  //
+  // `liveChannels` is the gateway's own live-call signal, already on the wire
+  // and already driving the rail's Live badge, so no polling is needed: re-ask
+  // when this conversation flips either way. The follow-ups cover the gap
+  // between a call starting and its LVS channel actually publishing — until
+  // then `by-lobby` honestly 404s, and one ask at the moment of the flip would
+  // land inside that window and conclude nothing is live.
+  const activeIsLive = activeChannel ? liveChannels.has(activeChannel) : false;
+  const refreshWatchable = watchable.refresh;
+  const wasLiveRef = useRef<boolean | null>(null);
+  useEffect(() => {
+    const previous = wasLiveRef.current;
+    wasLiveRef.current = activeIsLive;
+    // The hook already asked once on mount; only a CHANGE is news.
+    if (previous === null || previous === activeIsLive) return;
+    refreshWatchable();
+    if (!activeIsLive) return;
+    const timers = [3000, 8000].map((ms) => setTimeout(refreshWatchable, ms));
+    return () => timers.forEach(clearTimeout);
+  }, [activeIsLive, refreshWatchable]);
+
   const startCall = useCallback((audioOnly: boolean) => {
     if (!hangout) return;
     if (roomSlug) {
@@ -940,12 +968,17 @@ export function MessagesPage() {
         open={watching}
         onClose={() => setWatching(false)}
         title={`Watching ${conversationName}`}
+        // Modal's default is a 380px card — the size of a confirm prompt. The
+        // stage inside asked for 90vw and simply overflowed it, so the viewer
+        // opened as a narrow white strip with the video hanging out of its
+        // right edge and "Nothing is being broadcast right now" cut off
+        // mid-word. Watching is the whole-attention activity this modal exists
+        // for; it gets a stage-sized card.
+        maxWidth={1100}
       >
-        <div // `w-[90vw]` not `w-[70vw]`: the app has no Tailwind build, so a class
-          // ui-components never compiled renders NOTHING — this modal had no
-          // width at all. 90vw is the arbitrary width the library does ship,
-          // and max-w keeps the stage its intended size on a wide screen.
-          className="h-[60vh] w-[90vw] max-w-[900px]">
+        {/* `w-full` fills the card the Modal now sizes, instead of picking a
+            viewport width of its own and hoping the two agree. */}
+        <div className="h-[60vh] w-full">
           <WrappedStreamStage
             channelArn={watchable.channelArn}
             mode="near-realtime"
