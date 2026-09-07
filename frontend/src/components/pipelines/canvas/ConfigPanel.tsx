@@ -63,7 +63,7 @@ import {
   ImageSourceConfig,
 } from '@connorhoehn/ui-components/pipelines';
 import docsContent from '../nodes/docsContent';
-import { imageDisplayUrl } from '../../../lib/imageUpload';
+import { useAuthedImageUrl } from '../../../hooks/useAuthedAttachmentSrc';
 
 // ---------------------------------------------------------------------------
 // Per-type icon + display name (matches NodePalette).
@@ -474,6 +474,14 @@ function renderConfig(
 // ---------------------------------------------------------------------------
 
 export default function ConfigPanel({ selectedIds }: ConfigPanelProps) {
+  // platform-api's GET /api/images/:id sits under the app's global
+  // `requireAuth`, and a bare <img> sends no bearer — so every thumbnail here
+  // is a 401 in any deployment that authenticates. It looks fine locally only
+  // because dev runs SKIP_AUTH=true. ui-components states the contract it
+  // cannot keep on its own: "the URL must work with a bare <img> tag", which
+  // makes resolving it the host's job.
+  const getImageUrl = useAuthedImageUrl();
+
   const {
     definition,
     selectedNodeId,
@@ -744,7 +752,7 @@ export default function ConfigPanel({ selectedIds }: ConfigPanelProps) {
                           {visionImageId && (
                             // eslint-disable-next-line jsx-a11y/alt-text
                             <img
-                              src={imageDisplayUrl(visionImageId)}
+                              src={getImageUrl(visionImageId)}
                               alt={`Run ${run.id.slice(0, 8)} input`}
                               style={{
                                 width: 40,

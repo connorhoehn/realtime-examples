@@ -18,11 +18,11 @@ import { colors } from '../../constants/styles';
 import {
   ALLOWED_MIME,
   ImageUploadError,
-  imageDisplayUrl,
   uploadImage,
   uploadImageFromUrl,
   type UploadedImage,
 } from '../../lib/imageUpload';
+import { useAuthedImageUrl, TRANSPARENT_PIXEL } from '../../hooks/useAuthedAttachmentSrc';
 
 export interface ImagePickerInputProps {
   /** Display name shown above the picker (the trigger context key). */
@@ -155,6 +155,12 @@ export default function ImagePickerInput({
   const [dropHover, setDropHover] = useState(false);
   // Wave 11.4: thumb loading skeleton — true until onLoad or onError fires.
   const [thumbLoaded, setThumbLoaded] = useState(false);
+  // platform-api's GET /api/images/:id is behind the app's global requireAuth
+  // and a bare <img> sends no bearer, so this thumbnail 401s in any
+  // authenticated deployment — visible locally only because dev runs
+  // SKIP_AUTH=true.
+  const getImageUrl = useAuthedImageUrl();
+  const thumbSrc = value ? getImageUrl(value.imageId) : TRANSPARENT_PIXEL;
 
   const runUpload = async (action: () => Promise<UploadedImage>) => {
     setBusy(true);
@@ -319,10 +325,14 @@ export default function ImagePickerInput({
           )}
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
-            src={imageDisplayUrl(value.imageId)}
+            src={thumbSrc}
             alt="Uploaded preview"
             style={{ ...thumbStyle, display: thumbLoaded ? undefined : 'none' }}
-            onLoad={() => setThumbLoaded(true)}
+            // The resolver answers with a transparent placeholder while the
+            // authenticated fetch is in flight, and that placeholder fires
+            // `load` too — so an unguarded handler hid the skeleton and
+            // revealed one invisible pixel, which reads as a broken image.
+            onLoad={() => { if (thumbSrc !== TRANSPARENT_PIXEL) setThumbLoaded(true); }}
             onError={(_e: SyntheticEvent<HTMLImageElement>) => setThumbLoaded(true)}
           />
           <div style={metaStyle}>

@@ -40,7 +40,7 @@ import { useRunCost } from './cost/useRunCost';
 import { formatUsd } from './cost/llmPricing';
 import { colors } from '../../constants/styles';
 import type { NodeType, PipelineRun } from '../../types/pipeline';
-import { imageDisplayUrl } from '../../lib/imageUpload';
+import { useAuthedImageUrl } from '../../hooks/useAuthedAttachmentSrc';
 import { formatDate } from './utils/formatTime';
 import { downloadJSON } from './utils/fileUtils';
 import { statusChipVariant } from './utils/statusColors';
@@ -158,6 +158,11 @@ interface ReplayFrameProps {
 }
 
 function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
+  // Hoisted out of the JSX below: this is a hook, and the provider it feeds is
+  // rendered conditionally. platform-api's GET /api/images/:id is behind the
+  // app's global requireAuth and a bare <img> carries no bearer, so every step
+  // thumbnail 401s wherever auth is actually on.
+  const getImageUrl = useAuthedImageUrl();
   const navigate = useNavigate();
   const editor = usePipelineEditor();
   const runs = usePipelineRuns();
@@ -800,7 +805,7 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
                here only so steps that produced images can resolve an imageId
                to a URL — that is a host concern, and without it the library
                omits the thumbnails rather than guessing at our API layout. */
-            <PipelineEditorServicesProvider services={{ getImageUrl: imageDisplayUrl }}>
+            <PipelineEditorServicesProvider services={{ getImageUrl }}>
               <StepTree
                 steps={run.steps}
                 nodeDataMap={nodeDataMap}

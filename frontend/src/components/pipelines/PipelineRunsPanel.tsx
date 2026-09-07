@@ -21,7 +21,7 @@ import type { PipelineRun, RunStatus } from '../../types/pipeline';
 import { colors, chipStyle } from '../../constants/styles';
 import { formatDuration } from './utils/formatTime';
 import { classifyStepOutput } from './utils/classifyStepOutput';
-import { imageDisplayUrl } from '../../lib/imageUpload';
+import { useAuthedImageUrl } from '../../hooks/useAuthedAttachmentSrc';
 
 // ---------------------------------------------------------------------------
 // Props
@@ -147,6 +147,14 @@ const detailOverlayStyle: CSSProperties = {
 // ---------------------------------------------------------------------------
 
 export default function PipelineRunsPanel({ pipelineId, onClose }: PipelineRunsPanelProps) {
+  // platform-api's GET /api/images/:id sits under the app's global
+  // `requireAuth`, and a bare <img> sends no bearer — so every thumbnail here
+  // is a 401 in any deployment that authenticates. It looks fine locally only
+  // because dev runs SKIP_AUTH=true. ui-components states the contract it
+  // cannot keep on its own: "the URL must work with a bare <img> tag", which
+  // makes resolving it the host's job.
+  const getImageUrl = useAuthedImageUrl();
+
   const navigate = useNavigate();
   const [runs, setRuns] = useState<PipelineRun[]>([]);
   const [loading, setLoading] = useState(true);
@@ -730,7 +738,7 @@ export default function PipelineRunsPanel({ pipelineId, onClose }: PipelineRunsP
                               {step.images.map((img) => (
                                 <img
                                   key={img.imageId}
-                                  src={imageDisplayUrl(img.imageId)}
+                                  src={getImageUrl(img.imageId)}
                                   alt={`Produced ${img.imageId}`}
                                   loading="lazy"
                                   title={img.bbox
@@ -801,7 +809,7 @@ export default function PipelineRunsPanel({ pipelineId, onClose }: PipelineRunsP
                                 ...(extracted as Record<string, unknown>),
                                 ...(typeof visionLike.caption === 'string' ? { caption: visionLike.caption } : {}),
                                 ...(typeof visionLike.rawModelText === 'string' ? { rawModelText: visionLike.rawModelText } : {}),
-                                ...(imageId ? { imageUrl: imageDisplayUrl(imageId) } : {}),
+                                ...(imageId ? { imageUrl: getImageUrl(imageId) } : {}),
                               } as VisionResult;
                               return (
                                 <div style={stepViewerWrapperStyle}>

@@ -62,7 +62,8 @@ import PipelineRunsPanel from './PipelineRunsPanel';
 import ContextInspector from './ContextInspector';
 import ImagePickerInput from './ImagePickerInput';
 import type { UploadedImage } from '../../lib/imageUpload';
-import { imageDisplayUrl, uploadImage, uploadImageFromUrl } from '../../lib/imageUpload';
+import { uploadImage, uploadImageFromUrl } from '../../lib/imageUpload';
+import { useAuthedImageUrl } from '../../hooks/useAuthedAttachmentSrc';
 import { PipelineEditorServicesProvider } from '@connorhoehn/ui-components/pipelines';
 import { NodeRuntimeBridge } from './context/NodeRuntimeBridge';
 import {
@@ -407,6 +408,14 @@ const spinnerStyle: CSSProperties = {
 // ---------------------------------------------------------------------------
 
 export default function PipelineEditorPage() {
+  // platform-api's GET /api/images/:id sits under the app's global
+  // `requireAuth`, and a bare <img> sends no bearer — so every thumbnail here
+  // is a 401 in any deployment that authenticates. It looks fine locally only
+  // because dev runs SKIP_AUTH=true. ui-components states the contract it
+  // cannot keep on its own: "the URL must work with a bare <img> tag", which
+  // makes resolving it the host's job.
+  const getImageUrl = useAuthedImageUrl();
+
   const { pipelineId } = useParams<{ pipelineId: string }>();
 
   // Validate existence before redirecting on a stale URL. The sync
@@ -477,7 +486,7 @@ export default function PipelineEditorPage() {
     <NodeRuntimeBridge>
       <PipelineEditorServicesProvider
         services={{
-          getImageUrl: imageDisplayUrl,
+          getImageUrl,
           uploadImage: (input) =>
             input instanceof File ? uploadImage(input) : uploadImageFromUrl(input.url),
           // Palette types outside this set render with a "preview" badge and
