@@ -75,6 +75,7 @@
       "enum": [
         "trigger",
         "llm",
+        "agent",
         "transform",
         "condition",
         "action",
@@ -278,6 +279,91 @@
         "timeoutMs": { "type": "integer", "minimum": 0 },
         "timeoutAction": { "$ref": "#/$defs/ApprovalTimeoutAction" },
         "message": { "type": "string" }
+      }
+    },
+
+    "AgentNodeData": {
+      "description": "Agentic step (agent-step contract v1) — a bounded multi-turn agent loop with tool use, as opposed to `llm`, which is a single completion.",
+      "type": "object",
+      "required": ["type", "prompt"],
+      "properties": {
+        "type": { "const": "agent" },
+        "prompt": {
+          "type": "string",
+          "description": "The task. Supports the same `{{ context.x }}` interpolation as `llm`."
+        },
+        "systemPrompt": { "type": "string" },
+        "model": {
+          "type": "string",
+          "description": "Friendly alias ('sonnet' | 'opus' | 'haiku') or explicit model id."
+        },
+        "allowedTools": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "DEFAULT-DENY: absent or empty means the agent runs with NO tools and is equivalent to a plain `llm` step. Never widen implicitly."
+        },
+        "maxTurns": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Hard ceiling on agent turns. Defaults to AGENT_DEFAULT_MAX_TURNS (8)."
+        },
+        "timeoutMs": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Wall-clock ceiling for the whole step. Defaults to AGENT_DEFAULT_TIMEOUT_MS (120000)."
+        }
+      }
+    },
+
+    "AgentToolCall": {
+      "description": "One tool invocation inside an agent loop, as persisted on the step output.",
+      "type": "object",
+      "required": ["name", "ok", "startedAt"],
+      "properties": {
+        "name": { "type": "string" },
+        "input": {},
+        "output": {},
+        "ok": { "type": "boolean" },
+        "startedAt": { "type": "string", "format": "date-time" },
+        "endedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Absent while the call is still in flight."
+        },
+        "error": {
+          "type": "string",
+          "description": "Present when `ok === false`."
+        }
+      }
+    },
+
+    "AgentStopReason": {
+      "type": "string",
+      "enum": ["complete", "max_turns", "timeout", "error", "cancelled"]
+    },
+
+    "AgentStepOutput": {
+      "description": "`step.output` shape for an `agent` node; also persisted on `StepExecution.agent`, which is written on FAILED steps too (timeout / max_turns / error) where `output` is not.",
+      "type": "object",
+      "required": ["text", "turns", "toolCalls", "model", "tokensIn", "tokensOut", "stopReason", "toolless"],
+      "properties": {
+        "text": {
+          "type": "string",
+          "description": "Final assistant text."
+        },
+        "turns": { "type": "integer", "minimum": 0 },
+        "toolCalls": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/AgentToolCall" }
+        },
+        "model": { "type": "string" },
+        "tokensIn": { "type": "integer", "minimum": 0 },
+        "tokensOut": { "type": "integer", "minimum": 0 },
+        "stopReason": { "$ref": "#/$defs/AgentStopReason" },
+        "toolless": {
+          "type": "boolean",
+          "description": "True when the step ran with no tools allowed (see `allowedTools`)."
+        }
       }
     },
 
@@ -629,6 +715,7 @@
       "oneOf": [
         { "$ref": "#/$defs/TriggerNodeData" },
         { "$ref": "#/$defs/LLMNodeData" },
+        { "$ref": "#/$defs/AgentNodeData" },
         { "$ref": "#/$defs/TransformNodeData" },
         { "$ref": "#/$defs/ConditionNodeData" },
         { "$ref": "#/$defs/ActionNodeData" },
@@ -662,6 +749,7 @@
         "mapping": {
           "trigger": "#/$defs/TriggerNodeData",
           "llm": "#/$defs/LLMNodeData",
+          "agent": "#/$defs/AgentNodeData",
           "transform": "#/$defs/TransformNodeData",
           "condition": "#/$defs/ConditionNodeData",
           "action": "#/$defs/ActionNodeData",
@@ -782,7 +870,9 @@
         "pending",
         "running",
         "awaiting_approval",
+        "paused_at_breakpoint",
         "completed",
+        "rejected",
         "failed",
         "cancelled"
       ]
@@ -910,6 +1000,10 @@
             "tokensOut": { "type": "integer", "minimum": 0 }
           }
         },
+        "agent": {
+          "$ref": "#/$defs/AgentStepOutput",
+          "description": "Agent-specific result, populated by `agent` steps. Present on FAILED steps too — read `stopReason` here to find out how the loop ended."
+        },
         "approvals": {
           "type": "array",
           "items": { "$ref": "#/$defs/ApprovalRecord" }
@@ -924,6 +1018,27 @@
         "userId": { "type": "string" },
         "triggerType": { "type": "string" },
         "payload": { "type": "object", "additionalProperties": true }
+      }
+    },
+
+    "RunRejection": {
+      "description": "Why a run ended in `status: 'rejected'` — which approval gate was rejected, by whom, when and why. Present iff `status === 'rejected'`.",
+      "type": "object",
+      "required": ["stepId", "userId", "at"],
+      "properties": {
+        "stepId": {
+          "type": "string",
+          "description": "Node id of the approval gate that was rejected."
+        },
+        "userId": {
+          "type": "string",
+          "description": "Who rejected. `system:timeout` for a `timeoutAction: 'reject'` expiry."
+        },
+        "comment": {
+          "type": "string",
+          "description": "Free-text reason supplied with the decision, when present."
+        },
+        "at": { "type": "string", "format": "date-time" }
       }
     },
 
@@ -975,6 +1090,10 @@
         },
         "context": { "type": "object", "additionalProperties": true },
         "error": { "$ref": "#/$defs/PipelineRunError" },
+        "rejection": {
+          "$ref": "#/$defs/RunRejection",
+          "description": "Present iff `status === 'rejected'`. Lets the Runs list explain a rejection without opening the run."
+        },
         "tokenUsage": {
           "type": "object",
           "additionalProperties": { "$ref": "#/$defs/TokenUsageByModel" },

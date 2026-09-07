@@ -67,7 +67,12 @@ const DCORE_COVERED = new Set([
 // repos (UI-side enrichments folded client-side from wire events, or
 // platform-api-minted fields dcore never sees). Logged in TYPES_SYNC.md.
 const DCORE_MEMBER_ALLOWLIST = {
-  StepExecution: new Set(['attempts', 'vision', 'images', 'patches']),
+  // `agentLive` is the streaming counterpart of dcore's persisted
+  // `StepExecution.agent` — a UI-only fold of `pipeline:step:agent:tool`
+  // events, exactly like `vision` folds token deltas. Never persisted, never
+  // sent by the kernel; once the step completes, dcore's `agent` output is
+  // the source of truth and this slot is only a fallback.
+  StepExecution: new Set(['attempts', 'vision', 'images', 'patches', 'agentLive']),
   PipelineRun: new Set(['tokenUsage', 'estimatedCostUsd', 'stuckAt', 'replayAttempts', 'resumeHistory']),
   PipelineRunError: new Set(['errorCategory']),
   PatchEntry: new Set(['mode']),
@@ -102,6 +107,11 @@ const COMMON_OPTIONAL = new Set([
   'TriggerType', 'TransformType', 'ActionType',
   'JoinMode', 'JoinMergeStrategy', 'ApprovalTimeoutAction',
   'NodeType', 'PipelineStatus', 'LLMProvider',
+  // Type-level assertion helper (`type AssertTrue<T extends true> = T`) that
+  // powers the WireCarriesEveryRunStatus compile-time guard. It has no wire
+  // shape at all — nothing serializes it — so it can never have a $defs or
+  // components.schemas entry.
+  'AssertTrue',
 ]);
 const SCHEMA_OPTIONAL = new Set([...COMMON_OPTIONAL, 'PipelineDefinition']);
 
