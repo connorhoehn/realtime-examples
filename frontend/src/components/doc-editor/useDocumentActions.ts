@@ -28,6 +28,79 @@ function xmlFragmentToText(frag: { toString(): string }): string {
 }
 
 /**
+ * The canvas body, as markdown.
+ *
+ * A page-shaped document keeps its content in ONE XmlFragment, not in
+ * `sections` — so an export built from `data.sections` produced a file with a
+ * title and nothing under it. Silently: you get a download, it opens, and your
+ * document is not in it.
+ *
+ * Structure is read from the node names rather than stripped out, because
+ * "Export Markdown" that flattens every heading and list into loose lines is
+ * only half an answer.
+ */
+export function canvasFragmentToMarkdown(frag: { toString(): string } | null): string {
+  const xml = frag?.toString()?.trim();
+  if (!xml) return '';
+  if (typeof DOMParser === 'undefined') return '';
+
+  const parsed = new DOMParser().parseFromString(`<doc>${xml}</doc>`, 'text/xml');
+  if (parsed.querySelector('parsererror')) return '';
+
+  const textOf = (el: Element) => (el.textContent ?? '').replace(/\s+/g, ' ').trim();
+
+  const block = (el: Element, depth: number): string[] => {
+    const name = el.nodeName;
+    const indent = '  '.repeat(depth);
+    switch (name) {
+      case 'heading': {
+        const level = Number(el.getAttribute('level') ?? '1');
+        return [`${'#'.repeat(Math.min(Math.max(level, 1), 6))} ${textOf(el)}`];
+      }
+      case 'paragraph':
+        return textOf(el) ? [textOf(el)] : [];
+      case 'blockquote':
+        return [`> ${textOf(el)}`];
+      case 'codeBlock':
+        return ['```', el.textContent ?? '', '```'];
+      case 'horizontalRule':
+        return ['---'];
+      case 'bulletList':
+      case 'orderedList':
+      case 'taskList': {
+        const out: string[] = [];
+        let n = 1;
+        for (const li of Array.from(el.children)) {
+          const marker =
+            li.nodeName === 'taskItem'
+              ? (li.getAttribute('checked') === 'true' ? '- [x] ' : '- [ ] ')
+              : name === 'orderedList'
+                ? `${n++}. `
+                : '- ';
+          out.push(`${indent}${marker}${textOf(li)}`);
+          // Nested lists hang off the item, so they are walked, not flattened.
+          for (const child of Array.from(li.children)) {
+            if (/List$/.test(child.nodeName)) out.push(...block(child, depth + 1));
+          }
+        }
+        return out;
+      }
+      // A diagram is a picture; markdown has nowhere to put it, and dropping
+      // it silently would misrepresent the document's length.
+      case 'macro':
+        return [`_[${el.getAttribute('data-macro') ?? 'macro'}]_`];
+      default:
+        return textOf(el) ? [textOf(el)] : [];
+    }
+  };
+
+  const root = parsed.documentElement;
+  const lines: string[] = [];
+  for (const el of Array.from(root.children)) lines.push(...block(el, 0), '');
+  return lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+/**
  * Minimal markdown-to-HTML converter for PDF export.
  */
 function simpleMarkdownToHtml(md: string): string {
@@ -71,6 +144,8 @@ interface UseDocumentActionsArgs {
   addSection: (section: import('../../types/document').Section) => void;
   exportJSON: () => { meta: import('../../types/document').DocumentMeta; sections: import('../../types/document').Section[] } | null;
   getSectionFragment: (sectionId: string) => XmlFragment | null;
+  /** The canvas body fragment, for page-shaped documents. Null on legacy ones. */
+  getCanvasFragment?: () => XmlFragment | null;
   comments: Record<string, CommentThread[]>;
 }
 
@@ -82,6 +157,7 @@ export function useDocumentActions({
   addSection,
   exportJSON,
   getSectionFragment,
+  getCanvasFragment,
   comments,
 }: UseDocumentActionsArgs) {
   const [demoLoaded, setDemoLoaded] = useState(false);
@@ -138,15 +214,25 @@ export function useDocumentActions({
       }
     }
 
+    // A page-shaped document has no sections; its body is the canvas.
+    const canvasMarkdown = data.sections.length === 0
+      ? canvasFragmentToMarkdown(getCanvasFragment?.() ?? null)
+      : '';
+    if (canvasMarkdown) (data as unknown as { body: string }).body = canvasMarkdown;
+
     if (format === 'json') {
       const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
       downloadBlob(blob, `${data.meta.title || 'document'}.json`);
     } else if (format === 'markdown') {
-      const md = exportToMarkdown(data);
+      const md = canvasMarkdown
+        ? `# ${data.meta.title || 'Document'}\n\n${canvasMarkdown}\n`
+        : exportToMarkdown(data);
       const blob = new Blob([md], { type: 'text/markdown' });
       downloadBlob(blob, `${data.meta.title || 'document'}.md`);
     } else if (format === 'pdf') {
-      const md = exportToMarkdown(data);
+      const md = canvasMarkdown
+        ? `# ${data.meta.title || 'Document'}\n\n${canvasMarkdown}\n`
+        : exportToMarkdown(data);
       const printWindow = window.open('', '_blank');
       if (printWindow) {
         printWindow.document.write(`

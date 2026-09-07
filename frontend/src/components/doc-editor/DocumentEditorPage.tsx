@@ -17,6 +17,7 @@ import { useDocumentComments } from '../../hooks/useDocumentComments';
 import { useDocumentReviews } from '../../hooks/useDocumentReviews';
 import { useDocumentItems } from '../../hooks/useDocumentItems';
 import { useIdentityContext } from '../../contexts/IdentityContext';
+import { CANVAS_BODY_KEY } from '@connorhoehn/realtime-modules/client';
 import { useConversations } from '../../hooks/useConversations';
 import {
   DocumentShareDialog,
@@ -657,6 +658,9 @@ export default function DocumentEditorPage({
     addSection,
     exportJSON,
     getSectionFragment,
+    // A page-shaped document keeps its whole body in one fragment, so export
+    // has to be told where to find it or it writes out a title and nothing.
+    getCanvasFragment: () => (ydoc ? ydoc.getXmlFragment(CANVAS_BODY_KEY) : null),
     comments,
   });
 
