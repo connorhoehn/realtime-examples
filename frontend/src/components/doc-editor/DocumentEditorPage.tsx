@@ -865,10 +865,27 @@ export default function DocumentEditorPage({
     restAddComment(sectionId, text, parentCommentId, anchor);
     activityPublish('doc.comment', { sectionId, text: text.slice(0, 50), documentId, documentTitle: meta?.title });
 
-    // Extract @mentions and publish targeted mention events
-    const mentionMatches = text.match(/@[A-Z][a-zA-Z]*(?:\s[A-Z][a-zA-Z]*)*/g);
-    if (mentionMatches && mentionMatches.length > 0) {
-      const mentionedNames = mentionMatches.map(m => m.slice(1).trim());
+    // Who was actually mentioned, matched against people who exist.
+    //
+    // This used to be `/@[A-Z][a-zA-Z]*(?:\s[A-Z][a-zA-Z]*)*/g` — a
+    // capitalisation heuristic with three faults: `@eve` never matched because
+    // it demands a capital, `@Ana Please review` swallowed the following
+    // capitalised words into the "name", and nothing was ever checked against
+    // a real person, so `@Monday` was a mention of somebody called Monday.
+    //
+    // Names are matched longest-first so "@Ana Ruiz" is not read as "@Ana".
+    // The people in the document. The owner is not added separately: they are
+    // a participant whenever they are here to be mentioned, and reaching for
+    // `documentOwner` from this callback would only tie a comment handler to
+    // ownership state it does not otherwise need.
+    const knownPeople = participants.map((p) => p.displayName).filter(Boolean);
+    const mentionedNames = [...new Set(knownPeople)]
+      .sort((a, b) => b.length - a.length)
+      .filter((name) => {
+        const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        return new RegExp(`@${escaped}(?=\\s|$|[.!?,;:])`, 'i').test(text);
+      });
+    if (mentionedNames.length > 0) {
       const section = sections.find(s => s.id === sectionId);
       activityPublish('doc.mention', {
         sectionId,
@@ -880,7 +897,7 @@ export default function DocumentEditorPage({
         documentTitle: meta?.title,
       });
     }
-  }, [restAddComment, activityPublish, sections, displayName, documentId, meta?.title]);
+  }, [restAddComment, activityPublish, sections, displayName, documentId, meta?.title, participants]);
 
   const handleResolveThread = useCallback((sectionId: string, commentId: string) => {
     restResolveThread(sectionId, commentId);
