@@ -49,6 +49,7 @@ import {
 } from '@connorhoehn/realtime-modules/adapters/tiptap';
 import { TextStyleKit } from '@tiptap/extension-text-style';
 import { AuthedImage } from './AuthedImage';
+import { TableKit } from '@tiptap/extension-table';
 import type { CommentThread, DocumentMeta, Participant, Section } from '../../../types/document';
 import { buildLegacyCanvasModel } from './legacyDocModel';
 import CanvasCommentComposer from './CanvasCommentComposer';
@@ -93,6 +94,14 @@ export const CANVAS_EXTENSIONS = [
   // the gateway serves an upload only to the uploader or a channel member, and
   // a plain `<img src>` carries no credential at all. See AuthedImage.tsx.
   AuthedImage,
+  // Tables. `TableKit` registers the whole family at once — table, row, cell,
+  // header — which is the point: registering them separately is how a schema
+  // ends up with a `table` node whose cells the parser cannot place.
+  //
+  // `resizable` is on because a table nobody can size is a table that either
+  // overflows the page or wastes half of it. The column handles are the
+  // extension's own; the paper stylesheet only has to not fight them.
+  TableKit.configure({ table: { resizable: true } }),
 ] as const;
 
 /**
