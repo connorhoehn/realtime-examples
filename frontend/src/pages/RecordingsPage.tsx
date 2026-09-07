@@ -182,9 +182,26 @@ export function RecordingsPage() {
   //
   // Once we have stopped polling we say so, name what we know, and offer the
   // one action that could change the answer.
+  //
+  // Two ways to learn the same thing, and only one of them used to be
+  // checked. The server answers `status: 'stalled'` when a job has been
+  // pending past the stall window — but the hook has to hand that to the
+  // panels as 'failed', because 'stalled' is not one of the five statuses
+  // they understand. So this condition, which looked for a still-pending
+  // status, was never true on the case it was written for: the banner
+  // below could only ever fire on the hook's own poll ceiling. Ask the
+  // hook directly instead, and keep the ceiling as the second arm.
   const transcriptStalled =
-    transcript.stoppedPolling &&
-    (transcript.status === 'pending' || transcript.status === 'processing');
+    transcript.stalled ||
+    (transcript.stoppedPolling &&
+      (transcript.status === 'pending' || transcript.status === 'processing'));
+
+  // Ready, and genuinely nothing in it. A silent or music-only call
+  // produces a valid transcript with zero segments, and an empty
+  // TranscriptPanel under a "ready" heading reads as a page that failed to
+  // load rather than a call in which nobody spoke. Say which it is.
+  const transcriptEmpty =
+    transcript.status === 'ready' && (transcript.segments?.length ?? 0) === 0;
   const transcriptPendingMessage = transcriptStalled
     ? 'No transcript has arrived, and we have stopped waiting for one. '
       + 'The job was accepted but nothing has picked it up — the transcription '
@@ -636,6 +653,18 @@ export function RecordingsPage() {
                   >
                     Check again
                   </Button>
+                </Banner>
+              )}
+              {transcriptEmpty && (
+                <Banner
+                  variant="info"
+                  layout="stacked"
+                  title="No speech in this recording"
+                  data-testid="transcript-empty"
+                >
+                  The recording was transcribed successfully and contains no
+                  spoken words — the call was silent, or no microphone audio
+                  was captured. This is the finished answer, not a partial one.
                 </Banner>
               )}
               <SummaryPanel

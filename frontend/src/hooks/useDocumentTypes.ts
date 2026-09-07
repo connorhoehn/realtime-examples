@@ -92,6 +92,14 @@ export function persistTypes(types: DocumentType[]): void {
  * Returns `{ ok: false }` untouched-cache on fetch failure so callers can
  * fall back.
  */
+/** Local type ids already handed to the migration this session. See below. */
+const migrationAttempted = new Set<string>();
+
+/** Test seam — the guard is session-scoped, so suites must clear it. */
+export function _resetMigrationGuardForTests(): void {
+  migrationAttempted.clear();
+}
+
 export async function refreshTypesFromServer(
   idToken?: string | null,
 ): Promise<{ ok: true; types: DocumentType[] } | { ok: false; error: string; cached: DocumentType[] }> {
@@ -115,6 +123,16 @@ export async function refreshTypesFromServer(
     (t) => !t.serverTypeId && !byId.has(t.id) && !byName.has(t.name.toLowerCase()),
   );
   for (const t of cacheOnly) {
+    // At most one upload per local id per session. The migration is driven
+    // from a mount effect, so anything that runs that effect twice against
+    // the same (still stale) server list uploads the same type twice and
+    // leaves a duplicate row behind: React StrictMode's double-mount does it
+    // on every dev page load, and so does a token change or a remount that
+    // lands before the first POST is reflected in a subsequent GET. The
+    // `serverTypeId` marker below cannot cover this — it is only stamped
+    // once the first POST has already answered.
+    if (migrationAttempted.has(t.id)) continue;
+    migrationAttempted.add(t.id);
     void syncDocumentTypeCreate(t, idToken).then((r) => {
       if (!r.ok || !r.serverTypeId) return;
       // Stamp the marker so later sessions treat it as server-backed.

@@ -18,6 +18,7 @@ import {
   useDocumentTypes,
   refreshTypesFromServer,
   STORAGE_KEY,
+  _resetMigrationGuardForTests,
 } from '../useDocumentTypes';
 import { _resetLocalToServerIdForTests } from '../../lib/documentTypeApiAdapter';
 import type { DocumentType } from '../../types/documentType';
@@ -72,6 +73,7 @@ const createdResponse = { ok: true, status: 201, json: async () => ({ typeId: 's
 beforeEach(() => {
   localStorage.clear();
   _resetLocalToServerIdForTests();
+  _resetMigrationGuardForTests();
   vi.restoreAllMocks();
 });
 

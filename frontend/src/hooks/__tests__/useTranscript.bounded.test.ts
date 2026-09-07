@@ -95,3 +95,72 @@ describe('useTranscript — bounded polling', () => {
     expect(fetchMock.mock.calls.length).toBe(settled);
   });
 });
+
+// A stalled job has to stay recognisable as a stalled job.
+//
+// The page wants to say "nothing picked this up" — a different sentence
+// from "a worker tried and failed", and a different thing to go and fix.
+// It used to try to spot the stall by looking for a still-pending status,
+// which this hook cannot give it: the panels understand five statuses and
+// 'stalled' is not one of them, so a stall arrives as 'failed'. The
+// distinction therefore has to travel on its own field.
+describe('useTranscript — a stall stays distinguishable from a failure', () => {
+  it('flags a server-reported stall', async () => {
+    fetchMock.mockResolvedValue(
+      inflight({ status: 'stalled', terminal: true, retryAfterMs: null }),
+    );
+    const { result } = renderHook(() => useTranscript('r-stall', 'tok'));
+    await waitFor(() => expect(result.current.stoppedPolling).toBe(true));
+    expect(result.current.stalled).toBe(true);
+    // Still 'failed' for the panels — the two are not in competition.
+    expect(result.current.status).toBe('failed');
+  });
+
+  it('does NOT flag a stall when a worker ran and gave up', async () => {
+    fetchMock.mockResolvedValue(
+      inflight({
+        status: 'failed',
+        terminal: true,
+        retryAfterMs: null,
+        error: 'ffmpeg exited 1 on leg-002',
+      }),
+    );
+    const { result } = renderHook(() => useTranscript('r-fail', 'tok'));
+    await waitFor(() => expect(result.current.stoppedPolling).toBe(true));
+    expect(result.current.stalled).toBe(false);
+    expect(result.current.status).toBe('failed');
+    // The real reason survives — this is the case where the page must NOT
+    // claim the worker was never running.
+    expect(result.current.errorMessage).toBe('ffmpeg exited 1 on leg-002');
+  });
+
+  it('clears the stall flag once a transcript arrives', async () => {
+    fetchMock
+      .mockResolvedValueOnce(
+        inflight({ status: 'stalled', terminal: true, retryAfterMs: null }),
+      )
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          recordingId: 'r-late',
+          callId: 'c',
+          channelArn: 'arn',
+          durationMs: 1,
+          speakerCount: 1,
+          languages: [],
+          segments: [],
+        }),
+        text: async () => '',
+      })
+      // The summary fetch that follows a ready transcript.
+      .mockResolvedValue({ ok: false, status: 404, json: async () => ({}), text: async () => '' });
+
+    const { result } = renderHook(() => useTranscript('r-late', 'tok'));
+    await waitFor(() => expect(result.current.stalled).toBe(true));
+
+    act(() => { result.current.refresh(); });
+    await waitFor(() => expect(result.current.status).toBe('ready'));
+    expect(result.current.stalled).toBe(false);
+  });
+});

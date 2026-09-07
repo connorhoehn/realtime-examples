@@ -14,10 +14,10 @@
 import { useState, useEffect, useCallback } from 'react';
 import * as Y from 'yjs';
 import { GatewayProvider, useYjsDoc } from '@connorhoehn/realtime-modules/client';
-import { useDocumentMetadata } from './useDocumentMetadata';
-import { useSectionList } from './useSectionList';
+import { useDocumentMetadata } from '@connorhoehn/ui-components/hooks';
+import { useSectionList } from '@connorhoehn/ui-components/hooks';
 import { useAwareness } from './useAwareness';
-import { useDocumentExport } from './useDocumentExport';
+import { useDocumentExport } from '@connorhoehn/ui-components/hooks';
 import type { AwarenessUpdaters } from '@connorhoehn/realtime-modules/client';
 import type { UseWebSocketReturn } from './useWebSocket';
 import type {

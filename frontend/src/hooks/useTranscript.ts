@@ -49,6 +49,19 @@ export interface UseTranscriptResult {
   refresh: () => void;
   /** True once we have stopped asking. `refresh` still works. */
   stoppedPolling: boolean;
+  /**
+   * The server told us nothing ever picked the job up — as distinct from
+   * `status: 'failed'`, where a worker ran and could not finish.
+   *
+   * This has to be its own field because `status` cannot carry it. The
+   * panels only understand idle/pending/processing/ready/failed, so a
+   * stalled job is reported to them as 'failed' (below) — and a page that
+   * tried to recognise the stall by looking for a still-pending status
+   * therefore never saw one. Keeping the distinction here means the page
+   * can say "nothing picked this up" without the panels needing a sixth
+   * status.
+   */
+  stalled: boolean;
 }
 
 const PLATFORM_API_URL =
@@ -76,6 +89,8 @@ async function fetchTranscript(
       error: string | null;
       terminal: boolean;
       retryAfterMs: number;
+      /** The server said 'stalled': queued, never picked up. */
+      stalled: boolean;
     }
   | { kind: 'idle' }
 > {
@@ -93,6 +108,7 @@ async function fetchTranscript(
     const stalled = body.status === 'stalled';
     return {
       kind: 'inflight',
+      stalled,
       status: (stalled ? 'failed' : body.status ?? 'processing') as TranscriptStatus,
       error: stalled
         ? 'No transcript ever arrived for this recording. The job was queued '
@@ -132,6 +148,7 @@ export function useTranscript(
   const [pulse, setPulse] = useState(0);
   const [polls, setPolls] = useState(0);
   const [stoppedPolling, setStoppedPolling] = useState(false);
+  const [stalled, setStalled] = useState(false);
   // Read inside the effect without making the effect depend on it — the
   // count must not itself trigger a fetch, or it becomes the loop.
   const pollsRef = useRef(polls);
@@ -140,6 +157,7 @@ export function useTranscript(
   const refresh = useCallback(() => {
     setPolls(0);
     setStoppedPolling(false);
+    setStalled(false);
     setPulse((n) => n + 1);
   }, []);
 
@@ -147,6 +165,7 @@ export function useTranscript(
   useEffect(() => {
     setPolls(0);
     setStoppedPolling(false);
+    setStalled(false);
   }, [recordingId]);
 
   useEffect(() => {
@@ -168,11 +187,13 @@ export function useTranscript(
           setSegments(null);
           setSummaryMarkdown(null);
           setErrorMessage(null);
+          setStalled(false);
           return;
         }
         if (t.kind === 'inflight') {
           setStatus(t.status);
           setErrorMessage(t.error);
+          setStalled(t.stalled);
           if (pollHandleRef.current != null) {
             clearTimeout(pollHandleRef.current);
             pollHandleRef.current = null;
@@ -196,6 +217,7 @@ export function useTranscript(
         setStatus('ready');
         setSegments(t.doc.segments);
         setErrorMessage(null);
+        setStalled(false);
         const md = await fetchSummary(recordingId, token);
         if (cancelled) return;
         setSummaryMarkdown(md);
@@ -203,6 +225,7 @@ export function useTranscript(
         if (cancelled) return;
         setStatus('failed');
         setErrorMessage(err instanceof Error ? err.message : String(err));
+        setStalled(false);
       }
     };
 
@@ -216,5 +239,5 @@ export function useTranscript(
     };
   }, [recordingId, token, pulse, refresh]);
 
-  return { status, segments, summaryMarkdown, errorMessage, refresh, stoppedPolling };
+  return { status, segments, summaryMarkdown, errorMessage, refresh, stoppedPolling, stalled };
 }
