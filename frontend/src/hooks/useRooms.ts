@@ -6,7 +6,14 @@
 
 import { useState, useEffect, useRef, useCallback } from 'react';
 import type { GatewayMessage } from '../types/gateway';
-import { useToast } from '../components/shared/ToastProvider';
+// Optional, so this hook does not drag a provider requirement into every
+// screen that wants to know what rooms exist. It used to call `useToast()`,
+// which throws without a ToastProvider above it — and that one line is why the
+// document page could not list rooms as places to send a page to: the page
+// degrades without its providers on purpose, so it could not afford a hook
+// that insists on one. A missing provider should cost the toast, not the
+// feature.
+import { useToastOptional } from '@connorhoehn/ui-components';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -14,7 +21,10 @@ import { useToast } from '../components/shared/ToastProvider';
 
 export interface RoomItem {
   roomId: string;
+  /** `room:<slug>` — a room's chat channel is its call lobby. */
   channelId: string;
+  /** As sent by the API; `channelId` is derived from it. */
+  slug?: string;
   name: string;
   type: 'standalone' | 'group' | 'dm';
   ownerId: string;
@@ -58,6 +68,26 @@ export interface UseRoomsReturn {
 // Hook
 // ---------------------------------------------------------------------------
 
+/**
+ * `GET /api/rooms` does not send a channelId, and `RoomItem` declares one.
+ *
+ * So every room hydrated from the API had `channelId: undefined`, and callers
+ * that key on it — App.tsx builds `new Map(rooms.map(r => [r.channelId, r]))`
+ * — collapsed every real room onto the single key `undefined`, then switched
+ * to that channel on click. DMs were fine, because the code that synthesises
+ * those rows sets the field explicitly; only real rooms were affected, which
+ * is why it survived.
+ *
+ * A room's chat channel IS its call lobby, `room:<slug>` (AppLayout says the
+ * same where it navigates to one), so the id is derivable and belongs here —
+ * at the edge where the API shape becomes the app's shape — rather than in
+ * each caller.
+ */
+function withChannelId<T extends { channelId?: string; slug?: string; roomId: string }>(room: T): T {
+  if (room.channelId) return room;
+  return { ...room, channelId: room.slug ? `room:${room.slug}` : room.roomId };
+}
+
 export function useRooms({ idToken, onMessage }: UseRoomsOptions): UseRoomsReturn {
   const [rooms, setRooms] = useState<RoomItem[]>([]);
   const [activeRoom, setActiveRoomState] = useState<RoomItem | null>(null);
@@ -65,7 +95,7 @@ export function useRooms({ idToken, onMessage }: UseRoomsOptions): UseRoomsRetur
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
-  const { toast } = useToast();
+  const { toast } = useToastOptional() ?? {};
 
   const baseUrl = (import.meta.env as Record<string, string>).VITE_PLATFORM_API_URL ?? '';
 
@@ -94,16 +124,16 @@ export function useRooms({ idToken, onMessage }: UseRoomsOptions): UseRoomsRetur
     })
       .then(async (res) => {
         if (!res.ok) throw new Error(`Failed to load rooms (${res.status})`);
-        return res.json() as Promise<{ rooms: RoomItem[] }>;
+        return res.json() as Promise<{ rooms: (RoomItem & { slug?: string })[] }>;
       })
       .then((data) => {
         if (cancelled) return;
-        setRooms(data.rooms ?? []);
+        setRooms((data.rooms ?? []).map(withChannelId));
       })
       .catch((err: Error) => {
         if (cancelled) return;
         setError(err.message);
-        toast("Couldn't load rooms", { type: 'error' });
+        toast?.("Couldn't load rooms", { type: 'error' });
       })
       .finally(() => {
         if (!cancelled) setLoading(false);

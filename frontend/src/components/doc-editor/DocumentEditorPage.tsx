@@ -18,6 +18,7 @@ import { useDocumentReviews } from '../../hooks/useDocumentReviews';
 import { useDocumentItems } from '../../hooks/useDocumentItems';
 import { useIdentityContext } from '../../contexts/IdentityContext';
 import { CANVAS_BODY_KEY } from '@connorhoehn/realtime-modules/client';
+import { useRooms } from '../../hooks/useRooms';
 import { useConversations } from '../../hooks/useConversations';
 import {
   DocumentShareDialog,
@@ -1218,6 +1219,9 @@ export default function DocumentEditorPage({
   // reason the two surfaces are in the same product.
   const { session: docCallSession } = useActiveSessionSafe();
   const { conversations: shareConversations } = useConversations(idToken);
+  // Rooms are share destinations too — see the note below about why they used
+  // not to be.
+  const { rooms: shareRooms } = useRooms({ idToken, onMessage });
   const shareDestinations = useMemo(() => {
     const out: Array<{ channel: string; label: string }> = [];
     const seen = new Set<string>();
@@ -1238,11 +1242,18 @@ export default function DocumentEditorPage({
     // meant that on a normal page — no call in progress, no DMs yet — the menu
     // offered nowhere at all, which is a share feature that cannot share.
     //
-    // Rooms are deliberately NOT listed here. `useRooms` reaches for `useToast`
-    // internally, so pulling it in makes this page throw without a
-    // ToastProvider — and this file degrades without its providers on purpose
-    // (see useActiveSessionSafe / useShareToRoomSafe). A room you are actually
-    // in already appears above as the current channel.
+    // Then every room, whether or not you are in one.
+    //
+    // These used to be missing, and the reason was one line: `useRooms` called
+    // `useToast()`, which throws without a ToastProvider, and this page
+    // degrades without its providers on purpose (see useActiveSessionSafe /
+    // useShareToRoomSafe). The note here said a room you are IN appears above
+    // as the current channel — true, and it meant a document could be sent to
+    // the one conversation you happened to be looking at and nowhere else. A
+    // sidebar full of rooms you could not send a page to is not a document
+    // connected to the chat. `useRooms` now asks for the toast optionally, so
+    // a missing provider costs the toast rather than the feature.
+    for (const room of shareRooms) add(room.channelId, `#${room.name}`);
     for (const c of shareConversations) {
       const others = c.peers.filter((p) => p !== userId);
       if (others.length === 0) continue;
@@ -1253,7 +1264,7 @@ export default function DocumentEditorPage({
     return out.slice(0, 12);
   }, [
     ws.currentChannel, shareToRoom.roomName, docCallSession.roomSlug,
-    shareConversations, userId,
+    shareConversations, shareRooms, userId,
   ]);
 
   const handleShareTo = useCallback(async (channel: string, label: string) => {
