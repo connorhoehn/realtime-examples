@@ -177,6 +177,12 @@ interface HangoutSessionProps {
    * auto-end. NOTE: HangoutOverlay-level errors (call create/join via
    * useVideoCall) are surfaced via `error` from useVideoCall directly. */
   onSessionError?: (message: string) => void;
+  /**
+   * Something the caller should know that is NOT a failure — "joined with
+   * audio only", say. Separate from `onSessionError` because that one ends
+   * the call.
+   */
+  onNotice?: (message: string) => void;
   /** Fired when the user clicks Rejoin from the failed-state banner
    * (connectionState === 'failed' — publisher retry budget exhausted).
    * Parent tears down the dead session (endCall releases the LVS
@@ -321,6 +327,7 @@ function HangoutSessionBody({
   onPeerJoined,
   onCallTerminated,
   onSessionError,
+  onNotice,
   onRejoin,
   minimized,
   onToggleMinimize,
@@ -348,6 +355,11 @@ function HangoutSessionBody({
   const isScreenSharing = hangoutResult?.isScreenSharing ?? false;
   const isCameraEnabled = hangoutResult?.isCameraEnabled ?? false;
   const error = hangoutResult?.error ?? null;
+  // lvs-react >= 0.7: the call is UP but the camera could not be opened —
+  // another app is holding it. Not `error`, which the effect below treats as
+  // fatal and ends the call on.
+  const videoUnavailable = (hangoutResult as { videoUnavailable?: string | null } | null)
+    ?.videoUnavailable ?? null;
   const connectionState = hangoutResult?.connectionState ?? 'idle';
   const toggleMute = hangoutResult?.toggleMute ?? (() => {});
   const toggleCamera = hangoutResult?.toggleCamera ?? (() => {});
@@ -647,6 +659,21 @@ function HangoutSessionBody({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase, error]);
 
+
+  // The call joined without a camera — say so, once.
+  //
+  // A busy webcam used to end the whole call (see acquireLocalMedia in
+  // lvs-react); now it joins with audio, which is right but silent. Someone
+  // whose picture is simply missing, with no explanation, reasonably concludes
+  // the app is broken — so route it through the same channel as a session
+  // error, which the provider surfaces as a toast. It is deliberately NOT
+  // `onSessionError`'s fatal path: nothing is being torn down here.
+  const notedVideoUnavailableRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!videoUnavailable || notedVideoUnavailableRef.current === videoUnavailable) return;
+    notedVideoUnavailableRef.current = videoUnavailable;
+    onNotice?.(videoUnavailable);
+  }, [videoUnavailable, onNotice]);
 
   // Room mode — register membership with the gateway's RoomService as
   // soon as the session mounts (NOT gated on WHIP/isJoined). Otherwise
@@ -2273,6 +2300,12 @@ export interface HangoutOverlayProps {
    * denied, WHIP fatal) so the parent can surface a toast. Without this,
    * the call widget vanishes silently when permission is denied. */
   onSessionError?: (message: string) => void;
+  /**
+   * A non-fatal notice worth telling the person — "joined with audio only",
+   * say. Separate from `onSessionError`, which reports the failure that ends
+   * a call.
+   */
+  onNotice?: (message: string) => void;
   /** When true, opens the call in audio-only mode (no camera). ~40-50%
    * faster join (no camera permission/init, smaller SDP). Users can
    * still toggle camera on mid-call via the in-call camera button. */
@@ -2324,6 +2357,7 @@ export function HangoutOverlay({
   onCalleeNoAnswer,
   onCalleeDeclined,
   onSessionError,
+  onNotice,
   onPeerLeft,
   onPeerJoined,
   onCallTerminated,
@@ -2748,6 +2782,7 @@ export function HangoutOverlay({
         onPeerJoined={onPeerJoined}
         onCallTerminated={onCallTerminated}
         onSessionError={onSessionError}
+        onNotice={onNotice}
         onRejoin={handleRejoin}
         minimized={minimized}
         onToggleMinimize={() => setMinimized(m => !m)}

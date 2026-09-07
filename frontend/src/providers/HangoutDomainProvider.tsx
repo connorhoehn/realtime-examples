@@ -966,6 +966,9 @@ export function HangoutDomainOverlays() {
         onCallTerminated={({ name, reason }) =>
           setEndedNotice({ name, reason, key: Date.now() })
         }
+        // Not a failure — the call is up, just without a picture. A person
+        // whose camera is silently missing concludes the app is broken.
+        onNotice={(msg) => toast(msg, { type: 'info' })}
         onSessionError={(msg) => {
           // Friendlier wording for the common case.
           const friendly = msg.includes('getUserMedia')
