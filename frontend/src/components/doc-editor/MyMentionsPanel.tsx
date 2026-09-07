@@ -23,7 +23,15 @@ interface MyMentionsPanelProps {
    */
   docked?: boolean;
   items: MyItem[];
-  onNavigateToSection: (sectionId: string) => void;
+  /**
+   * Jump to the item in the document.
+   *
+   * `commentId` is not optional decoration — it is the ONLY landmark a canvas
+   * has. A page-shaped document files its comments under an empty section id
+   * (they are anchored to a text range instead), so passing the section id
+   * alone meant every row here was inert on every page document.
+   */
+  onNavigateToSection: (sectionId: string, commentId?: string) => void;
   onClose: () => void;
 }
 
@@ -354,7 +362,7 @@ export default function MyMentionsPanel({
             <MentionRow
               key={item.commentId}
               item={item}
-              onClick={() => onNavigateToSection(item.sectionId)}
+              onClick={() => onNavigateToSection(item.sectionId, item.commentId)}
               onDismiss={() => dismissItem(item.commentId)}
             />
           ) : (

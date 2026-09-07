@@ -61,6 +61,7 @@ import SectionList from './SectionList';
 import CanvasDocumentPane from './canvas/CanvasDocumentPane';
 import DiagramDocumentPane from './canvas/DiagramDocumentPane';
 import { useIsCanvasDocument } from './canvas/useIsCanvasDocument';
+import { scrollToDocumentTarget } from './canvas/scrollToDocumentTarget';
 import { AttachmentsPanel } from '@connorhoehn/ui-components/doc-editor';
 import SectionComments from './SectionComments';
 import TableOfContents from './TableOfContents';
@@ -663,6 +664,11 @@ export default function DocumentEditorPage({
     // A page-shaped document keeps its whole body in one fragment, so export
     // has to be told where to find it or it writes out a title and nothing.
     getCanvasFragment: () => (ydoc ? ydoc.getXmlFragment(CANVAS_BODY_KEY) : null),
+    // The SHAPE, not a guess at it. Export used to infer "this is a page" from
+    // `sections.length === 0`, which is false for every CONVERTED document —
+    // conversion freezes the section array rather than clearing it — so those
+    // documents exported their pre-conversion content instead of the page.
+    isCanvas,
     comments,
   });
 
@@ -919,15 +925,19 @@ export default function DocumentEditorPage({
 
   const myItems = useMyMentionsAndTasks({ sections, comments, displayName, userId });
 
-  const handleNavigateToSection = useCallback((sectionId: string) => {
+  /**
+   * "Take me to that item" — on either shape.
+   *
+   * This was `getElementById('section-' + sectionId)` and nothing else. A
+   * canvas emits no section elements and files its comments under an EMPTY
+   * section id, so on every page-shaped document the lookup was
+   * `getElementById('section-')`, which is null, and clicking a row in My
+   * Items did nothing at all — no scroll, no error, no clue. The comment id
+   * is the canvas's landmark; see scrollToDocumentTarget.
+   */
+  const handleNavigateToSection = useCallback((sectionId: string, commentId?: string) => {
     setTimeout(() => {
-      const el = document.getElementById(`section-${sectionId}`);
-      if (el) {
-        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        el.style.transition = 'box-shadow 0.3s ease';
-        el.style.boxShadow = '0 0 0 3px #3b82f640';
-        setTimeout(() => { el.style.boxShadow = ''; }, 2000);
-      }
+      scrollToDocumentTarget({ sectionId, commentId });
     }, 150);
   }, []);
 
@@ -1019,6 +1029,13 @@ export default function DocumentEditorPage({
       // fetch was in flight, and another tab may have applied the template.
       const yMeta = ydoc.getMap('meta');
       if (yMeta.get('templateApplied')) return;
+      // A PAGE has no sections to populate. Writing one per document-type
+      // field would put a set of section objects into the CRDT of a document
+      // that renders none of them — invisible content, growing every time
+      // someone opens the page with `?type=`. Read from the Y.Doc rather than
+      // from `isCanvas`: this effect runs off `synced`, and the gate must be
+      // whatever the CRDT says at the moment of the write.
+      if (((yMeta.get('schemaVersion') as number | undefined) ?? 0) >= 2) return;
       const ySections = ydoc.getArray('sections');
       if (ySections.length > 0) return;
 
@@ -1530,6 +1547,16 @@ export default function DocumentEditorPage({
                 id: 'toggle-outline',
                 label: showOutline ? 'Hide outline' : 'Show outline',
                 onSelect: () => setShowOutline((v) => !v),
+              },
+              // The spoken-work-items queue, which a page document had no way
+              // to reach at all: its only control lived inside the section-list
+              // branch, so on a canvas the button did not exist and everything
+              // said into the transcriber piled up in a queue with no surface.
+              // Docked into the margin beside the page, like My Items.
+              {
+                id: 'toggle-work-items',
+                label: showWorkItems ? 'Hide spoken items' : 'From what you said',
+                onSelect: () => setShowWorkItems((v) => !v),
               }]
             : []),
           ...(insertDiagram
@@ -1697,7 +1724,7 @@ export default function DocumentEditorPage({
             // sits next to the text it is about, and closing it gives the
             // page its full width back.
             gutterLead={
-              callCouldDockHere || showMyItems ? (
+              callCouldDockHere || showMyItems || showWorkItems ? (
                 <>
                   {callCouldDockHere && <DocumentCallAffordance />}
                   {showMyItems && (
@@ -1707,6 +1734,26 @@ export default function DocumentEditorPage({
                       onNavigateToSection={handleNavigateToSection}
                       onClose={closePanel}
                     />
+                  )}
+                  {showWorkItems && (
+                    <div className="w-full overflow-y-auto rounded-lg border border-border bg-surface-panel">
+                      <WorkItemsPanel
+                        documentId={documentId}
+                        idToken={idToken}
+                        ydoc={ydoc}
+                        // EMPTY on purpose, even though `sections` may be full.
+                        // A converted document keeps its pre-conversion section
+                        // array frozen in the CRDT; offering those as places to
+                        // attach a remark would let someone file a change
+                        // against a section that is not on the page and cannot
+                        // be seen again. On a page everything is document-level,
+                        // which is what the shape actually says.
+                        sections={[]}
+                        enabled={!isFinalized}
+                        documentTitle={meta?.title}
+                        onClose={() => setShowWorkItems(false)}
+                      />
+                    </div>
                   )}
                 </>
               ) : undefined
