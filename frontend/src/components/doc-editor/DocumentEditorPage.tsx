@@ -68,6 +68,7 @@ import TableOfContents from './TableOfContents';
 import { Button as UIButton, Banner, EmptyState } from '@connorhoehn/ui-components';
 import WorkItemsPanel from './WorkItemsPanel';
 import { SuggestionModeProvider } from '../../editor/suggestions/SuggestionModeContext';
+import { useHangoutDomainOptional } from '../../providers/HangoutDomainProvider';
 import SuggestionModeBar from '../../editor/suggestions/SuggestionModeBar';
 import DocumentSuggestionsPane from '../../editor/suggestions/DocumentSuggestionsPane';
 import { useDocumentImageUpload } from '../../hooks/useDocumentImageUpload';
@@ -274,6 +275,19 @@ export interface DocumentCallAffordanceProps {
   onStartLocal: () => void;
   /** Tear the page's own panel down. */
   onCloseLocal: () => void;
+  /**
+   * Enter the call the document's ROOM is already running.
+   *
+   * Distinct from `onStartLocal`, and the distinction is the whole point: the
+   * affordance can already tell "this room has a call you are not on" from
+   * "there is no call" — it renders "Join <room>" for the first — and then
+   * both clicks mounted the page's own panel, i.e. started a SECOND call
+   * beside the one it had just offered to join.
+   *
+   * Optional: a host with no hangout provider (a test, a read-only embed)
+   * keeps the old fall-through rather than crashing.
+   */
+  onJoinRoom?: (slug: string) => void;
 }
 
 /**
@@ -297,12 +311,18 @@ export function useDocumentCallAffordance(opts: DocumentCallAffordanceProps) {
       case 'bring-here': dockTo(DOC_VIDEO_DOCK_ID); break;
       case 'pop-out': dockTo(null); break;
       case 'close-local': opts.onCloseLocal(); break;
-      // 'start' and 'join-room' both mount the local panel today; joining a
-      // room's existing call needs an API the session contract does not yet
-      // expose (see ActiveSessionApi).
+      case 'join-room': {
+        // The room's own lobby, never a new one. Falling through to
+        // `onStartLocal` here is what forked a document's call away from the
+        // conversation it belongs to.
+        const slug = session.roomSlug;
+        if (slug && opts.onJoinRoom) opts.onJoinRoom(slug);
+        else opts.onStartLocal();
+        break;
+      }
       default: opts.onStartLocal(); break;
     }
-  }, [affordance.intent, dockTo, opts]);
+  }, [affordance.intent, dockTo, opts, session.roomSlug]);
 
   return { affordance, onClick };
 }
@@ -956,10 +976,19 @@ export default function DocumentEditorPage({
   // perform it lives in the canvas pane, so the pane hands the action up.
   const [insertDiagram, setInsertDiagram] = useState<(() => void) | null>(null);
 
+  // Optional on purpose — a read-only embed or a component test renders this
+  // page with no hangout provider, and the call control degrades to its old
+  // behaviour rather than crashing.
+  const hangoutDomain = useHangoutDomainOptional();
+
   const callAffordance = useDocumentCallAffordance({
     showVideoCall,
     onStartLocal: () => handleStartLocalVideo(),
     onCloseLocal: () => handleCloseLocalVideo(),
+    // A document bound to a room joins THAT room's call. Without this the
+    // header offered "Join <room>" and then started a second, unrelated call
+    // beside the live one.
+    ...(hangoutDomain ? { onJoinRoom: (slug: string) => hangoutDomain.joinRoomBySlug(slug) } : {}),
   });
 
   const handleStartLocalVideo = useCallback(() => {

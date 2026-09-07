@@ -68,6 +68,10 @@ vi.mock('../../../providers/HangoutDomainProvider', () => ({
     dockTo: () => {},
   }),
   HangoutDomainProvider: ({ children }: { children: React.ReactNode }) => children,
+  // The page asks for this to join a room's EXISTING call rather than start a
+  // second one. Null is the honest answer here: this suite mounts the page
+  // with no hangout provider.
+  useHangoutDomainOptional: () => null,
 }));
 
 vi.mock('../../../hooks/useCollaborativeDoc', () => ({

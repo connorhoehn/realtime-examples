@@ -41,6 +41,7 @@ const dockTo = vi.fn();
 const registerDockTarget = vi.fn((_t: VideoDockTarget) => () => {});
 const onStartLocal = vi.fn();
 const onCloseLocal = vi.fn();
+const onJoinRoom = vi.fn();
 
 function session(patch: Partial<ActiveSession> = {}): ActiveSession {
   return { ...NO_ACTIVE_SESSION, ...patch };
@@ -87,11 +88,15 @@ import DocumentEditorPage, {
  * harness exercises exactly what the header renders from — the four states —
  * without dragging the whole header and its twenty other props in.
  */
-function CallButtonHarness({ showVideoCall }: { showVideoCall: boolean }) {
+function CallButtonHarness({
+  showVideoCall,
+  withJoin = true,
+}: { showVideoCall: boolean; withJoin?: boolean }) {
   const { affordance, onClick } = useDocumentCallAffordance({
     showVideoCall,
     onStartLocal,
     onCloseLocal,
+    ...(withJoin ? { onJoinRoom } : {}),
   });
   return (
     <button
@@ -106,8 +111,8 @@ function CallButtonHarness({ showVideoCall }: { showVideoCall: boolean }) {
   );
 }
 
-function renderAffordance(showVideoCall = false) {
-  return render(<CallButtonHarness showVideoCall={showVideoCall} />);
+function renderAffordance(showVideoCall = false, withJoin = true) {
+  return render(<CallButtonHarness showVideoCall={showVideoCall} withJoin={withJoin} />);
 }
 
 const button = () => screen.getByTestId('doc-call-button');
@@ -135,9 +140,24 @@ describe('document call affordance — the four states', () => {
     expect(button()).toHaveAttribute('aria-pressed', 'false');
     expect(button()).toHaveAttribute('data-call-intent', 'join-room');
 
-    // Safe to start here precisely because no call is in flight.
+    // JOINS the room's call. It used to fall through to onStartLocal, which
+    // started a SECOND call beside the one the button had just offered to
+    // join — the document's call forked away from its conversation.
+    fireEvent.click(button());
+    expect(onJoinRoom).toHaveBeenCalledWith('design-review');
+    expect(onStartLocal).not.toHaveBeenCalled();
+  });
+
+  it('2b. no hangout provider → the old fall-through, not a crash', () => {
+    // A read-only embed or a component test renders the page with no provider.
+    // Degrading to "start something" is worse than joining but far better than
+    // a dead button, and much better than throwing.
+    withSession(session({ inRoomNotOnCall: true, roomSlug: 'design-review', roomName: 'Design Review' }));
+    renderAffordance(false, false);
+
     fireEvent.click(button());
     expect(onStartLocal).toHaveBeenCalledTimes(1);
+    expect(onJoinRoom).not.toHaveBeenCalled();
   });
 
   it('3. on a call elsewhere → "In call", ACTIVE, and clicking brings it here', () => {
