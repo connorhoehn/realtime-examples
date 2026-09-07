@@ -16,7 +16,7 @@ import {
   PlaybackReactionsLayer,
   type RecordingListItem,
 } from '@connorhoehn/ui-components/video';
-import { Chip, PageHeader, PresenceAvatars } from '@connorhoehn/ui-components';
+import { Banner, Button, Chip, PageHeader, PresenceAvatars } from '@connorhoehn/ui-components';
 import { useIdentityContext } from '../contexts/IdentityContext';
 import { useTranscript } from '../hooks/useTranscript';
 import { useComposedUrlRefresh } from '../hooks/useComposedUrlRefresh';
@@ -168,6 +168,28 @@ export function RecordingsPage() {
   }, [routeRecordingId, items]);
 
   const transcript = useTranscript(selectedId, idToken);
+
+  // The transcript panels' in-flight copy ("Generating transcript and
+  // summary. Long recordings may take several minutes.") is a promise, and
+  // this page had no way of taking it back. `useTranscript` stops asking —
+  // on the server's `terminal` flag, or on its own attempt ceiling — and
+  // nothing rendered that fact, so a recording whose job nothing ever picked
+  // up sat under a pulsing "processing" dot for as long as the tab stayed
+  // open. That is the exact shape of failure this surface has a bad history
+  // with, and the pipeline being merely absent does not excuse it: locally
+  // the message-queue and the transcription worker do not run at all, so
+  // *every* recording lands here.
+  //
+  // Once we have stopped polling we say so, name what we know, and offer the
+  // one action that could change the answer.
+  const transcriptStalled =
+    transcript.stoppedPolling &&
+    (transcript.status === 'pending' || transcript.status === 'processing');
+  const transcriptPendingMessage = transcriptStalled
+    ? 'No transcript has arrived, and we have stopped waiting for one. '
+      + 'The job was accepted but nothing has picked it up — the transcription '
+      + 'worker is most likely not running. This will not resolve on its own.'
+    : undefined;
 
   // A deep-linked recording that is not in the list we fetched.
   //
@@ -403,23 +425,29 @@ export function RecordingsPage() {
       </div>
       <div className="flex-1 flex min-h-0">
         <aside className="w-[340px] shrink-0 overflow-y-auto px-4 py-4 border-r border-[var(--color-border)]">
+          {/* Banner, not a hand-rolled div: `text-rose-500 bg-rose-500/10
+              border-rose-500/30` were all absent from the library's compiled
+              CSS (frontend/scripts/check-uic-classes.mjs), and this app has no
+              Tailwind build of its own — so the one element on the page whose
+              job is to look alarming rendered as plain unstyled text. */}
           {listError && !isLoading && (
-            <div
-              role="alert"
-              data-testid="recordings-list-error"
-              className="mb-3 px-3 py-2 text-sm text-rose-500 bg-rose-500/10 border border-rose-500/30 rounded-md flex items-center justify-between gap-3"
-            >
-              <span className="truncate">
-                Couldn&apos;t load recordings: {listError}
-              </span>
-              <button
-                type="button"
-                data-testid="recordings-list-retry"
-                onClick={retryList}
-                className="text-rose-400 hover:text-rose-300 underline text-xs"
+            <div className="mb-3">
+              <Banner
+                variant="error"
+                layout="stacked"
+                title="Couldn’t load recordings"
+                data-testid="recordings-list-error"
               >
-                Retry
-              </button>
+                {listError}{' '}
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={retryList}
+                  data-testid="recordings-list-retry"
+                >
+                  Retry
+                </Button>
+              </Banner>
             </div>
           )}
           <RecordingList
@@ -429,7 +457,7 @@ export function RecordingsPage() {
             loading={isLoading}
             emptyState={
               listError ? (
-                <span className="text-red-400">Recordings unavailable — use Retry above.</span>
+                <span className="text-[var(--color-danger)]">Recordings unavailable — use Retry above.</span>
               ) : (
                 // NOT "end a call and check back": a call is recorded only
                 // when its room has recording switched on, and rooms default
@@ -501,7 +529,7 @@ export function RecordingsPage() {
                   )}
                 </div>
               )}
-              <div className="rounded-lg border border-[var(--color-border)] bg-black/20 px-4 py-3 text-sm flex flex-col gap-2">
+              <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-4 py-3 text-sm flex flex-col gap-2">
                 <div className="flex items-center gap-2 flex-wrap">
                   {isDmLobby(selected.lobbyName) && (
                     <Chip tone="purple" size="sm" data-testid="recording-dm-badge">
@@ -580,21 +608,48 @@ export function RecordingsPage() {
                     player, RecordingMediaNotice has already said this, with
                     a retry, in the space the video would have filled. */}
                 {urlRefreshError && showPlayer && (
-                  <div className="mt-1 text-amber-400 text-xs" data-testid="url-refresh-error">
+                  <div className="mt-1 text-[var(--color-warning)] text-xs" data-testid="url-refresh-error">
                     URL refresh failed: {urlRefreshError} — retrying on next error
                   </div>
                 )}
               </div>
+              {/* The panels' own "processing" state is a pulsing dot and a
+                  sentence about long recordings taking minutes — both of
+                  which keep implying work is under way. When we have given
+                  up asking, that has to be said out loud and in front of
+                  them, not softened inside the panel body. */}
+              {transcriptStalled && (
+                <Banner
+                  variant="warning"
+                  layout="stacked"
+                  title="Transcription hasn’t started"
+                  data-testid="transcript-stalled"
+                >
+                  We&rsquo;ve stopped waiting. The job was accepted but nothing
+                  picked it up — most likely the transcription worker isn&rsquo;t
+                  running. This won&rsquo;t finish on its own.{' '}
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={transcript.refresh}
+                    data-testid="transcript-check-again"
+                  >
+                    Check again
+                  </Button>
+                </Banner>
+              )}
               <SummaryPanel
                 status={transcript.status}
                 markdown={transcript.summaryMarkdown}
                 errorMessage={transcript.errorMessage ?? undefined}
+                pendingMessage={transcriptPendingMessage}
               />
               <TranscriptPanel
                 status={transcript.status}
                 segments={transcript.segments ?? undefined}
                 currentTimeMs={currentTimeMs}
                 errorMessage={transcript.errorMessage ?? undefined}
+                pendingMessage={transcriptPendingMessage}
               />
             </>
           ) : (

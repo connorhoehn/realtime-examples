@@ -561,8 +561,25 @@ function AppLayoutInner({
           // account controls.
           //
           // So they sit where a nav that cannot be centred belongs: next to
-          // the wordmark, on the same left edge the section sub-nav below uses.
-          className="shrink-0 border-b-0"
+          // the wordmark.
+          //
+          // NOT on the same left edge as the section sub-nav below — that was
+          // the old claim here and it was never true. Measured: this nav
+          // starts at x=196 (header padding + wordmark + gap) and the sub-nav
+          // at x=292 (sidebar + content padding), 96px apart. They cannot be
+          // made to agree either, because collapsing the sidebar moves the
+          // sub-nav to x=88 while this one stays put — chasing the alignment
+          // would make a global nav jump 200px when a sidebar toggles.
+          //
+          // So the two rows stop pretending to be the same control instead.
+          // `pill` is the fix for both halves of what looked wrong: the active
+          // tab's 2px underline used to float 12px above the header's bottom
+          // rule with nothing under it (this nav sets `border-b-0`, removing
+          // the strip rule the indicator is meant to complete), and two
+          // underlined tab strips stacked 96px out of line read as a broken
+          // pair rather than as chrome above page.
+          variant="pill"
+          className="shrink-0"
           renderLink={renderNavLink}
         />
 
