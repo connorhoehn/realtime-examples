@@ -126,6 +126,12 @@ function eventIcon(eventType: string): string {
   if (eventType === 'doc.edit_section') return '\u270F\uFE0F';
   if (eventType === 'doc.remove_item') return '\u2796';
   if (eventType === 'doc.comment') return '\u{1F4AC}';
+  if (eventType === 'doc.mention') return '@';
+  if (eventType === 'doc.resolve_thread') return '\u2714\uFE0F';
+  if (eventType === 'doc.unresolve_thread') return '\u21A9\uFE0F';
+  if (eventType === 'doc.share_to_room') return '\u{1F4E4}';
+  if (eventType === 'doc.canvas_converted') return '\u{1F4C4}';
+  if (eventType === 'doc.lifecycle') return '\u{1F3F7}\uFE0F';
   if (eventType.endsWith('.join')) return '\u{1F7E2}';
   if (eventType.endsWith('.leave')) return '\u{1F534}';
   if (eventType.startsWith('social.')) return '\u{1F4AC}';
@@ -137,9 +143,20 @@ function eventIcon(eventType: string): string {
   return '\u2022';
 }
 
+/** "Ada", "Ada and Bo", "Ada, Bo and 2 others" \u2014 a list a person would say out loud. */
+function formatNames(value: unknown): string {
+  const names = Array.isArray(value) ? value.filter((n): n is string => typeof n === 'string' && n.length > 0) : [];
+  if (names.length === 0) return 'someone';
+  if (names.length === 1) return names[0];
+  if (names.length === 2) return `${names[0]} and ${names[1]}`;
+  return `${names[0]}, ${names[1]} and ${names.length - 2} other${names.length === 3 ? '' : 's'}`;
+}
+
 /** Map event type + detail to human-readable description */
 function eventDescription(eventType: string, detail: Record<string, unknown>): string {
   const docCtx = detail.documentTitle ? ` in ${detail.documentTitle}` : '';
+  // Same title, but as the object of a verb rather than a place: "shared X", not "shared in X".
+  const docName = detail.documentTitle ? `"${detail.documentTitle}"` : 'this document';
   switch (eventType) {
     case 'doc.ack':
       return `acknowledged "${(detail.itemText as string) || 'item'}"${docCtx}`;
@@ -155,6 +172,20 @@ function eventDescription(eventType: string, detail: Record<string, unknown>): s
       return `removed "${(detail.itemText as string) || 'item'}"${docCtx}`;
     case 'doc.comment':
       return `commented: "${(detail.text as string) || '...'}"${docCtx}`;
+    case 'doc.mention':
+      return `mentioned ${formatNames(detail.mentionedNames)}: "${(detail.commentText as string) || '...'}"${docCtx}`;
+    case 'doc.resolve_thread':
+      return `resolved a comment thread${docCtx}`;
+    case 'doc.unresolve_thread':
+      return `reopened a comment thread${docCtx}`;
+    case 'doc.share_to_room':
+      return `shared ${docName} with ${(detail.room as string) || 'a conversation'}`;
+    case 'doc.canvas_converted': {
+      const n = typeof detail.sectionsConverted === 'number' ? detail.sectionsConverted : 0;
+      return `converted ${docName} to a canvas page${n ? ` (${n} section${n === 1 ? '' : 's'})` : ''}`;
+    }
+    case 'doc.lifecycle':
+      return `${(detail.action as string) || 'moved'}${docCtx}${detail.to ? ` \u2192 ${detail.to}` : ''}`;
     // Pipeline run-lifecycle events (relayed via usePipelineActivityRelay)
     case 'pipeline.run.started': {
       const pid = (detail.pipelineId as string) ?? '';

@@ -79,6 +79,9 @@ export const eventGlyphs: Record<string, EventGlyph> = {
   'doc.mention':                 { icon: '@',            color: C_DOC,     severity: 'info' },
   'doc.resolve_thread':          { icon: '✓',       color: C_SUCCESS, severity: 'success' },
   'doc.unresolve_thread':        { icon: '✕',       color: C_ERROR,   severity: 'error' },
+  'doc.share_to_room':           { icon: '📤', color: C_DOC,     severity: 'info' },
+  'doc.canvas_converted':        { icon: '📄', color: C_DOC,     severity: 'info' },
+  'doc.lifecycle':               { icon: '🏷️', color: C_DOC,     severity: 'info' },
 
   // Document editor — review / ack / reject / lifecycle
   'doc.finalize':                { icon: '🔒', color: C_DOC,     severity: 'info' },
