@@ -431,7 +431,18 @@ export function RecordingsPage() {
               listError ? (
                 <span className="text-red-400">Recordings unavailable — use Retry above.</span>
               ) : (
-                'No recordings yet. End a call and check back here.'
+                // NOT "end a call and check back": a call is recorded only
+                // when its room has recording switched on, and rooms default
+                // to off. Someone who had just ended several calls in such a
+                // room was told to go and do the thing they had already done,
+                // with nothing to show for it either time — the same false
+                // promise as telling a viewer to keep waiting for a broadcast
+                // that has finished.
+                <span>
+                  No recordings yet. A call is only recorded when its room has
+                  recording switched on — you can turn it on in the room&rsquo;s
+                  settings.
+                </span>
               )
             }
           />
