@@ -541,6 +541,20 @@ export function MessagesPage() {
     ? activeChannel.slice('room:'.length)
     : null;
 
+  // Am I the one broadcasting this conversation's stream?
+  //
+  // `peerCall` cannot answer it: it scans the OTHER participants, so it is
+  // null for the person who started the call. The active session knows which
+  // room it belongs to, and that is the question — a broadcaster offered a
+  // Watch button gets a second, two-seconds-late copy of what is already on
+  // their screen, pulled over HLS.
+  const hangoutSession = hangout?.activeSession;
+  const broadcastingHere =
+    !!roomSlug &&
+    !!hangoutSession &&
+    hangoutSession.phase !== 'idle' &&
+    hangoutSession.roomSlug === roomSlug;
+
   // Watching is the other way into a conversation: near-realtime HLS, which a
   // CDN carries to any audience, instead of a peer connection per head. Only
   // offered when something is actually live — a Watch button for a stream
@@ -830,21 +844,33 @@ export function MessagesPage() {
               // Calling is offered only when there is somebody to call and a
               // hangout provider to call them with.
               onStartCall={hangout && (callTargets.length > 0 || roomSlug) ? startCall : undefined}
+              // A room decides whether it is an audio room or a video room, so
+              // `startCall` ignores the argument here — see its own comment.
+              // Offering two buttons meant the one labelled "Audio call"
+              // started a video call.
+              callModeFixed={!!roomSlug}
               // Rooms only. A DM has exactly two parties, so if a call is live
               // there you are one of the people it is FOR — the right action is
               // Join, which this header already offers. "Watch the conversation
               // you are in, two seconds late" is never what anyone wants.
               // Watching earns its place when the audience is larger than the
               // set of speakers.
+              //
+              // And never to the person BROADCASTING it. Watching your own
+              // stream is a second, two-seconds-late copy of what is already
+              // on your screen, pulled over HLS — an affordance that can only
+              // confuse. The active session says which room it belongs to, so being
+              // in it is exactly the condition — see `broadcastingHere`.
               onWatch={
-                roomSlug && watchable.channelArn ? () => setWatching(true) : undefined
+                roomSlug && watchable.channelArn && !broadcastingHere
+                  ? () => setWatching(true)
+                  : undefined
               }
               callInProgress={!!peerCall}
               files={files}
-              thumbnailSrc={(a) =>
-                (a as { url?: string; preview?: string }).url
-                ?? (a as { preview?: string }).preview
-              }
+              // Same authenticated download route as the chat thumbnails —
+              // and the same 403 for an <img> that carries no bearer.
+              thumbnailSrc={attachmentSrc}
               documents={channelDocuments}
               onOpenDocument={openDocument}
               onCreateDocument={
