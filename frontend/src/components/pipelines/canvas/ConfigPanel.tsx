@@ -22,7 +22,7 @@ import type {
   RunStatus,
 } from '../../../types/pipeline';
 import { chipStyle, colors } from '../../../constants/styles';
-import { usePrefersReducedMotion } from '../../../hooks/usePrefersReducedMotion';
+import { usePrefersReducedMotion } from '@connorhoehn/ui-components/hooks';
 import { usePipelineEditor } from '../context/PipelineEditorContext';
 import { PipelineRunsContext } from '../context/PipelineRunsContext';
 import { formatDuration } from '../utils/formatTime';
@@ -270,6 +270,8 @@ function statusBadge(s: RunStatus): { style: CSSProperties; label: string } {
       return { style: chipStyle('warning'), label: 'Awaiting' };
     case 'paused_at_breakpoint':
       return { style: chipStyle('warning'), label: 'Paused' };
+    case 'stuck':
+      return { style: chipStyle('warning'), label: 'Stuck' };
     default:
       return { style: chipStyle('neutral'), label: s };
   }

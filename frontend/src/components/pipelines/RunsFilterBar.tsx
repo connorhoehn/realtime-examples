@@ -7,7 +7,7 @@ import { STATUS_KEYS, TRIGGER_KIND_KEYS, DATE_RANGE_KEYS } from './runsUtils';
 const STATUS_LABEL: Record<StatusKey, string> = {
   pending: 'Pending',
   running: 'Running',
-  paused_at_breakpoint: 'Paused',
+  stuck: 'Stuck',
   completed: 'Completed',
   rejected: 'Rejected',
   failed: 'Failed',

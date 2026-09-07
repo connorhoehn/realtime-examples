@@ -63,7 +63,11 @@ type LoadState = 'loading' | 'ready' | 'missing' | 'error';
 // Statuses that settle on their own. `awaiting_approval` / `paused_at_breakpoint`
 // are deliberately excluded — they only move when a human acts, so polling them
 // would just burn the read budget.
-const NON_TERMINAL_STATUSES = new Set<PipelineRun['status']>(['pending', 'running']);
+//
+// `stuck` IS polled: nothing is waiting on a human there, and because the run
+// has stopped emitting events, a poll is the only way the page ever learns it
+// recovered or finally failed.
+const NON_TERMINAL_STATUSES = new Set<PipelineRun['status']>(['pending', 'running', 'stuck']);
 const SETTLE_POLL_MS = 1_500;
 const MAX_SETTLE_POLLS = 4;
 

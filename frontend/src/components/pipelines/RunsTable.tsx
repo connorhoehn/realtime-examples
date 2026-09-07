@@ -198,6 +198,13 @@ export default function RunsTable({
       <tbody>
         {filtered.map((r, idx) => {
           const { tone: statusTone, label: statusLabel } = statusChipVariant(r.status);
+          // Two ways a run reads as stuck, and they must stay OR'd. The status
+          // itself is the newer signal (`RunStatus` now models `stuck`); the
+          // `running` + `stuckAt` pair is what a run looks like when only the
+          // timestamp has been folded in. Gating on `running` alone silently
+          // removed both the badge and the force-fail button the moment the
+          // status flipped — the operator's only escape hatch, gone.
+          const isStuck = r.status === 'stuck' || (r.status === 'running' && !!r.stuckAt);
           const isSelected = selected.has(r.id);
           const retries = countTotalRetries(r);
           return (
@@ -255,7 +262,10 @@ export default function RunsTable({
               </td>
               <td style={tableCellStyle}>
                 <Chip tone={statusTone} aria-label={`Status: ${statusLabel}`}>{statusLabel}</Chip>
-                {r.status === 'running' && r.stuckAt && (
+                {/* The status chip already reads "Stuck" once the status has
+                    flipped — only badge the run while the chip still says
+                    "Running". */}
+                {isStuck && r.status !== 'stuck' && r.stuckAt && (
                   <Chip
                     tone="warning"
                     size="xs"
@@ -320,7 +330,7 @@ export default function RunsTable({
               </td>
               <td style={{ ...tableCellStyle, textAlign: 'right' }} onClick={(e) => e.stopPropagation()}>
                 {/* Hub#1285: Force-fail affordance for stuck runs. */}
-                {r.status === 'running' && r.stuckAt && (
+                {isStuck && (
                   <button
                     type="button"
                     data-testid={`force-fail-${r.id}`}

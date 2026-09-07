@@ -866,6 +866,7 @@
 
     "RunStatus": {
       "type": "string",
+      "description": "Run lifecycle vocabulary. Mirrors distributed-core's RunStatus. `stuck` is non-terminal: StuckRunDetector emits pipeline:run:stuck when a running/awaiting_approval run goes quiet past the heartbeat threshold, but the run is still open and may still complete, fail or be cancelled.",
       "enum": [
         "pending",
         "running",
@@ -874,7 +875,8 @@
         "completed",
         "rejected",
         "failed",
-        "cancelled"
+        "cancelled",
+        "stuck"
       ]
     },
 

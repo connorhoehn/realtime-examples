@@ -77,6 +77,8 @@ function statusBadge(s: RunStatus): { style: CSSProperties; label: string } {
       return { style: chipStyle('neutral'), label: 'Pending' };
     case 'awaiting_approval':
       return { style: chipStyle('warning'), label: 'Awaiting' };
+    case 'stuck':
+      return { style: chipStyle('warning'), label: 'Stuck' };
     default:
       return { style: chipStyle('neutral'), label: s };
   }

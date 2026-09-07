@@ -156,11 +156,15 @@ function trimRuns(runs: Record<string, PipelineRun>): Record<string, PipelineRun
   const entries = Object.values(runs);
   if (entries.length <= MAX_RUNS_PER_PIPELINE) return runs;
   // Keep active runs and the newest completed runs. Oldest completed go first.
+  // `stuck` counts as ACTIVE on both sides. It is not a terminal state — the
+  // run is still open, it has just gone quiet — so evicting it as if it were
+  // old history would drop the one run an operator is looking for.
   const active = entries.filter((r) =>
     r.status === 'running' ||
     r.status === 'pending' ||
     r.status === 'awaiting_approval' ||
-    r.status === 'paused_at_breakpoint',
+    r.status === 'paused_at_breakpoint' ||
+    r.status === 'stuck',
   );
   const finished = entries
     .filter(
@@ -168,7 +172,8 @@ function trimRuns(runs: Record<string, PipelineRun>): Record<string, PipelineRun
         r.status !== 'running' &&
         r.status !== 'pending' &&
         r.status !== 'awaiting_approval' &&
-        r.status !== 'paused_at_breakpoint',
+        r.status !== 'paused_at_breakpoint' &&
+        r.status !== 'stuck',
     )
     .sort((a, b) => b.startedAt.localeCompare(a.startedAt));
   const keepFinished = finished.slice(
@@ -248,6 +253,9 @@ export function PipelineRunsProvider({ children }: PipelineRunsProviderProps) {
   // Persist terminal runs to localStorage so history survives reload.
   useEffect(() => {
     for (const run of Object.values(runs)) {
+      // `stuck` is intentionally absent: the run has gone quiet, not ended.
+      // Archiving it here would freeze a half-finished run into history and
+      // skip the real terminal write when the run eventually settles.
       const isTerminal =
         run.status === 'completed' ||
         run.status === 'failed' ||
@@ -473,7 +481,9 @@ export function PipelineRunsProvider({ children }: PipelineRunsProviderProps) {
             r.status === 'running' ||
             r.status === 'pending' ||
             r.status === 'awaiting_approval' ||
-            r.status === 'paused_at_breakpoint',
+            r.status === 'paused_at_breakpoint' ||
+            // Non-terminal: keep watching, a stuck run can still recover.
+            r.status === 'stuck',
         )
         .map((r) => r.id),
     [runs],
