@@ -12,6 +12,7 @@
 // Mounted by AppLayout inside its root container — renders nothing itself.
 
 import { useCallback, useEffect, useRef } from 'react';
+import { scrollToDocumentTarget } from '../doc-editor/canvas/scrollToDocumentTarget';
 import { useNavigate } from 'react-router';
 import { useToast } from '@connorhoehn/ui-components';
 import { useWebSocketContext } from '../../contexts/WebSocketContext';
@@ -63,17 +64,30 @@ export function SocialNotifications() {
   const toastRef = useRef(toast);
   useEffect(() => { toastRef.current = toast; }, [toast]);
 
-  // Mention / assignment click-through: jump to the document editor and
-  // scroll the referenced section into view once it has mounted.
-  const openSection = useCallback((sectionId: string) => {
-    navigate('/documents');
-    // Allow the doc editor view to mount before scrolling
+  // Mention / assignment click-through: open the DOCUMENT and scroll to what
+  // was referenced.
+  //
+  // This navigated to `/documents` — the index — and then looked for a
+  // `section-<id>` element that cannot exist on a list page. The publisher has
+  // always sent `documentId` alongside (DocumentEditorPage's activityPublish);
+  // it was simply thrown away here, so every mention deep-link in the product
+  // landed on a list and did nothing.
+  //
+  // Canvas documents have no sections at all, so the scroll goes through the
+  // shape-agnostic helper: section anchor first, then the comment thread the
+  // mention actually lives in.
+  const openMention = useCallback((target: { documentId?: string; sectionId?: string; commentId?: string }) => {
+    navigate(target.documentId ? `/documents/${target.documentId}` : '/documents');
+    // Allow the doc editor view to mount before scrolling.
     setTimeout(() => {
-      document.getElementById(`section-${sectionId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      scrollToDocumentTarget({
+        ...(target.sectionId ? { sectionId: target.sectionId } : {}),
+        ...(target.commentId ? { commentId: target.commentId } : {}),
+      });
     }, 300);
   }, [navigate]);
-  const openSectionRef = useRef(openSection);
-  useEffect(() => { openSectionRef.current = openSection; }, [openSection]);
+  const openMentionRef = useRef(openMention);
+  useEffect(() => { openMentionRef.current = openMention; }, [openMention]);
 
   // Subscribe to social events + mention notifications
   useEffect(() => {
@@ -81,6 +95,8 @@ export function SocialNotifications() {
       let message: string | null = null;
       let type: SocialNotificationType | null = null;
       let sectionId: string | undefined;
+      let documentId: string | undefined;
+      let commentId: string | undefined;
 
       if (msg.type === 'social:member_joined') {
         const payload = msg.payload as { userId?: string; roomId?: string } | undefined;
@@ -101,6 +117,8 @@ export function SocialNotifications() {
           detail?: {
             mentionedNames?: string[];
             sectionId?: string;
+            documentId?: string;
+            commentId?: string;
             sectionTitle?: string;
             documentTitle?: string;
             authorName?: string;
@@ -130,6 +148,8 @@ export function SocialNotifications() {
           message = `${author} mentioned you in ${where}`;
           type = 'mention';
           sectionId = payload.detail!.sectionId;
+          documentId = payload.detail!.documentId;
+          commentId = payload.detail!.commentId;
         }
       }
 
@@ -147,21 +167,32 @@ export function SocialNotifications() {
               message = 'You were assigned an action item';
               type = 'assignment';
               sectionId = payload.sectionId as string | undefined;
+              documentId = payload.documentId as string | undefined;
             }
           }
         }
       }
 
       if (message && type) {
-        const targetSectionId =
-          (type === 'mention' || type === 'assignment') ? sectionId : undefined;
+        // Offered whenever ANY of the three can locate the target. Gating on
+        // sectionId alone hid the action on every canvas document, which sends
+        // an empty sectionId — i.e. exactly the documents this app now creates.
+        const target =
+          (type === 'mention' || type === 'assignment')
+            ? {
+                ...(documentId ? { documentId } : {}),
+                ...(sectionId ? { sectionId } : {}),
+                ...(commentId ? { commentId } : {}),
+              }
+            : {};
+        const canOpen = Object.keys(target).length > 0;
         toastRef.current(message, {
           type: 'info',
           durationMs: NOTIFICATION_DURATION_MS,
-          ...(targetSectionId
+          ...(canOpen
             ? {
                 actionLabel: 'Open',
-                onAction: () => openSectionRef.current(targetSectionId),
+                onAction: () => openMentionRef.current(target),
               }
             : {}),
         });

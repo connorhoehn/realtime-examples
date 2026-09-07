@@ -166,9 +166,15 @@ function toAbsoluteUrl(url: string): string {
 function composeBody(title: string, url: string): string {
   const label = title.trim() || 'Untitled document';
   const suffix = `\n${url}`;
-  const room = MAX_MESSAGE_LENGTH - suffix.length - 2; // 2 = the "📄 " lead
+  const lead = '📄 ';
+  // `lead.length`, not a hand-counted 2. "📄" is a surrogate pair, so the lead
+  // is THREE UTF-16 units — and the gateway counts the same units. The
+  // miscount let a long title produce a 1001-character body against a 1000
+  // limit: rejected on the wire, with the UI reporting a share that had
+  // silently done nothing.
+  const room = MAX_MESSAGE_LENGTH - suffix.length - lead.length;
   const clamped = label.length > room ? `${label.slice(0, Math.max(room - 1, 1))}…` : label;
-  return `📄 ${clamped}${suffix}`;
+  return `${lead}${clamped}${suffix}`;
 }
 
 // ---------------------------------------------------------------------------

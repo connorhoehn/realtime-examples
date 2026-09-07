@@ -50,6 +50,10 @@ import {
 import { TextStyleKit } from '@tiptap/extension-text-style';
 import { AuthedImage } from './AuthedImage';
 import { TableKit } from '@tiptap/extension-table';
+import {
+  useSuggestionModeOptional,
+  CANVAS_SUGGESTION_SECTION_ID,
+} from '../../../editor/suggestions/SuggestionModeContext';
 import type { CommentThread, DocumentMeta, Participant, Section } from '../../../types/document';
 import { buildLegacyCanvasModel } from './legacyDocModel';
 import CanvasCommentComposer from './CanvasCommentComposer';
@@ -363,9 +367,22 @@ export default function CanvasDocumentPane({
    * only per-render values (the Y.Doc, the thread list, the click handler)
    * reach the plugin through commands and a ref rather than through this array.
    */
+  // Suggestion mode on the canvas.
+  //
+  // Without this the whole redlining feature is a control that does nothing on
+  // a page-shaped document — which is the shape this app now creates. The
+  // array is stable per section id and ProseMirror reads extensions ONCE at
+  // construction, so a ref keeps the empty dep list below honest rather than
+  // pretending the set can change.
+  const suggestionMode = useSuggestionModeOptional();
+  const suggestionExtensionsRef = useRef(
+    suggestionMode?.extensionsFor(CANVAS_SUGGESTION_SECTION_ID) ?? [],
+  );
+
   const extensions = useMemo(
     () => [
       ...CANVAS_EXTENSIONS,
+      ...suggestionExtensionsRef.current,
       // The diagram block. It registers a node view on the `macro` node rather
       // than adding a node of its own, so a document containing a diagram still
       // opens in a client that lacks this extension — as a YAML fence, which is

@@ -68,6 +68,8 @@ import TableOfContents from './TableOfContents';
 import { Button as UIButton, Banner, EmptyState } from '@connorhoehn/ui-components';
 import WorkItemsPanel from './WorkItemsPanel';
 import { SuggestionModeProvider } from '../../editor/suggestions/SuggestionModeContext';
+import SuggestionModeBar from '../../editor/suggestions/SuggestionModeBar';
+import DocumentSuggestionsPane from '../../editor/suggestions/DocumentSuggestionsPane';
 import { useDocumentImageUpload } from '../../hooks/useDocumentImageUpload';
 
 // ---------------------------------------------------------------------------
@@ -1724,9 +1726,26 @@ export default function DocumentEditorPage({
             // sits next to the text it is about, and closing it gives the
             // page its full width back.
             gutterLead={
-              callCouldDockHere || showMyItems || showWorkItems ? (
+              callCouldDockHere || showMyItems || showWorkItems || mode === 'editor' ? (
                 <>
                   {callCouldDockHere && <DocumentCallAffordance />}
+                  {/* Suggesting lives here rather than in the header because
+                      DocumentHeader offers only a MENU slot, and Editing /
+                      Suggesting / Viewing is a segmented choice, not a menu
+                      item. In the gutter it sits directly above the proposals
+                      it governs, which is where a reviewer is looking anyway. */}
+                  {mode === 'editor' && (
+                    <SuggestionModeBar
+                      viewMode={mode}
+                      onViewModeChange={handleModeChange}
+                      canEdit={!isFinalized}
+                    />
+                  )}
+                  {/* Proposals from every section editor in one column. The
+                      per-editor panel could only show one section's, so a
+                      reviewer had to visit each section to discover a
+                      suggestion existed. */}
+                  {mode === 'editor' && <DocumentSuggestionsPane canResolve={!isFinalized} />}
                   {showMyItems && (
                     <MyMentionsPanel
                       docked
