@@ -1136,6 +1136,7 @@ export default function DocumentEditorPage({
   const [insertDiagram, setInsertDiagram] = useState<(() => void) | null>(null);
   const [insertActionItems, setInsertActionItems] = useState<(() => void) | null>(null);
   const [insertHitl, setInsertHitl] = useState<(() => void) | null>(null);
+  const [insertDecision, setInsertDecision] = useState<(() => void) | null>(null);
 
   // `hangoutDomain` is resolved with the room derivation at the top of this
   // component — see the note there for why it had to move up.
@@ -1775,8 +1776,15 @@ export default function DocumentEditorPage({
           ...(insertActionItems
             ? [{ id: 'insert-action-items', label: 'Insert action items', onSelect: insertActionItems }]
             : []),
+          // "Ask someone to decide" and not the old "Ask for a decision":
+          // there is now an actual Decision block one row below, and two menu
+          // entries that both read as "decision" would be a coin flip. This
+          // one opens a QUESTION; the next one records an ANSWER.
           ...(insertHitl
-            ? [{ id: 'insert-hitl', label: 'Ask for a decision', onSelect: insertHitl }]
+            ? [{ id: 'insert-hitl', label: 'Ask someone to decide', onSelect: insertHitl }]
+            : []),
+          ...(insertDecision
+            ? [{ id: 'insert-decision', label: 'Record a decision', onSelect: insertDecision }]
             : []),
           ...(insertDiagram
             ? [{ id: 'insert-diagram', label: 'Insert diagram', onSelect: insertDiagram }]
@@ -2038,6 +2046,7 @@ export default function DocumentEditorPage({
             // Wrapped for the third time, for the third time for the same
             // reason — see the diagram comment above.
             registerInsertHitl={(fn) => setInsertHitl(() => fn)}
+            registerInsertDecision={(fn) => setInsertDecision(() => fn)}
           />
         )}
 

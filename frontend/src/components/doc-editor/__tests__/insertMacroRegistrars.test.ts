@@ -22,7 +22,12 @@ const page = readFileSync(
   'utf8',
 );
 
-const REGISTRARS = ['registerInsertDiagram', 'registerInsertActionItems', 'registerInsertHitl'] as const;
+const REGISTRARS = [
+  'registerInsertDiagram',
+  'registerInsertActionItems',
+  'registerInsertHitl',
+  'registerInsertDecision',
+] as const;
 
 describe('insert-macro registrars', () => {
   it.each(REGISTRARS)('%s wraps its setter rather than passing it', (prop) => {
@@ -39,14 +44,31 @@ describe('insert-macro registrars', () => {
     // A generic "insert macro" row would make the library own the menu's copy.
     expect(page).toContain("id: 'insert-diagram', label: 'Insert diagram'");
     expect(page).toContain("id: 'insert-action-items', label: 'Insert action items'");
-    expect(page).toContain("id: 'insert-hitl', label: 'Ask for a decision'");
+    // Renamed from 'Ask for a decision' when the Decision block landed: two
+    // rows that both read as "decision" would be a coin flip. This one opens a
+    // QUESTION, the next records an ANSWER, and the labels have to say so.
+    expect(page).toContain("id: 'insert-hitl', label: 'Ask someone to decide'");
+    expect(page).toContain("id: 'insert-decision', label: 'Record a decision'");
   });
 
   it('offers each only once a callback has been registered', () => {
     // The canvas registers on mount and unregisters on teardown, so a menu row
     // that rendered unconditionally would be dead on a sectioned document.
-    for (const state of ['insertDiagram', 'insertActionItems', 'insertHitl']) {
+    for (const state of ['insertDiagram', 'insertActionItems', 'insertHitl', 'insertDecision']) {
       expect(page).toMatch(new RegExp(`\\.\\.\\.\\(${state}\\s*\\n?\\s*\\?`));
     }
+  });
+
+  it('gives the two decision-shaped rows labels nobody has to guess between', () => {
+    // The failure this prevents is not a crash: it is a menu with two entries
+    // that read the same, where picking wrong inserts the opposite block.
+    const labels = [...page.matchAll(/id: 'insert-[a-z-]+', label: '([^']+)'/g)]
+      .map((m) => m[1]!);
+    expect(new Set(labels).size).toBe(labels.length);
+    const hitl = labels.find((l) => /decide/i.test(l))!;
+    const decision = labels.find((l) => /^Record a decision$/.test(l))!;
+    expect(hitl).toBeDefined();
+    expect(decision).toBeDefined();
+    expect(hitl).not.toBe(decision);
   });
 });

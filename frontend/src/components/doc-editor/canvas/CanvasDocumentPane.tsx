@@ -36,7 +36,7 @@ import {
   type CanvasUnsupportedForm,
 } from '@connorhoehn/ui-components/doc-editor';
 import { PresenceAvatars } from '@connorhoehn/ui-components';
-import { DiagramMacro, ActionItemsMacro, HitlMacro, type DiagramMacroContext } from '@connorhoehn/ui-components/diagram';
+import { DiagramMacro, ActionItemsMacro, HitlMacro, DecisionMacro, type DiagramMacroContext } from '@connorhoehn/ui-components/diagram';
 import { useCanvasDocument, CANVAS_BODY_KEY } from '@connorhoehn/realtime-modules/client';
 import {
   MacroNode,
@@ -157,6 +157,7 @@ export interface CanvasDocumentPaneProps {
   registerInsertActionItems?: (fn: (() => void) | null) => void;
   /** Same contract again, for the agent-callout macro. */
   registerInsertHitl?: (fn: (() => void) | null) => void;
+  registerInsertDecision?: (fn: (() => void) | null) => void;
   /**
    * Puts a picture on the page: takes the file, returns the URL to point at.
    *
@@ -284,6 +285,7 @@ export default function CanvasDocumentPane({
   registerInsertDiagram,
   registerInsertActionItems,
   registerInsertHitl,
+  registerInsertDecision,
   uploadImage,
   onImageError,
 }: CanvasDocumentPaneProps) {
@@ -414,6 +416,11 @@ export default function CanvasDocumentPane({
       // would let the page report an agent unblocked while the row the inbox
       // polls still said pending. Document-only until the producer exists.
       HitlMacro,
+      // The fourth renderer. Unlike HitlMacro above it IS configured, because
+      // a decision has no second reader to keep honest — attribution is the
+      // whole of its wiring, and writing `decidedBy` from the signed-in user
+      // is the difference between a status change and a record.
+      DecisionMacro.configure({ decidedBy: () => user.name }),
       CommentHighlight.configure({
         ydoc: null,
         fragmentKey: CANVAS_BODY_KEY,
@@ -607,6 +614,29 @@ export default function CanvasDocumentPane({
     registerInsertHitl?.(handleInsertHitl);
     return () => registerInsertHitl?.(null);
   }, [registerInsertHitl, handleInsertHitl]);
+
+  /**
+   * Record a decision at the caret.
+   *
+   * A seed rather than a blank, for the same reason the callout gets one: a
+   * card with no claim on it is not recognisable as a decision, and the
+   * payload requires one anyway. It seeds `proposed` and NOT `accepted` —
+   * pre-marking someone's decision as in force is a claim the author has not
+   * made yet, and the status buttons are one click away.
+   */
+  const handleInsertDecision = useCallback(() => {
+    if (!isEditorLive(editor)) return;
+    editor.chain().focus().insertDecision({
+      decision: 'We will …',
+      rationale: 'Because …',
+      status: 'proposed',
+    }).run();
+  }, [editor]);
+
+  useEffect(() => {
+    registerInsertDecision?.(handleInsertDecision);
+    return () => registerInsertDecision?.(null);
+  }, [registerInsertDecision, handleInsertDecision]);
 
   // -------------------------------------------------------------------------
   // Pictures
