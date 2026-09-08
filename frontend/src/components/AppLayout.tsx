@@ -512,13 +512,28 @@ function AppLayoutInner({
           Self-contained controller; see components/notifications/. */}
       <SocialNotifications />
 
-      {/* Header bar */}
+      {/* Header bar.
+
+          Height is FIXED at 53px, not derived from whatever the tallest
+          control happens to be. Four separate places already hard-code 53 as
+          the header height — the fixed sidebar's `top`, this column's
+          `minHeight`, the sub-nav's sticky `top`, and doc-editor's
+          `sticky top-[53px]` — and the bar had drifted to 57px (12px padding +
+          a 32px nav item + 12px + a 1px rule). Everything anchored to 53 was
+          therefore 4px too high: the page carried a permanent 4px scroll, and
+          the moment it scrolled, the section sub-nav and the document header
+          slid under this bar (z-index 33/34 against 50) and lost their top
+          4px. That is what "the nav is not aligned" looks like on screen.
+
+          Pinning the height instead of the padding means a taller control in
+          this row can never silently re-break the four anchors again. */}
       <div
         style={{
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          padding: '0.75rem 1.5rem',
+          height: 53,
+          padding: '0 1.5rem',
           background: 'var(--color-surface)',
           borderBottom: `1px solid var(--color-border)`,
           gap: '1rem',
@@ -571,13 +586,17 @@ function AppLayoutInner({
           // sub-nav to x=88 while this one stays put — chasing the alignment
           // would make a global nav jump 200px when a sidebar toggles.
           //
-          // So the two rows stop pretending to be the same control instead.
-          // `pill` is the fix for both halves of what looked wrong: the active
-          // tab's 2px underline used to float 12px above the header's bottom
-          // rule with nothing under it (this nav sets `border-b-0`, removing
-          // the strip rule the indicator is meant to complete), and two
-          // underlined tab strips stacked 96px out of line read as a broken
-          // pair rather than as chrome above page.
+          // A shared left edge is therefore off the table, and everything
+          // ELSE has to carry the relationship instead. `pill` is what does
+          // it. Both variants now render the same item box (h-9 / px-3 /
+          // gap-1), so the two rows keep one vertical rhythm and one
+          // label-to-label step; the variants differ only in how ACTIVE is
+          // marked, and that difference is the hierarchy — a filled brand
+          // tint here, a 2px hairline in the section strip below.
+          //
+          // `pill` also drops the strip rule this nav has no use for: the
+          // active tab's 2px underline used to float 12px above the header's
+          // own bottom border with nothing under it.
           variant="pill"
           className="shrink-0"
           renderLink={renderNavLink}
@@ -786,60 +805,72 @@ function AppLayoutInner({
           }}
         >
 
-          {/* Section sub-navigation. The primary tabs used to sit above this
-              in a strip of their own; they now live in the header, so on most
-              routes this container renders nothing at all instead of an empty
-              bordered band. */}
+          {/* Section sub-navigation — ONE band, whichever section is open.
+              The primary tabs used to sit above this in a strip of their own;
+              they now live in the header, so on a route with no section (a
+              preview, the dashboard) this renders nothing rather than an empty
+              bordered band.
+
+              It used to render three DIFFERENT bands. Documents wrapped its
+              NavTabs in a full-width bordered row; Social and Pipelines handed
+              the job to NavTabs itself, which is `inline-flex`, so their rule
+              shrink-wrapped the tabs and stopped dead after the last one —
+              about 150px of hairline in a 1400px column, with nothing
+              continuing it. Three sections, two unrelated-looking bands, and
+              only one of them lined up with anything. Collapsing them into a
+              single descriptor is what stops that drifting apart again. */}
           {(() => {
             const inContent = activeView === 'doc-editor' || activeView === 'doc-types' || activeView === 'field-types';
+            const inSocial = activeView === 'social' || activeView === 'messages' || activeView === 'recordings';
+            const section = inContent
+              ? { label: 'Documents', items: docNavItems, activeHref: location.pathname }
+              : inSocial
+                ? { label: 'Social', items: socialNavItems, activeHref: location.pathname }
+                : activeView === 'pipelines'
+                  ? { label: 'Pipelines', items: pipelineNavItems, activeHref: pipelineNavActiveHref }
+                  : null;
+            if (!section) return null;
+
             return (
-              <div style={{ position: 'sticky', top: 53, background: 'var(--color-surface-panel)', zIndex: 33, padding: '0 2rem', transition: 'background 200ms ease' }}>
-
-                {/* Documents sub-nav */}
-                {inContent && (
-                  <div className="flex items-center gap-1 border-b border-border">
-                    <NavTabs
-                      items={docNavItems}
-                      activeHref={location.pathname}
-                      aria-label="Documents"
-                      className="border-b-0"
-                      renderLink={renderNavLink}
-                    />
-                    {activeView === 'doc-editor' && location.pathname === '/documents' && (
-                      <Button
-                        data-testid="new-document-btn"
-                        variant="primary"
-                        size="sm"
-                        className="ml-auto"
-                        onClick={() => setShowNewDocModal(true)}
-                      >
-                        + New Document
-                      </Button>
-                    )}
-                  </div>
-                )}
-
-                {/* Social sub-nav — rooms, DMs and past calls are all
-                    "people" surfaces, so they share one section. */}
-                {(activeView === 'social' || activeView === 'messages' || activeView === 'recordings') && (
+              <div
+                style={{
+                  position: 'sticky',
+                  top: 53,
+                  zIndex: 33,
+                  // Chrome colour, not page colour, and a rule that runs the
+                  // full width of the content column. The header above is the
+                  // same surface with the same rule, so the two nav rows read
+                  // as one block of chrome sitting on the page rather than as
+                  // a header plus a stray strip of page furniture.
+                  background: 'var(--color-surface)',
+                  borderBottom: '1px solid var(--color-border)',
+                  padding: '0 2rem',
+                  transition: 'background 200ms ease',
+                }}
+              >
+                {/* `border-b-0`: the rule the active tab's 2px indicator
+                    completes is the container's, one line lower — the tabs
+                    must not draw a second one above it. */}
+                <div className="flex items-center gap-1">
                   <NavTabs
-                    items={socialNavItems}
-                    activeHref={location.pathname}
-                    aria-label="Social"
+                    items={section.items}
+                    activeHref={section.activeHref}
+                    aria-label={section.label}
+                    className="border-b-0"
                     renderLink={renderNavLink}
                   />
-                )}
-
-                {/* Pipelines sub-nav */}
-                {activeView === 'pipelines' && (
-                  <NavTabs
-                    items={pipelineNavItems}
-                    activeHref={pipelineNavActiveHref}
-                    aria-label="Pipelines"
-                    renderLink={renderNavLink}
-                  />
-                )}
-
+                  {activeView === 'doc-editor' && location.pathname === '/documents' && (
+                    <Button
+                      data-testid="new-document-btn"
+                      variant="primary"
+                      size="sm"
+                      className="ml-auto"
+                      onClick={() => setShowNewDocModal(true)}
+                    >
+                      + New Document
+                    </Button>
+                  )}
+                </div>
               </div>
             );
           })()}
