@@ -2,6 +2,13 @@
 // duration delta rendering, status-mismatch highlight, LLM word-diff inline,
 // and run-level cost display. Uses real localStorage-backed fixtures via
 // createPipeline + appendRun, mirroring the pattern in pipelineStats.test.tsx.
+//
+// The page loads REMOTE-FIRST as of 2026-09-08 (hooks/useCompareRuns.ts) and
+// falls back to exactly these localStorage fixtures when the fetch fails — as
+// it does under jsdom, which has no server. That fallback is the point: it is
+// what keeps an offline browser working. The only consequence here is that the
+// first paint is a skeleton, so every assertion has to `findBy` rather than
+// `getBy`.
 
 import { describe, test, expect, beforeEach } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
@@ -130,14 +137,14 @@ describe('<PipelineRunComparePage/>', () => {
     }
   });
 
-  test('renders "Run not found" empty state when both runs are missing', () => {
+  test('renders "Run not found" empty state when both runs are missing', async () => {
     const def = createPipeline({ name: 'Cmp', createdBy: 'u1' });
     renderCompare(def.id, 'no-such-a', 'no-such-b');
-    expect(screen.getByText(/Run not found/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Run not found/i)).toBeInTheDocument();
     expect(screen.getByTestId('run-compare-missing')).toBeInTheDocument();
   });
 
-  test('two runs with different durations show a delta', () => {
+  test('two runs with different durations show a delta', async () => {
     const def = createPipeline({ name: 'Cmp', createdBy: 'u1' });
     const stepA = makeStep('n1', { durationMs: 100 });
     const stepB = makeStep('n1', { durationMs: 250 });
@@ -147,11 +154,11 @@ describe('<PipelineRunComparePage/>', () => {
     renderCompare(def.id, 'run-a', 'run-b');
 
     // Delta cell for the row should mention +150ms.
-    const deltaCell = screen.getByTestId('run-compare-delta-n1');
+    const deltaCell = await screen.findByTestId('run-compare-delta-n1');
     expect(deltaCell.textContent).toMatch(/\+150ms/);
   });
 
-  test('different statuses highlight the row and show "status differs"', () => {
+  test('different statuses highlight the row and show "status differs"', async () => {
     const def = createPipeline({ name: 'Cmp', createdBy: 'u1' });
     const stepA = makeStep('n1', { status: 'completed' });
     const stepB = makeStep('n1', { status: 'failed', error: 'boom' });
@@ -160,7 +167,7 @@ describe('<PipelineRunComparePage/>', () => {
 
     renderCompare(def.id, 'run-a', 'run-b');
 
-    const row = screen.getByTestId('run-compare-row-n1');
+    const row = await screen.findByTestId('run-compare-row-n1');
     // Row gets the status-mismatch background. JSDOM normalizes #fef2f2
     // (red-50) to its rgb() equivalent — match that instead of the hex.
     expect(row.getAttribute('style')).toMatch(/rgb\(254,\s*242,\s*242\)/);
@@ -168,7 +175,7 @@ describe('<PipelineRunComparePage/>', () => {
     expect(screen.getByTestId('run-compare-delta-n1').textContent).toMatch(/status differs/i);
   });
 
-  test('LLM step renders both responses with a word-diff section', () => {
+  test('LLM step renders both responses with a word-diff section', async () => {
     const def = createPipeline({ name: 'Cmp', createdBy: 'u1' });
     withLlmNode(def, 'llm-1');
 
@@ -196,7 +203,7 @@ describe('<PipelineRunComparePage/>', () => {
     renderCompare(def.id, 'run-a', 'run-b');
 
     // Both responses present.
-    expect(screen.getByTestId('run-compare-llm-a-llm-1').textContent).toContain('mat');
+    expect((await screen.findByTestId('run-compare-llm-a-llm-1')).textContent).toContain('mat');
     expect(screen.getByTestId('run-compare-llm-b-llm-1').textContent).toContain('rug');
 
     // Word-diff present and contains both an addition and a removal span.
@@ -205,7 +212,7 @@ describe('<PipelineRunComparePage/>', () => {
     expect(within(diff).getAllByText((_t, el) => el?.getAttribute('data-diff') === 'del').length).toBeGreaterThan(0);
   });
 
-  test('cost difference renders in the breadcrumb cost-delta indicator', () => {
+  test('cost difference renders in the breadcrumb cost-delta indicator', async () => {
     const def = createPipeline({ name: 'Cmp', createdBy: 'u1' });
     withLlmNode(def, 'llm-1');
 
@@ -222,7 +229,7 @@ describe('<PipelineRunComparePage/>', () => {
 
     renderCompare(def.id, 'run-a', 'run-b');
 
-    const costDelta = screen.getByTestId('run-compare-cost-delta');
+    const costDelta = await screen.findByTestId('run-compare-cost-delta');
     // Both sides should show a $-prefixed cost (or a 4-decimal small value),
     // and they must differ.
     const text = costDelta.textContent ?? '';

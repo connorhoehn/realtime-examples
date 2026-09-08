@@ -10,14 +10,15 @@
 //                                                'scheduled' matches the 'schedule' triggerType (UI alias)
 //   range=24h|7d|30d|all                        default 7d
 //
-// Bulk actions operate on the current `selected` set (independent of the
-// 2-cap Compare selection — Compare still uses two of the same checkboxes).
+// Bulk actions — including Compare — all operate on the one visible `selected`
+// set. There is no second, hidden selection any more; see the note on
+// `compareIds` below for what that cost.
 
 import { useEffect, useMemo, useState, useCallback } from 'react';
 import { useParams, useNavigate, Navigate, useSearchParams } from 'react-router';
 import { loadPipeline } from './persistence/pipelineStorageRemote';
 import { loadPipeline as loadPipelineLocal } from './persistence/pipelineStorage';
-import { listRuns, clearRuns, appendRun } from './persistence/runHistory';
+import { listRuns } from './persistence/runHistory';
 import { listPipelineRuns } from '../../api/pipelineRuns';
 import { aggregateCost, formatUsd } from './cost/llmPricing';
 import EmptyState from '../shared/EmptyState';
@@ -81,16 +82,12 @@ export default function PipelineRunsPage() {
   const [loadState, setLoadState] = useState<LoadState>('loading');
   const [loadError, setLoadError] = useState<string | null>(null);
   const [refreshAttempt, setRefreshAttempt] = useState(0);
-  // Compare-pair (cap of 2) — kept separate from `selected` so the user can
-  // bulk-act on many runs without clobbering an in-progress compare pick.
-  const [comparePair, setComparePair] = useState<string[]>([]);
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   // Hub#1288: retry-from-failed-step modal state.
   interface RetryTarget { run: PipelineRun; nodeId: string; skippedNodes: string[]; snapshotInput: boolean; }
   const [retryTarget, setRetryTarget] = useState<RetryTarget | null>(null);
   const [retryInFlight, setRetryInFlight] = useState(false);
   const [retryError, setRetryError] = useState<string | null>(null);
-  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
 
   const openRetryModal = useCallback((r: PipelineRun) => {
     const nodeId = r.error?.nodeId;
@@ -153,14 +150,6 @@ export default function PipelineRunsPage() {
 
   const setQuery = (q: string) => {
     updateParam('q', q.length === 0 ? null : q);
-  };
-
-  const toggleComparePair = (runId: string) => {
-    setComparePair((prev) => {
-      if (prev.includes(runId)) return prev.filter((id) => id !== runId);
-      if (prev.length >= 2) return [prev[1], runId];
-      return [...prev, runId];
-    });
   };
 
   // The API is the source of truth for BOTH the definition and the run
@@ -263,6 +252,24 @@ export default function PipelineRunsPage() {
     return map;
   }, [def]);
 
+  // COMPARE RUNS OFF THE VISIBLE SELECTION.
+  //
+  // It used to run off a separate `comparePair` state armed by a second,
+  // invisible checkbox per row (`opacity: 0; pointer-events: none;
+  // tabIndex={-1}` — RunsTable.tsx). Nothing a human can do ever set it, so
+  // this button was permanently stuck at "0/2" and Compare was unreachable.
+  // Sorted by the order the runs appear so A is always the older of the two.
+  const compareIds = useMemo(
+    () => filtered.filter((r) => selected.has(r.id)).map((r) => r.id),
+    [filtered, selected],
+  );
+  const canCompare = compareIds.length === 2;
+  const openCompare = useCallback(() => {
+    if (compareIds.length !== 2 || !pipelineId) return;
+    const [a, b] = compareIds;
+    navigate(`/pipelines/${pipelineId}/runs/compare/${a}/${b}`);
+  }, [compareIds, pipelineId, navigate]);
+
   const costByRunId = useMemo(() => {
     const out: Record<string, string> = {};
     for (const r of filtered) {
@@ -278,23 +285,13 @@ export default function PipelineRunsPage() {
     return out;
   }, [filtered, modelByNodeId]);
 
-  // NOTE: there is no server-side run-delete endpoint, so this only prunes the
-  // local cache and the in-memory list. Drive the UI from `remaining` rather
-  // than re-reading localStorage — the displayed runs come from the API and
-  // are not all present in the cache.
-  const bulkDeleteConfirmed = () => {
-    if (!pipelineId) return;
-    setBulkDeleteOpen(false);
-    const ids = Array.from(selected);
-    const remaining = runs.filter((r) => !selected.has(r.id));
-    clearRuns(pipelineId);
-    for (const r of [...remaining].sort((a, b) => a.startedAt.localeCompare(b.startedAt))) {
-      appendRun(pipelineId, r);
-    }
-    setRuns(remaining);
-    setSelected(new Set());
-    setComparePair((p) => p.filter((id) => !ids.includes(id)));
-  };
+  // BULK DELETE WAS REMOVED (2026-09-08). There is no server-side run-delete
+  // endpoint; the old handler pruned the localStorage cache and spliced the
+  // rows out of React state behind a dialog reading "This cannot be undone."
+  // It could be, and was, undone by a reload — `listPipelineRuns()` hands the
+  // rows straight back. Verified in the browser: 3 runs, delete 1, table shows
+  // 2, ZERO DELETE requests on the wire, reload shows 3 again. Restore this
+  // when `DELETE /api/pipelines/:pipelineId/runs/:runId` exists.
 
   const bulkExport = () => {
     const picked = runs.filter((r) => selected.has(r.id));
@@ -394,15 +391,6 @@ export default function PipelineRunsPage() {
           </div>
         )}
       </ConfirmDialog>
-      <ConfirmDialog
-        open={bulkDeleteOpen}
-        onConfirm={bulkDeleteConfirmed}
-        onCancel={() => setBulkDeleteOpen(false)}
-        title={`Delete ${selected.size} run${selected.size === 1 ? '' : 's'}?`}
-        body="This cannot be undone."
-        confirmLabel={`Delete ${selected.size}`}
-        tone="destructive"
-      />
       {retryError && (
         <Banner title="Retry failed:" onDismiss={() => setRetryError(null)}>
           {retryError}
@@ -442,25 +430,22 @@ export default function PipelineRunsPage() {
         </button>
         <button
           type="button"
-          disabled={comparePair.length !== 2}
-          onClick={() => {
-            if (comparePair.length !== 2) return;
-            const [a, b] = comparePair;
-            navigate(`/pipelines/${pipelineId}/runs/compare/${a}/${b}`);
-          }}
+          disabled={!canCompare}
+          onClick={openCompare}
           data-testid="run-compare-btn"
+          title={canCompare ? 'Compare the two selected runs' : 'Tick exactly two runs to compare them'}
           style={{
             padding: '4px 10px', fontSize: 12, fontWeight: 500,
-            border: `1px solid ${comparePair.length === 2 ? colors.primary : colors.border}`,
-            background: comparePair.length === 2 ? colors.primary : colors.surface,
-            color: comparePair.length === 2 ? '#fff' : colors.textSecondary,
+            border: `1px solid ${canCompare ? colors.primary : colors.border}`,
+            background: canCompare ? colors.primary : colors.surface,
+            color: canCompare ? '#fff' : colors.textSecondary,
             borderRadius: 4,
-            cursor: comparePair.length === 2 ? 'pointer' : 'not-allowed',
-            opacity: comparePair.length === 2 ? 1 : 0.7,
+            cursor: canCompare ? 'pointer' : 'not-allowed',
+            opacity: canCompare ? 1 : 0.7,
             fontFamily: 'inherit',
           }}
         >
-          ⇄ Compare ({comparePair.length}/2)
+          ⇄ Compare ({Math.min(selected.size, 2)}/2)
         </button>
       </div>
 
@@ -484,7 +469,7 @@ export default function PipelineRunsPage() {
         <RunsBulkActionBar
           selectionCount={selected.size}
           onExport={bulkExport}
-          onDelete={() => { if (selected.size > 0 && pipelineId) setBulkDeleteOpen(true); }}
+          onCompare={openCompare}
           onClear={() => setSelected(new Set())}
         />
       )}
@@ -505,8 +490,6 @@ export default function PipelineRunsPage() {
           filtered={filtered}
           selected={selected}
           onSelectionChange={setSelected}
-          comparePair={comparePair}
-          onToggleComparePair={toggleComparePair}
           costByRunId={costByRunId}
           pipelineId={pipelineId}
           onNavigate={navigate}

@@ -7,6 +7,7 @@ import type { CursorMode, RemoteCursor, TextSelectionData } from '../hooks/useCu
 import type { GatewayMessage } from '../types/gateway';
 
 import { ChatPanel } from '@connorhoehn/ui-components';
+import { Card, SectionLabel } from '@connorhoehn/ui-components/shared';
 import { CursorModeSelector } from './CursorModeSelector';
 import { CursorCanvas } from './CursorCanvas';
 import { TableCursorGrid } from './TableCursorGrid';
@@ -19,21 +20,12 @@ import { ErrorBoundary } from './ErrorBoundary';
 import { usePresenceContext } from '../contexts/PresenceContext';
 import { useChatContext } from '../contexts/ChatContext';
 
-const sectionCardStyle: React.CSSProperties = {
-  background: 'var(--color-surface)',
-  border: '1px solid var(--color-border)',
-  borderRadius: 8,
-  padding: '1.25rem',
-};
-
-const sectionHeaderStyle: React.CSSProperties = {
-  fontSize: '0.75rem',
-  fontWeight: 600,
-  textTransform: 'uppercase',
-  letterSpacing: '0.05em',
-  color: 'var(--color-neutral)',
-  margin: '0 0 0.75rem 0',
-};
+// The five panels used to be bare <div>s carrying hand-written
+// `React.CSSProperties` objects that re-implemented the surface/border/radius
+// of a card and the uppercase-tracked look of a section label. Both are
+// ui-components primitives (`Card`, `SectionLabel`), so the local copies were
+// dropped -- this is the app's default landing route, and it was the one page
+// still painting its own chrome.
 
 export interface PanelsViewProps {
   connectionState: string;
@@ -90,8 +82,8 @@ export default function PanelsView({
   return (
     <>
       {/* Chat section */}
-      <div style={sectionCardStyle}>
-        <p style={sectionHeaderStyle}>Chat</p>
+      <Card padding="md" className="mb-4">
+        <SectionLabel as="p" className="mb-3">Chat</SectionLabel>
         <ChatPanel
           messages={chatMessages}
           onSend={onChatSend}
@@ -99,11 +91,11 @@ export default function PanelsView({
           onTyping={setTyping}
           typingUsers={typingUsers}
         />
-      </div>
+      </Card>
 
       {/* Cursors section */}
-      <div style={sectionCardStyle}>
-        <p style={sectionHeaderStyle}>Cursors</p>
+      <Card padding="md" className="mb-4">
+        <SectionLabel as="p" className="mb-3">Cursors</SectionLabel>
         <CursorModeSelector activeMode={activeMode} onModeChange={onModeChange} />
         {activeMode === 'freeform' && (
           <CursorCanvas cursors={cursors} localCursor={localCursor} onMouseMove={onFreeformMove} />
@@ -117,20 +109,20 @@ export default function PanelsView({
         {activeMode === 'canvas' && (
           <CanvasCursorBoard cursors={cursors} localCursor={localCursor} onMouseMove={onCanvasMove} />
         )}
-      </div>
+      </Card>
 
       {/* Reactions section */}
-      <div style={sectionCardStyle}>
-        <p style={sectionHeaderStyle}>Reactions</p>
+      <Card padding="md" className="mb-4">
+        <SectionLabel as="p" className="mb-3">Reactions</SectionLabel>
         <ReactionButtons
           onReact={onReact}
           disabled={connectionState !== 'connected'}
         />
-      </div>
+      </Card>
 
       {/* Shared Document (CRDT) section */}
-      <div style={sectionCardStyle}>
-        <p style={sectionHeaderStyle}>Shared Document</p>
+      <Card padding="md" className="mb-4">
+        <SectionLabel as="p" className="mb-3">Shared Document</SectionLabel>
         <SharedTextEditor
           content={crdtContent}
           applyLocalEdit={applyLocalEdit}
@@ -138,7 +130,7 @@ export default function PanelsView({
           hasConflict={hasConflict}
           onDismissConflict={onDismissConflict}
         />
-      </div>
+      </Card>
 
       {/* Activity section */}
       <ErrorBoundary name="ActivityPanel">

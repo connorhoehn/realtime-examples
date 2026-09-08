@@ -10,10 +10,10 @@ import { useMemo, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router';
 
-import { loadPipeline } from './persistence/pipelineStorage';
-import { getRun } from './persistence/runHistory';
+import { useCompareRuns } from './hooks/useCompareRuns';
 import { aggregateCost, formatUsd } from './cost/llmPricing';
 import EmptyState from '../shared/EmptyState';
+import SkeletonCard from '../shared/SkeletonCard';
 import { colors, chipStyle } from '../../constants/styles';
 import type {
   PipelineDefinition,
@@ -892,19 +892,19 @@ function ContextDiffSection({
 function PipelineRunDiffContent({ pipelineId, runIdA, runIdB }: PipelineRunDiffProps) {
   const navigate = useNavigate();
 
-  const def = useMemo(
-    () => loadPipeline(pipelineId),
-    [pipelineId],
-  );
-  const runA = useMemo(
-    () => getRun(pipelineId, runIdA),
-    [pipelineId, runIdA],
-  );
-  const runB = useMemo(
-    () => getRun(pipelineId, runIdB),
-    [pipelineId, runIdB],
-  );
+  // Remote-first with a localStorage fallback -- see hooks/useCompareRuns.ts.
+  // This view used to read localStorage only, so it could never render a
+  // server-stored pipeline.
+  const { loading, def, runA, runB } = useCompareRuns(pipelineId, runIdA, runIdB);
   const modelMap = useMemo(() => modelByNodeIdMap(def), [def]);
+
+  if (loading) {
+    return (
+      <div style={{ padding: 32 }} data-testid="diff-loading">
+        <SkeletonCard />
+      </div>
+    );
+  }
 
   if (!def) {
     return (

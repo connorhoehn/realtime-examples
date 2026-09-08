@@ -844,9 +844,31 @@ export default function PipelinesPage() {
     navigate(`/pipelines/${def.id}`);
   };
 
-  const handleSpawnDemo = () => {
-    const def = createDemoPipeline(userId);
-    void savePipeline(def).then(() => refresh());
+  // "Try the demo pipeline" is a CREATE, and it carried the SAME optimistic-lock
+  // bug `handleSelectTemplate` was fixed for below — plus two more.
+  //
+  //   1. `createDemoPipeline` calls the LOCAL `savePipeline` on its way out
+  //      (persistence/pipelineStorage.ts:455), and that mutates `def.version`
+  //      0 -> 1. The remote save then forwards `expectedVersion: 1` for a row
+  //      the server has never seen (version 0) and is correctly refused with a
+  //      409. So the demo pipeline was NEVER persisted for anyone.
+  //   2. The rejection was unhandled — `void savePipeline(def).then(...)` with
+  //      no `.catch` — so it surfaced as an uncaught "pipeline modified by
+  //      another writer (current version 0)" page error.
+  //   3. It navigated to the editor regardless, which is exactly the "a failed
+  //      create renders as ✓ Saved" behaviour the template path already fixed.
+  //
+  // Verified in the browser from an empty workspace: 409 on the PUT, uncaught
+  // page error, editor opened anyway, and the pipeline gone after a reload.
+  const handleSpawnDemo = async () => {
+    const def: PipelineDefinition = { ...createDemoPipeline(userId), version: 0 };
+    try {
+      await savePipeline(def);
+    } catch (err) {
+      toast(`Could not create the demo pipeline: ${(err as Error).message}`, { type: 'error' });
+      return;
+    }
+    void refresh();
     navigate(`/pipelines/${def.id}`);
   };
 

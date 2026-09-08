@@ -6,17 +6,19 @@
 // Useful for "what changed between this run and that run" debugging — different
 // LLM responses, different durations, different paths through Conditions.
 //
-// Reads both runs from the localStorage runHistory and the definition (for
-// node display names) from pipelineStorage. The page is read-only.
+// Reads the definition and both runs REMOTE-FIRST via `useCompareRuns`, with
+// the localStorage run history as an offline fallback. It used to read only
+// localStorage, which is why Compare landed on "Pipeline not found" for every
+// server-stored pipeline. The page is read-only.
 
 import { useMemo } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router';
 import type { CSSProperties } from 'react';
 
-import { loadPipeline } from './persistence/pipelineStorage';
-import { getRun } from './persistence/runHistory';
+import { useCompareRuns } from './hooks/useCompareRuns';
 import { aggregateCost, formatUsd } from './cost/llmPricing';
 import EmptyState from '../shared/EmptyState';
+import SkeletonCard from '../shared/SkeletonCard';
 import { colors, chipStyle } from '../../constants/styles';
 import type {
   PipelineDefinition,
@@ -448,18 +450,7 @@ export default function PipelineRunComparePage() {
   }>();
   const navigate = useNavigate();
 
-  const def = useMemo(
-    () => (pipelineId ? loadPipeline(pipelineId) : null),
-    [pipelineId],
-  );
-  const runA = useMemo(
-    () => (pipelineId && runIdA ? getRun(pipelineId, runIdA) : null),
-    [pipelineId, runIdA],
-  );
-  const runB = useMemo(
-    () => (pipelineId && runIdB ? getRun(pipelineId, runIdB) : null),
-    [pipelineId, runIdB],
-  );
+  const { loading, def, runA, runB } = useCompareRuns(pipelineId, runIdA, runIdB);
 
   const modelMap = useMemo(() => modelByNodeIdMap(def), [def]);
 
@@ -470,6 +461,16 @@ export default function PipelineRunComparePage() {
 
   if (!pipelineId || !runIdA || !runIdB) {
     return <Navigate to="/pipelines" replace />;
+  }
+
+  // Hold the empty states until the fetch settles — a "not found" flashed at
+  // someone whose data is still in flight is the same lie in a smaller window.
+  if (loading) {
+    return (
+      <div style={{ padding: 32 }} data-testid="run-compare-loading">
+        <SkeletonCard />
+      </div>
+    );
   }
 
   if (!def) {

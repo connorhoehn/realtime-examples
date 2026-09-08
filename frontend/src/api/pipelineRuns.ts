@@ -146,7 +146,20 @@ export async function getPipelineRun(
     const data = (await res.json()) as PipelineRunDetailResponse;
     // Backend uses `runId`; frontend's PipelineRun type uses `id`.
     // Normalize at the boundary so callers see one shape.
-    return { ...(data as unknown as Record<string, unknown>), id: data.runId } as PipelineRun;
+    //
+    // `durationMs` is derived here for the same reason the LIST path derives
+    // it above: the v2 run-detail response carries `startedAt`/`completedAt`
+    // and no duration at all. Without this the run-detail header rendered its
+    // duration as "—" for every finished run, and the run-comparison view
+    // reported "Δ DURATION 0ms" no matter how far apart the two runs were —
+    // both reading as "we measured this and it was nothing" rather than "the
+    // field never arrived". Both confirmed in the browser.
+    const row = data as unknown as Record<string, unknown>;
+    return {
+      ...row,
+      id: data.runId,
+      durationMs: typeof row.durationMs === 'number' ? row.durationMs : deriveDurationMs(row),
+    } as PipelineRun;
   } catch (err) {
     console.error('[pipelineRuns] Failed to fetch run:', err);
     return null;

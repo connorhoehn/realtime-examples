@@ -354,47 +354,30 @@ describe('<PipelineRunsPage/> filter UX', () => {
     createElSpy.mockRestore();
   });
 
-  test('bulk Delete prompts for confirmation and rewrites runHistory on confirm', async () => {
+  // BULK DELETE WAS REMOVED (2026-09-08). The two tests that used to live here
+  // asserted that confirming pruned `listRuns()` and that cancelling did not —
+  // both true, and both beside the point: the runs shown come from
+  // `listPipelineRuns()`, so pruning the localStorage cache deleted nothing a
+  // reload would not restore, behind a dialog reading "This cannot be undone."
+  // The button is gone until a server-side delete endpoint exists.
+  test('no bulk Delete control is offered', async () => {
     const def = createPipeline({ name: 'P', createdBy: 'u' });
     appendRun(def.id, makeRun(def.id, 'keep-1111'));
     appendRun(def.id, makeRun(def.id, 'drop-2222'));
 
     await renderPage(def.id, '?range=all');
 
-    // Pick only the "drop" row.
     fireEvent.click(screen.getByTestId('run-select-drop-2222'));
     expect(screen.getByTestId('runs-bulk-toolbar')).toBeInTheDocument();
-
-    // Opens the ConfirmDialog modal.
-    fireEvent.click(screen.getByTestId('runs-bulk-delete'));
-    // Confirm via the modal button.
-    await act(async () => { fireEvent.click(screen.getByTestId('confirm-dialog-confirm')); });
-
-    // Persistence layer reflects the deletion.
-    const remaining = listRuns(def.id).map((r) => r.id);
-    expect(remaining).toEqual(['keep-1111']);
-
-    // UI updates too.
-    expect(screen.getByText('keep-111')).toBeInTheDocument();
-    expect(screen.queryByText('drop-222')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('runs-bulk-delete')).toBeNull();
   });
 
-  test('bulk Delete is a no-op when the user cancels the confirm prompt', async () => {
-    const def = createPipeline({ name: 'P', createdBy: 'u' });
-    appendRun(def.id, makeRun(def.id, 'a-1111'));
-    appendRun(def.id, makeRun(def.id, 'b-2222'));
-
-    await renderPage(def.id, '?range=all');
-
-    fireEvent.click(screen.getByTestId('runs-select-all'));
-    // Opens the ConfirmDialog modal; cancel it.
-    fireEvent.click(screen.getByTestId('runs-bulk-delete'));
-    fireEvent.click(screen.getByTestId('confirm-dialog-cancel'));
-
-    expect(listRuns(def.id).length).toBe(2);
-  });
-
-  test('Compare picker and bulk-select are independent', async () => {
+  // Compare used to be armed by a SECOND checkbox per row that rendered
+  // `opacity: 0; pointer-events: none` with `tabIndex={-1}`. Nothing a human
+  // could do ever set it, so this button was permanently stuck at "0/2" — the
+  // old test passed because `fireEvent.click` reaches an element the browser
+  // cannot. Compare now runs off the one visible selection.
+  test('Compare arms off the visible selection at exactly two runs', async () => {
     const def = createPipeline({ name: 'P', createdBy: 'u' });
     appendRun(def.id, makeRun(def.id, 'a-1111'));
     appendRun(def.id, makeRun(def.id, 'b-2222'));
@@ -402,21 +385,23 @@ describe('<PipelineRunsPage/> filter UX', () => {
 
     await renderPage(def.id, '?range=all');
 
-    // Bulk-select two rows.
+    const compareBtn = () => screen.getByTestId('run-compare-btn') as HTMLButtonElement;
+    expect(compareBtn().disabled).toBe(true);
+
     fireEvent.click(screen.getByTestId('run-select-a-1111'));
+    expect(compareBtn().disabled).toBe(true);
+    expect(compareBtn().textContent).toMatch(/\(1\/2\)/);
+
     fireEvent.click(screen.getByTestId('run-select-b-2222'));
-    expect(within(screen.getByTestId('runs-bulk-toolbar')).getByText(/2 selected/)).toBeInTheDocument();
+    expect(compareBtn().disabled).toBe(false);
+    expect(compareBtn().textContent).toMatch(/\(2\/2\)/);
 
-    // Compare-pick two different rows.
-    fireEvent.click(screen.getByTestId('run-compare-pick-b-2222'));
-    fireEvent.click(screen.getByTestId('run-compare-pick-c-3333'));
+    // The bulk bar offers the same action, enabled on the same rule.
+    expect((screen.getByTestId('runs-bulk-compare') as HTMLButtonElement).disabled).toBe(false);
 
-    // Compare button enables at exactly 2 picks regardless of bulk-selection.
-    const compareBtn = screen.getByTestId('run-compare-btn') as HTMLButtonElement;
-    expect(compareBtn.disabled).toBe(false);
-    expect(compareBtn.textContent).toMatch(/\(2\/2\)/);
-
-    // Bulk toolbar still shows 2 selected (the two original bulk picks).
-    expect(within(screen.getByTestId('runs-bulk-toolbar')).getByText(/2 selected/)).toBeInTheDocument();
+    // A third selection is ambiguous, so Compare goes back to disabled.
+    fireEvent.click(screen.getByTestId('run-select-c-3333'));
+    expect(compareBtn().disabled).toBe(true);
+    expect((screen.getByTestId('runs-bulk-compare') as HTMLButtonElement).disabled).toBe(true);
   });
 });

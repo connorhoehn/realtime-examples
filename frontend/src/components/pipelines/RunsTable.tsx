@@ -31,8 +31,6 @@ export interface RunsTableProps {
   selected: Set<string>;
   /** Called with the new full selection set after any selection change. */
   onSelectionChange: (next: Set<string>) => void;
-  comparePair: string[];
-  onToggleComparePair: (runId: string) => void;
   costByRunId: Record<string, string>;
   pipelineId: string;
   onNavigate: (path: string) => void;
@@ -43,8 +41,6 @@ export default function RunsTable({
   filtered,
   selected,
   onSelectionChange,
-  comparePair,
-  onToggleComparePair,
   costByRunId,
   pipelineId,
   onNavigate,
@@ -246,16 +242,14 @@ export default function RunsTable({
                   }}
                   aria-label={`Select run ${r.id.slice(0, 8)}`}
                 />
-                {/* Hidden but keyboard-reachable Compare picker. */}
-                <input
-                  type="checkbox"
-                  data-testid={`run-compare-pick-${r.id}`}
-                  checked={comparePair.includes(r.id)}
-                  onChange={() => onToggleComparePair(r.id)}
-                  aria-label={`Pick run ${r.id.slice(0, 8)} for comparison`}
-                  style={{ position: 'absolute', width: 1, height: 1, opacity: 0, pointerEvents: 'none' }}
-                  tabIndex={-1}
-                />
+                {/* There used to be a SECOND checkbox here — the Compare
+                    picker — rendered `opacity: 0; pointer-events: none` with
+                    `tabIndex={-1}`. Its comment claimed it was "hidden but
+                    keyboard-reachable"; it was reachable by nothing, so the
+                    page's "⇄ Compare (0/2)" button could never be armed and
+                    Compare was dead for every human who ever opened this page.
+                    Compare now runs off THIS checkbox, via the bulk action
+                    bar, at exactly two selected runs. */}
               </td>
               <td style={{ ...tableCellStyle, color: colors.textPrimary }}>
                 {relativeTime(r.startedAt)}
