@@ -1066,6 +1066,7 @@ export default function DocumentEditorPage({
   // Insert-diagram moved off the toolbar into the ⋯ menu; the editor that can
   // perform it lives in the canvas pane, so the pane hands the action up.
   const [insertDiagram, setInsertDiagram] = useState<(() => void) | null>(null);
+  const [insertActionItems, setInsertActionItems] = useState<(() => void) | null>(null);
 
   // Optional on purpose — a read-only embed or a component test renders this
   // page with no hangout provider, and the call control degrades to its old
@@ -1680,6 +1681,9 @@ export default function DocumentEditorPage({
                 onSelect: () => setShowWorkItems((v) => !v),
               }]
             : []),
+          ...(insertActionItems
+            ? [{ id: 'insert-action-items', label: 'Insert action items', onSelect: insertActionItems }]
+            : []),
           ...(insertDiagram
             ? [{ id: 'insert-diagram', label: 'Insert diagram', onSelect: insertDiagram }]
             : []),
@@ -1931,6 +1935,10 @@ export default function DocumentEditorPage({
             // (measured: 14 in one real document). The extra arrow makes the
             // function the value instead of the instruction.
             registerInsertDiagram={(fn) => setInsertDiagram(() => fn)}
+            // Same wrapping, same reason as the line above — see the comment
+            // there. A bare `setInsertActionItems` would insert a checklist on
+            // every canvas mount instead of registering the callback.
+            registerInsertActionItems={(fn) => setInsertActionItems(() => fn)}
           />
         )}
 

@@ -1,0 +1,51 @@
+// Registering an insert-macro callback must not RUN it.
+//
+// `setInsertDiagram(fn)` does not store `fn`: React reads a function argument
+// as an updater and calls it. Handing the setter straight to
+// `registerInsertDiagram` therefore meant that registering the callback
+// inserted a diagram — every time the canvas editor mounted. Every new page
+// was born with a drawing canvas in it, and a document reopened often enough
+// collected one per mount; fourteen were measured in one real document. Grep
+// found nothing, because the bug is in the shape of the call, not in a name.
+//
+// A second registrar (action items) is exactly the kind of thing that
+// reintroduces it by copy-paste, so this pins the shape of both.
+
+import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+// `import.meta.url` is an http URL under this vite/jsdom setup for files the
+// dev server owns, so resolve from the project root instead.
+const page = readFileSync(
+  join(process.cwd(), 'src/components/doc-editor/DocumentEditorPage.tsx'),
+  'utf8',
+);
+
+const REGISTRARS = ['registerInsertDiagram', 'registerInsertActionItems'] as const;
+
+describe('insert-macro registrars', () => {
+  it.each(REGISTRARS)('%s wraps its setter rather than passing it', (prop) => {
+    const line = page.split('\n').find((l) => l.includes(`${prop}={`));
+    expect(line, `${prop} is not wired in DocumentEditorPage`).toBeDefined();
+
+    // The safe shape: an arrow that returns the function as a VALUE.
+    expect(line).toMatch(/\(fn\) => set\w+\(\(\) => fn\)/);
+    // The unsafe shape: the setter itself, which React would invoke.
+    expect(line).not.toMatch(/=\{set\w+\}/);
+  });
+
+  it('offers both macros in the menu, each with its own words', () => {
+    // A generic "insert macro" row would make the library own the menu's copy.
+    expect(page).toContain("id: 'insert-diagram', label: 'Insert diagram'");
+    expect(page).toContain("id: 'insert-action-items', label: 'Insert action items'");
+  });
+
+  it('offers each only once a callback has been registered', () => {
+    // The canvas registers on mount and unregisters on teardown, so a menu row
+    // that rendered unconditionally would be dead on a sectioned document.
+    for (const state of ['insertDiagram', 'insertActionItems']) {
+      expect(page).toMatch(new RegExp(`\\.\\.\\.\\(${state}\\s*\\n?\\s*\\?`));
+    }
+  });
+});

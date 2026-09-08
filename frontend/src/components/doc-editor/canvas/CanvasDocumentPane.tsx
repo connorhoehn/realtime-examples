@@ -147,6 +147,15 @@ export interface CanvasDocumentPaneProps {
    */
   registerInsertDiagram?: (fn: (() => void) | null) => void;
   /**
+   * Same contract as `registerInsertDiagram`, for the action-items macro.
+   *
+   * Separate rather than one generic "register insert macro" registrar: the
+   * host puts each in its own menu row with its own words, and a registry
+   * keyed by macro name would make the menu's copy come from the library
+   * instead of from the page that owns the menu.
+   */
+  registerInsertActionItems?: (fn: (() => void) | null) => void;
+  /**
    * Puts a picture on the page: takes the file, returns the URL to point at.
    *
    * The pane owns WHEN an image is inserted — a toolbar click, a paste, a
@@ -271,6 +280,7 @@ export default function CanvasDocumentPane({
   gutterLead,
   showOutline,
   registerInsertDiagram,
+  registerInsertActionItems,
   uploadImage,
   onImageError,
 }: CanvasDocumentPaneProps) {
@@ -543,6 +553,25 @@ export default function CanvasDocumentPane({
     registerInsertDiagram?.(handleInsertDiagram);
     return () => registerInsertDiagram?.(null);
   }, [registerInsertDiagram, handleInsertDiagram]);
+
+  /**
+   * Puts a checklist on the page.
+   *
+   * Until this existed an `action-items` macro could only appear by someone
+   * hand-typing its YAML fence — the renderer shipped with no way to create
+   * what it renders. Same `isEditorLive` guard and the same reason: a click
+   * can land during the teardown that navigating away triggers, and
+   * `editor.chain()` dereferences a view that is already gone.
+   */
+  const handleInsertActionItems = useCallback(() => {
+    if (!isEditorLive(editor)) return;
+    editor.chain().focus().insertActionItems().run();
+  }, [editor]);
+
+  useEffect(() => {
+    registerInsertActionItems?.(handleInsertActionItems);
+    return () => registerInsertActionItems?.(null);
+  }, [registerInsertActionItems, handleInsertActionItems]);
 
   // -------------------------------------------------------------------------
   // Pictures
