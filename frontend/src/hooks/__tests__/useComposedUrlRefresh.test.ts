@@ -284,3 +284,83 @@ describe('useComposedUrlRefresh — periodic timer', () => {
     }
   });
 });
+
+// ── refusals, and cross-selection bleed ───────────────────────────────────────
+//
+// Two things a "watch it later" viewer can hit that used to be reported as
+// something else entirely.
+
+describe('useComposedUrlRefresh — a refusal is an answer', () => {
+  it('reports 404 as accessDenied, not as a failure to reach the service', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({ error: 'recording not found' }, 404));
+
+    const { result } = renderHook(() =>
+      useComposedUrlRefresh({ recordingId: 'rec-1', idToken: 'tok' }),
+    );
+
+    await waitFor(() => expect(result.current.isRefreshing).toBe(false));
+    expect(result.current.accessDenied).toBe(true);
+  });
+
+  it('reports 403 the same way — both mean "not yours to play"', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({ error: 'forbidden' }, 403));
+
+    const { result } = renderHook(() =>
+      useComposedUrlRefresh({ recordingId: 'rec-1', idToken: 'tok' }),
+    );
+
+    await waitFor(() => expect(result.current.isRefreshing).toBe(false));
+    expect(result.current.accessDenied).toBe(true);
+  });
+
+  it('does NOT set accessDenied for a 500 or a transport failure', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({ error: 'boom' }, 500));
+
+    const { result } = renderHook(() =>
+      useComposedUrlRefresh({ recordingId: 'rec-1', idToken: 'tok' }),
+    );
+
+    await waitFor(() => expect(result.current.isRefreshing).toBe(false));
+    expect(result.current.accessDenied).toBe(false);
+    expect(result.current.refreshError).toMatch(/500/);
+  });
+});
+
+describe('useComposedUrlRefresh — selection changes', () => {
+  it('never carries one recording’s URL onto the next one', async () => {
+    // rec-1 resolves; rec-2's token call is refused. Keeping the last
+    // known-good URL is right WITHIN a recording (a blank <video> is worse
+    // than a stale src) and wrong across a selection change: mediaState
+    // resets to 'playable' on the same tick, so the page rendered rec-1's
+    // video, autoplaying, under rec-2's title.
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(jsonResponse({ composedUrl: 'https://lvs.example/rec-1.mp4' }))
+      .mockResolvedValueOnce(jsonResponse({ error: 'recording not found' }, 404));
+
+    const { result, rerender } = renderHook(
+      ({ id }: { id: string }) => useComposedUrlRefresh({ recordingId: id, idToken: 'tok' }),
+      { initialProps: { id: 'rec-1' } },
+    );
+    await waitFor(() => expect(result.current.resolvedUrl).toBe('https://lvs.example/rec-1.mp4'));
+
+    rerender({ id: 'rec-2' });
+    await waitFor(() => expect(result.current.accessDenied).toBe(true));
+    expect(result.current.resolvedUrl).toBeNull();
+  });
+
+  it('clears a stale accessDenied when the next recording resolves', async () => {
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(jsonResponse({ error: 'recording not found' }, 404))
+      .mockResolvedValueOnce(jsonResponse({ composedUrl: 'https://lvs.example/rec-2.mp4' }));
+
+    const { result, rerender } = renderHook(
+      ({ id }: { id: string }) => useComposedUrlRefresh({ recordingId: id, idToken: 'tok' }),
+      { initialProps: { id: 'rec-1' } },
+    );
+    await waitFor(() => expect(result.current.accessDenied).toBe(true));
+
+    rerender({ id: 'rec-2' });
+    await waitFor(() => expect(result.current.resolvedUrl).toBe('https://lvs.example/rec-2.mp4'));
+    expect(result.current.accessDenied).toBe(false);
+  });
+});

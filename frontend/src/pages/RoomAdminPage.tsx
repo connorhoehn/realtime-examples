@@ -304,7 +304,14 @@ export function RoomAdminPage() {
           back={{ label: 'All rooms', to: '/rooms' }}
           actions={
             <Link
-              to={`/recordings?room=${encodeURIComponent(room.slug)}`}
+              // Canonical path, NOT the legacy `/recordings?room=…`.
+              // App.tsx answers `/recordings` with
+              // `<Navigate to="/social/recordings" replace />`, and a
+              // string `to` carries no search — so this link, the only one
+              // in the app that offers the room filter, arrived at the
+              // account-wide "Past Calls" list with `?room=` silently
+              // dropped. The filter was unreachable from the UI.
+              to={`/social/recordings?room=${encodeURIComponent(room.slug)}`}
               className="text-sm text-accent-fg hover:underline"
             >
               View recordings

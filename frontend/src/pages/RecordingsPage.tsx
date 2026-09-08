@@ -93,6 +93,12 @@ function deriveDmParticipantIds(lobbyName: string): string[] {
     .filter((s) => s.length > 0);
 }
 
+/** Sortable start instant; 0 when the row has none we can read. */
+function startedAtMs(r: RecordingSummary): number {
+  const t = Date.parse(r.startedAt ?? '');
+  return Number.isFinite(t) ? t : 0;
+}
+
 /** `m:ss` above a minute, `Ns` below — matches the player's own timeline. */
 function formatDuration(totalSec: number): string {
   const s = Math.max(0, Math.round(totalSec));
@@ -162,11 +168,32 @@ export function RecordingsPage() {
     return () => { cancelled = true; };
   }, [idToken, roomSlug, listReloadTick]);
 
-  // Auto-select the route's recordingId, else first item.
+  // Newest first, always.
+  //
+  // The user-scoped list arrives ordered (a DDB Query with
+  // ScanIndexForward: false on the fan-out index). The room-scoped one does
+  // NOT: `listByLobbyName` is a Scan with a lobbyName filter, and its own
+  // docblock says results come back "in whatever order DDB Scan yields —
+  // callers that need recency-ordering should sort client-side". Nobody was
+  // sorting. So the one view built for the question "I missed the broadcast,
+  // where is it?" put the answer in an arbitrary position, and — because
+  // selection defaults to `items[0]` — opened an arbitrary recording.
+  //
+  // Sorting here rather than only in `listShape` so the list, the default
+  // selection and the row order can never disagree.
+  const ordered = useMemo(
+    // A row with no parseable startedAt sorts to the bottom rather than
+    // poisoning the comparator with NaN, which in V8 leaves the array in an
+    // arbitrary order — the exact failure this sort exists to remove.
+    () => [...items].sort((a, b) => startedAtMs(b) - startedAtMs(a)),
+    [items],
+  );
+
+  // Auto-select the route's recordingId, else the most recent item.
   const selectedId = useMemo(() => {
     if (routeRecordingId) return routeRecordingId;
-    return items[0]?.recordingId ?? null;
-  }, [routeRecordingId, items]);
+    return ordered[0]?.recordingId ?? null;
+  }, [routeRecordingId, ordered]);
 
   const transcript = useTranscript(selectedId, idToken);
 
@@ -251,8 +278,8 @@ export function RecordingsPage() {
   const [deepLinked, setDeepLinked] = useState<RecordingSummary | null>(null);
   const [deepLinkError, setDeepLinkError] = useState<string | null>(null);
   const inList = useMemo(
-    () => items.some((r) => r.recordingId === routeRecordingId),
-    [items, routeRecordingId],
+    () => ordered.some((r) => r.recordingId === routeRecordingId),
+    [ordered, routeRecordingId],
   );
   useEffect(() => {
     // Only once the list has settled, so a normal selection doesn't fire a
@@ -280,8 +307,8 @@ export function RecordingsPage() {
   }, [idToken, routeRecordingId, isLoading, inList]);
 
   const selected = useMemo(
-    () => items.find((r) => r.recordingId === selectedId) ?? deepLinked,
-    [items, selectedId, deepLinked],
+    () => ordered.find((r) => r.recordingId === selectedId) ?? deepLinked,
+    [ordered, selectedId, deepLinked],
   );
   // Captured in-call reactions, offset-mapped for replay over the player.
   const playbackReactions = usePlaybackReactions(selected, idToken);
@@ -306,6 +333,7 @@ export function RecordingsPage() {
     notePlaybackFailure,
     isRetryingPlayback,
     playbackFailed,
+    accessDenied,
   } = useComposedUrlRefresh({
     recordingId: selected?.recordingId ?? null,
     idToken,
@@ -313,7 +341,14 @@ export function RecordingsPage() {
 
   // Prefer the freshly resolved URL; fall back to the list row's stored
   // composedUrl only while the first resolution is in flight.
-  const activePlaybackUrl = refreshedComposedUrl ?? selected?.composedUrl ?? null;
+  //
+  // Never when the server REFUSED. The room-scoped list carries
+  // `composedUrl` on every row it returns, so falling back on a 404 would
+  // hand the player a stored URL for a recording the API had just declined
+  // to mint a token for — reaching around the gate rather than reporting it.
+  const activePlaybackUrl = accessDenied
+    ? null
+    : refreshedComposedUrl ?? selected?.composedUrl ?? null;
 
   // A <video> error is no longer proof of anything permanent. LVS composes
   // in the background, so there is a real window where the file has not
@@ -329,18 +364,35 @@ export function RecordingsPage() {
   // What the media area should show. `playable` earns the player; the other
   // states earn an explanation. While a retry is pending we say "still
   // processing" rather than "broken", because that is what it usually is.
-  const shownMediaState = playbackFailed
+  const shownMediaState = accessDenied
+    ? 'unavailable'
+    : playbackFailed
     ? 'unavailable'
     : isRetryingPlayback
       ? 'processing'
       : mediaState;
   const showPlayer = shownMediaState === 'playable' && activePlaybackUrl;
 
+  // Selecting a row must not change what the list is showing.
+  //
+  // Two things were wrong here. The path was the PRE-consolidation
+  // `/recordings/:id`, which App.tsx serves with a redirect to
+  // `/social/recordings/:id` — a working but pointless extra hop. And
+  // neither the old path nor the redirect carried the query string, so
+  // clicking any row in `/social/recordings?room=lounge` dropped `?room=`:
+  // the header reverted from "Recordings · #lounge" to "Past Calls" and the
+  // list silently refetched as the caller's own recordings. The one view
+  // built for "I missed the broadcast in this room" could not survive a
+  // single click.
+  const search = searchParams.toString();
   const onSelect = useCallback(
     (id: string) => {
-      navigate(`/recordings/${id}`, { replace: false });
+      navigate(
+        { pathname: `/social/recordings/${id}`, search: search ? `?${search}` : '' },
+        { replace: false },
+      );
     },
-    [navigate],
+    [navigate, search],
   );
 
   // Reset the player-reported duration whenever the selection changes, so
@@ -409,7 +461,7 @@ export function RecordingsPage() {
 
   const listShape: RecordingListItem[] = useMemo(() => {
     const seen = new Map<string, RecordingSummary>();
-    for (const r of items) seen.set(r.recordingId, r);
+    for (const r of ordered) seen.set(r.recordingId, r);
     return Array.from(seen.values()).map((r) => ({
       id: r.recordingId,
       startIso: r.startedAt,
@@ -420,7 +472,7 @@ export function RecordingsPage() {
       participantCount: r.participantCount,
     }));
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [items]);
+  }, [ordered]);
 
   // Sticky user preference for transcribing future calls. Read+write
   // through localStorage so the toggle survives reloads without a new
@@ -461,7 +513,7 @@ export function RecordingsPage() {
               </label>
               {roomSlug && (
                 <Link
-                  to="/recordings"
+                  to="/social/recordings"
                   className="text-sm text-accent-fg hover:underline"
                 >
                   Clear filter
@@ -506,18 +558,37 @@ export function RecordingsPage() {
             emptyState={
               listError ? (
                 <span className="text-[var(--color-danger)]">Recordings unavailable — use Retry above.</span>
+              ) : roomSlug ? (
+                // NOT "end a call and check back": a call in a ROOM is
+                // recorded only when that room has recording switched on, and
+                // rooms are created with it off (HangoutRoomRepository
+                // `settings.recordingEnabled`, defaulted false; the toggle is
+                // on RoomAdminPage). Someone who had just ended several calls
+                // in such a room was told to go and do the thing they had
+                // already done, with nothing to show for it either time — the
+                // same false promise as telling a viewer to keep waiting for a
+                // broadcast that has finished.
+                <span data-testid="recordings-empty-room">
+                  Nothing has been recorded in #{roomSlug}. A call in a room is
+                  only recorded when the room has recording switched on, and
+                  rooms start with it off — a room admin can turn it on under
+                  Manage&nbsp;#{roomSlug}.
+                </span>
               ) : (
-                // NOT "end a call and check back": a call is recorded only
-                // when its room has recording switched on, and rooms default
-                // to off. Someone who had just ended several calls in such a
-                // room was told to go and do the thing they had already done,
-                // with nothing to show for it either time — the same false
-                // promise as telling a viewer to keep waiting for a broadcast
-                // that has finished.
-                <span>
-                  No recordings yet. A call is only recorded when its room has
-                  recording switched on — you can turn it on in the room&rsquo;s
-                  settings.
+                // The room rule is NOT the universal rule, and stating it as
+                // one sent people to check a setting that had nothing to do
+                // with their empty list. DM and ad-hoc calls default to
+                // recording ON (platform-api routes/videoSessions.ts, which
+                // only forwards `recordingEnabled` for room joins), so an
+                // empty Past Calls list for someone whose calls were all DMs
+                // means something else entirely — most often that they have
+                // not been in a recorded call, or that this list is scoped to
+                // calls they personally attended.
+                <span data-testid="recordings-empty-all">
+                  No recordings yet. This list only holds calls you were in.
+                  DMs and ad-hoc calls are recorded by default; a call in a
+                  room is recorded only when that room has recording switched
+                  on, which rooms start without.
                 </span>
               )
             }
@@ -555,6 +626,10 @@ export function RecordingsPage() {
                     // Only a spent retry budget counts as a failure. Anything
                     // short of that is still "give it a moment".
                     playbackFailed={playbackFailed}
+                    // Checked before requestError inside the notice: a 404
+                    // is an answer, and offering Retry under it would be a
+                    // button that can only produce the same 404.
+                    accessDenied={accessDenied}
                     requestError={urlRefreshError}
                     onRetry={triggerUrlRefresh}
                     isRetrying={isUrlRefreshing}
@@ -707,7 +782,18 @@ export function RecordingsPage() {
               {/* The summary carries its own status. When the transcript
                   is ready the two are independent: a failed summary paints
                   THIS panel red and leaves the transcript panel below
-                  completely normal, because the transcript is fine. */}
+                  completely normal, because the transcript is fine.
+
+                  Both panels are suppressed entirely when the server refused
+                  the recording. The transcript route answers 404 for the
+                  same reason playback-token does — you were not in that call
+                  — and `useTranscript` maps 404 to 'idle', which the panel
+                  renders as "Transcription was not enabled for this
+                  recording." That is a confident claim about a recording we
+                  were not allowed to look at, and it may well be false. The
+                  notice above has already said the true thing. */}
+              {!accessDenied && (
+              <>
               <SummaryPanel
                 status={summaryStatus}
                 markdown={transcript.summaryFailed ? null : transcript.summaryMarkdown}
@@ -720,7 +806,16 @@ export function RecordingsPage() {
                 idleState={
                   transcript.status === 'ready'
                     ? 'No summary was generated for this recording. The transcript below is the complete record.'
-                    : undefined
+                    // Transcript 'idle' is the 404 — nothing was ever
+                    // transcribed. The library default here ("No summary
+                    // generated for this recording.") reads as a second,
+                    // independent thing that failed, when in fact the
+                    // summary is a job over a transcript that does not
+                    // exist. One cause, said once; the panel below carries
+                    // the actionable half.
+                    : transcript.status === 'idle'
+                      ? 'A summary is written from the transcript, and this call was not transcribed — so there is nothing to summarise.'
+                      : undefined
                 }
               />
               {/* Deliberately reads only `transcript.*`. Whatever the
@@ -732,7 +827,25 @@ export function RecordingsPage() {
                 currentTimeMs={currentTimeMs}
                 errorMessage={transcript.errorMessage ?? undefined}
                 pendingMessage={transcriptPendingMessage}
+                // 'idle' is the 404: no transcript was ever requested for
+                // this call. The library's own wording ("Transcription was
+                // not enabled for this recording.") is accurate and leaves
+                // the reader nowhere — transcription is opt-in, off by
+                // default, and the switch is a checkbox at the top of THIS
+                // page. Say which, and say that it cannot be applied
+                // backwards: there is no re-transcribe endpoint (the
+                // recordings router has no such route), so a call that
+                // happened without it is finished.
+                idleState={
+                  'Transcription was not requested for this call, so there is '
+                  + 'nothing to show. It is off by default — tick “Transcribe '
+                  + 'future calls” above and calls you start after that are '
+                  + 'transcribed. It cannot be applied to a call that has '
+                  + 'already happened.'
+                }
               />
+              </>
+              )}
             </>
           ) : (
             <div className="flex-1 flex items-center justify-center text-[var(--color-text-secondary)] text-sm">

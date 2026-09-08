@@ -116,6 +116,38 @@ export interface UseComposedUrlRefreshResult {
    * a file, handed over its URL, retried, and it still would not play.
    */
   playbackFailed: boolean;
+  /**
+   * The server answered 404/403: this recording is not ours to play.
+   *
+   * Distinct from `refreshError`, which is "we could not get an answer".
+   * This IS the answer, it is final, and a Retry button under it would be
+   * a button that cannot work. Reachable in normal use: the room-scoped
+   * list (`?room=<slug>`) is authorized by room MEMBERSHIP, while every
+   * id-addressed route below it is authorized by PARTICIPATION — so a room
+   * member who missed the call can list the recording and cannot open it.
+   */
+  accessDenied: boolean;
+}
+
+/**
+ * A playback-token request the server answered — and refused.
+ *
+ * The status matters, because 404/403 is not the same news as "the request
+ * blew up". platform-api answers 404 for BOTH "no such recording" and "you
+ * were not in that call" (deliberately — see `recording:read` in
+ * lib/authorize.ts, which uses 404 so the response cannot confirm that a
+ * recording between two named people exists). Either way the answer will
+ * not change by asking again, and reporting it as "couldn't reach the
+ * recording service" is a lie about a service that answered immediately
+ * and correctly.
+ */
+export class PlaybackTokenHttpError extends Error {
+  readonly status: number;
+  constructor(status: number) {
+    super(`playback-token: HTTP ${status}`);
+    this.name = 'PlaybackTokenHttpError';
+    this.status = status;
+  }
 }
 
 async function fetchPlaybackToken(
@@ -133,7 +165,7 @@ async function fetchPlaybackToken(
       body: JSON.stringify({}),
     },
   );
-  if (!res.ok) throw new Error(`playback-token: HTTP ${res.status}`);
+  if (!res.ok) throw new PlaybackTokenHttpError(res.status);
   const body = (await res.json()) as Record<string, unknown>;
   const composedUrl = typeof body.composedUrl === 'string' ? body.composedUrl : null;
   const playlistUrl = typeof body.playlistUrl === 'string' ? body.playlistUrl : null;
@@ -163,6 +195,7 @@ export function useComposedUrlRefresh({
   const [resolvedUrl, setResolvedUrl] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [refreshError, setRefreshError] = useState<string | null>(null);
+  const [accessDenied, setAccessDenied] = useState(false);
   const [mediaState, setMediaState] = useState<RecordingMediaState>('playable');
   const [composeStatus, setComposeStatus] = useState<ComposeStatus | undefined>();
   const [expiresAt, setExpiresAt] = useState<string | null>(null);
@@ -199,6 +232,7 @@ export function useComposedUrlRefresh({
     if (!recordingId || !idToken) {
       setResolvedUrl(null);
       setRefreshError(null);
+      setAccessDenied(false);
       return;
     }
 
@@ -213,13 +247,27 @@ export function useComposedUrlRefresh({
         setComposeStatus(data.composeStatus);
         setExpiresAt(data.expiresAt);
         setRefreshError(null);
+        setAccessDenied(false);
       })
       .catch((err: unknown) => {
         if (cancelled) return;
+        // 404/403 is an ANSWER, not a failure to get one. Report it on its
+        // own field so the UI can say what it means instead of blaming the
+        // network for a service that replied instantly.
+        const denied =
+          err instanceof PlaybackTokenHttpError &&
+          (err.status === 404 || err.status === 403);
+        setAccessDenied(denied);
+        // `refreshError` still carries the raw message — callers that only
+        // know about it are no worse off than before. Anything that renders
+        // must check `accessDenied` FIRST.
         setRefreshError(err instanceof Error ? err.message : String(err));
         // Do not clear resolvedUrl on error — keep the last known-good URL
         // in place so the <video> element continues to try its last src
         // rather than switching to null (which causes a blank screen).
+        // (Only within ONE recording: the reset effect below drops it on a
+        // selection change, so a refused recording can never inherit the
+        // previous one's video.)
       })
       .finally(() => {
         if (!cancelled) setIsRefreshing(false);
@@ -233,11 +281,20 @@ export function useComposedUrlRefresh({
   // A new selection is a fresh budget. Without this reset a recording
   // selected after a broken one would inherit its exhausted retry count and
   // be declared unplayable before it was ever tried.
+  //
+  // `resolvedUrl` is cleared here for the opposite reason. Holding the last
+  // known-good URL through a FAILED refresh is deliberate (a blank <video>
+  // is worse than a stale src), but holding it across a SELECTION change was
+  // not: `mediaState` resets to 'playable' on the same tick, so a recording
+  // whose playback-token call failed rendered the PREVIOUS recording's video
+  // under its own title, autoplaying, with nothing on screen saying so.
   useEffect(() => {
     setProcessingPolls(0);
     setPlaybackAttempts(0);
     setMediaState('playable');
     setComposeStatus(undefined);
+    setResolvedUrl(null);
+    setAccessDenied(false);
   }, [recordingId]);
 
   // Periodic refresh timer. Resets whenever recordingId/idToken/interval changes.
@@ -291,5 +348,6 @@ export function useComposedUrlRefresh({
     notePlaybackFailure,
     isRetryingPlayback,
     playbackFailed,
+    accessDenied,
   };
 }

@@ -52,6 +52,14 @@ export interface RecordingMediaNoticeProps {
   playbackFailed?: boolean;
   /** Surfaced verbatim when the playback-token request itself failed. */
   requestError?: string | null;
+  /**
+   * The service answered 404/403. That is a settled answer, not a fault:
+   * either the recording is gone, or the viewer was not in that call. It
+   * has to come BEFORE `requestError`, which would otherwise report a
+   * service that replied instantly as one we "couldn't reach", under a
+   * Try again button that can only produce the same 404.
+   */
+  accessDenied?: boolean;
   onRetry?: () => void;
   isRetrying?: boolean;
 }
@@ -65,9 +73,27 @@ export function RecordingMediaNotice({
   composeStatus,
   playbackFailed,
   requestError,
+  accessDenied,
   onRetry,
   isRetrying,
 }: RecordingMediaNoticeProps) {
+  // Answered, and refused. No retry: the answer is the same every time.
+  if (accessDenied) {
+    return (
+      <EmptyState
+        testId="recording-media-forbidden"
+        icon="🔒"
+        title="This recording isn't yours to play"
+        description={
+          'The service answered, and the answer was no. Either this '
+          + 'recording has been deleted, or you were not in the call it came '
+          + "from — playback is limited to the people who were there. "
+          + 'Someone who was in the call can share what came out of it.'
+        }
+      />
+    );
+  }
+
   // A request that never returned a state at all. Distinct from the states
   // below: we don't know what this recording holds, because we couldn't ask.
   if (requestError) {

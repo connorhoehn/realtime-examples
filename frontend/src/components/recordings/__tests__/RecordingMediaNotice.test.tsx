@@ -83,6 +83,29 @@ describe('RecordingMediaNotice', () => {
     expect(screen.queryByTestId('recording-media-none')).not.toBeInTheDocument();
   });
 
+  // A 404/403 is the service ANSWERING. The room-scoped list is authorized by
+  // room membership while every id-addressed route under it is authorized by
+  // participation, so a room member who missed the call can reach a recording
+  // they cannot open — and used to be told the recording service was
+  // unreachable, under a Try again button that could only produce the same
+  // 404.
+  it('a refusal is an answer, not an unreachable service', () => {
+    const onRetry = vi.fn();
+    render(
+      <RecordingMediaNotice
+        mediaState="unavailable"
+        accessDenied
+        requestError="playback-token: HTTP 404"
+        onRetry={onRetry}
+      />,
+    );
+    expect(screen.getByTestId('recording-media-forbidden')).toBeInTheDocument();
+    expect(screen.queryByTestId('recording-media-request-error')).not.toBeInTheDocument();
+    expect(screen.queryByText(/couldn't reach/i)).not.toBeInTheDocument();
+    // No retry: the answer does not change by asking again.
+    expect(screen.queryByRole('button', { name: /try again/i })).not.toBeInTheDocument();
+  });
+
   it('treats degraded as composed, not as a failure', () => {
     // The label came from grading output against wall-clock while the
     // pipeline deliberately drops dead air, so any call where someone left
