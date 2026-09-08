@@ -128,6 +128,18 @@ export interface HangoutDomainValue {
    * openHangout alone.
    */
   joinRoomBySlug: (slug: string) => void;
+  /**
+   * End the current call, for real.
+   *
+   * Distinct from closing the overlay, which only hides it and leaves the
+   * call running — the LVS channel keeps publishing and the room stays
+   * watchable. Until this existed, the only control bound to a real teardown
+   * lived inside the call chrome, so someone who started a broadcast from a
+   * room's "Go live" button had nowhere to stop it from.
+   *
+   * Safe to call when there is no session: the overlay ignores the signal.
+   */
+  endSession: () => void;
   /** "What session am I in, right now?" — see contexts/activeSession.ts.
    *  Pure derivation over the state above; pages read it instead of
    *  keeping their own call booleans. */
@@ -201,6 +213,12 @@ interface HangoutInternalValue {
   closeHangout: () => void;
   openHangout: OpenHangout;
   /**
+   * Bumped when something outside the call chrome asks to END the session.
+   * Travels through this internal context for the same reason the phase
+   * setter does: the overlay renders in a sibling component.
+   */
+  endSignal: number;
+  /**
    * The overlay reports its own phase here. It renders in a sibling
    * component, so the setter travels through this internal context rather
    * than the public value — no consumer outside the overlay should be able
@@ -246,6 +264,13 @@ export function HangoutDomainProvider({ children }: { children: ReactNode }) {
     () => setHangout(prev => ({ ...prev, open: false })),
     [],
   );
+
+  // A monotonic request counter, not a state flag: the parent is asking for an
+  // action, and the same request can legitimately be made twice. The overlay
+  // watches it and runs its own endCall(), which is the only thing that
+  // actually releases the LVS channel — closeHangout above does not.
+  const [endSignal, setEndSignal] = useState(0);
+  const endSession = useCallback(() => setEndSignal((n) => n + 1), []);
 
   // /rooms → "Join" deep-link: when the URL carries `?joinRoom=<slug>`,
   // resolve a participant session and open the hangout overlay. The
@@ -825,6 +850,7 @@ export function HangoutDomainProvider({ children }: { children: ReactNode }) {
     callUser,
     callUsers,
     joinRoomBySlug,
+    endSession,
     activeSession,
     dockTargets: dockTargetList,
     registerDockTarget,
@@ -842,6 +868,7 @@ export function HangoutDomainProvider({ children }: { children: ReactNode }) {
     callUser,
     callUsers,
     joinRoomBySlug,
+    endSession,
     activeSession,
     dockTargetList,
     registerDockTarget,
@@ -850,8 +877,8 @@ export function HangoutDomainProvider({ children }: { children: ReactNode }) {
   ]);
 
   const internal = useMemo<HangoutInternalValue>(
-    () => ({ hangout, closeHangout, openHangout, reportSessionPhase: setRelayedPhase }),
-    [hangout, closeHangout, openHangout],
+    () => ({ hangout, closeHangout, openHangout, endSignal, reportSessionPhase: setRelayedPhase }),
+    [hangout, closeHangout, openHangout, endSignal],
   );
 
   return (
@@ -878,7 +905,7 @@ export function HangoutDomainProvider({ children }: { children: ReactNode }) {
 export function HangoutDomainOverlays() {
   const internal = useContext(HangoutInternalContext);
   if (!internal) throw new Error('HangoutDomainOverlays must be used within <HangoutDomainProvider>');
-  const { hangout, closeHangout, openHangout, reportSessionPhase } = internal;
+  const { hangout, closeHangout, openHangout, endSignal, reportSessionPhase } = internal;
   // The dock registry lives on the public bridge (pages register into it);
   // the overlay is its only consumer, since it owns the widget.
   const { dockTargets, activeDockId, dockTo } = useHangoutDomain();
@@ -936,6 +963,7 @@ export function HangoutDomainOverlays() {
       <HangoutOverlay
         open={hangout.open}
         onClose={closeHangout}
+        endSignal={endSignal}
         onPhaseChange={reportSessionPhase}
         dockTargets={dockTargets.map((t) => ({ id: t.id, label: t.label }))}
         activeDockId={activeDockId}

@@ -2273,6 +2273,20 @@ function HangoutSessionBody({
 export interface HangoutOverlayProps {
   open: boolean;
   onClose: () => void;
+  /**
+   * Bump to end the session from outside the overlay.
+   *
+   * `onClose` is not that: it sets `open: false`, which hides the overlay and
+   * leaves the call running — the LVS channel keeps publishing and the room
+   * stays watchable. Ending is `endCall()`, and until now the only control
+   * bound to it lived inside this overlay, so a broadcaster who started from
+   * the room's "Go live" button had to find the call chrome to stop.
+   *
+   * A counter rather than a callback because the parent is asking for an
+   * action, not passing state, and a monotonic bump is unambiguous when the
+   * same request can be made twice.
+   */
+  endSignal?: number;
   sendMessage: (msg: Record<string, unknown>) => void;
   /** Gateway message-bus registrar — used to listen for decline events
    * routed back from the callee so the caller's overlay can close
@@ -2349,6 +2363,7 @@ export interface HangoutOverlayProps {
 export function HangoutOverlay({
   open,
   onClose,
+  endSignal,
   sendMessage,
   onMessage,
   lobbyName = GLOBAL_HANGOUT_ID,
@@ -2464,6 +2479,19 @@ export function HangoutOverlay({
       void endCall();
     }
   }, [open, outerPhase, endCall]);
+
+  // Someone outside the overlay asked to end the call — the room's "Go live"
+  // control, which is where the broadcaster started and therefore where they
+  // look to stop. Skips the first render so mounting with a non-zero signal
+  // (a remount mid-session) does not immediately hang up.
+  const endSignalSeen = useRef<number | undefined>(endSignal);
+  useEffect(() => {
+    if (endSignal === undefined || endSignal === endSignalSeen.current) return;
+    endSignalSeen.current = endSignal;
+    console.info('[HangoutOverlay] external end requested — tearing down');
+    void endCall();
+    onClose();
+  }, [endSignal, endCall, onClose]);
 
   // User clicked Rejoin from the in-session failed-state banner
   // (hub#1239). Tear down the dead PCs via endCall — the auto-effect
