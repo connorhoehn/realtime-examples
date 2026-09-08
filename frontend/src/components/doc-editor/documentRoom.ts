@@ -63,9 +63,10 @@ export function effectiveRoomLobby(
  *     afterwards could not repair it: `roomLobbyFromShareTarget` sees a
  *     remembered lobby and declines. The document was permanently homed in a
  *     dead call.
- *   * `roomLabelFromLobby` strips only the `room:` prefix, so the panel header
- *     rendered `#dm:alice:bob` — raw user ids where a room name belongs, which
- *     is the leak this page refuses everywhere else.
+ *   * The label function stripped only the `room:` prefix and passed anything
+ *     else through, so the panel header rendered `#dm:alice:bob` — raw user ids
+ *     where a room name belongs, which is the leak this page refuses
+ *     everywhere else. `roomSlugFromLobby` now answers null for those.
  *
  * A room lobby is durable, addressable and named, which is what makes it worth
  * remembering. Nothing else here is.
@@ -79,12 +80,82 @@ export function roomLobbyToRemember(
 }
 
 /**
- * A room's name for a label. A remembered room carries only the lobby, and
- * `room:` is the prefix, not part of what anyone calls the room.
+ * The room's slug, or null when the lobby is not a room at all.
+ *
+ * Deliberately null rather than the lobby itself for a call lobby. The old
+ * version returned an unrecognised lobby unchanged, which is how `dm:alice:bob`
+ * reached the panel heading as `#dm:alice:bob` — raw user ids where a room name
+ * belongs. Every caller here wants a NAME, and a call lobby has none; "no name"
+ * is the honest answer and the heading falls back to "Conversation".
  */
-export function roomLabelFromLobby(lobby: string | null | undefined): string | null {
+export function roomSlugFromLobby(lobby: string | null | undefined): string | null {
+  if (!lobby || !lobby.startsWith(ROOM_PREFIX)) return null;
+  return lobby.slice(ROOM_PREFIX.length) || null;
+}
+
+/** What the page can consult to put a name to a lobby. */
+export interface RoomNamingSources {
+  /** The lobby the panel's channel was derived from — the one to NAME. */
+  lobby: string | null;
+  /** The lobby the reader is sitting in right now, if any. */
+  sessionLobby: string | null;
+  /** What the live session calls its room. Only a ROOM session has these. */
+  sessionRoomName?: string | null;
+  sessionRoomSlug?: string | null;
+  /**
+   * Every room this user can see, live. `UpdateRoomInput` has no `slug`, so a
+   * rename never moves the channel — but it does move the name, and this is
+   * the only source that hears about it.
+   */
+  rooms?: ReadonlyArray<{ slug?: string | null; name?: string | null }>;
+}
+
+/**
+ * The name to show for the conversation the document is actually pointed at.
+ *
+ * ## Why this is one function and not two expressions
+ *
+ * The channel and the heading used to be derived from different places: the
+ * channel from `effectiveRoomLobby` (which PREFERS the remembered room), the
+ * heading from the live call session (which knows only the room you are
+ * calling from). On a call in #standup with a document that remembers #design,
+ * the panel heading — and the header's "Chat · #standup" button, from the same
+ * value — named #standup over #design's thread. Nothing was broken except the
+ * one thing a heading exists to do, which is tell you where what you type is
+ * about to land.
+ *
+ * So the label is derived FROM the lobby the channel came from, and the
+ * session is consulted only when it is describing that same lobby.
+ *
+ * ## Order, and why
+ *
+ *   1. The rooms list, by slug. It is live — `room.updated` patches it — so a
+ *      renamed room is named correctly here and nowhere else. A remembered
+ *      room the reader is not currently in has no other source at all.
+ *   2. The live session, but ONLY when it is describing this same lobby.
+ *   3. The slug. Ugly next to a real name, but it is genuinely this room's
+ *      address, and a room that has not loaded yet is better named by its slug
+ *      than by nothing.
+ *   4. Null for a lobby that is not a room. See `roomSlugFromLobby`.
+ */
+export function roomLabelFor({
+  lobby,
+  sessionLobby,
+  sessionRoomName,
+  sessionRoomSlug,
+  rooms,
+}: RoomNamingSources): string | null {
   if (!lobby) return null;
-  return lobby.startsWith(ROOM_PREFIX) ? lobby.slice(ROOM_PREFIX.length) : lobby;
+  const slug = roomSlugFromLobby(lobby);
+  if (slug) {
+    const named = rooms?.find((r) => r.slug === slug)?.name;
+    if (named) return named;
+  }
+  if (lobby === sessionLobby) {
+    const live = sessionRoomName ?? sessionRoomSlug;
+    if (live) return live;
+  }
+  return slug;
 }
 
 /**

@@ -40,7 +40,7 @@ import type { UseShareToRoomResult } from '../../hooks/useShareToRoom';
 import {
   effectiveRoomLobby,
   roomLobbyToRemember,
-  roomLabelFromLobby,
+  roomLabelFor,
   roomLobbyFromShareTarget,
 } from './documentRoom';
 import { useRoomActivityNotices } from './useRoomActivityNotices';
@@ -97,6 +97,29 @@ function xmlFragmentToText(frag: { toString(): string }): string {
     .replace(/<[^>]+>/g, '')       // strip remaining inline tags (bold, italic, etc.)
     .replace(/\n{3,}/g, '\n\n')    // collapse excessive newlines
     .trim();
+}
+
+/**
+ * The `picture` claim from the Cognito ID token, or undefined.
+ *
+ * App.tsx reads the same claim from the same token (`decodeAvatarUrl`) and
+ * hands the result to the app-wide chat and presence hooks — but not down this
+ * page's props, and both of this page's call sites are files this change does
+ * not own. Reading the claim here rather than threading a prop through them
+ * keeps the change inside the editor; the token is `useIdentityContext().idToken`,
+ * which IS `config.cognitoToken`, so the two decoders see the same string.
+ *
+ * Never throws: a malformed or absent token means initials, which is what
+ * `Avatar` renders without a `src` anyway.
+ */
+function avatarUrlFromToken(idToken: string | null): string | undefined {
+  if (!idToken) return undefined;
+  try {
+    const payload = JSON.parse(atob(idToken.split('.')[1])) as Record<string, unknown>;
+    return typeof payload.picture === 'string' && payload.picture ? payload.picture : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -571,6 +594,16 @@ export default function DocumentEditorPage({
   const [commentSectionId, setCommentSectionId] = useState<string | null>(null);
 
   const { idToken } = useIdentityContext();
+  // The viewer's own avatar, for messages they send FROM this page.
+  //
+  // `useChat` attaches `metadata.avatarUrl` to every outbound message and the
+  // thread renders it; with nothing to attach, the same person's messages had
+  // a picture in Messages and initials in a document — one person appearing as
+  // two. The page is not handed an avatar (it takes `userId` and `displayName`
+  // as props and neither call site has one to give), but it IS handed the
+  // token the claim lives in, which is the same token App.tsx decodes for the
+  // rest of the app. See `avatarUrlFromToken`.
+  const viewerAvatarUrl = useMemo(() => avatarUrlFromToken(idToken), [idToken]);
   const videoSessions = useVideoSessions(documentId, idToken);
 
   const {
@@ -626,6 +659,14 @@ export default function DocumentEditorPage({
   // reason the two surfaces are in the same product.
   const { session: docCallSession } = useActiveSessionSafe();
 
+  // Optional on purpose — a read-only embed or a component test renders this
+  // page with no hangout provider, and the call control degrades to its old
+  // behaviour rather than crashing. Declared HERE rather than beside its other
+  // consumer further down because `hangoutRooms.rooms` is what puts a NAME to
+  // the room the document remembers, and that has to be resolved with the rest
+  // of the room derivation below.
+  const hangoutDomain = useHangoutDomainOptional();
+
   // ------ The conversation this page belongs to ---------------------------
   //
   // Learned once, then remembered. The channel is the SAME one the header's
@@ -649,11 +690,25 @@ export default function DocumentEditorPage({
   const docRoomChannel = docRoomLobby
     ? ShareToRoomModule.roomFeedChannel(docRoomLobby)
     : null;
-  const docRoomLabel =
-    docCallSession.roomName ??
-    docCallSession.roomSlug ??
-    // Remembered rooms only carry the lobby, so name them from it.
-    roomLabelFromLobby(meta?.roomLobby);
+  // The heading names the lobby the CHANNEL came from, not whichever room the
+  // reader happens to be calling from. Those are the same thing most of the
+  // time and were derived separately anyway: on a call in #standup with a
+  // document that remembers #design, this read `#standup` over #design's
+  // thread — in the panel heading and in the header's "Chat · #standup"
+  // button, which is the same value. A heading exists to say where what you
+  // type is going to land, so it has to come from the same lobby the channel
+  // did. See `roomLabelFor`.
+  const docRoomLabel = roomLabelFor({
+    lobby: docRoomLobby,
+    sessionLobby: sessionRoomLobby,
+    sessionRoomName: docCallSession.roomName,
+    sessionRoomSlug: docCallSession.roomSlug,
+    // The live rooms list, so a renamed room is named rather than sluggified.
+    // `UpdateRoomInput` carries no `slug`, so a rename never moves the channel
+    // — only the name — and this list is the only thing that hears about it
+    // (`room.updated` patches it in place).
+    rooms: hangoutDomain?.hangoutRooms.rooms,
+  });
 
   // Remember it. Guarded on `meta` existing (the CRDT has synced) and on the
   // value actually changing, because updateMeta writes to a Y.Map and an
@@ -1069,11 +1124,8 @@ export default function DocumentEditorPage({
   const [insertActionItems, setInsertActionItems] = useState<(() => void) | null>(null);
   const [insertHitl, setInsertHitl] = useState<(() => void) | null>(null);
 
-  // Optional on purpose — a read-only embed or a component test renders this
-  // page with no hangout provider, and the call control degrades to its old
-  // behaviour rather than crashing.
-  const hangoutDomain = useHangoutDomainOptional();
-
+  // `hangoutDomain` is resolved with the room derivation at the top of this
+  // component — see the note there for why it had to move up.
   const callAffordance = useDocumentCallAffordance({
     showVideoCall,
     onStartLocal: () => handleStartLocalVideo(),
@@ -1901,6 +1953,7 @@ export default function DocumentEditorPage({
                       connectionState={ws.connectionState}
                       displayName={displayName}
                       userId={userId}
+                      avatarUrl={viewerAvatarUrl}
                       onClose={closePanel}
                     />
                   )}
@@ -2242,6 +2295,7 @@ export default function DocumentEditorPage({
           connectionState={ws.connectionState}
           displayName={displayName}
           userId={userId}
+          avatarUrl={viewerAvatarUrl}
           onClose={closePanel}
         />
       )}

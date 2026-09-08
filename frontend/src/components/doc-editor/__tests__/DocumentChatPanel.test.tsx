@@ -11,8 +11,9 @@
 //   3. typing a message reaches the composite but never the transport.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, cleanup } from '@testing-library/react';
+import { render, screen, fireEvent, cleanup, act } from '@testing-library/react';
 import DocumentChatPanel from '../DocumentChatPanel';
+import type { GatewayMessage } from '../../../types/gateway';
 
 // ---------------------------------------------------------------------------
 // The chat adapter — recorded, not exercised. Its own suite covers the wire
@@ -170,5 +171,223 @@ describe('DocumentChatPanel placement', () => {
     unmount();
     render(<DocumentChatPanel {...base} />);
     expect(screen.getByTestId('document-chat-no-room')).toBeInTheDocument();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// A room that cannot be OPENED
+// ---------------------------------------------------------------------------
+//
+// Having no conversation is a fact about the document; having one the gateway
+// refuses to let this connection into is a failure. The panel used to render
+// them identically to nobody — it branched only on whether a channel STRING
+// existed, so a rejected join produced an empty thread with a live composer,
+// and every message typed into it was accepted by the UI and dropped by the
+// gateway.
+
+/** A socket the test drives: one subscriber list, frames pushed by hand. */
+function makeSocket() {
+  const handlers: Array<(msg: GatewayMessage) => void> = [];
+  return {
+    sent: [] as Array<Record<string, unknown>>,
+    sendMessage(msg: Record<string, unknown>) { this.sent.push(msg); },
+    onMessage: (handler: (msg: GatewayMessage) => void) => {
+      handlers.push(handler);
+      return () => { handlers.splice(handlers.indexOf(handler), 1); };
+    },
+    deliver(msg: GatewayMessage) {
+      act(() => { handlers.slice().forEach((h) => h(msg)); });
+    },
+  };
+}
+
+describe('DocumentChatPanel when the room cannot be opened', () => {
+  it('shows the thread while the join is still in the air', () => {
+    const socket = makeSocket();
+    render(
+      <DocumentChatPanel
+        {...base}
+        sendMessage={socket.sendMessage.bind(socket)}
+        onMessage={socket.onMessage}
+        channel="room:design"
+        roomName="design"
+      />,
+    );
+    // Nothing has failed yet, so nothing claims it has.
+    expect(screen.getByTestId('document-chat-thread')).toBeTruthy();
+    expect(screen.queryByTestId('document-chat-unreachable')).toBeNull();
+  });
+
+  it('replaces the thread — composer and all — when the join is refused', () => {
+    const socket = makeSocket();
+    render(
+      <DocumentChatPanel
+        {...base}
+        sendMessage={socket.sendMessage.bind(socket)}
+        onMessage={socket.onMessage}
+        channel="room:design"
+        roomName="design"
+      />,
+    );
+
+    socket.deliver({
+      type: 'error',
+      service: 'chat',
+      error: { code: 'AUTHZ_CHANNEL_DENIED', message: 'Not allowed', timestamp: '' },
+    });
+
+    expect(screen.getByTestId('document-chat-unreachable')).toBeTruthy();
+    // The composer is the part that matters: it would accept text the gateway
+    // then drops, with nothing anywhere saying so.
+    expect(screen.queryByPlaceholderText('Type a message...')).toBeNull();
+    // And the reason is the gateway's own, not a guess.
+    expect(screen.getByText(/Not allowed/)).toBeTruthy();
+    // Still names the room, so the reader knows WHICH conversation failed.
+    expect(screen.getByText('#design')).toBeTruthy();
+  });
+
+  it('retries by re-joining, which is idempotent on the gateway', () => {
+    const socket = makeSocket();
+    render(
+      <DocumentChatPanel
+        {...base}
+        sendMessage={socket.sendMessage.bind(socket)}
+        onMessage={socket.onMessage}
+        channel="room:design"
+        roomName="design"
+      />,
+    );
+    socket.deliver({
+      type: 'error',
+      service: 'chat',
+      error: { code: 'CHAT_JOIN_FAILED', message: 'nope', timestamp: '' },
+    });
+
+    fireEvent.click(screen.getByTestId('document-chat-retry'));
+    expect(socket.sent).toContainEqual({ service: 'chat', action: 'join', channel: 'room:design' });
+
+    // And a successful ack puts the thread back.
+    socket.deliver({ type: 'chat', action: 'joined', channel: 'room:design' });
+    expect(screen.getByTestId('document-chat-thread')).toBeTruthy();
+  });
+
+  it('does not blame itself for a chat error that is not its join', () => {
+    // Chat errors arrive out of band with no channel on them. A share that
+    // failed, or a system notice the gateway rejected, must not paint this
+    // panel as broken — it is joined and working.
+    const socket = makeSocket();
+    render(
+      <DocumentChatPanel
+        {...base}
+        sendMessage={socket.sendMessage.bind(socket)}
+        onMessage={socket.onMessage}
+        channel="room:design"
+        roomName="design"
+      />,
+    );
+    socket.deliver({ type: 'chat', action: 'joined', channel: 'room:design' });
+    socket.deliver({
+      type: 'error',
+      service: 'chat',
+      error: { code: 'CHAT_MESSAGE_TOO_LONG', message: 'too long', timestamp: '' },
+    });
+
+    expect(screen.queryByTestId('document-chat-unreachable')).toBeNull();
+    expect(screen.getByTestId('document-chat-thread')).toBeTruthy();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// "Load earlier messages" and what has actually been seen
+// ---------------------------------------------------------------------------
+//
+// The button used to be derived from `messages.length >= historyLimit`, which
+// counts LIVE arrivals as if they were history. This document posts its own
+// system notices into the same room — a mention, a comment, a lifecycle change
+// — so a fully-loaded 15-message thread grew past the join limit on its own
+// and offered earlier messages that do not exist.
+
+const olderThan = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `m${i}` }));
+
+describe('DocumentChatPanel history paging', () => {
+  const mount = (socket: ReturnType<typeof makeSocket>) =>
+    render(
+      <DocumentChatPanel
+        {...base}
+        sendMessage={socket.sendMessage.bind(socket)}
+        onMessage={socket.onMessage}
+        channel="room:design"
+        roomName="design"
+      />,
+    );
+
+  it('retires the button once the gateway has given us the whole thread', () => {
+    const socket = makeSocket();
+    // A full join page, so the button is offered.
+    h.messages = olderThan(20).map((m) => ({
+      ...m, clientId: 'c', content: 'x', timestamp: new Date().toISOString(),
+    }));
+    mount(socket);
+    socket.deliver({ type: 'chat', action: 'joined', channel: 'room:design' });
+    socket.deliver({ type: 'chat', action: 'history', channel: 'room:design', messages: olderThan(20) });
+
+    const button = screen.getByText('Load earlier messages');
+    fireEvent.click(button);
+    expect(h.loadHistory).toHaveBeenCalledWith(70);
+
+    // The gateway answers with everything it has: fewer than the 70 asked
+    // for, so this IS the start of the thread, and the answer is also the
+    // receipt that clears the pending state. The old code inferred both from
+    // `messages.length`, which a reply that adds nothing does not change.
+    socket.deliver({ type: 'chat', action: 'history', channel: 'room:design', messages: olderThan(20) });
+    expect(screen.queryByTestId('chat-panel-load-more')).toBeNull();
+  });
+
+  it('does not re-offer earlier messages because live ones arrived', () => {
+    const socket = makeSocket();
+    // A short thread, entirely on screen.
+    h.messages = olderThan(15).map((m) => ({
+      ...m, clientId: 'c', content: 'x', timestamp: new Date().toISOString(),
+    }));
+    const view = mount(socket);
+    socket.deliver({ type: 'chat', action: 'joined', channel: 'room:design' });
+    socket.deliver({ type: 'chat', action: 'history', channel: 'room:design', messages: olderThan(15) });
+    expect(screen.queryByText('Load earlier messages')).toBeNull();
+
+    // Now this document posts six system notices into the room. The count
+    // crosses the join limit; the history behind it has not changed at all.
+    h.messages = olderThan(21).map((m) => ({
+      ...m, clientId: 'c', content: 'x', timestamp: new Date().toISOString(),
+    }));
+    view.rerender(
+      <DocumentChatPanel
+        {...base}
+        sendMessage={socket.sendMessage.bind(socket)}
+        onMessage={socket.onMessage}
+        channel="room:design"
+        roomName="design"
+      />,
+    );
+    expect(screen.queryByText('Load earlier messages')).toBeNull();
+  });
+
+  it('re-opens paging after a re-join, which cuts the server view back', () => {
+    const socket = makeSocket();
+    h.messages = olderThan(15).map((m) => ({
+      ...m, clientId: 'c', content: 'x', timestamp: new Date().toISOString(),
+    }));
+    mount(socket);
+    socket.deliver({ type: 'chat', action: 'history', channel: 'room:design', messages: olderThan(15) });
+    expect(screen.queryByText('Load earlier messages')).toBeNull();
+
+    // A reconnect (or the notices hook, with this panel closed) re-joins, and
+    // the gateway re-pushes the last twenty. "At the start" was true of the
+    // old view, not this one.
+    h.messages = olderThan(20).map((m) => ({
+      ...m, clientId: 'c', content: 'x', timestamp: new Date().toISOString(),
+    }));
+    socket.deliver({ type: 'chat', action: 'joined', channel: 'room:design' });
+    socket.deliver({ type: 'chat', action: 'history', channel: 'room:design', messages: olderThan(20) });
+    expect(screen.getByText('Load earlier messages')).toBeTruthy();
   });
 });

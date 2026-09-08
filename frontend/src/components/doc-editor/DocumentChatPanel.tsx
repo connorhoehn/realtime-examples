@@ -40,8 +40,26 @@
 // The alternative — an empty thread with a live composer — accepts a message
 // and posts it into `''`, i.e. nowhere, with no error: the exact silent
 // failure this codebase keeps re-shipping.
+//
+// ## A room that cannot be OPENED is a different thing, and it is an error
+//
+// Having no conversation is a fact about the document. Having one the gateway
+// will not let this connection into — `AUTHZ_CHANNEL_DENIED` on a channel you
+// are not allowed in, a rejected join for any other reason — is a failure, and
+// until now the two were rendered identically to nobody: a channel that failed
+// to join produced an empty thread with a live composer, because the panel
+// branched only on whether a channel STRING existed. Every message typed into
+// it was accepted by the UI, rejected out of band by the gateway, and lost.
+// The gateway answers a join with `chat/joined`, and a rejection with an
+// out-of-band `type:'error', service:'chat'` frame; both are on the same
+// socket this panel is already handed, so the panel watches for them instead
+// of assuming the join worked.
+//
+// The error is claimed NARROWLY — only while this panel's own join is still
+// unanswered. Chat errors carry no channel, so a panel that blamed itself for
+// every one of them would go red when an unrelated share failed.
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChatPanel, EmptyState } from '@connorhoehn/ui-components';
 import { Panel, PanelHeader } from '../ui/Panel';
 import { useChat } from '../../hooks/useChat';
@@ -127,27 +145,144 @@ function RoomChatThread({
 
   const [historyLimit, setHistoryLimit] = useState(JOIN_HISTORY_LIMIT);
   const [loadingMore, setLoadingMore] = useState(false);
+  /**
+   * The server has given us the whole thread — there is nothing older.
+   *
+   * This is read from the gateway's answer rather than inferred from the
+   * message count, and that is the fix for two ways the "Load earlier
+   * messages" button used to lie about a thread it had already fully loaded:
+   *
+   *   * `messages.length >= historyLimit` counts LIVE arrivals too. A room
+   *     with 15 messages, fully on screen, grew past 20 as this document
+   *     posted its own system notices into it — a mention, a comment, a
+   *     lifecycle change — and the button appeared offering earlier messages
+   *     that do not exist. The document's own notices were enough to fake it.
+   *   * The spinner never stopped when a load returned exactly what was
+   *     already there: `loadingMore` was cleared by an effect on
+   *     `messages.length`, and a history reload that adds nothing does not
+   *     change the length. A thread of exactly 20 hit this on the first click.
+   *
+   * The honest signal is the `chat/history` frame itself: the gateway answers
+   * a request for N with at most N, so FEWER than we asked for is the start of
+   * the thread. The same frame is the receipt that clears the spinner.
+   */
+  const [atStart, setAtStart] = useState(false);
+  /** What we last asked the gateway for. A join push carries JOIN_HISTORY_LIMIT. */
+  const requestedRef = useRef(JOIN_HISTORY_LIMIT);
+
+  // ---- Membership, and history, watched on the same socket ----------------
+  //
+  // `useChat` reports neither: it joins on mount and surfaces no error, so a
+  // rejected join is indistinguishable from an empty room. Both facts arrive
+  // as ordinary frames on the socket this panel is already handed.
+  type JoinState = 'joining' | 'joined' | 'failed';
+  const [joinState, setJoinState] = useState<JoinState>('joining');
+  const [joinError, setJoinError] = useState<string | null>(null);
+  const joinStateRef = useRef<JoinState>('joining');
+  joinStateRef.current = joinState;
+
   useEffect(() => {
     setHistoryLimit(JOIN_HISTORY_LIMIT);
     setLoadingMore(false);
+    setAtStart(false);
+    setJoinState('joining');
+    setJoinError(null);
+    requestedRef.current = JOIN_HISTORY_LIMIT;
   }, [channel]);
-  useEffect(() => { setLoadingMore(false); }, [chat.messages.length]);
+
+  useEffect(() => {
+    const settleHistory = (count: number) => {
+      setAtStart(count < requestedRef.current);
+      setLoadingMore(false);
+    };
+    return onMessage((msg: GatewayMessage) => {
+      if (!msg) return;
+      if (msg.type === 'chat' && msg.channel === channel) {
+        if (msg.action === 'joined') {
+          setJoinState('joined');
+          setJoinError(null);
+          // A join resets the server's view of this thread to the last
+          // JOIN_HISTORY_LIMIT, whoever caused it — the notices hook re-joins
+          // when this panel is closed, and a reconnect re-joins too. Paging
+          // state has to follow the server, or an expanded reader would be
+          // told they were at the start of a thread that had just been cut
+          // back to twenty messages.
+          setHistoryLimit(JOIN_HISTORY_LIMIT);
+          setAtStart(false);
+          setLoadingMore(false);
+          requestedRef.current = JOIN_HISTORY_LIMIT;
+          return;
+        }
+        if (msg.action === 'history') {
+          settleHistory(Array.isArray(msg.messages) ? msg.messages.length : 0);
+        }
+        return;
+      }
+      // The legacy flat envelope the library still accepts, so this panel does
+      // not quietly stop paging against an older gateway.
+      if (msg.type === 'chat:history' && msg.channel === channel) {
+        settleHistory(Array.isArray(msg.messages) ? msg.messages.length : 0);
+        return;
+      }
+      // Chat errors arrive out of band with no channel on them, so they can
+      // only be claimed while our own join is the outstanding chat request.
+      // Anything later belongs to a share, a notice, or another panel.
+      if (msg.type === 'error' && (msg as { service?: unknown }).service === 'chat') {
+        if (joinStateRef.current !== 'joining') return;
+        setJoinState('failed');
+        setJoinError(msg.error?.message ?? null);
+      }
+    });
+  }, [onMessage, channel]);
+
+  // The same frame `useChat` would send. Re-joining is idempotent — the
+  // gateway re-acks and re-pushes history — so this is a retry, not a repair.
+  const handleRetry = useCallback(() => {
+    setJoinState('joining');
+    setJoinError(null);
+    sendMessage({ service: 'chat', action: 'join', channel });
+  }, [sendMessage, channel]);
 
   const handleLoadMore = useCallback(() => {
     const next = historyLimit + HISTORY_PAGE;
     setHistoryLimit(next);
     setLoadingMore(true);
+    requestedRef.current = next;
     chat.loadHistory(next);
   }, [historyLimit, chat]);
 
-  // A full page came back, so there may be more behind it; a short one means
-  // we have reached the start of the thread.
-  const hasMore = chat.messages.length >= historyLimit;
+  // A full page came back, so there may be more behind it — unless the gateway
+  // has already told us we have the whole thread.
+  const hasMore = !atStart && chat.messages.length >= historyLimit;
 
   // Disabled rather than hidden: the composer disappearing on a reconnect
   // would read as the room having gone away. ChatPanel relabels the field
   // "Not connected", which is the honest reason.
   const disconnected = connectionState !== 'connected';
+
+  // A join this connection was refused. The thread below it would be empty
+  // (the join is what delivers the messages) and its composer would accept
+  // text the gateway then drops, so the panel offers neither and says why.
+  if (joinState === 'failed') {
+    return (
+      <div
+        className="flex min-h-0 flex-1 flex-col justify-center p-4"
+        data-testid="document-chat-unreachable"
+      >
+        <EmptyState
+          title="This conversation could not be opened."
+          body={
+            joinError
+              ? `The gateway refused to open it: ${joinError}`
+              : 'The gateway refused to open it. You may not have access to this room.'
+          }
+          actionLabel="Try again"
+          onAction={handleRetry}
+          actionTestId="document-chat-retry"
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid="document-chat-thread">

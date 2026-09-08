@@ -14,7 +14,8 @@ import { describe, it, expect } from 'vitest';
 import {
   effectiveRoomLobby,
   roomLobbyToRemember,
-  roomLabelFromLobby,
+  roomSlugFromLobby,
+  roomLabelFor,
   roomLobbyFromShareTarget,
 } from '../documentRoom';
 
@@ -91,20 +92,99 @@ describe('which room the page then acts on', () => {
   });
 });
 
-describe('naming a remembered room', () => {
+describe('reading a slug out of a lobby', () => {
   it('strips the lobby prefix, which is not part of the name', () => {
-    expect(roomLabelFromLobby('room:design')).toBe('design');
+    expect(roomSlugFromLobby('room:design')).toBe('design');
   });
 
-  it('leaves a lobby that carries no prefix alone', () => {
-    // Call lobbies do not all start with `room:`; slicing blindly would eat
-    // the first five characters of the name.
-    expect(roomLabelFromLobby('standup-2026-09')).toBe('standup-2026-09');
+  it('has NO slug for a lobby that is not a room', () => {
+    // This used to return the lobby unchanged, and that is how
+    // `#dm:dev-alice:dev-bob` reached the panel heading — raw user ids where a
+    // room name belongs. A call lobby has no name; null is the honest answer.
+    expect(roomSlugFromLobby('dm:dev-alice:dev-bob')).toBeNull();
+    expect(roomSlugFromLobby('global-hangout')).toBeNull();
+    expect(roomSlugFromLobby('standup-2026-09')).toBeNull();
+  });
+
+  it('has no slug for no room', () => {
+    expect(roomSlugFromLobby(null)).toBeNull();
+    expect(roomSlugFromLobby(undefined)).toBeNull();
+    expect(roomSlugFromLobby('room:')).toBeNull();
+  });
+});
+
+// The heading and the channel used to be derived from different places: the
+// channel from the room the document REMEMBERS, the heading from the room the
+// reader happens to be calling from. They agree most of the time, which is why
+// it survived — and when they disagree the heading names the wrong room over
+// the right room's thread.
+describe('naming the conversation the document is pointed at', () => {
+  const rooms = [
+    { slug: 'design', name: 'Design Guild' },
+    { slug: 'standup', name: 'Standup' },
+  ];
+
+  it('names the room the CHANNEL came from, not the room the call is in', () => {
+    // On a call in #standup, reading a document that remembers #design: the
+    // panel shows #design's thread, so it must say #design.
+    expect(roomLabelFor({
+      lobby: 'room:design',
+      sessionLobby: 'room:standup',
+      sessionRoomName: 'Standup',
+      sessionRoomSlug: 'standup',
+      rooms,
+    })).toBe('Design Guild');
+  });
+
+  it('uses the live rooms list, so a RENAMED room is not stuck on its slug', () => {
+    // `UpdateRoomInput` has no `slug`, so a rename never moves the channel —
+    // only the name. A remembered room carries the lobby and nothing else, and
+    // this list is the only thing that hears about the rename.
+    expect(roomLabelFor({ lobby: 'room:design', sessionLobby: null, rooms }))
+      .toBe('Design Guild');
+  });
+
+  it('falls back to the live session when it is describing this same lobby', () => {
+    expect(roomLabelFor({
+      lobby: 'room:support',
+      sessionLobby: 'room:support',
+      sessionRoomName: 'Support',
+      sessionRoomSlug: 'support',
+      rooms,
+    })).toBe('Support');
+  });
+
+  it('does NOT take a name from a session describing a different lobby', () => {
+    expect(roomLabelFor({
+      lobby: 'room:archive',
+      sessionLobby: 'room:standup',
+      sessionRoomName: 'Standup',
+      sessionRoomSlug: 'standup',
+      rooms,
+    })).toBe('archive');
+  });
+
+  it('falls back to the slug for a room that has not loaded yet', () => {
+    // Ugly next to a real name, but it is genuinely this room's address.
+    expect(roomLabelFor({ lobby: 'room:design', sessionLobby: null, rooms: [] }))
+      .toBe('design');
+  });
+
+  it('never prints a call lobby, ids and all', () => {
+    // The in-call thread is a real conversation and the panel shows it; it
+    // just has no room NAME, so the heading says "Conversation" instead of
+    // leaking `#dm:dev-alice:dev-bob`.
+    expect(roomLabelFor({
+      lobby: 'dm:dev-alice:dev-bob',
+      sessionLobby: 'dm:dev-alice:dev-bob',
+      sessionRoomName: null,
+      sessionRoomSlug: null,
+      rooms,
+    })).toBeNull();
   });
 
   it('has no name for no room', () => {
-    expect(roomLabelFromLobby(null)).toBeNull();
-    expect(roomLabelFromLobby(undefined)).toBeNull();
+    expect(roomLabelFor({ lobby: null, sessionLobby: 'room:design', rooms })).toBeNull();
   });
 });
 
