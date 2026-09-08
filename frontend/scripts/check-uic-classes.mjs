@@ -45,6 +45,16 @@ const libCssPath = resolve(
 );
 
 const available = new Set();
+// Every custom property the app can actually resolve at runtime.
+//
+// This became necessary the moment the app gained a Tailwind build. Before it,
+// `accent-[var(--color-accent-solid)]` produced no CSS at all and the missing
+// CLASS was the signal. Now the class compiles fine and emits
+// `accent-color: var(--color-accent-solid)` — which paints nothing, because
+// that token is defined nowhere. The rule exists; the paint does not; the
+// class check has no opinion. Found in the pipelines table, where a
+// hand-rolled checkbox fell back to the browser's default accent colour.
+const definedTokens = new Set();
 
 // Harvest every class name a stylesheet defines. Used for both the library's
 // precompiled sheet and the output of this app's own Tailwind build, so the two
@@ -77,7 +87,23 @@ function harvest(css) {
   }
 }
 
-harvest(readFileSync(libCssPath, 'utf8'));
+const libCss = readFileSync(libCssPath, 'utf8');
+harvest(libCss);
+for (const src of [libCss, readFileSync(appCssPath, 'utf8')]) {
+  for (const m of src.matchAll(/(--[a-zA-Z0-9-]+)\s*:/g)) definedTokens.add(m[1]);
+}
+
+/**
+ * Custom properties a class names with no fallback. `var(--x, #f8fafc)` is
+ * fine either way — the fallback IS a definition.
+ */
+function undefinedTokensIn(cls) {
+  const out = [];
+  for (const ref of cls.matchAll(/var\((--[a-zA-Z0-9-]+)(\s*,)?/g)) {
+    if (!ref[2] && !definedTokens.has(ref[1])) out.push(ref[1]);
+  }
+  return out;
+}
 
 // The app's own build. `src/index.css` is fed to the real compiler rather than
 // re-declared here, so this can never disagree with what Vite ships: it carries
@@ -167,7 +193,11 @@ await harvestAppBuild(allCandidates);
 // Pass 3: report whatever neither source produces.
 let missingTotal = 0;
 for (const [f, found] of perFile) {
-  const missing = [...found].filter(([cls]) => !available.has(cls));
+  const missing = [...found].flatMap(([cls, n]) => {
+    if (!available.has(cls)) return [[cls, n]];
+    const dead = undefinedTokensIn(cls);
+    return dead.map((t) => [`${cls}  → ${t} is defined nowhere`, n]);
+  });
   if (!missing.length) continue;
   missingTotal += missing.length;
   console.log(`\n${f}`);

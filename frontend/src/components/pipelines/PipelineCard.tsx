@@ -198,12 +198,19 @@ export default function PipelineListRow({
       {/* Selection. Always rendered — the checkbox used to appear on hover,
           which makes it unfindable by keyboard and invisible on touch. */}
       <TableTd className="w-8 py-2" onClick={(e) => e.stopPropagation()}>
+        {/* Still a native input, for one reason: this row supports shift-range
+            select, and the pinned Checkbox's `onChange(checked)` cannot carry
+            the click's modifier keys. ui-components 2.188.0 adds a second
+            `modifiers` argument for exactly this; swap here once it is pinned.
+            `accent-primary` is the real token — the previous
+            `accent-[var(--color-accent-solid)]` named one defined nowhere, so
+            the colour fell back to the browser default. */}
         <input
           type="checkbox"
           data-testid={`pipeline-select-${row.id}`}
           aria-label={`Select ${row.name}`}
           checked={selected}
-          className="h-4 w-4 cursor-pointer accent-[var(--color-accent-solid)]"
+          className="h-4 w-4 cursor-pointer accent-primary"
           onClick={(e) => {
             e.stopPropagation();
             onToggleSelect((e as React.MouseEvent).shiftKey);
