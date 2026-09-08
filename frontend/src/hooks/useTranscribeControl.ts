@@ -36,6 +36,7 @@ import { useToast } from '../components/shared/ToastProvider';
 import { useWebSocketContext } from '../contexts/WebSocketContext';
 import { useOptionalIdentity } from '../contexts/IdentityContext';
 import { buildCaptureSample } from '../lib/captureContext';
+import { buildDictationSample } from '../voice/canvasContextSource';
 import { PLATFORM_API_URL } from '../utils/platformApi';
 
 /** Mirrors realtime-modules' VoiceCaptureState verbatim. */
@@ -83,7 +84,34 @@ export function useTranscribeControl(): TranscribeControl {
 
   // `useVoiceCapture` re-latches its subscription when these identities
   // change, so both must be stable across renders.
-  const sampleContext = useCallback(() => buildCaptureSample(pathname), [pathname]);
+  // ── which sampler answers "what was on screen" ────────────────────────
+  //
+  // There are two document shapes and they report focus by opposite means.
+  //
+  //   CANVAS   One continuous body, no section nodes. Nothing can call
+  //            `reportFocusedSection` because there are no sections to name,
+  //            so `buildCaptureSample` could only ever return the ROUTE —
+  //            tier 'route' -> confidence 'low' -> attachState 'inbox'. Every
+  //            spoken remark on a canvas document landed in the inbox,
+  //            attached to nothing. `buildDictationSample` reads the live
+  //            selection off the registered editor instead and reaches tier
+  //            'selection' / confidence 'exact', the only rung that attaches.
+  //
+  //   SECTION  A list of section editors, each of which DOES report itself
+  //            through `reportFocusedSection`. The canvas sampler knows
+  //            nothing about them and would degrade those pages to route
+  //            grain — trading one bug for the other.
+  //
+  // So: ask the canvas sampler first and take its answer when it has one,
+  // otherwise fall back. This is a strict superset of the old behaviour —
+  // `buildDictationSample` only returns better-than-route when a canvas
+  // editor is registered AND its documentId matches the route, and on every
+  // other page both samplers agree.
+  const sampleContext = useCallback(() => {
+    const canvas = buildDictationSample(pathname);
+    if (canvas.selection || canvas.focusedSection) return canvas;
+    return buildCaptureSample(pathname);
+  }, [pathname]);
   const subscribe = useCallback(
     (handler: (msg: unknown) => void) => onMessage(handler as never),
     [onMessage],

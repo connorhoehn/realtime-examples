@@ -59,6 +59,7 @@ import type { CommentThread, DocumentMeta, Participant, Section } from '../../..
 import { buildLegacyCanvasModel } from './legacyDocModel';
 import CanvasCommentComposer from './CanvasCommentComposer';
 import { useCanvasGutterItems } from './useCanvasGutterItems';
+import { registerCanvasEditor, type SampleableEditor } from '../../../voice/canvasContextSource';
 import { useGutterPreference } from './useGutterPreference';
 
 /**
@@ -411,6 +412,35 @@ export default function CanvasDocumentPane({
     hitlMirror.attachEditor(editor as unknown as Parameters<HitlMirror['attachEditor']>[0]);
     return () => hitlMirror.attachEditor(null);
   }, [hitlMirror, editor]);
+
+  /**
+   * Publish this editor to the voice-capture sampler.
+   *
+   * Push-to-talk asks `buildDictationSample()` what was on screen at the
+   * instant the button went down, synchronously and from outside React. On a
+   * canvas there are no section nodes, so the old sampler had nothing to
+   * report but the route — which resolves to confidence 'low' and files every
+   * spoken remark in the inbox rather than on the document you were looking
+   * at. Registering the live editor is what lets it read the actual selection.
+   *
+   * Registered on the EDITOR, not on mount: before `onEditorReady` fires there
+   * is no selection to sample, and registering a null editor would make the
+   * sampler dereference it. The cleanup is not optional — the sampler
+   * cross-checks `documentId` against the route, but a registration left
+   * behind by a torn-down view would still be read during the window before
+   * the next page registers.
+   */
+  useEffect(() => {
+    (window as any).__REGDBG = { ran: true, hasEditor: !!editor, metaId: meta?.id ?? null, hasYdoc: !!ydoc };
+    if (!editor || !meta?.id) return;
+    (window as any).__REGDBG.registered = true;
+    return registerCanvasEditor({
+      editor: editor as unknown as SampleableEditor,
+      ydoc,
+      fragmentKey: CANVAS_BODY_KEY,
+      documentId: meta.id,
+    });
+  }, [editor, ydoc, meta?.id]);
 
   /**
    * The extension set, built ONCE.
