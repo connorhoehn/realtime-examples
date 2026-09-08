@@ -185,11 +185,17 @@ interface DocumentHeaderProps {
 // These were inline style objects until they were de-inlined. Everything here
 // is a ui-components token utility, so the header follows the theme in light,
 // dark and the default "system" setting; each background carries its paired
-// ink. `top-[53px]` is the app-shell header height, matching the old `top: 53`.
+// ink. The offset is `app-sticky-below-subnav` from the app's own stylesheet,
+// not a Tailwind arbitrary value: this app has no Tailwind build, so the
+// previous `top-[53px] z-[34]` emitted no rule at all and this header was
+// `position: sticky` with `top: auto` — it never stuck. It also belongs below
+// BOTH rows of chrome, not just the first: the section band is itself sticky
+// at the header's height, so a document header pinned to 53px slid underneath
+// it on scroll.
 // ---------------------------------------------------------------------------
 
 const HEADER_CLASS =
-  'sticky top-[53px] z-[34] flex shrink-0 flex-col gap-1.5 border-b border-border ' +
+  'sticky app-sticky-below-subnav flex shrink-0 flex-col gap-1.5 border-b border-border ' +
   'bg-surface px-4 py-2 text-text-primary';
 
 // `flex-1`, not just a min-width: an <input> has a fixed intrinsic width of

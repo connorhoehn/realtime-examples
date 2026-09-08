@@ -16,8 +16,17 @@ import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const cssPath = resolve(here, '../node_modules/@connorhoehn/ui-components/dist/ui-components.css');
-const css = readFileSync(cssPath, 'utf8');
+// The library sheet is where nearly everything comes from, but not quite
+// everything: `src/index.css` is the app's own plain-CSS file, and facts about
+// THIS app's chrome (the 53px shell header, the offsets that stick below it)
+// belong there rather than in a shared library. A guard that only knew the
+// library sheet reported those as missing, which is the same false alarm that
+// teaches people to ignore it.
+const cssPaths = [
+  resolve(here, '../node_modules/@connorhoehn/ui-components/dist/ui-components.css'),
+  resolve(here, '../src/index.css'),
+];
+const css = cssPaths.map((p) => readFileSync(p, 'utf8')).join('\n');
 
 const available = new Set();
 for (const m of css.matchAll(/\.((?:[a-zA-Z0-9_%.:@[\]/-]|\\.)+)/g)) {

@@ -57,9 +57,31 @@ describe('the 53px header contract', () => {
     }
   });
 
-  it('is the same height doc-editor sticks its document header to', () => {
-    // Owned elsewhere, but it is the fourth anchor: if this stops matching,
-    // the document header overlaps the bar rather than sitting under it.
-    expect(read('../doc-editor/DocumentHeader.tsx')).toContain(`top-[${HEADER_H}px]`);
+  it('declares the height as the variable the app stylesheet offsets from', () => {
+    // The fourth anchor is no longer a literal in a component: doc-editor's
+    // header offsets from `--app-header-h`, so the number lives in exactly one
+    // more place and this pins it there.
+    expect(read('../../index.css')).toContain(`--app-header-h: ${HEADER_H}px;`);
+  });
+
+  it('sticks the document header below BOTH rows, with a class that exists', () => {
+    const header = read('../doc-editor/DocumentHeader.tsx');
+
+    // It used to be `sticky top-[53px] z-[34]`. Neither arbitrary value is in
+    // ui-components' precompiled sheet, and this app has no Tailwind build --
+    // so both emitted nothing and the header was `position: sticky` with
+    // `top: auto`. It never stuck. And 53px would have been the wrong number
+    // anyway: the section band is itself sticky at 53, so the document header
+    // belongs below both rows.
+    // Read the class constant itself, not the whole file: the comment above it
+    // quotes the old broken value on purpose, and a whole-file regex would
+    // fail on the explanation rather than on the code.
+    const headerClass = header.match(/const HEADER_CLASS =\s*([\s\S]*?);/)?.[1] ?? '';
+    expect(headerClass).toContain('app-sticky-below-subnav');
+    expect(headerClass).not.toMatch(/top-\[\d+px\]|z-\[\d+\]/);
+
+    const css = read('../../index.css');
+    expect(css).toContain('.app-sticky-below-subnav');
+    expect(css).toContain('calc(var(--app-header-h) + var(--app-subnav-h))');
   });
 });

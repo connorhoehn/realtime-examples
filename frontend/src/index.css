@@ -105,3 +105,39 @@ h1 {
     color: #747bff;
   }
 }
+
+/* ===========================================================================
+   App-shell sticky offsets
+
+   These are facts about THIS app's chrome, not about the component library, so
+   they live here rather than in ui-components.
+
+   They exist because the values used to be written as Tailwind arbitrary
+   values — `sticky top-[53px] z-[34]` on the document header — and this app has
+   no Tailwind build. It loads ui-components' precompiled sheet, so a class the
+   LIBRARY never emitted produces no rule at all: `top-[53px]` and `z-[34]` are
+   both absent from that sheet, which left the document header `position:
+   sticky` with `top: auto` and no stacking order. It never stuck to anything.
+   Nothing went red, because there was nothing to go red about.
+
+   Naming the two offsets also makes the relationship between them explicit:
+   the section band sits below the header, and anything sticky inside a section
+   sits below both.
+   =========================================================================== */
+
+:root {
+  /* Pinned in AppLayout.tsx and guarded by HeaderHeightContract.test.ts. */
+  --app-header-h: 53px;
+  /* One NavTabs item (36px) whose -mb-px overlaps the container's 1px rule. */
+  --app-subnav-h: 36px;
+}
+
+.app-sticky-below-header {
+  top: var(--app-header-h);
+  z-index: 34;
+}
+
+.app-sticky-below-subnav {
+  top: calc(var(--app-header-h) + var(--app-subnav-h));
+  z-index: 34;
+}
