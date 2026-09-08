@@ -1,5 +1,6 @@
 import { defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
+import tailwindcss from '@tailwindcss/vite'
 import path from 'path'
 
 // The `@connorhoehn/realtime-modules/client/video` import path resolves
@@ -20,7 +21,12 @@ import path from 'path'
 export default defineConfig(() => {
 
   return ({
-  plugins: [react()],
+  // Tailwind runs as a UTILITIES-ONLY build — no preflight, no theme output,
+  // no extra cascade layer. See the header comment in src/index.css for why
+  // each of those exclusions is what keeps it from colliding with
+  // @connorhoehn/ui-components' own precompiled Tailwind sheet, and why the
+  // `@layer` order statement there is load-bearing.
+  plugins: [react(), tailwindcss()],
   envPrefix: ['VITE_'],
   // realtime-modules now ships CJS dist via a github: pin (v0.11.1+);
   // must be INCLUDED in optimize-deps so Vite pre-bundles its CJS exports
