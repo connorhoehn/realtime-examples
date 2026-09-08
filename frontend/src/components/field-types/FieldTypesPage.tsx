@@ -11,6 +11,7 @@
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useCustomFieldTypes } from '../../hooks/useCustomFieldTypes';
+import { getFieldTypes } from '../../renderers';
 import type { CustomFieldType } from '../../types/fieldType';
 
 // ---------------------------------------------------------------------------
@@ -520,6 +521,10 @@ type Mode = 'idle' | 'create' | 'edit';
 
 export default function FieldTypesPage() {
   const { types: customTypes, createType, updateType, deleteType } = useCustomFieldTypes();
+  // Registered in code at import time, so this is stable for the life of the
+  // page — no state, no effect. Sorted by label because the registration order
+  // is an implementation detail of the barrel.
+  const builtinTypes = getFieldTypes().slice().sort((a, b) => a.label.localeCompare(b.label));
   const [mode, setMode] = useState<Mode>('idle');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -573,9 +578,51 @@ export default function FieldTypesPage() {
           </button>
         </div>
 
-        <div style={{ padding: '4px 8px', flex: 1 }}>
+        <div style={{ padding: '4px 8px', flex: 1, overflowY: 'auto' }}>
+          {/* The built-ins, listed rather than only described.
+              This page's own body copy promises "Text, Long text, Integer,
+              Boolean, and more" and the sidebar showed none of them — the list
+              held CUSTOM types only, so a new account read a paragraph about
+              types it could not see and an empty list underneath. They are
+              read-only: a built-in is defined in code, and offering Delete on
+              one would be a control that cannot work. */}
+          <div
+            data-testid="builtin-types-heading"
+            style={{
+              padding: '8px 12px 4px', fontSize: 11, fontWeight: 600,
+              letterSpacing: '0.04em', textTransform: 'uppercase',
+              color: 'var(--color-text-tertiary, #94a3b8)',
+            }}
+          >
+            Built in
+          </div>
+          {builtinTypes.map(ft => (
+            <div
+              key={ft.type}
+              data-testid={`builtin-type-${ft.type}`}
+              title={ft.description}
+              style={{
+                display: 'flex', alignItems: 'center', gap: 8,
+                padding: '6px 12px', fontSize: 13,
+                color: 'var(--color-text-secondary, #475569)',
+              }}
+            >
+              <span aria-hidden style={{ fontSize: 14 }}>{ft.icon}</span>
+              <span>{ft.label}</span>
+            </div>
+          ))}
+
+          <div
+            style={{
+              padding: '14px 12px 4px', fontSize: 11, fontWeight: 600,
+              letterSpacing: '0.04em', textTransform: 'uppercase',
+              color: 'var(--color-text-tertiary, #94a3b8)',
+            }}
+          >
+            Custom
+          </div>
           {customTypes.length === 0 ? (
-            <div style={{ padding: '20px 12px', textAlign: 'center', color: 'var(--color-text-tertiary, #94a3b8)', fontSize: 12 }}>
+            <div style={{ padding: '12px', textAlign: 'center', color: 'var(--color-text-tertiary, #94a3b8)', fontSize: 12 }}>
               No custom data types yet.
             </div>
           ) : (

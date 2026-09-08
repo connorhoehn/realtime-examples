@@ -8,7 +8,7 @@ import type { XmlFragment } from 'yjs';
 import * as Y from 'yjs';
 import type { Section, TaskItem, Participant } from '../../types/document';
 import { type CollaborationProvider } from '@connorhoehn/realtime-modules/adapters/tiptap';
-import { getRenderer } from '../../renderers';
+import { getFieldType, getRenderer } from '../../renderers';
 import DefaultRenderer from '../../renderers/default/DefaultRenderer';
 import type { CommentThread } from '../../types/document';
 
@@ -62,17 +62,17 @@ const typeColors: Record<Section['type'], string> = {
  * Falls back to `type` when a section carries no `sectionType` — legacy
  * documents, and the two kinds where the union IS the answer.
  *
- * The label is humanised here rather than looked up because the field-type
- * DEFINITIONS (which carry a real `label` and `icon`) are registered in
- * ui-components' registry, not this app's — the app imports the renderer
- * components but not their definitions. Reading `getFieldType()` would return
- * undefined for exactly the four types this fixes. Exporting the definitions
- * is the better answer and needs a library release.
+ * The label comes from the field-type DEFINITION where one is registered —
+ * "Date", "Number", "Rich Text" — so the chip says what the type calls itself
+ * rather than what its key happens to spell. Humanising the key is the
+ * fallback, for a user-defined type whose definition this build has never
+ * seen.
  */
 function sectionTypeLabel(section: Section): string {
   const kind = section.sectionType ?? section.type;
   if (!kind) return section.type;
-  return kind.replace(/[-_]+/g, ' ').replace(/^./, (c) => c.toUpperCase());
+  return getFieldType(kind)?.label
+    ?? kind.replace(/[-_]+/g, ' ').replace(/^./, (c) => c.toUpperCase());
 }
 
 const headerStyle: React.CSSProperties = {

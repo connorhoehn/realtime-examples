@@ -3,6 +3,7 @@
 // trigger side-effect registration before calling getRenderer() or getFieldTypes().
 
 import {
+  textFieldType, dateFieldType, numberFieldType, booleanFieldType,
   TextEditorRenderer, TextReaderRenderer,
   DateEditorRenderer, DateReaderRenderer,
   NumberEditorRenderer, NumberReaderRenderer,
@@ -63,6 +64,15 @@ registerRenderer('*', '*', DefaultRenderer);
 // renders as a prose box with a heading toolbar, and an Invoice's due date is
 // a paragraph. `checkbox` is registered alongside `boolean` because it is the
 // name this codebase actually emits for a boolean field.
+// The DEFINITIONS too, not only the renderers. A definition carries the label,
+// icon and description — without them `getFieldType('date')` is undefined, a
+// section chip cannot name itself, and the Data Types screen cannot list what
+// exists.
+registerFieldType(textFieldType);
+registerFieldType(dateFieldType);
+registerFieldType(numberFieldType);
+registerFieldType(booleanFieldType);
+
 registerRenderer('text', 'editor', TextEditorRenderer);
 registerRenderer('text', 'ack',    TextReaderRenderer);
 registerRenderer('text', 'reader', TextReaderRenderer);
