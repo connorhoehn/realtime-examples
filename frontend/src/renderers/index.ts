@@ -2,6 +2,12 @@
 // and section renderers. SectionBlock and reader components import from here to
 // trigger side-effect registration before calling getRenderer() or getFieldTypes().
 
+import {
+  TextEditorRenderer, TextReaderRenderer,
+  DateEditorRenderer, DateReaderRenderer,
+  NumberEditorRenderer, NumberReaderRenderer,
+  BooleanEditorRenderer, BooleanReaderRenderer,
+} from '@connorhoehn/ui-components';
 import { registerRenderer, registerFieldType } from './registry';
 
 import tasksDef from './tasks/definition';
@@ -42,6 +48,39 @@ registerFieldType(linkBlockDef);
 
 // Renderer components per (sectionType × viewMode)
 registerRenderer('*', '*', DefaultRenderer);
+
+// The four scalar renderers come from the LIBRARY, not from a fifth copy of
+// this directory.
+//
+// This file is a fork of ui-components' registry — `registry.ts` is still
+// byte-identical to the library's — and the fork is why the scalar renderers
+// shipped in 2.190.0 rendered nothing here: registering them there reached
+// nothing the app draws. Between copying eight components and importing them,
+// importing is the one that makes the fork smaller.
+//
+// Without these, 151 of the fourteen starter types' 219 fields fall through to
+// DefaultRenderer: a Bug Report's Severity ("Critical / High / Medium / Low")
+// renders as a prose box with a heading toolbar, and an Invoice's due date is
+// a paragraph. `checkbox` is registered alongside `boolean` because it is the
+// name this codebase actually emits for a boolean field.
+registerRenderer('text', 'editor', TextEditorRenderer);
+registerRenderer('text', 'ack',    TextReaderRenderer);
+registerRenderer('text', 'reader', TextReaderRenderer);
+
+registerRenderer('date', 'editor', DateEditorRenderer);
+registerRenderer('date', 'ack',    DateReaderRenderer);
+registerRenderer('date', 'reader', DateReaderRenderer);
+
+registerRenderer('number', 'editor', NumberEditorRenderer);
+registerRenderer('number', 'ack',    NumberReaderRenderer);
+registerRenderer('number', 'reader', NumberReaderRenderer);
+
+registerRenderer('boolean', 'editor', BooleanEditorRenderer);
+registerRenderer('boolean', 'ack',    BooleanReaderRenderer);
+registerRenderer('boolean', 'reader', BooleanReaderRenderer);
+registerRenderer('checkbox', 'editor', BooleanEditorRenderer);
+registerRenderer('checkbox', 'ack',    BooleanReaderRenderer);
+registerRenderer('checkbox', 'reader', BooleanReaderRenderer);
 
 registerRenderer('rich-text', 'editor', RichTextEditorRenderer);
 registerRenderer('rich-text', 'ack',    RichTextReaderRenderer);
