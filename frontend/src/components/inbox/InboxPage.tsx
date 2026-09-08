@@ -442,6 +442,46 @@ export interface InboxPageProps {
 
 type Lane = 'all' | 'decisions' | 'tasks' | 'mentions';
 
+/**
+ * A lane with nothing in it.
+ *
+ * Two renderings, and which one you get depends on the REST of the inbox.
+ *
+ * When the whole inbox is empty, the full `EmptyState` earns its space: this
+ * is someone's first look at a surface they have never used, and "review
+ * requests addressed to you appear here" is the only thing that explains what
+ * the lane is for.
+ *
+ * When something IS waiting, that same panel is ~250px of "nothing here"
+ * standing between the reader and the thing they came for. Measured on a
+ * 1728x876 viewport with a single mention in the inbox: the two empty lanes
+ * pushed the mention's own "Open document" button to y=843, its bottom below
+ * the fold — the only action on the page, behind two announcements of
+ * absence. A lane that is empty while its neighbours are not needs one line,
+ * not a panel.
+ */
+function EmptyLane({
+  title,
+  body,
+  testId,
+  compact,
+}: {
+  title: string;
+  body: string;
+  testId: string;
+  compact: boolean;
+}) {
+  if (!compact) return <EmptyState title={title} body={body} testId={testId} />;
+  return (
+    <p
+      data-testid={testId}
+      className="m-0 px-0.5 text-[12px] leading-snug text-text-tertiary"
+    >
+      {title}
+    </p>
+  );
+}
+
 export default function InboxPage(props: InboxPageProps) {
   const navigate = useNavigate();
   const [lane, setLane] = useState<Lane>('all');
@@ -486,6 +526,11 @@ export default function InboxPage(props: InboxPageProps) {
   // page. `SegmentedControl` is a group of `aria-pressed` buttons rather than a
   // tablist, so there is no tab/panel relationship to lean on; this says out
   // loud what changed. It fires on lane change only, never while typing.
+  // Does anything at all want the reader's attention? An empty lane only
+  // earns a full explanatory panel when the answer is no — see `EmptyLane`.
+  const anythingWaiting =
+    inbox.decisions.length > 0 || inbox.tasks.length > 0 || inbox.mentions.length > 0;
+
   const laneNotice = useMemo(() => {
     const label = laneOptions.find((o) => o.value === lane)?.label ?? 'All';
     return `Showing ${label}`;
@@ -538,10 +583,11 @@ export default function InboxPage(props: InboxPageProps) {
               <Stack gap="sm" as="section" aria-label="Decisions">
                 <SectionLabel as="h2">Decisions</SectionLabel>
                 {inbox.decisions.length === 0 ? (
-                  <EmptyState
+                  <EmptyLane
                     title="No decisions waiting"
                     body="Review requests addressed to you appear here, newest blockage first."
                     testId="inbox-decisions-empty"
+                    compact={anythingWaiting}
                   />
                 ) : (
                   inbox.decisions.map((decision) =>
@@ -585,10 +631,11 @@ export default function InboxPage(props: InboxPageProps) {
                     rather than reporting zero. It is not saying you are clear.
                   </InlineAlert>
                 ) : inbox.tasks.length === 0 ? (
-                  <EmptyState
+                  <EmptyLane
                     title="Nothing assigned to you"
                     body="Action items assigned to you across every document appear here."
                     testId="inbox-tasks-empty"
+                    compact={anythingWaiting}
                   />
                 ) : (
                   inbox.tasks.map((task) => (
@@ -608,10 +655,11 @@ export default function InboxPage(props: InboxPageProps) {
               <Stack gap="sm" as="section" aria-label="Mentions">
                 <SectionLabel as="h2">Mentions</SectionLabel>
                 {inbox.mentions.length === 0 ? (
-                  <EmptyState
+                  <EmptyLane
                     title="No recent mentions"
                     body={MENTION_HORIZON_NOTE}
                     testId="inbox-mentions-empty"
+                    compact={anythingWaiting}
                   />
                 ) : (
                   <>
