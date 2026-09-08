@@ -41,6 +41,31 @@ ct() {
   aws dynamodb create-table --billing-mode PAY_PER_REQUEST $EP "$@" 2>/dev/null || true
 }
 
+# Add one GSI to an EXISTING table. create-table never runs twice, so a table
+# seeded before an index was declared would silently keep the old shape and
+# every query against the new index would 500. Idempotent: already-present and
+# table-absent are both fine.
+#   add_gsi <table> <hashAttr> <indexName> [rangeAttr]
+add_gsi() {
+  local table="$1" hash_attr="$2" index="$3" range_attr="${4:-}"
+  aws dynamodb describe-table --table-name "$table" $EP >/dev/null 2>&1 || return 0
+  if aws dynamodb describe-table --table-name "$table" $EP 2>/dev/null \
+       | grep -q "\"$index\""; then
+    return 0
+  fi
+  local attrs="AttributeName=${hash_attr},AttributeType=S"
+  local keys="{\"AttributeName\":\"${hash_attr}\",\"KeyType\":\"HASH\"}"
+  if [ -n "$range_attr" ]; then
+    attrs="${attrs} AttributeName=${range_attr},AttributeType=S"
+    keys="${keys},{\"AttributeName\":\"${range_attr}\",\"KeyType\":\"RANGE\"}"
+  fi
+  echo "  + ${table}.${index}"
+  aws dynamodb update-table --table-name "$table" $EP \
+    --attribute-definitions ${attrs} \
+    --global-secondary-index-updates "[{\"Create\":{\"IndexName\":\"${index}\",\"KeySchema\":[${keys}],\"Projection\":{\"ProjectionType\":\"ALL\"}}}]" \
+    >/dev/null 2>&1 || true
+}
+
 # Gateway CRDT table
 ct --table-name "${PREFIX}crdt-snapshots" \
    --attribute-definitions AttributeName=documentId,AttributeType=S AttributeName=timestamp,AttributeType=N \
@@ -208,10 +233,21 @@ ct --table-name "${PREFIX}video-recording-share-links" \
    --attribute-definitions AttributeName=shareToken,AttributeType=S \
    --key-schema AttributeName=shareToken,KeyType=HASH
 
+# `assignee` holds the HUMAN LABEL ("Alice Chen"); `assigneeId` holds the auth
+# subject ("dev-alice"). GET /api/items/mine is keyed on the id index — keying
+# it on the label index is what left the cross-document task lane structurally
+# empty. The label index is kept because voice work items and the summary
+# projector wrote a real userId into `assignee` before the split.
 ct --table-name "${PREFIX}section-items" \
-   --attribute-definitions AttributeName=sectionKey,AttributeType=S AttributeName=itemId,AttributeType=S AttributeName=assignee,AttributeType=S AttributeName=status,AttributeType=S AttributeName=documentId,AttributeType=S \
+   --attribute-definitions AttributeName=sectionKey,AttributeType=S AttributeName=itemId,AttributeType=S AttributeName=assignee,AttributeType=S AttributeName=assigneeId,AttributeType=S AttributeName=status,AttributeType=S AttributeName=documentId,AttributeType=S \
    --key-schema AttributeName=sectionKey,KeyType=HASH AttributeName=itemId,KeyType=RANGE \
-   --global-secondary-indexes '[{"IndexName":"assignee-status-index","KeySchema":[{"AttributeName":"assignee","KeyType":"HASH"},{"AttributeName":"status","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}},{"IndexName":"documentId-index","KeySchema":[{"AttributeName":"documentId","KeyType":"HASH"}],"Projection":{"ProjectionType":"ALL"}}]'
+   --global-secondary-indexes '[{"IndexName":"assignee-status-index","KeySchema":[{"AttributeName":"assignee","KeyType":"HASH"},{"AttributeName":"status","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}},{"IndexName":"assigneeId-status-index","KeySchema":[{"AttributeName":"assigneeId","KeyType":"HASH"},{"AttributeName":"status","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}},{"IndexName":"documentId-index","KeySchema":[{"AttributeName":"documentId","KeyType":"HASH"}],"Projection":{"ProjectionType":"ALL"}}]'
+
+# `ct` is create-only, and a store seeded before assigneeId-status-index existed
+# keeps its old table for as long as the pod lives. Adding a GSI to a live table
+# is a separate UpdateTable call; it is a no-op ("index already exists") once the
+# create above has done the job on a fresh store.
+add_gsi "${PREFIX}section-items" assigneeId assigneeId-status-index status
 
 ct --table-name "${PREFIX}document-sections" \
    --attribute-definitions AttributeName=documentId,AttributeType=S AttributeName=sectionId,AttributeType=S \
