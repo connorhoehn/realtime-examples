@@ -383,6 +383,15 @@ function AppLayoutInner({
   const docNavItems = useMemo(
     () => [
       { label: 'Documents', to: '/documents' },
+      // Work waiting on you across every document — assigned items, and agent
+      // callouts that need a human decision. Deliberately without a count:
+      // useInboxItems needs a token, an identity, the live activity stream and
+      // the document-title map, and mounting a second copy here just to number
+      // a badge would double the polling InboxPage already does. A badge is
+      // worth adding once there is one shared count source; a badge computed
+      // from a second, differently-scoped query would be a number that
+      // disagrees with the page it points at.
+      { label: 'Inbox', to: '/documents/inbox' },
       { label: 'Document Types', to: '/document-types' },
       { label: 'Data Types', to: '/field-types' },
     ],
