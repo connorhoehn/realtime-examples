@@ -361,6 +361,22 @@ function HangoutSessionBody({
   const videoUnavailable = (hangoutResult as { videoUnavailable?: string | null } | null)
     ?.videoUnavailable ?? null;
   const connectionState = hangoutResult?.connectionState ?? 'idle';
+  // lvs-react >= 0.7: the LOCAL publisher's transport quality, polled off the
+  // WHIP PeerConnection. `mediaStalled` is true when our own packets have
+  // stopped leaving the machine while everything above the media layer still
+  // looks fine.
+  //
+  // This is the signal `isJoined` never was. `isJoined` means SIGNALLING
+  // joined — the stage WS is up and WHIP negotiated — and it stays true
+  // through a completely dead uplink, which is why `pubPhase` below used to
+  // report 'live' regardless. Optional-chained because an older lvs-react
+  // build simply doesn't have the field; absent → never stalled, i.e. the
+  // previous behaviour.
+  const localConnectionQuality = (hangoutResult as { connectionQuality?: string } | null)
+    ?.connectionQuality ?? 'unknown';
+  const mediaStalled = Boolean(
+    (hangoutResult as { mediaStalled?: boolean } | null)?.mediaStalled,
+  );
   const toggleMute = hangoutResult?.toggleMute ?? (() => {});
   const toggleCamera = hangoutResult?.toggleCamera ?? (() => {});
   const enableCamera = hangoutResult?.enableCamera ?? (async () => {});
@@ -1571,10 +1587,20 @@ function HangoutSessionBody({
     }
   }, [error, isJoined, remoteMembers.length]);
 
-  // Derive pub/sub phases from the visible signals exposed by useLVSHangout
-  // (the underlying useLVSPublisher/useLVSSubscriber phases are not
-  // re-exported through the composite hook today).
-  const pubPhase = error ? 'error' : isJoined ? 'live' : 'connecting';
+  // Derive pub/sub phases from the visible signals exposed by useLVSHangout.
+  //
+  // `live` now means live. It used to be `isJoined ? 'live' : 'connecting'`,
+  // which reported 'live' whenever signalling had joined — including for a
+  // publisher whose media had stopped entirely, since nothing about a dead
+  // uplink changes isJoined. lvs-react surfaces the outbound transport's own
+  // verdict now, so the word can mean what it says.
+  const pubPhase = error
+    ? 'error'
+    : mediaStalled
+      ? 'stalled'
+      : isJoined
+        ? 'live'
+        : 'connecting';
   const subPhase = remoteMembers.length > 0 ? 'subscribed' : 'idle';
 
   // Screen-share pid: prefer the local pid when we're the sharer, else
@@ -2088,6 +2114,51 @@ function HangoutSessionBody({
                 here, and the tiles stay visible. */}
             <MuteWhileTalkingToast show={showMuteNag} />
             <ReconnectingBanner show={phase === 'reconnecting'} />
+            {/* Media-stalled banner — the visible end of the chain that
+                starts at lvs-client's ConnectionQualityMonitor.
+
+                The failure it covers: our own packets stop leaving the
+                machine while the stage WS stays up, WHIP stays negotiated
+                and `isJoined` stays true. Nothing above the media layer
+                notices, so every affordance kept saying "live" — the worst
+                thing this surface can do to someone broadcasting, because
+                they carry on talking to an audience that is receiving
+                nothing.
+
+                Deliberately NOT folded into the phase machine: 'reconnecting'
+                and 'failed' mean the transport is being repaired or is gone,
+                and both already own a banner. A stall is a live session whose
+                media has quietly stopped, which is a different thing to say
+                and a different thing to do about it. Gated on phase 'live'
+                so it never stacks on top of those two. */}
+            {mediaStalled && phase === 'live' && (
+              <div
+                data-testid="hangout-stalled-banner-wrap"
+                className="pointer-events-auto absolute left-1/2 top-3 z-30 -translate-x-1/2"
+                style={{ width: 'min(380px, calc(100vw - 2rem))' }}
+              >
+                <Banner
+                  variant="warning"
+                  title="Your media stopped"
+                  data-testid="hangout-stalled-banner"
+                >
+                  <div>
+                    Nobody can see or hear you right now. If this does not clear
+                    on its own, rejoin.
+                  </div>
+                  <div className="mt-3 flex gap-2">
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      onClick={() => onRejoin?.()}
+                      data-testid="hangout-stalled-rejoin"
+                    >
+                      Rejoin
+                    </Button>
+                  </div>
+                </Banner>
+              </div>
+            )}
             {/* Terminal failure banner — `connectionState === 'failed'` means
                 the publisher retry budget is exhausted. Before this banner,
                 a permanently-failed call sat in silence with no affordance:
@@ -2225,6 +2296,7 @@ function HangoutSessionBody({
                 <div>channelArn: {channelArn || '—'}</div>
                 <div>sfuNode: n/a</div>
                 <div>pubPhase: {pubPhase} / subPhase: {subPhase}</div>
+                <div>outboundQuality: {localConnectionQuality}</div>
                 <div>localPid: {participantId}</div>
                 <div>screenSharePid: {screenSharePid ?? '—'}</div>
                 <div>remotes: {remoteSummary}</div>
