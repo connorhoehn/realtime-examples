@@ -1172,6 +1172,10 @@ export function MessagesPage() {
             )}
             <WrappedConversationSurface
               className="min-h-0 flex-1"
+              // The audience on the control that offers it. `null` renders no
+              // chip at all — "not measured" and "nobody watching" are
+              // different answers, and ViewerCount keeps them apart.
+              watchViewerCount={viewerCount}
               data-testid="dm-thread"
               name={conversationName}
               online={activePeers.some((p) => p.online)}
