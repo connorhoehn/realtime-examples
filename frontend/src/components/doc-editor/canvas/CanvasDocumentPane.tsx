@@ -36,7 +36,7 @@ import {
   type CanvasUnsupportedForm,
 } from '@connorhoehn/ui-components/doc-editor';
 import { PresenceAvatars } from '@connorhoehn/ui-components';
-import { DiagramMacro, ActionItemsMacro, HitlMacro, DecisionMacro, FieldMacro, type DiagramMacroContext } from '@connorhoehn/ui-components/diagram';
+import { DiagramMacro, ActionItemsMacro, HitlMacro, DecisionMacro, FieldMacro, refreshMacroViews, type DiagramMacroContext } from '@connorhoehn/ui-components/diagram';
 import type { HitlMirror } from '../../../hooks/useHitlMirror';
 import { useCanvasDocument, CANVAS_BODY_KEY } from '@connorhoehn/realtime-modules/client';
 import {
@@ -404,6 +404,21 @@ export default function CanvasDocumentPane({
   const hitlMirrorRef = useRef<HitlMirror | undefined>(hitlMirror);
   hitlMirrorRef.current = hitlMirror;
 
+  /**
+   * Bring the assignee picker in when the directory finishes loading.
+   *
+   * A macro node view repaints only when its own TEXT changes, which is right
+   * for a payload and wrong for a roster read from outside the document. The
+   * directory is a fetch, so on a normal page load it lands AFTER the editor
+   * is built, and without this the picker stayed missing until somebody
+   * happened to edit that particular block.
+   */
+  const macroPeopleKey = (hitlMirror?.people() ?? []).map((p) => p.id).join(',');
+  useEffect(() => {
+    if (!editor || !isEditorLive(editor)) return;
+    refreshMacroViews(editor.view);
+  }, [editor, macroPeopleKey]);
+
   // The editor an inbox answer is written into. Told once each way, so the
   // catch-up pass runs when the page opens and nothing writes into a view that
   // has been torn down.
@@ -477,7 +492,16 @@ export default function CanvasDocumentPane({
       // order here does not matter and neither claims the node. A `macro`
       // nobody renders still shows its YAML fence, which is what makes an
       // unknown macro survive a client that has never heard of it.
-      ActionItemsMacro,
+      // Configured now, where it used to be registered bare. `assignee:` has
+      // been in this format since it was written and the block DISPLAYED it,
+      // but nothing could SET it — so an action item on a canvas page could
+      // not be given to anybody, and the inbox's Tasks lane could never fill
+      // from a document. The roster is the HITL one deliberately: an assignee
+      // and a callout addressee are the same kind of thing (an auth subject,
+      // never a display name), and two directories would drift.
+      ActionItemsMacro.configure({
+        people: () => hitlMirrorRef.current?.people() ?? [],
+      }),
       // The third renderer, and the one that proves the registry was worth
       // building: an agent's question rendered where it was asked.
       //
