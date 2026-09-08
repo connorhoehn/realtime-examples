@@ -22,7 +22,7 @@ const page = readFileSync(
   'utf8',
 );
 
-const REGISTRARS = ['registerInsertDiagram', 'registerInsertActionItems'] as const;
+const REGISTRARS = ['registerInsertDiagram', 'registerInsertActionItems', 'registerInsertHitl'] as const;
 
 describe('insert-macro registrars', () => {
   it.each(REGISTRARS)('%s wraps its setter rather than passing it', (prop) => {
@@ -39,12 +39,13 @@ describe('insert-macro registrars', () => {
     // A generic "insert macro" row would make the library own the menu's copy.
     expect(page).toContain("id: 'insert-diagram', label: 'Insert diagram'");
     expect(page).toContain("id: 'insert-action-items', label: 'Insert action items'");
+    expect(page).toContain("id: 'insert-hitl', label: 'Ask for a decision'");
   });
 
   it('offers each only once a callback has been registered', () => {
     // The canvas registers on mount and unregisters on teardown, so a menu row
     // that rendered unconditionally would be dead on a sectioned document.
-    for (const state of ['insertDiagram', 'insertActionItems']) {
+    for (const state of ['insertDiagram', 'insertActionItems', 'insertHitl']) {
       expect(page).toMatch(new RegExp(`\\.\\.\\.\\(${state}\\s*\\n?\\s*\\?`));
     }
   });

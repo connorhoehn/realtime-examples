@@ -155,6 +155,8 @@ export interface CanvasDocumentPaneProps {
    * instead of from the page that owns the menu.
    */
   registerInsertActionItems?: (fn: (() => void) | null) => void;
+  /** Same contract again, for the agent-callout macro. */
+  registerInsertHitl?: (fn: (() => void) | null) => void;
   /**
    * Puts a picture on the page: takes the file, returns the URL to point at.
    *
@@ -281,6 +283,7 @@ export default function CanvasDocumentPane({
   showOutline,
   registerInsertDiagram,
   registerInsertActionItems,
+  registerInsertHitl,
   uploadImage,
   onImageError,
 }: CanvasDocumentPaneProps) {
@@ -579,6 +582,31 @@ export default function CanvasDocumentPane({
     registerInsertActionItems?.(handleInsertActionItems);
     return () => registerInsertActionItems?.(null);
   }, [registerInsertActionItems, handleInsertActionItems]);
+
+  /**
+   * Puts an agent callout on the page — a question with a human's answer
+   * pending. Same shape as the two above, and the same reason each renderer
+   * needs one: a macro nobody can insert is a renderer for a block that never
+   * appears.
+   */
+  const handleInsertHitl = useCallback(() => {
+    if (!isEditorLive(editor)) return;
+    // A seed, not a blank. Unlike a checklist — where an empty first item is
+    // an obvious invitation — a callout with no question is not recognisable
+    // as one, and the payload requires a question anyway. Approve/Reject is
+    // the shape most of these take; both the question and the options are
+    // ordinary text the author edits in place.
+    editor.chain().focus().insertHitl({
+      question: 'What should we do?',
+      askedBy: user.name,
+      options: ['Approve', 'Reject'],
+    }).run();
+  }, [editor, user.name]);
+
+  useEffect(() => {
+    registerInsertHitl?.(handleInsertHitl);
+    return () => registerInsertHitl?.(null);
+  }, [registerInsertHitl, handleInsertHitl]);
 
   // -------------------------------------------------------------------------
   // Pictures

@@ -48,6 +48,33 @@ const typeColors: Record<Section['type'], string> = {
   custom: '#10b981',
 };
 
+/**
+ * What the chip says.
+ *
+ * `section.type` is the legacy five-value union — summary / tasks / decisions /
+ * notes / custom — and the template writer sets it to `notes` for every field
+ * that is not tasks or decisions. So a Severity field typed `text`, an issue
+ * date typed `date` and an amount typed `number` all wore a chip reading
+ * "notes", directly above a control that is plainly none of those. The real
+ * kind is `sectionType`, which is what picks the renderer two hundred lines
+ * below; the chip just was not reading it.
+ *
+ * Falls back to `type` when a section carries no `sectionType` — legacy
+ * documents, and the two kinds where the union IS the answer.
+ *
+ * The label is humanised here rather than looked up because the field-type
+ * DEFINITIONS (which carry a real `label` and `icon`) are registered in
+ * ui-components' registry, not this app's — the app imports the renderer
+ * components but not their definitions. Reading `getFieldType()` would return
+ * undefined for exactly the four types this fixes. Exporting the definitions
+ * is the better answer and needs a library release.
+ */
+function sectionTypeLabel(section: Section): string {
+  const kind = section.sectionType ?? section.type;
+  if (!kind) return section.type;
+  return kind.replace(/[-_]+/g, ' ').replace(/^./, (c) => c.toUpperCase());
+}
+
 const headerStyle: React.CSSProperties = {
   display: 'flex',
   alignItems: 'center',
@@ -367,7 +394,7 @@ export default function SectionBlock({
         />
 
         <span style={typeBadgeStyle(typeColors[section.type])}>
-          {section.type}
+          {sectionTypeLabel(section)}
         </span>
 
         <AvatarStack participants={participants ?? []} />

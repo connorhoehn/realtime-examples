@@ -1067,6 +1067,7 @@ export default function DocumentEditorPage({
   // perform it lives in the canvas pane, so the pane hands the action up.
   const [insertDiagram, setInsertDiagram] = useState<(() => void) | null>(null);
   const [insertActionItems, setInsertActionItems] = useState<(() => void) | null>(null);
+  const [insertHitl, setInsertHitl] = useState<(() => void) | null>(null);
 
   // Optional on purpose — a read-only embed or a component test renders this
   // page with no hangout provider, and the call control degrades to its old
@@ -1684,6 +1685,9 @@ export default function DocumentEditorPage({
           ...(insertActionItems
             ? [{ id: 'insert-action-items', label: 'Insert action items', onSelect: insertActionItems }]
             : []),
+          ...(insertHitl
+            ? [{ id: 'insert-hitl', label: 'Ask for a decision', onSelect: insertHitl }]
+            : []),
           ...(insertDiagram
             ? [{ id: 'insert-diagram', label: 'Insert diagram', onSelect: insertDiagram }]
             : []),
@@ -1939,6 +1943,9 @@ export default function DocumentEditorPage({
             // there. A bare `setInsertActionItems` would insert a checklist on
             // every canvas mount instead of registering the callback.
             registerInsertActionItems={(fn) => setInsertActionItems(() => fn)}
+            // Wrapped for the third time, for the third time for the same
+            // reason — see the diagram comment above.
+            registerInsertHitl={(fn) => setInsertHitl(() => fn)}
           />
         )}
 
