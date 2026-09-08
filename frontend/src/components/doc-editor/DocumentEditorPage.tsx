@@ -43,6 +43,7 @@ import {
   roomLabelFromLobby,
   roomLobbyFromShareTarget,
 } from './documentRoom';
+import { useRoomActivityNotices } from './useRoomActivityNotices';
 import { useVersionHistory } from '../../hooks/useVersionHistory';
 import { loadTypes, refreshTypesFromServer } from '../../hooks/useDocumentTypes';
 import { useMyMentionsAndTasks } from '../../hooks/useMyMentionsAndTasks';
@@ -478,7 +479,11 @@ export default function DocumentEditorPage({
   displayName,
   color = '#3b82f6',
   onMessage,
-  activityPublish,
+  // Renamed on the way in: the name `activityPublish` is taken further down
+  // by the wrapper that ALSO posts room notices, and every call site in this
+  // file goes through that. Nothing loses the bus — the wrapper's contract is
+  // to call this for every event, first, unconditionally.
+  activityPublish: publishActivityEvent,
   onBack,
   isVideoDocked,
   onDockVideo,
@@ -611,6 +616,83 @@ export default function DocumentEditorPage({
    * as "not a diagram" renders the page surface and swaps it a moment later.
    */
   const isDiagramDoc = meta?.docShape === 'diagram';
+
+  // Where a document can be sent.
+  //
+  // Sharing used to mean "post into the room I am sitting in" and nothing
+  // else: no channel, no DM, not even a room you were not currently in. A
+  // document that cannot be sent to a person is not connected to the chat in
+  // any useful sense — sending someone a page you are writing is the whole
+  // reason the two surfaces are in the same product.
+  const { session: docCallSession } = useActiveSessionSafe();
+
+  // ------ The conversation this page belongs to ---------------------------
+  //
+  // Learned once, then remembered. The channel is the SAME one the header's
+  // "Share to #room" button posts into with no explicit destination — both
+  // steps come from useShareToRoom rather than being re-written here; see the
+  // note at the top of DocumentChatPanel for what a one-character
+  // disagreement costs.
+  //
+  // The live session is only the FIRST source. It used to be the only one, and
+  // that made the chat panel and the share button appear and disappear for
+  // reasons a reader could not see: `sourceId` is written as '' at every
+  // creation site, so nothing on a document said which room it was in, and
+  // opening the same page from the document list instead of from a room lost
+  // its conversation entirely. So the first time a page IS read inside a room,
+  // the room is written into meta (`roomLobby`) and the association survives
+  // the session.
+  const sessionRoomLobby =
+    docCallSession.lobbyName ??
+    (docCallSession.roomSlug ? `room:${docCallSession.roomSlug}` : null);
+  const docRoomLobby = effectiveRoomLobby(meta, sessionRoomLobby);
+  const docRoomChannel = docRoomLobby
+    ? ShareToRoomModule.roomFeedChannel(docRoomLobby)
+    : null;
+  const docRoomLabel =
+    docCallSession.roomName ??
+    docCallSession.roomSlug ??
+    // Remembered rooms only carry the lobby, so name them from it.
+    roomLabelFromLobby(meta?.roomLobby);
+
+  // Remember it. Guarded on `meta` existing (the CRDT has synced) and on the
+  // value actually changing, because updateMeta writes to a Y.Map and an
+  // unconditional write on every render is a sync storm. A page that already
+  // remembers a room is NOT re-pointed at whichever room you happen to be
+  // calling from — the document belongs to one conversation, and silently
+  // moving it because someone opened it mid-call elsewhere would take the
+  // history away from the people using it.
+  useEffect(() => {
+    const learn = roomLobbyToRemember(meta, sessionRoomLobby);
+    if (!learn || !meta) return;
+    updateMeta({ ...meta, roomLobby: learn });
+  }, [meta, sessionRoomLobby, updateMeta]);
+
+  // ------ Telling the room what happens in here ---------------------------
+  //
+  // Wraps the activity bus publish: every event still reaches the bus (and so
+  // the sidebar feed) unchanged, and the four room-worthy ones ALSO land in
+  // the conversation above as system notices. See `roomNotice.ts` for which
+  // four and why the rest are refused, and `useRoomActivityNotices.ts` for why
+  // wrapping the publish — rather than subscribing to the broadcast — is what
+  // makes three open tabs post one notice instead of three.
+  //
+  // This has to be declared HERE, above the first handler that publishes, and
+  // that is why the room derivation moved up with it: `handleAddItem` and
+  // `handleAddComment` list the publish in their dependency arrays, which is
+  // evaluated during render, so a `const` declared further down would be a
+  // temporal-dead-zone throw rather than a stale closure.
+  const activityPublish = useRoomActivityNotices({
+    channel: docRoomChannel,
+    documentId,
+    documentTitle: meta?.title ?? '',
+    displayName,
+    sendMessage: ws.sendMessage,
+    onMessage,
+    connectionState: ws.connectionState,
+    publish: publishActivityEvent,
+  });
+
 
   // ---- Caret gate ---------------------------------------------------------
   // Wrap the provider ONCE, here at the page boundary, before handing it to
@@ -1268,56 +1350,6 @@ export default function DocumentEditorPage({
     activityPublish('doc.share_to_room', { documentId, documentTitle: meta?.title, room: shareToRoom.roomName });
   }, [shareToRoom, documentId, meta?.title, activityPublish]);
 
-  // Where a document can be sent.
-  //
-  // Sharing used to mean "post into the room I am sitting in" and nothing
-  // else: no channel, no DM, not even a room you were not currently in. A
-  // document that cannot be sent to a person is not connected to the chat in
-  // any useful sense — sending someone a page you are writing is the whole
-  // reason the two surfaces are in the same product.
-  const { session: docCallSession } = useActiveSessionSafe();
-
-  // ------ The conversation this page belongs to ---------------------------
-  //
-  // Learned once, then remembered. The channel is the SAME one the header's
-  // "Share to #room" button posts into with no explicit destination — both
-  // steps come from useShareToRoom rather than being re-written here; see the
-  // note at the top of DocumentChatPanel for what a one-character
-  // disagreement costs.
-  //
-  // The live session is only the FIRST source. It used to be the only one, and
-  // that made the chat panel and the share button appear and disappear for
-  // reasons a reader could not see: `sourceId` is written as '' at every
-  // creation site, so nothing on a document said which room it was in, and
-  // opening the same page from the document list instead of from a room lost
-  // its conversation entirely. So the first time a page IS read inside a room,
-  // the room is written into meta (`roomLobby`) and the association survives
-  // the session.
-  const sessionRoomLobby =
-    docCallSession.lobbyName ??
-    (docCallSession.roomSlug ? `room:${docCallSession.roomSlug}` : null);
-  const docRoomLobby = effectiveRoomLobby(meta, sessionRoomLobby);
-  const docRoomChannel = docRoomLobby
-    ? ShareToRoomModule.roomFeedChannel(docRoomLobby)
-    : null;
-  const docRoomLabel =
-    docCallSession.roomName ??
-    docCallSession.roomSlug ??
-    // Remembered rooms only carry the lobby, so name them from it.
-    roomLabelFromLobby(meta?.roomLobby);
-
-  // Remember it. Guarded on `meta` existing (the CRDT has synced) and on the
-  // value actually changing, because updateMeta writes to a Y.Map and an
-  // unconditional write on every render is a sync storm. A page that already
-  // remembers a room is NOT re-pointed at whichever room you happen to be
-  // calling from — the document belongs to one conversation, and silently
-  // moving it because someone opened it mid-call elsewhere would take the
-  // history away from the people using it.
-  useEffect(() => {
-    const learn = roomLobbyToRemember(meta, sessionRoomLobby);
-    if (!learn || !meta) return;
-    updateMeta({ ...meta, roomLobby: learn });
-  }, [meta, sessionRoomLobby, updateMeta]);
   const { conversations: shareConversations } = useConversations(idToken);
   // Rooms are share destinations too — see the note below about why they used
   // not to be.
