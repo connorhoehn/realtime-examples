@@ -104,7 +104,16 @@ export type InboxSource =
   /** `doc.mention` on the global activity bus. */
   | 'activity-mention'
   /** A `macro:hitl` callout in a document body. An agent asked a person. */
-  | 'document-macro';
+  | 'document-macro'
+  /**
+   * The MIRROR ROW of a `macro:hitl` callout, from `GET /api/items/mine`.
+   *
+   * The same callout `document-macro` describes, reached the only way a
+   * surface with no open editor can reach one. The two sources are not
+   * redundant and they are not interchangeable: this one is answerable and
+   * carries less. See `DECISION_SOURCES`.
+   */
+  | 'hitl-item';
 
 interface InboxRowBase {
   /**
@@ -237,7 +246,7 @@ export type InboxRow = InboxTask | InboxDecision | InboxMention;
  * recorded next to its reason, not a boolean someone flipped optimistically.
  */
 export const DECISION_SOURCES: Record<
-  Extract<InboxSource, 'review-request' | 'document-macro'>,
+  Extract<InboxSource, 'review-request' | 'document-macro' | 'hitl-item'>,
   { answerable: boolean; writePath: string; why: string }
 > = {
   'review-request': {
@@ -259,6 +268,19 @@ export const DECISION_SOURCES: Record<
       'so an answer cannot be written by anything that has not opened the ' +
       'page. This surface has not. The row therefore links to the callout ' +
       'instead of pretending to answer it.',
+  },
+  'hitl-item': {
+    answerable: true,
+    writePath: 'POST /api/documents/:documentId/sections/_macro/items/:itemId/answer',
+    why:
+      'The same callout as `document-macro`, reached through its MIRROR ROW ' +
+      'instead of through the body — which is the whole point, because the ' +
+      'row is the half a surface with no open editor can read and write. The ' +
+      'endpoint refuses anyone who is not the addressee and anyone answering ' +
+      'a row that is no longer waiting, and an answered row is what the ' +
+      'asker polls, so answering here genuinely unblocks the agent. The ' +
+      'document body catches up from the row — live if anyone has the page ' +
+      'open, on the next open otherwise.',
   },
 };
 
@@ -412,7 +434,26 @@ export interface WireAssignedItem {
   assigneeId?: string;
   dueDate?: string;
   createdAt?: string;
+  /**
+   * What KIND of row this is. `'hitl'` marks the mirror of a `macro:hitl`
+   * callout, and it is the one field that decides which lane the row belongs
+   * in — see `taskFromAssignedItem`, which refuses those.
+   */
+  category?: string;
+  /** The recorded answer, once there is one. Written by the answer endpoint. */
+  notes?: string;
 }
+
+/**
+ * The `category` a mirrored HITL callout carries.
+ *
+ * Same literal as `HITL_ITEM_CATEGORY` in ui-components' `hitlText.ts` and as
+ * the constant of the same name in platform-api's `sectionItems.ts`. It is a
+ * WIRE value shared by three repositories, so it is written out in each rather
+ * than imported across a boundary that does not exist — and pinned by a test
+ * in each, so a change in one goes red rather than quietly emptying a lane.
+ */
+export const HITL_ITEM_CATEGORY = 'hitl';
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 
@@ -615,6 +656,86 @@ export function decisionFromHitlMacro(
   };
 }
 
+/** Statuses a mirror row is still waiting in. `open` is the create default. */
+const HITL_OPEN_STATUSES = new Set(['pending', 'open']);
+
+/**
+ * A mirrored `macro:hitl` row becomes a decision that CAN be answered here.
+ *
+ * The counterpart to `decisionFromHitlMacro`, and the honest difference
+ * between them is what each one is allowed to draw:
+ *
+ *   * `decisionFromHitlMacro` has the whole callout — options, expiry, the
+ *     lot — and no way to deliver an answer, so it offers none.
+ *   * this one has a write path and LESS INFORMATION. A section item has no
+ *     field for the declared options and none for `expiresAt`, so this row
+ *     genuinely does not know either. `choices` is therefore empty and
+ *     `expiresAt` is null — not defaulted, not inferred, ABSENT — and the
+ *     surface draws a free-prose composer, which is exactly what the endpoint
+ *     accepts (a non-empty string, validated against nothing else).
+ *
+ * Drawing "Approve / Reject" here from a row that never carried them would be
+ * inventing the ask, and a person picking one of two buttons this module made
+ * up would believe they answered the question the agent asked.
+ *
+ * The id is deliberately the SAME shape `decisionFromHitlMacro` mints, so a
+ * caller holding both an open body and the row does not show one callout
+ * twice — see `useInboxItems`, which dedupes on it and keeps the answerable
+ * one.
+ */
+export function decisionFromHitlItem(
+  item: WireAssignedItem,
+  resolveTitle: (documentId: string) => string,
+): InboxDecision | null {
+  if (str(item.category) !== HITL_ITEM_CATEGORY) return null;
+
+  const itemId = str(item.itemId) || str(item.id);
+  // Same first-colon split `taskFromAssignedItem` documents: `sectionKey` is
+  // `${documentId}:${sectionId}` and a sentinel section id may contain one.
+  const key = str(item.sectionKey);
+  const cut = key.indexOf(':');
+  const documentId = str(item.documentId) || (cut > 0 ? key.slice(0, cut) : '');
+  const sectionId = str(item.sectionId) || (cut > 0 ? key.slice(cut + 1) : '');
+  const question = str(item.text);
+  if (!itemId || !documentId || !question) return null;
+
+  // Answered is not waiting — and neither is a row somebody withdrew. The
+  // answer lives on in the document, which is where the record belongs.
+  if (!HITL_OPEN_STATUSES.has(str(item.status))) return null;
+
+  return {
+    kind: 'decision',
+    id: `hitl:${documentId}:${itemId}`,
+    source: 'hitl-item',
+    documentId,
+    documentTitle: resolveTitle(documentId),
+    // Non-null, and it has to be: it is half the address the answer endpoint
+    // is reached at. The sentinel `_macro` is what a page-shaped document
+    // files these under.
+    sectionId: sectionId || null,
+    createdAt: str(item.createdAt) || new Date(0).toISOString(),
+    question,
+    // The row carries no context. Saying nothing is the only honest option;
+    // the body has it and the card links to the page.
+    context: '',
+    askedByName: 'An agent',
+    askedBy: 'agent',
+    // An agent that asked and has not been answered is stopped by definition.
+    blocking: true,
+    blockingWhat: 'an agent run',
+    dueDate: str(item.dueDate) || null,
+    // NOT the callout's `expiresAt`. There is no field for it on a section
+    // item, so this surface cannot know whether the asker has stopped waiting
+    // — and a null here means "unknown", which renders as no staleness chip
+    // rather than as a confident "still live".
+    expiresAt: null,
+    answerable: DECISION_SOURCES['hitl-item'].answerable,
+    // Empty because the row never carried the options. See the header.
+    choices: [],
+    acceptsComment: true,
+  };
+}
+
 /** An assigned section item becomes a task. */
 export function taskFromAssignedItem(
   item: WireAssignedItem,
@@ -631,6 +752,13 @@ export function taskFromAssignedItem(
     str(item.documentId) || (cut > 0 ? key.slice(0, cut) : '');
   const sectionId = str(item.sectionId) || (cut > 0 ? key.slice(cut + 1) : '');
   if (!itemId || !documentId) return null;
+
+  // A mirrored callout is a DECISION, not a task, and the difference is the
+  // one this module exists to keep — see the header. Without this line every
+  // agent question addressed to somebody landed in the action-items lane as a
+  // to-do with an Acknowledge button, which would have retired the row for the
+  // person while leaving the agent parked: acknowledging is not answering.
+  if (str(item.category) === HITL_ITEM_CATEGORY) return null;
 
   const status = str(item.status);
   // Terminal rows are not waiting on anyone.

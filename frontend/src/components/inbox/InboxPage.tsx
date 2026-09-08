@@ -43,10 +43,16 @@
 //
 //   An AGENT's question renders as `ConsultCard`, whose copy was written for
 //   exactly this ("agent waiting", "Expired unanswered — the agent stopped
-//   waiting"). It is given no `onAnswer`, so it draws no composer — because
-//   there is no write path from here to a macro in a document body, and a
-//   composer that swallows an answer is worse than no composer. It gets a link
-//   to the callout instead.
+//   waiting"). Its composer is FREE PROSE and appears only when the decision
+//   carries a live write path — which today means one reached through its
+//   mirror row (`decisionFromHitlItem`). A callout known only from a document
+//   body still gets no composer and a link instead: nothing outside an open
+//   editor can write a Y.Doc, and a composer that swallows an answer is worse
+//   than no composer.
+//
+//   The composer is prose and never a row of named buttons even where the
+//   callout declared some, because the row does not carry them. See the note
+//   on `onAnswer` in `AgentDecisionCard`.
 //
 //   A PERSON's request renders with the two verdicts the endpoint actually
 //   accepts, and those verdicts are delivered by a real PATCH. Reusing the
@@ -261,12 +267,38 @@ function PersonDecisionCard({
 function AgentDecisionCard({
   decision,
   onOpen,
+  onAnswer,
 }: {
   decision: InboxDecision;
   onOpen: () => void;
+  /**
+   * Present only for a callout with a live write path — which today means one
+   * reached through its mirror row. Absent draws no composer at all.
+   */
+  onAnswer?: (answer: string) => Promise<WriteOutcome>;
 }) {
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
   const staleness = decisionStaleness(decision);
   const where = docName(decision.documentTitle);
+
+  // The gate, in one place, and it is `answerable` rather than "did somebody
+  // pass a handler": the model is the half that knows whether a write path
+  // exists for THIS decision, and a card that checked only for a callback
+  // would draw a composer the day someone wired one optimistically.
+  const answer = decision.answerable && onAnswer
+    ? async (text: string) => {
+        if (busy) return;
+        setBusy(true);
+        setFailure(null);
+        const outcome = await onAnswer(text);
+        setBusy(false);
+        // Only a real success retires the card — the refetch does that. A
+        // failure says why and leaves the question where it was.
+        if (!outcome.ok) setFailure(outcome.message ?? 'Could not record the answer.');
+      }
+    : undefined;
+
   return (
     <Stack
       gap="xs"
@@ -275,6 +307,7 @@ function AgentDecisionCard({
       // page grows a run of anonymous landmarks a screen reader cannot tell
       // apart. Reported upstream; named from out here in the meantime.
       aria-label={`Agent question in ${where}: ${decision.question}`}
+      aria-busy={busy}
     >
       <ConsultCard
         data-testid={`inbox-callout-${decision.id}`}
@@ -283,11 +316,23 @@ function AgentDecisionCard({
         origin={[docName(decision.documentTitle)]}
         askedAt={relativeTime(decision.createdAt)}
         status={staleness === 'expired' ? 'expired' : 'pending'}
-        // NO `onAnswer`. The callout lives in the document body — a Y.Doc —
-        // and nothing outside an open editor can write one. Passing a handler
-        // here would draw a composer that silently discards the answer while
-        // the agent stays parked. See DECISION_SOURCES['document-macro'].
+        busy={busy}
+        // FREE PROSE, and never a row of named buttons.
+        //
+        // The mirror row carries the question, the addressee and the answer.
+        // It cannot carry the callout's declared OPTIONS — a section item has
+        // no field for a choice list — so this surface genuinely does not know
+        // them, and `decision.choices` is empty by construction. Drawing
+        // "Approve / Reject" from a row that never carried them would be
+        // inventing the ask, and the person picking one would believe they had
+        // answered the question the agent actually asked.
+        //
+        // The composer matches what the endpoint accepts: any non-empty
+        // string. Someone who needs the declared choices opens the document,
+        // where the block draws them.
+        {...(answer ? { onAnswer: (text: string) => void answer(text) } : {})}
       />
+      {failure && <InlineAlert tone="error">{failure}</InlineAlert>}
       {/*
         The link sits BESIDE the card rather than in its `footer` prop,
         because `ConsultCard` renders `footer` only when the card is not
@@ -302,10 +347,17 @@ function AgentDecisionCard({
         <Button
           variant="secondary"
           size="sm"
-          aria-label={`Answer in document: ${where}`}
+          // The words change with what the card can do, because they are the
+          // only thing telling the reader why they might go there. Without a
+          // composer the link is the ONLY way to act; with one it is where the
+          // declared choices and the context live, which this row does not
+          // have — see the `onAnswer` note above.
+          aria-label={
+            answer ? `Open the callout in document: ${where}` : `Answer in document: ${where}`
+          }
           onClick={onOpen}
         >
-          Answer in document
+          {answer ? 'Open the callout' : 'Answer in document'}
         </Button>
       </Inline>
     </Stack>
@@ -596,6 +648,10 @@ export default function InboxPage(props: InboxPageProps) {
                         key={decision.id}
                         decision={decision}
                         onOpen={() => open(decision.documentId)}
+                        // The answer IS the prose for a callout with no
+                        // choices, so it goes in as the comment — see
+                        // `answerDecision`.
+                        onAnswer={(text) => inbox.answerDecision(decision, '', text)}
                       />
                     ) : (
                       <PersonDecisionCard

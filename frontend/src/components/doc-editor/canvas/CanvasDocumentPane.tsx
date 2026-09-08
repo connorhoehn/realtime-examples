@@ -37,6 +37,7 @@ import {
 } from '@connorhoehn/ui-components/doc-editor';
 import { PresenceAvatars } from '@connorhoehn/ui-components';
 import { DiagramMacro, ActionItemsMacro, HitlMacro, DecisionMacro, FieldMacro, type DiagramMacroContext } from '@connorhoehn/ui-components/diagram';
+import type { HitlMirror } from '../../../hooks/useHitlMirror';
 import { useCanvasDocument, CANVAS_BODY_KEY } from '@connorhoehn/realtime-modules/client';
 import {
   MacroNode,
@@ -157,6 +158,18 @@ export interface CanvasDocumentPaneProps {
   registerInsertActionItems?: (fn: (() => void) | null) => void;
   /** Same contract again, for the agent-callout macro. */
   registerInsertHitl?: (fn: (() => void) | null) => void;
+  /**
+   * The bridge between an agent callout in this page and the queue a person
+   * answers it from. See `useHitlMirror` — it owns the whole contract.
+   *
+   * Optional, and its absence is a real mode rather than a degraded one: the
+   * macro then behaves exactly as it did before this existed, which is honest
+   * as long as the document is the only reader of a callout. What it must
+   * never be is present-but-broken — a page that reports an agent unblocked
+   * while the row an inbox polls still says pending — which is why the seam is
+   * all-or-nothing rather than a set of independent callbacks.
+   */
+  hitlMirror?: HitlMirror;
   registerInsertDecision?: (fn: (() => void) | null) => void;
   /**
    * Same contract again, for the typed-field macro — the last of the three
@@ -290,6 +303,7 @@ export default function CanvasDocumentPane({
   registerInsertDiagram,
   registerInsertActionItems,
   registerInsertHitl,
+  hitlMirror,
   registerInsertDecision,
   registerInsertField,
   uploadImage,
@@ -380,6 +394,25 @@ export default function CanvasDocumentPane({
   };
 
   /**
+   * The mirror seam, behind the same ref indirection as the diagram context
+   * and for the same reason: the extension list is built once, so a mirror
+   * baked into `HitlMacro.configure` would be the one this component saw on
+   * its first render and would still be the one a callout wrote to after
+   * navigating to another document.
+   */
+  const hitlMirrorRef = useRef<HitlMirror | undefined>(hitlMirror);
+  hitlMirrorRef.current = hitlMirror;
+
+  // The editor an inbox answer is written into. Told once each way, so the
+  // catch-up pass runs when the page opens and nothing writes into a view that
+  // has been torn down.
+  useEffect(() => {
+    if (!hitlMirror) return;
+    hitlMirror.attachEditor(editor as unknown as Parameters<HitlMirror['attachEditor']>[0]);
+    return () => hitlMirror.attachEditor(null);
+  }, [hitlMirror, editor]);
+
+  /**
    * The extension set, built ONCE.
    *
    * ProseMirror builds its schema and its plugin list at editor construction,
@@ -416,12 +449,30 @@ export default function CanvasDocumentPane({
       // unknown macro survive a client that has never heard of it.
       ActionItemsMacro,
       // The third renderer, and the one that proves the registry was worth
-      // building: an agent's question rendered where it was asked. Registered
-      // without `onAnswered`, deliberately — that seam mirrors an answer into
-      // the queryable row, and wiring it before the app can produce those rows
-      // would let the page report an agent unblocked while the row the inbox
-      // polls still said pending. Document-only until the producer exists.
-      HitlMacro,
+      // building: an agent's question rendered where it was asked.
+      //
+      // Now configured with the whole mirror seam, because the producer it was
+      // waiting for exists: `useHitlMirror` writes the section-item row the
+      // inbox reads, so `onAnswered` can be wired without the page reporting
+      // an agent unblocked while the row the inbox polls still said pending.
+      // The four options are one contract and are passed together — see
+      // `hitlMirror`'s prop doc for why it is all-or-nothing:
+      //
+      //   onCalloutChanged  the ask, projected out to the row
+      //   onAnswered        the answer, and whether it STUCK (a refusal
+      //                     retracts the document edit and says why)
+      //   people            who the callout may be addressed to
+      //   answeredBy        the identity, not the display name — `assignee` is
+      //                     an identity and the two fields have to compare
+      //
+      // With no mirror it degrades to exactly what it was: document-only, and
+      // honest, because then nothing outside the page is reading the callout.
+      HitlMacro.configure({
+        onCalloutChanged: (callout) => hitlMirrorRef.current?.projectCallout(callout),
+        onAnswered: (event) => hitlMirrorRef.current?.mirrorAnswer(event),
+        people: () => hitlMirrorRef.current?.people() ?? [],
+        answeredBy: () => hitlMirrorRef.current?.answeredBy(),
+      }),
       // The fourth renderer. Unlike HitlMacro above it IS configured, because
       // a decision has no second reader to keep honest — attribution is the
       // whole of its wiring, and writing `decidedBy` from the signed-in user
@@ -616,14 +667,32 @@ export default function CanvasDocumentPane({
    */
   const handleInsertHitl = useCallback(() => {
     if (!isEditorLive(editor)) return;
+    const mirror = hitlMirrorRef.current;
     // A seed, not a blank. Unlike a checklist — where an empty first item is
     // an obvious invitation — a callout with no question is not recognisable
     // as one, and the payload requires a question anyway. Approve/Reject is
     // the shape most of these take; both the question and the options are
     // ordinary text the author edits in place.
+    //
+    // TWO seeded fields are not cosmetic, and a callout without either exists
+    // only on this page:
+    //
+    //   `id`        is what the mirror row is keyed on — it is the join
+    //               between the block here and the row an inbox answers. It is
+    //               minted here rather than server-side because the body is
+    //               the record and the row follows it.
+    //   `assignee`  is the ONLY field the cross-document query is keyed on, so
+    //               an unaddressed callout is in nobody's inbox and — the
+    //               answer endpoint refuses everyone but the addressee —
+    //               answerable by nobody. Seeded to the author because that is
+    //               the one addressee we can name without guessing; the card's
+    //               picker is how it becomes somebody else's, and it is right
+    //               there on the block.
     editor.chain().focus().insertHitl({
+      id: `hitl-${crypto.randomUUID()}`,
       question: 'What should we do?',
       askedBy: user.name,
+      ...(mirror ? { assignee: mirror.answeredBy() } : {}),
       options: ['Approve', 'Reject'],
     }).run();
   }, [editor, user.name]);

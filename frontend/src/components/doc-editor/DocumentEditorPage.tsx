@@ -82,6 +82,7 @@ import { useHangoutDomainOptional } from '../../providers/HangoutDomainProvider'
 import SuggestionModeBar from '../../editor/suggestions/SuggestionModeBar';
 import DocumentSuggestionsPane from '../../editor/suggestions/DocumentSuggestionsPane';
 import { useDocumentImageUpload } from '../../hooks/useDocumentImageUpload';
+import { useHitlMirror } from '../../hooks/useHitlMirror';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -1529,6 +1530,34 @@ export default function DocumentEditorPage({
   // Pictures on the page. The channel is the document's own, so a transfer is
   // announced to the people who have this page open and to nobody else.
   const { uploadImage } = useDocumentImageUpload(documentId, displayName);
+  // ------ Agent callouts: the bridge to the inbox --------------------------
+  //
+  // A `macro:hitl` block in this page is an agent's question, and the person
+  // it is addressed to has to be able to find it without knowing which
+  // document it is in. Nothing outside an open editor can read a Y.Doc, so the
+  // callout mirrors itself into a section item and THAT is what the inbox
+  // queries — see `useHitlMirror`, which owns the whole contract, including
+  // which side wins when the two disagree.
+  //
+  // `includeSelf`, unlike the share picker's reason for it: the author of a
+  // callout is a legitimate addressee. Parking a decision for yourself in a
+  // document you will not have open tomorrow is the same problem the inbox
+  // solves for everybody else.
+  const hitlDirectory = usePeopleDirectory({ includeSelf: true });
+  const hitlPeople = useMemo(
+    () => hitlDirectory.map((p) => ({ id: p.userId, name: p.displayName })),
+    [hitlDirectory],
+  );
+  // No `userId` here on purpose — the hook reads the AUTH SUBJECT from the
+  // identity context. This page's own `userId` prop is `clientId`, a per-tab
+  // UUID, and handing it over addressed every callout to a socket.
+  const hitlMirror = useHitlMirror({
+    documentId,
+    idToken,
+    people: hitlPeople,
+    onMessage,
+  });
+
   const handleImageError = useCallback(
     (message: string) => {
       // A failed upload is invisible otherwise: nothing appears on the page and
@@ -2076,6 +2105,7 @@ export default function DocumentEditorPage({
             // Wrapped for the third time, for the third time for the same
             // reason — see the diagram comment above.
             registerInsertHitl={(fn) => setInsertHitl(() => fn)}
+            hitlMirror={hitlMirror}
             registerInsertDecision={(fn) => setInsertDecision(() => fn)}
             registerInsertField={(fn) => setInsertField(() => fn)}
           />

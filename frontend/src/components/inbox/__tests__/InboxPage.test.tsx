@@ -43,6 +43,19 @@ const REVIEW_REQUEST = {
   createdAt: new Date(Date.now() - 3_600_000).toISOString(),
 };
 
+/** A mirrored `macro:hitl` row, as `GET /api/items/mine` returns one. */
+const HITL_ROW = {
+  itemId: 'hitl-9',
+  sectionKey: 'doc-1:_macro',
+  sectionId: '_macro',
+  documentId: 'doc-1',
+  category: 'hitl',
+  status: 'pending',
+  text: 'Should I drop the legacy columns?',
+  assigneeId: 'u-me',
+  createdAt: new Date(Date.now() - 600_000).toISOString(),
+};
+
 /** Routes the two GETs the hook makes; records every call for assertions. */
 function stubFetch(over: { requests?: unknown[]; items?: unknown[] } = {}) {
   const calls: Array<{ url: string; init?: RequestInit }> = [];
@@ -293,5 +306,82 @@ describe('InboxPage — mentions come from the activity stream, with no fetch', 
 
     expect(await screen.findByText('could you look at the rollout order?')).toBeTruthy();
     expect(screen.getByText(/Ana Ruiz mentioned you/)).toBeTruthy();
+  });
+});
+
+describe('InboxPage — an agent callout reached through its mirror row', () => {
+  it('offers a prose composer and posts it to the answer endpoint', async () => {
+    const calls = stubFetch({ items: [HITL_ROW] });
+    mount();
+
+    expect(await screen.findByText('Should I drop the legacy columns?')).toBeTruthy();
+
+    const box = screen.getByPlaceholderText(/Answer the agent/);
+    await userEvent.type(box, 'yes, drop them');
+    await userEvent.click(screen.getByRole('button', { name: 'Send answer' }));
+
+    await waitFor(() => {
+      const post = calls.find((c) => c.init?.method === 'POST');
+      expect(post).toBeTruthy();
+      // The sentinel section, the row's own id, and the answer verbatim.
+      expect(post!.url).toContain('/sections/_macro/items/hitl-9/answer');
+      expect(JSON.parse(String(post!.init!.body))).toEqual({ answer: 'yes, drop them' });
+    });
+  });
+
+  it('draws NO named choices, because the row never carried any', async () => {
+    stubFetch({ items: [HITL_ROW] });
+    mount();
+
+    await screen.findByText('Should I drop the legacy columns?');
+    // Whatever the callout declared in the document body, the row does not
+    // know it — so inventing buttons here would be inventing the ask.
+    expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Reject' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Send answer' })).toBeTruthy();
+  });
+
+  it('keeps the row and says why when the endpoint refuses', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes('/api/reviews/mine')) {
+          return new Response(JSON.stringify({ requests: [] }), { status: 200 });
+        }
+        if (url.includes('/api/items/mine')) {
+          return new Response(JSON.stringify({ items: [HITL_ROW] }), { status: 200 });
+        }
+        if (init?.method === 'POST') {
+          return new Response(
+            JSON.stringify({ error: 'Only the person this callout is addressed to may answer it' }),
+            { status: 403 },
+          );
+        }
+        return new Response('{}', { status: 200 });
+      }),
+    );
+    mount();
+
+    await screen.findByText('Should I drop the legacy columns?');
+    await userEvent.type(screen.getByPlaceholderText(/Answer the agent/), 'go ahead');
+    await userEvent.click(screen.getByRole('button', { name: 'Send answer' }));
+
+    expect(
+      await screen.findByText(/Only the person this callout is addressed to may answer it/),
+    ).toBeTruthy();
+    // Still there. A refusal must not look like a success.
+    expect(screen.getByText('Should I drop the legacy columns?')).toBeTruthy();
+  });
+
+  it('does not put the mirrored callout in the action-items lane', async () => {
+    stubFetch({ items: [HITL_ROW] });
+    mount();
+
+    await screen.findByText('Should I drop the legacy columns?');
+    // Acknowledging is not answering: a callout drawn as a task would retire
+    // the row for the person and leave the agent parked.
+    expect(screen.queryByRole('button', { name: /Acknowledge/ })).toBeNull();
+    expect(screen.getByTestId('inbox-tasks-empty')).toBeTruthy();
   });
 });

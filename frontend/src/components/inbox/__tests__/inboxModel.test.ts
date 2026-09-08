@@ -10,6 +10,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ActivityEvent } from '../../../hooks/useActivityBus';
 import {
+  decisionFromHitlItem,
   decisionFromHitlMacro,
   decisionFromReviewRequest,
   decisionStaleness,
@@ -19,6 +20,8 @@ import {
   sortDecisions,
   sortTasks,
   taskFromAssignedItem,
+  DECISION_SOURCES,
+  HITL_ITEM_CATEGORY,
   type InboxDecision,
   type InboxTask,
 } from '../inboxModel';
@@ -301,5 +304,76 @@ describe('inboxCounts', () => {
     expect(counts.decisions).toBe(1);
     expect(counts.blocking).toBe(1);
     expect(counts.total).toBe(1);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The mirror row — the same callout, answerable, and knowing LESS
+// ---------------------------------------------------------------------------
+
+const HITL_ROW = {
+  itemId: 'hitl-9',
+  sectionKey: 'doc-7:_macro',
+  category: HITL_ITEM_CATEGORY,
+  status: 'pending',
+  text: 'Should I drop the legacy columns?',
+  assigneeId: 'u-me',
+  createdAt: '2026-09-01T00:00:00.000Z',
+};
+
+const title = (id: string) => (id === 'doc-7' ? 'Migration Plan' : '');
+
+describe('decisionFromHitlItem', () => {
+  it('is answerable, and says which endpoint says so', () => {
+    const d = decisionFromHitlItem(HITL_ROW, title)!;
+    expect(d.answerable).toBe(true);
+    expect(DECISION_SOURCES['hitl-item'].writePath).toContain('/answer');
+    expect(d.source).toBe('hitl-item');
+  });
+
+  it('carries NO choices and NO expiry, because a section item has no field for either', () => {
+    const d = decisionFromHitlItem(HITL_ROW, title)!;
+    // Empty, not defaulted: the surface draws prose, which is exactly what the
+    // endpoint accepts. Named buttons here would be inventing the ask.
+    expect(d.choices).toEqual([]);
+    expect(d.acceptsComment).toBe(true);
+    // Null means UNKNOWN. The row cannot know the asker gave up, so nothing
+    // here may claim it is still live either — `decisionStaleness` reads
+    // "none", which draws no chip at all.
+    expect(d.expiresAt).toBeNull();
+    expect(decisionStaleness(d)).toBe('none');
+  });
+
+  it('splits documentId and the sentinel section out of the raw partition key', () => {
+    const d = decisionFromHitlItem(HITL_ROW, title)!;
+    expect(d.documentId).toBe('doc-7');
+    expect(d.sectionId).toBe('_macro');
+    expect(d.documentTitle).toBe('Migration Plan');
+    // The id the answer path slices the item id back out of, and the same
+    // shape `decisionFromHitlMacro` mints so the two can be deduped.
+    expect(d.id).toBe('hitl:doc-7:hitl-9');
+    expect(decisionFromHitlMacro(
+      { id: 'hitl-9', question: 'q' },
+      { documentId: 'doc-7', documentTitle: 'Migration Plan' },
+    )!.id).toBe(d.id);
+  });
+
+  it('refuses rows that are not callouts, and callouts that are no longer waiting', () => {
+    expect(decisionFromHitlItem({ ...HITL_ROW, category: undefined }, title)).toBeNull();
+    expect(decisionFromHitlItem({ ...HITL_ROW, status: 'done' }, title)).toBeNull();
+    expect(decisionFromHitlItem({ ...HITL_ROW, status: 'rejected' }, title)).toBeNull();
+    expect(decisionFromHitlItem({ ...HITL_ROW, text: '' }, title)).toBeNull();
+    // `open` is what `createItem` defaults to, and it means waiting.
+    expect(decisionFromHitlItem({ ...HITL_ROW, status: 'open' }, title)).not.toBeNull();
+  });
+});
+
+describe('taskFromAssignedItem and the callout row', () => {
+  it('refuses a mirrored callout — acknowledging is not answering', () => {
+    expect(taskFromAssignedItem(HITL_ROW, title)).toBeNull();
+    // Everything else on the same query is still a task.
+    expect(
+      taskFromAssignedItem({ ...HITL_ROW, category: 'task' }, title),
+    ).not.toBeNull();
   });
 });
