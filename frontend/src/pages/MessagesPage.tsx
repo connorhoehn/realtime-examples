@@ -1381,6 +1381,24 @@ export function MessagesPage() {
           because a mention in a channel you have not opened is invisible in a
           list you have to scroll. */}
       <ConversationRail
+        // DMs above channels HERE specifically, against the library default.
+        //
+        // Measured on a dev account: the rail carried 43 rows, 42 of them
+        // abandoned test rooms (probe*, endaudit*, doc-join-*, masscast*,
+        // bcastaudit*) that the rooms API hands back forever, and the one
+        // conversation with a message in it was BELOW all of them — the 90th
+        // of 120 tab stops on the page, and off the bottom of the rail on a
+        // 1000px-tall window.
+        //
+        // Deleting the rooms was the obvious fix and the wrong one: the e2e
+        // suite mints more on every run, so the rail would be buried again by
+        // the end of the week. What is durable is the ordering. A DM is
+        // addressed to you personally and a room is not, so DMs lead; and the
+        // library now sorts each group by recency, so a room nobody has
+        // spoken in sinks on its own without anyone having to garbage-collect
+        // it. Both together put the newest message from a person at the top
+        // of the rail no matter how many dead rooms exist.
+        sectionOrder="dms-first"
         shelf={[
           { id: 'mentions', label: 'Mentions', icon: '@', count: unreadMentionCount, urgent: true },
         ]}
@@ -1659,6 +1677,45 @@ export function MessagesPage() {
                 // own "Chat (n)" heading would be the second title on the
                 // same pane.
                 showHeader={false}
+                // NO `onTyping` / `typingUsers`, deliberately. The props exist
+                // and the components are ready; the transport is not, and a
+                // half-wiring here would broadcast "typing" into the WRONG
+                // CONVERSATION.
+                //
+                // Three things are in the way, measured 2026-09-08:
+                //
+                //  1. The gateway REJECTS the frame the app already sends.
+                //     `usePresence.setTyping` posts `presence:set` with
+                //     `status:'typing'`, and presence-service.ts validates
+                //     status against ['online','away','busy','offline'] and
+                //     returns an error before storing or broadcasting
+                //     anything. So `setTyping` has never worked at the wire,
+                //     independently of nothing being wired to it.
+                //
+                //  2. Presence is a per-connection SINGLETON pinned to the
+                //     app-wide `gateway.currentChannel` (one <PresenceBridge>
+                //     at the App root). This page chats in `activeChannel`,
+                //     which is a different channel — so a naive wiring would
+                //     announce your typing to whoever is in #general while
+                //     the person you are actually typing to hears nothing.
+                //
+                //  3. `presence:set` REPLACES the client's whole channel pin
+                //     set, and a 30s heartbeat re-pins it to the global
+                //     channel. A page that pinned itself to the DM would
+                //     evict the user from the global roster and then be
+                //     clobbered half a minute later — the two writers fight
+                //     on a cycle.
+                //
+                // Cost to do properly: a `channels` argument on setTyping
+                // (usePresence.ts), a per-channel presence subscribe for the
+                // open thread, and either 'typing' added to the gateway's
+                // valid statuses or the state carried in `metadata.isTyping`
+                // with `status:'online'` — three files across two repos that
+                // this pass does not own. What IS done: ChatPanel now renders
+                // the announced TypingIndicator (role=status, aria-live) and
+                // fires `onTyping` from the composer SLOT as well as its own
+                // input, so the wiring above is a one-line change once the
+                // transport is real.
                 messages={chat.messages}
                 onSend={sendAndRefresh}
                 onLoadMore={handleLoadMore}

@@ -599,9 +599,19 @@ export function pipelineCards(page: Page) {
  * ("webhook: HTTP 404 Not Found"). The dev stack has no POST-accepting
  * endpoint the pod can reach, so webhook specs exercise GET. Point
  * E2E_WEBHOOK_URL at a real echo service to cover POST bodies.
+ *
+ * THE DEFAULT WAS WRONG FOR A LOCAL RUN (2026-09-08). It named
+ * `http://localhost:3001/health` — platform-api's IN-POD port and a route that
+ * does not exist. Run locally (which is what `playwright.config.ts` targets by
+ * default: baseURL localhost:15174), platform-api listens on 13001 and its
+ * health route is `/api/health`, so EVERY webhook action node failed with
+ * "webhook: HTTP 404" and every spec asserting `['completed']` on an action
+ * node failed with it. `PLATFORM_API_PORT` covers the in-pod case (set it to
+ * 3001), `E2E_WEBHOOK_URL` still overrides outright.
  */
 export const REACHABLE_WEBHOOK_URL =
-  process.env.E2E_WEBHOOK_URL ?? 'http://localhost:3001/health';
+  process.env.E2E_WEBHOOK_URL
+  ?? `http://localhost:${process.env.PLATFORM_API_PORT ?? '13001'}/api/health`;
 
 /**
  * Valid `action` node data.

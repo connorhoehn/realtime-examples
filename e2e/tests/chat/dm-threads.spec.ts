@@ -32,35 +32,51 @@ test.describe('chat/dm-threads', () => {
       await hank
         .locator(`[data-testid="invite-candidate"][data-user-id="${pair.b.userId}"]`)
         .click();
-      await expect(hank.getByTestId('dm-chat-panel')).toBeVisible({ timeout: 10_000 });
+      // The picker is multi-select: clicking a person TICKS them. The thread
+      // opens on the confirm. This step was missing, and because the assertion
+      // below also named a testid that does not exist anywhere in the app
+      // (`dm-chat-panel`; the panel is `chat-panel`), the spec failed at the
+      // same line either way and the gate has been red rather than wrong.
+      await hank.getByTestId('invite-to-call-confirm').click();
+      await expect(hank.getByTestId('chat-panel')).toBeVisible({ timeout: 10_000 });
 
       const msg = `hello carol ${Date.now().toString(36)}`;
-      const input = hank.getByTestId('dm-chat-panel').locator('input, textarea').first();
-      await input.fill(msg);
+      // RichChatComposer is a ProseMirror contenteditable — `fill` on an
+      // `input, textarea` matched nothing.
+      const input = hank.getByTestId('chat-panel').locator('[contenteditable="true"]').first();
+      await input.click();
+      await input.pressSequentially(msg);
       await input.press('Enter');
 
       // hank sees his own message echoed back through the channel.
-      await expect(hank.getByTestId('dm-chat-panel')).toContainText(msg, { timeout: 10_000 });
+      await expect(hank.getByTestId('chat-panel')).toContainText(msg, { timeout: 10_000 });
 
       // ── 2. carol: unread badge + conversation row + live thread ──────
+      // The badge moved onto the Social nav tab (AppLayout's `unreadBadge` →
+      // NavTabs `badge`); `messages-unread-badge` was a third stale testid the
+      // app has not emitted for some time. Asserted on what a user sees: a
+      // count rendered inside the Social link.
       await expect(
-        carol.getByTestId('messages-unread-badge'),
+        carol.getByTestId('topnav-link-/social/chat').first(),
         'carol never got the unread badge — chat notification producer broken',
-      ).toBeVisible({ timeout: 15_000 });
+      ).toContainText(/\d/, { timeout: 15_000 });
 
       await carol.goto(`/messages?as=${pair.b.asParam}`);
-      const row = carol.locator('[data-testid="conversation-row"]').first();
+      // Scoped to the rail: the app SIDEBAR renders `conversation-row` as
+      // well, and `.first()` unscoped picks whichever comes first in the DOM.
+      const row = carol.locator('[data-testid="dm-rail"] [data-testid="conversation-row"]').first();
       await expect(row, 'conversation row missing — conversations index broken').toBeVisible({ timeout: 15_000 });
       await expect(row).toContainText('Hank Anderson');
       await row.click();
-      await expect(carol.getByTestId('dm-chat-panel')).toContainText(msg, { timeout: 10_000 });
+      await expect(carol.getByTestId('chat-panel')).toContainText(msg, { timeout: 10_000 });
 
       // ── 3. carol replies; hank sees it live ──────────────────────────
       const reply = `hey hank ${Date.now().toString(36)}`;
-      const carolInput = carol.getByTestId('dm-chat-panel').locator('input, textarea').first();
-      await carolInput.fill(reply);
+      const carolInput = carol.getByTestId('chat-panel').locator('[contenteditable="true"]').first();
+      await carolInput.click();
+      await carolInput.pressSequentially(reply);
       await carolInput.press('Enter');
-      await expect(hank.getByTestId('dm-chat-panel')).toContainText(reply, { timeout: 10_000 });
+      await expect(hank.getByTestId('chat-panel')).toContainText(reply, { timeout: 10_000 });
 
       // ── 4. AUTHZ: an outsider cannot read the thread ─────────────────
       const channel = `chat:dm:${[pair.a.userId, pair.b.userId].sort().join(':')}`;
