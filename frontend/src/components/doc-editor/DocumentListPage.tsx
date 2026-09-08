@@ -8,12 +8,44 @@
 // order them, and four rows to a screen. This is the table shape instead —
 // name, owner, last updated — with a search box and sortable headers, which
 // is what a person arriving from Google Docs already knows how to use.
+//
+// ## Administering from the row
+//
+// Finding a document is only half of what a list is for. Until now the only
+// things you could do to a document from here were open it and delete it —
+// everything else, sharing included, meant opening the document, using the
+// header, and coming back. That is the wrong shape for the surface where you
+// manage a hundred of them.
+//
+// Each row carries a ⋯ menu: open in a new tab, copy link, share into any
+// conversation, delete. What is deliberately NOT on it is rename, duplicate
+// and change-status — all three are server mutations this page has no callback
+// for, and a menu item that needs a prop the route does not pass is a menu
+// item that does nothing.
+//
+// Selection is the bulk half. A checkbox per row plus a master in the header;
+// with anything selected a bar appears offering share, copy links and delete.
+// Selection is held by id and SURVIVES paging and re-sorting, because "select
+// 30 across two pages, then delete" is the job. Shift-range select is missing
+// on purpose: it needs the click's modifier keys, and the pinned Checkbox's
+// `onChange(checked)` cannot carry them (uic 2.188.0 adds a second `modifiers`
+// argument; this app is not on it yet).
+//
+// ## Where a failed share appears
+//
+// NOT on the row. The gateway's answer arrives up to ten seconds later, by
+// which time the row can be off-screen, on another page, re-sorted or gone —
+// an inline status on the row is a status nobody sees. So the result lands in
+// two places that outlive the row: a toast, and a dismissible banner above the
+// table that names the document and the destination. See `useDocumentShare`.
 
 import { useState, useCallback, useMemo, useEffect } from 'react';
 import {
+  Banner,
   Button,
   Chip,
   ConfirmDialog,
+  DropdownMenu,
   EmptyState,
   IconButton,
   Inline,
@@ -30,11 +62,24 @@ import {
   UserChip,
   VisuallyHidden,
   type ChipTone,
+  type DropdownMenuSection,
   type PresenceAvatarUser,
   type PresenceMode,
 } from '@connorhoehn/ui-components/shared';
+// Checkbox lives in the ROOT barrel. A pass on the pipelines table looked for
+// it under /shared, concluded the library had none, and hand-rolled a native
+// <input type="checkbox"> styled `accent-[var(--color-accent-solid)]` — a token
+// defined nowhere, so it painted with the browser default. The primitive also
+// already owns `indeterminate`, which is a DOM property rather than an
+// attribute and therefore cannot be set from JSX at all.
+import { Checkbox } from '@connorhoehn/ui-components';
 import { NewDocumentModal, type DocumentShape } from '@connorhoehn/ui-components/doc-editor';
 import { identityToColor } from '../../utils/identity';
+import {
+  useDocumentShare,
+  documentShareUrl,
+  type ShareDestination,
+} from '../../hooks/useDocumentShare';
 import BulkMigrationDialog from './migration/BulkMigrationDialog';
 
 // ---------------------------------------------------------------------------
@@ -209,8 +254,19 @@ export default function DocumentListPage({
   // showing the document the user actually aimed at even if the list re-sorts
   // or re-pages underneath the open dialog.
   const [pendingDelete, setPendingDelete] = useState<{ id: string; title: string } | null>(null);
+  // Selection is a set of IDS, not of rows. Holding rows would lose the
+  // selection on every re-sort, re-page and presence tick — and "tick 30 boxes
+  // across two pages, then act on them" is the entire reason bulk exists.
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
+  /** Non-share row feedback (copy link) — shares get their own banner. */
+  const [rowNotice, setRowNotice] = useState<string | null>(null);
 
   const DOCS_PER_PAGE = 25;
+
+  // Sharing rides useShareToRoom end to end; this hook only assembles the
+  // destinations and moves the receipt off the row. See its header.
+  const share = useDocumentShare();
 
   // Every display name anyone is publishing right now, from every document's
   // presence list. An owner who is not in THIS document may still be in
@@ -299,6 +355,132 @@ export default function DocumentListPage({
     setPendingDelete(null);
   }, [pendingDelete, onDeleteDocument]);
 
+  // ---- Selection --------------------------------------------------------
+
+  // Only ids that still exist. A document deleted by someone else while it was
+  // ticked would otherwise sit in the count forever and make "3 selected"
+  // disagree with the three rows you can see.
+  const selectedDocs = useMemo(
+    () => documents.filter((d) => selected.has(d.id)),
+    [documents, selected],
+  );
+  const selectedCount = selectedDocs.length;
+
+  const toggleRowSelected = useCallback((docId: string) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(docId)) next.delete(docId);
+      else next.add(docId);
+      return next;
+    });
+  }, []);
+
+  const clearSelection = useCallback(() => setSelected(new Set()), []);
+
+  // The master box acts on the rows you can SEE — the current page of the
+  // current search — and not on the whole workspace. A checkbox that silently
+  // selects 400 documents you have not looked at is how bulk delete becomes a
+  // disaster; the count in the bar then tells you exactly what you armed.
+  const allVisibleSelected =
+    pagedDocs.length > 0 && pagedDocs.every((d) => selected.has(d.id));
+  const someVisibleSelected =
+    !allVisibleSelected && pagedDocs.some((d) => selected.has(d.id));
+
+  const toggleAllVisible = useCallback(() => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (pagedDocs.every((d) => next.has(d.id))) {
+        for (const d of pagedDocs) next.delete(d.id);
+      } else {
+        for (const d of pagedDocs) next.add(d.id);
+      }
+      return next;
+    });
+  }, [pagedDocs]);
+
+  // Escape is the universal "never mind" for a selection. Without it the only
+  // way out of selection mode is finding the Clear button.
+  useEffect(() => {
+    if (selectedCount === 0) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') clearSelection();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [selectedCount, clearSelection]);
+
+  // ---- Row actions ------------------------------------------------------
+
+  // A confirmation that never leaves becomes furniture and stops being read.
+  useEffect(() => {
+    if (!rowNotice) return;
+    const t = setTimeout(() => setRowNotice(null), 4000);
+    return () => clearTimeout(t);
+  }, [rowNotice]);
+
+  const copyLinks = useCallback((docs: DocumentInfo[]) => {
+    const text = docs.map((d) => documentShareUrl(d.id)).join('\n');
+    const said = docs.length === 1 ? 'Link copied' : `${docs.length} links copied`;
+    // `navigator.clipboard` is absent over plain http and in jsdom, and a
+    // rejected write is the browser refusing permission. Both are silent
+    // failures otherwise — the user clicks Copy link and pastes the last thing
+    // they copied an hour ago.
+    const clip = typeof navigator !== 'undefined' ? navigator.clipboard : undefined;
+    if (!clip?.writeText) {
+      setRowNotice('This browser would not give the page clipboard access.');
+      return;
+    }
+    void clip.writeText(text).then(
+      () => setRowNotice(said),
+      () => setRowNotice('This browser would not give the page clipboard access.'),
+    );
+  }, []);
+
+  const openInNewTab = useCallback((docId: string) => {
+    if (typeof window === 'undefined') return;
+    // `noopener` is not optional on a target=_blank: without it the opened tab
+    // gets a handle on this one through window.opener.
+    window.open(documentShareUrl(docId), '_blank', 'noopener,noreferrer');
+  }, []);
+
+  /**
+   * The share section of a menu, or nothing.
+   *
+   * Omitted rather than disabled when there is nowhere to send anything —
+   * `useShareToRoom` says the same in its own docs, and for the same reason: a
+   * greyed-out Share reads as "this is broken", not as "you are not in any
+   * conversations yet".
+   */
+  const shareSection = useCallback(
+    (docs: DocumentInfo[]): DropdownMenuSection[] => {
+      if (!share.canShare) return [];
+      return [{
+        label: 'Share to',
+        items: share.destinations.map((dest: ShareDestination) => ({
+          label: dest.label,
+          onSelect: () => {
+            void share.shareDocuments(
+              docs.map((d) => ({ id: d.id, title: d.title })),
+              dest,
+            );
+          },
+        })),
+      }];
+    },
+    [share],
+  );
+
+  const confirmBulkDelete = useCallback(() => {
+    // One call per document: `onDeleteDocument` is the only mutation this page
+    // is given, and there is no batch endpoint behind it. Snapshotted first —
+    // deleting mutates `documents`, and iterating a list that is shrinking
+    // underneath the loop skips rows.
+    const ids = selectedDocs.map((d) => d.id);
+    for (const id of ids) onDeleteDocument(id);
+    setBulkDeleteOpen(false);
+    clearSelection();
+  }, [selectedDocs, onDeleteDocument, clearSelection]);
+
   const sortProps = (key: SortKey, testId: string) => ({
     sortable: true,
     sortDirection: sortKey === key ? sortDir : null,
@@ -375,12 +557,93 @@ export default function DocumentListPage({
         </Inline>
       )}
 
+      {/* Where a share's answer lands.
+          ABOVE the table, not on the row: the gateway can take ten seconds to
+          answer, and by then the row is off-screen, re-sorted, on another page
+          or deleted. It stays until dismissed — a failure that fades is a
+          failure nobody read. `useDocumentShare` also toasts it, for the case
+          where the reader has already looked away from the page entirely. */}
+      {share.failure && (
+        <Banner
+          variant="error"
+          data-testid="document-share-error"
+          className="mb-3"
+          onDismiss={share.clearFailure}
+        >
+          {share.failure}
+        </Banner>
+      )}
+      {rowNotice && (
+        <Banner
+          variant="info"
+          data-testid="document-row-notice"
+          className="mb-3"
+          onDismiss={() => setRowNotice(null)}
+        >
+          {rowNotice}
+        </Banner>
+      )}
+
+      {/* Bulk bar. Present only with a selection, so it costs nothing on the
+          ordinary visit, and it carries the COUNT because that is the only
+          thing standing between "delete 3" and "delete 300". */}
+      {selectedCount > 0 && (
+        <Inline
+          data-testid="document-bulk-bar"
+          gap="sm"
+          align="center"
+          className="mb-3 rounded-lg border border-accent-border bg-accent-bg px-3 py-2"
+        >
+          <SectionLabel data-testid="document-bulk-count">
+            {selectedCount} selected
+          </SectionLabel>
+          <Button data-testid="document-bulk-clear" size="sm" variant="ghost" onClick={clearSelection}>
+            Clear
+          </Button>
+          {share.canShare && (
+            <span data-testid="document-bulk-share">
+              <DropdownMenu
+                trigger={<span className="text-xs">Share to…</span>}
+                triggerLabel="Share selected documents to a conversation"
+                align="start"
+                data-testid="document-bulk-share-menu"
+                sections={shareSection(selectedDocs)}
+              />
+            </span>
+          )}
+          <Button
+            data-testid="document-bulk-copy-links"
+            size="sm"
+            variant="secondary"
+            onClick={() => copyLinks(selectedDocs)}
+          >
+            Copy links
+          </Button>
+          <Button
+            data-testid="document-bulk-delete"
+            size="sm"
+            variant="danger"
+            onClick={() => setBulkDeleteOpen(true)}
+          >
+            Delete
+          </Button>
+        </Inline>
+      )}
+
       {/* The list */}
       {documents.length === 0 ? (
+        // The action is the point. This page renders with `hideHeader` inside
+        // the app shell, so its own "+ New Document" button is not on screen —
+        // a brand-new account used to get a sentence telling it to create a
+        // document and nothing to create one with, the create button being a
+        // small control in the nav row above.
         <EmptyState
           testId="documents-empty"
           title="No documents yet"
-          body="Create your first document to get started."
+          body="Create your first document to get started. Anyone in the workspace will see it here."
+          actionLabel="New document"
+          actionTestId="documents-empty-create"
+          onAction={() => setShowModal(true)}
         />
       ) : visibleDocs.length === 0 ? (
         <EmptyState
@@ -395,6 +658,15 @@ export default function DocumentListPage({
           <Table data-testid="document-table">
             <TableHead>
               <TableRow>
+                <TableTh className="w-8 py-2">
+                  <Checkbox
+                    data-testid="document-select-all"
+                    aria-label="Select every document on this page"
+                    checked={allVisibleSelected}
+                    indeterminate={someVisibleSelected}
+                    onChange={toggleAllVisible}
+                  />
+                </TableTh>
                 <TableTh className="py-2" {...sortProps('title', 'document-sort-title')}>
                   Name
                 </TableTh>
@@ -424,6 +696,20 @@ export default function DocumentListPage({
                     onMouseEnter={() => setHoveredCard(doc.id)}
                     onMouseLeave={() => setHoveredCard(null)}
                   >
+                    <TableTd className="w-8 py-2">
+                      {/* `onClick` stops the propagation the primitive exists
+                          to handle: the row's own click opens the document, so
+                          without it ticking a box navigates away from the list
+                          you were trying to select in. */}
+                      <Checkbox
+                        data-testid={`document-select-${doc.id}`}
+                        aria-label={`Select ${doc.title.trim() || 'Untitled document'}`}
+                        checked={selected.has(doc.id)}
+                        onChange={() => toggleRowSelected(doc.id)}
+                        onClick={(e) => e.stopPropagation()}
+                      />
+                    </TableTd>
+
                     <TableTd className="py-2">
                       <Inline gap="sm" align="center" wrap={false} className="min-w-0">
                         <span className="shrink-0 text-base leading-none">{doc.icon}</span>
@@ -510,6 +796,44 @@ export default function DocumentListPage({
                             </IconButton>
                           )}
                         </span>
+                        {/* The ⋯ is ALWAYS rendered, unlike the hover ×: it is
+                            the keyboard-reachable route to everything on this
+                            row, and an action you can only reach with a mouse
+                            is an action half the workspace does not have.
+                            The wrapper's stopPropagation covers the trigger and
+                            the panel alike — React portals bubble through the
+                            component tree, so a click on a menu item would
+                            otherwise reach the row and open the document behind
+                            the menu the moment you picked anything. */}
+                        <span
+                          data-testid={`document-row-actions-${doc.id}`}
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <DropdownMenu
+                            trigger={<span aria-hidden="true">⋯</span>}
+                            triggerLabel={`Actions for ${doc.title.trim() || 'Untitled document'}`}
+                            triggerTitle="Row actions"
+                            align="end"
+                            data-testid="document-row-menu"
+                            sections={[
+                              {
+                                items: [
+                                  { label: 'Open', onSelect: () => onOpenDocument(doc.id) },
+                                  { label: 'Open in new tab', onSelect: () => openInNewTab(doc.id) },
+                                  { label: 'Copy link', onSelect: () => copyLinks([doc]) },
+                                ],
+                              },
+                              ...shareSection([doc]),
+                              {
+                                items: [{
+                                  label: 'Delete…',
+                                  danger: true,
+                                  onSelect: () => setPendingDelete({ id: doc.id, title: doc.title }),
+                                }],
+                              },
+                            ]}
+                          />
+                        </span>
                       </Inline>
                     </TableTd>
                   </TableRow>
@@ -581,6 +905,24 @@ export default function DocumentListPage({
         cancelLabel="Keep document"
         onConfirm={confirmDelete}
         onCancel={() => setPendingDelete(null)}
+      />
+
+      {/* The bulk ask names the COUNT, and the count is the whole safeguard:
+          the difference between meaning to delete three documents and having
+          armed three hundred is a number, and this is the last place it is
+          shown. */}
+      <ConfirmDialog
+        open={bulkDeleteOpen}
+        tone="destructive"
+        title={`Delete ${selectedCount} document${selectedCount === 1 ? '' : 's'}?`}
+        body={
+          'They leave the workspace for everyone, not just you — sections, comments and version ' +
+          'history go with them, and anyone who has one open loses it. There is no undo.'
+        }
+        confirmLabel={`Delete ${selectedCount}`}
+        cancelLabel="Keep documents"
+        onConfirm={confirmBulkDelete}
+        onCancel={() => setBulkDeleteOpen(false)}
       />
     </div>
   );
