@@ -857,6 +857,33 @@ export default function DocumentEditorPage({
 
   const [showWorkItems, setShowWorkItems] = useState(false);
   const [focusedSectionId, setFocusedSectionId] = useState<string | null>(null);
+  /**
+   * Everyone who can be MENTIONED — which is not the same as everyone here.
+   *
+   * This list used to be `participants`, i.e. live presence in the document.
+   * So `@Bob Martinez` matched only while Bob had the page open, and
+   * mentioning someone who is NOT looking — the entire point of a mention —
+   * matched nothing, published no `doc.mention`, and reached no inbox. The
+   * author saw no failure: the comment posts either way.
+   *
+   * Proven A/B on one document in one run: with Bob absent his inbox read
+   * "Mentions (0)"; with the identical comment and Bob present it read
+   * "Mentions (1)".
+   *
+   * The directory is the right source — it is presence merged with the static
+   * people list, so it knows someone who is offline. Participants stay unioned
+   * in because presence can carry a display name the directory has not heard
+   * of yet, and the fix must not narrow who is reachable.
+   */
+  const mentionDirectory = usePeopleDirectory({ includeSelf: true, includeTestIdentities: true });
+  const mentionableNames = useMemo(
+    () => [...new Set([
+      ...mentionDirectory.map((p) => p.displayName),
+      ...participants.map((p) => p.displayName),
+    ].filter(Boolean))],
+    [mentionDirectory, participants],
+  );
+
   const handleJumpToUser = useCallback((participant: Participant) => {
     const isActive = participant.lastSeen && (Date.now() - participant.lastSeen) < 30000; // active within 30s
 
@@ -1067,16 +1094,27 @@ export default function DocumentEditorPage({
     // a real person, so `@Monday` was a mention of somebody called Monday.
     //
     // Names are matched longest-first so "@Ana Ruiz" is not read as "@Ana".
-    // The people in the document. The owner is not added separately: they are
-    // a participant whenever they are here to be mentioned, and reaching for
+    // Everyone mentionable, not everyone present — see `mentionableNames`.
+    // The owner is not added separately: they are in the directory whenever
+    // they are somebody who can be mentioned at all, and reaching for
     // `documentOwner` from this callback would only tie a comment handler to
     // ownership state it does not otherwise need.
-    const knownPeople = participants.map((p) => p.displayName).filter(Boolean);
-    const mentionedNames = [...new Set(knownPeople)]
+    //
+    // Longest-first and CONSUMING. The sort alone was not enough and the
+    // comment above it was wrong: sorting orders the results, it does not
+    // exclude anything, so "@Ana Ruiz" matched "Ana Ruiz" AND "Ana" — a
+    // different person, notified about a comment that never named her.
+    // Blanking each match as it is taken is what actually stops the shorter
+    // name matching the same span.
+    let remaining = text;
+    const mentionedNames = [...new Set(mentionableNames)]
       .sort((a, b) => b.length - a.length)
       .filter((name) => {
         const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        return new RegExp(`@${escaped}(?=\\s|$|[.!?,;:])`, 'i').test(text);
+        const re = new RegExp(`@${escaped}(?=\\s|$|[.!?,;:])`, 'i');
+        if (!re.test(remaining)) return false;
+        remaining = remaining.replace(re, ' '.repeat(name.length + 1));
+        return true;
       });
     if (mentionedNames.length > 0) {
       const section = sections.find(s => s.id === sectionId);
@@ -1090,7 +1128,7 @@ export default function DocumentEditorPage({
         documentTitle: meta?.title,
       });
     }
-  }, [restAddComment, activityPublish, sections, displayName, documentId, meta?.title, participants]);
+  }, [restAddComment, activityPublish, sections, displayName, documentId, meta?.title, mentionableNames]);
 
   const handleResolveThread = useCallback((sectionId: string, commentId: string) => {
     restResolveThread(sectionId, commentId);
