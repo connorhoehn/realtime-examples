@@ -36,7 +36,7 @@ import {
   type CanvasUnsupportedForm,
 } from '@connorhoehn/ui-components/doc-editor';
 import { PresenceAvatars } from '@connorhoehn/ui-components';
-import { DiagramMacro, ActionItemsMacro, type DiagramMacroContext } from '@connorhoehn/ui-components/diagram';
+import { DiagramMacro, ActionItemsMacro, HitlMacro, type DiagramMacroContext } from '@connorhoehn/ui-components/diagram';
 import { useCanvasDocument, CANVAS_BODY_KEY } from '@connorhoehn/realtime-modules/client';
 import {
   MacroNode,
@@ -404,6 +404,13 @@ export default function CanvasDocumentPane({
       // nobody renders still shows its YAML fence, which is what makes an
       // unknown macro survive a client that has never heard of it.
       ActionItemsMacro,
+      // The third renderer, and the one that proves the registry was worth
+      // building: an agent's question rendered where it was asked. Registered
+      // without `onAnswered`, deliberately — that seam mirrors an answer into
+      // the queryable row, and wiring it before the app can produce those rows
+      // would let the page report an agent unblocked while the row the inbox
+      // polls still said pending. Document-only until the producer exists.
+      HitlMacro,
       CommentHighlight.configure({
         ydoc: null,
         fragmentKey: CANVAS_BODY_KEY,

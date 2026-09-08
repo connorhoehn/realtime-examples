@@ -22,7 +22,7 @@
     "@connorhoehn/lvs-client": "file:../../live-video-streaming/packages/lvs-client",
     "@connorhoehn/lvs-react": "file:../../live-video-streaming/packages/lvs-react",
     "@connorhoehn/realtime-modules": "github:connorhoehn/realtime-modules#57590324acd8d3aeac11af31a778ec585dcf9e4d",
-    "@connorhoehn/ui-components": "github:connorhoehnslalom/ui-components#32a85b8be22b2462031c1f864d897de09efb6ced",
+    "@connorhoehn/ui-components": "github:connorhoehnslalom/ui-components#400bf4182b68d66cc42d4cc32f2a2876b49b057d",
     "@dnd-kit/core": "^6.3.1",
     "@dnd-kit/sortable": "^10.0.0",
     "@dnd-kit/utilities": "^3.2.2",
