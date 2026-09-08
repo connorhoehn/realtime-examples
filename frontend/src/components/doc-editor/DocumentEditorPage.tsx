@@ -83,6 +83,7 @@ import SuggestionModeBar from '../../editor/suggestions/SuggestionModeBar';
 import DocumentSuggestionsPane from '../../editor/suggestions/DocumentSuggestionsPane';
 import { useDocumentImageUpload } from '../../hooks/useDocumentImageUpload';
 import { useHitlMirror } from '../../hooks/useHitlMirror';
+import { useActionItemMirror } from '../../hooks/useActionItemMirror';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -1595,6 +1596,11 @@ export default function DocumentEditorPage({
     people: hitlPeople,
     onMessage,
   });
+  // The same trick for ordinary assigned work. Separate from the callout
+  // mirror on purpose: a callout's ROW owns whether an answer stuck, while an
+  // action item's BODY owns everything including the tick — see the hook's
+  // header. Sharing one projector would have to blur that.
+  const actionItemMirror = useActionItemMirror({ documentId, idToken });
 
   const handleImageError = useCallback(
     (message: string) => {
@@ -1803,7 +1809,20 @@ export default function DocumentEditorPage({
     };
     if (attach()) return;
     const interval = setInterval(() => { if (attach()) clearInterval(interval); }, 50);
-    const timeout = setTimeout(() => clearInterval(interval), 2000);
+    // Giving up SILENTLY is what let the canvas branch ship with no video slot
+    // at all: the panel stayed mounted in the detached host, so there was no
+    // error, no empty frame, and nothing in the console — the button just went
+    // green and the feature was gone. A call that has nowhere to be shown is a
+    // bug in the page, and it should say so.
+    const timeout = setTimeout(() => {
+      clearInterval(interval);
+      if (!videoHost.parentNode) {
+        console.error(
+          `[DocumentEditorPage] the video panel has nowhere to render: #${targetId} never appeared. ` +
+            `The call is mounted in a detached node and is invisible to the user.`,
+        );
+      }
+    }, 2000);
     return () => { clearInterval(interval); clearTimeout(timeout); };
   }, [videoHost, showVideoCall, isVideoDocked, mode]);
 
@@ -2053,9 +2072,33 @@ export default function DocumentEditorPage({
             // sits next to the text it is about, and closing it gives the
             // page its full width back.
             gutterLead={
-              callCouldDockHere || showMyItems || showWorkItems || mode === 'editor' ? (
+              callCouldDockHere || showMyItems || showWorkItems || showVideoCall || mode === 'editor' ? (
                 <>
                   {callCouldDockHere && <DocumentCallAffordance />}
+                  {/* The page's OWN video panel — the thing the Call button
+                      mounts when no call is running anywhere yet.
+                      `DocumentCallAffordance` above is a different object: it
+                      catches a call that already EXISTS and is being moved
+                      here.
+
+                      This slot is why the Call button used to do nothing at
+                      all on a page-shaped document. `videoHost` is a detached
+                      div that the effect above appendChild's into whichever
+                      slot is on screen, and the only slot that existed was on
+                      the `!isCanvas` branch. So on a canvas the panel mounted,
+                      rendered, and lived out its life inside a node that was
+                      never in the document: no video element, no error, no
+                      console output, and a button that turned green over
+                      nothing. Measured live — the detached host held a fully
+                      rendered `doc-video-panel` reading "Start a video call
+                      with collaborators on this document".
+
+                      The gutter is where every other docked surface on this
+                      branch goes (My Items, chat, work items), so the call
+                      lands beside the text like the rest of them. */}
+                  {showVideoCall && !isVideoDocked && (
+                    <div id="inline-video-slot" className="w-full pb-2" />
+                  )}
                   {/* Suggesting lives here rather than in the header because
                       DocumentHeader offers only a MENU slot, and Editing /
                       Suggesting / Viewing is a segmented choice, not a menu
@@ -2144,6 +2187,7 @@ export default function DocumentEditorPage({
             // reason — see the diagram comment above.
             registerInsertHitl={(fn) => setInsertHitl(() => fn)}
             hitlMirror={hitlMirror}
+            actionItemMirror={actionItemMirror}
             registerInsertDecision={(fn) => setInsertDecision(() => fn)}
             registerInsertField={(fn) => setInsertField(() => fn)}
           />

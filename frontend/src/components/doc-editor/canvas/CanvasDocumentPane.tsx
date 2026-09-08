@@ -38,6 +38,7 @@ import {
 import { PresenceAvatars } from '@connorhoehn/ui-components';
 import { DiagramMacro, ActionItemsMacro, HitlMacro, DecisionMacro, FieldMacro, refreshMacroViews, type DiagramMacroContext } from '@connorhoehn/ui-components/diagram';
 import type { HitlMirror } from '../../../hooks/useHitlMirror';
+import type { ActionItemMirror } from '../../../hooks/useActionItemMirror';
 import { useCanvasDocument, CANVAS_BODY_KEY } from '@connorhoehn/realtime-modules/client';
 import {
   MacroNode,
@@ -171,6 +172,12 @@ export interface CanvasDocumentPaneProps {
    * all-or-nothing rather than a set of independent callbacks.
    */
   hitlMirror?: HitlMirror;
+  /**
+   * Projects assigned action items out to rows the inbox can query. Optional
+   * for the same reason `hitlMirror` is: with no host reading rows, the block
+   * is document-only and honest about it.
+   */
+  actionItemMirror?: ActionItemMirror;
   registerInsertDecision?: (fn: (() => void) | null) => void;
   /**
    * Same contract again, for the typed-field macro — the last of the three
@@ -305,6 +312,7 @@ export default function CanvasDocumentPane({
   registerInsertActionItems,
   registerInsertHitl,
   hitlMirror,
+  actionItemMirror,
   registerInsertDecision,
   registerInsertField,
   uploadImage,
@@ -403,6 +411,8 @@ export default function CanvasDocumentPane({
    */
   const hitlMirrorRef = useRef<HitlMirror | undefined>(hitlMirror);
   hitlMirrorRef.current = hitlMirror;
+  const actionItemMirrorRef = useRef<ActionItemMirror | undefined>(actionItemMirror);
+  actionItemMirrorRef.current = actionItemMirror;
 
   /**
    * Bring the assignee picker in when the directory finishes loading.
@@ -501,6 +511,10 @@ export default function CanvasDocumentPane({
       // never a display name), and two directories would drift.
       ActionItemsMacro.configure({
         people: () => hitlMirrorRef.current?.people() ?? [],
+        // The row half. Without it an assigned item is visible only to
+        // somebody who already has this page open — which is nobody, if they
+        // do not know which document the work is in.
+        onItemChanged: (row) => actionItemMirrorRef.current?.projectItem(row),
       }),
       // The third renderer, and the one that proves the registry was worth
       // building: an agent's question rendered where it was asked.
