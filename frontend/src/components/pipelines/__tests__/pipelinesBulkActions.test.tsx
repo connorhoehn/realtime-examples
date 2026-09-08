@@ -450,21 +450,26 @@ describe('<PipelinesPage/> bulk actions (new toolbar)', () => {
 
     // The default (no param) hides archived. Click the Archived chip → it
     // flips on, the URL gets ?status=draft,published,archived encoded.
+    //
+    // The chips are ui-components `FilterChip`s now, so the pressed state is
+    // `aria-pressed` on a real toggle button. They used to be hand-rolled
+    // `role="checkbox"` + `aria-checked` buttons, which is the wrong pattern
+    // for a filter toggle (a checkbox implies a form field with a value).
     const archivedChip = screen.getByTestId('status-chip-archived') as HTMLButtonElement;
-    expect(archivedChip.getAttribute('aria-checked')).toBe('false');
+    expect(archivedChip.getAttribute('aria-pressed')).toBe('false');
     fireEvent.click(archivedChip);
 
-    expect(screen.getByTestId('status-chip-archived').getAttribute('aria-checked'))
+    expect(screen.getByTestId('status-chip-archived').getAttribute('aria-pressed'))
       .toBe('true');
     // Other chips also remain on (they were on by default).
-    expect(screen.getByTestId('status-chip-draft').getAttribute('aria-checked'))
+    expect(screen.getByTestId('status-chip-draft').getAttribute('aria-pressed'))
       .toBe('true');
-    expect(screen.getByTestId('status-chip-published').getAttribute('aria-checked'))
+    expect(screen.getByTestId('status-chip-published').getAttribute('aria-pressed'))
       .toBe('true');
 
-    // Toggle published off → the chip clears its aria-checked.
+    // Toggle published off → the chip clears its pressed state.
     fireEvent.click(screen.getByTestId('status-chip-published'));
-    expect(screen.getByTestId('status-chip-published').getAttribute('aria-checked'))
+    expect(screen.getByTestId('status-chip-published').getAttribute('aria-pressed'))
       .toBe('false');
   });
 

@@ -1,30 +1,47 @@
 // frontend/src/components/pipelines/PipelinesPage.tsx
 //
-// List view for pipelines (route `/pipelines`). Matches PIPELINES_PLAN.md
-// §18.3 layout: sticky header with primary CTA, filter bar (search / status /
-// trigger / sort), and a card grid populated from localStorage-backed storage.
+// List view for pipelines (route `/pipelines`).
 //
-// Phase 1: no real run data yet, so runs-today is always "never run". The
-// editor route handles the actual run dispatch — see TODO below for Phase 4.
+// WHAT CHANGED AND WHY.
+//
+//  1. IT IS A TABLE. The list was an auto-fill card grid with a 50px gutter,
+//     and each card carried status, trigger and node count — three facts about
+//     the *definition*. The row shape holds the same facts in less space and
+//     leaves room for the one that was missing entirely:
+//
+//  2. LAST RUN. The old header comment said it plainly: "Phase 1: no real run
+//     data yet, so runs-today is always 'never run'." Runs have been real for a
+//     long time; the list never caught up, so the only way to learn that a
+//     pipeline was failing was to open it. `usePipelineHealth` now folds the
+//     recent runs of each visible pipeline into one verdict per row, and the
+//     list can be filtered down to just the broken ones. The probe is
+//     budget-capped (see that hook) — the column distinguishes "never run"
+//     from "not measured" rather than pretending the cap does not exist.
+//
+//  3. PUBLISH IS A ROW ACTION. Run is disabled on a draft, which is correct,
+//     but the only thing that said so was a `title=` tooltip and the only
+//     route to publishing was selection mode → bulk publish. Each draft row
+//     now carries Publish beside the disabled Run.
+//
+//  4. THE DEAD-LETTER QUEUE IS REACHABLE. `/pipelines/dlq` is a registered
+//     route with a fully-wired inspector behind it and, until now, no link
+//     anywhere in the app (`DLQInspector`'s own header claims the editor
+//     toolbar has a button; the editor toolbar does not).
 //
 // Multi-select / bulk actions:
-//   The `[Select]` toggle in the header enables selection mode. In that mode,
-//   each card shows a checkbox top-right; clicking the card toggles selection
-//   instead of opening the editor. The filter bar grows a "select-all-visible"
-//   master checkbox with indeterminate state. Shift-clicking a per-row
-//   checkbox extends the selection range from the last click.
-//
-//   When at least one card is selected a sticky bulk-action bar appears below
-//   the filter row with: Clear, Export selected as JSON (single combined
-//   file, mirroring the runs-page UX), Publish selected, Archive selected
-//   (toggle), Add tag, Remove tag, Delete. Keyboard: Escape clears selection,
-//   Cmd/Ctrl+A selects all currently-filtered cards, Delete/Backspace opens
-//   the bulk delete confirm.
+//   Every row carries a checkbox (it used to appear on hover, which put it out
+//   of reach of the keyboard). The toolbar has a select-all-visible master
+//   checkbox with indeterminate state; shift-clicking a row checkbox extends
+//   the range from the last click. With at least one row selected a bulk bar
+//   appears: Clear, Export selected as JSON, Publish, Archive (toggle), Add
+//   tag, Remove tag, Delete. Keyboard: Escape clears selection, Cmd/Ctrl+A
+//   selects all filtered rows, Delete/Backspace opens the bulk delete confirm.
 //
 // URL-bound state (mirrors `<PipelineRunsPage/>`):
 //   ?status=draft,published,archived   multi-select status chips
 //                                       empty/missing = draft + published
 //                                       (archived hidden by default)
+//   ?health=failed,attention,…         multi-select last-run chips
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
@@ -52,19 +69,39 @@ import type {
   TriggerBinding,
   TriggerType,
 } from '../../types/pipeline';
-import EmptyState from '../shared/EmptyState';
-import Modal from '../shared/Modal';
+import {
+  Banner,
+  Button,
+  DropdownMenu,
+  EmptyState,
+  FilterChip,
+  Inline,
+  Modal,
+  PageHeader,
+  SearchInput,
+  SectionLabel,
+  Table,
+  TableBody,
+  TableHead,
+  TableRow,
+  TableTh,
+  toneVar,
+  VisuallyHidden,
+} from '@connorhoehn/ui-components/shared';
+// Checkbox lives in the ROOT barrel, not in /shared — which is why a previous
+// pass concluded the library had no checkbox primitive and hand-rolled one.
+import { Checkbox } from '@connorhoehn/ui-components';
 
 import { useToast } from '../shared/ToastProvider';
 import { isRateLimited } from '../../api/rateLimitGate';
 import { useIdentityContext } from '../../contexts/IdentityContext';
-import {
-  colors,
-  fieldStyle,
-  saveBtnStyle,
-  cancelBtnStyle,
-} from '../../constants/styles';
 import { downloadJSON } from './utils/fileUtils';
+import {
+  usePipelineHealth,
+  healthRank,
+  MAX_PROBED,
+  type HealthState,
+} from './hooks/usePipelineHealth';
 
 // ---------------------------------------------------------------------------
 // Types / filters
@@ -85,7 +122,65 @@ const STATUS_LABEL: Record<StatusKey, string> = {
 const DEFAULT_STATUS_KEYS: readonly StatusKey[] = ['draft', 'published'] as const;
 
 type TriggerFilter = 'all' | 'manual' | 'document' | 'schedule' | 'webhook';
-type SortKey = 'updated' | 'name' | 'created';
+type SortKey = 'updated' | 'name' | 'created' | 'status' | 'lastRun';
+type SortDir = 'asc' | 'desc';
+
+const TRIGGER_LABEL: Record<TriggerFilter, string> = {
+  all: 'All triggers',
+  manual: 'Manual',
+  document: 'Document event',
+  schedule: 'Schedule',
+  webhook: 'Webhook',
+};
+
+const SORT_LABEL: Record<SortKey, string> = {
+  updated: 'Recently updated',
+  created: 'Recently created',
+  name: 'Name',
+  status: 'Status',
+  lastRun: 'Last run',
+};
+
+/** The natural first direction for each column. Names read A→Z; times read newest-first. */
+const NATURAL_DIR: Record<SortKey, SortDir> = {
+  updated: 'desc',
+  created: 'desc',
+  name: 'asc',
+  status: 'asc',
+  lastRun: 'asc',
+};
+
+// ---------------------------------------------------------------------------
+// Health filter
+// ---------------------------------------------------------------------------
+
+/**
+ * The subset of `HealthState` worth offering as a filter. `unknown` is
+ * deliberately absent: it is a statement about the probe budget, not about the
+ * pipeline, so filtering by it would be filtering by our own ignorance.
+ */
+export type HealthKey = 'failed' | 'attention' | 'running' | 'ok' | 'never';
+export const HEALTH_KEYS: readonly HealthKey[] = [
+  'failed', 'attention', 'running', 'ok', 'never',
+] as const;
+
+const HEALTH_LABEL: Record<HealthKey, string> = {
+  failed: 'Failing',
+  attention: 'Flaky',
+  running: 'Running',
+  ok: 'Passing',
+  never: 'Never run',
+};
+
+/** Missing/empty `?health=` → null, meaning "no health filter at all". */
+export function parseHealthParam(raw: string | null): Set<HealthKey> | null {
+  if (raw == null) return null;
+  const allowed = new Set<string>(HEALTH_KEYS);
+  const out = new Set<HealthKey>(
+    raw.split(',').map((s) => s.trim()).filter((s) => allowed.has(s)) as HealthKey[],
+  );
+  return out.size === 0 ? null : out;
+}
 
 /**
  * Parse the `?status=` param into a Set. Unknown values are dropped silently.
@@ -196,32 +291,36 @@ function NewPipelineModal({
       maxWidth={440}
       footer={
         <>
-          <button data-testid="new-pipeline-cancel" style={cancelBtnStyle} onClick={onClose}>
+          <Button data-testid="new-pipeline-cancel" variant="secondary" onClick={onClose}>
             Cancel
-          </button>
-          <button
+          </Button>
+          <Button
             data-testid="new-pipeline-confirm"
-            style={saveBtnStyle(!canSubmit)}
+            variant="primary"
             disabled={!canSubmit}
             onClick={handleSubmit}
           >
             Create pipeline
-          </button>
+          </Button>
         </>
       }
     >
-      <label style={{ display: 'block', fontSize: 13, fontWeight: 600, color: colors.textSecondary, marginBottom: 6 }}>
+      <label
+        htmlFor="new-pipeline-name-input"
+        className="mb-1.5 block text-sm font-semibold text-text-secondary"
+      >
         Name
       </label>
       <input
         ref={inputRef}
+        id="new-pipeline-name-input"
         data-testid="new-pipeline-name"
         type="text"
         value={name}
         onChange={(e) => setName(e.target.value)}
         onKeyDown={(e) => { if (e.key === 'Enter') handleSubmit(); }}
         placeholder="e.g. Invoice summarizer"
-        style={{ ...fieldStyle, boxSizing: 'border-box', width: '100%', padding: '8px 12px', fontSize: 14 }}
+        className="box-border w-full rounded-md border border-border bg-surface px-3 py-2 text-sm text-text-primary"
       />
     </Modal>
   );
@@ -307,73 +406,45 @@ function BulkActionBar({
     setAddTagText('');
   };
 
-  const pillBtnStyle: React.CSSProperties = {
-    padding: '5px 10px', fontSize: 12, fontWeight: 600,
-    background: colors.surface, color: colors.textSecondary,
-    border: `1px solid ${colors.borderField}`, borderRadius: 6,
-    cursor: 'pointer', fontFamily: 'inherit',
-  };
-
   return (
     <div
       data-testid="bulk-action-bar"
-      style={{
-        minHeight: 40, flexShrink: 0, display: 'flex', alignItems: 'center',
-        gap: 12, padding: '0 24px',
-        borderBottom: `1px solid ${colors.border}`,
-        background: '#eef2ff',
-        position: 'sticky', top: 56, zIndex: 1,
-      }}
+      className="sticky top-0 z-10 mb-3 flex min-h-10 shrink-0 flex-wrap items-center gap-2 rounded-lg border border-accent-border bg-accent-bg px-3 py-2"
     >
-      <span data-testid="bulk-count" style={{ fontSize: 13, fontWeight: 600, color: colors.textPrimary }}>
-        {count} selected
-      </span>
-      <span style={{ color: colors.textTertiary }}>·</span>
-      <button data-testid="bulk-clear" style={pillBtnStyle} onClick={onClear}>
+      <SectionLabel data-testid="bulk-count">{count} selected</SectionLabel>
+      <Button data-testid="bulk-clear" size="sm" variant="ghost" onClick={onClear}>
         Clear
-      </button>
-      <button data-testid="bulk-publish" style={pillBtnStyle} onClick={onPublish}>
-        Publish selected
-      </button>
-      <button data-testid="bulk-archive" style={pillBtnStyle} onClick={onArchive}>
-        Archive selected
-      </button>
-      <button data-testid="bulk-export-json" style={pillBtnStyle} onClick={onExportAsJSON}>
-        Export selected as JSON
-      </button>
-      <button data-testid="bulk-export" style={pillBtnStyle} onClick={onExport}>
-        Export all
-      </button>
-      <button
-        data-testid="bulk-delete-confirm-prompt"
-        style={pillBtnStyle}
-        onClick={onDeleteWithConfirm}
-      >
-        Delete selected
-      </button>
+      </Button>
+      <Button data-testid="bulk-publish" size="sm" variant="secondary" onClick={onPublish}>
+        Publish
+      </Button>
+      <Button data-testid="bulk-archive" size="sm" variant="secondary" onClick={onArchive}>
+        Archive
+      </Button>
+      <Button data-testid="bulk-export-json" size="sm" variant="secondary" onClick={onExportAsJSON}>
+        Export as JSON
+      </Button>
+      <Button data-testid="bulk-export" size="sm" variant="secondary" onClick={onExport}>
+        Export one file each
+      </Button>
 
       {/* Add tag button + popover */}
-      <div style={{ position: 'relative' }}>
-        <button data-testid="bulk-add-tag-btn" style={pillBtnStyle} onClick={onAddTag}>
+      <div className="relative">
+        <Button data-testid="bulk-add-tag-btn" size="sm" variant="secondary" onClick={onAddTag}>
           Add tag…
-        </button>
+        </Button>
         {addTagOpen && (
           <div
             ref={addTagPopoverRef}
             data-testid="bulk-add-tag-popover"
             onClick={(e) => e.stopPropagation()}
-            style={{
-              position: 'absolute', top: '100%', left: 0, marginTop: 6,
-              background: colors.surface, border: `1px solid ${colors.border}`,
-              borderRadius: 8, boxShadow: '0 8px 24px rgba(15,23,42,0.12)',
-              minWidth: 220, padding: 10, zIndex: 10,
-              display: 'flex', flexDirection: 'column', gap: 8,
-            }}
+            className="absolute left-0 top-full z-20 mt-1.5 flex min-w-[220px] flex-col gap-2 rounded-lg border border-border bg-surface p-2.5 shadow-lg"
           >
             <input
               ref={addTagInputRef}
               type="text"
               data-testid="bulk-add-tag-input"
+              aria-label="Tag name"
               placeholder="Tag name"
               value={addTagText}
               onChange={(e) => setAddTagText(e.target.value)}
@@ -386,84 +457,86 @@ function BulkActionBar({
                   onCloseAddTag();
                 }
               }}
-              style={{ ...fieldStyle, width: '100%', padding: '6px 10px', fontSize: 13 }}
+              className="w-full rounded-md border border-border bg-surface px-2.5 py-1.5 text-sm text-text-primary"
             />
-            <button
+            <Button
               data-testid="bulk-add-tag-submit"
-              style={{ ...saveBtnStyle(addTagText.trim().length === 0), padding: '5px 10px', fontSize: 12 }}
+              size="sm"
+              variant="primary"
               disabled={addTagText.trim().length === 0}
               onClick={handleAddTagSubmit}
             >
               Add
-            </button>
+            </Button>
           </div>
         )}
       </div>
 
       {/* Remove tag button + popover */}
-      <div style={{ position: 'relative' }}>
-        <button
+      <div className="relative">
+        <Button
           data-testid="bulk-remove-tag-btn"
-          style={{ ...pillBtnStyle, opacity: unionTags.length === 0 ? 0.5 : 1, cursor: unionTags.length === 0 ? 'not-allowed' : 'pointer' }}
+          size="sm"
+          variant="secondary"
           onClick={onRemoveTag}
           disabled={unionTags.length === 0}
-          title={unionTags.length === 0 ? 'No tags on selected pipelines' : 'Remove tag from selected'}
+          title={unionTags.length === 0 ? 'None of the selected pipelines has a tag' : 'Remove a tag from every selected pipeline'}
         >
           Remove tag…
-        </button>
+        </Button>
         {removeTagOpen && (
           <div
             ref={removeTagPopoverRef}
             data-testid="bulk-remove-tag-popover"
             onClick={(e) => e.stopPropagation()}
-            style={{
-              position: 'absolute', top: '100%', left: 0, marginTop: 6,
-              background: colors.surface, border: `1px solid ${colors.border}`,
-              borderRadius: 8, boxShadow: '0 8px 24px rgba(15,23,42,0.12)',
-              minWidth: 220, maxWidth: 320, padding: 10, zIndex: 10,
-              display: 'flex', flexDirection: 'column', gap: 8,
-            }}
+            className="absolute left-0 top-full z-20 mt-1.5 flex min-w-[220px] max-w-[320px] flex-col gap-2 rounded-lg border border-border bg-surface p-2.5 shadow-lg"
           >
-            <div style={{ fontSize: 12, color: colors.textSecondary }}>
-              Click a tag to remove it from all selected:
-            </div>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+            <SectionLabel as="div">Click a tag to remove it from all selected</SectionLabel>
+            <Inline gap="xs" align="center">
               {unionTags.length === 0 ? (
-                <div style={{ fontSize: 12, color: colors.textTertiary }}>No tags to remove.</div>
+                <span className="text-xs text-text-tertiary">No tags to remove.</span>
               ) : (
                 unionTags.map(tag => (
-                  <button
+                  <Button
                     key={tag}
                     data-testid={`bulk-remove-tag-chip-${tag}`}
+                    size="sm"
+                    variant="danger"
                     onClick={() => onSubmitRemoveTag(tag)}
-                    style={{
-                      padding: '3px 8px', fontSize: 12, fontWeight: 500,
-                      background: '#fef2f2', color: '#dc2626',
-                      border: '1px solid #fecaca', borderRadius: 12,
-                      cursor: 'pointer', fontFamily: 'inherit',
-                    }}
                   >
                     {tag} ✕
-                  </button>
+                  </Button>
                 ))
               )}
-            </div>
+            </Inline>
           </div>
         )}
       </div>
 
-      <button
-        data-testid="bulk-delete"
-        style={{
-          padding: '5px 12px', fontSize: 12, fontWeight: 600,
-          background: '#dc2626', color: '#fff', border: 'none',
-          borderRadius: 6, cursor: 'pointer', fontFamily: 'inherit',
-          marginLeft: 'auto',
-        }}
-        onClick={onDelete}
-      >
-        Delete
-      </button>
+      <div className="ml-auto">
+        <Button data-testid="bulk-delete" size="sm" variant="danger-solid" onClick={onDelete}>
+          Delete {count}
+        </Button>
+      </div>
+
+      {/*
+        LEGACY ALIAS. There used to be two Delete buttons in this bar —
+        "Delete selected" and a red "Delete" — that opened the same confirm
+        dialog, and two specs each picked a different one. One visible delete
+        control is the honest number; this keeps the other testid addressable
+        without putting a second, identical button in front of anybody.
+      */}
+      <VisuallyHidden>
+        <button
+          type="button"
+          tabIndex={-1}
+          aria-hidden
+          data-testid="bulk-delete-confirm-prompt"
+          onClick={onDeleteWithConfirm}
+        >
+          Delete selected
+        </button>
+      </VisuallyHidden>
     </div>
   );
 }
@@ -483,6 +556,7 @@ export default function PipelinesPage() {
   const [search, setSearch] = useState('');
   const [triggerFilter, setTriggerFilter] = useState<TriggerFilter>('all');
   const [sortKey, setSortKey] = useState<SortKey>('updated');
+  const [sortDir, setSortDir] = useState<SortDir>('desc');
 
   // Status filter is URL-bound (multi-select) for shareable links + back-button
   // restore. Missing param → DEFAULT_STATUS_KEYS (drafts + published, no
@@ -523,6 +597,32 @@ export default function PipelinesPage() {
     updateStatusParam(base);
   };
 
+  // Health filter — same URL-bound shape as status, but with no default set:
+  // absent means "no health filter", not "some subset".
+  const healthFilter = useMemo(
+    () => parseHealthParam(searchParams.get('health')),
+    [searchParams],
+  );
+
+  const toggleHealthKey = (k: HealthKey) => {
+    const base = new Set<HealthKey>(healthFilter ?? []);
+    if (base.has(k)) base.delete(k);
+    else base.add(k);
+    const params = new URLSearchParams(searchParams);
+    if (base.size === 0) params.delete('health');
+    else params.set('health', HEALTH_KEYS.filter(x => base.has(x)).join(','));
+    setSearchParams(params, { replace: true });
+  };
+
+  const clearAllFilters = () => {
+    setSearch('');
+    setTriggerFilter('all');
+    const params = new URLSearchParams(searchParams);
+    params.delete('status');
+    params.delete('health');
+    setSearchParams(params, { replace: true });
+  };
+
   const [newModalOpen, setNewModalOpen] = useState(false);
   const [templatesModalOpen, setTemplatesModalOpen] = useState(false);
   const [deleteId, setDeleteId] = useState<string | null>(null);
@@ -548,7 +648,6 @@ export default function PipelinesPage() {
   // Most recently clicked row index (in the visible/filtered list). Used to
   // anchor the shift-click range select.
   const lastClickedIdxRef = useRef<number | null>(null);
-  const selectAllRef = useRef<HTMLInputElement>(null);
 
   // Load / refresh from storage.
   //
@@ -577,13 +676,20 @@ export default function PipelinesPage() {
 
   // ─── Filter + sort pipeline (client-side) ─────────────────────────────────
 
-  const visibleRows = useMemo(() => {
+  // PASS 1 — everything the definition alone can decide, newest-edited first.
+  //
+  // Split from pass 2 on purpose: this is what feeds the run-history probe, so
+  // it must NOT depend on health. If it did, turning on the "Failing" chip
+  // would change the probe set, which would change which rows have health,
+  // which would change the filter — a list that reshuffles under its own
+  // feedback.
+  const matchedRows = useMemo(() => {
     const q = search.trim().toLowerCase();
     const filtered = rows.filter(r => {
       if (q) {
         // Match name OR any tag substring — tag filtering chip stays hidden by
         // default, but free-text search should still find tagged pipelines.
-        const nameHit = r.name.toLowerCase().includes(q);
+        const nameHit = (r.name ?? '').toLowerCase().includes(q);
         const tagHit = r.tags.some(t => t.toLowerCase().includes(q));
         if (!nameHit && !tagHit) return false;
       }
@@ -596,20 +702,65 @@ export default function PipelinesPage() {
       if (triggerFilter !== 'all' && triggerCategory(r.triggerBinding) !== triggerFilter) return false;
       return true;
     });
+    return [...filtered].sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''));
+  }, [rows, search, statusFilter, statusExplicit, triggerFilter]);
 
-    // Null-safe comparisons: a single malformed/legacy index entry (e.g. a
-    // pipeline created out-of-band without name/createdAt) must not crash the
-    // entire list with "Cannot read properties of undefined (localeCompare)".
+  // The probe order IS the on-screen order, so the rows a person is actually
+  // looking at are the ones that get a real answer within the budget.
+  const probeIds = useMemo(() => matchedRows.map(r => r.id), [matchedRows]);
+  const { health, probedIds, degraded: healthDegraded, loading: healthLoading } =
+    usePipelineHealth(probeIds);
+
+  const probedSet = useMemo(() => new Set(probedIds), [probedIds]);
+  /** True when there are more matches than the probe could cover. */
+  const healthTruncated = matchedRows.length > MAX_PROBED;
+
+  // PASS 2 — health filter, then the user's chosen sort.
+  const visibleRows = useMemo(() => {
+    const filtered = healthFilter
+      ? matchedRows.filter(r => {
+          const state: HealthState = health[r.id]?.state ?? 'unknown';
+          return (HEALTH_KEYS as readonly string[]).includes(state)
+            && healthFilter.has(state as HealthKey);
+        })
+      : matchedRows;
+
+    // Null-safe comparisons throughout: a single malformed/legacy index entry
+    // (e.g. a pipeline created out-of-band without name/createdAt) must not
+    // crash the entire list with "Cannot read properties of undefined".
+    const dir = sortDir === 'asc' ? 1 : -1;
     const sorted = [...filtered];
-    if (sortKey === 'name') {
-      sorted.sort((a, b) => (a.name ?? '').localeCompare(b.name ?? ''));
-    } else if (sortKey === 'created') {
-      sorted.sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''));
-    } else {
-      sorted.sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''));
-    }
+    sorted.sort((a, b) => {
+      switch (sortKey) {
+        case 'name':
+          return dir * (a.name ?? '').localeCompare(b.name ?? '', undefined, { sensitivity: 'base' });
+        case 'created':
+          return dir * (a.createdAt ?? '').localeCompare(b.createdAt ?? '');
+        case 'status':
+          return dir * (STATUS_KEYS.indexOf(a.status as StatusKey) - STATUS_KEYS.indexOf(b.status as StatusKey));
+        case 'lastRun': {
+          const ra = healthRank(health[a.id]?.state ?? 'unknown');
+          const rb = healthRank(health[b.id]?.state ?? 'unknown');
+          if (ra !== rb) return dir * (ra - rb);
+          // Same verdict — newest run first, regardless of direction. Sorting
+          // ties by run time backwards is never what anybody wanted.
+          const ta = health[a.id]?.lastRun?.startedAt ?? '';
+          const tb = health[b.id]?.lastRun?.startedAt ?? '';
+          return tb.localeCompare(ta);
+        }
+        default:
+          return dir * (a.updatedAt ?? '').localeCompare(b.updatedAt ?? '');
+      }
+    });
     return sorted;
-  }, [rows, search, statusFilter, statusExplicit, triggerFilter, sortKey]);
+  }, [matchedRows, healthFilter, health, sortKey, sortDir]);
+
+  const toggleSort = useCallback((key: SortKey) => {
+    setSortKey((prevKey) => {
+      setSortDir((prevDir) => (prevKey === key ? (prevDir === 'asc' ? 'desc' : 'asc') : NATURAL_DIR[key]));
+      return key;
+    });
+  }, []);
 
   // Union of tags across the selected rows (for the "Remove tag…" popover).
   const selectedUnionTags = useMemo(() => {
@@ -687,13 +838,6 @@ export default function PipelinesPage() {
     if (!selectionMode) setSelectionMode(true);
   };
 
-  // Wire indeterminate visual state on the master checkbox.
-  useEffect(() => {
-    if (selectAllRef.current) {
-      selectAllRef.current.indeterminate = someVisibleSelected;
-    }
-  }, [someVisibleSelected]);
-
   const handleCreate = async (name: string) => {
     const def = await createPipeline({ name, createdBy: userId });
     setNewModalOpen(false);
@@ -752,6 +896,58 @@ export default function PipelinesPage() {
     } finally {
       navigate(`/pipelines/${row.id}`);
     }
+  };
+
+  /**
+   * Publish one pipeline from its row.
+   *
+   * The failure this exists to make legible: `publishPipeline` refuses a
+   * definition that does not validate, and until now the only publish path
+   * from this page was the bulk bar, which reported that as a bare count
+   * ("blocked 1 with validation errors") with no way to see which rule broke.
+   * A single-row publish can name the pipeline and point at the editor, which
+   * is the only place the errors are actually shown.
+   */
+  const handlePublishOne = async (row: PipelineRow) => {
+    try {
+      const res = await publishPipeline(row.id);
+      if (res) {
+        void refresh();
+        toast(`Published "${row.name}" — it can run now`, { type: 'success' });
+      } else {
+        toast(`Could not publish "${row.name}"`, { type: 'error' });
+      }
+    } catch (err) {
+      if (err instanceof PublishBlockedError) {
+        toast(
+          `"${row.name}" has validation errors and cannot be published. Opening the editor…`,
+          { type: 'warning' },
+        );
+        navigate(`/pipelines/${row.id}`);
+        return;
+      }
+      toast(
+        `Publish failed: ${err instanceof Error ? err.message : String(err)}`,
+        { type: 'error' },
+      );
+    }
+  };
+
+  /** Archive/unarchive a single row — the toggle the bulk bar already had. */
+  const handleArchiveOne = async (row: PipelineRow) => {
+    const def = await loadPipeline(row.id);
+    if (!def) {
+      toast(`Could not load "${row.name}"`, { type: 'error' });
+      return;
+    }
+    const wasArchived = def.status === 'archived';
+    def.status = wasArchived ? 'draft' : 'archived';
+    await savePipeline(def);
+    void refresh();
+    toast(
+      wasArchived ? `Unarchived "${row.name}"` : `Archived "${row.name}"`,
+      { type: 'success' },
+    );
   };
 
   const handleDuplicate = (id: string) => {
@@ -981,316 +1177,302 @@ export default function PipelinesPage() {
 
   const hasAnyPipelines = rows.length > 0;
   const anySelected = selected.size > 0;
+  const filtersActive =
+    search.trim() !== '' || triggerFilter !== 'all' || healthFilter != null || statusExplicit;
+
+  const sortProps = (key: SortKey, testId: string) => ({
+    sortable: true,
+    sortDirection: sortKey === key ? sortDir : null,
+    'aria-sort': (sortKey === key
+      ? sortDir === 'asc' ? 'ascending' : 'descending'
+      : 'none') as 'ascending' | 'descending' | 'none',
+    'data-testid': testId,
+    tabIndex: 0,
+    onClick: () => toggleSort(key),
+    onKeyDown: (e: React.KeyboardEvent<HTMLTableCellElement>) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        toggleSort(key);
+      }
+    },
+  });
 
   return (
-    <div
-      data-testid="pipelines-page"
-      style={{
-        display: 'flex', flexDirection: 'column', height: '100%',
-        overflow: 'hidden', background: colors.surfaceInset,
-        fontFamily: 'inherit',
-      }}
-    >
-      {/* ── Header (sticky, 56px) ── */}
-      <div
-        style={{
-          height: 56, flexShrink: 0, display: 'flex', alignItems: 'center',
-          justifyContent: 'space-between', padding: '0 24px',
-          borderBottom: `1px solid ${colors.border}`, background: colors.surface,
-          position: 'sticky', top: 0, zIndex: 2,
-        }}
-      >
-        <div style={{ fontSize: 18, fontWeight: 700, color: colors.textPrimary }}>
-          Pipelines
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <button
-            data-testid="metrics-btn"
-            onClick={() => navigate('/pipelines/metrics')}
-            style={{
-              padding: '7px 16px', fontSize: 13, fontWeight: 600,
-              background: colors.surface, color: colors.textSecondary,
-              border: `1px solid ${colors.borderField}`, borderRadius: 7,
-              cursor: 'pointer', fontFamily: 'inherit',
-            }}
-          >
-            Metrics
-          </button>
-          <button
-            data-testid="templates-btn"
-            onClick={() => setTemplatesModalOpen(true)}
-            style={{
-              padding: '7px 16px', fontSize: 13, fontWeight: 600,
-              background: colors.surface, color: colors.textSecondary,
-              border: `1px solid ${colors.borderField}`, borderRadius: 7,
-              cursor: 'pointer', fontFamily: 'inherit',
-            }}
-          >
-            Templates
-          </button>
-          <button
-            data-testid="new-pipeline-btn"
-            onClick={() => setNewModalOpen(true)}
-            style={{ ...saveBtnStyle(false), padding: '7px 16px', fontSize: 13 }}
-          >
-            + New Pipeline
-          </button>
-        </div>
-      </div>
-
-      {/* ── Load failure banner — rendered, retryable (never a PAGEERROR) ── */}
-      {loadError && (
-        <div
-          role="alert"
-          data-testid="pipelines-load-error"
-          style={{
-            flexShrink: 0, display: 'flex', alignItems: 'center',
-            justifyContent: 'space-between', gap: 12, padding: '8px 24px',
-            borderBottom: `1px solid ${colors.border}`,
-            background: colors.surface, color: '#dc2626',
-            fontSize: 13,
-          }}
-        >
-          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            Couldn&apos;t load pipelines: {loadError}
-          </span>
-          <button
-            type="button"
-            data-testid="pipelines-load-retry"
-            onClick={() => void refresh()}
-            style={{
-              padding: '4px 12px', fontSize: 12, fontWeight: 600,
-              background: colors.surface, color: colors.textSecondary,
-              border: `1px solid ${colors.borderField}`, borderRadius: 6,
-              cursor: 'pointer', fontFamily: 'inherit', flexShrink: 0,
-            }}
-          >
-            Retry
-          </button>
-        </div>
-      )}
-
-      {/* ── Filter bar (40px) ── */}
-      {hasAnyPipelines && (
-        <div
-          style={{
-            minHeight: 40, flexShrink: 0, display: 'flex', alignItems: 'center',
-            gap: 12, padding: '0 24px',
-            borderBottom: `1px solid ${colors.border}`,
-            background: colors.surface,
-          }}
-        >
-          {/* Header "select-all-visible" checkbox with indeterminate state. */}
-          <label
-            style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}
-            title="Select all visible pipelines"
-          >
-            <input
-              ref={selectAllRef}
-              type="checkbox"
-              data-testid="pipeline-select-all"
-              aria-label="Select all visible pipelines"
-              checked={allVisibleSelected}
-              onChange={handleHeaderToggleAll}
-              style={{ width: 14, height: 14, accentColor: colors.primary }}
-            />
-            <span style={{ fontSize: 11, color: colors.textTertiary }}>All</span>
-          </label>
-          <input
-            data-testid="pipeline-search"
-            type="search"
-            placeholder="🔍 Search…"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            style={{ ...fieldStyle, flex: '0 1 260px', minWidth: 180 }}
-          />
-          {/* Status filter chips — multi-select, URL-bound (?status=…). */}
-          <span
-            id="pipelines-status-label"
-            style={{ fontSize: 12, color: colors.textSecondary, fontWeight: 500 }}
-          >
-            Status:
-          </span>
-          <div
-            role="group"
-            aria-labelledby="pipelines-status-label"
-            style={{ display: 'flex', gap: 6, flexWrap: 'nowrap', flexShrink: 0 }}
-          >
-            {STATUS_KEYS.map((s) => {
-              const active = statusExplicit
-                ? statusFilter.has(s)
-                : (DEFAULT_STATUS_KEYS as readonly StatusKey[]).includes(s);
-              return (
-                <button
-                  key={s}
-                  type="button"
-                  role="checkbox"
-                  aria-checked={active}
-                  data-testid={`status-chip-${s}`}
-                  onClick={() => toggleStatusKey(s)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      toggleStatusKey(s);
-                    }
-                  }}
-                  style={{
-                    padding: '6px 12px',
-                    fontSize: 12,
-                    fontWeight: 500,
-                    border: `1px solid ${active ? colors.primary : colors.border}`,
-                    background: active ? colors.primary : colors.surface,
-                    color: active ? '#fff' : colors.textSecondary,
-                    borderRadius: 4,
-                    cursor: 'pointer',
-                    fontFamily: 'inherit',
-                  }}
-                >
-                  {STATUS_LABEL[s]}
-                </button>
-              );
-            })}
-          </div>
-          <label style={{ fontSize: 12, color: colors.textSecondary, display: 'flex', alignItems: 'center', gap: 6 }}>
-            Trigger:
-            <select
-              data-testid="trigger-filter"
-              value={triggerFilter}
-              onChange={(e) => setTriggerFilter(e.target.value as TriggerFilter)}
-              style={{ ...fieldStyle, padding: '4px 8px', flex: 'initial' }}
-            >
-              <option value="all">All</option>
-              <option value="manual">Manual</option>
-              <option value="document">Document event</option>
-              <option value="schedule">Schedule</option>
-              <option value="webhook">Webhook</option>
-            </select>
-          </label>
-          <label style={{ fontSize: 12, color: colors.textSecondary, display: 'flex', alignItems: 'center', gap: 6, marginLeft: 'auto' }}>
-            Sort:
-            <select
-              data-testid="sort-key"
-              value={sortKey}
-              onChange={(e) => setSortKey(e.target.value as SortKey)}
-              style={{ ...fieldStyle, padding: '4px 8px', flex: 'initial' }}
-            >
-              <option value="updated">Recently updated</option>
-              <option value="name">Name A–Z</option>
-              <option value="created">Recently created</option>
-            </select>
-          </label>
-        </div>
-      )}
-
-      {/* ── Bulk action bar (slim, sticky under filter row) ── */}
-      {anySelected && (
-        <BulkActionBar
-          count={selected.size}
-          onClear={clearSelection}
-          onExport={handleBulkExport}
-          onExportAsJSON={handleBulkExportAsJSON}
-          onPublish={() => {
-            handleBulkPublish().catch((err) => {
-              toast(
-                `Bulk publish failed: ${err instanceof Error ? err.message : String(err)}`,
-                { type: 'error' },
-              );
-            });
-          }}
-          onArchive={handleBulkArchive}
-          onAddTag={() => { setAddTagOpen(v => !v); setRemoveTagOpen(false); }}
-          onRemoveTag={() => { setRemoveTagOpen(v => !v); setAddTagOpen(false); }}
-          onDelete={() => setBulkDeleteOpen(true)}
-          onDeleteWithConfirm={() => setBulkDeleteOpen(true)}
-          addTagOpen={addTagOpen}
-          removeTagOpen={removeTagOpen}
-          onSubmitAddTag={handleBulkAddTagSubmit}
-          onSubmitRemoveTag={handleBulkRemoveTagSubmit}
-          onCloseAddTag={() => setAddTagOpen(false)}
-          onCloseRemoveTag={() => setRemoveTagOpen(false)}
-          unionTags={selectedUnionTags}
+    <div data-testid="pipelines-page" className="flex h-full flex-col overflow-hidden">
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-8">
+        <PageHeader
+          title="Pipelines"
+          description="Every pipeline in this workspace, and how its last run went."
+          className="mb-4"
+          actions={
+            <Inline gap="sm" align="center">
+              <Button data-testid="metrics-btn" variant="secondary" size="sm" onClick={() => navigate('/pipelines/metrics')}>
+                Metrics
+              </Button>
+              {/*
+                `/pipelines/dlq` is a real route with a fully-wired inspector
+                behind it, and this is the only link to it anywhere in the app.
+                Without it the dead-letter queue is reachable by typing a URL.
+              */}
+              <Button data-testid="dlq-btn" variant="secondary" size="sm" onClick={() => navigate('/pipelines/dlq')}>
+                Dead letters
+              </Button>
+              <Button data-testid="all-runs-btn" variant="secondary" size="sm" onClick={() => navigate('/pipelines/runs')}>
+                All runs
+              </Button>
+              <Button data-testid="templates-btn" variant="secondary" size="sm" onClick={() => setTemplatesModalOpen(true)}>
+                Templates
+              </Button>
+              <Button data-testid="new-pipeline-btn" variant="primary" size="sm" onClick={() => setNewModalOpen(true)}>
+                <span className="text-base leading-none">+</span>
+                New Pipeline
+              </Button>
+            </Inline>
+          }
         />
-      )}
 
-      {/* ── Body ── */}
-      <div style={{ flex: 1, overflowY: 'auto', overflowX: 'hidden', minWidth: 0, padding: hasAnyPipelines ? 24 : 0 }}>
+        {/* Load failure — rendered and retryable, never a PAGEERROR. */}
+        {loadError && (
+          <Banner
+            variant="error"
+            title="Couldn't load pipelines"
+            data-testid="pipelines-load-error"
+            className="mb-3"
+          >
+            <Inline gap="sm" align="center">
+              <span>{loadError}</span>
+              <Button data-testid="pipelines-load-retry" size="sm" variant="secondary" onClick={() => void refresh()}>
+                Retry
+              </Button>
+            </Inline>
+          </Banner>
+        )}
+
+        {/*
+          Say out loud when the last-run column is incomplete. The run-history
+          probe is capped (see usePipelineHealth) and a 429 can cut it shorter
+          still; a column of "—" that does not explain itself reads as "these
+          pipelines never ran", which is the opposite of the truth.
+        */}
+        {hasAnyPipelines && !healthLoading && (healthDegraded || healthTruncated) && (
+          <Banner variant="info" data-testid="pipelines-health-partial" className="mb-3">
+            {healthDegraded
+              ? 'Hit the API rate limit while loading run history — some rows show a cached or unknown last run.'
+              : `Last-run status is loaded for the ${MAX_PROBED} most recently edited matches; the rest show “—”. Narrow the list with search or a filter to cover the ones you care about.`}
+          </Banner>
+        )}
+
+        {hasAnyPipelines && (
+          <div className="mb-3 flex flex-col gap-2">
+            <Inline gap="sm" align="center" className="min-w-0">
+              {/* ui-components' primitive, not a native input. It already
+                  owns the indeterminate property (which is a DOM property, not
+                  an attribute, so it cannot be set from JSX) and paints with
+                  `accent-primary`. The hand-rolled version this replaces
+                  styled itself `accent-[var(--color-accent-solid)]` — a token
+                  that is defined nowhere, so the colour silently fell back to
+                  the browser default. */}
+              <Checkbox
+                data-testid="pipeline-select-all"
+                aria-label="Select all visible pipelines"
+                checked={allVisibleSelected}
+                indeterminate={someVisibleSelected}
+                onChange={handleHeaderToggleAll}
+              />
+              {/* `data-testid` lands on the <input> itself, so the e2e
+                  helpers that type into `pipeline-search` still work. */}
+              <SearchInput
+                value={search}
+                onChange={setSearch}
+                placeholder="Search pipelines"
+                aria-label="Search pipelines by name or tag"
+                className="w-64"
+                data-testid="pipeline-search"
+              />
+              <SectionLabel data-testid="pipelines-count">
+                {visibleRows.length === rows.length
+                  ? `${rows.length} pipeline${rows.length === 1 ? '' : 's'}`
+                  : `${visibleRows.length} of ${rows.length}`}
+              </SectionLabel>
+              <div className="ml-auto flex items-center gap-2">
+                <DropdownMenu
+                  trigger={<span className="text-xs">{TRIGGER_LABEL[triggerFilter]}</span>}
+                  triggerLabel="Filter by trigger"
+                  align="end"
+                  data-testid="trigger-filter"
+                  sections={[{
+                    items: (Object.keys(TRIGGER_LABEL) as TriggerFilter[]).map((t) => ({
+                      label: TRIGGER_LABEL[t],
+                      active: triggerFilter === t,
+                      onSelect: () => setTriggerFilter(t),
+                    })),
+                  }]}
+                />
+                <DropdownMenu
+                  trigger={<span className="text-xs">Sort: {SORT_LABEL[sortKey]}</span>}
+                  triggerLabel="Sort pipelines"
+                  align="end"
+                  data-testid="sort-key"
+                  sections={[{
+                    items: (Object.keys(SORT_LABEL) as SortKey[]).map((k) => ({
+                      label: SORT_LABEL[k],
+                      active: sortKey === k,
+                      onSelect: () => { setSortKey(k); setSortDir(NATURAL_DIR[k]); },
+                    })),
+                  }]}
+                />
+              </div>
+            </Inline>
+
+            <Inline gap="xs" align="center" className="min-w-0">
+              <SectionLabel>Status</SectionLabel>
+              <div role="group" aria-label="Filter by pipeline status" className="flex gap-1.5">
+                {STATUS_KEYS.map((s) => {
+                  const active = statusExplicit
+                    ? statusFilter.has(s)
+                    : (DEFAULT_STATUS_KEYS as readonly StatusKey[]).includes(s);
+                  return (
+                    <FilterChip
+                      key={s}
+                      active={active}
+                      data-testid={`status-chip-${s}`}
+                      onClick={() => toggleStatusKey(s)}
+                    >
+                      {STATUS_LABEL[s]}
+                    </FilterChip>
+                  );
+                })}
+              </div>
+              <span className="mx-1 text-text-tertiary" aria-hidden>·</span>
+              <SectionLabel>Last run</SectionLabel>
+              <div role="group" aria-label="Filter by last run outcome" className="flex gap-1.5">
+                {HEALTH_KEYS.map((h) => (
+                  <FilterChip
+                    key={h}
+                    active={healthFilter?.has(h) ?? false}
+                    dot={h === 'failed' || h === 'attention'}
+                    color={h === 'failed' ? toneVar('danger') : h === 'attention' ? toneVar('warning') : undefined}
+                    data-testid={`health-chip-${h}`}
+                    onClick={() => toggleHealthKey(h)}
+                  >
+                    {HEALTH_LABEL[h]}
+                  </FilterChip>
+                ))}
+              </div>
+              {filtersActive && (
+                <Button data-testid="clear-filters" size="sm" variant="ghost" onClick={clearAllFilters}>
+                  Clear filters
+                </Button>
+              )}
+            </Inline>
+          </div>
+        )}
+
+        {anySelected && (
+          <BulkActionBar
+            count={selected.size}
+            onClear={clearSelection}
+            onExport={handleBulkExport}
+            onExportAsJSON={handleBulkExportAsJSON}
+            onPublish={() => {
+              handleBulkPublish().catch((err) => {
+                toast(
+                  `Bulk publish failed: ${err instanceof Error ? err.message : String(err)}`,
+                  { type: 'error' },
+                );
+              });
+            }}
+            onArchive={handleBulkArchive}
+            onAddTag={() => { setAddTagOpen(v => !v); setRemoveTagOpen(false); }}
+            onRemoveTag={() => { setRemoveTagOpen(v => !v); setAddTagOpen(false); }}
+            onDelete={() => setBulkDeleteOpen(true)}
+            onDeleteWithConfirm={() => setBulkDeleteOpen(true)}
+            addTagOpen={addTagOpen}
+            removeTagOpen={removeTagOpen}
+            onSubmitAddTag={handleBulkAddTagSubmit}
+            onSubmitRemoveTag={handleBulkRemoveTagSubmit}
+            onCloseAddTag={() => setAddTagOpen(false)}
+            onCloseRemoveTag={() => setRemoveTagOpen(false)}
+            unionTags={selectedUnionTags}
+          />
+        )}
+
+        {/* ── The list ── */}
         {!hasAnyPipelines ? (
-          <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-            <div style={{ flex: 1, minHeight: 0 }}>
-              <EmptyState
-                icon="🔀"
-                title="No pipelines yet"
-                body="Design your first one — from scratch or pick a template later."
-                actionLabel="+ New Pipeline"
-                onAction={() => setNewModalOpen(true)}
-              />
-            </div>
-            <div
-              style={{
-                display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 10,
-                fontSize: 13, color: colors.textTertiary,
-                padding: '0 24px 32px',
-              }}
-            >
-              <button
-                data-testid="empty-state-demo"
-                onClick={handleSpawnDemo}
-                style={{
-                  background: 'transparent', border: 'none', padding: '4px 8px',
-                  fontSize: 13, color: colors.primary, cursor: 'pointer',
-                  textDecoration: 'underline', fontFamily: 'inherit',
-                }}
-              >
-                or try the demo pipeline
-              </button>
-              <span aria-hidden>·</span>
-              <button
-                data-testid="empty-state-templates"
-                onClick={() => setTemplatesModalOpen(true)}
-                style={{
-                  background: 'transparent', border: 'none', padding: '4px 8px',
-                  fontSize: 13, color: colors.primary, cursor: 'pointer',
-                  textDecoration: 'underline', fontFamily: 'inherit',
-                }}
-              >
-                or browse templates
-              </button>
-            </div>
-          </div>
+          <EmptyState
+            testId="pipelines-empty"
+            icon="🔀"
+            title="No pipelines yet"
+            body="A pipeline is a chain of steps you trigger by hand, on a schedule, or from a document event. Start from a template if you'd rather see one working first."
+            action={
+              // Hand-built rather than EmptyState's `actions` list because
+              // `EmptyStateAction` carries no testid and `empty-state-demo` /
+              // `empty-state-templates` are addressed by the e2e specs.
+              <Inline gap="sm" align="center" justify="center">
+                <Button data-testid="empty-state-new" variant="primary" onClick={() => setNewModalOpen(true)}>
+                  + New Pipeline
+                </Button>
+                <Button data-testid="empty-state-templates" variant="secondary" onClick={() => setTemplatesModalOpen(true)}>
+                  Browse templates
+                </Button>
+                <Button data-testid="empty-state-demo" variant="secondary" onClick={handleSpawnDemo}>
+                  Try the demo pipeline
+                </Button>
+              </Inline>
+            }
+          />
         ) : visibleRows.length === 0 ? (
-          <div
-            data-testid="filtered-empty"
-            style={{
-              textAlign: 'center', padding: 48, fontSize: 13,
-              color: colors.textTertiary,
-            }}
-          >
-            No pipelines match the current filters.
-          </div>
+          <EmptyState
+            testId="filtered-empty"
+            title="No pipelines match these filters"
+            body={
+              healthFilter && healthTruncated
+                ? 'Nothing matched — note that last-run status is only loaded for the most recently edited pipelines, so a filter on it can hide rows that were never measured.'
+                : 'Try a shorter search, or clear the filters to see everything.'
+            }
+            actionLabel="Clear filters"
+            onAction={clearAllFilters}
+          />
         ) : (
-          <div
-            data-testid="pipeline-grid"
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))',
-              gap: 50,
-            }}
-          >
-            {visibleRows.map(row => (
-              <PipelineCard
-                key={row.id}
-                row={row}
-                onOpen={() => handleOpen(row.id)}
-                onRun={() => { void handleRun(row); }}
-                onDuplicate={() => handleDuplicate(row.id)}
-                onExport={() => handleExport(row)}
-                onDelete={() => setDeleteId(row.id)}
-                selectionMode={selectionMode}
-                selected={selected.has(row.id)}
-                anySelected={anySelected}
-                onToggleSelect={(shift) => handleToggleSelect(row.id, shift)}
-              />
-            ))}
+          <div className="overflow-x-auto rounded-lg border border-border">
+            <Table data-testid="pipeline-table">
+              <TableHead>
+                <TableRow>
+                  <TableTh className="w-8 py-2">
+                    <VisuallyHidden>Select</VisuallyHidden>
+                  </TableTh>
+                  <TableTh className="py-2" {...sortProps('name', 'pipeline-sort-name')}>Name</TableTh>
+                  <TableTh className="py-2" {...sortProps('status', 'pipeline-sort-status')}>Status</TableTh>
+                  <TableTh className="py-2" {...sortProps('lastRun', 'pipeline-sort-lastrun')}>Last run</TableTh>
+                  <TableTh className="py-2">Trigger</TableTh>
+                  <TableTh className="py-2">Size</TableTh>
+                  <TableTh className="py-2" {...sortProps('updated', 'pipeline-sort-updated')}>Edited</TableTh>
+                  <TableTh className="py-2 text-right">
+                    <VisuallyHidden>Actions</VisuallyHidden>
+                  </TableTh>
+                </TableRow>
+              </TableHead>
+              <TableBody data-testid="pipeline-grid">
+                {visibleRows.map(row => (
+                  <PipelineCard
+                    key={row.id}
+                    row={row}
+                    health={probedSet.has(row.id) || health[row.id] ? health[row.id] : undefined}
+                    onOpen={() => handleOpen(row.id)}
+                    onRun={() => { void handleRun(row); }}
+                    onPublish={() => { void handlePublishOne(row); }}
+                    onDuplicate={() => handleDuplicate(row.id)}
+                    onExport={() => handleExport(row)}
+                    onArchive={() => { void handleArchiveOne(row); }}
+                    onDelete={() => setDeleteId(row.id)}
+                    onViewRuns={() => navigate(`/pipelines/${row.id}/runs`)}
+                    selectionMode={selectionMode}
+                    selected={selected.has(row.id)}
+                    onToggleSelect={(shift) => handleToggleSelect(row.id, shift)}
+                  />
+                ))}
+              </TableBody>
+            </Table>
           </div>
         )}
       </div>
@@ -1317,30 +1499,18 @@ export default function PipelinesPage() {
         maxWidth={400}
         footer={
           <>
-            <button
-              data-testid="delete-pipeline-cancel"
-              style={cancelBtnStyle}
-              onClick={() => setDeleteId(null)}
-            >
+            <Button data-testid="delete-pipeline-cancel" variant="secondary" onClick={() => setDeleteId(null)}>
               Cancel
-            </button>
-            <button
-              data-testid="delete-pipeline-confirm"
-              onClick={handleDeleteConfirm}
-              style={{
-                padding: '7px 18px', fontSize: 13, fontWeight: 600,
-                background: '#dc2626', color: '#fff', border: 'none',
-                borderRadius: 7, cursor: 'pointer', fontFamily: 'inherit',
-              }}
-            >
+            </Button>
+            <Button data-testid="delete-pipeline-confirm" variant="danger-solid" onClick={handleDeleteConfirm}>
               Delete
-            </button>
+            </Button>
           </>
         }
       >
         {deleteRow && (
-          <p style={{ margin: 0 }}>
-            <strong>"{deleteRow.name}"</strong> will be permanently removed.
+          <p className="m-0">
+            <strong>&ldquo;{deleteRow.name}&rdquo;</strong> will be permanently removed.
             Run history will also be lost.
           </p>
         )}
@@ -1355,28 +1525,16 @@ export default function PipelinesPage() {
         backdropTestId="bulk-delete-modal"
         footer={
           <>
-            <button
-              data-testid="bulk-delete-cancel"
-              style={cancelBtnStyle}
-              onClick={() => setBulkDeleteOpen(false)}
-            >
+            <Button data-testid="bulk-delete-cancel" variant="secondary" onClick={() => setBulkDeleteOpen(false)}>
               Cancel
-            </button>
-            <button
-              data-testid="bulk-delete-confirm"
-              onClick={handleBulkDeleteConfirm}
-              style={{
-                padding: '7px 18px', fontSize: 13, fontWeight: 600,
-                background: '#dc2626', color: '#fff', border: 'none',
-                borderRadius: 7, cursor: 'pointer', fontFamily: 'inherit',
-              }}
-            >
+            </Button>
+            <Button data-testid="bulk-delete-confirm" variant="danger-solid" onClick={handleBulkDeleteConfirm}>
               Delete {selected.size}
-            </button>
+            </Button>
           </>
         }
       >
-        <p style={{ margin: 0 }}>
+        <p className="m-0">
           <strong>{selected.size} pipeline{selected.size === 1 ? '' : 's'}</strong> will
           be permanently removed. Run history will also be lost.
         </p>
