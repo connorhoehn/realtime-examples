@@ -36,7 +36,7 @@ import {
   type CanvasUnsupportedForm,
 } from '@connorhoehn/ui-components/doc-editor';
 import { PresenceAvatars } from '@connorhoehn/ui-components';
-import { DiagramMacro, type DiagramMacroContext } from '@connorhoehn/ui-components/diagram';
+import { DiagramMacro, ActionItemsMacro, type DiagramMacroContext } from '@connorhoehn/ui-components/diagram';
 import { useCanvasDocument, CANVAS_BODY_KEY } from '@connorhoehn/realtime-modules/client';
 import {
   MacroNode,
@@ -388,6 +388,12 @@ export default function CanvasDocumentPane({
       // opens in a client that lacks this extension — as a YAML fence, which is
       // what the macro format promises. See ui-components' `DiagramMacro.tsx`.
       DiagramMacro.configure({ getContext: () => diagramContextRef.current }),
+      // The second macro renderer, and the reason the registry exists. Both
+      // register through one node view on `macro` that dispatches by name, so
+      // order here does not matter and neither claims the node. A `macro`
+      // nobody renders still shows its YAML fence, which is what makes an
+      // unknown macro survive a client that has never heard of it.
+      ActionItemsMacro,
       CommentHighlight.configure({
         ydoc: null,
         fragmentKey: CANVAS_BODY_KEY,
