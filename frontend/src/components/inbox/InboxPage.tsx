@@ -66,6 +66,7 @@ import {
   EmptyState,
   Inline,
   InlineAlert,
+  LiveRegion,
   MetaLine,
   PageHeader,
   SectionLabel,
@@ -150,8 +151,10 @@ function PersonDecisionCard({
   const [comment, setComment] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
+  const where = docName(decision.documentTitle);
 
   const answer = async (choiceId: string) => {
+    if (busy) return; // `aria-disabled` does not stop a click. This does.
     setBusy(choiceId);
     setFailure(null);
     const outcome = await onAnswer(choiceId, comment);
@@ -162,7 +165,16 @@ function PersonDecisionCard({
   };
 
   return (
-    <Card padding="md" data-testid={`inbox-decision-${decision.id}`}>
+    <Card
+      padding="md"
+      data-testid={`inbox-decision-${decision.id}`}
+      // The card is one unit of work, and naming it is what stops a screen
+      // reader from reading a page of "Open document, Approve, Reject" with no
+      // way to tell which decision any of them belongs to.
+      role="group"
+      aria-label={`Decision from ${decision.askedByName} in ${where}: ${decision.question}`}
+      aria-busy={busy !== null}
+    >
       <Stack gap="sm">
         <Inline gap="sm" align="center" wrap>
           {decision.blocking ? (
@@ -173,7 +185,7 @@ function PersonDecisionCard({
             <Chip tone="neutral" size="xs" uppercase>advisory</Chip>
           )}
           <StalenessChip decision={decision} />
-          <Chip tone="neutral" size="xs">{docName(decision.documentTitle)}</Chip>
+          <Chip tone="neutral" size="xs">{where}</Chip>
         </Inline>
 
         <p className="m-0 text-[13.5px] font-medium text-text-primary leading-snug">
@@ -194,16 +206,27 @@ function PersonDecisionCard({
 
         {failure && <InlineAlert tone="error">{failure}</InlineAlert>}
 
+        {/* A placeholder is not a label: it vanishes the moment you type, and
+            several of these composers can be on screen at once. Without the
+            aria-label a screen reader announced "edit text, blank" and gave no
+            clue which decision the box belonged to. */}
         <Textarea
           value={comment}
           onChange={(e) => setComment(e.target.value)}
+          aria-label={`Comment on ${where}: ${decision.question}`}
           placeholder="Add a comment (optional)"
           rows={2}
-          disabled={busy !== null}
+          readOnly={busy !== null}
         />
 
+        {/* Every one of these labels DEPENDS on the visible text being a
+            prefix of the accessible name. A card list has a dozen buttons all
+            reading "Open document", so the name has to say which — but a name
+            that replaced the visible words ("Open Q3 Plan") would break voice
+            control, where the user says what they can see. Prefix, never
+            substitute. */}
         <Inline gap="sm" align="center" justify="end">
-          <Button variant="ghost" size="sm" onClick={onOpen}>
+          <Button variant="ghost" size="sm" aria-label={`Open document: ${where}`} onClick={onOpen}>
             Open document
           </Button>
           <span className="flex-1" />
@@ -212,7 +235,14 @@ function PersonDecisionCard({
               key={choice.id}
               size="sm"
               variant={choice.tone === 'danger' ? 'danger' : choice.tone === 'primary' ? 'primary' : 'secondary'}
-              disabled={busy !== null}
+              // `aria-disabled`, not `disabled`. A real `disabled` on the
+              // button you have just pressed removes it from the tab order
+              // while it holds focus, so the browser drops focus to <body> —
+              // and if the answer then fails, the error is announced to
+              // somebody whose next Tab restarts at the top of the page. This
+              // keeps focus where the user put it; `answer` refuses re-entry.
+              aria-disabled={busy !== null}
+              className={busy !== null ? 'opacity-50' : undefined}
               onClick={() => void answer(choice.id)}
             >
               {busy === choice.id ? 'Sending…' : choice.label}
@@ -236,8 +266,16 @@ function AgentDecisionCard({
   onOpen: () => void;
 }) {
   const staleness = decisionStaleness(decision);
+  const where = docName(decision.documentTitle);
   return (
-    <Stack gap="xs">
+    <Stack
+      gap="xs"
+      as="section"
+      // `ConsultCard`'s own root is an unnamed <section>, so without this the
+      // page grows a run of anonymous landmarks a screen reader cannot tell
+      // apart. Reported upstream; named from out here in the meantime.
+      aria-label={`Agent question in ${where}: ${decision.question}`}
+    >
       <ConsultCard
         data-testid={`inbox-callout-${decision.id}`}
         question={decision.question}
@@ -261,7 +299,12 @@ function AgentDecisionCard({
         losing the only way to act on the row.
       */}
       <Inline gap="sm" justify="end">
-        <Button variant="secondary" size="sm" onClick={onOpen}>
+        <Button
+          variant="secondary"
+          size="sm"
+          aria-label={`Answer in document: ${where}`}
+          onClick={onOpen}
+        >
           Answer in document
         </Button>
       </Inline>
@@ -284,8 +327,10 @@ function TaskCard({
 }) {
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  const where = docName(task.documentTitle);
 
   const ack = async () => {
+    if (busy) return;
     setBusy(true);
     setFailure(null);
     const outcome = await onAck();
@@ -294,14 +339,20 @@ function TaskCard({
   };
 
   return (
-    <Card padding="md" data-testid={`inbox-task-${task.id}`}>
+    <Card
+      padding="md"
+      data-testid={`inbox-task-${task.id}`}
+      role="group"
+      aria-label={`${task.priority} priority action item in ${where}: ${task.text}`}
+      aria-busy={busy}
+    >
       <Stack gap="sm">
         <Inline gap="sm" align="center" wrap>
           <Chip tone={task.priority === 'high' ? 'danger' : task.priority === 'low' ? 'neutral' : 'warning'} size="xs" uppercase>
             {task.priority}
           </Chip>
           {task.status === 'acked' && <Chip tone="info" size="xs" uppercase>acked</Chip>}
-          <Chip tone="neutral" size="xs">{docName(task.documentTitle)}</Chip>
+          <Chip tone="neutral" size="xs">{where}</Chip>
         </Inline>
 
         <p className="m-0 text-[13.5px] text-text-primary leading-snug">{task.text}</p>
@@ -311,12 +362,20 @@ function TaskCard({
         {failure && <InlineAlert tone="error">{failure}</InlineAlert>}
 
         <Inline gap="sm" align="center" justify="end">
-          <Button variant="ghost" size="sm" onClick={onOpen}>
+          <Button variant="ghost" size="sm" aria-label={`Open document: ${where}`} onClick={onOpen}>
             Open document
           </Button>
           <span className="flex-1" />
           {task.status !== 'acked' && (
-            <Button size="sm" disabled={busy} onClick={() => void ack()}>
+            <Button
+              size="sm"
+              aria-label={`Acknowledge: ${task.text}`}
+              // See PersonDecisionCard: `disabled` here drops focus to <body>
+              // at the exact moment an error may be about to be announced.
+              aria-disabled={busy}
+              className={busy ? 'opacity-50' : undefined}
+              onClick={() => void ack()}
+            >
               {busy ? 'Saving…' : 'Acknowledge'}
             </Button>
           )}
@@ -327,8 +386,14 @@ function TaskCard({
 }
 
 function MentionCard({ mention, onOpen }: { mention: InboxMention; onOpen: () => void }) {
+  const where = docName(mention.documentTitle);
   return (
-    <Card padding="md" data-testid={`inbox-mention-${mention.id}`}>
+    <Card
+      padding="md"
+      data-testid={`inbox-mention-${mention.id}`}
+      role="group"
+      aria-label={`${mention.authorName} mentioned you in ${where}`}
+    >
       <Stack gap="sm">
         <Inline gap="xs" align="center" wrap>
           <Avatar name={mention.authorName} size={18} />
@@ -338,7 +403,7 @@ function MentionCard({ mention, onOpen }: { mention: InboxMention; onOpen: () =>
               // A canvas document has no sections, so this is absent on most
               // pages now — and an empty separator is worse than no field.
               mention.sectionTitle || null,
-              docName(mention.documentTitle),
+              where,
               relativeTime(mention.createdAt),
             ]}
           />
@@ -347,7 +412,7 @@ function MentionCard({ mention, onOpen }: { mention: InboxMention; onOpen: () =>
           <p className="m-0 text-[13px] text-text-secondary leading-snug">{mention.excerpt}</p>
         )}
         <Inline gap="sm" justify="end">
-          <Button variant="ghost" size="sm" onClick={onOpen}>
+          <Button variant="ghost" size="sm" aria-label={`Open document: ${where}`} onClick={onOpen}>
             Open document
           </Button>
         </Inline>
@@ -415,6 +480,17 @@ export default function InboxPage(props: InboxPageProps) {
   const showTasks = lane === 'all' || lane === 'tasks';
   const showMentions = lane === 'all' || lane === 'mentions';
 
+  // Picking a lane silently rewrites everything below the control, and the
+  // control itself only reports the lane's own pressed state — so a screen
+  // reader hears "Tasks, pressed" and learns nothing about what is now on the
+  // page. `SegmentedControl` is a group of `aria-pressed` buttons rather than a
+  // tablist, so there is no tab/panel relationship to lean on; this says out
+  // loud what changed. It fires on lane change only, never while typing.
+  const laneNotice = useMemo(() => {
+    const label = laneOptions.find((o) => o.value === lane)?.label ?? 'All';
+    return `Showing ${label}`;
+  }, [lane, laneOptions]);
+
   return (
     <div className="flex flex-col h-full overflow-hidden" data-testid="inbox-page">
       <PageHeader
@@ -449,11 +525,18 @@ export default function InboxPage(props: InboxPageProps) {
               onChange={(value) => setLane(value as Lane)}
               size="sm"
             />
+            <LiveRegion data-testid="inbox-lane-live" message={laneNotice} />
 
+            {/* Each lane is a real <section> with a real <h2>, so the page can
+                be navigated by landmark and by heading. It had neither: the
+                lane captions were styled divs, which look like headings and
+                are not, and the only heading on the route was the page title.
+                `SectionLabel` takes an `as`, so this costs no markup of its
+                own. */}
             {/* ---- Decisions ------------------------------------------- */}
             {showDecisions && (
-              <Stack gap="sm">
-                <SectionLabel>Decisions</SectionLabel>
+              <Stack gap="sm" as="section" aria-label="Decisions">
+                <SectionLabel as="h2">Decisions</SectionLabel>
                 {inbox.decisions.length === 0 ? (
                   <EmptyState
                     title="No decisions waiting"
@@ -485,8 +568,8 @@ export default function InboxPage(props: InboxPageProps) {
 
             {/* ---- Tasks ----------------------------------------------- */}
             {showTasks && (
-              <Stack gap="sm">
-                <SectionLabel>Action items</SectionLabel>
+              <Stack gap="sm" as="section" aria-label="Action items">
+                <SectionLabel as="h2">Action items</SectionLabel>
                 {/*
                   The empty state is only allowed to say "nothing assigned to
                   you" when the query actually answered. An empty state drawn
@@ -522,8 +605,8 @@ export default function InboxPage(props: InboxPageProps) {
 
             {/* ---- Mentions -------------------------------------------- */}
             {showMentions && (
-              <Stack gap="sm">
-                <SectionLabel>Mentions</SectionLabel>
+              <Stack gap="sm" as="section" aria-label="Mentions">
+                <SectionLabel as="h2">Mentions</SectionLabel>
                 {inbox.mentions.length === 0 ? (
                   <EmptyState
                     title="No recent mentions"

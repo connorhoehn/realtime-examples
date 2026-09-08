@@ -161,7 +161,10 @@ describe('InboxPage — an agent’s callout, which cannot be answered from here
 
     expect(container.querySelector('textarea')).toBeNull();
     expect(screen.queryByRole('button', { name: /send answer/i })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Answer in document' })).toBeTruthy();
+    // The name is the visible label PLUS the document, because a queue can
+    // hold a dozen of these and "Answer in document" alone names none of them.
+    // The visible text stays a prefix so voice control still matches it.
+    expect(screen.getByRole('button', { name: /^Answer in document/ })).toBeTruthy();
   });
 
   it('says the agent stopped waiting once the callout has expired', async () => {

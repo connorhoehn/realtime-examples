@@ -123,20 +123,23 @@ describe('ordering the list', () => {
 
   it('sorts by title A→Z, then Z→A on a second click', () => {
     renderList(three);
+    // `aria-sort` belongs to the header CELL; the thing you activate is the
+    // button inside it. The two are deliberately separate elements.
     const header = screen.getByTestId('document-sort-title');
+    const button = screen.getByTestId('document-sort-title-button');
 
-    fireEvent.click(header);
+    fireEvent.click(button);
     expect(titles()).toEqual(['Alpha', 'Beta', 'Gamma']);
     expect(header).toHaveAttribute('aria-sort', 'ascending');
 
-    fireEvent.click(header);
+    fireEvent.click(button);
     expect(titles()).toEqual(['Gamma', 'Beta', 'Alpha']);
     expect(header).toHaveAttribute('aria-sort', 'descending');
   });
 
   it('flips last-updated to oldest-first when asked twice', () => {
     renderList(three);
-    fireEvent.click(screen.getByTestId('document-sort-updated'));
+    fireEvent.click(screen.getByTestId('document-sort-updated-button'));
     expect(titles()).toEqual(['Gamma', 'Beta', 'Alpha']);
   });
 
@@ -145,14 +148,32 @@ describe('ordering the list', () => {
       doc({ id: 'a', title: 'One', createdBy: 'u-1', createdByName: 'Zoe' }),
       doc({ id: 'b', title: 'Two', createdBy: 'u-2', createdByName: 'Ada' }),
     ]);
-    fireEvent.click(screen.getByTestId('document-sort-owner'));
+    fireEvent.click(screen.getByTestId('document-sort-owner-button'));
     expect(titles()).toEqual(['Two', 'One']);
   });
 
-  it('is reachable from the keyboard', () => {
+  // The heading used to be a `<th tabIndex={0}>` with its own Enter/Space
+  // handler: operable, but a screen reader announced "Name, column header" and
+  // gave no hint that a key did anything. It is a real button now, so the
+  // platform supplies Enter and Space and announces the role — which is what
+  // this test pins. Asserting the ROLE rather than firing a synthetic keydown
+  // is the point: a keydown assertion passed on the old markup too.
+  it('exposes each sortable heading as a button, not a focusable cell', () => {
     renderList(three);
-    fireEvent.keyDown(screen.getByTestId('document-sort-title'), { key: 'Enter' });
+    const button = screen.getByRole('button', { name: /Name/ });
+    expect(button).toBeInTheDocument();
+    expect(screen.getByTestId('document-sort-title')).not.toHaveAttribute('tabindex');
+
+    fireEvent.click(button);
     expect(titles()).toEqual(['Alpha', 'Beta', 'Gamma']);
+  });
+
+  it('announces the new order, which aria-sort alone never does', () => {
+    renderList(three);
+    fireEvent.click(screen.getByTestId('document-sort-title-button'));
+    expect(screen.getByTestId('document-sort-live')).toHaveTextContent(
+      'Sorted by Name, ascending',
+    );
   });
 });
 

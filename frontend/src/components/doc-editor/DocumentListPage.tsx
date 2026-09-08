@@ -49,6 +49,7 @@ import {
   EmptyState,
   IconButton,
   Inline,
+  LiveRegion,
   PageHeader,
   PresenceAvatars,
   SearchInput,
@@ -188,6 +189,13 @@ const STATUS_TONES: Record<string, ChipTone> = {
 type SortKey = 'title' | 'owner' | 'updated';
 type SortDir = 'asc' | 'desc';
 
+/** Column headings, in one place so the header and the announcement agree. */
+const SORT_LABELS: Record<SortKey, string> = {
+  title: 'Name',
+  owner: 'Owner',
+  updated: 'Last updated',
+};
+
 /** Which way a freshly-picked column should read first. */
 const NATURAL_DIR: Record<SortKey, SortDir> = {
   title: 'asc',
@@ -204,6 +212,69 @@ function StatusBadge({ status }: { status: string }) {
     <Chip tone={STATUS_TONES[status] ?? 'warning'} size="sm" className="capitalize">
       {status}
     </Chip>
+  );
+}
+
+/**
+ * A sortable column heading.
+ *
+ * The heading is a real `<button>` inside the `<th>`, and that is the whole
+ * point of this component existing. The `<th>` used to carry `tabIndex={0}`
+ * and its own Enter/Space keydown handler, which is operable but silent: a
+ * screen reader tabbing onto a focusable table cell announces "Name, column
+ * header" and nothing that suggests pressing a key does anything. A button
+ * announces itself, gets Enter and Space from the platform rather than from a
+ * hand-written handler, and is what the WAI-ARIA sortable-table pattern asks
+ * for. `aria-sort` stays on the `<th>`, which is the element the pattern puts
+ * it on and the element the row's tests address.
+ *
+ * The library's own `sortDirection` arrow is deliberately NOT used: it renders
+ * a bare `↑`/`↓` glyph outside the button with no text alternative and no
+ * `aria-hidden`, so it reads as an unexplained symbol on top of the `aria-sort`
+ * a screen reader has already announced. The arrow below is inside the button
+ * and hidden from the accessibility tree, so it stays a purely visual cue —
+ * which matters because direction must not be signalled by colour or position
+ * alone. `sortable` is still passed, for the cursor and hover affordance.
+ */
+function SortHeader({
+  columnKey,
+  activeKey,
+  dir,
+  testId,
+  onSort,
+}: {
+  columnKey: SortKey;
+  activeKey: SortKey;
+  dir: SortDir;
+  testId: string;
+  onSort: (key: SortKey) => void;
+}) {
+  const active = activeKey === columnKey;
+  return (
+    <TableTh
+      className="py-2"
+      sortable
+      aria-sort={active ? (dir === 'asc' ? 'ascending' : 'descending') : 'none'}
+      data-testid={testId}
+    >
+      <Button
+        variant="ghost"
+        size="sm"
+        data-testid={`${testId}-button`}
+        onClick={() => onSort(columnKey)}
+        // Merged over the ghost defaults by tw-merge, so the heading keeps the
+        // table's own 11px uppercase caption look instead of turning into a
+        // bordered pill in every column.
+        className="border-0 bg-transparent px-0 py-0 text-[11px] uppercase tracking-wide text-neutral hover:bg-transparent hover:text-text-primary"
+      >
+        {SORT_LABELS[columnKey]}
+        {active && (
+          <span aria-hidden="true" className="ml-1 text-text-tertiary">
+            {dir === 'asc' ? '↑' : '↓'}
+          </span>
+        )}
+      </Button>
+    </TableTh>
   );
 }
 
@@ -261,6 +332,8 @@ export default function DocumentListPage({
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   /** Non-share row feedback (copy link) — shares get their own banner. */
   const [rowNotice, setRowNotice] = useState<string | null>(null);
+  /** What the sort live region is currently saying. See `toggleSort`. */
+  const [sortNotice, setSortNotice] = useState('');
 
   const DOCS_PER_PAGE = 25;
 
@@ -335,7 +408,19 @@ export default function DocumentListPage({
 
   const toggleSort = useCallback((key: SortKey) => {
     setSortKey((prevKey) => {
-      setSortDir((prevDir) => (prevKey === key ? (prevDir === 'asc' ? 'desc' : 'asc') : NATURAL_DIR[key]));
+      setSortDir((prevDir) => {
+        const next = prevKey === key ? (prevDir === 'asc' ? 'desc' : 'asc') : NATURAL_DIR[key];
+        // Re-ordering a table is a change a sighted reader sees instantly and
+        // a screen-reader reader gets nothing about: `aria-sort` is only read
+        // when focus lands back on the header, and the rows themselves are far
+        // from focus. This is announced on activation only — never while
+        // typing — which is what keeps it from becoming the live region that
+        // narrates every keystroke.
+        setSortNotice(
+          `Sorted by ${SORT_LABELS[key]}, ${next === 'asc' ? 'ascending' : 'descending'}`,
+        );
+        return next;
+      });
       return key;
     });
   }, []);
@@ -400,14 +485,34 @@ export default function DocumentListPage({
 
   // Escape is the universal "never mind" for a selection. Without it the only
   // way out of selection mode is finding the Clear button.
+  //
+  // It stands down while any dialog is open, because Escape inside a dialog
+  // already means "close this dialog" — and this listener is on `window`, so
+  // it used to fire as well. Pressing Escape to back out of the bulk-delete
+  // ask therefore closed the ask AND silently discarded the thirty rows you
+  // had just ticked, which is the opposite of what "never mind" should cost.
+  const anyDialogOpen =
+    pendingDelete !== null || bulkDeleteOpen || showModal || showMigration;
   useEffect(() => {
-    if (selectedCount === 0) return;
+    if (selectedCount === 0 || anyDialogOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') clearSelection();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [selectedCount, clearSelection]);
+  }, [selectedCount, anyDialogOpen, clearSelection]);
+
+  // "3 selected" is drawn in the bulk bar, and a bar that appears silently is
+  // a bar a screen-reader reader never learns about — ticking a box gives them
+  // "checked" and nothing else. The region is mounted for the life of the page
+  // rather than with the bar: a live region inserted at the same moment as its
+  // first message is routinely missed, because the platform has not started
+  // watching it yet. Throttled so holding a key down, or ticking a run of rows
+  // quickly, coalesces into one announcement of the final count.
+  const selectionNotice =
+    selectedCount === 0
+      ? ''
+      : `${selectedCount} document${selectedCount === 1 ? '' : 's'} selected`;
 
   // ---- Row actions ------------------------------------------------------
 
@@ -481,27 +586,18 @@ export default function DocumentListPage({
     clearSelection();
   }, [selectedDocs, onDeleteDocument, clearSelection]);
 
-  const sortProps = (key: SortKey, testId: string) => ({
-    sortable: true,
-    sortDirection: sortKey === key ? sortDir : null,
-    'aria-sort': (sortKey === key
-      ? sortDir === 'asc'
-        ? 'ascending'
-        : 'descending'
-      : 'none') as 'ascending' | 'descending' | 'none',
-    'data-testid': testId,
-    tabIndex: 0,
-    onClick: () => toggleSort(key),
-    onKeyDown: (e: React.KeyboardEvent<HTMLTableCellElement>) => {
-      if (e.key === 'Enter' || e.key === ' ') {
-        e.preventDefault();
-        toggleSort(key);
-      }
-    },
-  });
-
   return (
     <div className="px-4">
+      {/* Two regions rather than one, because they report two unrelated things
+          and a single region would have the later message overwrite the
+          earlier one mid-sentence. Both are screen-reader-only and both stay
+          mounted whether or not they have anything to say. */}
+      <LiveRegion data-testid="document-sort-live" message={sortNotice} />
+      <LiveRegion
+        data-testid="document-selection-live"
+        message={selectionNotice}
+        throttleMs={400}
+      />
       {/* Header — hidden when controlled externally (button in toolbar) */}
       {!hideHeader && (
         <PageHeader
@@ -655,7 +751,7 @@ export default function DocumentListPage({
         />
       ) : (
         <div className="overflow-x-auto rounded-lg border border-border">
-          <Table data-testid="document-table">
+          <Table data-testid="document-table" aria-label="Documents">
             <TableHead>
               <TableRow>
                 <TableTh className="w-8 py-2">
@@ -667,15 +763,27 @@ export default function DocumentListPage({
                     onChange={toggleAllVisible}
                   />
                 </TableTh>
-                <TableTh className="py-2" {...sortProps('title', 'document-sort-title')}>
-                  Name
-                </TableTh>
-                <TableTh className="py-2" {...sortProps('owner', 'document-sort-owner')}>
-                  Owner
-                </TableTh>
-                <TableTh className="py-2" {...sortProps('updated', 'document-sort-updated')}>
-                  Last updated
-                </TableTh>
+                <SortHeader
+                  columnKey="title"
+                  activeKey={sortKey}
+                  dir={sortDir}
+                  testId="document-sort-title"
+                  onSort={toggleSort}
+                />
+                <SortHeader
+                  columnKey="owner"
+                  activeKey={sortKey}
+                  dir={sortDir}
+                  testId="document-sort-owner"
+                  onSort={toggleSort}
+                />
+                <SortHeader
+                  columnKey="updated"
+                  activeKey={sortKey}
+                  dir={sortDir}
+                  testId="document-sort-updated"
+                  onSort={toggleSort}
+                />
                 <TableTh className="py-2 text-right">
                   <VisuallyHidden>Actions</VisuallyHidden>
                 </TableTh>
@@ -712,13 +820,31 @@ export default function DocumentListPage({
 
                     <TableTd className="py-2">
                       <Inline gap="sm" align="center" wrap={false} className="min-w-0">
-                        <span className="shrink-0 text-base leading-none">{doc.icon}</span>
-                        <span
-                          data-testid="document-card-title"
-                          className="truncate font-medium text-text-primary"
-                        >
-                          {doc.title}
+                        <span aria-hidden="true" className="shrink-0 text-base leading-none">
+                          {doc.icon}
                         </span>
+                        {/* The row's own onClick opens the document, and
+                            `TableRow`'s `clickable` is styling only — it adds
+                            a cursor and a hover tint and no tabIndex, role or
+                            key handling. So opening a document, the primary
+                            act of this entire page, was reachable only with a
+                            mouse or by hunting through the ⋯ menu for "Open".
+                            The title is a real button now, which is how every
+                            other document index does it, and it stops the
+                            click propagating so the row handler does not run
+                            the same navigation twice. */}
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          data-testid="document-card-title"
+                          className="min-w-0 truncate border-0 bg-transparent px-0 py-0 text-sm font-medium text-text-primary hover:bg-transparent hover:underline"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onOpenDocument(doc.id);
+                          }}
+                        >
+                          {doc.title.trim() || 'Untitled document'}
+                        </Button>
                         <StatusBadge status={doc.status} />
                         {showTypeChip && doc.type && (
                           <Chip tone="neutral" size="sm" className="shrink-0 whitespace-nowrap">

@@ -7,9 +7,63 @@
 //
 // State machine: idle → create → idle  |  idle → edit → idle
 // Delete flows through a confirmation modal.
+//
+// ===========================================================================
+// Why this file no longer draws its own controls
+// ===========================================================================
+//
+// It used to be ~690 lines of `style={{…}}`: a `btn()` factory returning CSS
+// objects, a hand-rolled portal for the delete confirmation, `<span>`s doing
+// the work of `<label>`s, and a row that was a `<div onClick>`. Every one of
+// those was also an accessibility defect, and they were the same defect twice
+// over — the library components exist precisely because getting this right by
+// hand, on every page, is not something anyone sustains:
+//
+//   * The custom-type rows were `<div onClick>`. Not focusable, no role, no
+//     key handling. EDITING A CUSTOM DATA TYPE WAS UNREACHABLE FROM A
+//     KEYBOARD — the only route to the form was a mouse click on a div. That
+//     is the single worst thing that was wrong with this page.
+//   * The three form controls were labelled by `<span style={labelStyle}>`
+//     with no `htmlFor` and no `id`, so the accessible name of every one of
+//     them was empty. A screen reader announced "edit text, blank".
+//   * The delete confirmation was a bare portal: no `role="dialog"`, no
+//     `aria-modal`, no focus move, no focus trap, no Escape. Tab walked
+//     straight out of it into the page underneath.
+//   * The row's delete control was labelled `title="Delete"` — a tooltip
+//     standing in for an accessible name, and one that did not say WHICH type
+//     it would delete. Ten rows, ten identical "Delete" buttons.
+//   * "Data type created" was painted into a plain div, so it was never
+//     announced. The only confirmation that a save had worked was visual.
+//
+// `FormField` (label + `htmlFor` + `aria-describedby` + `aria-invalid`
+// wiring), `Modal` (dialog role, focus trap, Escape, focus restore), `Banner`
+// (`role="status"` + `aria-live`) and `Button`/`IconButton` (real buttons with
+// real names) each remove one of those by construction.
 
 import { useState } from 'react';
-import { createPortal } from 'react-dom';
+import {
+  Banner,
+  Button,
+  Checkbox,
+  Chip,
+  EmptyState,
+  FormField,
+  IconButton,
+  Inline,
+  Input,
+  Modal,
+  SectionLabel,
+  Select,
+  Stack,
+  Table,
+  TableBody,
+  TableHead,
+  TableRow,
+  TableTd,
+  TableTh,
+  Textarea,
+  VisuallyHidden,
+} from '@connorhoehn/ui-components';
 import { useCustomFieldTypes } from '../../hooks/useCustomFieldTypes';
 import { getFieldTypes } from '../../renderers';
 import type { CustomFieldType } from '../../types/fieldType';
@@ -44,101 +98,52 @@ const PRIMITIVE_STORAGE_TYPES: PrimitiveStorageType[] = [
 const AVAILABLE = PRIMITIVE_STORAGE_TYPES.filter(p => p.rendererBase !== null);
 const COMING_SOON = PRIMITIVE_STORAGE_TYPES.filter(p => p.rendererBase === null);
 
-// ---------------------------------------------------------------------------
-// Shared micro-styles
-// ---------------------------------------------------------------------------
-
-const btn = (variant: 'primary' | 'secondary' | 'ghost' | 'danger', disabled = false): React.CSSProperties => {
-  const base: React.CSSProperties = {
-    padding: '7px 16px', fontSize: 13, fontWeight: 600, borderRadius: 7,
-    cursor: disabled ? 'not-allowed' : 'pointer', fontFamily: 'inherit',
-    border: '1px solid transparent', opacity: disabled ? 0.5 : 1,
-  };
-  if (variant === 'primary')   return { ...base, background: '#646cff', color: '#fff', border: 'none' };
-  if (variant === 'secondary') return { ...base, background: 'var(--color-surface, #fff)', color: 'var(--color-text-primary, #374151)', border: '1px solid var(--color-border-field, #d1d5db)' };
-  if (variant === 'danger')    return { ...base, background: 'var(--color-surface, #fff)', color: 'var(--color-danger-fg, #dc2626)', border: '1px solid #fca5a5' };
-  return { ...base, background: 'none', color: 'var(--color-text-secondary, #64748b)', border: 'none' };
-};
-
-const inputStyle: React.CSSProperties = {
-  width: '100%', boxSizing: 'border-box',
-  border: '1px solid var(--color-border-field, #d1d5db)', borderRadius: 7, padding: '8px 12px',
-  fontSize: 14, fontFamily: 'inherit', background: 'var(--color-surface-inset, #f9fafb)', color: 'var(--color-text-primary, #0f172a)',
-  outline: 'none',
-};
-
-const labelStyle: React.CSSProperties = {
-  display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--color-text-primary, #374151)', marginBottom: 5,
-};
-
-// ---------------------------------------------------------------------------
-// Delete confirmation modal
-// ---------------------------------------------------------------------------
-
-function DeleteModal({ name, onConfirm, onCancel }: {
-  name: string; onConfirm: () => void; onCancel: () => void;
-}) {
-  return createPortal(
-    <div
-      data-testid="delete-modal"
-      style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 10000 }}
-      onClick={onCancel}
-    >
-      <div
-        style={{ background: 'var(--color-surface, #fff)', borderRadius: 10, padding: '28px 32px', maxWidth: 400, width: '90vw', boxShadow: '0 8px 32px rgba(0,0,0,0.18)' }}
-        onClick={e => e.stopPropagation()}
-      >
-        <div style={{ fontSize: 17, fontWeight: 700, color: 'var(--color-text-primary, #0f172a)', marginBottom: 8 }}>Delete data type?</div>
-        <p style={{ fontSize: 13, color: 'var(--color-text-secondary, #64748b)', marginBottom: 20 }}>
-          <strong>{name}</strong> will be removed. Document types that reference it will keep their existing sections, but this type won't appear in the picker for new sections.
-        </p>
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-          <button data-testid="cancel-delete" onClick={onCancel} style={btn('secondary')}>Cancel</button>
-          <button data-testid="confirm-delete" onClick={onConfirm} style={btn('danger')}>Delete</button>
-        </div>
-      </div>
-    </div>,
-    document.body,
-  );
-}
+/**
+ * The catalogue as `Select` wants it.
+ *
+ * The unavailable types are `disabled` options rather than an absent group,
+ * which is deliberate: "Float is coming" is information, and a picker that
+ * silently omits two thirds of the catalogue reads as a shorter catalogue.
+ * `disabled` is honest to both the eye and the accessibility tree.
+ */
+const STORAGE_TYPE_GROUPS = [
+  { label: 'Available now', options: AVAILABLE.map(p => ({ value: p.id, label: p.label })) },
+  { label: 'Coming soon', options: COMING_SOON.map(p => ({ value: p.id, label: p.label, disabled: true })) },
+];
 
 // ---------------------------------------------------------------------------
 // Step indicator
 // ---------------------------------------------------------------------------
 
+const STEP_LABELS = ['Storage type', 'Display'] as const;
+
+/**
+ * Which of the two steps you are on.
+ *
+ * The visual version of this was a row of coloured circles: step state was
+ * carried entirely by fill colour, a tick glyph and font weight, none of which
+ * survives into the accessibility tree. The chips carry the same information
+ * as words, and the hidden line states the position outright — because "1.
+ * Storage type" does not by itself say which one you are looking at.
+ */
 function StepIndicator({ step }: { step: 1 | 2 }) {
   return (
-    <div style={{ display: 'flex', alignItems: 'center', marginBottom: 28 }}>
-      {([
-        [1, 'Storage type'],
-        [2, 'Display'],
-      ] as const).map(([n, label], i) => {
-        const active = n === step;
-        const done   = n < step;
-        return (
-          <div key={n} style={{ display: 'flex', alignItems: 'center' }}>
-            <div style={{
-              width: 26, height: 26, borderRadius: '50%', flexShrink: 0,
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-              fontSize: 12, fontWeight: 700,
-              background: done ? '#646cff' : active ? '#ede9fe' : '#f1f5f9',
-              color: done ? '#fff' : active ? '#4c1d95' : '#94a3b8',
-              border: active ? '2px solid #646cff' : '2px solid transparent',
-            }}>
-              {done ? '✓' : n}
-            </div>
-            <span style={{
-              marginLeft: 6, fontSize: 12, fontWeight: active ? 600 : 400,
-              color: active ? '#0f172a' : '#94a3b8', whiteSpace: 'nowrap',
-            }}>
-              {label}
-            </span>
-            {i < 1 && (
-              <div style={{ width: 28, height: 1, background: '#e2e8f0', margin: '0 10px', flexShrink: 0 }} />
-            )}
-          </div>
-        );
-      })}
+    <div className="mb-7">
+      <VisuallyHidden>{`Step ${step} of 2: ${STEP_LABELS[step - 1]}`}</VisuallyHidden>
+      <Inline gap="sm" align="center" aria-hidden="true">
+        {STEP_LABELS.map((label, i) => {
+          const n = (i + 1) as 1 | 2;
+          return (
+            <Chip
+              key={label}
+              size="sm"
+              tone={n < step ? 'success' : n === step ? 'info' : 'neutral'}
+            >
+              {n < step ? '✓' : n}. {label}
+            </Chip>
+          );
+        })}
+      </Inline>
     </div>
   );
 }
@@ -161,79 +166,59 @@ function Step1({
   const selected = PRIMITIVE_STORAGE_TYPES.find(p => p.id === primitiveType);
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
-      <div>
-        <span style={labelStyle}>Label <span style={{ color: 'var(--color-danger-fg, #dc2626)' }}>*</span></span>
-        <input
-          data-testid="name-input"
-          style={inputStyle}
-          value={name}
-          onChange={e => setName(e.target.value)}
-          placeholder="e.g. Article title, Publication date, Author bio…"
-          maxLength={80}
-          autoFocus
-        />
-        {nameError && <div style={{ color: 'var(--color-danger-fg, #dc2626)', fontSize: 12, marginTop: 4 }}>{nameError}</div>}
-      </div>
-
-      <div>
-        <span style={labelStyle}>Description</span>
-        <textarea
-          data-testid="description-input"
-          style={{ ...inputStyle, minHeight: 64, resize: 'vertical' }}
-          value={description}
-          onChange={e => setDescription(e.target.value)}
-          placeholder="Optional — describe when and how this field is used"
-          maxLength={300}
-        />
-      </div>
-
-      <div>
-        <span style={labelStyle}>
-          Field type <span style={{ fontWeight: 400, color: 'var(--color-text-tertiary, #94a3b8)' }}>— what kind of data this field stores</span>
-        </span>
-
-        {/* Drupal-style select */}
-        <select
-          data-testid="primitive-type-select"
-          value={primitiveType}
-          onChange={e => setPrimitiveType(e.target.value)}
-          style={{
-            ...inputStyle,
-            cursor: 'pointer',
-            appearance: 'auto',
-          }}
-        >
-          <option value="">— Select a field type —</option>
-          <optgroup label="Available now">
-            {AVAILABLE.map(p => (
-              <option key={p.id} value={p.id}>{p.label}</option>
-            ))}
-          </optgroup>
-          <optgroup label="Coming soon">
-            {COMING_SOON.map(p => (
-              <option key={p.id} value={p.id} disabled>{p.label}</option>
-            ))}
-          </optgroup>
-        </select>
-
-        {/* Description of selected type */}
-        {selected && (
-          <div style={{
-            marginTop: 10, padding: '10px 14px', borderRadius: 7,
-            background: 'var(--color-surface-panel, #f8fafc)', border: '1px solid var(--color-border, #e2e8f0)',
-            fontSize: 13, color: 'var(--color-text-secondary, #475569)',
-          }}>
-            <strong style={{ color: 'var(--color-text-primary, #0f172a)' }}>{selected.label}</strong> — {selected.description}
-            {selected.rendererBase && (
-              <span style={{ marginLeft: 8, fontSize: 11, color: 'var(--color-text-tertiary, #94a3b8)' }}>
-                · renders with: {selected.rendererBase}
-              </span>
-            )}
-          </div>
+    <Stack gap="lg">
+      {/* `error` does two things at once here that the old markup did neither
+          of: it associates the message with the input through
+          `aria-describedby`, and it sets `aria-invalid`. The message used to be
+          a red div floating next to a control it had no relationship with. */}
+      <FormField label="Label" required error={nameError || undefined}>
+        {(wiring) => (
+          <Input
+            {...wiring}
+            data-testid="name-input"
+            value={name}
+            onChange={e => setName(e.target.value)}
+            placeholder="e.g. Article title, Publication date, Author bio…"
+            maxLength={80}
+            autoFocus
+          />
         )}
-      </div>
-    </div>
+      </FormField>
+
+      <FormField label="Description" hint="Optional — describe when and how this field is used">
+        {(wiring) => (
+          <Textarea
+            {...wiring}
+            data-testid="description-input"
+            value={description}
+            onChange={e => setDescription(e.target.value)}
+            rows={3}
+            maxLength={300}
+          />
+        )}
+      </FormField>
+
+      <FormField label="Field type" hint="What kind of data this field stores">
+        {(wiring) => (
+          <Select
+            {...wiring}
+            data-testid="primitive-type-select"
+            value={primitiveType}
+            onChange={e => setPrimitiveType(e.target.value)}
+            placeholder="Select a field type"
+            options={[]}
+            groups={STORAGE_TYPE_GROUPS}
+          />
+        )}
+      </FormField>
+
+      {selected && (
+        <Banner variant="info" data-testid="storage-type-description">
+          <strong>{selected.label}</strong> — {selected.description}
+          {selected.rendererBase && ` · renders with: ${selected.rendererBase}`}
+        </Banner>
+      )}
+    </Stack>
   );
 }
 
@@ -286,67 +271,74 @@ function Step2({
   const rendererKeys = prim?.rendererBase ? RENDERER_KEYS[prim.rendererBase] ?? {} : {};
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-      <p style={{ margin: '0 0 16px', fontSize: 13, color: 'var(--color-text-secondary, #64748b)' }}>
+    <Stack gap="sm">
+      <p className="m-0 mb-4 text-[13px] text-text-secondary">
         Configure which view modes this field appears in and which renderer to use.
       </p>
 
-      <div style={{ border: '1px solid var(--color-border, #e2e8f0)', borderRadius: 10, overflow: 'hidden' }}>
-        {/* Header */}
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr', background: 'var(--color-surface-panel, #f8fafc)', borderBottom: '1px solid var(--color-border, #e2e8f0)' }}>
-          <div style={{ padding: '10px 16px', fontSize: 13, fontWeight: 700, color: 'var(--color-text-primary, #0f172a)' }}>Field</div>
-          {VIEW_MODES.map(m => (
-            <div key={m.key} style={{ padding: '10px 16px', fontSize: 13, fontWeight: 700, color: 'var(--color-text-primary, #0f172a)' }}>{m.label}</div>
-          ))}
-        </div>
-
-        {/* Data row */}
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr', alignItems: 'flex-start', padding: '14px 0' }}>
-          {/* Field cell */}
-          <div style={{ padding: '0 16px' }}>
-            <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--color-text-primary, #0f172a)' }}>{fieldLabel}</div>
-            <div style={{ fontSize: 11, color: 'var(--color-text-tertiary, #94a3b8)', marginTop: 2 }}>{prim?.label ?? primitiveType}</div>
-          </div>
-
-          {/* Mode cells */}
-          {VIEW_MODES.map(m => {
-            const options = rendererKeys[m.key] ?? [];
-            const isVisible = visibility[m.key] ?? true;
-            return (
-              <div key={m.key} style={{ padding: '0 16px', display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <label style={{ display: 'flex', alignItems: 'center', gap: 7, cursor: 'pointer', userSelect: 'none' }}>
-                  <input
-                    type="checkbox"
-                    checked={isVisible}
-                    onChange={e => setVisibility({ ...visibility, [m.key]: e.target.checked })}
-                    style={{ width: 16, height: 16, accentColor: '#646cff', cursor: 'pointer' }}
-                  />
-                  <span style={{ fontSize: 13, color: 'var(--color-text-primary, #374151)' }}>Visible</span>
-                </label>
-                {isVisible && options.length > 0 && (
-                  <select
-                    value={formatters[m.key] ?? options[0]}
-                    onChange={e => setFormatters({ ...formatters, [m.key]: e.target.value })}
-                    style={{
-                      width: '100%', fontSize: 13, border: '1px solid var(--color-border-field, #d1d5db)', borderRadius: 6,
-                      padding: '6px 10px', background: 'var(--color-surface, #fff)', color: 'var(--color-text-primary, #374151)',
-                      fontFamily: 'inherit', cursor: 'pointer',
-                    }}
-                  >
-                    {options.map(key => (
-                      <option key={key} value={key}>{RENDERER_LABELS[key] ?? key}</option>
-                    ))}
-                  </select>
-                )}
-                {isVisible && options.length === 0 && (
-                  <span style={{ fontSize: 12, color: 'var(--color-text-tertiary, #94a3b8)', fontStyle: 'italic' }}>Default</span>
-                )}
-              </div>
-            );
-          })}
-        </div>
+      {/* A real table, because this is a real table: one field crossed with
+          three view modes. It was a CSS grid of divs, so the column a control
+          belonged to was conveyed by horizontal position and nothing else —
+          which is exactly the information a screen reader cannot recover. The
+          `<th scope>` pairs put "Review" back on the checkbox in that column. */}
+      <div className="overflow-x-auto rounded-lg border border-border">
+        <Table aria-label="Where this field appears">
+          <TableHead>
+            <TableRow>
+              <TableTh scope="col" className="py-2">Field</TableTh>
+              {VIEW_MODES.map(m => (
+                <TableTh key={m.key} scope="col" className="py-2">{m.label}</TableTh>
+              ))}
+            </TableRow>
+          </TableHead>
+          <TableBody>
+            <TableRow>
+              <TableTh scope="row" className="py-3 align-top">
+                <div className="font-semibold text-text-primary normal-case">{fieldLabel}</div>
+                <div className="mt-0.5 text-[11px] font-normal normal-case text-text-tertiary">
+                  {prim?.label ?? primitiveType}
+                </div>
+              </TableTh>
+              {VIEW_MODES.map(m => {
+                const options = rendererKeys[m.key] ?? [];
+                const isVisible = visibility[m.key] ?? true;
+                return (
+                  <TableTd key={m.key} className="py-3 align-top">
+                    <Stack gap="sm">
+                      {/* `Checkbox` renders no <label> of its own, so the name
+                          has to be supplied — and it has to name the COLUMN,
+                          or three checkboxes all announce "Visible". */}
+                      <Inline gap="xs" align="center">
+                        <Checkbox
+                          data-testid={`visible-${m.key}`}
+                          aria-label={`Visible in ${m.label}`}
+                          checked={isVisible}
+                          onChange={(checked) => setVisibility({ ...visibility, [m.key]: checked })}
+                        />
+                        <span className="text-[13px] text-text-primary">Visible</span>
+                      </Inline>
+                      {isVisible && options.length > 0 && (
+                        <Select
+                          size="sm"
+                          aria-label={`${m.label} renderer`}
+                          data-testid={`renderer-${m.key}`}
+                          value={formatters[m.key] ?? options[0]}
+                          onChange={e => setFormatters({ ...formatters, [m.key]: e.target.value })}
+                          options={options.map(key => ({ value: key, label: RENDERER_LABELS[key] ?? key }))}
+                        />
+                      )}
+                      {isVisible && options.length === 0 && (
+                        <span className="text-xs italic text-text-tertiary">Default</span>
+                      )}
+                    </Stack>
+                  </TableTd>
+                );
+              })}
+            </TableRow>
+          </TableBody>
+        </Table>
       </div>
-    </div>
+    </Stack>
   );
 }
 
@@ -421,29 +413,32 @@ function DataTypeForm({ initial, onSave, onCancel }: DataTypeFormProps) {
         />
       )}
 
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: 20, marginTop: 20, borderTop: '1px solid var(--color-border, #e2e8f0)' }}>
-        <button type="button" onClick={onCancel} style={btn('ghost')}>Cancel</button>
-        <div style={{ display: 'flex', gap: 8 }}>
+      <Inline
+        justify="between"
+        align="center"
+        className="mt-5 border-t border-border pt-5"
+      >
+        <Button variant="ghost" onClick={onCancel}>Cancel</Button>
+        <Inline gap="sm">
           {step === 2 && (
-            <button type="button" onClick={() => setStep(1)} style={btn('secondary')}>← Back</button>
+            <Button variant="secondary" onClick={() => setStep(1)}>← Back</Button>
           )}
           {step === 1 ? (
-            <button
+            <Button
               data-testid="next-button"
-              type="button"
+              variant="primary"
               onClick={handleNext}
-              style={btn('primary', !canNext)}
               disabled={!canNext}
             >
               Next →
-            </button>
+            </Button>
           ) : (
-            <button data-testid="save-button" type="button" onClick={handleSave} style={btn('primary')}>
+            <Button data-testid="save-button" variant="primary" onClick={handleSave}>
               {initial ? 'Save Changes' : 'Create Data Type'}
-            </button>
+            </Button>
           )}
-        </div>
-      </div>
+        </Inline>
+      </Inline>
     </div>
   );
 }
@@ -452,6 +447,18 @@ function DataTypeForm({ initial, onSave, onCancel }: DataTypeFormProps) {
 // List item
 // ---------------------------------------------------------------------------
 
+/**
+ * One custom data type in the sidebar.
+ *
+ * The row is two SIBLING buttons, not a button inside a clickable row. A
+ * `<div onClick>` wrapping a delete button is unreachable by keyboard; nesting
+ * a button inside a button is invalid HTML and browsers resolve it by
+ * discarding one of them. Two siblings in an `Inline` is the shape that both
+ * works and validates.
+ *
+ * `aria-current` carries the selection, because the visual signal — a tinted
+ * background and a coloured left edge — is colour alone.
+ */
 function TypeListItem({
   label, primitiveLabel, active, onSelect, onDelete,
 }: {
@@ -460,56 +467,42 @@ function TypeListItem({
   onSelect: () => void; onDelete: () => void;
 }) {
   return (
-    <div
-      onClick={onSelect}
-      style={{
-        display: 'flex', alignItems: 'center', gap: 10,
-        padding: '8px 14px', cursor: 'pointer', borderRadius: 7,
-        background: active ? '#f1f0ff' : 'transparent',
-        borderLeft: active ? '3px solid #646cff' : '3px solid transparent',
-      }}
+    <Inline
+      gap="xs"
+      align="center"
+      wrap={false}
+      className={[
+        'rounded-md border-l-[3px] pr-1',
+        active ? 'border-l-primary bg-accent-bg' : 'border-l-transparent',
+      ].join(' ')}
     >
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--color-text-primary, #0f172a)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+      <Button
+        variant="ghost"
+        size="sm"
+        aria-current={active ? 'true' : undefined}
+        onClick={onSelect}
+        className="min-w-0 flex-1 border-0 bg-transparent px-2.5 py-1.5 text-left font-normal hover:bg-surface-hover"
+      >
+        <span className="block truncate text-[13px] font-semibold text-text-primary">
           {label}
-        </div>
-        <div style={{ fontSize: 11, color: 'var(--color-text-tertiary, #94a3b8)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+        </span>
+        <span className="block truncate text-[11px] text-text-tertiary">
           {primitiveLabel}
-        </div>
-      </div>
-      <button
-        type="button"
-        onClick={e => { e.stopPropagation(); onDelete(); }}
-        title="Delete"
-        style={{ ...btn('ghost'), padding: '2px 6px', fontSize: 14, color: '#ef4444', flexShrink: 0 }}
+        </span>
+      </Button>
+      {/* Named for the row it is on. Ten rows used to give ten controls whose
+          only name was the `title="Delete"` tooltip, so a screen reader user
+          picking one from a list of buttons could not tell which type they
+          were about to remove. */}
+      <IconButton
+        aria-label={`Delete ${label}`}
+        variant="danger"
+        size="sm"
+        onClick={onDelete}
       >
-        ×
-      </button>
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Idle panel
-// ---------------------------------------------------------------------------
-
-function IdlePanel({ onCreateNew }: { onCreateNew: () => void }) {
-  return (
-    <div style={{ height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '40px 24px', textAlign: 'center' }}>
-      <div style={{ fontSize: 16, fontWeight: 600, color: 'var(--color-text-primary, #374151)', marginBottom: 8 }}>Data Types</div>
-      <div style={{ fontSize: 13, color: 'var(--color-text-tertiary, #94a3b8)', maxWidth: 360, marginBottom: 24, lineHeight: 1.6 }}>
-        Data types define the primitive storage type a document section holds — Text, Long text, Integer, Boolean, and more.
-        Create custom types to give sections distinct labels and display configuration.
-      </div>
-      <button
-        data-testid="new-data-type-empty-btn"
-        type="button"
-        onClick={onCreateNew}
-        style={btn('primary')}
-      >
-        + New Data Type
-      </button>
-    </div>
+        &#215;
+      </IconButton>
+    </Inline>
   );
 }
 
@@ -558,27 +551,23 @@ export default function FieldTypesPage() {
   };
 
   return (
-    <div style={{ display: 'flex', height: '100%', minHeight: 0, position: 'relative' }}>
+    <div className="relative flex h-full min-h-0">
 
       {/* Left sidebar */}
-      <div style={{
-        width: 264, flexShrink: 0, borderRight: '1px solid var(--color-border, #e2e8f0)',
-        display: 'flex', flexDirection: 'column', overflowY: 'auto',
-        background: 'var(--color-surface-inset, #fafbfc)',
-      }}>
-        <div style={{ padding: '16px 14px 10px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--color-text-primary, #374151)' }}>Data Types</span>
-          <button
+      <div className="flex w-[264px] shrink-0 flex-col overflow-y-auto border-r border-border bg-surface-inset">
+        <Inline justify="between" align="center" className="px-3.5 pb-2.5 pt-4">
+          <SectionLabel as="h2">Data Types</SectionLabel>
+          <Button
             data-testid="new-data-type-button"
-            type="button"
+            variant="primary"
+            size="sm"
             onClick={() => { setMode('create'); setEditingId(null); }}
-            style={{ ...btn('primary'), padding: '5px 12px', fontSize: 12 }}
           >
             + New
-          </button>
-        </div>
+          </Button>
+        </Inline>
 
-        <div style={{ padding: '4px 8px', flex: 1, overflowY: 'auto' }}>
+        <div className="flex-1 overflow-y-auto px-2 py-1">
           {/* The built-ins, listed rather than only described.
               This page's own body copy promises "Text, Long text, Integer,
               Boolean, and more" and the sidebar showed none of them — the list
@@ -586,83 +575,80 @@ export default function FieldTypesPage() {
               types it could not see and an empty list underneath. They are
               read-only: a built-in is defined in code, and offering Delete on
               one would be a control that cannot work. */}
-          <div
-            data-testid="builtin-types-heading"
-            style={{
-              padding: '8px 12px 4px', fontSize: 11, fontWeight: 600,
-              letterSpacing: '0.04em', textTransform: 'uppercase',
-              color: 'var(--color-text-tertiary, #94a3b8)',
-            }}
-          >
+          <SectionLabel as="h3" data-testid="builtin-types-heading" className="px-3 pb-1 pt-2">
             Built in
-          </div>
+          </SectionLabel>
           {builtinTypes.map(ft => (
             <div
               key={ft.type}
               data-testid={`builtin-type-${ft.type}`}
-              title={ft.description}
-              style={{
-                display: 'flex', alignItems: 'center', gap: 8,
-                padding: '6px 12px', fontSize: 13,
-                color: 'var(--color-text-secondary, #475569)',
-              }}
+              className="px-3 py-1.5"
             >
-              <span aria-hidden style={{ fontSize: 14 }}>{ft.icon}</span>
-              <span>{ft.label}</span>
+              <Inline gap="xs" align="center" wrap={false}>
+                <span aria-hidden="true" className="text-sm">{ft.icon}</span>
+                <span className="text-[13px] text-text-secondary">{ft.label}</span>
+              </Inline>
+              {/* The description used to live in a `title` on a non-interactive
+                  div — a tooltip that never opens for a keyboard user and that
+                  most screen readers do not announce on a plain div at all.
+                  Rendering it makes it available to everyone. */}
+              <div className="text-[11px] leading-snug text-text-tertiary">
+                {ft.description}
+              </div>
             </div>
           ))}
 
-          <div
-            style={{
-              padding: '14px 12px 4px', fontSize: 11, fontWeight: 600,
-              letterSpacing: '0.04em', textTransform: 'uppercase',
-              color: 'var(--color-text-tertiary, #94a3b8)',
-            }}
-          >
-            Custom
-          </div>
+          <SectionLabel as="h3" className="px-3 pb-1 pt-3.5">Custom</SectionLabel>
           {customTypes.length === 0 ? (
-            <div style={{ padding: '12px', textAlign: 'center', color: 'var(--color-text-tertiary, #94a3b8)', fontSize: 12 }}>
+            <div className="p-3 text-center text-xs text-text-tertiary">
               No custom data types yet.
             </div>
           ) : (
-            customTypes.map(t => (
-              <TypeListItem
-                key={t.id}
-                label={t.name}
-                primitiveLabel={primLabel(t)}
-                active={editingId === t.id}
-                onSelect={() => { setMode('edit'); setEditingId(t.id); }}
-                onDelete={() => setConfirmDeleteId(t.id)}
-              />
-            ))
+            <Stack gap="xs">
+              {customTypes.map(t => (
+                <TypeListItem
+                  key={t.id}
+                  label={t.name}
+                  primitiveLabel={primLabel(t)}
+                  active={editingId === t.id}
+                  onSelect={() => { setMode('edit'); setEditingId(t.id); }}
+                  onDelete={() => setConfirmDeleteId(t.id)}
+                />
+              ))}
+            </Stack>
           )}
         </div>
 
-        {/* Save feedback */}
+        {/* Save feedback. `Banner` carries `role="status"` and `aria-live`, so
+            this is now announced instead of being a green rectangle that only
+            a sighted reader ever learns about. */}
         {saveMessage && (
-          <div
-            key={saveMessage.key}
-            data-testid="save-banner"
-            style={{
-              padding: '8px 14px', borderTop: '1px solid #bbf7d0',
-              background: '#f0fdf4', fontSize: 12, color: '#16a34a', fontWeight: 500,
-            }}
-          >
-            ✓ {saveMessage.text}
-          </div>
+          <Banner key={saveMessage.key} variant="success" data-testid="save-banner">
+            {saveMessage.text}
+          </Banner>
         )}
       </div>
 
       {/* Right panel */}
-      <div style={{ flex: 1, minWidth: 0, overflowY: 'auto' }}>
+      <div className="min-w-0 flex-1 overflow-y-auto">
         {mode === 'idle' && (
-          <IdlePanel onCreateNew={() => setMode('create')} />
+          <EmptyState
+            testId="field-types-idle"
+            title="Data Types"
+            body={
+              'Data types define the primitive storage type a document section holds — Text, ' +
+              'Long text, Integer, Boolean, and more. Create custom types to give sections ' +
+              'distinct labels and display configuration.'
+            }
+            actionLabel="+ New Data Type"
+            actionTestId="new-data-type-empty-btn"
+            onAction={() => setMode('create')}
+          />
         )}
 
         {(mode === 'create' || mode === 'edit') && (
-          <div style={{ padding: '28px 32px' }}>
-            <h2 style={{ margin: '0 0 24px', fontSize: 18, fontWeight: 700, color: 'var(--color-text-primary, #0f172a)' }}>
+          <div className="px-8 py-7">
+            <h2 className="m-0 mb-6 text-lg font-bold text-text-primary">
               {mode === 'create' ? 'New Data Type' : `Edit: ${editingType?.name ?? ''}`}
             </h2>
             <DataTypeForm
@@ -675,13 +661,42 @@ export default function FieldTypesPage() {
         )}
       </div>
 
-      {confirmDeleteType && (
-        <DeleteModal
-          name={confirmDeleteType.name}
-          onConfirm={() => handleDelete(confirmDeleteType.id)}
-          onCancel={() => setConfirmDeleteId(null)}
-        />
-      )}
+      {/* `Modal` brings the dialog role, `aria-modal`, the focus move on open,
+          the Tab/Shift+Tab trap, Escape-to-close and focus restore to the
+          control that opened it. The portal this replaced had none of them:
+          Tab walked out of the confirmation and into the page behind it, and
+          Escape did nothing at all. */}
+      <Modal
+        open={confirmDeleteType !== undefined}
+        onClose={() => setConfirmDeleteId(null)}
+        title="Delete data type?"
+        backdropTestId="delete-modal"
+        maxWidth={420}
+        footer={
+          <>
+            <Button
+              data-testid="cancel-delete"
+              variant="secondary"
+              onClick={() => setConfirmDeleteId(null)}
+            >
+              Cancel
+            </Button>
+            <Button
+              data-testid="confirm-delete"
+              variant="danger-solid"
+              onClick={() => confirmDeleteType && handleDelete(confirmDeleteType.id)}
+            >
+              Delete
+            </Button>
+          </>
+        }
+      >
+        <p className="m-0 text-[13px] text-text-secondary">
+          <strong>{confirmDeleteType?.name}</strong> will be removed. Document types that
+          reference it will keep their existing sections, but this type won&rsquo;t appear in
+          the picker for new sections.
+        </p>
+      </Modal>
     </div>
   );
 }
