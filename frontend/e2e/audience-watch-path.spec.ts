@@ -332,9 +332,25 @@ test.describe('the audience path: broadcast, badge, watch, end', () => {
       })
       .toBe('ended');
 
+    // The stage reaches `ended` by two roads and settles on the right one a
+    // few seconds later, so this waits rather than reading the first frame.
+    //
+    // The packager 503s ("no active producers") before platform-api withdraws
+    // the channel, and those are different facts: a 503 alone cannot tell a
+    // hang-up from a broadcaster whose network died, so the stage says the
+    // honest interim thing — "The stream stopped… they may be reconnecting" —
+    // until `by-lobby` 404s and the playlist is actually withdrawn. Only THAT
+    // is an ending, and only then is this sentence true.
+    //
+    // Measured 2026-09-08 on a real broadcast: `stopped` at t+4s and t+8s,
+    // `withdrawn` from t+12s. The old 15s budget cleared it by 3s.
     await expect(hank.page.getByTestId('stream-stage-ended')).toHaveText(
       /The broadcast has ended\./,
-      { timeout: 15_000 },
+      { timeout: 45_000 },
+    );
+    await expect(hank.page.getByTestId('stream-stage-ended')).toHaveAttribute(
+      'data-ended-reason',
+      'withdrawn',
     );
     await expect(stage).toHaveAttribute('data-live', 'false');
   });
