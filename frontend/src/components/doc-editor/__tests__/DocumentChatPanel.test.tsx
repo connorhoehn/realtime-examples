@@ -124,3 +124,51 @@ describe('DocumentChatPanel', () => {
     expect(input.disabled).toBe(true);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Docked vs floating
+// ---------------------------------------------------------------------------
+//
+// Floating, this panel is `position: fixed` at z-60 down the right edge, and
+// it was measured covering the document header's own buttons — including the
+// Chat button that opened it. A canvas has a margin column beside the page and
+// the layout reflows around what is put there, so on a canvas the conversation
+// belongs IN that column: next to the text it is about, and closing it gives
+// the page its width back. Legacy section documents have no margin, so they
+// keep the float. Same split MyMentionsPanel makes.
+
+describe('DocumentChatPanel placement', () => {
+  const base = {
+    channel: null,
+    roomName: null,
+    sendMessage: () => {},
+    onMessage: () => () => {},
+    connectionState: 'connected' as const,
+    displayName: 'Ada',
+    onClose: () => {},
+  };
+
+  it('docked renders into the column with no floating wrapper', () => {
+    render(<DocumentChatPanel {...base} docked />);
+    const docked = screen.getByTestId('document-chat-docked');
+    expect(docked).toBeInTheDocument();
+    // A fixed ancestor is exactly what docking removes.
+    expect(docked.closest('.fixed')).toBeNull();
+    // Bounded height, so a long thread scrolls inside the margin instead of
+    // growing the column without limit.
+    expect(docked.className).toContain('overflow-hidden');
+  });
+
+  it('floating keeps the panel wrapper and no docked container', () => {
+    render(<DocumentChatPanel {...base} />);
+    expect(screen.queryByTestId('document-chat-docked')).toBeNull();
+  });
+
+  it('says the same thing about a room-less page either way', () => {
+    const { unmount } = render(<DocumentChatPanel {...base} docked />);
+    expect(screen.getByTestId('document-chat-no-room')).toBeInTheDocument();
+    unmount();
+    render(<DocumentChatPanel {...base} />);
+    expect(screen.getByTestId('document-chat-no-room')).toBeInTheDocument();
+  });
+});

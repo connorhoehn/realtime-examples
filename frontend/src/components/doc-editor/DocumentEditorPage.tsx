@@ -1846,6 +1846,24 @@ export default function DocumentEditorPage({
                       onClose={closePanel}
                     />
                   )}
+                  {/* The room's conversation, beside the page rather than over
+                      it. Mounted only while open: the chat hook JOINS its
+                      channel on mount, and a document opened and closed
+                      without ever showing the panel should not have joined
+                      anything. */}
+                  {showChat && (
+                    <DocumentChatPanel
+                      docked
+                      channel={docRoomChannel}
+                      roomName={docRoomLabel}
+                      sendMessage={ws.sendMessage}
+                      onMessage={onMessage}
+                      connectionState={ws.connectionState}
+                      displayName={displayName}
+                      userId={userId}
+                      onClose={closePanel}
+                    />
+                  )}
                   {showWorkItems && (
                     <div className="w-full overflow-y-auto rounded-lg border border-border bg-surface-panel">
                       <WorkItemsPanel
@@ -2162,11 +2180,13 @@ export default function DocumentEditorPage({
         />
       )}
 
-      {/* The room's conversation, beside the page. Mounted only while open:
-          the chat hook JOINS its channel on mount, and a document opened and
-          closed without ever showing the panel should not have joined
-          anything. */}
-      {showChat && (
+      {/* The room's conversation. On a CANVAS this is docked into the margin
+          column beside the page (see `gutterLead` above); the floating form
+          survives only for legacy section documents, which have no margin to
+          dock into. Floating, it is `position: fixed` at z-60 down the right
+          edge and covers the document header's own buttons — including the
+          one that opened it. */}
+      {showChat && !isCanvas && (
         <DocumentChatPanel
           channel={docRoomChannel}
           roomName={docRoomLabel}

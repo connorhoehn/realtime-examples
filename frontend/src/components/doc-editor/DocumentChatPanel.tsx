@@ -71,6 +71,18 @@ export interface DocumentChatPanelProps {
   userId?: string;
   avatarUrl?: string;
   onClose: () => void;
+  /**
+   * Render into the margin column rather than as a floating panel.
+   *
+   * A canvas has a margin beside the page and the layout reflows around what
+   * is put there, so the conversation sits NEXT TO the text it is about and
+   * closing it gives the page its width back. Floating, this panel is
+   * `position: fixed` at z-60 down the right edge — measured covering the
+   * document header's own buttons, including the one that opened it. Legacy
+   * section documents have no margin to dock into, so they keep the float.
+   * This is the same split MyMentionsPanel makes.
+   */
+  docked?: boolean;
 }
 
 /**
@@ -167,9 +179,10 @@ export default function DocumentChatPanel({
   userId,
   avatarUrl,
   onClose,
+  docked = false,
 }: DocumentChatPanelProps) {
-  return (
-    <Panel width={360}>
+  const body = (
+    <>
       <PanelHeader title={roomName ? `#${roomName}` : 'Conversation'} onClose={onClose} />
       {channel ? (
         <RoomChatThread
@@ -189,6 +202,20 @@ export default function DocumentChatPanel({
           />
         </div>
       )}
-    </Panel>
+    </>
+  );
+
+  // Docked: no wrapper of its own, and a height so the thread can scroll
+  // inside the margin instead of growing the column without limit. The column
+  // owns the surface, so the panel cannot escape the layout it belongs to.
+  return docked ? (
+    <div
+      data-testid="document-chat-docked"
+      className="flex h-[32rem] w-full min-h-0 flex-col overflow-hidden rounded-lg border border-border bg-surface-panel"
+    >
+      {body}
+    </div>
+  ) : (
+    <Panel width={360}>{body}</Panel>
   );
 }
