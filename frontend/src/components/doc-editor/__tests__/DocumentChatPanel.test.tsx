@@ -58,6 +58,56 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('DocumentChatPanel', () => {
+  it('gives a document card in the thread a way in', () => {
+    // The card renders its Open button only when the panel hands the composite
+    // a way to open something, and this panel handed it nothing — so a page
+    // shared into this very conversation appeared as a picture of a document
+    // with no way to reach it, while the identical card in MessagesPage had
+    // the button. Verified in the browser before this test existed.
+    const open = vi.fn();
+    const spy = vi.spyOn(window, 'open').mockImplementation(((...a: unknown[]) => {
+      open(...a);
+      return null;
+    }) as typeof window.open);
+
+    h.messages = [{
+      id: 'm-1',
+      clientId: 'c-1',
+      displayName: 'Bob',
+      content: '\u{1F4C4} Q3 Launch Plan\nhttp://localhost/documents/doc-9',
+      timestamp: '',
+      metadata: { share: { kind: 'document', id: 'doc-9', title: 'Q3 Launch Plan', url: '/documents/doc-9' } },
+    }];
+
+    render(<DocumentChatPanel {...base} channel="room:design" roomName="design" />);
+
+    const card = screen.getByTestId('document-activity-card');
+    expect(card.getAttribute('data-document-id')).toBe('doc-9');
+    fireEvent.click(screen.getByRole('button', { name: /open/i }));
+    // A new tab: the document is a place you go into, and replacing the page
+    // you are reading it beside is how you lose the thread AND the reply.
+    expect(open).toHaveBeenCalledWith('/documents/doc-9', '_blank', 'noopener');
+    spy.mockRestore();
+  });
+
+  it('stays quiet about the home room when the page passes no notice', () => {
+    render(<DocumentChatPanel {...base} channel="room:design" roomName="design" />);
+    expect(screen.queryByTestId('document-chat-home-room')).toBeNull();
+  });
+
+  it('shows the home-room notice the page composed', () => {
+    render(
+      <DocumentChatPanel
+        {...base}
+        channel="room:design"
+        roomName="design"
+        homeRoomNotice="This page's conversation lives in #design, not the #standup you opened it from."
+      />,
+    );
+    expect(screen.getByTestId('document-chat-home-room').textContent)
+      .toContain('#design');
+  });
+
   it('says so — and offers nothing — when the document has no room', () => {
     render(<DocumentChatPanel {...base} channel={null} roomName={null} />);
 

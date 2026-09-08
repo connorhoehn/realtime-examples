@@ -42,6 +42,7 @@ import {
   roomLobbyToRemember,
   roomLabelFor,
   roomLobbyFromShareTarget,
+  homeRoomNotice,
 } from './documentRoom';
 import { useRoomActivityNotices } from './useRoomActivityNotices';
 import { useVersionHistory } from '../../hooks/useVersionHistory';
@@ -708,6 +709,16 @@ export default function DocumentEditorPage({
     // — only the name — and this list is the only thing that hears about it
     // (`room.updated` patches it in place).
     rooms: hangoutDomain?.hangoutRooms.rooms,
+  });
+  // ...and, when that room is not the room the reader is standing in, one
+  // sentence saying so. The preference for the remembered room is right and
+  // was silent: the panel showed another room's thread with nothing to
+  // explain why. See `homeRoomNotice`.
+  const docRoomHomeNotice = homeRoomNotice({
+    lobby: docRoomLobby,
+    sessionLobby: sessionRoomLobby,
+    lobbyLabel: docRoomLabel,
+    sessionLabel: docCallSession.roomName ?? docCallSession.roomSlug,
   });
 
   // Remember it. Guarded on `meta` existing (the CRDT has synced) and on the
@@ -1948,6 +1959,7 @@ export default function DocumentEditorPage({
                       docked
                       channel={docRoomChannel}
                       roomName={docRoomLabel}
+                      homeRoomNotice={docRoomHomeNotice}
                       sendMessage={ws.sendMessage}
                       onMessage={onMessage}
                       connectionState={ws.connectionState}
@@ -2290,6 +2302,7 @@ export default function DocumentEditorPage({
         <DocumentChatPanel
           channel={docRoomChannel}
           roomName={docRoomLabel}
+          homeRoomNotice={docRoomHomeNotice}
           sendMessage={ws.sendMessage}
           onMessage={onMessage}
           connectionState={ws.connectionState}

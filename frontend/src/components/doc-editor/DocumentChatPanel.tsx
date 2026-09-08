@@ -60,7 +60,7 @@
 // every one of them would go red when an unrelated share failed.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ChatPanel, EmptyState } from '@connorhoehn/ui-components';
+import { Banner, ChatPanel, EmptyState } from '@connorhoehn/ui-components';
 import { Panel, PanelHeader } from '../ui/Panel';
 import { useChat } from '../../hooks/useChat';
 import { useAuthedAttachmentSrc } from '../../hooks/useAuthedAttachmentSrc';
@@ -72,6 +72,28 @@ import type { ConnectionState, GatewayMessage } from '../../types/gateway';
 const JOIN_HISTORY_LIMIT = 20;
 const HISTORY_PAGE = 50;
 
+/**
+ * Open a document referenced in this thread.
+ *
+ * Both routes into a conversation — the gateway's "Bob created X here" notice
+ * and a person's Share-to-room card — render as `DocumentActivityCard`, and
+ * that card draws its "Open" button ONLY when it is handed a way to open
+ * something. This panel handed it nothing, so a document card in the editor's
+ * own chat was a picture of a document with no way to reach it: the identical
+ * card in MessagesPage (which does pass a handler) has the button. Verified
+ * in the browser — same message, same channel, same renderer, one with an
+ * Open and one without, decided entirely by this prop.
+ *
+ * New tab, matching MessagesPage: a document is a place you go INTO, and
+ * navigating there in place would replace the document you are reading — and
+ * the thread you are reading it beside — with no way back but the browser
+ * button.
+ */
+function openDocumentInNewTab(documentId: string) {
+  if (typeof window === 'undefined') return;
+  window.open(`/documents/${documentId}`, '_blank', 'noopener');
+}
+
 export interface DocumentChatPanelProps {
   /**
    * The chat channel that IS this document's conversation, or null when the
@@ -81,6 +103,13 @@ export interface DocumentChatPanelProps {
   channel: string | null;
   /** Human label for the room ("design"), for the panel heading. */
   roomName: string | null;
+  /**
+   * One sentence saying the document's conversation is NOT the room the
+   * reader came from, or null when there is nothing to say. Composed by
+   * `homeRoomNotice` in documentRoom.ts — see that function for the rule and
+   * for why the silent version of this preference was a bug.
+   */
+  homeRoomNotice?: string | null;
   sendMessage: (msg: Record<string, unknown>) => void;
   onMessage: (handler: (msg: GatewayMessage) => void) => () => void;
   connectionState: ConnectionState;
@@ -296,6 +325,7 @@ function RoomChatThread({
         disabled={disconnected}
         currentUserId={userId}
         attachmentSrc={attachmentSrc}
+        onOpenDocument={openDocumentInNewTab}
         onLoadMore={handleLoadMore}
         hasMore={hasMore}
         loadingMore={loadingMore}
@@ -307,6 +337,7 @@ function RoomChatThread({
 export default function DocumentChatPanel({
   channel,
   roomName,
+  homeRoomNotice,
   sendMessage,
   onMessage,
   connectionState,
@@ -319,6 +350,19 @@ export default function DocumentChatPanel({
   const body = (
     <>
       <PanelHeader title={roomName ? `#${roomName}` : 'Conversation'} onClose={onClose} />
+      {/*
+        Where what you type is about to land, when that is NOT where you are.
+        The heading names the right room and always did; what it could not say
+        is that the room is a different one from the room the reader came
+        from. See `homeRoomNotice`.
+      */}
+      {homeRoomNotice && (
+        <div className="shrink-0 px-3 pt-3">
+          <Banner variant="info" layout="stacked" data-testid="document-chat-home-room">
+            {homeRoomNotice}
+          </Banner>
+        </div>
+      )}
       {channel ? (
         <RoomChatThread
           channel={channel}

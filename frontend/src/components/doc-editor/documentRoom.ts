@@ -183,3 +183,58 @@ export function roomLobbyFromShareTarget(
   if (!meta || meta.roomLobby || !channel) return null;
   return channel.startsWith(ROOM_PREFIX) ? channel : null;
 }
+
+/** What `homeRoomNotice` needs to decide whether the reader is somewhere else. */
+export interface HomeRoomNoticeInput {
+  /** The lobby the panel's channel came from — the document's home. */
+  lobby: string | null;
+  /** The lobby the reader is sitting in right now, if any. */
+  sessionLobby: string | null;
+  /** The name shown for `lobby`, from `roomLabelFor`. */
+  lobbyLabel: string | null;
+  /** The name of the room the reader is in, when that room has one. */
+  sessionLabel?: string | null;
+}
+
+/**
+ * "You are reading this somewhere other than where its conversation lives."
+ *
+ * `effectiveRoomLobby` PREFERS the room the document remembers over the room
+ * you are calling from, and that preference is correct — the page belongs to
+ * one conversation and opening it from elsewhere must not move it. It was
+ * also completely invisible. Open a page from #general that was started in
+ * #design and the panel quietly shows #design's thread: the heading names the
+ * right room, but nothing says it is a DIFFERENT room from the one you came
+ * from, so the reader's own conversation appears to have gone missing and a
+ * message typed here lands somewhere they did not choose.
+ *
+ * That is the whole bug this sentence fixes. The rule stays out of the
+ * component so a test exercises the decision rather than a rendering of it.
+ *
+ * Null — say nothing — in every case where there is no contrast to draw:
+ *
+ *   * No session lobby. Opened from the documents list, there is no "here"
+ *     for the home room to differ from, and the heading already names it.
+ *   * The two lobbies are the same. The common case; a notice on every
+ *     document you open from its own room is noise that trains people to
+ *     stop reading notices.
+ *   * The home lobby has no NAME — a DM or ad-hoc call lobby, for which
+ *     `roomSlugFromLobby` answers null on purpose. "Your conversation lives
+ *     in #dm:alice:bob" leaks raw user ids to say nothing useful.
+ */
+export function homeRoomNotice({
+  lobby,
+  sessionLobby,
+  lobbyLabel,
+  sessionLabel,
+}: HomeRoomNoticeInput): string | null {
+  if (!lobby || !sessionLobby || lobby === sessionLobby) return null;
+  const home = lobbyLabel ?? roomSlugFromLobby(lobby);
+  if (!home) return null;
+  // The room you are in is named only when it IS a room. A call lobby has no
+  // name (same reason as above), so the sentence drops the contrast rather
+  // than inventing one.
+  return sessionLabel
+    ? `This page's conversation lives in #${home}, not the #${sessionLabel} you opened it from.`
+    : `This page's conversation lives in #${home} — the room it belongs to, not where you are now.`;
+}

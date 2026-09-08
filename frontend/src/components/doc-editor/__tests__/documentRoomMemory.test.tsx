@@ -17,6 +17,7 @@ import {
   roomSlugFromLobby,
   roomLabelFor,
   roomLobbyFromShareTarget,
+  homeRoomNotice,
 } from '../documentRoom';
 
 // These are the real functions the page calls, not a copy of the predicate —
@@ -215,5 +216,63 @@ describe('adopting the room you share the page into', () => {
     expect(roomLobbyFromShareTarget(null, 'room:design')).toBeNull();
     expect(roomLobbyFromShareTarget({}, null)).toBeNull();
     expect(roomLobbyFromShareTarget({}, '')).toBeNull();
+  });
+});
+
+describe('homeRoomNotice — the remembered room, said out loud', () => {
+  it('contrasts the two rooms when the reader is somewhere else', () => {
+    const notice = homeRoomNotice({
+      lobby: 'room:design',
+      sessionLobby: 'room:standup',
+      lobbyLabel: 'Design Guild',
+      sessionLabel: 'Standup',
+    });
+    expect(notice).toContain('#Design Guild');
+    expect(notice).toContain('#Standup');
+  });
+
+  it('says nothing when the document is being read in its own room', () => {
+    // The common case. A notice on every page opened from the room it belongs
+    // to is noise, and noise is what teaches people to stop reading notices.
+    expect(homeRoomNotice({
+      lobby: 'room:design', sessionLobby: 'room:design',
+      lobbyLabel: 'Design Guild', sessionLabel: 'Design Guild',
+    })).toBeNull();
+  });
+
+  it('says nothing when the reader is nowhere — the heading already names it', () => {
+    expect(homeRoomNotice({
+      lobby: 'room:design', sessionLobby: null, lobbyLabel: 'Design Guild',
+    })).toBeNull();
+  });
+
+  it('names the home room without a contrast when the reader is on a DM call', () => {
+    // A DM or ad-hoc lobby has no name — `roomSlugFromLobby` answers null on
+    // purpose — so there is no "#..." to contrast with, and inventing one
+    // would put raw user ids on screen.
+    const notice = homeRoomNotice({
+      lobby: 'room:design',
+      sessionLobby: 'dm:alice:bob',
+      lobbyLabel: 'Design Guild',
+      sessionLabel: null,
+    });
+    expect(notice).toContain('#Design Guild');
+    expect(notice).not.toContain('alice');
+  });
+
+  it('says nothing when the document’s own home has no name', () => {
+    // A page pinned to a call lobby (which `roomLobbyToRemember` now refuses
+    // to create, but old documents carry) has nothing worth naming.
+    expect(homeRoomNotice({
+      lobby: 'dm:alice:bob', sessionLobby: 'room:standup',
+      lobbyLabel: null, sessionLabel: 'Standup',
+    })).toBeNull();
+  });
+
+  it('falls back to the slug when the room has not loaded a name yet', () => {
+    expect(homeRoomNotice({
+      lobby: 'room:design', sessionLobby: 'room:standup',
+      lobbyLabel: null, sessionLabel: 'Standup',
+    })).toContain('#design');
   });
 });

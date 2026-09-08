@@ -205,6 +205,20 @@ describe('the chat panel names the room its thread belongs to', () => {
     expect(screen.getByText('#Design Guild')).toBeTruthy();
   });
 
+  it('says out loud that the thread is not the room you came from', () => {
+    // The preference is correct — the document belongs to #design and opening
+    // it from a #standup call must not move it — and it was invisible. A
+    // reader on a #standup call saw #design's thread with nothing to say why
+    // their own conversation had apparently vanished, and typed into a room
+    // they had not chosen.
+    renderPage();
+    fireEvent.click(screen.getByTestId('document-chat-toggle'));
+
+    const notice = screen.getByTestId('document-chat-home-room');
+    expect(notice.textContent).toContain('#Design Guild');
+    expect(notice.textContent).toContain('#Standup');
+  });
+
   it('sends the viewer’s avatar with what they type from a document', () => {
     // Without this the same person had a picture in Messages and initials in a
     // document — one person appearing as two in the same thread.
