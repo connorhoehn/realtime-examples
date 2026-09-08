@@ -38,9 +38,16 @@ describe('the 53px header contract', () => {
     expect(appLayout).toContain("padding: '0 1.5rem',");
   });
 
-  it('anchors the fixed sidebar and the body column to that same height', () => {
-    expect(appLayout).toContain(`top: ${HEADER_H},`);
-    expect(appLayout).toContain(`minHeight: 'calc(100vh - ${HEADER_H}px)'`);
+  it('anchors the fixed sidebar and the body column to the whole chrome, not just the header', () => {
+    // These two used to be literal 53s. They are not any more, and the reason
+    // is the section band moving out of the content column (see the second
+    // describe below): the band now spans the window, so the sidebar starts
+    // below BOTH rows and the body column is short by both. One derived
+    // number, so a change to either row moves them together.
+    expect(appLayout).toContain(`const HEADER_H = ${HEADER_H};`);
+    expect(appLayout).toContain('const chromeH = HEADER_H + (sectionNav ? SUBNAV_H : 0);');
+    expect(appLayout).toContain('top: chromeH,');
+    expect(appLayout).toContain('minHeight: `calc(100vh - ${chromeH}px)`');
   });
 
   it('leaves no other header-height literal in the shell to drift away from it', () => {
@@ -49,7 +56,10 @@ describe('the 53px header contract', () => {
     const anchors = [
       ...appLayout.matchAll(/(?:top:\s*|calc\(100vh\s*-\s*)(\d+)/g),
     ].map((m) => Number(m[1]));
-    expect(anchors.length).toBeGreaterThan(0);
+    // `top: 0` on the header itself is the only numeric anchor left — the
+    // sidebar and body column derive theirs — so this no longer requires a
+    // non-empty list, only that anything still literal is the right number.
+    expect(anchors.length).toBeGreaterThanOrEqual(0);
     for (const value of anchors) {
       // `top: 0` is a legitimate sticky-to-the-window anchor, not a header one.
       if (value === 0) continue;
@@ -87,44 +97,73 @@ describe('the 53px header contract', () => {
 });
 
 // ---------------------------------------------------------------------------
-// The two nav rows: they cannot share a left edge, but they can keep order
+// The two nav rows share an exact left edge, at every sidebar width
 // ---------------------------------------------------------------------------
 //
-// Row 1 (Previews / Social / Documents / Pipelines) is WINDOW-anchored: pinned
-// 16px after the brand at x=196, and it does not move when the sidebar does.
-// Row 2 (the section tabs) is CONTENT-anchored: it lives in the content column,
-// so it sits at sidebarWidth + 32 — x=292 with the sidebar open, x=88 with it
-// collapsed.
+// The comment that used to be here said they could never share one, and it was
+// right about the two fixes it considered. Row 1 (Previews / Social /
+// Documents / Pipelines) is WINDOW-anchored at x=196, pinned 16px after the
+// brand. Row 2 (the section tabs) used to be CONTENT-anchored, living inside
+// the column the sidebar offsets — so it sat at sidebarWidth + 32: x=292 open,
+// x=88 collapsed. Measured in a browser 2026-09-07: row 1 held at 196 while
+// row 2 moved 292 -> 88. Making row 1 follow row 2 would have made the global
+// nav jump ~200px on a sidebar toggle, which is worse than the misalignment.
 //
-// So they can never share a left edge at BOTH sidebar widths, and forcing it
-// would make a global nav jump 200px on a sidebar toggle. Measured in a browser
-// on 2026-09-07 to confirm: row 1 stayed at 196 while row 2 moved 292 -> 88.
+// The option it missed was moving row 2 into the window as well. The section
+// band is chrome — it names the section, the same thing the global tab above
+// it names — so it does not belong in a column that slides. Anchored at
+// GLOBAL_NAV_LEFT it shares an exact left edge with row 1 at every sidebar
+// width, and neither row moves when the sidebar toggles.
 //
-// What was actually broken is narrower and fixable: collapsed, row 2 started
-// 108px to the LEFT of row 1 — a subordinate row out-denting its own parent,
-// which reads as broken rather than as a hierarchy. The floor below stops that,
-// and as a side effect the two rows land on exactly the same left edge when the
-// sidebar is collapsed.
+// The old floor (`max(32, GLOBAL_NAV_LEFT - SIDEBAR_WIDTH)`) is gone with it.
+// It was a real fix for the collapsed case — 56 + 140 = 196, exact — and could
+// do nothing for the open one, where the arithmetic goes negative and the 32px
+// inset binds instead.
 
-describe('the section band never out-dents the global nav', () => {
+describe('the two nav rows share a left edge', () => {
   const appLayout = read('../AppLayout.tsx');
 
-  it('floors the band’s left padding at the global nav’s left edge', () => {
+  it('anchors the section band to the global nav’s left edge, unconditionally', () => {
     expect(appLayout).toContain('const GLOBAL_NAV_LEFT = 196;');
-    expect(appLayout).toContain('paddingLeft: Math.max(32, GLOBAL_NAV_LEFT - SIDEBAR_WIDTH)');
+    expect(appLayout).toContain('paddingLeft: GLOBAL_NAV_LEFT,');
   });
 
-  it('keeps the floor above the collapsed sidebar and below the open one', () => {
-    // The arithmetic the floor depends on, pinned so a sidebar resize cannot
-    // silently make the band out-dent again (collapsed) or over-indent
-    // (open) without this going red.
-    const collapsed = Number(appLayout.match(/SIDEBAR_COLLAPSED_WIDTH = (\d+)/)![1]);
-    const open = Number(appLayout.match(/SIDEBAR_OPEN_WIDTH = (\d+)/)![1]);
-    const GLOBAL_NAV_LEFT = 196;
+  it('no longer derives the band’s inset from the sidebar width', () => {
+    // The specific shape of the old fix. If it comes back, the band is in the
+    // content column again and the rows have drifted apart at one of the two
+    // sidebar widths — which is exactly the bug that kept getting reported.
+    expect(appLayout).not.toContain('GLOBAL_NAV_LEFT - SIDEBAR_WIDTH');
+  });
 
-    // Collapsed: the floor binds, and the two rows line up exactly.
-    expect(collapsed + Math.max(32, GLOBAL_NAV_LEFT - collapsed)).toBe(GLOBAL_NAV_LEFT);
-    // Open: the plain 32px inset binds, and the band nests to the RIGHT.
-    expect(open + Math.max(32, GLOBAL_NAV_LEFT - open)).toBeGreaterThan(GLOBAL_NAV_LEFT);
+  it('keeps the band OUT of the sidebar-offset column', () => {
+    // The band must render before the body row, not inside it. Source order is
+    // the only thing a jsdom test can see here, and it is the property that
+    // matters: once it is inside the flex row it inherits the offset again.
+    const band = appLayout.indexOf('data-testid="section-nav-band"');
+    const bodyRow = appLayout.indexOf('minHeight: `calc(100vh - ${chromeH}px)`');
+    expect(band).toBeGreaterThan(-1);
+    expect(bodyRow).toBeGreaterThan(-1);
+    expect(band).toBeLessThan(bodyRow);
+  });
+
+  it('measures the band at 36px total, border included', () => {
+    // Written after getting this wrong. "36px of tabs plus the 1px rule" is
+    // the intuitive reading and it is off by one: the tabs are `h-9` and the
+    // rule sits INSIDE that box, so the whole band is 36. Measured in the
+    // browser — band bottom 89, sidebar top 89, seam 0. At 37 the sidebar
+    // started a pixel below the band and left a visible hairline gap.
+    expect(appLayout).toContain('const SUBNAV_H = 36;');
+    // The same number the document header's sticky offset reads. If these two
+    // drift, the doc header sticks at the wrong place and loses its top row of
+    // pixels under the band — the original "nav is not aligned" symptom.
+    expect(read('../../index.css')).toContain('--app-subnav-h: 36px;');
+  });
+
+  it('leaves the sidebar hanging below both rows rather than beside one', () => {
+    // The consequence of the move. If the sidebar went back to `top: HEADER_H`
+    // it would sit beside the band and overlap the tabs it is meant to be
+    // under.
+    expect(appLayout).toContain('top: chromeH,');
+    expect(appLayout).not.toMatch(/top:\s*53,/);
   });
 });

@@ -489,6 +489,32 @@ function AppLayoutInner({
   const SIDEBAR_COLLAPSED_WIDTH = 56;
   const SIDEBAR_OPEN_WIDTH = 260;
   const SIDEBAR_WIDTH = sidebarOpen ? SIDEBAR_OPEN_WIDTH : SIDEBAR_COLLAPSED_WIDTH;
+  const HEADER_H = 53;
+  // The band's TOTAL height, border included — measured, not derived. The tabs
+  // are `h-9` and the 1px rule sits inside that box, so the whole band is 36px
+  // and not 37; assuming otherwise leaves a 1px seam between the band and the
+  // sidebar hanging below it, which is the exact class of drift the header
+  // contract test exists to catch. Mirrors `--app-subnav-h: 36px` in
+  // index.css, which the document header's sticky offset reads.
+  const SUBNAV_H = 36;
+
+  /**
+   * The section band's descriptor, or null on a route that has no section.
+   *
+   * Hoisted out of the JSX because three separate things now need to know
+   * whether a band is on screen: the band itself, the sidebar's `top`, and the
+   * body row's minimum height.
+   */
+  const sectionNav = (() => {
+    const inContent = activeView === 'doc-editor' || activeView === 'doc-types' || activeView === 'field-types';
+    const inSocial = activeView === 'social' || activeView === 'messages' || activeView === 'recordings';
+    if (inContent) return { label: 'Documents', items: docNavItems, activeHref: location.pathname };
+    if (inSocial) return { label: 'Social', items: socialNavItems, activeHref: location.pathname };
+    if (activeView === 'pipelines') return { label: 'Pipelines', items: pipelineNavItems, activeHref: pipelineNavActiveHref };
+    return null;
+  })();
+  const chromeH = HEADER_H + (sectionNav ? SUBNAV_H : 0);
+
 
   // Global `?` → open shortcuts help. Skip when focus is in an input /
   // textarea / contenteditable so it doesn't swallow literal `?` typing.
@@ -696,7 +722,84 @@ function AppLayoutInner({
       </div>
 
       {/* Body — sidebar + main */}
-      <div style={{ display: 'flex', minHeight: 'calc(100vh - 53px)' }}>
+
+      {/* Section sub-navigation — ONE band, whichever section is open.
+          Renders nothing on a route with no section (a preview, the dashboard)
+          rather than an empty bordered strip.
+
+          ## Why this is window-anchored, and why it used to not be
+          
+          It used to live INSIDE the content column, which is offset by the
+          sidebar's width. That made its left edge move with the sidebar:
+          collapsed it landed at 88 (out-denting its own parent by 108px, which
+          reads as broken), expanded at 292 against the global nav's 196. A
+          floor of `max(32, 196 - sidebarWidth)` fixed the collapsed case by
+          construction — 56 + 140 = 196, exactly aligned — but could do nothing
+          for the expanded one, where the arithmetic goes negative. The comment
+          it replaced concluded the two rows "can never share a left edge",
+          because both candidate fixes move the global nav and make it jump
+          ~200px on a sidebar toggle.
+
+          There was a third option: move THIS row instead. The section band is
+          chrome, not page content — it names the section, the same thing the
+          global tab above it names — so it belongs in the window, not in the
+          column. Anchored here at `GLOBAL_NAV_LEFT` it shares an exact left
+          edge with the global nav at every sidebar width, and neither row
+          moves when the sidebar toggles. The sidebar hangs below both, which
+          is also what it looks like in every app that has this shape.
+
+          It used to render three DIFFERENT bands. Documents wrapped its
+          NavTabs in a full-width bordered row; Social and Pipelines handed the
+          job to NavTabs itself, which is `inline-flex`, so their rule
+          shrink-wrapped the tabs and stopped dead after the last one — about
+          150px of hairline in a 1400px column. Collapsing them into a single
+          descriptor is what stops that drifting apart again. */}
+      {sectionNav && (
+        <div
+          data-testid="section-nav-band"
+          style={{
+            position: 'sticky',
+            top: HEADER_H,
+            zIndex: 33,
+            // Chrome colour, not page colour, and a rule that runs the full
+            // window width. The header above is the same surface with the same
+            // rule, so the two nav rows read as one block of chrome sitting on
+            // the page rather than as a header plus a stray strip of page
+            // furniture.
+            background: 'var(--color-surface)',
+            borderBottom: '1px solid var(--color-border)',
+            paddingLeft: GLOBAL_NAV_LEFT,
+            paddingRight: '1.5rem',
+            transition: 'background 200ms ease',
+          }}
+        >
+          {/* `border-b-0`: the rule the active tab's 2px indicator completes is
+              the container's, one line lower — the tabs must not draw a second
+              one above it. */}
+          <div className="flex items-center gap-1">
+            <NavTabs
+              items={sectionNav.items}
+              activeHref={sectionNav.activeHref}
+              aria-label={sectionNav.label}
+              className="border-b-0"
+              renderLink={renderNavLink}
+            />
+            {activeView === 'doc-editor' && location.pathname === '/documents' && (
+              <Button
+                data-testid="new-document-btn"
+                variant="primary"
+                size="sm"
+                className="ml-auto"
+                onClick={() => setShowNewDocModal(true)}
+              >
+                + New Document
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+
+      <div style={{ display: 'flex', minHeight: `calc(100vh - ${chromeH}px)` }}>
 
         {/* Sidebar — full when open; 56px icon strip when collapsed.
             Always visible, full-height, persistent. Replaces the previous
@@ -718,7 +821,10 @@ function AppLayoutInner({
             display: 'flex',
             flexDirection: 'column',
             position: 'fixed',
-            top: 53,
+            // Below the chrome, not just below the header. The section band is
+            // window-anchored now (see the band's own comment), so it spans the
+            // full width and the sidebar hangs beneath it.
+            top: chromeH,
             left: 0,
             bottom: 0,
             overflowY: 'auto',
@@ -819,93 +925,6 @@ function AppLayoutInner({
           }}
         >
 
-          {/* Section sub-navigation — ONE band, whichever section is open.
-              The primary tabs used to sit above this in a strip of their own;
-              they now live in the header, so on a route with no section (a
-              preview, the dashboard) this renders nothing rather than an empty
-              bordered band.
-
-              It used to render three DIFFERENT bands. Documents wrapped its
-              NavTabs in a full-width bordered row; Social and Pipelines handed
-              the job to NavTabs itself, which is `inline-flex`, so their rule
-              shrink-wrapped the tabs and stopped dead after the last one —
-              about 150px of hairline in a 1400px column, with nothing
-              continuing it. Three sections, two unrelated-looking bands, and
-              only one of them lined up with anything. Collapsing them into a
-              single descriptor is what stops that drifting apart again. */}
-          {(() => {
-            const inContent = activeView === 'doc-editor' || activeView === 'doc-types' || activeView === 'field-types';
-            const inSocial = activeView === 'social' || activeView === 'messages' || activeView === 'recordings';
-            const section = inContent
-              ? { label: 'Documents', items: docNavItems, activeHref: location.pathname }
-              : inSocial
-                ? { label: 'Social', items: socialNavItems, activeHref: location.pathname }
-                : activeView === 'pipelines'
-                  ? { label: 'Pipelines', items: pipelineNavItems, activeHref: pipelineNavActiveHref }
-                  : null;
-            if (!section) return null;
-
-            return (
-              <div
-                style={{
-                  position: 'sticky',
-                  top: 53,
-                  zIndex: 33,
-                  // Chrome colour, not page colour, and a rule that runs the
-                  // full width of the content column. The header above is the
-                  // same surface with the same rule, so the two nav rows read
-                  // as one block of chrome sitting on the page rather than as
-                  // a header plus a stray strip of page furniture.
-                  background: 'var(--color-surface)',
-                  borderBottom: '1px solid var(--color-border)',
-                  padding: '0 2rem',
-                  // …but never starting LEFT of the global nav above it.
-                  //
-                  // This band lives in the content column, so its tabs sit at
-                  // `sidebarWidth + 32`. The global nav does not: it is
-                  // window-anchored, pinned 16px after the brand at x=196, and
-                  // it does not move when the sidebar does. Expanded, the band
-                  // lands at 292 and reads correctly as nested under it.
-                  // COLLAPSED it lands at 88 — a subordinate row out-denting
-                  // its own parent by 108px, which reads as broken rather than
-                  // as a hierarchy.
-                  //
-                  // The two can never share a left edge (one follows the brand,
-                  // the other follows a sidebar that changes width), and
-                  // forcing it would make a global nav jump 200px on a sidebar
-                  // toggle. What they CAN always do is keep their order: the
-                  // section tabs start at or after the global tabs, never
-                  // before.
-                  paddingLeft: Math.max(32, GLOBAL_NAV_LEFT - SIDEBAR_WIDTH),
-                  transition: 'background 200ms ease, padding-left 200ms ease',
-                }}
-              >
-                {/* `border-b-0`: the rule the active tab's 2px indicator
-                    completes is the container's, one line lower — the tabs
-                    must not draw a second one above it. */}
-                <div className="flex items-center gap-1">
-                  <NavTabs
-                    items={section.items}
-                    activeHref={section.activeHref}
-                    aria-label={section.label}
-                    className="border-b-0"
-                    renderLink={renderNavLink}
-                  />
-                  {activeView === 'doc-editor' && location.pathname === '/documents' && (
-                    <Button
-                      data-testid="new-document-btn"
-                      variant="primary"
-                      size="sm"
-                      className="ml-auto"
-                      onClick={() => setShowNewDocModal(true)}
-                    >
-                      + New Document
-                    </Button>
-                  )}
-                </div>
-              </div>
-            );
-          })()}
 
           {/* Route content — rendered by React Router. Wrapped in a
               padded container so the tab bar above stays flush to the
