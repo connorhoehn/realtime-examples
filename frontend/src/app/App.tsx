@@ -19,6 +19,7 @@ import { PresenceBridge } from '../contexts/PresenceContext';
 import { ChatBridge } from '../contexts/ChatContext';
 import { GatewayBridgeProvider } from '../contexts/GatewayBridgeContext';
 import { NotificationsProvider } from '../contexts/NotificationsContext';
+import { useDocumentsDomain } from '../providers/DocumentsDomainProvider';
 import { LVSProvider } from '@connorhoehn/lvs-react';
 import { ToastProvider } from '../components/shared/ToastProvider';
 import { ThemeProvider } from '../contexts/ThemeContext';
@@ -609,7 +610,7 @@ function GatewayDemo({
               } />
               <Route path="/document-types" element={
                 <ErrorBoundary name="DocumentTypes">
-                  <DocumentTypesPage idToken={auth.idToken} />
+                  <DocumentTypesRoute idToken={auth.idToken} />
                 </ErrorBoundary>
               } />
               <Route path="/field-types" element={
@@ -943,6 +944,40 @@ function DocumentListRoute(props: {
       onCreateDocument={createDocument}
       onDeleteDocument={deleteDocument}
       onJumpToUser={(docId: string) => navigate(`/documents/${docId}`)}
+    />
+  );
+}
+
+/**
+ * `/document-types`.
+ *
+ * The one thing this wrapper adds is the ability to USE a type. The page lists
+ * the types you have installed and, until now, could only edit or delete them
+ * — so adding "Bug Report" here meant leaving for the documents list and
+ * searching for it again to write one. `createDocument` lives in the documents
+ * domain, which a lazily-imported library page cannot reach on its own.
+ *
+ * The title is the type's name rather than "Untitled": the editor resolves a
+ * template by type NAME, and a document called after its type is what every
+ * other creation path produces.
+ */
+function DocumentTypesRoute({ idToken }: { idToken: string | null }) {
+  const { createDocument } = useDocumentsDomain();
+  return (
+    <DocumentTypesPage
+      idToken={idToken}
+      onCreateDocument={(type) => {
+        createDocument({
+          title: type.name,
+          type: type.name,
+          icon: type.icon,
+          documentTypeId: type.id,
+          // A type's fields are materialised into sections, which is the
+          // sectioned shape — the same choice NewDocumentModal makes for a
+          // cookbook.
+          shape: 'sections',
+        });
+      }}
     />
   );
 }
