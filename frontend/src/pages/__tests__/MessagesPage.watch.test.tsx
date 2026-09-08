@@ -53,8 +53,44 @@ vi.mock('../../hooks/useConversations', () => ({
 vi.mock('../../hooks/useChannelRecordings', () => ({
   useChannelRecordings: () => ({ recordings: [], loading: false }),
 }));
+// A STABLE send. The mock used to mint a fresh `vi.fn()` on every render, so
+// "did the page post the announcement?" was unanswerable — the spy that
+// received the call was thrown away before the assertion ran.
+const chatSend = vi.fn();
 vi.mock('../../hooks/useChat', () => ({
-  useChat: () => ({ messages: [], send: vi.fn(), loadHistory: vi.fn() }),
+  useChat: () => ({ messages: [], send: chatSend, loadHistory: vi.fn() }),
+}));
+
+// The call domain, which is also the BROADCAST domain: going live is joining
+// the room's call, so everything the broadcaster's control claims is a
+// reading of this session. Swapped per test.
+const joinRoomBySlug = vi.fn();
+let session = {
+  inCall: false,
+  phase: 'idle' as string,
+  lobbyName: null as string | null,
+  roomSlug: null as string | null,
+  roomName: null as string | null,
+  callId: null as string | null,
+  participantCount: 0,
+  inRoomNotOnCall: false,
+};
+vi.mock('../../providers/HangoutDomainProvider', () => ({
+  useActiveSession: () => ({
+    session,
+    registerDockTarget: () => () => {},
+    activeDockId: null,
+    dockTo: vi.fn(),
+  }),
+  useHangoutDomainOptional: () => ({
+    activeSession: session,
+    joinRoomBySlug,
+    inCallUserCalls: new Map(),
+    hangoutRooms: { rooms: [] },
+    openHangout: vi.fn(),
+    callUser: vi.fn(),
+    callUsers: vi.fn(),
+  }),
 }));
 vi.mock('../../components/social/RichChatSurface', () => ({
   RichChatSurface: () => <div data-testid="composer" />,
@@ -106,6 +142,12 @@ beforeEach(() => {
   watchable = { channelArn: null, startedBy: null, verified: true, loading: false, refresh: vi.fn() };
   liveChannels = new Set<string>();
   viewers = null;
+  chatSend.mockReset();
+  joinRoomBySlug.mockReset();
+  session = {
+    inCall: false, phase: 'idle', lobbyName: null, roomSlug: null, roomName: null,
+    callId: null, participantCount: 0, inRoomNotOnCall: false,
+  };
 });
 afterEach(cleanup);
 
@@ -245,5 +287,175 @@ describe('watching, and stopping', () => {
 
     fireEvent.click(await screen.findByTestId('watch-invite-cta'));
     expect(screen.getByTestId('stream-stage')).toHaveAttribute('data-viewers', 'absent');
+  });
+});
+
+/**
+ * The other half, and the one nobody had looked at: the person BROADCASTING.
+ *
+ * Every assertion here is about a claim the control makes on their behalf.
+ * Two of them are claims made to other people — the announcement is a message
+ * posted in the channel under their name, and the transcript is permanent —
+ * so "did we say it, and was it true when we said it?" is the whole subject.
+ *
+ * These deliberately assert only what the PAGE decides. The wording inside
+ * GoLiveButton is pinned by its own tests in ui-components; asserting it from
+ * here would just re-test the library through a dist the app has not repinned
+ * yet.
+ */
+const live = (roomSlug: string, phase: string) => {
+  session = {
+    inCall: phase === 'active',
+    phase,
+    lobbyName: `room:${roomSlug}`,
+    roomSlug,
+    roomName: roomSlug,
+    callId: 'call-1',
+    participantCount: 1,
+    inRoomNotOnCall: phase !== 'active',
+  };
+};
+
+describe('starting a broadcast', () => {
+  it('offers the control in a room and never in a DM', async () => {
+    renderAt('/social/chat?channel=room:demo');
+    expect(await screen.findByTestId('room-go-live')).toBeInTheDocument();
+
+    cleanup();
+    renderAt('/social/chat?dm=dev-frank');
+    await waitFor(() => expect(screen.getByTestId('dm-thread-header')).toBeInTheDocument());
+    // Two people, and you are both of them: there is no audience larger than
+    // the set of speakers, so there is nothing to broadcast TO.
+    expect(screen.queryByTestId('room-go-live')).toBeNull();
+  });
+
+  it('joins the room call on press', async () => {
+    renderAt('/social/chat?channel=room:demo');
+    fireEvent.click(await screen.findByTestId('room-go-live'));
+    expect(joinRoomBySlug).toHaveBeenCalledWith('demo');
+  });
+
+  // The gap between the click and being watchable is seconds of WHIP
+  // negotiation. The control used to flip to "You are live" the instant a
+  // session object existed — so the honest waiting state lasted one frame and
+  // the pill claimed an audience that could not yet reach it.
+  it('is not live while the call is still connecting', async () => {
+    const { rerender } = renderAt('/social/chat?channel=room:demo');
+    fireEvent.click(await screen.findByTestId('room-go-live'));
+
+    live('demo', 'connecting');
+    rerender(
+      <MemoryRouter initialEntries={['/social/chat?channel=room:demo']}>
+        <MessagesPage />
+      </MemoryRouter>,
+    );
+    const control = screen.getByTestId('room-go-live');
+    expect(control).toHaveAttribute('data-live', 'false');
+    // And not pressable again — a second press starts a second nothing.
+    expect(control).toBeDisabled();
+  });
+
+  it('is live only once the session is actually active', async () => {
+    const { rerender } = renderAt('/social/chat?channel=room:demo');
+    await screen.findByTestId('room-go-live');
+
+    live('demo', 'active');
+    watchable = { channelArn: 'arn:ch-1', startedBy: 'dev-bob', verified: true, loading: false, refresh: vi.fn() };
+    rerender(
+      <MemoryRouter initialEntries={['/social/chat?channel=room:demo']}>
+        <MessagesPage />
+      </MemoryRouter>,
+    );
+    expect(screen.getByTestId('room-go-live')).toHaveAttribute('data-live', 'true');
+  });
+});
+
+describe('announcing a broadcast', () => {
+  // The announcement is permanent and it is posted under your name. Posting it
+  // on the CLICK made it a prediction: a broadcast that never came up left
+  // "press Watch to join the audience" in the transcript forever, pointing at
+  // a black stage for everyone who believed it.
+  it('says nothing until there is something to watch', async () => {
+    const { rerender } = renderAt('/social/chat?channel=room:demo');
+    fireEvent.click(await screen.findByTestId('room-go-live'));
+    expect(chatSend).not.toHaveBeenCalled();
+
+    // The call is up — and that is still not enough. This is exactly the
+    // LVS-down shape: a healthy call publishing no channel, so there is
+    // nothing for a reader of the announcement to press Watch on.
+    live('demo', 'active');
+    rerender(
+      <MemoryRouter initialEntries={['/social/chat?channel=room:demo']}>
+        <MessagesPage />
+      </MemoryRouter>,
+    );
+    expect(chatSend).not.toHaveBeenCalled();
+
+    watchable = { channelArn: 'arn:ch-1', startedBy: 'dev-bob', verified: true, loading: false, refresh: vi.fn() };
+    rerender(
+      <MemoryRouter initialEntries={['/social/chat?channel=room:demo']}>
+        <MessagesPage />
+      </MemoryRouter>,
+    );
+    await waitFor(() => expect(chatSend).toHaveBeenCalledTimes(1));
+    expect(chatSend.mock.calls[0][0]).toMatch(/started a broadcast in #demo/);
+    expect(chatSend.mock.calls[0][1]).toMatchObject({ kind: 'broadcast', roomSlug: 'demo' });
+  });
+
+  // Intent, not just truth. Joining a room call the ordinary way publishes a
+  // channel too — announcing off that alone would post a broadcast nobody
+  // asked for, in a room where somebody only wanted to talk.
+  it('never announces a call the user did not go live with', async () => {
+    live('demo', 'active');
+    watchable = { channelArn: 'arn:ch-1', startedBy: 'dev-bob', verified: true, loading: false, refresh: vi.fn() };
+    renderAt('/social/chat?channel=room:demo');
+
+    await screen.findByTestId('room-go-live');
+    await waitFor(() => expect(screen.getByTestId('room-go-live')).toHaveAttribute('data-live', 'true'));
+    expect(chatSend).not.toHaveBeenCalled();
+  });
+});
+
+describe('a broadcast that fails', () => {
+  // `ended` is the phase a FAILED session lands in — the busy-camera and
+  // denied-permission shape. It used to satisfy `phase !== 'idle'`, so the
+  // pill said "You are live" over a call that had never come up, and the
+  // spinner it replaced never came back.
+  it('does not report a failed call as a live broadcast', async () => {
+    const { rerender } = renderAt('/social/chat?channel=room:demo');
+    fireEvent.click(await screen.findByTestId('room-go-live'));
+
+    live('demo', 'connecting');
+    rerender(
+      <MemoryRouter initialEntries={['/social/chat?channel=room:demo']}>
+        <MessagesPage />
+      </MemoryRouter>,
+    );
+    live('demo', 'ended');
+    rerender(
+      <MemoryRouter initialEntries={['/social/chat?channel=room:demo']}>
+        <MessagesPage />
+      </MemoryRouter>,
+    );
+
+    const control = screen.getByTestId('room-go-live');
+    expect(control).toHaveAttribute('data-live', 'false');
+    // Offered again, rather than stuck on "Going live…" — a spinner with no
+    // terminating condition is a worse lie than an error.
+    expect(control).not.toBeDisabled();
+    // And nothing was said to the channel about a broadcast that never was.
+    expect(chatSend).not.toHaveBeenCalled();
+  });
+
+  // The same `phase !== 'idle'` bug on the audience side: a call that failed
+  // for YOU used to keep suppressing this room's Watch invite, so a broadcast
+  // somebody else was running became permanently invisible to you.
+  it('gives the audience affordances back after a failed call', async () => {
+    watchable = { channelArn: 'arn:ch-1', startedBy: 'dev-frank', verified: true, loading: false, refresh: vi.fn() };
+    live('demo', 'ended');
+    renderAt('/social/chat?channel=room:demo');
+
+    const invite = await screen.findByTestId('watch-invite');
+    expect(invite).toHaveTextContent('Frank Davis is broadcasting.');
   });
 });

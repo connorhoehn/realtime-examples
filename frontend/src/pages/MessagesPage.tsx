@@ -21,12 +21,14 @@
 // InviteCandidateList, ChatPanel, Modal-hosted picker); this page only
 // joins data sources.
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import {
   ChatPanel, ConversationRail, QuoteBlock, type ConversationItem,
 } from '@connorhoehn/ui-components';
-import { Banner, Button, InviteCandidateList, Modal, ViewportFillRegion } from '@connorhoehn/ui-components';
+import {
+  Banner, Button, GoLiveButton, InviteCandidateList, Modal, ViewportFillRegion,
+} from '@connorhoehn/ui-components';
 import {
   ALL_CONVERSATION_FEATURES as CONVERSATION_FEATURES,
   callRefFromMetadata,
@@ -67,16 +69,36 @@ import {
   mergeChannelDocuments,
 } from '../components/conversation-docs/channelDocuments';
 import { dmChatChannelFor, dmChannelMembers, isDmChatChannel } from '../lib/dmChannel';
-// Namespace import, on purpose, for ONE symbol.
-//
-// `GoLiveButton` is new in ui-components SOURCE and is not in the SHA the app
-// currently pins, so a named import of it would be an unresolved export and
-// would fail the whole module — taking this page down to ship a control that
-// is off by default. Reading it off the namespace yields `undefined` on an
-// older pin instead, and the render below is guarded on that. Once the pin
-// carries it this can become an ordinary named import.
-import * as UIC from '@connorhoehn/ui-components';
 import type { ConnectionState } from '../types/gateway';
+
+/**
+ * The four `GoLiveButton` props this page needs, declared here until the pin
+ * catches up.
+ *
+ * They exist in ui-components SOURCE and not in the released SHA the app
+ * pins, and the previous shape of this problem — reading the component off a
+ * namespace import so an older pin yielded `undefined` — was worse than the
+ * problem: it cost the page a real import, a typed component, and any chance
+ * of the compiler noticing a prop rename.
+ *
+ * Declaration merging is the honest version. Today it makes the call site
+ * typecheck while the older runtime component simply ignores the extra props
+ * (React does not pass unknown props anywhere; nothing renders, nothing
+ * breaks). On the repin the identical members merge into the real interface —
+ * TypeScript permits duplicate members of the same type — so this block goes
+ * from load-bearing to inert without a flag day, and can then be deleted.
+ *
+ * It deliberately covers ONLY additive optional props. It is not a place to
+ * describe a component the library does not have.
+ */
+declare module '@connorhoehn/ui-components' {
+  interface GoLiveButtonProps {
+    streamReady?: boolean;
+    channelName?: string;
+    error?: string | null;
+    endHint?: string;
+  }
+}
 
 /**
  * How a named channel calls itself.
@@ -123,22 +145,29 @@ const JOIN_HISTORY_LIMIT = 20;
 const HISTORY_PAGE = 50;
 
 /**
- * The "Go live" prototype, OFF unless someone turns it on.
+ * "Go live" is ON for rooms; `VITE_GO_LIVE=0` turns it off.
  *
- * Today a broadcast is a side effect: you start a call, LVS happens to publish
- * its channel, and whether anyone in the room is offered a Watch button
- * depends on whether the manifest had started by the time they last looked.
- * Nobody ever decides to broadcast and the audience is never told one is
- * coming. That is a PRODUCT question — is a broadcast a distinct thing you
- * announce, or is every room call implicitly watchable? — and this flag exists
- * so the smallest version of the answer can be tried without shipping it.
+ * It shipped OFF, behind an undocumented `VITE_GO_LIVE=1`, because the product
+ * question was open: is a broadcast a distinct thing you announce, or is every
+ * room call implicitly watchable? That was the right default while the answer
+ * was a component nobody could reach.
  *
- * `VITE_GO_LIVE=1` in .env.local. Deliberately not documented in .env.example
- * until the question is settled; a flag in the example file reads as a feature
- * that is merely switched off, and this one is a question that is merely
- * asked.
+ * It is the wrong default now. Everything the audience needs was built and
+ * verified against a broadcast that could only ever be started BY ACCIDENT —
+ * the live-now banner, the labelled Watch control, the viewer count that keeps
+ * a measured zero apart from an unmeasured one, Leave, playback failures in
+ * words. All of it hangs off a call somebody started for other reasons and LVS
+ * happened to publish. A default-off entry point does not keep the question
+ * open, it keeps the answer untestable: nobody can deliberately broadcast, so
+ * nobody finds out whether deliberate broadcasting is any good.
+ *
+ * Rooms only, and the press starts a room call the header already offers — so
+ * the only NEW consequence is a message in the channel, which the control now
+ * states in words before the click and only posts once the stream is actually
+ * up. That is a small enough bet to make by default and an easy one to take
+ * back.
  */
-const GO_LIVE_ENABLED = import.meta.env.VITE_GO_LIVE === '1';
+const GO_LIVE_ENABLED = import.meta.env.VITE_GO_LIVE !== '0';
 
 /**
  * Where LVS answers.
@@ -151,23 +180,18 @@ const GO_LIVE_ENABLED = import.meta.env.VITE_GO_LIVE === '1';
 const LVS_BASE_URL = import.meta.env.VITE_VIDEO_ENDPOINT || 'http://localhost:3901';
 
 /**
- * Resolved off the namespace rather than named-imported — see the import.
- * `undefined` on a ui-components pin that predates the component, and every
- * render site is guarded on it, so an older pin loses the button rather than
- * the page.
+ * How long a "Going live…" is allowed to mean nothing.
+ *
+ * `joinRoomBySlug` can be refused outright (no such room, no access, a
+ * platform-api that is down): it toasts and returns, and NO session ever
+ * opens — so nothing the page watches ever changes, and the button sat on
+ * "Going live…" until you navigated away. A spinner with no terminating
+ * condition is a worse lie than an error.
  */
-const GoLiveButton = (UIC as unknown as {
-  GoLiveButton?: (props: {
-    live?: boolean;
-    starting?: boolean;
-    onGoLive?: () => void;
-    viewerCount?: number | null;
-    label?: string;
-    disabled?: boolean;
-    className?: string;
-    'data-testid'?: string;
-  }) => ReactElement | null;
-}).GoLiveButton;
+const GO_LIVE_TIMEOUT_MS = 20_000;
+
+/** How often the broadcaster re-asks whether their stream has come up yet. */
+const STREAM_POLL_MS = 5_000;
 
 export function MessagesPage() {
   const identity = useIdentityContext();
@@ -665,12 +689,35 @@ export function MessagesPage() {
   // room it belongs to, and that is the question — a broadcaster offered a
   // Watch button gets a second, two-seconds-late copy of what is already on
   // their screen, pulled over HLS.
+  //
+  // The session's phase for THIS room, or `idle` when the session belongs to
+  // somewhere else. One derivation, because the two questions below are
+  // genuinely different and were previously answered by the same boolean.
   const hangoutSession = hangout?.activeSession;
-  const broadcastingHere =
-    !!roomSlug &&
-    !!hangoutSession &&
-    hangoutSession.phase !== 'idle' &&
-    hangoutSession.roomSlug === roomSlug;
+  const sessionPhaseHere =
+    roomSlug && hangoutSession && hangoutSession.roomSlug === roomSlug
+      ? hangoutSession.phase
+      : 'idle';
+
+  // "Do NOT offer me the audience affordances" — true from the moment a
+  // session for this room exists, because a Watch button over a call you are
+  // three seconds from joining is the same confusion as one over a call you
+  // are already on.
+  //
+  // `ended` is excluded, and that is a fix rather than a detail: it is the
+  // phase a FAILED call lands in (see activeSessionPhaseFor), and the old
+  // `phase !== 'idle'` test meant a call that never came up — a busy camera,
+  // a denied permission — permanently suppressed the room's Watch invite for
+  // the person it failed for, while somebody else's broadcast ran.
+  const broadcastingHere = sessionPhaseHere !== 'idle' && sessionPhaseHere !== 'ended';
+
+  // "Am I actually ON AIR" — a much stronger claim, and the only one the Go
+  // live control may render as "You are live". Everything between the click
+  // and this is negotiation: WHIP, the room join round-trip, media. The old
+  // boolean flipped the pill to "You are live" the instant a session object
+  // existed, so the honest "Going live…" state lasted about one frame and a
+  // call that then FAILED still read as a live broadcast.
+  const onAirHere = sessionPhaseHere === 'active';
 
   // Watching is the other way into a conversation: near-realtime HLS, which a
   // CDN carries to any audience, instead of a peer connection per head. Only
@@ -732,7 +779,7 @@ export function MessagesPage() {
   // so this must never `?? 0` to satisfy a type. It is spread conditionally at
   // the render sites instead.
   const countedChannel =
-    watching || (GO_LIVE_ENABLED && broadcastingHere) ? watchable.channelArn : null;
+    watching || (GO_LIVE_ENABLED && onAirHere) ? watchable.channelArn : null;
   const { viewerCount } = useLVSViewerCount({
     channelArn: countedChannel,
     baseUrl: LVS_BASE_URL,
@@ -959,25 +1006,129 @@ export function MessagesPage() {
   // the channel's own transcript because that is the surface everyone in the
   // room already reads, and it survives — someone who arrives ten minutes
   // late can still see that a broadcast was started and by whom.
+  // ANNOUNCED WHEN IT IS TRUE, not when it is asked for.
+  //
+  // The announcement used to be posted in the same tick as the click, which
+  // made it a prediction rather than a report — and the transcript is
+  // permanent, so a broadcast that never came up left "🔴 Bob started a
+  // broadcast — press Watch" sitting in the channel forever, pointing at
+  // nothing. Every reader who acted on it got a black stage.
+  //
+  // So it waits for the one condition that makes the sentence true: a channel
+  // that a viewer could actually watch. Announcing at "the call is up" would
+  // still be too early — that is precisely the LVS-down state where there is
+  // no stream to press Watch on.
+  //
+  // Intent is required as well as truth: `pendingAnnounceRef` is set only by a
+  // press. Otherwise joining a room call the ordinary way — which also
+  // publishes a channel — would post a broadcast announcement nobody asked
+  // for, in a room where somebody merely wanted to talk.
   const [goingLive, setGoingLive] = useState(false);
+  const [goLiveError, setGoLiveError] = useState<string | null>(null);
+  const pendingAnnounceRef = useRef<string | null>(null);
+  const goLiveTimer = useRef<number | null>(null);
+
+  const clearGoLiveTimer = useCallback(() => {
+    if (goLiveTimer.current) window.clearTimeout(goLiveTimer.current);
+    goLiveTimer.current = null;
+  }, []);
+  useEffect(() => clearGoLiveTimer, [clearGoLiveTimer]);
+
   const goLive = useCallback(() => {
     if (!hangout || !roomSlug || !activeChannel) return;
+    setGoLiveError(null);
     setGoingLive(true);
+    pendingAnnounceRef.current = roomSlug;
     hangout.joinRoomBySlug(roomSlug);
+    // A refusal is silent HERE: joinRoomBySlug toasts and returns, no session
+    // is ever created, and nothing this page watches changes. Without a
+    // deadline the button says "Going live…" until you navigate away.
+    clearGoLiveTimer();
+    goLiveTimer.current = window.setTimeout(() => {
+      goLiveTimer.current = null;
+      pendingAnnounceRef.current = null;
+      setGoingLive(false);
+      setGoLiveError(
+        'Could not start the broadcast — the room never opened. Check you still have access to it, then try again.',
+      );
+    }, GO_LIVE_TIMEOUT_MS);
+  }, [hangout, roomSlug, activeChannel, clearGoLiveTimer]);
+
+  // The session opened: the deadline above has been met, and from here the
+  // phase is the thing to watch rather than a timer.
+  useEffect(() => {
+    if (!broadcastingHere) return;
+    clearGoLiveTimer();
+    setGoingLive(false);
+  }, [broadcastingHere, clearGoLiveTimer]);
+
+  // The call FAILED. `ended` is the phase a failed session lands in, and it is
+  // the shape a busy camera or a denied permission takes: media never opened,
+  // so there was never anything to broadcast. Said in those terms because
+  // "the call failed" is not actionable and "close whatever is using your
+  // camera" is.
+  const wasInSessionRef = useRef(false);
+  const wasOnAirRef = useRef(false);
+  useEffect(() => {
+    if (sessionPhaseHere === 'ended' && wasInSessionRef.current) {
+      pendingAnnounceRef.current = null;
+      clearGoLiveTimer();
+      setGoingLive(false);
+      // Two different failures wearing the same phase. One never got media at
+      // all — that is the camera/permission one, and the advice is real. The
+      // other was on air and dropped, where telling somebody to close another
+      // app would be a guess at a problem they demonstrably did not have.
+      setGoLiveError(
+        wasOnAirRef.current
+          ? 'The broadcast dropped. Nobody can watch until you go live again.'
+          : 'The call ended before it started. Check no other app is using your camera or microphone, then try again.',
+      );
+    }
+    wasInSessionRef.current = broadcastingHere;
+    if (onAirHere) wasOnAirRef.current = true;
+    else if (sessionPhaseHere === 'idle') wasOnAirRef.current = false;
+  }, [sessionPhaseHere, broadcastingHere, onAirHere, clearGoLiveTimer]);
+
+  // Has the stream actually reached an audience?
+  //
+  // `undefined` until we are on air — before that "no stream" is not news,
+  // it is just early. Once the call is up this is the whole difference
+  // between broadcasting and talking to yourself, and it is the shape an LVS
+  // outage takes: a perfectly good call publishing nothing.
+  const streamReady = onAirHere ? !!watchable.channelArn : undefined;
+
+  // On air with no channel yet — keep asking. `refreshWatchable` otherwise
+  // fires only on a liveness FLIP plus two follow-ups, and a stream that takes
+  // longer than eight seconds to publish (or an LVS that comes back) would
+  // never be noticed by the one person watching for it.
+  useEffect(() => {
+    if (!onAirHere || watchable.channelArn) return;
+    const id = window.setInterval(refreshWatchable, STREAM_POLL_MS);
+    return () => window.clearInterval(id);
+  }, [onAirHere, watchable.channelArn, refreshWatchable]);
+
+  useEffect(() => {
+    if (streamReady !== true) return;
+    const slug = pendingAnnounceRef.current;
+    if (!slug || slug !== roomSlug || !activeChannel) return;
+    pendingAnnounceRef.current = null;
     sendAndRefresh(
       `🔴 ${identity.displayName} started a broadcast in #${channelLabel(activeChannel)} — press Watch to join the audience.`,
       // A plain-text announcement, deliberately: a card kind nothing renders
       // yet would be an invisible message, and the ticker over the stream can
       // only show a sentence. The metadata is there for whatever decides to
       // read it later without changing what the message SAYS today.
-      { kind: 'broadcast', roomSlug },
+      { kind: 'broadcast', roomSlug: slug },
     );
-  }, [hangout, roomSlug, activeChannel, identity.displayName, sendAndRefresh]);
-  // The button stops saying "Going live…" when the session says it is, not on
-  // a timer — a spinner that clears itself has claimed something it did not
-  // check.
-  useEffect(() => { if (broadcastingHere) setGoingLive(false); }, [broadcastingHere]);
-  useEffect(() => { setGoingLive(false); }, [activeChannel]);
+  }, [streamReady, roomSlug, activeChannel, identity.displayName, sendAndRefresh]);
+
+  // Switching conversations abandons an attempt that belonged to the old one.
+  useEffect(() => {
+    setGoingLive(false);
+    setGoLiveError(null);
+    pendingAnnounceRef.current = null;
+    clearGoLiveTimer();
+  }, [activeChannel, clearGoLiveTimer]);
 
   /**
    * Post the chosen document into the open conversation.
@@ -1077,16 +1228,23 @@ export function MessagesPage() {
           />
         ) : activeChannel ? (
           <>
-            {/* Going live on purpose — PROTOTYPE, off unless VITE_GO_LIVE=1.
-                Rooms only: a DM has exactly two parties, so there is no
-                audience larger than the set of speakers to broadcast to.
-                Guarded on the symbol as well as the flag, because the
-                component is newer than the pinned ui-components dist. */}
-            {GO_LIVE_ENABLED && GoLiveButton && roomSlug && (
+            {/* Going live on purpose. Rooms only: a DM has exactly two
+                parties, so there is no audience larger than the set of
+                speakers to broadcast to.
+
+                Gated on `hangout` as well, and not merely because `goLive`
+                would no-op without it: outside the hangout provider there is
+                no way to start a call at all, so the control could only ever
+                be a button that does nothing. */}
+            {GO_LIVE_ENABLED && roomSlug && hangout && (
               <div className="flex items-center gap-2 border-b border-border px-4 py-2">
                 <GoLiveButton
-                  live={broadcastingHere}
-                  starting={goingLive}
+                  // ON AIR, not "a session object exists" — see `onAirHere`.
+                  // The two used to be the same boolean, which is how the pill
+                  // said "You are live" through the whole WHIP negotiation and
+                  // kept saying it after the call failed.
+                  live={onAirHere}
+                  starting={goingLive || (broadcastingHere && !onAirHere)}
                   onGoLive={goLive}
                   // The broadcaster is the one person for whom a measured 0 is
                   // worth the discouragement: it is the difference between
@@ -1094,13 +1252,22 @@ export function MessagesPage() {
                   // means unmeasured and the button renders no figure — the
                   // prop keeps the two apart, so it is passed as-is.
                   viewerCount={viewerCount}
+                  // The difference between being on a call and being watched.
+                  // An LVS that publishes nothing leaves a perfectly healthy
+                  // call with no audience and no way to get one, and this is
+                  // the only surface where anybody would ever find out.
+                  streamReady={streamReady}
+                  // Named, so the social cost of the press is concrete.
+                  channelName={`#${channelLabel(activeChannel)}`}
+                  error={goLiveError}
+                  // Stopping is not ours to offer: the broadcast IS the room
+                  // call, and this page has no handle on it — HangoutDomain
+                  // exposes joins and no way to leave. So the control says
+                  // where the real stop is instead of rendering a dead End
+                  // button beside a live broadcast.
+                  endHint="Hang up in the call window to end the broadcast — that stops it for everyone watching."
                   data-testid="room-go-live"
                 />
-                <span className="text-xs text-text-tertiary">
-                  {broadcastingHere
-                    ? 'Everyone in this channel was told.'
-                    : 'Starts this room and posts it to the channel.'}
-                </span>
               </div>
             )}
             {/* The audience has to be TOLD.
