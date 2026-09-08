@@ -66,6 +66,42 @@ describe('useWatchableStream', () => {
     expect(down.current.startedBy).toBeNull();
   });
 
+  // Sign-in is a state change the hook has to notice. A conversation opened
+  // while auth was still resolving asked with no bearer, gave up, and never
+  // asked again — the Watch button stayed missing until you left the
+  // conversation and came back.
+  it('asks again when the token turns up after the conversation', async () => {
+    const fetchMock = answer({ live: true, channelArn: 'arn:ch-1', startedBy: 'dev-bob' });
+    vi.stubGlobal('fetch', fetchMock);
+    const { result, rerender } = renderHook(
+      ({ tok }: { tok: string | null }) => useWatchableStream(ROOM, tok),
+      { initialProps: { tok: null as string | null } },
+    );
+    // No bearer, no request — and nothing claimed.
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(result.current.channelArn).toBeNull();
+
+    rerender({ tok: 'tok' });
+    await waitFor(() => expect(result.current.channelArn).toBe('arn:ch-1'));
+  });
+
+  // ...and the other half: a routine token ROTATION is not news. The answer
+  // cannot change because the credential was reissued, so re-asking on every
+  // refresh would be a request nobody reads.
+  it('stays quiet when the token merely rotates', async () => {
+    const fetchMock = answer({ live: true, channelArn: 'arn:ch-1' });
+    vi.stubGlobal('fetch', fetchMock);
+    const { result, rerender } = renderHook(
+      ({ tok }: { tok: string }) => useWatchableStream(ROOM, tok),
+      { initialProps: { tok: 'tok-1' } },
+    );
+    await waitFor(() => expect(result.current.channelArn).toBe('arn:ch-1'));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    rerender({ tok: 'tok-2' });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   // Another conversation's broadcaster must never linger under this one — a
   // stale name over a different room's stream is a more confident lie than no
   // name at all.

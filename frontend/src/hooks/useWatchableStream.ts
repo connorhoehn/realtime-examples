@@ -53,6 +53,16 @@ export function useWatchableStream(
   useEffect(() => { idTokenRef.current = idToken; }, [idToken]);
 
   const lobby = lobbyForChannel(channel);
+  // Whether there is a token at all — NOT the token itself.
+  //
+  // The ref keeps a routine token ROTATION from re-asking (the answer cannot
+  // change because your credential was reissued), but it also swallowed the
+  // one transition that matters: sign-in. A conversation opened while auth was
+  // still resolving asked with no bearer, gave up, and — with only
+  // `[lobby, nonce]` to watch — never asked again, so the Watch button stayed
+  // missing until you left the conversation and came back. This re-asks on
+  // absent→present and stays quiet on every refresh after it.
+  const hasToken = !!idToken;
 
   useEffect(() => {
     // Another conversation's stream must never linger under this one — and
@@ -95,7 +105,7 @@ export function useWatchableStream(
       }
     })();
     return () => { cancelled = true; };
-  }, [lobby, nonce]);
+  }, [lobby, nonce, hasToken]);
 
   const refresh = useCallback(() => setNonce((n) => n + 1), []);
   return { channelArn, startedBy, loading, refresh };

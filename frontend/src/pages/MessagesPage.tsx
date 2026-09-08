@@ -26,7 +26,7 @@ import { useNavigate, useSearchParams } from 'react-router';
 import {
   ChatPanel, ConversationRail, QuoteBlock, type ConversationItem,
 } from '@connorhoehn/ui-components';
-import { Button, InviteCandidateList, Modal, ViewportFillRegion } from '@connorhoehn/ui-components';
+import { Banner, Button, InviteCandidateList, Modal, ViewportFillRegion } from '@connorhoehn/ui-components';
 import {
   ALL_CONVERSATION_FEATURES as CONVERSATION_FEATURES,
   callRefFromMetadata,
@@ -47,6 +47,7 @@ import { useAuthedAttachmentSrc } from '../hooks/useAuthedAttachmentSrc';
 import { useWatchableStream } from '../hooks/useWatchableStream';
 import { useLiveLobbies } from '../hooks/useLiveLobbies';
 import { channelForLobby } from '@connorhoehn/realtime-modules/call';
+import { useLVSViewerCount } from '@connorhoehn/realtime-modules/client/video';
 import { useActiveSession } from '../providers/HangoutDomainProvider';
 import { useHangoutDomainOptional } from '../providers/HangoutDomainProvider';
 import { useDocumentsDomainOptional } from '../providers/DocumentsDomainProvider';
@@ -138,6 +139,16 @@ const HISTORY_PAGE = 50;
  * asked.
  */
 const GO_LIVE_ENABLED = import.meta.env.VITE_GO_LIVE === '1';
+
+/**
+ * Where LVS answers.
+ *
+ * Passed explicitly to everything that talks to it — the stage and the viewer
+ * counter both — because this app mounts @connorhoehn/lvs-react's provider,
+ * not realtime-modules' LVSProvider, so the hooks' context fallback resolves
+ * to an empty base URL and they quietly do nothing.
+ */
+const LVS_BASE_URL = import.meta.env.VITE_VIDEO_ENDPOINT || 'http://localhost:3901';
 
 /**
  * Resolved off the namespace rather than named-imported — see the import.
@@ -310,7 +321,12 @@ export function MessagesPage() {
       rows.unshift(toItem(activeChannel, members));
     }
     return rows;
-  }, [conversations, namedChannels, activeChannel, peopleById, unreadByChannel, mentionsByChannel, identity.userId]);
+    // `liveChannels` belongs here and was missing: it is READ above (every row
+    // carries `live`), so without it the rail's Live badge only repainted when
+    // something ELSE about the list changed — a new message, a new unread.
+    // A broadcast starting while you sat on this page lit no badge at all,
+    // which is the one moment the badge exists for.
+  }, [conversations, namedChannels, activeChannel, peopleById, unreadByChannel, mentionsByChannel, identity.userId, liveChannels]);
 
   // Live chat on the selected channel via the app adapter (join +
   // history + reconnect re-join + sender metadata).
@@ -698,6 +714,30 @@ export function MessagesPage() {
   const watchable = useWatchableStream(activeChannel, identity.idToken);
   const [watching, setWatching] = useState(false);
 
+  // How many people are on the other side.
+  //
+  // The one number a broadcast is actually about, and NOTHING in this app was
+  // asking for it: `useLVSViewerCount` shipped in realtime-modules with zero
+  // callers, and StreamStage has taken a `viewerCount` prop the whole time
+  // that nobody ever supplied — so every watch surface showed no audience at
+  // all. LVS answers `GET /api/channels/:arn/viewers`.
+  //
+  // Only while a surface is actually showing it: watching, or broadcasting
+  // with the (flag-gated) Go-live control on screen. A poll per conversation
+  // you merely open is a request nobody reads.
+  //
+  // `null` is NOT zero. The hook returns null for "could not measure" (LVS
+  // has no tracker: 503, or an unknown channel: 404) and a number when
+  // somebody counted, and both the stage and GoLiveButton keep those apart —
+  // so this must never `?? 0` to satisfy a type. It is spread conditionally at
+  // the render sites instead.
+  const countedChannel =
+    watching || (GO_LIVE_ENABLED && broadcastingHere) ? watchable.channelArn : null;
+  const { viewerCount } = useLVSViewerCount({
+    channelArn: countedChannel,
+    baseUrl: LVS_BASE_URL,
+  });
+
   // Who is on the other end of the broadcast.
   //
   // An audio-only stream — which is what a call from a machine with a busy
@@ -728,6 +768,16 @@ export function MessagesPage() {
   }, [watchable.startedBy, peopleById, identity.userId, identity.displayName]);
   // Leaving the conversation must close the viewer with it.
   useEffect(() => { setWatching(false); }, [activeChannel]);
+
+  // A live-now banner you have already read and declined is a nag.
+  //
+  // Keyed on the BROADCAST, not on the conversation: dismissing this one must
+  // not silence the next one, or someone who waves off a demo at 10am is never
+  // told about the all-hands at 11. A channel that has not resolved yet has no
+  // arn to key on, so the pre-broadcast wording gets its own sentinel.
+  const [dismissedBroadcast, setDismissedBroadcast] = useState<string | null>(null);
+  useEffect(() => { setDismissedBroadcast(null); }, [activeChannel]);
+  const broadcastKey = watchable.channelArn ?? 'starting';
 
   // The audience arrives BEFORE the broadcast.
   //
@@ -1038,6 +1088,12 @@ export function MessagesPage() {
                   live={broadcastingHere}
                   starting={goingLive}
                   onGoLive={goLive}
+                  // The broadcaster is the one person for whom a measured 0 is
+                  // worth the discouragement: it is the difference between
+                  // "nobody came" and "the counter is broken". `null` here
+                  // means unmeasured and the button renders no figure — the
+                  // prop keeps the two apart, so it is passed as-is.
+                  viewerCount={viewerCount}
                   data-testid="room-go-live"
                 />
                 <span className="text-xs text-text-tertiary">
@@ -1045,6 +1101,56 @@ export function MessagesPage() {
                     ? 'Everyone in this channel was told.'
                     : 'Starts this room and posts it to the channel.'}
                 </span>
+              </div>
+            )}
+            {/* The audience has to be TOLD.
+                The only other way to discover a broadcast is a bare 👁 glyph
+                in the header, between two other glyphs, with the answer in a
+                tooltip — which is hunting, and only works for someone who
+                already knows the feature exists. This says it in words, where
+                the conversation is, with a labelled button.
+
+                Shown on either signal, because the two resolve independently
+                and whichever arrives first is the honest moment to speak: the
+                room's live flag (rail badge, gateway + 20s poll) or a resolved
+                channel from `by-lobby`. Rooms only and never to the
+                broadcaster — the same rule as the Watch control itself.
+
+                Between the two there is a real gap: a call is up but LVS has
+                not published its channel yet, so there is nothing to watch.
+                That state says so and offers no button, rather than a Watch
+                that opens an empty stage. */}
+            {roomSlug && !broadcastingHere && (watchable.channelArn || activeIsLive)
+              && dismissedBroadcast !== broadcastKey && (
+              <div className="px-4 pt-2">
+                <Banner
+                  variant="info"
+                  title="Live now"
+                  onDismiss={() => setDismissedBroadcast(broadcastKey)}
+                  data-testid="watch-invite"
+                >
+                  {watchable.channelArn ? (
+                    <span className="flex items-center gap-2">
+                      <span className="flex-1">
+                        {/* A name or nothing — never a raw `dev-bob`. See
+                            `broadcaster`. */}
+                        {broadcaster?.name
+                          ? `${broadcaster.name} is broadcasting.`
+                          : 'A broadcast has started here.'}
+                      </span>
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        onClick={() => setWatching(true)}
+                        data-testid="watch-invite-cta"
+                      >
+                        Watch
+                      </Button>
+                    </span>
+                  ) : (
+                    'A call is live here. There is nothing to watch yet.'
+                  )}
+                </Banner>
               </div>
             )}
             <WrappedConversationSurface
@@ -1241,6 +1347,23 @@ export function MessagesPage() {
         // mid-word. Watching is the whole-attention activity this modal exists
         // for; it gets a stage-sized card.
         maxWidth={1100}
+        // Leaving must be a thing you can SEE.
+        //
+        // Modal renders no close control of its own, so the only ways out of a
+        // full-bleed black video stage were Escape and a backdrop click — both
+        // invisible, and the second one unlikely on a card this size. Closing
+        // is what actually stops watching: the Modal unmounts its children, the
+        // stage tears the HLS player down with them, and the viewer count stops
+        // being polled.
+        //
+        // In the footer rather than in the stage's own `controls` slot because
+        // that slot is hidden in exactly the states you most want to leave from
+        // — ended, not-started, error.
+        footer={(
+          <Button variant="secondary" onClick={() => setWatching(false)} data-testid="watch-leave">
+            Leave
+          </Button>
+        )}
       >
         {/* `w-full` fills the card the Modal now sizes, instead of picking a
             viewport width of its own and hoping the two agree. */}
@@ -1257,7 +1380,7 @@ export function MessagesPage() {
             // LVSProvider, and this app mounts @connorhoehn/lvs-react's
             // provider instead. Without it the stage renders "none" — a
             // viewer staring at a placeholder while the stream is live.
-            baseUrl={import.meta.env.VITE_VIDEO_ENDPOINT || 'http://localhost:3901'}
+            baseUrl={LVS_BASE_URL}
             title={conversationName}
             // Who is talking. Only ever a resolved person — see `broadcaster`.
             // Omitted rather than passed as undefined-with-a-key so the
@@ -1266,6 +1389,18 @@ export function MessagesPage() {
             speakerName={broadcaster?.name}
             speakerAvatarUrl={broadcaster?.avatarUrl}
             placeholder="Waiting for the stream…"
+            // "Try again" retried the PLAYLIST, which is the wrong half when
+            // the honest failure is that the broadcast moved or is not up yet:
+            // re-fetching a dead manifest fails the same way forever. This
+            // re-asks platform-api which channel — if any — is live, so the
+            // control recovers the actual state instead of the last one.
+            onRetry={watchable.refresh}
+            // Spread, never `?? 0`: null is "nobody counted" and 0 is a
+            // counted empty house, and the stage renders no badge for the
+            // first and "0 watching" for the second. Collapsing them would
+            // hide exactly the failure worth catching — this count was
+            // structurally absent until now.
+            {...(viewerCount === null ? {} : { viewerCount })}
           />
         </div>
       </Modal>
