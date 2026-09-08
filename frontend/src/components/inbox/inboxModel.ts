@@ -89,6 +89,7 @@
 
 import { formatMentionNames } from '../doc-editor/roomNotice';
 import type { ActivityEvent } from '../../hooks/useActivityBus';
+import { dueDeadlineMs } from '../../lib/dateOnly';
 
 // ---------------------------------------------------------------------------
 // Shared shape
@@ -435,7 +436,12 @@ export function decisionStaleness(
   const expires = decision.expiresAt ? Date.parse(decision.expiresAt) : NaN;
   if (Number.isFinite(expires) && expires <= now) return 'expired';
 
-  const due = decision.dueDate ? Date.parse(decision.dueDate) : NaN;
+  // `dueDeadlineMs`, not `Date.parse`: a bare "2026-08-16" parses as UTC
+  // midnight, which in US/Pacific is 5pm on the 15th — so a plain comparison
+  // called a decision overdue about 31 hours early and `decisionUrgency` then
+  // sorted it to the top of the lane. A due DATE is breached when the day is
+  // out; a due INSTANT is itself. See lib/dateOnly.ts.
+  const due = dueDeadlineMs(decision.dueDate);
   if (!Number.isFinite(due)) return 'none';
   if (due <= now) return 'overdue';
   if (due - now <= DUE_SOON_MS) return 'due-soon';
@@ -498,8 +504,8 @@ export function sortTasks(tasks: readonly InboxTask[]): InboxTask[] {
   return [...tasks].sort((a, b) => {
     const delta = (PRIORITY_WEIGHT[a.priority] ?? 1) - (PRIORITY_WEIGHT[b.priority] ?? 1);
     if (delta !== 0) return delta;
-    const ad = a.dueDate ? Date.parse(a.dueDate) : Number.POSITIVE_INFINITY;
-    const bd = b.dueDate ? Date.parse(b.dueDate) : Number.POSITIVE_INFINITY;
+    const ad = a.dueDate ? dueDeadlineMs(a.dueDate) : Number.POSITIVE_INFINITY;
+    const bd = b.dueDate ? dueDeadlineMs(b.dueDate) : Number.POSITIVE_INFINITY;
     if (ad !== bd) return ad - bd;
     return Date.parse(a.createdAt) - Date.parse(b.createdAt);
   });

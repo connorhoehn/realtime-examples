@@ -7,6 +7,7 @@
 import { useState } from 'react';
 import type { TaskItem } from '../../types/document';
 import type { SectionRendererProps } from '../types';
+import { formatDayShort, isBeforeToday } from '../../lib/dateOnly';
 
 const STATUS_META: Record<TaskItem['status'], { label: string; color: string; bg: string }> = {
   pending: { label: 'Pending', color: '#92400e', bg: '#fef3c7' },
@@ -21,19 +22,11 @@ const PRIORITY_COLORS: Record<TaskItem['priority'], string> = {
   low:    '#94a3b8',
 };
 
-function isOverdue(iso: string): boolean {
-  const d = new Date(iso);
-  if (isNaN(d.getTime())) return false;
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  return d < today;
-}
-
-function formatDate(iso: string): string {
-  const d = new Date(iso);
-  if (isNaN(d.getTime())) return iso;
-  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-}
+// `dueDate` is a bare calendar date, so both of these go through dateOnly —
+// `new Date('2026-08-16')` is UTC midnight, which renders as Aug 15 and reads
+// as overdue a day early for anyone west of Greenwich. See lib/dateOnly.ts.
+const isOverdue = (iso: string): boolean => isBeforeToday(iso);
+const formatDate = (iso: string): string => formatDayShort(iso);
 
 function getInitials(name: string): string {
   return name.split(/\s+/).map(w => w[0] ?? '').join('').toUpperCase().slice(0, 2);

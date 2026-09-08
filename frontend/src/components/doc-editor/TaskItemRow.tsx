@@ -6,6 +6,7 @@ import { useState, useRef, useEffect, useCallback } from 'react';
 import type { TaskItem } from '../../types/document';
 import { DEV_USERS, findUserByName, toAuthSubject } from '../../data/userDirectory';
 import type { DirectoryUser } from '../../data/userDirectory';
+import { formatDayShort, isBeforeToday } from '../../lib/dateOnly';
 
 export interface TaskItemRowProps {
   item: TaskItem;
@@ -37,21 +38,16 @@ const categoryColors: Record<string, string> = {
   continue: '#3b82f6',
 };
 
-/** Format an ISO date string as a short label like "Apr 15". */
-function formatDueDate(iso: string): string {
-  const d = new Date(iso);
-  if (isNaN(d.getTime())) return iso;
-  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-}
+/**
+ * Format a due date as a short label like "Apr 15".
+ *
+ * Via dateOnly, because `dueDate` is a bare calendar date and `new Date()`
+ * would anchor it at UTC midnight — one day early in every western zone.
+ */
+const formatDueDate = (iso: string): string => formatDayShort(iso);
 
-/** Return true if the ISO date is in the past (ignoring time). */
-function isOverdue(iso: string): boolean {
-  const d = new Date(iso);
-  if (isNaN(d.getTime())) return false;
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  return d < today;
-}
+/** True when the due day is already past. A task due *today* is not overdue. */
+const isOverdue = (iso: string): boolean => isBeforeToday(iso);
 
 const rowStyle: React.CSSProperties = {
   display: 'flex',
