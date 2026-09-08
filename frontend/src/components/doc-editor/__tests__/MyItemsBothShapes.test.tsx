@@ -10,6 +10,7 @@
 // id and a canvas has none. This asserts the landmark actually travels.
 
 import { fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import MyMentionsPanel from '../MyMentionsPanel';
 import { scrollToDocumentTarget } from '../canvas/scrollToDocumentTarget';
@@ -47,6 +48,7 @@ describe('MyMentionsPanel navigation', () => {
     const onNavigate = vi.fn();
     render(
       <MyMentionsPanel items={[sectionMention]} onNavigateToSection={onNavigate} onClose={vi.fn()} />,
+      { wrapper: MemoryRouter },
     );
     fireEvent.click(screen.getByText('@you can you look at this'));
     expect(onNavigate).toHaveBeenCalledWith('sec-goals', 'c-legacy');
@@ -56,6 +58,7 @@ describe('MyMentionsPanel navigation', () => {
     const onNavigate = vi.fn();
     render(
       <MyMentionsPanel items={[canvasMention]} onNavigateToSection={onNavigate} onClose={vi.fn()} />,
+      { wrapper: MemoryRouter },
     );
     fireEvent.click(screen.getByText('@you can you look at this'));
     // Without the second argument this call carries no usable landmark at all.
@@ -77,6 +80,7 @@ describe('MyMentionsPanel navigation', () => {
 
     const { rerender } = render(
       <MyMentionsPanel items={[sectionMention]} onNavigateToSection={onNavigate} onClose={vi.fn()} />,
+      { wrapper: MemoryRouter },
     );
     fireEvent.click(screen.getByText('@you can you look at this'));
 

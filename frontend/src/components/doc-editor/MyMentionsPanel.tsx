@@ -3,6 +3,7 @@
 // Slide-out sidebar showing the current user's @mentions and assigned tasks.
 
 import { useState } from 'react';
+import { useNavigate } from 'react-router';
 import type { MyItem, MentionItem, TaskAssignment } from '../../hooks/useMyMentionsAndTasks';
 import { Panel, PanelHeader, PanelBody, Button } from '../ui/Panel';
 import { colors, fontSize } from '../../styles/tokens';
@@ -295,6 +296,7 @@ export default function MyMentionsPanel({
   onClose,
   docked = false,
 }: MyMentionsPanelProps) {
+  const navigate = useNavigate();
   const [filter, setFilter] = useState<FilterTab>('all');
   const [dismissed, setDismissed] = useState<Set<string>>(new Set());
 
@@ -329,11 +331,28 @@ export default function MyMentionsPanel({
         title="My Mentions &amp; Tasks"
         onClose={onClose}
         actions={
-          filtered.length > 0 ? (
-            <Button variant="default" size="sm" onClick={clearAll}>
-              Clear all
+          <>
+            {/*
+              The way out of this document.
+
+              This panel is, by construction, the answer to "what in THIS page
+              concerns me" — it is handed the open document's sections and
+              comments and can see nothing else. That is the right scope for a
+              margin panel and the wrong scope for the question people
+              actually have, which is "what needs me anywhere". Without this
+              link the cross-document inbox is reachable only by typing its
+              URL: the documents sub-nav is owned by AppLayout, so a nav entry
+              has to be added there.
+            */}
+            <Button variant="default" size="sm" onClick={() => navigate('/documents/inbox')}>
+              All my items
             </Button>
-          ) : undefined
+            {filtered.length > 0 ? (
+              <Button variant="default" size="sm" onClick={clearAll}>
+                Clear all
+              </Button>
+            ) : null}
+          </>
         }
       />
 

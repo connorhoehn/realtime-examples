@@ -1,0 +1,552 @@
+// `/documents/inbox` — everything waiting on me, across every document.
+//
+// ===========================================================================
+// Why a route, and not an extension of My Items or a sidebar panel
+// ===========================================================================
+//
+// Three places this could have gone, and two of them are structurally wrong:
+//
+//   My Items (`MyMentionsPanel`) is a margin panel on an OPEN document. It is
+//   handed that document's `sections` and `comments` and can see nothing else.
+//   Making it cross-document would mean the margin of document A listing work
+//   in documents B and C — and, worse, that the only way to discover work in C
+//   is to already have A open. That is the problem, not the fix. It stays what
+//   it is: the answer to "what in THIS page concerns me", and it is the right
+//   answer to that question.
+//
+//   The sidebar ACTIVITY section is a firehose of everything everyone did. It
+//   is glanceable and it is not a queue: nothing in it is addressed to you,
+//   nothing is retired by acting, and it is owned by the layout.
+//
+//   A route is addressable. A room notice can link to it, a person can
+//   bookmark it, and it survives having no document open — which is exactly
+//   the state somebody is in when they sit down and ask "what needs me".
+//
+// The precedent is already in this app and it is close to exact:
+// `/pipelines/approvals` is a cross-pipeline queue of runs blocked on a human,
+// on its own route, with a count badge in the section sub-nav. A document
+// decision blocking a person is the same shape of thing, and it belongs in the
+// same shape of place.
+//
+// ===========================================================================
+// Two lanes because there are two kinds of waiting
+// ===========================================================================
+//
+// DECISIONS lead, because something is stopped behind them and the cost of
+// them sitting here is paid continuously by somebody who is not the reader.
+// TASKS follow, because a task is a commitment whose clock belongs to its own
+// owner. MENTIONS are last: they are FYI with a person attached, not work.
+// The argument in full is in `inboxModel`'s header; the ordering here is that
+// argument made visible.
+//
+// Within decisions, the two askers get different cards on purpose:
+//
+//   An AGENT's question renders as `ConsultCard`, whose copy was written for
+//   exactly this ("agent waiting", "Expired unanswered — the agent stopped
+//   waiting"). It is given no `onAnswer`, so it draws no composer — because
+//   there is no write path from here to a macro in a document body, and a
+//   composer that swallows an answer is worse than no composer. It gets a link
+//   to the callout instead.
+//
+//   A PERSON's request renders with the two verdicts the endpoint actually
+//   accepts, and those verdicts are delivered by a real PATCH. Reusing the
+//   agent card here would be wrong twice over: it would say "agent waiting"
+//   about a colleague, and its free-prose composer does not match a decision
+//   whose answer is one of two named states.
+
+import { useCallback, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router';
+import {
+  Avatar,
+  Banner,
+  Button,
+  Card,
+  Chip,
+  ConsultCard,
+  EmptyState,
+  Inline,
+  InlineAlert,
+  MetaLine,
+  PageHeader,
+  SectionLabel,
+  SegmentedControl,
+  Stack,
+  Textarea,
+} from '@connorhoehn/ui-components';
+
+import {
+  useInboxItems,
+  type MacroCalloutInput,
+  type WriteOutcome,
+} from '../../hooks/useInboxItems';
+import type { ActivityEvent } from '../../hooks/useActivityBus';
+import {
+  ASSIGNEE_KEY_MISMATCH,
+  decisionStaleness,
+  MENTION_HORIZON_NOTE,
+  type DecisionStaleness,
+  type InboxDecision,
+  type InboxMention,
+  type InboxTask,
+} from './inboxModel';
+
+// ---------------------------------------------------------------------------
+// Small shared bits
+// ---------------------------------------------------------------------------
+
+/** A document's name, or an honest placeholder — never a raw uuid at a reader. */
+function docName(title: string): string {
+  return title.trim() || 'a document';
+}
+
+function relativeTime(iso: string): string {
+  const then = Date.parse(iso);
+  if (!Number.isFinite(then) || then <= 0) return '';
+  const seconds = Math.floor((Date.now() - then) / 1000);
+  if (seconds < 60) return 'just now';
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h ago`;
+  return `${Math.floor(hours / 24)}d ago`;
+}
+
+/**
+ * How the clock reads on a decision.
+ *
+ * `overdue` and `expired` deliberately say different things: one means you are
+ * late and the answer is still wanted, the other means nobody is waiting any
+ * more. Collapsing them into one red chip would tell somebody to hurry up
+ * about a question that no longer has an answer worth giving.
+ */
+const STALENESS_CHIP: Record<
+  Exclude<DecisionStaleness, 'none'>,
+  { label: string; tone: 'danger' | 'warning' | 'neutral' }
+> = {
+  overdue: { label: 'overdue', tone: 'danger' },
+  'due-soon': { label: 'due soon', tone: 'warning' },
+  expired: { label: 'expired', tone: 'neutral' },
+};
+
+function StalenessChip({ decision }: { decision: InboxDecision }) {
+  const staleness = decisionStaleness(decision);
+  if (staleness === 'none') return null;
+  const chip = STALENESS_CHIP[staleness];
+  return <Chip tone={chip.tone} size="xs" uppercase>{chip.label}</Chip>;
+}
+
+// ---------------------------------------------------------------------------
+// A person's decision — answerable, right here
+// ---------------------------------------------------------------------------
+
+function PersonDecisionCard({
+  decision,
+  onOpen,
+  onAnswer,
+}: {
+  decision: InboxDecision;
+  onOpen: () => void;
+  onAnswer: (choiceId: string, comment: string) => Promise<WriteOutcome>;
+}) {
+  const [comment, setComment] = useState('');
+  const [busy, setBusy] = useState<string | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+
+  const answer = async (choiceId: string) => {
+    setBusy(choiceId);
+    setFailure(null);
+    const outcome = await onAnswer(choiceId, comment);
+    setBusy(null);
+    // Only a real success clears the card. A failure keeps the typed comment
+    // and says why — the alternative is a button that looks like it worked.
+    if (!outcome.ok) setFailure(outcome.message ?? 'Could not record the answer.');
+  };
+
+  return (
+    <Card padding="md" data-testid={`inbox-decision-${decision.id}`}>
+      <Stack gap="sm">
+        <Inline gap="sm" align="center" wrap>
+          {decision.blocking ? (
+            <Chip tone="warning" size="xs" dot="pulse" uppercase>
+              blocking
+            </Chip>
+          ) : (
+            <Chip tone="neutral" size="xs" uppercase>advisory</Chip>
+          )}
+          <StalenessChip decision={decision} />
+          <Chip tone="neutral" size="xs">{docName(decision.documentTitle)}</Chip>
+        </Inline>
+
+        <p className="m-0 text-[13.5px] font-medium text-text-primary leading-snug">
+          {decision.question}
+        </p>
+
+        <Inline gap="xs" align="center">
+          <Avatar name={decision.askedByName} size={18} />
+          <MetaLine
+            items={[
+              `${decision.askedByName} asked`,
+              relativeTime(decision.createdAt),
+              // Named only when true. "Nothing is blocked" is not worth a line.
+              decision.blocking ? `blocks ${decision.blockingWhat}` : null,
+            ]}
+          />
+        </Inline>
+
+        {failure && <InlineAlert tone="error">{failure}</InlineAlert>}
+
+        <Textarea
+          value={comment}
+          onChange={(e) => setComment(e.target.value)}
+          placeholder="Add a comment (optional)"
+          rows={2}
+          disabled={busy !== null}
+        />
+
+        <Inline gap="sm" align="center" justify="end">
+          <Button variant="ghost" size="sm" onClick={onOpen}>
+            Open document
+          </Button>
+          <span className="flex-1" />
+          {decision.choices.map((choice) => (
+            <Button
+              key={choice.id}
+              size="sm"
+              variant={choice.tone === 'danger' ? 'danger' : choice.tone === 'primary' ? 'primary' : 'secondary'}
+              disabled={busy !== null}
+              onClick={() => void answer(choice.id)}
+            >
+              {busy === choice.id ? 'Sending…' : choice.label}
+            </Button>
+          ))}
+        </Inline>
+      </Stack>
+    </Card>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// An agent's callout — NOT answerable from here, and it says so
+// ---------------------------------------------------------------------------
+
+function AgentDecisionCard({
+  decision,
+  onOpen,
+}: {
+  decision: InboxDecision;
+  onOpen: () => void;
+}) {
+  const staleness = decisionStaleness(decision);
+  return (
+    <Stack gap="xs">
+      <ConsultCard
+        data-testid={`inbox-callout-${decision.id}`}
+        question={decision.question}
+        context={decision.context}
+        origin={[docName(decision.documentTitle)]}
+        askedAt={relativeTime(decision.createdAt)}
+        status={staleness === 'expired' ? 'expired' : 'pending'}
+        // NO `onAnswer`. The callout lives in the document body — a Y.Doc —
+        // and nothing outside an open editor can write one. Passing a handler
+        // here would draw a composer that silently discards the answer while
+        // the agent stays parked. See DECISION_SOURCES['document-macro'].
+      />
+      {/*
+        The link sits BESIDE the card rather than in its `footer` prop,
+        because `ConsultCard` renders `footer` only when the card is not
+        pending or when `onAnswer` was passed — so a pending, unanswerable
+        consult drops it silently. That is backwards for exactly this case:
+        when there is no composer, the link to the source is the ONLY
+        affordance the card has, and it is the one state where the footer
+        must render. Reported upstream; composed around here rather than
+        losing the only way to act on the row.
+      */}
+      <Inline gap="sm" justify="end">
+        <Button variant="secondary" size="sm" onClick={onOpen}>
+          Answer in document
+        </Button>
+      </Inline>
+    </Stack>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Tasks and mentions
+// ---------------------------------------------------------------------------
+
+function TaskCard({
+  task,
+  onOpen,
+  onAck,
+}: {
+  task: InboxTask;
+  onOpen: () => void;
+  onAck: () => Promise<WriteOutcome>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+
+  const ack = async () => {
+    setBusy(true);
+    setFailure(null);
+    const outcome = await onAck();
+    setBusy(false);
+    if (!outcome.ok) setFailure(outcome.message ?? 'Could not acknowledge.');
+  };
+
+  return (
+    <Card padding="md" data-testid={`inbox-task-${task.id}`}>
+      <Stack gap="sm">
+        <Inline gap="sm" align="center" wrap>
+          <Chip tone={task.priority === 'high' ? 'danger' : task.priority === 'low' ? 'neutral' : 'warning'} size="xs" uppercase>
+            {task.priority}
+          </Chip>
+          {task.status === 'acked' && <Chip tone="info" size="xs" uppercase>acked</Chip>}
+          <Chip tone="neutral" size="xs">{docName(task.documentTitle)}</Chip>
+        </Inline>
+
+        <p className="m-0 text-[13.5px] text-text-primary leading-snug">{task.text}</p>
+
+        <MetaLine items={[task.dueDate ? `due ${task.dueDate}` : null, relativeTime(task.createdAt)]} />
+
+        {failure && <InlineAlert tone="error">{failure}</InlineAlert>}
+
+        <Inline gap="sm" align="center" justify="end">
+          <Button variant="ghost" size="sm" onClick={onOpen}>
+            Open document
+          </Button>
+          <span className="flex-1" />
+          {task.status !== 'acked' && (
+            <Button size="sm" disabled={busy} onClick={() => void ack()}>
+              {busy ? 'Saving…' : 'Acknowledge'}
+            </Button>
+          )}
+        </Inline>
+      </Stack>
+    </Card>
+  );
+}
+
+function MentionCard({ mention, onOpen }: { mention: InboxMention; onOpen: () => void }) {
+  return (
+    <Card padding="md" data-testid={`inbox-mention-${mention.id}`}>
+      <Stack gap="sm">
+        <Inline gap="xs" align="center" wrap>
+          <Avatar name={mention.authorName} size={18} />
+          <MetaLine
+            items={[
+              `${mention.authorName} mentioned you`,
+              // A canvas document has no sections, so this is absent on most
+              // pages now — and an empty separator is worse than no field.
+              mention.sectionTitle || null,
+              docName(mention.documentTitle),
+              relativeTime(mention.createdAt),
+            ]}
+          />
+        </Inline>
+        {mention.excerpt && (
+          <p className="m-0 text-[13px] text-text-secondary leading-snug">{mention.excerpt}</p>
+        )}
+        <Inline gap="sm" justify="end">
+          <Button variant="ghost" size="sm" onClick={onOpen}>
+            Open document
+          </Button>
+        </Inline>
+      </Stack>
+    </Card>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Page
+// ---------------------------------------------------------------------------
+
+export interface InboxPageProps {
+  idToken: string | null;
+  userId: string;
+  displayName: string;
+  activityEvents: readonly ActivityEvent[];
+  /** documentId → title, from the CRDT document list. Missing is normal. */
+  documentTitles: Readonly<Record<string, string>>;
+  /**
+   * Agent callouts parsed from document bodies. Nothing supplies these yet —
+   * see `MacroCalloutInput`. They are accepted here so the unanswerable path
+   * is reachable and tested before the producer exists.
+   */
+  macroCallouts?: readonly MacroCalloutInput[];
+}
+
+type Lane = 'all' | 'decisions' | 'tasks' | 'mentions';
+
+export default function InboxPage(props: InboxPageProps) {
+  const navigate = useNavigate();
+  const [lane, setLane] = useState<Lane>('all');
+
+  const inbox = useInboxItems({
+    idToken: props.idToken,
+    userId: props.userId,
+    displayName: props.displayName,
+    activityEvents: props.activityEvents,
+    documentTitles: props.documentTitles,
+    ...(props.macroCallouts ? { macroCallouts: props.macroCallouts } : {}),
+  });
+
+  const { counts } = inbox;
+
+  // No deep link: `scrollToDocumentTarget` only runs inside an open document,
+  // and DocumentEditorPage reads no section/comment search param. Appending
+  // one nothing consumes would be the same class of lie as a dead button —
+  // so this lands on the page and the reader takes it from there.
+  const open = useCallback(
+    (documentId: string) => navigate(`/documents/${documentId}`),
+    [navigate],
+  );
+
+  const laneOptions = useMemo(
+    () => [
+      { label: `All (${counts.total})`, value: 'all' },
+      { label: `Decisions (${counts.decisions})`, value: 'decisions' },
+      { label: `Tasks (${counts.tasks})`, value: 'tasks' },
+      { label: `Mentions (${counts.mentions})`, value: 'mentions' },
+    ],
+    [counts],
+  );
+
+  const showDecisions = lane === 'all' || lane === 'decisions';
+  const showTasks = lane === 'all' || lane === 'tasks';
+  const showMentions = lane === 'all' || lane === 'mentions';
+
+  return (
+    <div className="flex flex-col h-full overflow-hidden" data-testid="inbox-page">
+      <PageHeader
+        title="Inbox"
+        description="Decisions, action items and mentions waiting on you, across every document."
+        badge={
+          counts.blocking > 0 ? (
+            <Chip tone="warning" size="sm" dot="pulse">
+              {counts.blocking} blocking
+            </Chip>
+          ) : undefined
+        }
+        actions={
+          <Button variant="secondary" size="sm" onClick={inbox.refresh} disabled={inbox.loading}>
+            {inbox.loading ? 'Refreshing…' : 'Refresh'}
+          </Button>
+        }
+      />
+
+      <div className="flex-1 overflow-y-auto p-5">
+        <div className="mx-auto w-full max-w-3xl">
+          <Stack gap="lg">
+            {inbox.error && (
+              <Banner variant="error" title="Some of your inbox could not load" layout="stacked">
+                {inbox.error}
+              </Banner>
+            )}
+
+            <SegmentedControl
+              options={laneOptions}
+              value={lane}
+              onChange={(value) => setLane(value as Lane)}
+              size="sm"
+            />
+
+            {/* ---- Decisions ------------------------------------------- */}
+            {showDecisions && (
+              <Stack gap="sm">
+                <SectionLabel>Decisions</SectionLabel>
+                {inbox.decisions.length === 0 ? (
+                  <EmptyState
+                    title="No decisions waiting"
+                    body="Review requests addressed to you appear here, newest blockage first."
+                    testId="inbox-decisions-empty"
+                  />
+                ) : (
+                  inbox.decisions.map((decision) =>
+                    decision.askedBy === 'agent' ? (
+                      <AgentDecisionCard
+                        key={decision.id}
+                        decision={decision}
+                        onOpen={() => open(decision.documentId)}
+                      />
+                    ) : (
+                      <PersonDecisionCard
+                        key={decision.id}
+                        decision={decision}
+                        onOpen={() => open(decision.documentId)}
+                        onAnswer={(choiceId, comment) =>
+                          inbox.answerDecision(decision, choiceId, comment)
+                        }
+                      />
+                    ),
+                  )
+                )}
+              </Stack>
+            )}
+
+            {/* ---- Tasks ----------------------------------------------- */}
+            {showTasks && (
+              <Stack gap="sm">
+                <SectionLabel>Action items</SectionLabel>
+                {/*
+                  The task lane cannot currently report, and saying so is the
+                  whole point. An empty state reading "nothing assigned to you"
+                  over a query that structurally returns nothing is the exact
+                  failure this surface exists to avoid: it teaches the reader
+                  they are clear when nobody knows whether they are.
+                */}
+                {inbox.tasksUnreportable ? (
+                  <InlineAlert tone="warning">
+                    Action items cannot be listed yet — {ASSIGNEE_KEY_MISMATCH} Until items
+                    carry a queryable assignee id, this lane reports nothing rather than
+                    reporting zero.
+                  </InlineAlert>
+                ) : inbox.tasks.length === 0 ? (
+                  <EmptyState
+                    title="Nothing assigned to you"
+                    body="Action items assigned to you across every document appear here."
+                    testId="inbox-tasks-empty"
+                  />
+                ) : (
+                  inbox.tasks.map((task) => (
+                    <TaskCard
+                      key={task.id}
+                      task={task}
+                      onOpen={() => open(task.documentId)}
+                      onAck={() => inbox.ackTask(task)}
+                    />
+                  ))
+                )}
+              </Stack>
+            )}
+
+            {/* ---- Mentions -------------------------------------------- */}
+            {showMentions && (
+              <Stack gap="sm">
+                <SectionLabel>Mentions</SectionLabel>
+                {inbox.mentions.length === 0 ? (
+                  <EmptyState
+                    title="No recent mentions"
+                    body={MENTION_HORIZON_NOTE}
+                    testId="inbox-mentions-empty"
+                  />
+                ) : (
+                  <>
+                    {inbox.mentions.map((mention) => (
+                      <MentionCard
+                        key={mention.id}
+                        mention={mention}
+                        onOpen={() => open(mention.documentId)}
+                      />
+                    ))}
+                    <MetaLine items={[MENTION_HORIZON_NOTE]} />
+                  </>
+                )}
+              </Stack>
+            )}
+          </Stack>
+        </div>
+      </div>
+    </div>
+  );
+}

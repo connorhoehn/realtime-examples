@@ -69,6 +69,7 @@ const SocialTabContent = lazy(() => import('@connorhoehn/ui-components/social').
 const BigBrotherPanel = lazy(() => import('../components/BigBrotherPanel').then(m => ({ default: m.BigBrotherPanel })));
 const DocumentEditorPage = lazy(() => import('../components/doc-editor/DocumentEditorPage'));
 const DocumentListPage = lazy(() => import('../components/doc-editor/DocumentListPage'));
+const InboxPage = lazy(() => import('../components/inbox/InboxPage'));
 // De-forked 2026-09-07: the app carried its own copy of this page only
 // because ui-components/doc-types was not a build entry and had no import
 // path. It is one now (uic 2.184.0), and the library's version is the
@@ -577,6 +578,23 @@ function GatewayDemo({
                   connectionState={connectionState}
                 />
               } />
+              {/* Declared before `/documents/:documentId` for readability only
+                  — the router ranks a static segment above a dynamic one
+                  regardless of order, so `inbox` can never be read as a
+                  document id. */}
+              <Route path="/documents/inbox" element={
+                <ErrorBoundary name="Inbox">
+                  <InboxRoute
+                    idToken={auth.idToken}
+                    userId={clientId ?? 'anonymous'}
+                    displayName={displayName}
+                    activityEvents={activityBus.events}
+                    sendMessage={loggedSendMessage}
+                    onMessage={onMessage}
+                    connectionState={connectionState}
+                  />
+                </ErrorBoundary>
+              } />
               <Route path="/documents/:documentId" element={
                 <ErrorBoundary name="DocumentEditor">
                   <DocumentEditorRoute
@@ -925,6 +943,49 @@ function DocumentListRoute(props: {
       onCreateDocument={createDocument}
       onDeleteDocument={deleteDocument}
       onJumpToUser={(docId: string) => navigate(`/documents/${docId}`)}
+    />
+  );
+}
+
+/**
+ * `/documents/inbox`.
+ *
+ * The one thing this wrapper adds is TITLES. Neither cross-document query the
+ * inbox runs carries a document title — a review request knows only its
+ * `documentId`, and an assigned item only its partition key — and there is no
+ * HTTP document endpoint to resolve them with: the document list is a CRDT
+ * WebSocket action. So the list is subscribed here and passed down as a
+ * lookup. A title that has not arrived is not a reason to hide a row; the page
+ * says "a document" until it has one.
+ */
+function InboxRoute(props: {
+  idToken: string | null;
+  userId: string;
+  displayName: string;
+  activityEvents: import('../hooks/useActivityBus').ActivityEvent[];
+  sendMessage: (msg: Record<string, unknown>) => void;
+  onMessage: (handler: (msg: GatewayMessage) => void) => () => void;
+  connectionState: ConnectionState;
+}) {
+  const { documents } = useDocuments({
+    sendMessage: props.sendMessage,
+    onMessage: props.onMessage,
+    connectionState: props.connectionState,
+  });
+
+  const documentTitles = useMemo(() => {
+    const titles: Record<string, string> = {};
+    for (const doc of documents) titles[doc.id] = doc.title;
+    return titles;
+  }, [documents]);
+
+  return (
+    <InboxPage
+      idToken={props.idToken}
+      userId={props.userId}
+      displayName={props.displayName}
+      activityEvents={props.activityEvents}
+      documentTitles={documentTitles}
     />
   );
 }
