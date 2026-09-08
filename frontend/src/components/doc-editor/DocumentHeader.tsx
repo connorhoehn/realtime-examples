@@ -192,9 +192,21 @@ const TITLE_INPUT_CLASS =
 /** Muted one-liners sitting beside the title (auto-save note, last-edited). */
 const HEADER_NOTE_CLASS = 'text-[11px] text-text-tertiary';
 
+// `overflow-hidden` here used to be a silent amputation. The extras group is
+// one item per conversation you belong to, so on an account with a dozen rooms
+// the menu measured 989px inside a 932px viewport -- and everything below the
+// fold (Print, all three Exports, Clear Document) was unreachable, with no
+// scrollbar to hint that it existed. The menu is now bounded by the viewport
+// and scrolls; the extras group additionally gets its own scroll region below,
+// so the fixed actions stay pinned rather than scrolling away behind a long
+// room list.
 const DROPDOWN_CLASS =
-  'absolute right-0 top-full z-50 mt-1 min-w-[160px] overflow-hidden rounded-[6px] ' +
+  'absolute right-0 top-full z-50 mt-1 min-w-[160px] uic-menu-scroll rounded-[6px] ' +
   'border border-border bg-surface text-text-primary shadow-[0_4px_12px_rgba(0,0,0,0.1)]';
+
+// Past this many extras the group scrolls in place (`uic-menu-group-scroll`).
+// Six is what fits without pushing the export rows off a 900px-tall window.
+const EXTRAS_SCROLL_THRESHOLD = 6;
 
 const DROPDOWN_ITEM_CLASS =
   'block w-full cursor-pointer border-none bg-transparent px-3.5 py-2 text-left ' +
@@ -740,17 +752,28 @@ export default function DocumentHeader({
                     Past Calls ({pastCallsCount})
                   </button>
                 )}
-                {extraMenuItems?.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    data-testid={`document-header-menu-${item.id}`}
-                    className={DROPDOWN_ITEM_CLASS}
-                    onClick={() => { item.onSelect(); setShowMore(false); }}
+                {extraMenuItems && extraMenuItems.length > 0 && (
+                  <div
+                    data-testid="document-header-menu-extras"
+                    className={
+                      extraMenuItems.length > EXTRAS_SCROLL_THRESHOLD
+                        ? 'uic-menu-group-scroll'
+                        : undefined
+                    }
                   >
-                    {item.label}
-                  </button>
-                ))}
+                    {extraMenuItems.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        data-testid={`document-header-menu-${item.id}`}
+                        className={DROPDOWN_ITEM_CLASS}
+                        onClick={() => { item.onSelect(); setShowMore(false); }}
+                      >
+                        {item.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <div className={DROPDOWN_SEPARATOR_CLASS} />
                 {/* Print is not an export and does not sit in the export group.
                     It writes no file — it hands the page to the browser's own
