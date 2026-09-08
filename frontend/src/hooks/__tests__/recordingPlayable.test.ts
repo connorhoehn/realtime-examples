@@ -13,7 +13,7 @@
  * the detail view resolves the true state on selection anyway.
  */
 import { describe, expect, it } from 'vitest';
-import { isRecordingPlayable, lobbyForChannel } from '../useChannelRecordings';
+import { isRecordingPlayable, lobbyForChannel, dedupeRecordings } from '../useChannelRecordings';
 
 describe('isRecordingPlayable', () => {
   it('opens a composed recording', () => {
@@ -56,5 +56,46 @@ describe('lobbyForChannel', () => {
   it('gives a channel with no lobby of its own nothing', () => {
     expect(lobbyForChannel('general')).toBeNull();
     expect(lobbyForChannel(null)).toBeNull();
+  });
+});
+
+
+// --------------------------------------------------------------------
+// `/api/recordings` has returned one call twice. The server keyed its
+// fan-out index on `${startedAt}#${recordingId}` while synthesizing
+// `startedAt` from its own clock, so a redelivered webhook opened a second
+// row 30ms from the first — eight rows, seven recordings, all of them one
+// person's. Fixed upstream; the list keeps its own guard because a call
+// rendered twice is a bug the reader sees directly.
+// --------------------------------------------------------------------
+describe('dedupeRecordings', () => {
+  it('renders one row for a recording the API returned twice', () => {
+    const out = dedupeRecordings([
+      { recordingId: 'rec-a', startedAt: '2026-09-07T10:30:33.787Z' },
+      { recordingId: 'rec-a', startedAt: '2026-09-07T10:30:33.757Z' },
+      { recordingId: 'rec-b', startedAt: '2026-09-07T10:03:09.650Z' },
+    ]);
+    expect(out.map((r) => r.recordingId)).toEqual(['rec-a', 'rec-b']);
+  });
+
+  it('keeps the first copy — the API returns newest-first', () => {
+    const out = dedupeRecordings([
+      { recordingId: 'rec-a', startedAt: '2026-09-07T10:30:33.787Z' },
+      { recordingId: 'rec-a', startedAt: '2026-09-07T10:30:33.757Z' },
+    ]);
+    expect(out).toHaveLength(1);
+    expect(out[0].startedAt).toBe('2026-09-07T10:30:33.787Z');
+  });
+
+  it('preserves order and content when there is nothing to collapse', () => {
+    const rows = [
+      { recordingId: 'a', durationMs: 1 },
+      { recordingId: 'b', durationMs: 2 },
+    ];
+    expect(dedupeRecordings(rows)).toEqual(rows);
+  });
+
+  it('handles an empty list', () => {
+    expect(dedupeRecordings([])).toEqual([]);
   });
 });

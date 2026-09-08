@@ -27,7 +27,8 @@ import {
   ChatPanel, ConversationRail, QuoteBlock, type ConversationItem,
 } from '@connorhoehn/ui-components';
 import {
-  Banner, Button, GoLiveButton, InviteCandidateList, Modal, ViewportFillRegion,
+  Banner, Button, GoLiveButton, HangoutPreJoinShell, InviteCandidateList, Modal,
+  ViewportFillRegion,
 } from '@connorhoehn/ui-components';
 import {
   ALL_CONVERSATION_FEATURES as CONVERSATION_FEATURES,
@@ -47,6 +48,7 @@ import {
 import { useChannelRecordings } from '../hooks/useChannelRecordings';
 import { useAuthedAttachmentSrc } from '../hooks/useAuthedAttachmentSrc';
 import { useWatchableStream } from '../hooks/useWatchableStream';
+import { usePreJoinCamera } from '../hooks/usePreJoinCamera';
 import { useLiveLobbies } from '../hooks/useLiveLobbies';
 import { channelForLobby } from '@connorhoehn/realtime-modules/call';
 import { useLVSViewerCount } from '@connorhoehn/realtime-modules/client/video';
@@ -97,6 +99,7 @@ declare module '@connorhoehn/ui-components' {
     channelName?: string;
     error?: string | null;
     endHint?: string;
+    connection?: 'online' | 'unstable' | 'offline';
   }
 }
 
@@ -1048,7 +1051,30 @@ export function MessagesPage() {
   }, []);
   useEffect(() => clearGoLiveTimer, [clearGoLiveTimer]);
 
-  const goLive = useCallback(() => {
+  // ── The green room ───────────────────────────────────────────────────
+  //
+  // Going live used to be ONE unconfirmed click. Verified 2026-09-08 by
+  // driving a real broadcast: `room-go-live` → 0 dialogs, 0 preview elements,
+  // 0 <video> tags; 2.6s later the pill said live, and ~4s after that the page
+  // auto-posted "🔴 Hank Anderson started a broadcast in #… — press Watch" to
+  // the channel. The first time anyone saw themselves was in front of an
+  // audience, and there was no way to check a mic, pick a camera, or back out.
+  //
+  // Every product that broadcasts to strangers has a pre-flight, and this
+  // codebase already HAD one: `HangoutPreJoinShell` — self-view, mic/cam
+  // toggles, a permission-fallback card, tests and stories — wired into
+  // `/hangout-direct/:arn`, a route nothing links to. So this is not a new
+  // screen; it is the existing one moved in front of the door it belongs to.
+  //
+  // It gates only the PRESS. Nothing downstream changes: `onJoin` runs exactly
+  // the body that used to run on click, so the room join, the timeout and the
+  // announcement are untouched.
+  const [preflight, setPreflight] = useState(false);
+  // `active`-gated, so the camera is acquired when the green room opens and
+  // every track is stopped when it closes — the LED goes out on Cancel.
+  const preflightCam = usePreJoinCamera(preflight);
+
+  const startBroadcast = useCallback(() => {
     if (!hangout || !roomSlug || !activeChannel) return;
     setGoLiveError(null);
     setGoingLive(true);
@@ -1067,6 +1093,19 @@ export function MessagesPage() {
       );
     }, GO_LIVE_TIMEOUT_MS);
   }, [hangout, roomSlug, activeChannel, clearGoLiveTimer]);
+
+  // What the button now does: open the green room. Nothing is published and
+  // nothing is announced until the person presses Go live inside it.
+  const goLive = useCallback(() => {
+    if (!hangout || !roomSlug || !activeChannel) return;
+    setGoLiveError(null);
+    setPreflight(true);
+  }, [hangout, roomSlug, activeChannel]);
+
+  const confirmGoLive = useCallback(() => {
+    setPreflight(false);
+    startBroadcast();
+  }, [startBroadcast]);
 
   // The session opened: the deadline above has been met, and from here the
   // phase is the thing to watch rather than a timer.
@@ -1324,6 +1363,29 @@ export function MessagesPage() {
                   // call with no audience and no way to get one, and this is
                   // the only surface where anybody would ever find out.
                   streamReady={streamReady}
+                  // Whether the claim can still be true. `streamReady` latches
+                  // — it is derived from `watchable.channelArn`, which stops
+                  // being re-asked the moment it is truthy (see the poll
+                  // below) — so it catches a broadcast that never published
+                  // and is silent about one that stops halfway.
+                  //
+                  // Verified 2026-09-08 by taking the broadcaster's context
+                  // offline mid-broadcast: this pill read "You are live · 1
+                  // watching" for the full 30s, while the audience was already
+                  // being shown "The stream has stopped responding." The
+                  // broadcaster's own preview keeps playing from their own
+                  // camera, so nothing on their screen contradicted it.
+                  //
+                  // The gateway's connection state is the cheap honest signal
+                  // the page already holds. It is not proof the MEDIA stopped
+                  // — the WHIP transport is separate — but a broadcaster whose
+                  // socket is down cannot be confident of an audience, and
+                  // that doubt is the thing worth surfacing.
+                  connection={
+                    connectionState === 'connected' ? 'online'
+                      : connectionState === 'disconnected' ? 'offline'
+                        : 'unstable'
+                  }
                   // Named, so the social cost of the press is concrete.
                   channelName={`#${channelLabel(activeChannel)}`}
                   // What the press will actually do — an audio-only room, and
@@ -1677,6 +1739,52 @@ export function MessagesPage() {
           grouped
           resetKey={pickerOpen}
           data-testid="dm-people-picker"
+        />
+      </Modal>
+
+      {/* The green room. Nothing has been published and nobody has been told
+          at this point — Cancel leaves no trace, which is the whole property
+          the one-click press did not have. */}
+      <Modal
+        open={preflight}
+        onClose={() => setPreflight(false)}
+        // The shell names the channel twice already (its header and its right
+        // rail); a third naming in the modal title is noise. This says what
+        // the screen is FOR instead.
+        title="Before you go live"
+        data-testid="go-live-prejoin"
+      >
+        <HangoutPreJoinShell
+          channelName={`#${activeChannel ? channelLabel(activeChannel) : ''}`}
+          localIdentity={{
+            displayName: identity.displayName,
+            avatarSrc: peopleById.get(identity.userId)?.avatarUrl,
+          }}
+          previewStream={preflightCam.stream}
+          permission={preflightCam.permission}
+          permissionMessage={preflightCam.errorMessage}
+          audioEnabled={preflightCam.audioEnabled}
+          videoEnabled={preflightCam.videoEnabled}
+          onToggleAudio={preflightCam.toggleAudio}
+          onToggleVideo={preflightCam.toggleVideo}
+          onRetryPermission={preflightCam.retry}
+          // Named for what the press does, not for joining a call — this is
+          // the last moment before an audience, and "Join now" hides that.
+          joinLabel="Go live"
+          // The shell defaults to disabling Join until the CAMERA is granted,
+          // which is right for a video hangout and wrong here: these rooms can
+          // be audio-only, a broadcaster may have no camera at all, and an
+          // audio broadcast is a real broadcast. Refusing to go live over a
+          // missing camera would be a worse control than the unconfirmed click
+          // this replaces. The pre-flight is here to let someone CHECK, not to
+          // hold the door shut — the permission card still says what is wrong.
+          joinDisabled={false}
+          // The audience, and the message, said once more where the decision
+          // is actually made.
+          subtitleOverride={`Everyone in #${activeChannel ? channelLabel(activeChannel) : ''} will be told, and can watch.`}
+          onJoin={confirmGoLive}
+          onCancel={() => setPreflight(false)}
+          data-testid="go-live-prejoin-shell"
         />
       </Modal>
 

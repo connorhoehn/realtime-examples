@@ -169,6 +169,20 @@ const renderAt = (path: string) =>
     </MemoryRouter>,
   );
 
+/**
+ * Press Go live — which is now TWO deliberate acts, not one.
+ *
+ * The control opens a green room (self-view, mic/cam pre-flight) and nothing
+ * is published or announced until the person confirms inside it. These tests
+ * are about what happens once the decision is made, so they make it; the
+ * property that the FIRST press does nothing on its own is asserted on its
+ * own, below.
+ */
+const pressGoLive = async () => {
+  fireEvent.click(await screen.findByTestId('room-go-live'));
+  fireEvent.click(await screen.findByTestId('prejoin-join-button'));
+};
+
 describe('discovering a broadcast', () => {
   it('says a room is live, names who is broadcasting, and offers Watch', async () => {
     watchable = { channelArn: 'arn:ch-1', startedBy: 'dev-frank', verified: true, loading: false, refresh: vi.fn() };
@@ -342,8 +356,46 @@ describe('starting a broadcast', () => {
 
   it('joins the room call on press', async () => {
     renderAt('/social/chat?channel=room:demo');
-    fireEvent.click(await screen.findByTestId('room-go-live'));
+    await pressGoLive();
     expect(joinRoomBySlug).toHaveBeenCalledWith('demo');
+  });
+
+  // The press used to be the whole decision: one click took you from a resting
+  // button to a camera, a publish and a public "🔴 … started a broadcast" in
+  // the channel, with no way to see yourself first and nothing to back out of.
+  // Verified in the browser 2026-09-08: 0 dialogs and 0 <video> elements after
+  // the click. The green room makes the press reversible — and the property
+  // worth pinning is that opening it COMMITS NOTHING.
+  it('opens a green room and broadcasts nothing until it is confirmed', async () => {
+    renderAt('/social/chat?channel=room:demo');
+    fireEvent.click(await screen.findByTestId('room-go-live'));
+
+    expect(await screen.findByTestId('go-live-prejoin-shell')).toBeInTheDocument();
+    expect(joinRoomBySlug).not.toHaveBeenCalled();
+    expect(chatSend).not.toHaveBeenCalled();
+  });
+
+  it('leaves no trace when the green room is dismissed', async () => {
+    renderAt('/social/chat?channel=room:demo');
+    fireEvent.click(await screen.findByTestId('room-go-live'));
+    await screen.findByTestId('go-live-prejoin-shell');
+
+    fireEvent.click(screen.getByRole('button', { name: /back to rooms/i }));
+
+    await waitFor(() => expect(screen.queryByTestId('go-live-prejoin-shell')).toBeNull());
+    expect(joinRoomBySlug).not.toHaveBeenCalled();
+    expect(chatSend).not.toHaveBeenCalled();
+    // And the control is offered again, rather than stuck mid-press.
+    expect(screen.getByTestId('room-go-live')).toHaveAttribute('data-live', 'false');
+  });
+
+  // A room may be audio-only, and a laptop may have no camera at all. Gating
+  // the press on camera permission — which is the shell's own default — would
+  // be a worse control than the unconfirmed click it replaces.
+  it('lets an audio broadcaster go live without a camera', async () => {
+    renderAt('/social/chat?channel=room:demo');
+    fireEvent.click(await screen.findByTestId('room-go-live'));
+    expect(await screen.findByTestId('prejoin-join-button')).not.toBeDisabled();
   });
 
   // The gap between the click and being watchable is seconds of WHIP
@@ -352,7 +404,7 @@ describe('starting a broadcast', () => {
   // the pill claimed an audience that could not yet reach it.
   it('is not live while the call is still connecting', async () => {
     const { rerender } = renderAt('/social/chat?channel=room:demo');
-    fireEvent.click(await screen.findByTestId('room-go-live'));
+    await pressGoLive();
 
     live('demo', 'connecting');
     rerender(
@@ -388,7 +440,7 @@ describe('announcing a broadcast', () => {
   // a black stage for everyone who believed it.
   it('says nothing until there is something to watch', async () => {
     const { rerender } = renderAt('/social/chat?channel=room:demo');
-    fireEvent.click(await screen.findByTestId('room-go-live'));
+    await pressGoLive();
     expect(chatSend).not.toHaveBeenCalled();
 
     // The call is up — and that is still not enough. This is exactly the
@@ -434,7 +486,7 @@ describe('a broadcast that fails', () => {
   // spinner it replaced never came back.
   it('does not report a failed call as a live broadcast', async () => {
     const { rerender } = renderAt('/social/chat?channel=room:demo');
-    fireEvent.click(await screen.findByTestId('room-go-live'));
+    await pressGoLive();
 
     live('demo', 'connecting');
     rerender(
@@ -567,7 +619,7 @@ describe('announcing across a reconnect', () => {
   it('holds the announcement while the socket is down and posts it on reconnect', async () => {
     const path = '/social/chat?channel=room:demo';
     const { rerender } = renderAt(path);
-    fireEvent.click(await screen.findByTestId('room-go-live'));
+    await pressGoLive();
 
     // The stream comes up during the outage — the one window where the old
     // code spent the intent on a send that went nowhere.
@@ -586,7 +638,7 @@ describe('announcing across a reconnect', () => {
   it('still posts exactly once when the socket never drops', async () => {
     const path = '/social/chat?channel=room:demo';
     const { rerender } = renderAt(path);
-    fireEvent.click(await screen.findByTestId('room-go-live'));
+    await pressGoLive();
 
     live('demo', 'active');
     watchable = { channelArn: 'arn:ch-1', startedBy: 'dev-bob', verified: true, loading: false, refresh: vi.fn() };

@@ -52,6 +52,42 @@ interface RecordingSummary {
    *  whole point — without it the UI fell back to splitting raw userIds
    *  out of the `dm:` lobby string and rendered "dev-e2e-bob-uo0cpk". */
   participants?: Array<{ userId: string; displayName?: string }>;
+  /** LVS's own word for what happened to this recording's media. Both list
+   *  endpoints project it now; before that it never left the server, which
+   *  is why the row badge below could not fire. */
+  composeStatus?: 'queued' | 'running' | 'ok' | 'degraded' | 'failed' | 'skipped';
+}
+
+/**
+ * LVS's six compose states, in the three a reader actually needs.
+ *
+ * `degraded` is READY, not failed. The grade came from comparing output
+ * length against wall-clock while the windowed pipeline deliberately drops
+ * dead air, so every call somebody left early got marked down — the file
+ * exists and plays. Rendering it red would retire a pile of perfectly good
+ * recordings on a technicality.
+ *
+ * `skipped` sits with `failed`, not with `processing`: both mean there will
+ * never be anything to play, and the difference between "compose failed" and
+ * "compose never ran" is an operator's question, not a viewer's.
+ *
+ * An ABSENT status is `ready` — the same tolerance `isRecordingPlayable`
+ * applies, and for the same reason: rows predating the field are real
+ * recordings, and hiding a working one behind a badge is the worse error.
+ */
+function rowStatus(
+  composeStatus?: RecordingSummary['composeStatus'],
+): 'ready' | 'processing' | 'failed' {
+  switch (composeStatus) {
+    case 'queued':
+    case 'running':
+      return 'processing';
+    case 'failed':
+    case 'skipped':
+      return 'failed';
+    default:
+      return 'ready';
+  }
 }
 
 /** One row's people, as `{ id, name }`, names preferred over raw ids. */
@@ -470,6 +506,11 @@ export function RecordingsPage() {
       label: labelFor(r),
       thumbnailUrl: resolveThumbUrl(r.thumbnailUrl),
       participantCount: r.participantCount,
+      // RecordingRow has rendered a Processing / Failed badge off this prop
+      // the whole time. It was dead code, because the API never sent a
+      // compose status and nothing here passed one — so a recording whose
+      // ffmpeg job failed looked exactly like one that plays.
+      status: rowStatus(r.composeStatus),
     }));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ordered]);

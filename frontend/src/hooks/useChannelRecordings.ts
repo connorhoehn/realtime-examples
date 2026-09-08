@@ -31,6 +31,37 @@ export interface ChannelRecording {
 }
 
 /**
+ * One row per recording.
+ *
+ * `/api/recordings` has returned the same call twice: the server's fan-out
+ * index keys on `${startedAt}#${recordingId}`, `startedAt` used to be
+ * synthesized from the receiver's own clock, and a redelivered webhook
+ * therefore wrote a SECOND row 30ms away from the first. Observed live:
+ * eight rows, seven recordings, `…10-30-33-757Z-4b2365cf` listed twice with
+ * every other field identical.
+ *
+ * The cause is fixed server-side — LVS sends the real `startedAt` now, the
+ * write path evicts its own stale keys, and the query dedupes. This stays
+ * anyway. Rendering one call as two is a bug the user sees directly, the
+ * check is O(n) over at most fifty rows, and a list is the wrong place to
+ * find out that an upstream invariant slipped.
+ *
+ * First occurrence wins: the API returns newest-first, and among rows that
+ * differ only in a synthesized timestamp the newest is the most recently
+ * written.
+ */
+export function dedupeRecordings(rows: ChannelRecording[]): ChannelRecording[] {
+  const seen = new Set<string>();
+  const out: ChannelRecording[] = [];
+  for (const r of rows) {
+    if (seen.has(r.recordingId)) continue;
+    seen.add(r.recordingId);
+    out.push(r);
+  }
+  return out;
+}
+
+/**
  * Can this row be opened?
  *
  * NOT `!!composedUrl`, which is what this used to ask: platform-api never
@@ -98,7 +129,7 @@ export function useChannelRecordings(
         const body = (await res.json()) as { items?: Array<Record<string, unknown>> };
         if (cancelled) return;
         setRecordings(
-          (body.items ?? []).map((r) => ({
+          dedupeRecordings((body.items ?? []).map((r) => ({
             recordingId: String(r.recordingId ?? ''),
             startedAt: typeof r.startedAt === 'string' ? r.startedAt : undefined,
             durationMs: typeof r.durationMs === 'number' ? r.durationMs : undefined,
@@ -115,7 +146,7 @@ export function useChannelRecordings(
                 ? (r.composeStatus as RecordingComposeStatus)
                 : undefined,
             ),
-          })).filter((r) => r.recordingId),
+          })).filter((r) => r.recordingId)),
         );
       } catch {
         /* transient — an empty tab beats a broken page */
