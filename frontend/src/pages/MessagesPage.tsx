@@ -1119,7 +1119,19 @@ export function MessagesPage() {
                 Between the two there is a real gap: a call is up but LVS has
                 not published its channel yet, so there is nothing to watch.
                 That state says so and offers no button, rather than a Watch
-                that opens an empty stage. */}
+                that opens an empty stage.
+
+                There is a third state, and it is the one that actually bit.
+                `by-lobby` asks the SFU whether the channel is publishing, and
+                when LVS cannot be reached it falls back to the session's
+                participant list rather than calling the room dead. That list
+                leaks — a room call joins twice and hangs up once — so while
+                LVS is down, EVERY room that has ever hosted a call answers
+                "live" with a channel. Observed 2026-09-07 with LVS five hours
+                into a closed Redis client: this banner promised a broadcast
+                and Watch opened a black stage. `watchable.verified` says which
+                answer this is, and an unverified one is offered rather than
+                promised. */}
             {roomSlug && !broadcastingHere && (watchable.channelArn || activeIsLive)
               && dismissedBroadcast !== broadcastKey && (
               <div className="px-4 pt-2">
@@ -1133,18 +1145,23 @@ export function MessagesPage() {
                     <span className="flex items-center gap-2">
                       <span className="flex-1">
                         {/* A name or nothing — never a raw `dev-bob`. See
-                            `broadcaster`. */}
-                        {broadcaster?.name
-                          ? `${broadcaster.name} is broadcasting.`
-                          : 'A broadcast has started here.'}
+                            `broadcaster`. Unverified drops the name too: the
+                            roster's word that a session exists is not evidence
+                            that this person is on air right now. */}
+                        {watchable.verified
+                          ? broadcaster?.name
+                            ? `${broadcaster.name} is broadcasting.`
+                            : 'A broadcast has started here.'
+                          : 'There may be a broadcast here — we could not reach the stream to check.'}
                       </span>
                       <Button
                         size="sm"
                         variant="primary"
                         onClick={() => setWatching(true)}
                         data-testid="watch-invite-cta"
+                        data-verified={watchable.verified ? 'true' : 'false'}
                       >
-                        Watch
+                        {watchable.verified ? 'Watch' : 'Try watching'}
                       </Button>
                     </span>
                   ) : (

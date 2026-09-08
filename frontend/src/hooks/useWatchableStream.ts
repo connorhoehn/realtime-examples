@@ -35,6 +35,24 @@ export interface WatchableStream {
    * whose broadcast they have arrived at, or that they arrived at one at all.
    */
   startedBy: string | null;
+  /**
+   * Did the SFU actually confirm this broadcast, or is it the roster's word?
+   *
+   * platform-api asks LVS whether the channel is publishing. When LVS cannot
+   * be reached it does not call the room dead — that would hide a running
+   * broadcast — it falls back to the session's participant list. But that list
+   * leaks: a room call joins twice and hangs up once, so the count never
+   * reaches zero, and while LVS is down EVERY room that ever hosted a call
+   * answers "live".
+   *
+   * Observed 2026-09-07: LVS had been up five hours with a closed Redis client
+   * and was 500ing everything, and a room with nothing running showed a "Live
+   * now" banner whose Watch button opened a black stage.
+   *
+   * `false` means "probably, but nobody could check". Offer it, but do not
+   * promise it.
+   */
+  verified: boolean;
   /** True while resolving — distinct from "nothing is live". */
   loading: boolean;
   /** Re-ask. A broadcast that starts after the page loaded is the normal case. */
@@ -47,6 +65,7 @@ export function useWatchableStream(
 ): WatchableStream {
   const [channelArn, setChannelArn] = useState<string | null>(null);
   const [startedBy, setStartedBy] = useState<string | null>(null);
+  const [verified, setVerified] = useState(false);
   const [loading, setLoading] = useState(false);
   const [nonce, setNonce] = useState(0);
   const idTokenRef = useRef(idToken);
@@ -83,15 +102,21 @@ export function useWatchableStream(
         if (cancelled) return;
         // Still tolerant of a non-2xx: an older platform-api answers 404 here,
         // and either way "cannot watch" is the safe reading.
-        if (!res.ok) { setChannelArn(null); setStartedBy(null); return; }
+        if (!res.ok) { setChannelArn(null); setStartedBy(null); setVerified(false); return; }
         const body = (await res.json()) as {
           live?: boolean;
+          verified?: boolean;
           channelArn?: string | null;
           startedBy?: string | null;
         };
         if (cancelled) return;
         const live = body.live !== false;
         setChannelArn(live ? (body.channelArn ?? null) : null);
+        // Absent means an older platform-api that does not report this. Read
+        // that as unverified rather than verified: the whole point of the flag
+        // is not to promise more than was checked, and a deployment that
+        // predates it checked no more than the ones that do.
+        setVerified(live && body.verified === true);
         // Tied to the same liveness verdict as the channel: a `startedBy` from
         // a session the route has just disbelieved names the person who
         // started something that is over.
@@ -99,7 +124,7 @@ export function useWatchableStream(
       } catch {
         // Offline or the service is down — "cannot watch" is the safe answer,
         // and the caller shows no affordance rather than a broken one.
-        if (!cancelled) { setChannelArn(null); setStartedBy(null); }
+        if (!cancelled) { setChannelArn(null); setStartedBy(null); setVerified(false); }
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -108,5 +133,5 @@ export function useWatchableStream(
   }, [lobby, nonce, hasToken]);
 
   const refresh = useCallback(() => setNonce((n) => n + 1), []);
-  return { channelArn, startedBy, loading, refresh };
+  return { channelArn, startedBy, verified, loading, refresh };
 }

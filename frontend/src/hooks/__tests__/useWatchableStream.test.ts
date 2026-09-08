@@ -119,3 +119,48 @@ describe('useWatchableStream', () => {
     expect(result.current.channelArn).toBeNull();
   });
 });
+
+// ---------------------------------------------------------------------------
+// verified — did the SFU actually confirm this, or is it the roster's word?
+// ---------------------------------------------------------------------------
+//
+// platform-api asks LVS whether the channel is publishing. When LVS cannot be
+// reached it does not call the room dead (that would hide a running broadcast)
+// — it falls back to the session's participant list. But that list leaks: a
+// room call joins twice and hangs up once, so the count never reaches zero,
+// and while LVS is down EVERY room that ever hosted a call answers "live".
+// Callers cannot tell that apart from a real broadcast unless the route says
+// so, which is what this flag is for.
+
+describe('useWatchableStream verified', () => {
+  it('is true when the route says the SFU confirmed it', async () => {
+    vi.stubGlobal('fetch', answer({ live: true, verified: true, channelArn: 'arn:ch-1' }));
+    const { result } = renderHook(() => useWatchableStream(ROOM, 'tok'));
+    await waitFor(() => expect(result.current.channelArn).toBe('arn:ch-1'));
+    expect(result.current.verified).toBe(true);
+  });
+
+  it('is false when the route answered from the roster instead', async () => {
+    vi.stubGlobal('fetch', answer({ live: true, verified: false, channelArn: 'arn:ch-1' }));
+    const { result } = renderHook(() => useWatchableStream(ROOM, 'tok'));
+    await waitFor(() => expect(result.current.channelArn).toBe('arn:ch-1'));
+    expect(result.current.verified).toBe(false);
+  });
+
+  it('reads a MISSING flag as unverified, not as confirmed', async () => {
+    // An older platform-api does not report this. It checked no more than the
+    // ones that do, so absent must not be read as a promise.
+    vi.stubGlobal('fetch', answer({ live: true, channelArn: 'arn:ch-1' }));
+    const { result } = renderHook(() => useWatchableStream(ROOM, 'tok'));
+    await waitFor(() => expect(result.current.channelArn).toBe('arn:ch-1'));
+    expect(result.current.verified).toBe(false);
+  });
+
+  it('is false when nothing is live at all', async () => {
+    vi.stubGlobal('fetch', answer({ live: false, verified: true, channelArn: null }));
+    const { result } = renderHook(() => useWatchableStream(ROOM, 'tok'));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.channelArn).toBeNull();
+    expect(result.current.verified).toBe(false);
+  });
+});

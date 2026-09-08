@@ -103,7 +103,7 @@ vi.mock('@connorhoehn/ui-components/integrations/realtime-modules', async (impor
 import MessagesPage from '../MessagesPage';
 
 beforeEach(() => {
-  watchable = { channelArn: null, startedBy: null, loading: false, refresh: vi.fn() };
+  watchable = { channelArn: null, startedBy: null, verified: true, loading: false, refresh: vi.fn() };
   liveChannels = new Set<string>();
   viewers = null;
 });
@@ -118,7 +118,7 @@ const renderAt = (path: string) =>
 
 describe('discovering a broadcast', () => {
   it('says a room is live, names who is broadcasting, and offers Watch', async () => {
-    watchable = { channelArn: 'arn:ch-1', startedBy: 'dev-frank', loading: false, refresh: vi.fn() };
+    watchable = { channelArn: 'arn:ch-1', startedBy: 'dev-frank', verified: true, loading: false, refresh: vi.fn() };
     liveChannels = new Set(['room:demo']);
     renderAt('/social/chat?channel=room:demo');
 
@@ -143,7 +143,7 @@ describe('discovering a broadcast', () => {
   // An unnamed broadcaster is a real state (the session repository keys people
   // by subject and the directory may not carry them). It must not print an id.
   it('still invites the room when the broadcaster cannot be named', async () => {
-    watchable = { channelArn: 'arn:ch-1', startedBy: 'dev-nobody', loading: false, refresh: vi.fn() };
+    watchable = { channelArn: 'arn:ch-1', startedBy: 'dev-nobody', verified: true, loading: false, refresh: vi.fn() };
     renderAt('/social/chat?channel=room:demo');
 
     const invite = await screen.findByTestId('watch-invite');
@@ -151,16 +151,49 @@ describe('discovering a broadcast', () => {
     expect(invite).not.toHaveTextContent('dev-nobody');
   });
 
+  // An UNVERIFIED broadcast is the one that actually bit. `by-lobby` asks the
+  // SFU whether the channel is publishing; when LVS cannot be reached it falls
+  // back to the session's participant list rather than calling the room dead.
+  // That list leaks — a room call joins twice and hangs up once — so while LVS
+  // is down every room that ever hosted a call answers "live" with a channel.
+  // Observed 2026-09-07 with LVS five hours into a closed Redis client: this
+  // banner promised a broadcast and Watch opened a black stage.
+  it('offers an unverified broadcast without promising it', async () => {
+    watchable = { channelArn: 'arn:ch-1', startedBy: 'dev-frank', verified: false, loading: false, refresh: vi.fn() };
+    renderAt('/social/chat?channel=room:demo');
+
+    const invite = await screen.findByTestId('watch-invite');
+    expect(invite).toHaveTextContent('could not reach the stream to check');
+    // Not "Frank Davis is broadcasting" — the roster's word that a session row
+    // exists is not evidence that this person is on air right now.
+    expect(invite).not.toHaveTextContent('is broadcasting');
+
+    // Still reachable: hiding it would be the opposite lie, since a real
+    // broadcast during an LVS outage is exactly what the fallback protects.
+    const cta = screen.getByTestId('watch-invite-cta');
+    expect(cta).toHaveTextContent('Try watching');
+    expect(cta.getAttribute('data-verified')).toBe('false');
+  });
+
+  it('names the broadcaster only once the SFU has confirmed it', async () => {
+    watchable = { channelArn: 'arn:ch-1', startedBy: 'dev-frank', verified: true, loading: false, refresh: vi.fn() };
+    renderAt('/social/chat?channel=room:demo');
+
+    const invite = await screen.findByTestId('watch-invite');
+    expect(invite).not.toHaveTextContent('could not reach the stream');
+    expect(screen.getByTestId('watch-invite-cta')).toHaveTextContent('Watch');
+  });
+
   // Read and declined is not the same as never told. Dismissal is keyed on the
   // BROADCAST, so waving off a demo at 10am does not silence the all-hands.
   it('stays dismissed for that broadcast, and returns for the next one', async () => {
-    watchable = { channelArn: 'arn:ch-1', startedBy: 'dev-frank', loading: false, refresh: vi.fn() };
+    watchable = { channelArn: 'arn:ch-1', startedBy: 'dev-frank', verified: true, loading: false, refresh: vi.fn() };
     const { rerender } = renderAt('/social/chat?channel=room:demo');
 
     fireEvent.click(await screen.findByLabelText('Dismiss'));
     expect(screen.queryByTestId('watch-invite')).toBeNull();
 
-    watchable = { channelArn: 'arn:ch-2', startedBy: 'dev-frank', loading: false, refresh: vi.fn() };
+    watchable = { channelArn: 'arn:ch-2', startedBy: 'dev-frank', verified: true, loading: false, refresh: vi.fn() };
     rerender(
       <MemoryRouter initialEntries={['/social/chat?channel=room:demo']}>
         <MessagesPage />
@@ -171,7 +204,7 @@ describe('discovering a broadcast', () => {
 
   // Two people, and you are one of them: the right action is Join.
   it('never offers watching in a DM', async () => {
-    watchable = { channelArn: 'arn:ch-1', startedBy: 'dev-frank', loading: false, refresh: vi.fn() };
+    watchable = { channelArn: 'arn:ch-1', startedBy: 'dev-frank', verified: true, loading: false, refresh: vi.fn() };
     renderAt('/social/chat?dm=dev-frank');
 
     await waitFor(() => expect(screen.getByTestId('dm-thread-header')).toHaveTextContent('Frank Davis'));
@@ -181,7 +214,7 @@ describe('discovering a broadcast', () => {
 
 describe('watching, and stopping', () => {
   it('opens the stage on the live channel and closes it again from Leave', async () => {
-    watchable = { channelArn: 'arn:ch-1', startedBy: 'dev-frank', loading: false, refresh: vi.fn() };
+    watchable = { channelArn: 'arn:ch-1', startedBy: 'dev-frank', verified: true, loading: false, refresh: vi.fn() };
     renderAt('/social/chat?channel=room:demo');
 
     fireEvent.click(await screen.findByTestId('watch-invite-cta'));
@@ -195,7 +228,7 @@ describe('watching, and stopping', () => {
   });
 
   it('passes a counted audience through, including a counted zero', async () => {
-    watchable = { channelArn: 'arn:ch-1', startedBy: 'dev-frank', loading: false, refresh: vi.fn() };
+    watchable = { channelArn: 'arn:ch-1', startedBy: 'dev-frank', verified: true, loading: false, refresh: vi.fn() };
     viewers = 0;
     renderAt('/social/chat?channel=room:demo');
 
@@ -206,7 +239,7 @@ describe('watching, and stopping', () => {
   // The other half, and the one this codebase gets wrong most often: nobody
   // measured is NOT nobody watching.
   it('passes no count at all when nobody measured', async () => {
-    watchable = { channelArn: 'arn:ch-1', startedBy: 'dev-frank', loading: false, refresh: vi.fn() };
+    watchable = { channelArn: 'arn:ch-1', startedBy: 'dev-frank', verified: true, loading: false, refresh: vi.fn() };
     viewers = null;
     renderAt('/social/chat?channel=room:demo');
 
