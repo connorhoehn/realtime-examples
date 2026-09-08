@@ -18,11 +18,16 @@ import { render, screen, waitFor, cleanup, fireEvent } from '@testing-library/re
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+// The socket, swapped per test. The go-live ANNOUNCEMENT is the one send on
+// this page nobody can re-try by hand, and `sendMessage` no-ops silently when
+// the socket is not open — so whether the page checks this is the difference
+// between a broadcast the room hears about and one it never does.
+let gatewayConnection = 'connected';
 vi.mock('@connorhoehn/realtime-modules/client', () => ({
   useGateway: () => ({
     send: vi.fn(),
     onMessage: () => () => {},
-    connectionState: 'connected',
+    connectionState: gatewayConnection,
     clientId: 'c1',
     currentChannel: 'general',
   }),
@@ -65,6 +70,10 @@ vi.mock('../../hooks/useChat', () => ({
 // the room's call, so everything the broadcaster's control claims is a
 // reading of this session. Swapped per test.
 const joinRoomBySlug = vi.fn();
+// The room records themselves. `settings.audioOnly` is what joinRoomBySlug
+// hands to openHangout, so it decides whether the broadcast has any picture —
+// and until now the only way to find that out was to watch your own stream.
+let rooms: Array<{ slug: string; name: string; settings: { audioOnly: boolean } }> = [];
 let session = {
   inCall: false,
   phase: 'idle' as string,
@@ -86,7 +95,7 @@ vi.mock('../../providers/HangoutDomainProvider', () => ({
     activeSession: session,
     joinRoomBySlug,
     inCallUserCalls: new Map(),
-    hangoutRooms: { rooms: [] },
+    hangoutRooms: { rooms },
     openHangout: vi.fn(),
     callUser: vi.fn(),
     callUsers: vi.fn(),
@@ -144,6 +153,8 @@ beforeEach(() => {
   viewers = null;
   chatSend.mockReset();
   joinRoomBySlug.mockReset();
+  gatewayConnection = 'connected';
+  rooms = [];
   session = {
     inCall: false, phase: 'idle', lobbyName: null, roomSlug: null, roomName: null,
     callId: null, participantCount: 0, inRoomNotOnCall: false,
@@ -447,6 +458,23 @@ describe('a broadcast that fails', () => {
     expect(chatSend).not.toHaveBeenCalled();
   });
 
+  // Your own failure is not a broadcast.
+  //
+  // `liveChannels` folds in your own session's lobby, because a call you are
+  // in alone appears in no gateway roster. It counted the `ended` phase too —
+  // which is where a FAILED call lands, and the session keeps its lobby until
+  // the call window is closed. So the room was badged Live in the rail and
+  // captioned "Live now — a call is live here" directly above the error saying
+  // the call ended before it started. The only witness that anything was on
+  // was the failure itself.
+  it('does not call the room live on the strength of your own failed call', async () => {
+    live('demo', 'ended');
+    renderAt('/social/chat?channel=room:demo');
+
+    await screen.findByTestId('room-go-live');
+    expect(screen.queryByTestId('watch-invite')).toBeNull();
+  });
+
   // The same `phase !== 'idle'` bug on the audience side: a call that failed
   // for YOU used to keep suppressing this room's Watch invite, so a broadcast
   // somebody else was running became permanently invisible to you.
@@ -457,5 +485,115 @@ describe('a broadcast that fails', () => {
 
     const invite = await screen.findByTestId('watch-invite');
     expect(invite).toHaveTextContent('Frank Davis is broadcasting.');
+  });
+});
+
+/**
+ * What the press is about to do, said before it is pressed.
+ *
+ * Both of these were discoverable only afterwards, and only from somebody
+ * else's screen: a room whose settings say audio-only publishes no video
+ * track, so the audience gets a mic glyph where a face should be; and going
+ * live REPLACES whatever session is already open, so pressing this while
+ * broadcasting in another room ends that broadcast and takes its audience
+ * with it.
+ *
+ * `label` is the only lever the resting control exposes — its hint line is the
+ * library's own text and `endHint` renders only once live — so that is where
+ * the page has to say it.
+ */
+describe('what going live will cost', () => {
+  it('says an audio-only room is audio-only, before anyone presses', async () => {
+    rooms = [{ slug: 'demo', name: 'demo', settings: { audioOnly: true } }];
+    renderAt('/social/chat?channel=room:demo');
+    expect(await screen.findByTestId('room-go-live')).toHaveTextContent('audio only');
+  });
+
+  it('says nothing about the medium in a room that has video', async () => {
+    rooms = [{ slug: 'demo', name: 'demo', settings: { audioOnly: false } }];
+    renderAt('/social/chat?channel=room:demo');
+    const control = await screen.findByTestId('room-go-live');
+    expect(control).toHaveTextContent('Go live');
+    expect(control).not.toHaveTextContent('audio only');
+  });
+
+  it('claims nothing when the room list has not arrived', async () => {
+    // A list that has not loaded is not evidence of a video room. Read
+    // positively — only a record actually in hand makes this claim.
+    renderAt('/social/chat?channel=room:demo');
+    expect(await screen.findByTestId('room-go-live')).not.toHaveTextContent('audio only');
+  });
+
+  it('says the press will move a broadcast that is running elsewhere', async () => {
+    // One hangout state: openHangout overwrites it, so this is a switch, not a
+    // second broadcast. The library's resting hint says only "Starts a
+    // broadcast in #demo", which is true and leaves out the part that costs
+    // somebody else their audience.
+    live('other-room', 'active');
+    renderAt('/social/chat?channel=room:demo');
+    expect(await screen.findByTestId('room-go-live'))
+      .toHaveTextContent('Switch to broadcasting here');
+  });
+
+  it('says it for a plain call too, which is replaced the same way', async () => {
+    session = {
+      inCall: true, phase: 'active', lobbyName: 'dm:dev-bob:dev-frank',
+      roomSlug: null, roomName: null, callId: 'call-1', participantCount: 2,
+      inRoomNotOnCall: false,
+    };
+    renderAt('/social/chat?channel=room:demo');
+    expect(await screen.findByTestId('room-go-live'))
+      .toHaveTextContent('Switch to broadcasting here');
+  });
+});
+
+/**
+ * The announcement across a dropped socket.
+ *
+ * `sendMessage` no-ops when the socket is not OPEN (useWebSocket.ts), so
+ * announcing at that moment cleared the intent, emitted nothing, and left a
+ * live broadcast the room was never told about — while the broadcaster's own
+ * control read "You are live". There is no retry and no error: the failure is
+ * a message that simply never exists.
+ */
+describe('announcing across a reconnect', () => {
+  const at = (path: string, rerender: (ui: React.ReactElement) => void) =>
+    rerender(
+      <MemoryRouter initialEntries={[path]}>
+        <MessagesPage />
+      </MemoryRouter>,
+    );
+
+  it('holds the announcement while the socket is down and posts it on reconnect', async () => {
+    const path = '/social/chat?channel=room:demo';
+    const { rerender } = renderAt(path);
+    fireEvent.click(await screen.findByTestId('room-go-live'));
+
+    // The stream comes up during the outage — the one window where the old
+    // code spent the intent on a send that went nowhere.
+    gatewayConnection = 'reconnecting';
+    live('demo', 'active');
+    watchable = { channelArn: 'arn:ch-1', startedBy: 'dev-bob', verified: true, loading: false, refresh: vi.fn() };
+    at(path, rerender);
+    expect(chatSend).not.toHaveBeenCalled();
+
+    gatewayConnection = 'connected';
+    at(path, rerender);
+    await waitFor(() => expect(chatSend).toHaveBeenCalledTimes(1));
+    expect(chatSend.mock.calls[0][0]).toMatch(/started a broadcast in #demo/);
+  });
+
+  it('still posts exactly once when the socket never drops', async () => {
+    const path = '/social/chat?channel=room:demo';
+    const { rerender } = renderAt(path);
+    fireEvent.click(await screen.findByTestId('room-go-live'));
+
+    live('demo', 'active');
+    watchable = { channelArn: 'arn:ch-1', startedBy: 'dev-bob', verified: true, loading: false, refresh: vi.fn() };
+    at(path, rerender);
+    await waitFor(() => expect(chatSend).toHaveBeenCalledTimes(1));
+
+    at(path, rerender);
+    expect(chatSend).toHaveBeenCalledTimes(1);
   });
 });

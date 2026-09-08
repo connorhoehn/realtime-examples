@@ -83,12 +83,45 @@ export function useWatchableStream(
   // absent→present and stays quiet on every refresh after it.
   const hasToken = !!idToken;
 
+  // Another conversation's stream must never linger under this one — and
+  // neither must its broadcaster, nor the verdict that confirmed it. A stale
+  // name over a different room's stream is a more confident lie than no name
+  // at all.
+  //
+  // Keyed on the LOBBY ALONE, and that is the whole point of it being its own
+  // effect. The clear used to sit at the top of the fetch below, so every
+  // re-ask — `refresh()`, the broadcaster's 5s publish poll, the two follow-up
+  // timers MessagesPage fires 3s and 8s after a liveness flip — blanked a
+  // perfectly good answer for one round trip and then restored it. Three
+  // things broke on that flicker, all of them silent:
+  //
+  //   * A viewer mid-watch: StreamStage takes `channelArn`, so null tore the
+  //     HLS player down and re-created it — a re-buffer and a lost position,
+  //     triggered by a refresh whose whole job was to CONFIRM the stream.
+  //   * The live-now banner swapped "X is broadcasting" and its Watch button
+  //     for "there is nothing to watch yet", moving the control out from
+  //     under the pointer.
+  //   * Dismissal is keyed on the arn (`channelArn ?? 'starting'`), so the
+  //     key changed and a banner someone had just waved off came back.
+  //
+  // Nothing is lost by holding the previous answer: a broadcast that has
+  // really ended clears it a round trip later on the server's word, which is
+  // the same reason `useLiveLobbies` keeps its last answer through a failed
+  // poll rather than blinking every badge off. Nor does the stage's own "Try
+  // again" lose its teeth — it calls `useHlsSource`'s internal retry AND the
+  // host's `onRetry`, so the player is rebuilt by the component that owns it
+  // rather than as a side effect of a prop being blanked.
+  //
+  // `hasToken` belongs here too, for its falling edge only: signing out leaves
+  // the fetch below with nothing to ask with, and an answer that outlived the
+  // credential it was obtained under is exactly the stale offer this clears.
   useEffect(() => {
-    // Another conversation's stream must never linger under this one — and
-    // neither must its broadcaster. A stale name over a different room's
-    // stream is a more confident lie than no name at all.
     setChannelArn(null);
     setStartedBy(null);
+    setVerified(false);
+  }, [lobby, hasToken]);
+
+  useEffect(() => {
     if (!lobby || !idTokenRef.current) return;
 
     let cancelled = false;

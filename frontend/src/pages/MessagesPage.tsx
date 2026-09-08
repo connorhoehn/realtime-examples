@@ -296,8 +296,18 @@ export function MessagesPage() {
     // participants, so a call you are in by yourself appears in it nowhere —
     // the room you are actually calling from was the one row that never lit
     // up. Whose call it is has no bearing on whether the conversation has one.
+    //
+    // `ended` is excluded for the same reason `broadcastingHere` excludes it:
+    // it is the phase a FAILED call lands in (activeSessionPhaseFor maps
+    // `failed` → `ended`), and the session keeps its lobby for as long as the
+    // call window stays open. Counting it badged the room Live in the rail and
+    // put "Live now — a call is live here" over the conversation of the one
+    // person who had just been told, two inches below, that their call ended
+    // before it started. Nothing was live: the only witness was their own
+    // failure.
     const own = channelForLobby(activeSession?.session?.lobbyName ?? null);
-    if (own && activeSession?.session?.phase !== 'idle') out.add(own);
+    const ownPhase = activeSession?.session?.phase;
+    if (own && ownPhase !== 'idle' && ownPhase !== 'ended') out.add(own);
     return out;
   }, [
     liveOnArrival,
@@ -361,11 +371,15 @@ export function MessagesPage() {
   // Attachment thumbnails need the viewer's bearer; see the hook.
   const attachmentSrc = useAuthedAttachmentSrc();
 
+  // Named once: the go-live announcement below has to check it, and a send
+  // made while this is anything but 'connected' is dropped without a word.
+  const connectionState = gateway.connectionState as ConnectionState;
+
   const chat = useChat({
     sendMessage: gateway.send as (msg: Record<string, unknown>) => void,
     onMessage,
     currentChannel: activeChannel ?? '',
-    connectionState: gateway.connectionState as ConnectionState,
+    connectionState,
     displayName: identity.displayName,
   });
 
@@ -1089,6 +1103,43 @@ export function MessagesPage() {
     else if (sessionPhaseHere === 'idle') wasOnAirRef.current = false;
   }, [sessionPhaseHere, broadcastingHere, onAirHere, clearGoLiveTimer]);
 
+  // ── What the press is actually going to do ───────────────────────────────
+  //
+  // Two facts the control could not say, both discovered only afterwards.
+  //
+  // 1. A room decides whether it has PICTURE. `settings.audioOnly` is what
+  //    `joinRoomBySlug` hands to `openHangout`, so an audio-only room
+  //    publishes no video track and every viewer gets the stage's mic glyph
+  //    where a face should be. Nothing said so before the click: the
+  //    broadcaster found out from someone else's screen, or not at all. Read
+  //    positively — only a room record actually in hand claims this, because
+  //    a list that has not loaded is not evidence of a video room.
+  //
+  // 2. Going live REPLACES whatever session is already open. `openHangout`
+  //    sets one hangout state, so pressing this while broadcasting in #a
+  //    tears that broadcast down and takes its audience with it — silently,
+  //    under a resting hint that says only "Starts a broadcast in #b".
+  //    Covers a plain call too (a DM lobby carries no roomSlug), because the
+  //    replacement is the same either way.
+  //
+  // `label` is the one lever the resting state exposes; its hint line is the
+  // library's own text and its `endHint` renders only once live.
+  const activeRoom = useMemo(
+    () => (hangoutForRooms?.hangoutRooms?.rooms ?? []).find(
+      (r: { slug?: string }) => !!roomSlug && r.slug === roomSlug,
+    ) as { settings?: { audioOnly?: boolean } } | undefined,
+    [hangoutForRooms?.hangoutRooms?.rooms, roomSlug],
+  );
+  const roomIsAudioOnly = activeRoom?.settings?.audioOnly === true;
+  const sessionElsewhere =
+    !!hangoutSession
+    && hangoutSession.phase !== 'idle'
+    && hangoutSession.phase !== 'ended'
+    && hangoutSession.roomSlug !== roomSlug;
+  const goLiveLabel = `${sessionElsewhere ? 'Switch to broadcasting here' : 'Go live'}${
+    roomIsAudioOnly ? ' (audio only)' : ''
+  }`;
+
   // Has the stream actually reached an audience?
   //
   // `undefined` until we are on air — before that "no stream" is not news,
@@ -1111,6 +1162,22 @@ export function MessagesPage() {
     if (streamReady !== true) return;
     const slug = pendingAnnounceRef.current;
     if (!slug || slug !== roomSlug || !activeChannel) return;
+    // The socket has to be there, and this is the one send on the page that
+    // cannot be re-tried by a person.
+    //
+    // `sendMessage` no-ops silently when the socket is not OPEN
+    // (useWebSocket.ts) — so announcing across a drop clears the intent, emits
+    // nothing, and leaves a live broadcast that the room is never told about:
+    // precisely the state this whole block exists to prevent, with the added
+    // insult that the broadcaster's own control says "You are live". Holding
+    // the intent instead costs nothing, because the reconnect is itself a
+    // change of `connectionState` and re-runs this effect. `useChat`'s
+    // reconnect re-join runs in the same commit and is declared above, so the
+    // join is on the wire ahead of this send.
+    //
+    // A never-recovered socket loses the announcement, which is the honest
+    // outcome: nobody could have watched it either.
+    if (connectionState !== 'connected') return;
     pendingAnnounceRef.current = null;
     sendAndRefresh(
       `🔴 ${identity.displayName} started a broadcast in #${channelLabel(activeChannel)} — press Watch to join the audience.`,
@@ -1120,7 +1187,7 @@ export function MessagesPage() {
       // read it later without changing what the message SAYS today.
       { kind: 'broadcast', roomSlug: slug },
     );
-  }, [streamReady, roomSlug, activeChannel, identity.displayName, sendAndRefresh]);
+  }, [streamReady, roomSlug, activeChannel, identity.displayName, sendAndRefresh, connectionState]);
 
   // Switching conversations abandons an attempt that belonged to the old one.
   useEffect(() => {
@@ -1259,6 +1326,9 @@ export function MessagesPage() {
                   streamReady={streamReady}
                   // Named, so the social cost of the press is concrete.
                   channelName={`#${channelLabel(activeChannel)}`}
+                  // What the press will actually do — an audio-only room, and
+                  // the session it is about to replace. See `goLiveLabel`.
+                  label={goLiveLabel}
                   error={goLiveError}
                   // Stopping is not ours to offer: the broadcast IS the room
                   // call, and this page has no handle on it — HangoutDomain

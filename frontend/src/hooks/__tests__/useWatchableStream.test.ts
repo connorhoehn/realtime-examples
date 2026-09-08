@@ -5,7 +5,7 @@
 // picture to identify it. The tests are about which claims survive which
 // answers from platform-api, not about fetch mechanics.
 
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useWatchableStream } from '../useWatchableStream';
 
@@ -161,6 +161,83 @@ describe('useWatchableStream verified', () => {
     const { result } = renderHook(() => useWatchableStream(ROOM, 'tok'));
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current.channelArn).toBeNull();
+    expect(result.current.verified).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// A re-ask is not a retraction
+// ---------------------------------------------------------------------------
+//
+// `refresh()` is called a lot, and by things whose whole purpose is to CONFIRM
+// a stream: MessagesPage fires it on every liveness flip plus two follow-ups
+// at 3s and 8s, the broadcaster polls it every 5s until a channel publishes,
+// and the stage's own "Try again" is wired to it. The clear used to sit at the
+// top of the fetch, so each of those blanked a perfectly good answer for one
+// round trip. Everything downstream reads the transient null as "the broadcast
+// stopped": StreamStage tears the HLS player down and rebuilds it, the live-now
+// banner swaps its Watch button for "nothing to watch yet", and the dismissal
+// key (`channelArn ?? 'starting'`) changes, so a banner someone just waved off
+// comes back.
+//
+// Only a lobby change — or losing the credential the answer was obtained
+// under — retracts. An ended broadcast still clears a round trip later, on the
+// server's word rather than on a guess.
+
+describe('holding the last answer through a re-ask', () => {
+  it('keeps the channel and the broadcaster while the same lobby is re-asked', async () => {
+    vi.stubGlobal('fetch', answer({
+      live: true, channelArn: 'arn:ch-1', startedBy: 'dev-bob', verified: true,
+    }));
+    const { result } = renderHook(() => useWatchableStream(ROOM, 'tok'));
+    await waitFor(() => expect(result.current.channelArn).toBe('arn:ch-1'));
+
+    // A re-ask that never comes back — the whole window the flicker lived in.
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(() => { /* pending */ })));
+    act(() => result.current.refresh());
+    await waitFor(() => expect(result.current.loading).toBe(true));
+
+    expect(result.current.channelArn).toBe('arn:ch-1');
+    expect(result.current.startedBy).toBe('dev-bob');
+    expect(result.current.verified).toBe(true);
+  });
+
+  it('still lets the server end a broadcast', async () => {
+    vi.stubGlobal('fetch', answer({ live: true, channelArn: 'arn:ch-1', verified: true }));
+    const { result } = renderHook(() => useWatchableStream(ROOM, 'tok'));
+    await waitFor(() => expect(result.current.channelArn).toBe('arn:ch-1'));
+
+    vi.stubGlobal('fetch', answer({ live: false, channelArn: null }));
+    act(() => result.current.refresh());
+    await waitFor(() => expect(result.current.channelArn).toBeNull());
+    expect(result.current.verified).toBe(false);
+  });
+
+  it('drops a stream that outlived the credential it was fetched with', async () => {
+    vi.stubGlobal('fetch', answer({ live: true, channelArn: 'arn:ch-1', verified: true }));
+    const { result, rerender } = renderHook(
+      ({ tok }: { tok: string | null }) => useWatchableStream(ROOM, tok),
+      { initialProps: { tok: 'tok' as string | null } },
+    );
+    await waitFor(() => expect(result.current.channelArn).toBe('arn:ch-1'));
+
+    rerender({ tok: null });
+    expect(result.current.channelArn).toBeNull();
+    expect(result.current.verified).toBe(false);
+  });
+
+  it('clears the verdict, not just the channel, when the conversation changes', async () => {
+    // `verified` used to survive a lobby change on its own — it was the one
+    // field the clear at the top of the fetch did not touch.
+    vi.stubGlobal('fetch', answer({ live: true, channelArn: 'arn:ch-1', verified: true }));
+    const { result, rerender } = renderHook(
+      ({ ch }: { ch: string }) => useWatchableStream(ch, 'tok'),
+      { initialProps: { ch: ROOM } },
+    );
+    await waitFor(() => expect(result.current.verified).toBe(true));
+
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(() => { /* pending */ })));
+    rerender({ ch: 'room:other' });
     expect(result.current.verified).toBe(false);
   });
 });

@@ -48,6 +48,33 @@ describe('a document learning its room', () => {
     // The write goes to a Y.Map. Unconditional writes are a sync storm.
     expect(roomLobbyToRemember({ roomLobby: 'room:design' }, 'room:design')).toBeNull();
   });
+
+  // Not every session lobby is a place, and this field is permanent.
+  //
+  // HangoutDomainProvider names a 1:1 call `dm:<sorted ids>`, a group call the
+  // same way, and the plain Hangout button `global-hangout`. Remembering one
+  // pinned the document to a thread that stops existing when the call ends
+  // (`chat:call:<lobby>`), could never be repaired — the share path declines to
+  // move a page that already knows a room — and printed the raw lobby, user
+  // ids and all, as the chat panel's heading.
+  //
+  // The transient reading is untouched: `effectiveRoomLobby` still falls back
+  // to the live call below, so the in-call thread shows WHILE the call is up.
+  it('does not write down a 1:1 call lobby', () => {
+    expect(roomLobbyToRemember({}, 'dm:dev-alice:dev-bob')).toBeNull();
+  });
+
+  it('does not write down the ad-hoc hangout lobby', () => {
+    expect(roomLobbyToRemember({}, 'global-hangout')).toBeNull();
+  });
+
+  it('agrees with the share path, which refused these all along', () => {
+    // Two writers of one field. They disagreed, and the looser one won,
+    // because it ran first and the field is never overwritten.
+    const lobby = 'dm:dev-alice:dev-bob';
+    expect(roomLobbyToRemember({}, lobby)).toBeNull();
+    expect(roomLobbyFromShareTarget({}, `chat:call:${lobby}`)).toBeNull();
+  });
 });
 
 describe('which room the page then acts on', () => {
