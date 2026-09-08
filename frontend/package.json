@@ -13,6 +13,7 @@
     "check:forks": "node scripts/check-forks.mjs",
     "check:css": "node scripts/check-unlayered-css.mjs",
     "check:classes": "node scripts/check-uic-classes.mjs $(git ls-files 'src/*.tsx' 'src/**/*.tsx')",
+    "check:orphans": "node scripts/check-orphan-modules.mjs",
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",

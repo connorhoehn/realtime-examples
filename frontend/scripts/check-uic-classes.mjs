@@ -31,7 +31,7 @@
 // second copy of the config to drift.
 //
 // Usage: node scripts/check-uic-classes.mjs <file...>
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
@@ -124,7 +124,10 @@ async function harvestAppBuild(candidates) {
 // Structural utilities that carry no declarations of their own.
 const ALWAYS_OK = /^(group|peer|sr-only|contents)$/;
 
-const files = process.argv.slice(2);
+// The npm script feeds this from `git ls-files`, which reports the INDEX — so
+// a file deleted in the working tree but not yet staged is still on the list
+// and readFileSync throws ENOENT with a raw node stack. Skip what is gone.
+const files = process.argv.slice(2).filter((f) => existsSync(f));
 if (!files.length) {
   console.error('usage: check-uic-classes.mjs <file...>');
   process.exit(2);

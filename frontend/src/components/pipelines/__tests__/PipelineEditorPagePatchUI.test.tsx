@@ -65,9 +65,6 @@ vi.mock('@connorhoehn/ui-components/pipelines', async () => {
 vi.mock('../canvas/ConfigPanel', () => ({
   default: () => <div data-testid="config-stub" />,
 }));
-vi.mock('../canvas/ExecutionLog', () => ({
-  default: () => <div data-testid="log-stub" />,
-}));
 vi.mock('../canvas/ErrorOverlay', () => ({
   default: () => <div data-testid="error-overlay-stub" />,
 }));

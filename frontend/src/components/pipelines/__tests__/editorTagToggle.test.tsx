@@ -4,8 +4,8 @@
 // menu's "Show tags" / "Hide tags" toggle persists across remounts via
 // localStorage key `ws_pipelines_v1_show_tags`.
 //
-// Heavy canvas children (NodePalette / PipelineCanvas / ConfigPanel /
-// ExecutionLog) are stubbed so the test exercises the top-bar + tag-row
+// Heavy canvas children (NodePalette / PipelineCanvas / ConfigPanel) are
+// stubbed so the test exercises the top-bar + tag-row
 // rendering path without spinning up a full React Flow surface.
 
 import { describe, test, expect, beforeEach, vi } from 'vitest';
@@ -63,9 +63,6 @@ vi.mock('@connorhoehn/ui-components/pipelines', async () => {
 });
 vi.mock('../canvas/ConfigPanel', () => ({
   default: () => <div data-testid="config-stub" />,
-}));
-vi.mock('../canvas/ExecutionLog', () => ({
-  default: () => <div data-testid="log-stub" />,
 }));
 
 // Delegate remote storage to local localStorage so the editor loads pipelines

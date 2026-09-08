@@ -122,8 +122,10 @@ const menuBtnStyle: CSSProperties = {
 };
 
 
-// Scrubber styles live in `replay/Scrubber.tsx` — extracted to keep this page
-// under the 700-line guideline in PIPELINES_PLAN.md §18.5.
+// The transport scrubber this page was built around is gone: 9361a18e dropped
+// `<Scrubber replay={replay} />` on 2026-05-05, the page moved to a Steps /
+// Executor Log tab bar, and `replay/` was deleted once nothing had imported it
+// for four months.
 
 // ---------------------------------------------------------------------------
 // Outer page — route param validation + providers

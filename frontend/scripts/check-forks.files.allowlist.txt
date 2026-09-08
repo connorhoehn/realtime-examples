@@ -59,15 +59,12 @@ DEBT components/pipelines/__tests__/validatePipeline.test.ts  # pipeline editor 
 DEBT components/pipelines/canvas/CanvasContextMenu.tsx  # pipeline editor fork, diverged vs ui-components/src/components/pipelines/canvas/CanvasContextMenu.tsx
 DEBT components/pipelines/canvas/CanvasToolbar.tsx  # pipeline editor fork, diverged vs ui-components/src/components/pipelines/canvas/CanvasToolbar.tsx
 DEBT components/pipelines/canvas/ConfigPanel.tsx  # pipeline editor fork, diverged vs ui-components/src/components/pipelines/canvas/ConfigPanel.tsx
-DEBT components/pipelines/canvas/DebugTab.tsx  # pipeline editor fork, diverged vs ui-components/src/components/pipelines/canvas/DebugTab.tsx
 DEBT components/pipelines/canvas/ErrorOverlay.tsx  # pipeline editor fork, diverged vs ui-components/src/components/pipelines/canvas/ErrorOverlay.tsx
-DEBT components/pipelines/canvas/ExecutionLog.tsx  # pipeline editor fork, diverged vs ui-components/src/components/pipelines/canvas/ExecutionLog.tsx
 DEBT components/pipelines/canvas/PipelineCanvas.tsx  # pipeline editor fork, diverged vs ui-components/src/components/pipelines/canvas/PipelineCanvas.tsx
 DEBT components/pipelines/canvas/QuickInsertLayer.tsx  # pipeline editor fork, diverged vs ui-components/src/components/pipelines/canvas/QuickInsertLayer.tsx
 DEBT components/pipelines/canvas/QuickInsertPopover.tsx  # pipeline editor fork, diverged vs ui-components/src/components/pipelines/canvas/QuickInsertPopover.tsx
 DEBT components/pipelines/canvas/autoArrange.ts  # pipeline editor fork, identical vs ui-components/src/components/pipelines/canvas/autoArrange.ts
 DEBT components/pipelines/canvas/useCanvasKeyboard.ts  # pipeline editor fork, diverged vs ui-components/src/components/pipelines/canvas/useCanvasKeyboard.ts
-DEBT components/pipelines/chaos/chaosState.ts  # pipeline editor fork, diverged vs ui-components/src/components/pipelines/chaos/chaosState.ts
 DEBT components/pipelines/context/EventStreamContext.tsx  # pipeline editor fork, diverged vs ui-components/src/components/pipelines/context/EventStreamContext.tsx
 DEBT components/pipelines/context/PipelineEditorContext.tsx  # pipeline editor fork, diverged vs ui-components/src/components/pipelines/context/PipelineEditorContext.tsx
 DEBT components/pipelines/context/PipelineRunsContext.tsx  # pipeline editor fork, diverged vs ui-components/src/components/pipelines/context/PipelineRunsContext.tsx
@@ -80,17 +77,10 @@ DEBT components/pipelines/dev/useDevEditorBridge.ts  # pipeline editor fork, ide
 DEBT components/pipelines/export/toMermaid.ts  # pipeline editor fork, diverged vs ui-components/src/components/pipelines/export/toMermaid.ts
 DEBT components/pipelines/hooks/useClickOutside.ts  # pipeline editor fork, identical vs ui-components/src/components/pipelines/hooks/useClickOutside.ts
 DEBT components/pipelines/hooks/useDocumentTriggers.ts  # pipeline editor fork, identical vs ui-components/src/components/pipelines/hooks/useDocumentTriggers.ts
-DEBT components/pipelines/hooks/useEventStream.ts  # pipeline editor fork, identical vs ui-components/src/components/pipelines/hooks/useEventStream.ts
 DEBT components/pipelines/hooks/usePendingApprovals.ts  # pipeline editor fork, diverged vs ui-components/src/components/pipelines/hooks/usePendingApprovals.ts
 DEBT components/pipelines/hooks/usePipelineActivityRelay.ts  # pipeline editor fork, diverged vs ui-components/src/components/pipelines/hooks/usePipelineActivityRelay.ts
-DEBT components/pipelines/hooks/usePipelineEditor.ts  # pipeline editor fork, identical vs ui-components/src/components/pipelines/hooks/usePipelineEditor.ts
-DEBT components/pipelines/hooks/usePipelineValidation.ts  # pipeline editor fork, identical vs ui-components/src/components/pipelines/hooks/usePipelineValidation.ts
-DEBT components/pipelines/hooks/useRun.ts  # pipeline editor fork, identical vs ui-components/src/components/pipelines/hooks/useRun.ts
 DEBT components/pipelines/hooks/useTriggerRun.ts  # pipeline editor fork, diverged vs ui-components/src/components/pipelines/hooks/useTriggerRun.ts
 DEBT components/pipelines/hooks/useWebhookTriggers.ts  # pipeline editor fork, diverged vs ui-components/src/components/pipelines/hooks/useWebhookTriggers.ts
-DEBT components/pipelines/lib/validate-handles.ts  # pipeline editor fork, diverged vs ui-components/src/components/pipelines/lib/validate-handles.ts
-DEBT components/pipelines/llm/LLMClient.ts  # pipeline editor fork, diverged vs ui-components/src/components/pipelines/llm/LLMClient.ts
-DEBT components/pipelines/llm/ProxyLLMClient.ts  # pipeline editor fork, diverged vs ui-components/src/components/pipelines/llm/ProxyLLMClient.ts
 DEBT components/pipelines/nodes/RetryPolicyEditor.tsx  # pipeline editor fork, diverged vs ui-components/src/components/pipelines/nodes/RetryPolicyEditor.tsx
 DEBT components/pipelines/nodes/action/ActionConfig.tsx  # pipeline editor fork, diverged vs ui-components/src/components/pipelines/nodes/action/ActionConfig.tsx
 DEBT components/pipelines/nodes/approval/ApprovalConfig.tsx  # pipeline editor fork, diverged vs ui-components/src/components/pipelines/nodes/approval/ApprovalConfig.tsx
@@ -107,12 +97,6 @@ DEBT components/pipelines/persistence/pipelineStorage.ts  # pipeline editor fork
 DEBT components/pipelines/persistence/pipelineStorageRemote.ts  # pipeline editor fork, diverged vs ui-components/src/components/pipelines/persistence/pipelineStorageRemote.ts
 DEBT components/pipelines/persistence/runHistory.ts  # pipeline editor fork, diverged vs ui-components/src/components/pipelines/persistence/runHistory.ts
 DEBT components/pipelines/persistence/seedDemoData.ts  # pipeline editor fork, diverged vs ui-components/src/components/pipelines/persistence/seedDemoData.ts
-DEBT components/pipelines/replay/ExecutionTimeline.tsx  # pipeline editor fork, diverged vs ui-components/src/components/pipelines/replay/ExecutionTimeline.tsx
-DEBT components/pipelines/replay/Scrubber.tsx  # pipeline editor fork, diverged vs ui-components/src/components/pipelines/replay/Scrubber.tsx
-DEBT components/pipelines/replay/deriveEvents.ts  # pipeline editor fork, diverged vs ui-components/src/components/pipelines/replay/deriveEvents.ts
-DEBT components/pipelines/replay/useReplayDriver.ts  # pipeline editor fork, identical vs ui-components/src/components/pipelines/replay/useReplayDriver.ts
-DEBT components/pipelines/replay/useReplayKeyboard.ts  # pipeline editor fork, identical vs ui-components/src/components/pipelines/replay/useReplayKeyboard.ts
-DEBT components/pipelines/replay/useReplayNodeStates.ts  # pipeline editor fork, diverged vs ui-components/src/components/pipelines/replay/useReplayNodeStates.ts
 DEBT components/pipelines/runsUtils.ts  # pipeline editor fork, diverged vs ui-components/src/components/pipelines/runsUtils.ts
 DEBT components/pipelines/templates/index.ts  # pipeline editor fork, diverged vs ui-components/src/components/pipelines/templates/index.ts
 DEBT components/pipelines/templates/scaffoldPrerequisites.ts  # pipeline editor fork, identical vs ui-components/src/components/pipelines/templates/scaffoldPrerequisites.ts
@@ -244,22 +228,16 @@ DEBT components/shared/Chip.tsx  # shared-primitive fork, diverged vs ui-compone
 DEBT components/shared/CodeEditor.tsx  # shared-primitive fork, diverged vs ui-components/src/components/shared/CodeEditor.tsx
 DEBT components/shared/ConfirmDialog.tsx  # shared-primitive fork, diverged vs ui-components/src/components/shared/ConfirmDialog.tsx
 DEBT components/shared/EmptyState.tsx  # shared-primitive fork, diverged vs ui-components/src/components/shared/EmptyState.tsx
-DEBT components/shared/EventRow.tsx  # shared-primitive fork, diverged vs ui-components/src/components/shared/EventRow.tsx
 DEBT components/shared/IconPicker.tsx  # shared-primitive fork, diverged vs ui-components/src/components/shared/IconPicker.tsx
 DEBT components/shared/Modal.tsx  # shared-primitive fork, diverged vs ui-components/src/components/shared/Modal.tsx
 DEBT components/shared/ShortcutsHelp.tsx  # shared-primitive fork, diverged vs ui-components/src/components/shared/ShortcutsHelp.tsx
 DEBT components/shared/SkeletonCard.tsx  # shared-primitive fork, diverged vs ui-components/src/components/shared/SkeletonCard.tsx
-DEBT components/shared/Sparkline.tsx  # shared-primitive fork, diverged vs ui-components/src/components/shared/Sparkline.tsx
 DEBT components/shared/TagEditor.tsx  # shared-primitive fork, diverged vs ui-components/src/components/shared/TagEditor.tsx
 OK   components/shared/ToastProvider.tsx  # DELIBERATE: pure re-export shim for ui-components ToastProvider/useToast; keeps ~20 app import paths stable
 DEBT components/shared/UserPicker.tsx  # shared-primitive fork, diverged vs ui-components/src/components/shared/UserPicker.tsx
 DEBT components/shared/__tests__/Banner.test.tsx  # shared-primitive fork, diverged vs ui-components/src/components/shared/__tests__/Banner.test.tsx
 DEBT components/shared/__tests__/Chip.test.tsx  # shared-primitive fork, diverged vs ui-components/src/components/shared/__tests__/Chip.test.tsx
 DEBT components/shared/__tests__/ConfirmDialog.test.tsx  # shared-primitive fork, diverged vs ui-components/src/components/shared/__tests__/ConfirmDialog.test.tsx
-DEBT components/shared/__tests__/eventGlyphs.test.ts  # shared-primitive fork, diverged vs ui-components/src/components/shared/__tests__/eventGlyphs.test.ts
-DEBT components/shared/eventGlyphs.ts  # shared-primitive fork, diverged vs ui-components/src/components/shared/eventGlyphs.ts
-DEBT components/ui/Button.tsx  # shared-primitive fork, diverged vs ui-components/src/components/ui/Button.tsx
-DEBT components/ui/IconButton.tsx  # shared-primitive fork, diverged vs ui-components/src/components/ui/IconButton.tsx
 DEBT components/ui/Panel.tsx  # shared-primitive fork, diverged vs ui-components/src/components/ui/Panel.tsx
 
 # ---------------------------------------------------------------------------
@@ -305,7 +283,6 @@ DEBT components/ErrorBoundary.tsx  # component fork, diverged vs ui-components/s
 DEBT components/ErrorDisplay.tsx  # component fork, diverged vs ui-components/src/components/misc/ErrorDisplay.tsx
 DEBT components/ErrorPanel.tsx  # component fork, diverged vs ui-components/src/components/misc/ErrorPanel.tsx
 DEBT components/PanelsView.tsx  # component fork, diverged vs ui-components/src/components/misc/PanelsView.tsx
-DEBT components/PresencePanel.tsx  # component fork, diverged vs ui-components/src/components/social/PresencePanel.tsx
 DEBT components/ReactionButtons.tsx  # component fork, diverged vs ui-components/src/components/collaboration/ReactionButtons.tsx
 DEBT components/ReactionsOverlay.tsx  # component fork, diverged vs ui-components/src/components/collaboration/ReactionsOverlay.tsx
 DEBT components/SocialPanel.tsx  # component fork, diverged vs ui-components/src/components/social/SocialPanel.tsx
@@ -329,15 +306,11 @@ DEBT contexts/IdentityContext.tsx  # fork, diverged vs ui-components/src/context
 DEBT contexts/PresenceContext.tsx  # fork, diverged vs ui-components/src/contexts/PresenceContext.tsx
 DEBT contexts/ThemeContext.tsx  # fork, diverged vs ui-components/src/contexts/ThemeContext.tsx
 DEBT contexts/WebSocketContext.tsx  # fork, identical vs ui-components/src/contexts/WebSocketContext.tsx
-DEBT data/documentTemplates.ts  # fork, identical vs ui-components/src/data/documentTemplates.ts
 DEBT data/userDirectory.ts  # fork, identical vs ui-components/src/data/userDirectory.ts
 DEBT lib/documentTypeApiAdapter.test.ts  # fork, diverged vs ui-components/src/lib/__tests__/documentTypeApiAdapter.test.ts
 DEBT lib/documentTypeApiAdapter.ts  # fork, diverged vs ui-components/src/lib/documentTypeApiAdapter.ts
 DEBT styles/tokens.ts  # fork, diverged vs ui-components/src/styles/tokens.ts
 DEBT test-setup.ts  # fork, diverged vs ui-components/src/test-setup.ts
-DEBT test-utils/mockDocumentTypesServer.ts  # fork, identical vs ui-components/src/test-utils/mockDocumentTypesServer.ts
-DEBT theme/shadows.ts  # fork, identical vs ui-components/src/theme/shadows.ts
-DEBT theme/zIndex.ts  # fork, identical vs ui-components/src/theme/zIndex.ts
 DEBT types/document.ts  # fork, diverged vs ui-components/src/types/document.ts
 DEBT types/documentType.ts  # fork, identical vs ui-components/src/types/documentType.ts
 DEBT types/fieldType.ts  # fork, diverged vs ui-components/src/types/fieldType.ts
