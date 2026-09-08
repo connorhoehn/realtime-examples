@@ -49,6 +49,7 @@ import type { UseShareToRoomResult } from './useShareToRoom';
 import { useOptionalIdentity } from '../contexts/IdentityContext';
 import { useWebSocketContext } from '../contexts/WebSocketContext';
 import { useConversations } from './useConversations';
+import { usePeopleDirectory } from './usePeopleDirectory';
 import { useRooms } from './useRooms';
 import { useActiveSession } from '../providers/HangoutDomainProvider';
 import type { GatewayMessage } from '../types/gateway';
@@ -73,6 +74,54 @@ const NO_SHARE_TO_ROOM: UseShareToRoomResult = {
 
 /** How many destinations a menu may offer before it stops being scannable. */
 const MAX_DESTINATIONS = 10;
+
+/**
+ * How many of those slots people are guaranteed, when there are people to put
+ * in them.
+ *
+ * Rooms used to be added before conversations and the whole list truncated to
+ * MAX_DESTINATIONS. On any account with ten or more rooms — which a dev
+ * account reaches quickly, since every test broadcast leaves a `#masscast-…`
+ * behind — that meant ZERO people in the menu, always. Measured in the
+ * browser: all ten slots were rooms, seven of them ephemeral test rooms, and
+ * "share this page with a person" was structurally impossible while looking
+ * exactly like a design decision.
+ *
+ * A reservation rather than a reorder, because the first entry has to stay the
+ * conversation the reader just came from — that is the one that gets clicked.
+ * Rooms give up their tail, not their head.
+ */
+const RESERVED_FOR_PEOPLE = 4;
+
+/**
+ * Compose the final list: priority entries first, then rooms and people
+ * sharing what is left, with people guaranteed a floor.
+ *
+ * Exported so DocumentEditorPage composes with the identical rule. The two
+ * pickers assembling destinations differently is the failure both files' notes
+ * already warn about; this is the part that was easiest to let drift.
+ */
+export function composeDestinations<T>(
+  priority: readonly T[],
+  rooms: readonly T[],
+  people: readonly T[],
+  max = MAX_DESTINATIONS,
+): T[] {
+  const head = priority.slice(0, max);
+  let budget = max - head.length;
+  if (budget <= 0) return head;
+
+  const peopleTake = Math.min(people.length, Math.min(RESERVED_FOR_PEOPLE, budget));
+  const roomTake = Math.min(rooms.length, budget - peopleTake);
+  // Any slot people did not claim goes back to rooms, and vice versa, so a
+  // reservation never leaves the menu shorter than it could be.
+  const spare = budget - peopleTake - roomTake;
+  return [
+    ...head,
+    ...rooms.slice(0, roomTake + Math.min(spare, Math.max(0, rooms.length - roomTake))),
+    ...people.slice(0, peopleTake + Math.max(0, spare - Math.max(0, rooms.length - roomTake))),
+  ].slice(0, max);
+}
 
 // ---------------------------------------------------------------------------
 // Types
@@ -214,6 +263,16 @@ export function useDocumentShare(): UseDocumentShareResult {
   const userId = identity?.userId ?? null;
 
   const { conversations } = useConversations(idToken);
+  // A lookup table, not a picker — so it deliberately includes self and the
+  // ephemeral e2e identities that `usePeopleDirectory` hides from pickers.
+  // Those people are hidden because you should not be offered a NEW
+  // conversation with them; a conversation that already exists still has to be
+  // named, and naming it "dev-e2e-hank-09w6ds" helps nobody.
+  const people = usePeopleDirectory({ includeSelf: true, includeTestIdentities: true });
+  const peopleById = useMemo(
+    () => new Map(people.map((p) => [p.userId, p.displayName])),
+    [people],
+  );
   const { rooms } = useRooms({ idToken, onMessage });
 
   const [sharing, setSharing] = useState(false);
@@ -225,13 +284,23 @@ export function useDocumentShare(): UseDocumentShareResult {
   // so it has to be the conversation the reader just came from.
   const destinations = useMemo<ShareDestination[]>(() => {
     if (!shareToRoom.canShare) return [];
-    const out: ShareDestination[] = [];
+    // Three buckets rather than one list, so the truncation at the end can
+    // give people a guaranteed share of the slots — see composeDestinations.
+    const priority: ShareDestination[] = [];
+    const roomDests: ShareDestination[] = [];
+    const peopleDests: ShareDestination[] = [];
     const seen = new Set<string>();
-    const add = (channel: string | null | undefined, label: string) => {
+    const addTo = (
+      bucket: ShareDestination[],
+      channel: string | null | undefined,
+      label: string,
+    ) => {
       if (!channel || seen.has(channel)) return;
       seen.add(channel);
-      out.push({ channel, label });
+      bucket.push({ channel, label });
     };
+    const add = (channel: string | null | undefined, label: string) =>
+      addTo(priority, channel, label);
 
     if (currentChannel) add(currentChannel, `#${currentChannel}`);
     // The room a call is happening in. `roomFeedChannel` on a `room:` lobby is
@@ -246,18 +315,26 @@ export function useDocumentShare(): UseDocumentShareResult {
     // Every room, whether or not you are in one.
     for (const room of rooms) {
       if (!room.channelId) continue;
-      add(ShareToRoomModule.roomFeedChannel(room.channelId), `#${room.name}`);
+      addTo(roomDests, ShareToRoomModule.roomFeedChannel(room.channelId), `#${room.name}`);
     }
     // Then every person you talk to. A DM channel is not a lobby, so it does
     // NOT go through roomFeedChannel — see the note at the top.
     for (const c of conversations) {
       const others = c.peers.filter((p) => p !== userId);
       if (others.length === 0) continue;
-      // No people directory on this page, so the id is the honest label: a
-      // recognisable id beats a confidently wrong name.
-      add(c.channel, others.join(', '));
+      // Named, not id'd. This used to read "no people directory on this page,
+      // so the id is the honest label" — which was true of the reasoning and
+      // false of the premise: `usePeopleDirectory` is exactly that directory,
+      // and `useConversations`' own docblock says its rows carry raw ids
+      // because callers are meant to join against it. So the menu offered
+      // "dev-e2e-hank-09w6ds" where every other surface says "Hank Anderson".
+      //
+      // The id remains the fallback for anyone the directory has never heard
+      // of, which is still the honest answer for them specifically rather than
+      // for everybody.
+      addTo(peopleDests, c.channel, others.map((id) => peopleById.get(id) ?? id).join(', '));
     }
-    return out.slice(0, MAX_DESTINATIONS);
+    return composeDestinations(priority, roomDests, peopleDests);
   }, [
     shareToRoom.canShare,
     currentChannel,
@@ -265,6 +342,7 @@ export function useDocumentShare(): UseDocumentShareResult {
     session.roomName,
     rooms,
     conversations,
+    peopleById,
     userId,
   ]);
 

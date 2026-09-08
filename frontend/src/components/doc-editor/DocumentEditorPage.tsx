@@ -20,6 +20,8 @@ import { useIdentityContext } from '../../contexts/IdentityContext';
 import { CANVAS_BODY_KEY } from '@connorhoehn/realtime-modules/client';
 import { useRooms } from '../../hooks/useRooms';
 import { useConversations } from '../../hooks/useConversations';
+import { composeDestinations } from '../../hooks/useDocumentShare';
+import { usePeopleDirectory } from '../../hooks/usePeopleDirectory';
 import {
   DocumentShareDialog,
   type DocumentPerson,
@@ -1419,14 +1421,30 @@ export default function DocumentEditorPage({
   // Rooms are share destinations too — see the note below about why they used
   // not to be.
   const { rooms: shareRooms } = useRooms({ idToken, onMessage });
+  // A lookup table, not a picker: self and the ephemeral e2e identities are
+  // included deliberately. Those are hidden from pickers so nobody is offered
+  // a NEW conversation with them, but a conversation that already exists still
+  // has to be named.
+  const shareDirectory = usePeopleDirectory({ includeSelf: true, includeTestIdentities: true });
+  const sharePeopleById = useMemo(
+    () => new Map(shareDirectory.map((p) => [p.userId, p.displayName])),
+    [shareDirectory],
+  );
   const shareDestinations = useMemo(() => {
-    const out: Array<{ channel: string; label: string }> = [];
+    type Dest = { channel: string; label: string };
+    // Three buckets, so the truncation at the end can guarantee people a share
+    // of the slots instead of letting rooms take all of them.
+    const priority: Dest[] = [];
+    const roomDests: Dest[] = [];
+    const peopleDests: Dest[] = [];
     const seen = new Set<string>();
-    const add = (channel: string | null | undefined, label: string) => {
+    const addTo = (bucket: Dest[], channel: string | null | undefined, label: string) => {
       if (!channel || seen.has(channel)) return;
       seen.add(channel);
-      out.push({ channel, label });
+      bucket.push({ channel, label });
     };
+    const add = (channel: string | null | undefined, label: string) =>
+      addTo(priority, channel, label);
 
     // Where the reader currently is, first: sending a page to the conversation
     // you just came from is the common case, and the first listed destination
@@ -1450,18 +1468,27 @@ export default function DocumentEditorPage({
     // sidebar full of rooms you could not send a page to is not a document
     // connected to the chat. `useRooms` now asks for the toast optionally, so
     // a missing provider costs the toast rather than the feature.
-    for (const room of shareRooms) add(room.channelId, `#${room.name}`);
+    for (const room of shareRooms) addTo(roomDests, room.channelId, `#${room.name}`);
     for (const c of shareConversations) {
       const others = c.peers.filter((p) => p !== userId);
       if (others.length === 0) continue;
-      // No directory on this page, so the id is the honest label — better
-      // a recognisable id than a confident wrong name.
-      add(c.channel, others.join(', '));
+      // Named via the people directory, with the id as the fallback for
+      // someone it has never heard of. The note here used to say there was no
+      // directory on this page; `usePeopleDirectory` is one, and
+      // `useConversations` documents that its rows carry raw ids precisely so
+      // callers can join against it. Kept identical to useDocumentShare's
+      // version on purpose — a picker that labels the same person differently
+      // depending on which surface you opened it from is the thing both
+      // docblocks warn about.
+      addTo(peopleDests, c.channel, others.map((id) => sharePeopleById.get(id) ?? id).join(', '));
     }
-    return out.slice(0, 12);
+    // Same composition rule as the list row's picker, from the same function:
+    // rooms used to be added first and the list truncated, so an account with
+    // enough rooms could never see a person here at all.
+    return composeDestinations(priority, roomDests, peopleDests, 12);
   }, [
     ws.currentChannel, shareToRoom.roomName, docCallSession.roomSlug,
-    shareConversations, shareRooms, userId,
+    shareConversations, shareRooms, sharePeopleById, userId,
   ]);
 
   const handleShareTo = useCallback(async (channel: string, label: string) => {

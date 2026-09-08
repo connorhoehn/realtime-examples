@@ -16,7 +16,7 @@
 
 import { useMemo } from 'react';
 import { usePresenceContextOptional } from '../contexts/PresenceContext';
-import { useIdentityContext } from '../contexts/IdentityContext';
+import { useOptionalIdentity } from '../contexts/IdentityContext';
 import { DEV_USERS } from '../data/userDirectory';
 import { disambiguateDisplayNames, isEphemeralTestIdentity } from '../utils/identity';
 
@@ -38,9 +38,15 @@ export function usePeopleDirectory(
   opts: { includeSelf?: boolean; includeTestIdentities?: boolean } = {},
 ): PersonEntry[] {
   const presence = usePresenceContextOptional();
-  const identity = useIdentityContext();
+  // Optional, matching the presence read above. The only thing identity is
+  // used for here is excluding "you" from a picker, and a tree with no
+  // IdentityProvider has no "you" to exclude — that is a smaller list, not an
+  // error. Throwing instead made this hook unusable from anything that has to
+  // degrade in unit tests, which is why `useDocumentShare` hand-labelled DM
+  // destinations with raw user ids rather than calling it.
+  const identity = useOptionalIdentity();
   const presenceUsers = presence?.presenceUsers ?? [];
-  const selfId = identity.userId;
+  const selfId = identity?.userId ?? null;
   const { includeSelf, includeTestIdentities } = opts;
 
   return useMemo(() => {

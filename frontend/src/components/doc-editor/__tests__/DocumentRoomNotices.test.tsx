@@ -113,6 +113,12 @@ vi.mock('../../../hooks/useDocumentTypes', () => ({
 }));
 vi.mock('../../../contexts/IdentityContext', () => ({
   useIdentityContext: () => ({ idToken: 'token', identity: null }),
+  // Mirror of the throwing read above. `usePeopleDirectory` moved to the
+  // optional one so it can run in trees that degrade without an
+  // IdentityProvider; a mock stubbing only `useIdentityContext` makes the
+  // page fail to render with "No export is defined", which reads nothing
+  // like the change that caused it.
+  useOptionalIdentity: () => ({ idToken: 'token', identity: null, userId: 'dev-hank' }),
 }));
 vi.mock('../useDocumentActions', () => ({
   useDocumentActions: () => ({
