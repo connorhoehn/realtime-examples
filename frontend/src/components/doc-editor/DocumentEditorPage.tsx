@@ -37,7 +37,12 @@ import * as HangoutDomainModule from '../../providers/HangoutDomainProvider';
 // (useShareToRoomSafe) because the hook throws without a WebSocketProvider.
 import * as ShareToRoomModule from '../../hooks/useShareToRoom';
 import type { UseShareToRoomResult } from '../../hooks/useShareToRoom';
-import { effectiveRoomLobby, roomLobbyToRemember, roomLabelFromLobby } from './documentRoom';
+import {
+  effectiveRoomLobby,
+  roomLobbyToRemember,
+  roomLabelFromLobby,
+  roomLobbyFromShareTarget,
+} from './documentRoom';
 import { useVersionHistory } from '../../hooks/useVersionHistory';
 import { loadTypes, refreshTypesFromServer } from '../../hooks/useDocumentTypes';
 import { useMyMentionsAndTasks } from '../../hooks/useMyMentionsAndTasks';
@@ -1373,8 +1378,15 @@ export default function DocumentEditorPage({
     );
     if (!ok) return;
     setShareSuccess(`Shared to ${label}`);
+    // Posting a page into a room is the clearest statement anyone makes about
+    // where it belongs, and it used to teach the page nothing: you could share
+    // a document into #design every week and its own chat panel would still
+    // say it had no conversation. Only the first share counts — sharing a copy
+    // into a second room does not move it.
+    const adopt = roomLobbyFromShareTarget(meta, channel);
+    if (adopt && meta) updateMeta({ ...meta, roomLobby: adopt });
     activityPublish('doc.share_to_room', { documentId, documentTitle: meta?.title, room: label });
-  }, [shareToRoom, documentId, meta?.title, activityPublish]);
+  }, [shareToRoom, documentId, meta, updateMeta, activityPublish]);
 
   const shareStatus = shareToRoom.error
     ? ({ tone: 'error', text: shareToRoom.error } as const)

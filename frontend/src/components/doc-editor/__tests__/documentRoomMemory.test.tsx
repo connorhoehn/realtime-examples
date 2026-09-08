@@ -15,6 +15,7 @@ import {
   effectiveRoomLobby,
   roomLobbyToRemember,
   roomLabelFromLobby,
+  roomLobbyFromShareTarget,
 } from '../documentRoom';
 
 // These are the real functions the page calls, not a copy of the predicate —
@@ -77,5 +78,35 @@ describe('naming a remembered room', () => {
   it('has no name for no room', () => {
     expect(roomLabelFromLobby(null)).toBeNull();
     expect(roomLabelFromLobby(undefined)).toBeNull();
+  });
+});
+
+
+describe('adopting the room you share the page into', () => {
+  it('adopts a room destination the first time', () => {
+    // roomFeedChannel returns a `room:` lobby unchanged, so for a room the
+    // channel IS the lobby and the mapping is exact.
+    expect(roomLobbyFromShareTarget({}, 'room:design')).toBe('room:design');
+  });
+
+  it('ignores a call feed', () => {
+    // `chat:call:<lobby>` is truncated and hashed past a length limit, so it
+    // cannot be reversed — and a call is a moment, not a place to live.
+    expect(roomLobbyFromShareTarget({}, 'chat:call:standup-2026-09')).toBeNull();
+  });
+
+  it('ignores a direct message', () => {
+    expect(roomLobbyFromShareTarget({}, 'chat:dm:alice:bob')).toBeNull();
+  });
+
+  it('does not move a page that already knows its room', () => {
+    // Sharing a copy of something into a second room is not a relocation.
+    expect(roomLobbyFromShareTarget({ roomLobby: 'room:design' }, 'room:support')).toBeNull();
+  });
+
+  it('writes nothing before the CRDT has synced, or with no destination', () => {
+    expect(roomLobbyFromShareTarget(null, 'room:design')).toBeNull();
+    expect(roomLobbyFromShareTarget({}, null)).toBeNull();
+    expect(roomLobbyFromShareTarget({}, '')).toBeNull();
   });
 });

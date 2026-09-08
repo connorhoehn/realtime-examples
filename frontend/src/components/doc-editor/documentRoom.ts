@@ -58,3 +58,29 @@ export function roomLabelFromLobby(lobby: string | null | undefined): string | n
   if (!lobby) return null;
   return lobby.startsWith(ROOM_PREFIX) ? lobby.slice(ROOM_PREFIX.length) : lobby;
 }
+
+/**
+ * The lobby to adopt when the reader SHARES this page into `channel`, or null.
+ *
+ * Sharing a page into a room is the clearest statement anyone makes about
+ * where it belongs — clearer than the ambient one the page learns from a call
+ * session — and until now it taught the page nothing. Someone could post a
+ * document into #design every week and its own chat panel would still say it
+ * had no conversation.
+ *
+ * Only ROOM destinations qualify. `roomFeedChannel` returns a `room:` lobby
+ * unchanged, so for a room the channel IS the lobby and the mapping is exact;
+ * a call feed is `chat:call:<lobby>`, possibly truncated and hashed, which
+ * cannot be reversed — and a call is a moment rather than a place, so it is
+ * the wrong thing to make a document's home anyway.
+ *
+ * As with the session path, a page that already knows its room keeps it:
+ * sharing a copy of something into a second room does not move it.
+ */
+export function roomLobbyFromShareTarget(
+  meta: RoomBearingMeta | null | undefined,
+  channel: string | null | undefined,
+): string | null {
+  if (!meta || meta.roomLobby || !channel) return null;
+  return channel.startsWith(ROOM_PREFIX) ? channel : null;
+}
