@@ -64,3 +64,48 @@ describe('useMyMentionsAndTasks', () => {
       .toHaveLength(1);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Tasks: the label is not the person
+// ---------------------------------------------------------------------------
+
+const task = (over: Record<string, unknown> = {}) => ({
+  id: 'i1',
+  text: 'Confirm the launch date',
+  status: 'pending',
+  assignee: '',
+  ackedBy: '',
+  ackedAt: '',
+  priority: 'medium',
+  notes: '',
+  ...over,
+});
+
+const withTasks = (items: Record<string, unknown>[]) =>
+  run({}, [{ id: 's1', title: 'Overview', items } as unknown as Section]);
+
+describe('useMyMentionsAndTasks — whose task is it', () => {
+  it('claims an item by its assigneeId, not by what the assignee is called', () => {
+    const items = withTasks([task({ assignee: 'Eve Thompson', assigneeId: 'u-eve' })]);
+    expect(items).toHaveLength(1);
+    expect(items[0].kind).toBe('task');
+  });
+
+  // Two people can share a display name. Once a row carries an identity, the
+  // identity is the answer — a matching label on somebody else's item is not.
+  it('does not claim an item whose assigneeId is somebody else, even under my name', () => {
+    expect(withTasks([task({ assignee: 'Eve Thompson', assigneeId: 'u-other' })])).toHaveLength(0);
+  });
+
+  it('still claims a pre-split row that only has my display name', () => {
+    expect(withTasks([task({ assignee: 'Eve Thompson' })])).toHaveLength(1);
+  });
+
+  it('still claims a pre-split row whose assignee field holds my userId', () => {
+    expect(withTasks([task({ assignee: 'u-eve' })])).toHaveLength(1);
+  });
+
+  it('ignores an unassigned item', () => {
+    expect(withTasks([task()])).toHaveLength(0);
+  });
+});

@@ -194,16 +194,56 @@ describe('InboxPage — an agent’s callout, which cannot be answered from here
   });
 });
 
-describe('InboxPage — the lanes that cannot report', () => {
-  // The failure this whole surface is built to avoid: an empty state that
-  // teaches somebody they are clear when nobody knows whether they are.
-  it('says action items cannot be listed rather than showing "nothing assigned"', async () => {
-    stubFetch();
+describe('InboxPage — the task lane, now that it can report', () => {
+  // The lane is genuinely queryable: assignments carry `assigneeId` and
+  // /api/items/mine is keyed on it. So an empty answer is allowed to read as
+  // "nothing assigned" — but ONLY because the query answered.
+  it('shows a real empty state when the query answered and returned nothing', async () => {
+    stubFetch({ items: [] });
     mount();
 
-    expect(await screen.findByText(/Action items cannot be listed yet/)).toBeTruthy();
+    expect(await screen.findByTestId('inbox-tasks-empty')).toBeTruthy();
+    expect(screen.queryByText(/could not be listed/)).toBeNull();
+  });
+
+  it('lists an item assigned to me in a document I do not have open', async () => {
+    stubFetch({
+      items: [
+        {
+          itemId: 'item-1',
+          documentId: 'doc-1',
+          sectionId: 'sec-1',
+          text: 'Confirm the launch date with legal',
+          status: 'open',
+          assignee: 'Eve Thompson',
+          assigneeId: 'u-me',
+          createdAt: new Date().toISOString(),
+        },
+      ],
+    });
+    mount();
+
+    expect(await screen.findByText('Confirm the launch date with legal')).toBeTruthy();
     expect(screen.queryByTestId('inbox-tasks-empty')).toBeNull();
   });
+
+  // The failure this whole surface is built to avoid, in the one form it can
+  // still take: a query that did not answer must not be drawn as zero.
+  it('says the lane could not report when the items query fails', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).includes('/api/items/mine')) {
+        return new Response(JSON.stringify({ error: 'items index missing' }), { status: 500 });
+      }
+      return new Response(JSON.stringify({ requests: [] }), { status: 200 });
+    }));
+    mount();
+
+    expect(await screen.findByText(/could not be listed/)).toBeTruthy();
+    expect(screen.queryByTestId('inbox-tasks-empty')).toBeNull();
+  });
+});
+
+describe('InboxPage — the lanes that cannot report', () => {
 
   it('labels the mention lane with its horizon instead of implying completeness', async () => {
     stubFetch();

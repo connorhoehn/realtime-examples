@@ -334,36 +334,44 @@ export interface HitlMacroPayload {
 export const MACRO_ITEM_SENTINEL_SECTION = '_macro';
 
 /**
- * THE BUG THAT MAKES THE TASK LANE EMPTY. Verified, not suspected.
+ * THE BUG THAT USED TO MAKE THE TASK LANE EMPTY — kept as the record of it.
  *
- * `GET /api/items/mine` queries the `assignee-status-index` GSI with
- * `assignee = <the caller's Cognito sub>`. But the only place in the app that
- * assigns anything writes a DISPLAY NAME — `TaskItemRow.tsx` does
- * `onUpdate({ assignee: user.displayName })` — and the server stores whatever
- * string it is handed, with no normalisation.
+ * `GET /api/items/mine` queried the `assignee-status-index` GSI with
+ * `assignee = <the caller's Cognito sub>`, while the only place in the app
+ * that assigned anything wrote a DISPLAY NAME (`TaskItemRow` did
+ * `onUpdate({ assignee: user.displayName })`) and the server stored whatever
+ * string it was handed. The two halves of the one working cross-document
+ * query never agreed on what a person is called, so it returned an empty list
+ * for every user, always.
  *
- * So the two halves of the one working cross-document query have never agreed
- * on what a person is called, the endpoint has zero callers in the app, and it
- * returns an empty list for every user, always. It is not a lane that is
- * quiet; it is a lane that cannot report.
+ * FIXED by splitting the field rather than replacing it, because the name is
+ * what the badge renders and swapping it for a sub would have blanked every
+ * assignee badge in the product:
  *
- * The fix is at the WRITE side and it is not "store the sub instead": the name
- * is what the row renders, and swapping it would blank every assignee badge in
- * the product and orphan every row already written. It needs a second field —
- * an `assigneeId` holding the directory `userId` alongside the human
- * `assignee` — with the GSI and `getItemsByAssignee` keyed on the id.
- * `DirectoryUser` already carries `userId`, so the writer has the value in
- * hand at the moment it assigns.
+ *   * `assignee`   — the human label. Unchanged, still what renders.
+ *   * `assigneeId` — the auth subject (`dev-alice`), normalised out of the
+ *     bare directory id by `toAuthSubject`. The only field the query is keyed
+ *     on, backed by a new `assigneeId-status-index` GSI.
  *
- * Until then this surface asks the endpoint honestly and reports an empty
- * answer as unknown rather than as "you are all clear" — see
- * `TASK_LANE_BLOCKED`.
+ * The writer sets both; the endpoint also still reads the legacy index for the
+ * same ID (never for a name), so voice work items and projected action items —
+ * which always wrote a real userId into `assignee` — keep answering. Rows
+ * holding a display name and nothing else stay unfindable: there is no
+ * server-side name→identity directory, and they were never findable anyway.
  */
 export const ASSIGNEE_KEY_MISMATCH =
   'Assignment writes a display name; /api/items/mine queries the Cognito sub.';
 
-/** Flips to false the moment items carry a queryable assignee id. */
-export const TASK_LANE_BLOCKED = true;
+/**
+ * True while the task query cannot report at all — see `ASSIGNEE_KEY_MISMATCH`.
+ *
+ * False since assigned items carry `assigneeId`. The branch it drives is kept,
+ * not deleted: the honest degradation has to be one flag away if this lane ever
+ * loses its query again, and `useInboxItems` now ORs it with a genuine failure
+ * of the tasks fetch — an empty list from a request that did not succeed must
+ * never render as "nothing assigned to you".
+ */
+export const TASK_LANE_BLOCKED = false;
 
 // ---------------------------------------------------------------------------
 // Wire shapes, mirrored
@@ -397,7 +405,10 @@ export interface WireAssignedItem {
   text?: string;
   status?: string;
   priority?: string;
+  /** Human label. */
   assignee?: string;
+  /** Auth subject — what the endpoint matched on to return this row. */
+  assigneeId?: string;
   dueDate?: string;
   createdAt?: string;
 }

@@ -110,13 +110,22 @@ export function useMyMentionsAndTasks({
     }
 
     // --- Tasks ---
+    //
+    // The id is the real test: `assigneeId` holds the auth subject, which is
+    // what "is this mine" actually means. The two name-shaped comparisons are
+    // kept for rows that predate the label/identity split — one for a row
+    // holding a display name, one for a row holding a bare userId (voice work
+    // items wrote those) — but neither can distinguish two people who share a
+    // display name, which is why they are the fallback and not the test.
     for (const section of sections) {
       for (const item of section.items) {
         const assigneeLower = (item.assignee ?? '').toLowerCase();
-        if (
-          assigneeLower === displayName.toLowerCase() ||
-          assigneeLower === userId.toLowerCase()
-        ) {
+        const assignedToMe =
+          (item.assigneeId ? item.assigneeId === userId : false) ||
+          (!item.assigneeId &&
+            (assigneeLower === displayName.toLowerCase() ||
+              assigneeLower === userId.toLowerCase()));
+        if (assignedToMe) {
           tasks.push({
             kind: 'task',
             sectionId: section.id,

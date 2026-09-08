@@ -47,7 +47,16 @@ export interface TaskItem {
   id: string;
   text: string;
   status: 'pending' | 'acked' | 'done' | 'rejected';
+  /** HUMAN LABEL — "Alice Chen". What the assignee badge renders. */
   assignee: string;
+  /**
+   * IDENTITY — the auth subject (`dev-alice`). What `GET /api/items/mine` is
+   * keyed on, and the only reason an assigned item is findable from another
+   * document. Optional because rows written before the label/identity split
+   * do not carry one; such a row renders its badge and is simply absent from
+   * the cross-document query.
+   */
+  assigneeId?: string;
   ackedBy: string;
   ackedAt: string;
   priority: 'low' | 'medium' | 'high';

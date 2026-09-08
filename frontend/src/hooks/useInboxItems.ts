@@ -17,12 +17,16 @@
 //     one. Answering is a real endpoint — see `answerDecision`.
 //
 //  2. TASKS — `GET /api/items/mine`.
-//     A real cross-document query on a real GSI. It returns nothing today,
-//     for a specific and verified reason recorded in `ASSIGNEE_KEY_MISMATCH`:
-//     the app assigns by display name and the endpoint queries by Cognito
-//     sub. This hook still calls it — it is the correct call, and it starts
-//     working the moment the key mismatch is fixed — and reports the empty
-//     answer as `tasksUnreportable` rather than as "you are all clear".
+//     A real cross-document query on a real GSI, and it now answers. It used
+//     to return nothing for everyone for the reason recorded in
+//     `ASSIGNEE_KEY_MISMATCH` — the app assigned by display name and the
+//     endpoint queried by Cognito sub. Assignments now carry `assigneeId` and
+//     the query is keyed on it, so an empty answer means empty.
+//
+//     `tasksUnreportable` survives the fix and is now driven by whether THIS
+//     fetch succeeded: an empty list from a request that failed must never be
+//     drawn as "you are all clear". That is the same rule as before, applied
+//     to the failure that can still happen rather than to one that can't.
 //
 //  3. MENTIONS — the global activity stream, already in memory.
 //     `activity:broadcast` is a single channel every client is subscribed to,
@@ -153,9 +157,10 @@ export interface UseInboxItemsReturn {
   /** Non-null when a lane failed to load. The lane shows the reason, not zero. */
   error: string | null;
   /**
-   * True while the task query cannot report — see `ASSIGNEE_KEY_MISMATCH`.
-   * The surface must say "cannot report" rather than draw an empty state that
-   * reads as "nothing assigned to you".
+   * True when the task lane cannot report — either structurally (see
+   * `ASSIGNEE_KEY_MISMATCH`, now fixed) or because this load of
+   * `/api/items/mine` failed. The surface must say "cannot report" rather than
+   * draw an empty state that reads as "nothing assigned to you".
    */
   tasksUnreportable: boolean;
   refresh: () => void;
@@ -204,6 +209,15 @@ export function useInboxItems(options: UseInboxItemsOptions): UseInboxItemsRetur
 
   const [requests, setRequests] = useState<WireReviewRequest[]>([]);
   const [items, setItems] = useState<WireAssignedItem[]>([]);
+  // How the LAST attempt at the tasks query went. Tracked separately from
+  // `error`, which is one string across both lanes: a failed decisions fetch
+  // must not make the task lane claim it cannot report, and a failed tasks
+  // fetch must not let it claim you are clear.
+  //
+  // 'idle' — not asked yet. Deliberately NOT "cannot report": every lane here
+  // draws its empty state while the first load is in flight, and a warning
+  // banner that flashes on every mount would train people to ignore it.
+  const [tasksLoad, setTasksLoad] = useState<'idle' | 'ok' | 'failed'>('idle');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
@@ -222,6 +236,8 @@ export function useInboxItems(options: UseInboxItemsOptions): UseInboxItemsRetur
     if (!idToken) {
       setRequests([]);
       setItems([]);
+      // Signed out is not "nothing assigned to you" — nobody asked.
+      setTasksLoad('idle');
       return;
     }
 
@@ -251,8 +267,14 @@ export function useInboxItems(options: UseInboxItemsOptions): UseInboxItemsRetur
       if (reviewResult.status === 'fulfilled') setRequests(reviewResult.value);
       else failures.push((reviewResult.reason as Error).message);
 
-      if (itemResult.status === 'fulfilled') setItems(itemResult.value);
-      else failures.push((itemResult.reason as Error).message);
+      if (itemResult.status === 'fulfilled') {
+        setItems(itemResult.value);
+        setTasksLoad('ok');
+      } else {
+        setItems([]);
+        setTasksLoad('failed');
+        failures.push((itemResult.reason as Error).message);
+      }
 
       // A lane that failed reports its reason. Falling back to an empty list
       // silently would render exactly like "nothing is waiting on you", which
@@ -433,7 +455,9 @@ export function useInboxItems(options: UseInboxItemsOptions): UseInboxItemsRetur
     loading,
     error,
     // Only meaningful once the query has actually run and come back empty.
-    tasksUnreportable: TASK_LANE_BLOCKED && tasks.length === 0,
+    // Only ever true over an EMPTY lane — rows on screen are their own proof
+    // the lane can report, whatever else failed.
+    tasksUnreportable: (TASK_LANE_BLOCKED || tasksLoad === 'failed') && tasks.length === 0,
     refresh,
     answerDecision,
     ackTask,

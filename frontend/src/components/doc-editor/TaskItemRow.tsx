@@ -4,7 +4,7 @@
 
 import { useState, useRef, useEffect, useCallback } from 'react';
 import type { TaskItem } from '../../types/document';
-import { DEV_USERS, findUserByName } from '../../data/userDirectory';
+import { DEV_USERS, findUserByName, toAuthSubject } from '../../data/userDirectory';
 import type { DirectoryUser } from '../../data/userDirectory';
 
 export interface TaskItemRowProps {
@@ -195,10 +195,15 @@ export default function TaskItemRow({ item, editable, onUpdate, onRemove, autoFo
       .slice(0, 2);
   };
 
-  // Resolve the current assignee to a directory user (for color)
-  const assigneeUser: DirectoryUser | undefined = item.assignee
-    ? DEV_USERS.find(u => u.displayName === item.assignee)
-    : undefined;
+  // Resolve the current assignee to a directory user (for color).
+  // By id first: the id is the identity, the name is only what we call them,
+  // and two people can share a display name. Name matching stays as the
+  // fallback for rows written before the row carried an id at all.
+  const assigneeUser: DirectoryUser | undefined = item.assigneeId
+    ? DEV_USERS.find(u => toAuthSubject(u.userId) === item.assigneeId)
+    : item.assignee
+      ? DEV_USERS.find(u => u.displayName === item.assignee)
+      : undefined;
 
   // Filtered user list based on typed text
   const filteredUsers = filterText.trim()
@@ -218,13 +223,24 @@ export default function TaskItemRow({ item, editable, onUpdate, onRemove, autoFo
     setHighlightIdx(0);
   }, []);
 
+  // Assignment writes BOTH halves, and it has to.
+  //
+  // `assignee` is the label the badge renders. `assigneeId` is the identity
+  // `GET /api/items/mine` is keyed on — normalized into the auth-subject
+  // namespace (`alice` → `dev-alice`), because the endpoint compares against
+  // the caller's token `sub`, not against a directory id and never against a
+  // name. Writing only the label is what made the cross-document task lane
+  // structurally empty: every assignment in the product was invisible to the
+  // one query that looks for it.
   const selectUser = useCallback((user: DirectoryUser) => {
-    onUpdate({ assignee: user.displayName });
+    onUpdate({ assignee: user.displayName, assigneeId: toAuthSubject(user.userId) });
     closePicker();
   }, [onUpdate, closePicker]);
 
+  // Clearing must clear both, or the item stays in the old assignee's inbox
+  // while showing no badge to anyone.
   const clearAssignee = useCallback(() => {
-    onUpdate({ assignee: '' });
+    onUpdate({ assignee: '', assigneeId: '' });
     closePicker();
   }, [onUpdate, closePicker]);
 

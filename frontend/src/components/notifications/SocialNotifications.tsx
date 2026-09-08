@@ -159,9 +159,17 @@ export function SocialNotifications() {
         if (payload) {
           const postType = payload.type as string | undefined;
           if (postType === 'section:item:created' || postType === 'section:item:updated') {
-            const item = payload.item as { assignee?: string } | undefined;
-            const updates = payload.updates as { assignee?: string } | undefined;
-            const assignee = item?.assignee ?? updates?.assignee;
+            // Compare the IDENTITY, not the label. `assignee` holds a display
+            // name ("Alice Chen") and this is comparing against a userId, so
+            // this notification could never fire for an assignment made in the
+            // doc editor. `assigneeId` is the field that actually names a
+            // person; the legacy field is still checked because voice work
+            // items wrote a real userId into it.
+            const item = payload.item as { assignee?: string; assigneeId?: string } | undefined;
+            const updates = payload.updates as { assignee?: string; assigneeId?: string } | undefined;
+            const assigneeId = item?.assigneeId ?? updates?.assigneeId;
+            const legacyAssignee = item?.assignee ?? updates?.assignee;
+            const assignee = assigneeId || legacyAssignee;
 
             if (assignee && assignee === userIdRef.current) {
               message = 'You were assigned an action item';

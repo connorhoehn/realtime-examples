@@ -81,7 +81,6 @@ import {
 } from '../../hooks/useInboxItems';
 import type { ActivityEvent } from '../../hooks/useActivityBus';
 import {
-  ASSIGNEE_KEY_MISMATCH,
   decisionStaleness,
   MENTION_HORIZON_NOTE,
   type DecisionStaleness,
@@ -489,17 +488,18 @@ export default function InboxPage(props: InboxPageProps) {
               <Stack gap="sm">
                 <SectionLabel>Action items</SectionLabel>
                 {/*
-                  The task lane cannot currently report, and saying so is the
-                  whole point. An empty state reading "nothing assigned to you"
-                  over a query that structurally returns nothing is the exact
-                  failure this surface exists to avoid: it teaches the reader
-                  they are clear when nobody knows whether they are.
+                  The empty state is only allowed to say "nothing assigned to
+                  you" when the query actually answered. An empty state drawn
+                  over a query that returned nothing because it FAILED — or,
+                  as it did until the assignee id landed, because it
+                  structurally could not match anybody — is the exact failure
+                  this surface exists to avoid: it teaches the reader they are
+                  clear when nobody knows whether they are.
                 */}
                 {inbox.tasksUnreportable ? (
                   <InlineAlert tone="warning">
-                    Action items cannot be listed yet — {ASSIGNEE_KEY_MISMATCH} Until items
-                    carry a queryable assignee id, this lane reports nothing rather than
-                    reporting zero.
+                    Action items could not be listed, so this lane is reporting nothing
+                    rather than reporting zero. It is not saying you are clear.
                   </InlineAlert>
                 ) : inbox.tasks.length === 0 ? (
                   <EmptyState

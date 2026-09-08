@@ -88,3 +88,19 @@ export function findGroupByHandle(query: string): UserGroup[] {
     g.name.toLowerCase().includes(q)
   );
 }
+
+/**
+ * The directory id, in the namespace the AUTH SUBJECT uses.
+ *
+ * Directory ids are bare (`alice`); the identity every server-side query is
+ * keyed on is the token's `sub`, which in dev is `dev-alice` (see
+ * `getDevIdentity` in useAuth) and in production is a Cognito sub. Anything
+ * writing a directory pick into a field the backend will look people up by
+ * MUST go through this — `usePeopleDirectory` normalizes for exactly the same
+ * reason, and the assignee field skipping it is what left `/api/items/mine`
+ * unable to find a single assigned item.
+ */
+export function toAuthSubject(directoryUserId: string): string {
+  if (!directoryUserId) return '';
+  return directoryUserId.startsWith('dev-') ? directoryUserId : `dev-${directoryUserId}`;
+}

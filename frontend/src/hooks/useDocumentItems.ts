@@ -19,6 +19,11 @@ function normalizeItem(raw: Record<string, unknown>): TaskItem {
     text: (raw.text ?? '') as string,
     status: statusMap[(raw.status as string) ?? 'open'] ?? 'pending',
     assignee: (raw.assignee ?? '') as string,
+    // Carried through so the row knows who it is actually assigned TO, not
+    // just what that person is called. The two are different fields — see
+    // TaskItem — and dropping the id here would put the picker back to
+    // writing a name nobody can query.
+    assigneeId: (raw.assigneeId ?? '') as string,
     ackedBy: (raw.ackedBy ?? '') as string,
     ackedAt: (raw.ackedAt ?? '') as string,
     priority: (raw.priority ?? 'medium') as TaskItem['priority'],
