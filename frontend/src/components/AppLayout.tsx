@@ -521,6 +521,22 @@ function AppLayoutInner({
   })();
   const chromeH = HEADER_H + (sectionNav ? SUBNAV_H : 0);
 
+  /**
+   * The chat page lists conversations itself, so the shell must not.
+   *
+   * `/social/chat` renders its own rail — DMs first, unread badges, recency
+   * order, roving focus — and the shell was drawing a second, poorer copy of
+   * the same threads 260px to its left, plus a third list of the same rooms
+   * above it. Three lists of one thing, in three orders, under two naming
+   * conventions ("Rail Probe" in the shell, `rail-probe` in the rail), so a
+   * reader cannot tell whether those are the same room.
+   *
+   * Scoped to the chat route and not to `activeView === 'social'`: Recordings
+   * is also social and has no rail of its own, so the shell's lists are the
+   * only way to change conversation from there and must stay.
+   */
+  const pageOwnsConversationList = location.pathname.startsWith('/social/chat');
+
 
   // Global `?` → open shortcuts help. Skip when focus is in an input /
   // textarea / contenteditable so it doesn't swallow literal `?` typing.
@@ -862,6 +878,7 @@ function AppLayoutInner({
                   presence stays visible on first load without scrolling past
                   per-channel rosters. The composite renders its own header;
                   nothing leaks through this slot. */}
+              {!pageOwnsConversationList && (
               <HangoutRoomsSection
                 rooms={hangoutRooms}
                 occupancyAdapter={subscribeRoomsIndex}
@@ -875,6 +892,7 @@ function AppLayoutInner({
                   navigate(`/social/chat?channel=${encodeURIComponent(`room:${room.slug}`)}`)
                 }
               />
+              )}
               <CollapsibleSidebar
               // Carries WHO was clicked. Navigating to '/social/chat' alone
               // was a no-op from that page — the user clicked a name and
@@ -888,6 +906,7 @@ function AppLayoutInner({
                 )
               }
               presenceUsers={presenceUsers}
+              showConversations={!pageOwnsConversationList}
               conversations={dmConversations}
               liveChannels={liveChannels}
               peopleNames={peopleNames}

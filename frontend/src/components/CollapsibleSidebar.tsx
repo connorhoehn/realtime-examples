@@ -8,7 +8,7 @@ import { useState, useMemo } from 'react';
 import { ConversationList } from '@connorhoehn/ui-components/social';
 import type { ActivityEvent } from '../hooks/useActivityBus';
 import type { DocumentInfo } from '../hooks/useDocuments';
-import { activityPhrase } from './shared/activityText';
+import { activityPhrase, activityFailureDetail } from './shared/activityText';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -68,6 +68,20 @@ export interface CollapsibleSidebarProps {
    * by an audience that is the whole problem.
    */
   liveChannels?: ReadonlySet<string>;
+  /**
+   * Draw the Conversations section. Default true.
+   *
+   * False on a page that already lists conversations itself. `/social/chat`
+   * renders its own rail — DMs first, unread badges, recency order, roving
+   * focus — and the shell was drawing a second, poorer copy of the same
+   * threads 260px to its left, in a different order and under different
+   * names ("Rail Probe" here, `rail-probe` there). A reader cannot tell
+   * whether those are the same room.
+   *
+   * A flag rather than empty `conversations`, because empty renders "Nobody
+   * here yet" — a section announcing nothing, which is worse than no section.
+   */
+  showConversations?: boolean;
 
   // Activity
   activityEvents: ActivityEvent[];
@@ -155,6 +169,23 @@ function eventIcon(eventType: string): string {
 function eventDescription(event: ActivityEvent): string {
   const who = event.displayName ?? event.userId?.slice(0, 8) ?? 'Someone';
   return `${who} ${activityPhrase(event.eventType, event.detail)}`;
+}
+
+/**
+ * Hover text for a rail row. Rows are one line and ellipsised, so a title is
+ * doing real work here even for ordinary events; for a failure it is also
+ * where the producer's own words live now that the row leads with a sentence
+ * (see errorText.ts for why the boundary is on this side).
+ *
+ * A native title, not a disclosure: these rows are 12px, nowrap, and there
+ * are twenty of them. A toggle per row would cost more attention than the
+ * detail is worth to the ~all readers who did not run the thing that failed.
+ * The panel that HAS room — ActivityPanel — offers the disclosure instead.
+ */
+function eventTitle(event: ActivityEvent): string {
+  const line = eventDescription(event);
+  const raw = activityFailureDetail(event.eventType, event.detail);
+  return raw ? `${line}\n\n${raw}` : line;
 }
 
 function isMentionEvent(event: ActivityEvent, userId: string): boolean {
@@ -261,6 +292,7 @@ function CollapsibleSection({
 export function CollapsibleSidebar({
   onOpenConversation,
   conversations = [],
+  showConversations = true,
   peopleNames,
   presenceUsers,
   currentChannel,
@@ -347,20 +379,24 @@ export function CollapsibleSidebar({
            way to start a call wedged into a list whose job is navigation. What
            is left is one ConversationList, the same component the social panel
            uses, so the two lists finally look like the same product. */}
-      <CollapsibleSection title="Conversations">
-        <ConversationList
-          items={sidebarConversations}
-          activeChannel={currentChannel}
-          onSelect={(id) => {
-            const row = sidebarConversations.find((r) => r.channel === id);
-            onOpenConversation?.(id, row?.kind === 'channel' ? 'channel' : 'dm');
-          }}
-          emptyLabel="Nobody here yet"
-          data-testid="sidebar-conversations"
-        />
-      </CollapsibleSection>
+      {showConversations && (
+        <>
+          <CollapsibleSection title="Conversations">
+            <ConversationList
+              items={sidebarConversations}
+              activeChannel={currentChannel}
+              onSelect={(id) => {
+                const row = sidebarConversations.find((r) => r.channel === id);
+                onOpenConversation?.(id, row?.kind === 'channel' ? 'channel' : 'dm');
+              }}
+              emptyLabel="Nobody here yet"
+              data-testid="sidebar-conversations"
+            />
+          </CollapsibleSection>
 
-      <hr style={separatorStyle} />
+          <hr style={separatorStyle} />
+        </>
+      )}
 
       {/* ---- Activity ---- */}
       <CollapsibleSection title="Activity">
@@ -417,7 +453,7 @@ export function CollapsibleSidebar({
                   overflow: 'hidden',
                   textOverflow: 'ellipsis',
                   whiteSpace: 'nowrap',
-                }}>
+                }} title={eventTitle(event)}>
                   {eventDescription(event)}
                 </span>
                 <span style={{
