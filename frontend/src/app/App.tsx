@@ -1,5 +1,6 @@
 // frontend/src/app/App.tsx
 import { useRef, useState, useCallback, useEffect, useMemo, lazy } from 'react';
+import { SharedRecordingPage, shareTokenFromPath } from '../pages/SharedRecordingPage';
 import { Routes, Route, Navigate, useParams, useNavigate, useOutletContext, useSearchParams } from 'react-router';
 import type { DockVideoContext } from '../components/AppLayout';
 import { useAuth } from '../hooks/useAuth';
@@ -140,6 +141,22 @@ function decodeAvatarUrl(idToken: string | null): string | undefined {
 export function App() {
   const auth = useAuth();
   const [showSignup, setShowSignup] = useState(false);
+
+  // A share link is PUBLIC, and it has to be answered before anything else.
+  //
+  // Every branch below this one — the loading screen, the login form, the
+  // whole router — assumes a signed-in user. That is right for the rest of
+  // the app and wrong for exactly this URL: platform-api serves
+  // `/api/recordings/share/:token/playback` without authentication on
+  // purpose, because a share link exists to reach someone who was not in the
+  // call and may not have an account. Rendering the login form at them makes
+  // the unauthenticated endpoint unreachable by the only people it is for.
+  //
+  // Checked against `location.pathname` rather than a <Route>, because
+  // <Routes> is mounted several branches further down and this decision has
+  // to happen above all of them.
+  const shareToken = shareTokenFromPath(window.location.pathname);
+  if (shareToken) return <SharedRecordingPage shareToken={shareToken} />;
 
   // Loading: session restore in progress
   if (auth.status === 'loading') {

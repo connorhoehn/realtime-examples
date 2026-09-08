@@ -671,6 +671,12 @@ export function RecordingsPage() {
                   <span className="font-medium ml-1">
                     {labelFor(selected)}
                   </span>
+                  <span className="ml-auto">
+                    <ShareRecordingButton
+                      recordingId={selected.recordingId}
+                      idToken={idToken}
+                    />
+                  </span>
                 </div>
                 {/* Participant strip. Names come from the API's
                     `participants[]`; the `dm:` lobby split is only a
@@ -865,6 +871,90 @@ export function RecordingsPage() {
           )}
         </main>
       </div>
+    </div>
+  );
+}
+
+/**
+ * Mint a share link for a recording and put it on the clipboard.
+ *
+ * The endpoint behind this has existed, complete and participant-gated, with
+ * no way to reach it from the app — see SharedRecordingPage's header. The one
+ * thing worth noting here is that the API returns a RELATIVE `shareUrl`
+ * (`/recordings/share/<token>`), which is correct of it — the service does not
+ * know what host the app is served from — and useless to paste into a message.
+ * The absolute URL is assembled here, where `window.location.origin` is known.
+ */
+function ShareRecordingButton({
+  recordingId,
+  idToken,
+}: {
+  recordingId: string;
+  idToken: string | null;
+}) {
+  const [state, setState] = useState<'idle' | 'minting' | 'copied' | 'failed'>('idle');
+
+  const mint = useCallback(async () => {
+    setState('minting');
+    try {
+      const res = await fetch(
+        `${PLATFORM_API_URL}/api/recordings/${encodeURIComponent(recordingId)}/share`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+          },
+          body: JSON.stringify({}),
+        },
+      );
+      if (!res.ok) { setState('failed'); return; }
+      const { shareUrl } = (await res.json()) as { shareUrl?: string };
+      if (!shareUrl) { setState('failed'); return; }
+      const absolute = new URL(shareUrl, window.location.origin).toString();
+      try {
+        await navigator.clipboard.writeText(absolute);
+      } catch {
+        // A denied clipboard permission must not read as a failed mint — the
+        // link is real either way. Fall through to 'copied'; the text below
+        // shows the URL so it can still be copied by hand.
+      }
+      setShareLink(absolute);
+      setState('copied');
+    } catch {
+      setState('failed');
+    }
+  }, [recordingId, idToken]);
+
+  const [shareLink, setShareLink] = useState<string | null>(null);
+
+  return (
+    <div className="flex flex-col gap-1" data-testid="recording-share">
+      <Button
+        size="sm"
+        variant="secondary"
+        onClick={mint}
+        disabled={state === 'minting'}
+        data-testid="recording-share-button"
+      >
+        {state === 'minting' ? 'Creating link…' : 'Copy share link'}
+      </Button>
+      {state === 'copied' && shareLink && (
+        <span
+          className="text-xs text-[var(--color-text-secondary)] break-all"
+          data-testid="recording-share-link"
+        >
+          Anyone with this link can watch, no account needed: {shareLink}
+        </span>
+      )}
+      {state === 'failed' && (
+        <span
+          className="text-xs text-[var(--color-danger-fg)]"
+          data-testid="recording-share-failed"
+        >
+          Couldn&apos;t create a share link. Only people who were in the call can.
+        </span>
+      )}
     </div>
   );
 }
