@@ -103,50 +103,6 @@ const self = relative(root, fileURLToPath(import.meta.url));
 // "It might be useful later" is not a reason. Neither is "it has tests".
 const ALLOW = [
   {
-    file: 'src/components/SocialPanel.tsx',
-    reason:
-      'ONE ROUTE AWAY. A complete profile / followers / following card, fully ' +
-      'migrated to ui-components composites (b7986f96) and wired to the live ' +
-      'platform-api social hooks. It lost its mount when /social/rooms was ' +
-      'rebuilt around SocialRoute. Wire: render it from SocialTabContent, or ' +
-      'give it a /social/profile route in App.tsx.',
-  },
-  {
-    file: 'src/hooks/useFriends.ts',
-    reason:
-      'Only consumer is SocialPanel.tsx, allowlisted above. Live client for ' +
-      "platform-api's follow / unfollow / followers endpoints — it works, it " +
-      'is simply not on a page. Dies with SocialPanel or lives with it.',
-  },
-  {
-    file: 'src/hooks/useSocialProfile.ts',
-    reason:
-      'Only consumer is SocialPanel.tsx, allowlisted above. Same argument: a ' +
-      'working profile read/update client with no mount point.',
-  },
-  {
-    file: 'src/voice/canvasContextSource.ts',
-    reason:
-      'TWO WIRES AWAY, and it is the piece that decides whether dictation ' +
-      'works at all. Its module header explains the bug it fixes: the live ' +
-      'sampler (lib/captureContext.ts) only knows the route, so on a canvas ' +
-      'document every spoken remark resolves to tier "route" -> confidence ' +
-      '"low" -> attachState "inbox" and attaches to nothing, forever. Wires: ' +
-      '(1) CanvasDocumentPane calls registerCanvasEditor() on mount; ' +
-      '(2) useTranscribeControl calls buildDictationSample() instead of ' +
-      'buildCaptureSample(). Both files are under doc-editor/, owned elsewhere.',
-  },
-  {
-    file: 'src/components/pipelines/StepTimeline.tsx',
-    reason:
-      'ONE TAB AWAY. A per-step waterfall showing duration and LLM ' +
-      'first-token latency, with attempt/retry history (its test is the ' +
-      'hub#1287 attempt-history coverage). The run-detail page already has a ' +
-      'tab bar (PipelineRunReplayPage.tsx:770) carrying Steps and Executor ' +
-      'Log; this is a third entry. It overlaps ui-components StepTree, which ' +
-      'serves the Steps tab, so decide between them rather than adding both.',
-  },
-  {
     file: 'src/components/pipelines/utils/stringUtils.ts',
     reason:
       'The EXTRACTION landed and the adoption did not. 113c1ed5 pulled ' +

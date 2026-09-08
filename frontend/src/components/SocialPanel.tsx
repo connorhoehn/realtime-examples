@@ -47,6 +47,15 @@ interface UserProfile {
   followState?: FollowState;
 }
 
+/** What the create form starts from. `public` matches platform-api's default. */
+const BLANK_PROFILE: UserProfile = {
+  id: '',
+  displayName: '',
+  bio: '',
+  avatarUrl: null,
+  visibility: 'public',
+};
+
 function publicProfileToUserProfile(p: PublicProfile, followState: FollowState): UserProfile {
   return {
     id: p.userId,
@@ -152,10 +161,19 @@ interface ProfileCardProps {
   user: UserProfile;
   isOwnProfile: boolean;
   onSave: (updates: Partial<ProfileItem>) => Promise<void>;
+  /**
+   * Open straight into the form rather than the read view.
+   *
+   * Used for the CREATE case: an account with no profile row has nothing to
+   * display, and a read view of an empty profile is a card that shows a blank
+   * name over three zeroes with an "Edit profile" link — which reads as a
+   * broken page rather than as one waiting for input.
+   */
+  startEditing?: boolean;
 }
 
-function ProfileCard({ user, isOwnProfile, onSave }: ProfileCardProps) {
-  const [editing, setEditing] = useState(false);
+function ProfileCard({ user, isOwnProfile, onSave, startEditing = false }: ProfileCardProps) {
+  const [editing, setEditing] = useState(startEditing);
   const [displayName, setDisplayName] = useState(user.displayName);
   const [bio, setBio] = useState(user.bio);
   const [avatarUrl, setAvatarUrl] = useState(user.avatarUrl ?? '');
@@ -231,9 +249,14 @@ function ProfileCard({ user, isOwnProfile, onSave }: ProfileCardProps) {
           <Button fullWidth onClick={() => { void handleSave(); }} disabled={saving}>
             {saving ? 'Saving…' : 'Save Changes'}
           </Button>
-          <Button variant="ghost" onClick={() => setEditing(false)}>
-            Discard Changes
-          </Button>
+          {/* No Discard when there is no saved profile to fall back to —
+              it would close the only form on the page and leave the card
+              empty with nothing to click. */}
+          {!startEditing && (
+            <Button variant="ghost" onClick={() => setEditing(false)}>
+              Discard Changes
+            </Button>
+          )}
         </div>
       </div>
     );
@@ -400,12 +423,17 @@ export function SocialPanel({ idToken, onMessage }: { idToken: string | null; on
         <div className="p-10 text-center text-sm text-text-tertiary">
           Loading profile…
         </div>
-      ) : currentUserProfile ? (
+      ) : (
         <>
+          {/* No profile row yet -> open the form. This used to render
+              `null`, so a brand-new account got a card with a heading and
+              nothing under it and no way forward; the create path only
+              exists on POST /api/profiles, which nothing else calls. */}
           <ProfileCard
-            user={currentUserProfile}
+            user={currentUserProfile ?? BLANK_PROFILE}
             isOwnProfile={true}
             onSave={updateProfile}
+            startEditing={!currentUserProfile}
           />
           <SocialGraphPanel
             followers={followersProfiles}
@@ -415,7 +443,7 @@ export function SocialPanel({ idToken, onMessage }: { idToken: string | null; on
             onFollowChange={handleFollowChange}
           />
         </>
-      ) : null}
+      )}
       {formError && (
         <div className="mt-1.5 text-sm text-danger-fg">
           {formError}

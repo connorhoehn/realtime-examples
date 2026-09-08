@@ -99,6 +99,7 @@ const HangoutDemoPage = lazy(() => import('../pages/HangoutDemoPage').then(m => 
 const LvsPortHangoutRoom = lazy(() => import('../components/hangout/lvs-port/HangoutRoom').then(m => ({ default: m.HangoutRoom })));
 const RecordingsPage = lazy(() => import('../pages/RecordingsPage').then(m => ({ default: m.RecordingsPage })));
 const MessagesPage = lazy(() => import('../pages/MessagesPage').then(m => ({ default: m.MessagesPage })));
+const SocialPanel = lazy(() => import('../components/SocialPanel').then(m => ({ default: m.SocialPanel })));
 const RoomsPage = lazy(() => import('../pages/RoomsPage').then(m => ({ default: m.RoomsPage })));
 const RoomAdminPage = lazy(() => import('../pages/RoomAdminPage').then(m => ({ default: m.RoomAdminPage })));
 
@@ -759,6 +760,21 @@ function GatewayDemo({
               <Route path="/social/inbox" element={
                 <ErrorBoundary name="Messages">
                   <MessagesPage />
+                </ErrorBoundary>
+              } />
+              {/* Who you are and who you are connected to.
+
+                  The social section had a conversation surface and a recording
+                  archive and no answer to "whose account is this" — the
+                  profile card and the follow graph existed, live-wired to
+                  platform-api's /api/profiles and /api/social/*, and had no
+                  mount since /social/rooms was rebuilt around SocialRoute.
+                  It is not a variant of either neighbour: Chat is the message
+                  list and Recordings is the archive, and neither shows a bio,
+                  a visibility setting, or a follower. */}
+              <Route path="/social/profile" element={
+                <ErrorBoundary name="SocialProfile">
+                  <SocialPanel idToken={auth.idToken} onMessage={onMessage} />
                 </ErrorBoundary>
               } />
               <Route path="/social/recordings" element={

@@ -76,6 +76,10 @@ export function useSocialProfile({ idToken }: UseSocialProfileOptions): UseSocia
       headers: { Authorization: `Bearer ${idToken}` },
     })
       .then(async (res) => {
+        // 404 is not a failure — it is "you have not made one yet", which is
+        // the state every account starts in. Reporting it as an error made
+        // the page show a red message instead of the form that fixes it.
+        if (res.status === 404) return null;
         if (!res.ok) throw new Error(`Failed to load profile (${res.status})`);
         return res.json() as Promise<ProfileItem>;
       })
@@ -92,17 +96,33 @@ export function useSocialProfile({ idToken }: UseSocialProfileOptions): UseSocia
 
   // ---- updateProfile -------------------------------------------------------
 
+  // Update, or CREATE if there is nothing to update yet.
+  //
+  // platform-api splits the two verbs strictly: PUT /api/profiles 404s with
+  // "Profile not found. Use POST to create." and POST 409s with "Profile
+  // already exists. Use PUT to update." Nobody has a profile row until
+  // something writes one, and no other surface in the app writes one — so a
+  // PUT-only client meant the profile page was blank for every user and the
+  // only control on it (Save) failed with a 404. Falling through to POST is
+  // what makes the page usable from a cold account.
   const updateProfile = useCallback(async (updates: Partial<ProfileItem>): Promise<void> => {
     if (!idToken) return;
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(`${baseUrl}/api/profiles`, {
+      let res = await fetch(`${baseUrl}/api/profiles`, {
         method: 'PUT',
         headers: authHeaders(),
         body: JSON.stringify(updates),
       });
-      if (!res.ok) throw new Error(`Failed to update profile (${res.status})`);
+      if (res.status === 404) {
+        res = await fetch(`${baseUrl}/api/profiles`, {
+          method: 'POST',
+          headers: authHeaders(),
+          body: JSON.stringify(updates),
+        });
+      }
+      if (!res.ok) throw new Error(`Failed to save profile (${res.status})`);
       const updated = await res.json() as ProfileItem;
       setProfile(updated);
     } catch (err) {
@@ -110,7 +130,7 @@ export function useSocialProfile({ idToken }: UseSocialProfileOptions): UseSocia
     } finally {
       setLoading(false);
     }
-  }, [idToken, baseUrl, authHeaders]);  
+  }, [idToken, baseUrl, authHeaders]);
 
   // ---- viewProfile ---------------------------------------------------------
 

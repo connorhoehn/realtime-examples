@@ -376,6 +376,12 @@ function AppLayoutInner({
       // were looking at half of something.
       { label: 'Chat', to: '/social/chat', badge: unreadBadge },
       { label: 'Recordings', to: '/social/recordings' },
+      // A route with no tab is dead to a user even though the import graph
+      // says it is alive — which is exactly the gap `check:orphans` warns it
+      // cannot see. Adding the route without this line would have moved
+      // SocialPanel from "unreachable and flagged" to "unreachable and
+      // unflagged", which is worse.
+      { label: 'Profile', to: '/social/profile' },
     ],
     [unreadBadge],
   );
