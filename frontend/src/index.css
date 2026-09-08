@@ -160,13 +160,44 @@ body {
   background: var(--color-paper-hover, #f1f5f9);
 }
 
-@media (prefers-color-scheme: light) {
+/* ── The other half of the starter boilerplate ─────────────────────────────
+ *
+ * This used to be:
+ *
+ *     @media (prefers-color-scheme: light) {
+ *       :root { color: #213547; background-color: #ffffff; }
+ *       a:hover { color: #747bff; }
+ *     }
+ *
+ * The commit above removed the RESTING `a { color: #646cff }`. This block is
+ * its hover twin and it survived, because a `@media` wrapper reads like scoping
+ * and is not: a media query does not put anything in a layer. The rules inside
+ * were still unlayered, and still beat every utility in `@layer utilities`.
+ *
+ * Measured before removal, hovering each link on six pages — /documents,
+ * /social/chat, /pipelines, /previews, /documents/inbox, /field-types — 37 of
+ * the 41 links computed to `rgb(116, 123, 255)`, #747bff. (The other four were
+ * sampled mid-`transition-colors` on their way to the same value.) Six of the
+ * eight links on /documents carry `hover:text-[var(--color-text-primary)]`;
+ * every one of them was overridden. Chrome's own CSS engine agrees on the
+ * mechanism — `CSS.getMatchedStylesForNode` reports three matching utility
+ * rules in `layer: utilities`, then `a:hover` with `layer: (UNLAYERED)` last.
+ *
+ * The `:root` half had a SECOND defect on top of the cascade one: it keyed off
+ * the operating system's `prefers-color-scheme`, while this app drives its
+ * theme from `[data-theme]`. Switching the app to dark on a light OS left the
+ * root ink pinned at #213547 and the page ground at #ffffff, even as
+ * `--color-text-primary` correctly flipped to #f1f5f9 — measured.
+ *
+ * Replaced by the token-driven, LAYERED rule below, which fixes both: it
+ * follows `[data-theme]`, and being in `@layer base` it can no longer outrank
+ * a utility. Guarded by scripts/check-unlayered-css.mjs.
+ * ========================================================================= */
+
+@layer base {
   :root {
-    color: #213547;
-    background-color: #ffffff;
-  }
-  a:hover {
-    color: #747bff;
+    color: var(--color-text-primary);
+    background-color: var(--color-surface);
   }
 }
 
