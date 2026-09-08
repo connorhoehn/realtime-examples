@@ -72,11 +72,23 @@ export function DocumentsDomainProvider({ children }: { children: ReactNode }) {
     // conversation stays put and the document arrives next to it; the thread
     // also now carries a card for it, so nothing is lost by not navigating.
     onCreatedHere: (doc) => {
+      // Carry the type, exactly as DocumentListRoute's open handler does.
+      //
+      // Without it the editor has no `documentType` until the CRDT meta syncs,
+      // and the template effect is gated on that — so the first seconds of a
+      // brand-new typed document render the empty state, offering "Load Demo
+      // Document". On the headline flow (search "retro", press Enter) that is
+      // what you see instead of the retrospective you just asked for, and the
+      // one button on screen loads an unrelated Q2 Sprint Planning sample into
+      // it. Opening the SAME document from the list was already correct,
+      // because that link carries the param.
+      const type = (doc as { type?: string }).type;
+      const q = type ? `?type=${encodeURIComponent(type)}` : '';
       if ((doc as { channel?: string }).channel) {
-        window.open(`/documents/${doc.id}`, '_blank', 'noopener');
+        window.open(`/documents/${doc.id}${q}`, '_blank', 'noopener');
         return;
       }
-      navigate(`/documents/${doc.id}`);
+      navigate(`/documents/${doc.id}${q}`);
     },
   });
 
