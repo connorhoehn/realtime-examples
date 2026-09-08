@@ -158,7 +158,9 @@ export function useDocuments(options: UseDocumentsOptions): UseDocumentsReturn {
    * applies to. Titles are what both sides have; the window is one round trip
    * and the New Document modal only lets one create be in flight at a time.
    */
-  const pendingPageTitlesRef = useRef<Array<{ title: string; shape: 'page' | 'diagram' }>>([]);
+  const pendingPageTitlesRef = useRef<
+    Array<{ title: string; shape: 'page' | 'diagram'; documentTypeId?: string }>
+  >([]);
   /**
    * Titles this tab asked to create, ANY shape.
    *
@@ -215,7 +217,7 @@ export function useDocuments(options: UseDocumentsOptions): UseDocumentsReturn {
           const idx = pendingPageTitlesRef.current.findIndex((p) => p.title === doc.title);
           if (idx !== -1) {
             const [pending] = pendingPageTitlesRef.current.splice(idx, 1);
-            enqueueCanvasSeed(doc, pending!.shape);
+            enqueueCanvasSeed(doc, pending!.shape, pending!.documentTypeId);
           }
           // Then hand it to whoever asked to be told. AFTER the seed is queued,
           // so a canvas document is already on its way to having a
@@ -321,7 +323,14 @@ export function useDocuments(options: UseDocumentsOptions): UseDocumentsReturn {
     // Both are canvas documents; the shape only decides what the body starts
     // with. `sections` needs no seeding — it is the server's default.
     if (shape === 'page' || shape === 'diagram') {
-      pendingPageTitlesRef.current.push({ title, shape });
+      // The type id rides along too, and only for a `page`: it is what lets the
+      // seeder lay the type's fields out as the page's opening body. A diagram
+      // is a whiteboard and has no type at all.
+      pendingPageTitlesRef.current.push({
+        title,
+        shape,
+        ...(shape === 'page' && meta.documentTypeId ? { documentTypeId: meta.documentTypeId } : {}),
+      });
     }
     pendingOpenTitlesRef.current.push(title);
     sendMessageRef.current({

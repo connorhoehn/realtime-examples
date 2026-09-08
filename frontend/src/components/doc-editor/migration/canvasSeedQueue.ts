@@ -41,12 +41,29 @@ export type SeedShape = 'page' | 'diagram';
 export interface CanvasSeed {
   doc: DocumentInfo;
   shape: SeedShape;
+  /**
+   * The document type the page should open with its fields already laid out,
+   * if the creator picked one.
+   *
+   * Rides along for exactly the reason `shape` does: the choice exists only in
+   * the creating tab. The server is sent a type NAME (it becomes the row's
+   * chip) and never the fields, and the id is the unambiguous handle — a name
+   * lookup would also match the literal string "Document", which is what an
+   * UNTYPED page is labelled with.
+   *
+   * Absent means a blank page, which is what a page has always been.
+   */
+  documentTypeId?: string;
 }
 
 /** Marks a freshly created document as one the user asked to be a canvas. */
-export function enqueueCanvasSeed(doc: DocumentInfo, shape: SeedShape = 'page'): void {
+export function enqueueCanvasSeed(
+  doc: DocumentInfo,
+  shape: SeedShape = 'page',
+  documentTypeId?: string,
+): void {
   if (queue.some((s) => s.doc.id === doc.id)) return;
-  queue = [...queue, { doc, shape }];
+  queue = [...queue, { doc, shape, ...(documentTypeId ? { documentTypeId } : {}) }];
   emit();
 }
 
