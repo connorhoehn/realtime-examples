@@ -98,10 +98,22 @@ describe('Route smoke tests', () => {
     expect(screen.getAllByText(/approval/i).length).toBeGreaterThan(0);
   });
 
-  // The page now resolves the definition from platform-api, so "not found" is
-  // an async verdict (server 404 / unreachable + no cache), not a sync read.
-  test('PipelineRunsPage for a missing pipeline shows "Pipeline not found"', async () => {
-    render(
+  // The page resolves the definition from platform-api, so "not found" is an
+  // async verdict — and it is a DIFFERENT verdict from "the server did not
+  // answer". This test used to assert the not-found copy without mocking
+  // fetch, so in jsdom the request simply failed and the page correctly
+  // rendered its load-error state instead. It passed only when some earlier
+  // test in the same run had left a global fetch mock installed, which made it
+  // order-dependent and, on its own, an assertion about nothing.
+  test('PipelineRunsPage tells a 404 apart from an unreachable server', async () => {
+    const realFetch = globalThis.fetch;
+
+    // 404: the server answered, and the answer is that there is no such
+    // pipeline.
+    globalThis.fetch = vi.fn().mockResolvedValue(
+      new Response('{"error":"not found"}', { status: 404, headers: { 'Content-Type': 'application/json' } }),
+    ) as unknown as typeof fetch;
+    const notFound = render(
       <MemoryRouter initialEntries={['/pipelines/missing/runs']}>
         <Providers>
           <Routes>
@@ -111,6 +123,24 @@ describe('Route smoke tests', () => {
       </MemoryRouter>,
     );
     expect(await screen.findByText(/Pipeline not found/i)).toBeInTheDocument();
+    notFound.unmount();
+
+    // Unreachable: nobody answered, so the page must NOT claim the pipeline
+    // does not exist — it has no idea whether it does.
+    globalThis.fetch = vi.fn().mockRejectedValue(new TypeError('fetch failed')) as unknown as typeof fetch;
+    render(
+      <MemoryRouter initialEntries={['/pipelines/missing/runs']}>
+        <Providers>
+          <Routes>
+            <Route path="/pipelines/:pipelineId/runs" element={<PipelineRunsPage />} />
+          </Routes>
+        </Providers>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByTestId('pipeline-runs-error')).toBeInTheDocument();
+    expect(screen.queryByText(/Pipeline not found/i)).toBeNull();
+
+    globalThis.fetch = realFetch;
   });
 
 });
