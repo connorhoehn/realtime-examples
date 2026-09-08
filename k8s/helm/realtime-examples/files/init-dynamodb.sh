@@ -30,6 +30,39 @@ create_table() {
   fi
 }
 
+
+# Add one GSI to a table that already exists. create-table is a no-op on an
+# existing table, so a store seeded before an index was declared silently keeps
+# the old shape. Idempotent, and a missing table is not an error here (the
+# create above owns that case).
+#   add_gsi <table> <hashAttr> <indexName> [rangeAttr]
+add_gsi() {
+  local table="$1" hash_attr="$2" index="$3" range_attr="${4:-}"
+  local described
+  described=$($AWS describe-table --table-name "$table" 2>/dev/null) || return 0
+  if printf '%s' "$described" | grep -q "\"$index\""; then
+    echo "ℹ️   $table.$index (already present)"
+    return 0
+  fi
+  local attrs="AttributeName=${hash_attr},AttributeType=S"
+  local keys="{\"AttributeName\":\"${hash_attr}\",\"KeyType\":\"HASH\"}"
+  if [ -n "$range_attr" ]; then
+    attrs="${attrs} AttributeName=${range_attr},AttributeType=S"
+    keys="${keys},{\"AttributeName\":\"${range_attr}\",\"KeyType\":\"RANGE\"}"
+  fi
+  local err
+  if err=$($AWS update-table --table-name "$table" \
+             --attribute-definitions ${attrs} \
+             --global-secondary-index-updates "[{\"Create\":{\"IndexName\":\"${index}\",\"KeySchema\":[${keys}],\"Projection\":{\"ProjectionType\":\"ALL\"}}}]" \
+             2>&1 >/dev/null); then
+    echo "✅  $table.$index (added)"
+  else
+    FAILURES=$((FAILURES + 1))
+    echo "❌  $table.$index — update-table FAILED:" >&2
+    printf '%s\n' "$err" | sed 's/^/      /' >&2
+  fi
+}
+
 echo "Initializing DynamoDB tables at $ENDPOINT..."
 echo ""
 
@@ -59,11 +92,17 @@ create_table document-sections \
     AttributeName=documentId,KeyType=HASH \
     AttributeName=sectionId,KeyType=RANGE
 
+# `assignee` is the HUMAN LABEL ("Alice Chen"), `assigneeId` the auth subject
+# ("dev-alice"). GET /api/items/mine is keyed on assigneeId-status-index; keying
+# it on the label index is what left the cross-document task lane structurally
+# empty. The label index stays because voice work items and the summary
+# projector wrote a real userId into `assignee` before the split.
 create_table section-items \
   --attribute-definitions \
     AttributeName=sectionKey,AttributeType=S \
     AttributeName=itemId,AttributeType=S \
     AttributeName=assignee,AttributeType=S \
+    AttributeName=assigneeId,AttributeType=S \
     AttributeName=status,AttributeType=S \
     AttributeName=documentId,AttributeType=S \
   --key-schema \
@@ -79,6 +118,14 @@ create_table section-items \
       "Projection":{"ProjectionType":"ALL"}
     },
     {
+      "IndexName":"assigneeId-status-index",
+      "KeySchema":[
+        {"AttributeName":"assigneeId","KeyType":"HASH"},
+        {"AttributeName":"status","KeyType":"RANGE"}
+      ],
+      "Projection":{"ProjectionType":"ALL"}
+    },
+    {
       "IndexName":"documentId-index",
       "KeySchema":[
         {"AttributeName":"documentId","KeyType":"HASH"}
@@ -86,6 +133,11 @@ create_table section-items \
       "Projection":{"ProjectionType":"ALL"}
     }
   ]'
+
+# create_table is create-only: a store seeded before assigneeId-status-index
+# existed keeps the old table shape, and every /api/items/mine query against
+# the missing index 500s. Adding it to a live table is a separate UpdateTable.
+add_gsi section-items assigneeId assigneeId-status-index status
 
 create_table document-comments \
   --attribute-definitions \

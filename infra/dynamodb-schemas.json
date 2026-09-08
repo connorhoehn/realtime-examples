@@ -306,7 +306,21 @@
             "name": "status",
             "type": "S"
           },
-          "projection": "ALL"
+          "projection": "ALL",
+          "note": "assignee is the HUMAN LABEL. Legacy index, kept because voice work items and the summary projector wrote a real userId into it before the label/identity split."
+        },
+        {
+          "indexName": "assigneeId-status-index",
+          "hashKey": {
+            "name": "assigneeId",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "status",
+            "type": "S"
+          },
+          "projection": "ALL",
+          "note": "assigneeId is the auth subject. GET /api/items/mine is keyed here; keying it on the label index is what left the cross-document task lane structurally empty."
         },
         {
           "indexName": "documentId-index",
