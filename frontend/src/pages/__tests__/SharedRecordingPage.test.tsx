@@ -7,8 +7,9 @@
 // written to fix (the API handing out a URL its own app 404s).
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent, within, act } from '@testing-library/react';
 import { SharedRecordingPage, shareTokenFromPath } from '../SharedRecordingPage';
+import { PROCESSING_POLL_MS } from '../../hooks/useComposedUrlRefresh';
 
 describe('shareTokenFromPath', () => {
   it('matches the URL the mint endpoint actually returns', () => {
@@ -83,6 +84,73 @@ describe('SharedRecordingPage', () => {
     render(<SharedRecordingPage shareToken="tok" />);
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
     expect(document.querySelector('video')).toBeNull();
+  });
+
+  it('actually re-requests when the viewer presses Try again', async () => {
+    // The retry used to only set `phase: 'loading'`, and the fetch lives in
+    // an effect keyed on the token — which had not changed. So the spinner
+    // came back and nothing was ever requested again: a recipient with no
+    // account, no recordings list and no other route in sat on "Opening the
+    // recording…" until they thought to reload the page by hand.
+    fetchMock.mockResolvedValueOnce({ ok: false, status: 500 });
+    fetchMock.mockResolvedValueOnce({
+      ok: true, status: 200,
+      json: async () => ({ mediaState: 'ready', playlistUrl: 'https://x/y.mp4' }),
+    });
+
+    render(<SharedRecordingPage shareToken="tok" />);
+    const banner = await screen.findByTestId('shared-recording-error');
+    fireEvent.click(within(banner).getByRole('button', { name: /try again/i }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByTestId('shared-recording-error')).toBeNull());
+    // And it recovered rather than parking on the spinner.
+    expect(screen.queryByTestId('shared-recording-loading')).toBeNull();
+  });
+
+  it('keeps checking while compose is still running, and says so', async () => {
+    // A link minted the moment a call ends arrives before compose finishes.
+    // "Check back in a minute" is not an instruction this audience can act
+    // on, so the page re-asks on its own and tells them it is doing it.
+    vi.useFakeTimers();
+    try {
+      fetchMock.mockResolvedValue({
+        ok: true, status: 200,
+        json: async () => ({ mediaState: 'processing', composeStatus: 'running', playlistUrl: null }),
+      });
+      render(<SharedRecordingPage shareToken="tok" />);
+      // Flush the in-flight fetch and the render it causes. `waitFor` cannot
+      // do this under fake timers — its own retry schedule is faked too, and
+      // the poll timer's state update needs `act` to be applied at all.
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId('shared-recording-polling')).toBeTruthy();
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(PROCESSING_POLL_MS + 100); });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('stops polling once a recording is playable', async () => {
+    vi.useFakeTimers();
+    try {
+      fetchMock.mockResolvedValue({
+        ok: true, status: 200,
+        json: async () => ({ mediaState: 'ready', playlistUrl: 'https://x/y.mp4' }),
+      });
+      render(<SharedRecordingPage shareToken="tok" />);
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      // Playable: the panel is gone, and so is the schedule behind it.
+      expect(screen.queryByTestId('shared-recording-polling')).toBeNull();
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(PROCESSING_POLL_MS * 3); });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('tells the viewer when the link stops working', async () => {

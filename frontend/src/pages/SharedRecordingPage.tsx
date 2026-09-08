@@ -38,6 +38,10 @@ import { useEffect, useState } from 'react';
 import { Banner, Button } from '@connorhoehn/ui-components';
 import { RecordingPlayer } from '@connorhoehn/ui-components/video';
 import { RecordingMediaNotice } from '../components/recordings/RecordingMediaNotice';
+import {
+  MAX_PROCESSING_POLLS,
+  PROCESSING_POLL_MS,
+} from '../hooks/useComposedUrlRefresh';
 
 const PLATFORM_API_URL =
   (import.meta as any).env?.VITE_PLATFORM_API_URL ?? '/api';
@@ -66,6 +70,23 @@ interface SharePlayback {
   expiresAt?: string | null;
 }
 
+/** The URL that will actually play, or null when there isn't one yet. */
+function mediaUrl(data: SharePlayback): string | null {
+  return data.playlistUrl ?? data.composedUrl ?? null;
+}
+
+/**
+ * Whether this response carries media worth handing to the player.
+ *
+ * Shared by the render and by the poll scheduler so the two cannot
+ * disagree about what "ready" means — a poll that kept running against a
+ * playing video, or a video hidden behind a panel that had stopped
+ * polling, are both one edited predicate away.
+ */
+function isPlayable(data: SharePlayback): boolean {
+  return Boolean(mediaUrl(data)) && data.mediaState !== 'processing';
+}
+
 type LoadState =
   | { phase: 'loading' }
   | { phase: 'gone' }
@@ -74,10 +95,28 @@ type LoadState =
 
 export function SharedRecordingPage({ shareToken }: { shareToken: string }) {
   const [state, setState] = useState<LoadState>({ phase: 'loading' });
+  // Bumped by "Try again". The fetch lives in an effect keyed on the token,
+  // so a retry that only set `phase: 'loading'` re-rendered the spinner and
+  // never re-ran the effect — the page sat on "Opening the recording…"
+  // forever, and a reload was the only way out. The attempt counter is the
+  // thing that actually changed, so it belongs in the dependency list.
+  const [attempt, setAttempt] = useState(0);
+  // Background re-checks while compose is still running. Separate from
+  // `attempt` because the two want different treatment on screen: a manual
+  // retry SHOULD blank the panel and show a spinner, and a poll that fires
+  // every twenty seconds must not — otherwise the "still putting this
+  // together" panel it is refreshing flickers away and back forever.
+  const [poll, setPoll] = useState(0);
+  // The player was handed a real URL and could not play it. Only the
+  // `<video>` element knows this, so it has to travel back up from the
+  // player's onError; without it a dead media URL renders as a black
+  // rectangle with no words on it at all.
+  const [playbackFailed, setPlaybackFailed] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
-    setState({ phase: 'loading' });
+    if (poll === 0) setState({ phase: 'loading' });
+    setPlaybackFailed(false);
 
     fetch(
       `${PLATFORM_API_URL}/api/recordings/share/${encodeURIComponent(shareToken)}/playback`,
@@ -104,7 +143,22 @@ export function SharedRecordingPage({ shareToken }: { shareToken: string }) {
       });
 
     return () => { cancelled = true; };
-  }, [shareToken]);
+  }, [shareToken, attempt, poll]);
+
+  // A link minted the moment a call ends genuinely arrives before compose
+  // finishes, and the recipient has no account, no recordings list, and no
+  // other way back — so "check back in a minute" was asking them to
+  // remember a URL and re-type it. Re-ask on the same bounded schedule the
+  // signed-in page uses, then stop and say so rather than polling forever.
+  const stillComposing =
+    state.phase === 'ready' && !isPlayable(state.data) && !playbackFailed;
+  const gaveUpWaiting = stillComposing && poll >= MAX_PROCESSING_POLLS;
+
+  useEffect(() => {
+    if (!stillComposing || gaveUpWaiting) return;
+    const t = setTimeout(() => setPoll((n) => n + 1), PROCESSING_POLL_MS);
+    return () => clearTimeout(t);
+  }, [stillComposing, gaveUpWaiting, poll]);
 
   return (
     <div className="min-h-screen bg-[var(--color-surface-inset)] px-4 py-8">
@@ -142,14 +196,23 @@ export function SharedRecordingPage({ shareToken }: { shareToken: string }) {
             <Button
               size="sm"
               variant="secondary"
-              onClick={() => setState({ phase: 'loading' })}
+              onClick={() => { setPoll(0); setAttempt((n) => n + 1); }}
             >
               Try again
             </Button>
           </Banner>
         )}
 
-        {state.phase === 'ready' && <SharedPlayer data={state.data} />}
+        {state.phase === 'ready' && (
+          <SharedPlayer
+            data={state.data}
+            playbackFailed={playbackFailed}
+            onPlaybackError={() => setPlaybackFailed(true)}
+            stillWaiting={stillComposing && !gaveUpWaiting}
+            gaveUpWaiting={gaveUpWaiting}
+            onRetry={() => { setPoll(0); setAttempt((n) => n + 1); }}
+          />
+        )}
       </div>
     </div>
   );
@@ -163,24 +226,92 @@ export function SharedRecordingPage({ shareToken }: { shareToken: string }) {
  * minted moments after a call really can arrive before compose finishes, and
  * "Playback error" would be the wrong thing to say about it.
  */
-function SharedPlayer({ data }: { data: SharePlayback }) {
-  const url = data.playlistUrl ?? data.composedUrl ?? null;
-  const playable = Boolean(url) && data.mediaState !== 'processing';
+function SharedPlayer({
+  data,
+  playbackFailed,
+  onPlaybackError,
+  stillWaiting,
+  gaveUpWaiting,
+  onRetry,
+}: {
+  data: SharePlayback;
+  playbackFailed: boolean;
+  onPlaybackError: () => void;
+  stillWaiting: boolean;
+  gaveUpWaiting: boolean;
+  onRetry: () => void;
+}) {
+  const url = mediaUrl(data);
+  // A file that parses and holds nothing.
+  //
+  // The share endpoint calls a 796-byte per-leg stub `playable` — compose
+  // failed, and the fallback it reached for has a valid header and no
+  // frames. The browser loads it without firing `error`, so `onError`
+  // never runs and the recipient gets a player reading 0:00 / 0:00 over a
+  // black rectangle: the exact "two words of blame for three situations"
+  // problem RecordingMediaNotice was built to end, arriving as zero words
+  // instead.
+  //
+  // Duration is the signal, and deliberately NOT the video dimensions.
+  // Measured on the stub: `duration: Infinity`, `videoWidth/Height: 0` —
+  // and 0×0 is exactly what a legitimate AUDIO-ONLY recording reports too.
+  // Rooms here are routinely created `audioOnly: true`, so keying off
+  // dimensions would declare every genuine audio recording empty. A real
+  // recording of either kind has a finite, positive duration; this file
+  // has neither, which is what makes it unplayable rather than merely
+  // pictureless.
+  const [emptyFile, setEmptyFile] = useState(false);
+  useEffect(() => { setEmptyFile(false); }, [url]);
 
   return (
     <>
-      {playable ? (
-        <RecordingPlayer playlistUrl={url as string} autoPlay />
+      {isPlayable(data) && !playbackFailed && !emptyFile ? (
+        <RecordingPlayer
+          playlistUrl={url as string}
+          autoPlay
+          onError={onPlaybackError}
+          onLoadedMetadata={(durationSec) => {
+            if (!Number.isFinite(durationSec) || durationSec <= 0) setEmptyFile(true);
+          }}
+        />
       ) : (
         <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)]">
           <RecordingMediaNotice
-            mediaState={(data.mediaState ?? 'processing') as never}
+            // An empty file is a settled answer, not a pending one, so it
+            // reports as `unavailable` and lets the notice pick the wording
+            // from `composeStatus` — the same vocabulary the signed-in page
+            // uses for the same file, rather than a second one invented here.
+            mediaState={(emptyFile ? 'unavailable' : data.mediaState ?? 'processing') as never}
             composeStatus={(data.composeStatus ?? null) as never}
-            playbackFailed={false}
+            playbackFailed={playbackFailed}
             accessDenied={false}
             requestError={null}
+            onRetry={onRetry}
           />
         </div>
+      )}
+      {stillWaiting && (
+        <p
+          className="text-xs text-[var(--color-text-tertiary)]"
+          data-testid="shared-recording-polling"
+          aria-live="polite"
+        >
+          Checking again every {Math.round(PROCESSING_POLL_MS / 1000)} seconds —
+          you can leave this page open.
+        </p>
+      )}
+      {gaveUpWaiting && (
+        <Banner
+          variant="warning"
+          title="Still not ready"
+          data-testid="shared-recording-gave-up"
+        >
+          This recording has been assembling for a few minutes and still
+          isn&apos;t ready, so we&apos;ve stopped checking.{' '}
+          <Button size="sm" variant="secondary" onClick={onRetry}>
+            Check again
+          </Button>
+        </Banner>
       )}
       {data.expiresAt && (
         <p
