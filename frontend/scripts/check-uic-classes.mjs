@@ -161,9 +161,19 @@ for (const f of files) {
     ),
   ];
   for (const m of sites) {
-    // Drop comparison operands first: in `${tone === 'danger' ? 'text-danger'
+    // Strip comments FIRST. A `cn(...)` call routinely carries a paragraph of
+    // explanation, and one apostrophe in it — "the card's background" — makes
+    // the string-literal scan below match from that apostrophe to the next
+    // one, swallowing the prose in between and reporting every word as a
+    // missing class. Measured on ui-components' social/ directory: 93 false
+    // positives, `A`, `and`, `background.` and `cn(` among them. A guard that
+    // noisy is a guard nobody reads.
+    const withoutComments = m[0]
+      .replace(/\/\*[\s\S]*?\*\//g, ' ')
+      .replace(/(^|[^:])\/\/[^\n]*/g, '$1');
+    // Then drop comparison operands: in `${tone === 'danger' ? 'text-danger'
     // : …}` the string 'danger' is a value being tested, not a class.
-    const scanned = m[0].replace(/[\w$.[\]]+\s*[=!]==?\s*(['"`])[^'"`]*\1/g, '');
+    const scanned = withoutComments.replace(/[\w$.[\]]+\s*[=!]==?\s*(['"`])[^'"`]*\1/g, '');
     const literals =
       m[1] !== undefined
         ? [m[1]]
