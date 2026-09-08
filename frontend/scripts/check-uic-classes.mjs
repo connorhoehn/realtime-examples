@@ -50,7 +50,27 @@ let missingTotal = 0;
 for (const f of files) {
   const src = readFileSync(f, 'utf8');
   const missing = new Map();
-  for (const m of src.matchAll(/className\s*=\s*(?:"([^"]*)"|\{(?:[^{}]|\{[^{}]*\})*\})/g)) {
+
+  // Two kinds of site, because a class does not have to be written at the
+  // `className=` that uses it.
+  //
+  // The second kind is the one that let a broken class ship: DocumentHeader
+  // holds its dropdown styling in module constants
+  // (`const DROPDOWN_CLASS = 'absolute right-0 …'`) and writes
+  // `className={DROPDOWN_CLASS}`. At the className site there is no string
+  // literal at all, so scanning only className sites reported "all classes
+  // present" while an entire file's worth of classes went unread — and
+  // `max-h-[calc(100vh-13rem)]`, which ui-components never emitted, rendered
+  // nothing. Any SCREAMING_SNAKE constant whose name ends in CLASS/CLASSES/CLS
+  // and whose initializer is only string literals joined by `+` is a class
+  // list by convention here, so read those too.
+  const sites = [
+    ...src.matchAll(/className\s*=\s*(?:"([^"]*)"|\{(?:[^{}]|\{[^{}]*\})*\})/g),
+    ...src.matchAll(
+      /\bconst\s+[A-Z][A-Z0-9_]*(?:CLASS|CLASSES|CLS)\s*=\s*((?:\s*(?:'[^']*'|"[^"]*"|`[^`$]*`)\s*\+?)+);/g,
+    ),
+  ];
+  for (const m of sites) {
     // Drop comparison operands first: in `${tone === 'danger' ? 'text-danger'
     // : …}` the string 'danger' is a value being tested, not a class.
     const scanned = m[0].replace(/[\w$.[\]]+\s*[=!]==?\s*(['"`])[^'"`]*\1/g, '');
@@ -66,7 +86,11 @@ for (const f of files) {
         // operators, braces and quotes are syntax, not classes.
         const cls = raw.trim().replace(/^['"`{(]+|['"`}),;]+$/g, '');
         if (!cls || cls.includes('${') || ALWAYS_OK.test(cls)) continue;
-        if (!/^[a-zA-Z][a-zA-Z0-9_:./[\]%!-]*$/.test(cls)) continue;
+        // Arbitrary values carry parens, commas and operators —
+        // `max-h-[calc(100vh-13rem)]`, `w-[min(70vh,32rem)]`. The old shape
+        // test rejected them, so the exact classes most likely to be absent
+        // from a precompiled sheet were the ones it silently skipped.
+        if (!/^[a-zA-Z][a-zA-Z0-9_:./[\]%!(),*+-]*$/.test(cls)) continue;
         if (!available.has(cls)) missing.set(cls, (missing.get(cls) ?? 0) + 1);
       }
     }
