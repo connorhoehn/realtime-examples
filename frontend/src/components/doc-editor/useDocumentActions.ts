@@ -68,6 +68,9 @@ export function canvasFragmentToMarkdown(frag: { toString(): string } | null): s
     taskitem: 'taskItem',
     codeblock: 'codeBlock',
     horizontalrule: 'horizontalRule',
+    tablerow: 'tableRow',
+    tablecell: 'tableCell',
+    tableheader: 'tableHeader',
   };
   const nameOf = (el: Element) => CANONICAL[el.nodeName.toLowerCase()] ?? el.nodeName.toLowerCase();
 
@@ -107,6 +110,39 @@ export function canvasFragmentToMarkdown(frag: { toString(): string } | null): s
         }
         return out;
       }
+      // A picture. Markdown has a syntax for exactly this and the exporter was
+      // not using it: `image` has no text content, so it fell through to
+      // `default`, returned `[]`, and vanished. Every figure in a page-shaped
+      // document was missing from its markdown, its JSON `body`, and — because
+      // print re-renders from this same markdown when no editor is mounted —
+      // from a print taken out of Read mode. Silently, in all three.
+      //
+      // The `src` is written out as it is stored, which for a gateway upload is
+      // a relative `/api/uploads/...` path. That is the honest thing to export:
+      // the URL is the document's, the credential is the reader's, and baking a
+      // token into a file somebody mails around would leak it.
+      case 'image': {
+        const src = el.getAttribute('src') ?? '';
+        const alt = el.getAttribute('alt') ?? '';
+        return src ? [`![${alt}](${src})`] : [];
+      }
+      // A table, as a table. `textOf` on the table element concatenated every
+      // cell in the document order into ONE run-together line — "H1H2r1c1r1c2"
+      // — which reads as prose and is not recoverable into a grid by anything
+      // downstream. GFM pipes are the lowest common denominator that keeps the
+      // row and column structure.
+      case 'table': {
+        const rows = Array.from(el.children).filter((r) => nameOf(r) === 'tableRow');
+        if (rows.length === 0) return [];
+        // `|` is the delimiter, so a cell containing one has to escape it or it
+        // silently splits into two columns.
+        const cells = (row: Element) =>
+          Array.from(row.children).map((c) => textOf(c).replace(/\|/g, '\\|'));
+        const header = cells(rows[0]!);
+        const out = [`| ${header.join(' | ')} |`, `| ${header.map(() => '---').join(' | ')} |`];
+        for (const row of rows.slice(1)) out.push(`| ${cells(row).join(' | ')} |`);
+        return out;
+      }
       // A diagram is a picture; markdown has nowhere to put it, and dropping
       // it silently would misrepresent the document's length.
       case 'macro':
@@ -122,13 +158,47 @@ export function canvasFragmentToMarkdown(frag: { toString(): string } | null): s
   return lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
+/** A GFM alignment rule: `| --- | :--: |`. Never content. */
+const TABLE_RULE = /^\|(?:\s*:?-{3,}:?\s*\|)+$/;
+
 /**
- * Minimal markdown-to-HTML converter for PDF export.
+ * Minimal markdown-to-HTML converter for PDF export and the print fallback.
+ *
+ * It renders whatever `canvasFragmentToMarkdown` emits, so the two have to move
+ * together: a block kind added there and not here comes out as its literal
+ * source text — `| a | b |` printed as a line of pipes, `![](…)` printed as
+ * punctuation. That is worse than the silent drop it replaced, because it looks
+ * like a bug in the document rather than in the exporter.
  */
 function simpleMarkdownToHtml(md: string): string {
-  return md
-    .split('\n')
+  const rows = md.split('\n');
+  const out: string[] = [];
+
+  for (let i = 0; i < rows.length; i += 1) {
+    const line = rows[i]!;
+    // A table is the one construct here that spans lines, so it is grouped
+    // before the per-line pass rather than inside it.
+    if (line.startsWith('|') && TABLE_RULE.test(rows[i + 1] ?? '')) {
+      const cells = (row: string) =>
+        row.replace(/^\||\|$/g, '').split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, '|'));
+      const head = cells(line);
+      const body: string[][] = [];
+      let j = i + 2;
+      for (; j < rows.length && rows[j]!.startsWith('|'); j += 1) body.push(cells(rows[j]!));
+      out.push(
+        `<table><thead><tr>${head.map((c) => `<th>${c}</th>`).join('')}</tr></thead><tbody>` +
+          body.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join('')}</tr>`).join('') +
+          '</tbody></table>',
+      );
+      i = j - 1;
+      continue;
+    }
+    out.push(line);
+  }
+
+  return out
     .map(line => {
+      if (line.startsWith('<table>')) return line;
       if (line.startsWith('### ')) return `<h3>${line.slice(4)}</h3>`;
       if (line.startsWith('## ')) return `<h2>${line.slice(3)}</h2>`;
       if (line.startsWith('# ')) return `<h1>${line.slice(2)}</h1>`;
@@ -140,6 +210,9 @@ function simpleMarkdownToHtml(md: string): string {
       return `<p>${line}</p>`;
     })
     .join('\n')
+    // Images first: `![a](b)` reaching the emphasis rules below would have any
+    // `*` in its alt text or its URL rewritten mid-attribute.
+    .replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, '<img src="$2" alt="$1"/>')
     .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
     .replace(/\*(.+?)\*/g, '<em>$1</em>')
     .replace(/`([^`]+)`/g, '<code>$1</code>');
@@ -296,7 +369,7 @@ const LIVE_ONLY_SELECTORS = [
  * page in the browser's default serif with no heading scale — a page that still
  * "prints" and is unrecognisable as the document on screen.
  */
-export function normalizeProseForPrint(el: HTMLElement): HTMLElement {
+export function normalizeProseForPrint(el: HTMLElement, live?: HTMLElement | null): HTMLElement {
   el.removeAttribute('contenteditable');
   el.removeAttribute('tabindex');
   el.removeAttribute('role');
@@ -311,7 +384,94 @@ export function normalizeProseForPrint(el: HTMLElement): HTMLElement {
   for (const node of Array.from(el.querySelectorAll('[data-placeholder]'))) {
     node.removeAttribute('data-placeholder');
   }
+  dropScreenPagination(el);
+  rasterizeCanvases(el, live);
   return el;
+}
+
+/**
+ * Undo the SCREEN's pagination on the clone.
+ *
+ * `useCanvasPageFlow` paginates the screen by writing an inline `margin-top` on
+ * each top-level block, and records the gap the block would naturally have had
+ * in `--doc-natural-gap` beside it. `cloneNode` brings both across, so without
+ * this every screen push lands on the paper as dead space on top of the
+ * printer's own `@page` breaks — a three-page document printing as six.
+ *
+ * ui-components already handles this from CSS
+ * (`#doc-print-root .ProseMirror > [style*='margin-top']`, present in the
+ * pinned dist), and that rule is the reason this is not a live bug today. This
+ * is not merely a second copy of it, for two reasons:
+ *
+ *  1. CSS cannot un-set an inline style, only override it with a value — so the
+ *     library rule restores the SCREEN's collapsed gap in px onto a sheet
+ *     deliberately typeset at a different scale, an overshoot its own comment
+ *     documents as unavoidable (26.4px where the paper wants 14.4px, once per
+ *     page boundary). Removing the property instead hands the block back to the
+ *     print stylesheet's own margins, which is what the rule was reaching for.
+ *  2. The restore lives in a SHA-pinned dependency and the writer lives in the
+ *     same one, while the clone is taken here. A repin that moved one and not
+ *     the other would put the dead space back with nothing going red.
+ *
+ * Keyed on `--doc-natural-gap` rather than on the presence of a margin, so an
+ * inline `margin-top` that came from the document rather than from pagination
+ * is left alone.
+ */
+function dropScreenPagination(el: HTMLElement): void {
+  for (const child of Array.from(el.children)) {
+    if (!(child instanceof HTMLElement)) continue;
+    if (!child.style.getPropertyValue('--doc-natural-gap')) continue;
+    child.style.removeProperty('margin-top');
+    child.style.removeProperty('--doc-natural-gap');
+  }
+}
+
+/**
+ * Replace every `<canvas>` in the clone with a picture of the live one.
+ *
+ * `cloneNode` copies a canvas ELEMENT but not its bitmap: the clone is a
+ * correctly-sized, entirely blank rectangle. A `macro:diagram` block draws
+ * through Excalidraw, which paints into a canvas — so the one block kind that
+ * exists purely to be looked at is the one that printed as a white box, at full
+ * size, with no error anywhere. Nothing in the stylesheet can reach this; the
+ * pixels are simply not in the clone.
+ *
+ * The live subtree is walked alongside the clone, which is sound because the
+ * clone was taken from it and neither has been restructured in between.
+ * Everything here is best-effort: a canvas holding cross-origin pixels throws
+ * from `toDataURL`, and jsdom has no 2D backend at all. A failure leaves the
+ * blank canvas in place, which is what would have printed anyway.
+ */
+function rasterizeCanvases(el: HTMLElement, live?: HTMLElement | null): void {
+  if (!live) return;
+  const clones = el.querySelectorAll('canvas');
+  const sources = live.querySelectorAll('canvas');
+  if (clones.length === 0 || clones.length !== sources.length) return;
+
+  for (let i = 0; i < clones.length; i += 1) {
+    const source = sources[i] as HTMLCanvasElement;
+    const clone = clones[i]!;
+    let data = '';
+    try {
+      if (typeof source.toDataURL !== 'function') continue;
+      if (!(source.width > 0 && source.height > 0)) continue;
+      data = source.toDataURL('image/png');
+    } catch {
+      continue;
+    }
+    if (!data.startsWith('data:image/')) continue;
+
+    const img = el.ownerDocument.createElement('img');
+    img.setAttribute('src', data);
+    img.setAttribute('alt', '');
+    // The CSS box, not the backing-store size: a canvas on a 2x display has a
+    // bitmap twice its layout width, and printing at the bitmap's size doubles
+    // the diagram and pushes it off the sheet.
+    const box = source.getBoundingClientRect();
+    if (box.width > 0) img.setAttribute('width', String(Math.round(box.width)));
+    if (box.height > 0) img.setAttribute('height', String(Math.round(box.height)));
+    clone.replaceWith(img);
+  }
 }
 
 /**
@@ -371,16 +531,18 @@ export function buildPrintRoot(
   const prose: HTMLElement[] = [];
 
   if (args.isCanvas) {
-    const live = doc.querySelector('.doc-page .ProseMirror');
-    if (live) prose.push(normalizeProseForPrint(live.cloneNode(true) as HTMLElement));
+    const live = doc.querySelector<HTMLElement>('.doc-page .ProseMirror');
+    if (live) prose.push(normalizeProseForPrint(live.cloneNode(true) as HTMLElement, live));
   } else {
     for (const section of args.sections ?? []) {
       const heading = doc.createElement('h2');
       heading.textContent = section.title;
       prose.push(heading);
 
-      const live = doc.getElementById(`section-${section.id}`)?.querySelector('.ProseMirror');
-      if (live) prose.push(normalizeProseForPrint(live.cloneNode(true) as HTMLElement));
+      const live = doc
+        .getElementById(`section-${section.id}`)
+        ?.querySelector<HTMLElement>('.ProseMirror');
+      if (live) prose.push(normalizeProseForPrint(live.cloneNode(true) as HTMLElement, live));
 
       if (section.items && section.items.length > 0) {
         const list = doc.createElement('ul');

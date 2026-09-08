@@ -235,6 +235,198 @@ describe('marks with no print meaning', () => {
   });
 });
 
+// ---------------------------------------------------------------------------
+// The screen's pagination must not reach the paper
+// ---------------------------------------------------------------------------
+
+describe('the screen\'s page breaks', () => {
+  // `useCanvasPageFlow` paginates the SCREEN by writing an inline `margin-top`
+  // on each top-level block, recording the block's unpaginated gap in
+  // `--doc-natural-gap` beside it. `cloneNode` brings both across. Left in
+  // place they compound with the printer's own `@page` breaks, which land
+  // elsewhere because the printable area is a different height — a three-page
+  // document printing as six, half of them blank.
+  function paginated() {
+    return mountLiveCanvas({
+      prose:
+        '<h1>Q3 review</h1>' +
+        '<p style="margin-top: 412px; --doc-natural-gap: 14px;">Pushed clear of a seam.</p>' +
+        '<p>Not pushed.</p>',
+    });
+  }
+
+  it('takes the pagination push off the printed clone', () => {
+    paginated();
+    const pushed = buildPrintRoot({ isCanvas: true }).querySelectorAll('.ProseMirror > p')[0]!;
+    expect((pushed as HTMLElement).style.marginTop).toBe('');
+  });
+
+  it('takes the recorded gap off with it, so nothing is left to restore', () => {
+    paginated();
+    const pushed = buildPrintRoot({ isCanvas: true }).querySelectorAll('.ProseMirror > p')[0]!;
+    expect((pushed as HTMLElement).style.getPropertyValue('--doc-natural-gap')).toBe('');
+  });
+
+  it('leaves the live document alone — this is a clone, not an edit', () => {
+    const host = paginated();
+    buildPrintRoot({ isCanvas: true });
+    const live = host.querySelectorAll<HTMLElement>('.doc-page .ProseMirror > p')[0]!;
+    expect(live.style.marginTop).toBe('412px');
+  });
+
+  // The library's CSS restore keys on the inline margin alone, so it flattens
+  // ANY inline margin-top in the prose to the natural gap — including one the
+  // document itself carries. Keying on `--doc-natural-gap` is what tells the
+  // two apart: only page-flow writes that property.
+  it('leaves an inline margin that pagination did not write', () => {
+    mountLiveCanvas({ prose: '<p style="margin-top: 40px;">Spaced by the author.</p>' });
+    const p = buildPrintRoot({ isCanvas: true }).querySelector('.ProseMirror > p') as HTMLElement;
+    expect(p.style.marginTop).toBe('40px');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// A diagram macro
+// ---------------------------------------------------------------------------
+
+describe('a macro block', () => {
+  // A macro the app has no renderer for keeps `plainMacroView`'s
+  // `pre[data-macro] > code` — the literal YAML fence. That is the macro
+  // format's central promise (an unknown macro survives verbatim) and it is
+  // the right thing on paper too: the reader sees there is a block there and
+  // what it says, rather than a gap.
+  it('prints an unrendered macro as its fence', () => {
+    mountLiveCanvas({
+      prose: '<pre data-macro="rollup"><code>source: sprint-14</code></pre>',
+    });
+    const root = buildPrintRoot({ isCanvas: true });
+    expect(root.querySelector('pre[data-macro="rollup"]')?.textContent).toBe('source: sprint-14');
+  });
+
+  // A rendered one is a different problem. `macro:diagram` draws through
+  // Excalidraw, which paints into a <canvas>, and `cloneNode` copies a canvas
+  // ELEMENT WITHOUT ITS BITMAP — so the one block kind that exists purely to be
+  // looked at printed as a correctly-sized, entirely blank white rectangle,
+  // with no error anywhere. No stylesheet can reach this: the pixels are simply
+  // not in the clone.
+  it('prints a picture of a diagram, not the blank clone of its canvas', () => {
+    const host = mountLiveCanvas({
+      prose: '<div data-macro="diagram"><div><canvas width="600" height="300"></canvas></div></div>',
+    });
+    const live = host.querySelector('canvas') as HTMLCanvasElement;
+    // jsdom has no 2D backend, so the live canvas is given the two things
+    // `rasterizeCanvases` reads off a real one.
+    live.toDataURL = () => 'data:image/png;base64,AAAA';
+    live.getBoundingClientRect = () =>
+      ({ width: 600, height: 300 } as DOMRect);
+
+    const root = buildPrintRoot({ isCanvas: true });
+    expect(root.querySelector('canvas')).toBeNull();
+    const img = root.querySelector('[data-macro="diagram"] img') as HTMLImageElement;
+    expect(img.getAttribute('src')).toBe('data:image/png;base64,AAAA');
+  });
+
+  it('sizes the picture by the CSS box, not the backing store', () => {
+    // A canvas on a 2x display has a bitmap twice its layout width. Printing at
+    // the bitmap's size doubles the diagram and pushes it off the sheet.
+    const host = mountLiveCanvas({
+      prose: '<div data-macro="diagram"><canvas width="1200" height="600"></canvas></div>',
+    });
+    const live = host.querySelector('canvas') as HTMLCanvasElement;
+    live.toDataURL = () => 'data:image/png;base64,AAAA';
+    live.getBoundingClientRect = () => ({ width: 600, height: 300 } as DOMRect);
+
+    const img = buildPrintRoot({ isCanvas: true }).querySelector('img')!;
+    expect(img.getAttribute('width')).toBe('600');
+    expect(img.getAttribute('height')).toBe('300');
+  });
+
+  // Cross-origin pixels make `toDataURL` throw, and jsdom has no backend at
+  // all. Either way the blank canvas stays, which is what would have printed
+  // before — a failure here must not take the rest of the document with it.
+  it('prints the rest of the document when a canvas cannot be read', () => {
+    const host = mountLiveCanvas({
+      prose: '<p>Before</p><div data-macro="diagram"><canvas width="10" height="10"></canvas></div><p>After</p>',
+    });
+    const live = host.querySelector('canvas') as HTMLCanvasElement;
+    live.toDataURL = () => { throw new Error('SecurityError: tainted'); };
+
+    const root = buildPrintRoot({ isCanvas: true });
+    expect(root.textContent).toContain('Before');
+    expect(root.textContent).toContain('After');
+    expect(root.querySelector('canvas')).not.toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The whole document, one content kind at a time
+// ---------------------------------------------------------------------------
+
+describe('what actually lands on the paper', () => {
+  const KITCHEN_SINK =
+    '<h1>Q3 review</h1>' +
+    '<h2>Background</h2>' +
+    '<p>' + 'A long paragraph that runs on. '.repeat(30) + '</p>' +
+    '<table><thead><tr><th>Owner</th><th>Status</th></tr></thead>' +
+    '<tbody><tr><td>Ada</td><td>Done</td></tr></tbody></table>' +
+    '<div data-testid="canvas-document-image" data-image-state="ready">' +
+    '<img src="blob:http://localhost/9f2" alt="Latency, week 12"/></div>' +
+    '<pre data-macro="rollup"><code>source: sprint-14</code></pre>';
+
+  it('keeps every content kind, as its rendered form', () => {
+    mountLiveCanvas({ prose: KITCHEN_SINK });
+    const body = buildPrintRoot({ isCanvas: true, title: 'Q3 review' })
+      .querySelector('.ProseMirror')!;
+
+    expect(body.querySelectorAll('h1, h2')).toHaveLength(2);
+    // A real table, not a flattened re-render: this is the whole reason print
+    // clones the live prose instead of going through markdown.
+    expect(body.querySelector('table th')?.textContent).toBe('Owner');
+    expect(body.querySelector('table td')?.textContent).toBe('Ada');
+    // The blob URL AuthedImage resolved. It stays valid while the page lives,
+    // and the page lives for the duration of the print.
+    expect(body.querySelector('img')?.getAttribute('src')).toBe('blob:http://localhost/9f2');
+    expect(body.querySelector('pre[data-macro]')?.textContent).toBe('source: sprint-14');
+    expect(body.textContent).toContain('A long paragraph that runs on.');
+  });
+
+  it('does not print the document title twice', () => {
+    mountLiveCanvas({ prose: KITCHEN_SINK });
+    const root = buildPrintRoot({ isCanvas: true, title: 'Q3 review' });
+    expect(root.querySelectorAll('h1')).toHaveLength(1);
+  });
+
+  // Print and Export Pdf take DIFFERENT paths — a clone of the live prose
+  // against a re-render of `canvasFragmentToMarkdown` — and a user reasonably
+  // assumes they agree. They cannot agree exactly, but the gap must not be
+  // silent LOSS: an image and a table used to leave the markdown path
+  // altogether. This pins the floor, and the fallback print root is the same
+  // renderer, so it covers both.
+  it('keeps the table and the image when it has to fall back to markdown', () => {
+    const root = buildPrintRoot({
+      isCanvas: true,
+      title: 'Q3 review',
+      fallbackMarkdown: [
+        '# Q3 review',
+        '',
+        '| Owner | Status |',
+        '| --- | --- |',
+        '| Ada | Done |',
+        '',
+        '![Latency, week 12](/api/uploads/9f2.png)',
+      ].join('\n'),
+    });
+
+    expect(root.querySelector('table th')?.textContent).toBe('Owner');
+    expect(root.querySelector('table td')?.textContent).toBe('Ada');
+    expect(root.querySelector('img')?.getAttribute('src')).toBe('/api/uploads/9f2.png');
+    expect(root.querySelector('img')?.getAttribute('alt')).toBe('Latency, week 12');
+    // Not the literal markdown source. Trading a silent drop for a line of
+    // stray pipes on the paper would be the worse bug of the two.
+    expect(root.textContent).not.toContain('| --- |');
+  });
+});
+
 describe('suggestionViewClass', () => {
   it('finds the class on an ancestor', () => {
     const outer = document.createElement('div');

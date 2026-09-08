@@ -12,26 +12,27 @@
 // Drop this anywhere inside the provider. It takes the document's own view mode
 // so the two axes stay in step — see authoringMode.ts for why they are two.
 //
-// It renders uic's SegmentedControl rather than uic's SuggestionModeControl
-// because the latter ships in the same change and is not in the installed
-// ui-components dist yet. Swap the body for `<SuggestionModeControl />` on the
-// next uic repin; the props line up deliberately.
+// ## What is here and what is in the library
+//
+// The pill itself is uic's `SuggestionModeControl`. It used to be a local
+// re-composition of `SegmentedControl` plus a count chip, because the library
+// component shipped in the same change and was not in the installed dist; it is
+// now (verified in the pinned build, exported from the `/doc-editor` entry with
+// types), so the swap that comment asked for has happened and the duplicate
+// segment list, hint copy and count chip are gone.
+//
+// What stays here is the half the library must NOT know: reading the suggestion
+// provider, hiding the control where there is no suggestion machinery, and the
+// two-axis mapping between Editing/Suggesting/Viewing and this app's
+// (ViewMode, suggestion-enabled) pair — including the order the two are
+// written in, which is load-bearing. The library component is presentational
+// and knows nothing about ProseMirror; that is the seam.
 
-import { SegmentedControl } from '@connorhoehn/ui-components';
+import { SuggestionModeControl } from '@connorhoehn/ui-components/doc-editor';
 
 import type { ViewMode } from '../../types/document';
 import { authoringModeOf, transitionTo, type AuthoringMode } from './authoringMode';
 import { useSuggestionModeOptional } from './SuggestionModeContext';
-
-const OPTIONS: { value: AuthoringMode; label: string; hint: string }[] = [
-  { value: 'editing', label: 'Editing', hint: 'Your changes go straight into the document.' },
-  {
-    value: 'suggesting',
-    label: 'Suggesting',
-    hint: 'Your changes become proposals other people accept or reject.',
-  },
-  { value: 'viewing', label: 'Viewing', hint: 'Read the document without changing it.' },
-];
 
 export interface SuggestionModeBarProps {
   /** The document's current surface. */
@@ -63,11 +64,6 @@ export default function SuggestionModeBar({
   if (!ctx || !canEdit) return null;
 
   const mode = authoringModeOf(viewMode, ctx.enabled);
-  const options = OPTIONS.filter((o) => o.value !== 'viewing' || onViewModeChange).map((o) => ({
-    label: o.label,
-    value: o.value,
-  }));
-  const active = OPTIONS.find((o) => o.value === mode);
 
   const choose = (next: AuthoringMode) => {
     if (next === mode) return;
@@ -81,26 +77,14 @@ export default function SuggestionModeBar({
   };
 
   return (
-    <span
+    <SuggestionModeControl
+      mode={mode}
+      onModeChange={choose}
+      // A host with nowhere to switch to gets no Viewing segment, rather than a
+      // segment that silently does nothing.
+      showViewing={Boolean(onViewModeChange)}
+      openCount={openCount}
       data-testid={testId}
-      data-mode={mode}
-      title={active?.hint}
-      className="inline-flex items-center gap-2"
-    >
-      <SegmentedControl
-        options={options}
-        value={mode}
-        size="sm"
-        onChange={(next) => choose(next as AuthoringMode)}
-      />
-      {openCount !== null && openCount > 0 && (
-        <span
-          data-testid={`${testId}-count`}
-          className="rounded-full bg-surface-inset px-2 py-0.5 text-xs tabular-nums text-text-secondary"
-        >
-          {openCount === 1 ? '1 suggestion' : `${openCount} suggestions`}
-        </span>
-      )}
-    </span>
+    />
   );
 }
