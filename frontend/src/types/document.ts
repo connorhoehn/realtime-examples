@@ -16,6 +16,23 @@ export interface DocumentMeta {
   updatedAt?: string;      // ISO timestamp of last modification
   activeCallSessionId?: string;  // video session ID when a video call is active
   /**
+   * The lobby whose conversation this page belongs to, e.g. `room:design`.
+   *
+   * A document used to have no persisted room at all — `sourceId` is written
+   * as `''` at every creation site — so the only room signal was whichever
+   * call session happened to be active while you were looking. That made the
+   * in-page chat panel and the header's "Share to #room" appear and disappear
+   * for reasons the reader could not see: open the same document from the
+   * list rather than from a room and its conversation was simply gone.
+   *
+   * It is learned rather than declared, because none of the creation sites
+   * know the room: the first time a document IS opened in a room, the page
+   * records it here, and from then on the association survives the session.
+   * A document that has never been opened in a room has no conversation, and
+   * says so.
+   */
+  roomLobby?: string;
+  /**
    * Which canvas surface this document is, when it is not an ordinary page.
    *
    * Written once by the seeder at creation. Read rather than inferred from the

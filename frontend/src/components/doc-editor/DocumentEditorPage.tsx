@@ -37,6 +37,7 @@ import * as HangoutDomainModule from '../../providers/HangoutDomainProvider';
 // (useShareToRoomSafe) because the hook throws without a WebSocketProvider.
 import * as ShareToRoomModule from '../../hooks/useShareToRoom';
 import type { UseShareToRoomResult } from '../../hooks/useShareToRoom';
+import { effectiveRoomLobby, roomLobbyToRemember, roomLabelFromLobby } from './documentRoom';
 import { useVersionHistory } from '../../hooks/useVersionHistory';
 import { loadTypes, refreshTypesFromServer } from '../../hooks/useDocumentTypes';
 import { useMyMentionsAndTasks } from '../../hooks/useMyMentionsAndTasks';
@@ -1273,20 +1274,45 @@ export default function DocumentEditorPage({
 
   // ------ The conversation this page belongs to ---------------------------
   //
-  // Derived, not stored: no field on a document says which room it is in.
-  // What it has is the session it is being read inside, and the channel that
-  // session's conversation lives on is the SAME one the header's "Share to
-  // #room" button posts into with no explicit destination. Both steps come
-  // from useShareToRoom rather than being re-written here — see the note at
-  // the top of DocumentChatPanel for what a one-character disagreement costs.
-  const docRoomLobby =
+  // Learned once, then remembered. The channel is the SAME one the header's
+  // "Share to #room" button posts into with no explicit destination — both
+  // steps come from useShareToRoom rather than being re-written here; see the
+  // note at the top of DocumentChatPanel for what a one-character
+  // disagreement costs.
+  //
+  // The live session is only the FIRST source. It used to be the only one, and
+  // that made the chat panel and the share button appear and disappear for
+  // reasons a reader could not see: `sourceId` is written as '' at every
+  // creation site, so nothing on a document said which room it was in, and
+  // opening the same page from the document list instead of from a room lost
+  // its conversation entirely. So the first time a page IS read inside a room,
+  // the room is written into meta (`roomLobby`) and the association survives
+  // the session.
+  const sessionRoomLobby =
     docCallSession.lobbyName ??
     (docCallSession.roomSlug ? `room:${docCallSession.roomSlug}` : null);
+  const docRoomLobby = effectiveRoomLobby(meta, sessionRoomLobby);
   const docRoomChannel = docRoomLobby
     ? ShareToRoomModule.roomFeedChannel(docRoomLobby)
     : null;
   const docRoomLabel =
-    docCallSession.roomName ?? docCallSession.roomSlug ?? null;
+    docCallSession.roomName ??
+    docCallSession.roomSlug ??
+    // Remembered rooms only carry the lobby, so name them from it.
+    roomLabelFromLobby(meta?.roomLobby);
+
+  // Remember it. Guarded on `meta` existing (the CRDT has synced) and on the
+  // value actually changing, because updateMeta writes to a Y.Map and an
+  // unconditional write on every render is a sync storm. A page that already
+  // remembers a room is NOT re-pointed at whichever room you happen to be
+  // calling from — the document belongs to one conversation, and silently
+  // moving it because someone opened it mid-call elsewhere would take the
+  // history away from the people using it.
+  useEffect(() => {
+    const learn = roomLobbyToRemember(meta, sessionRoomLobby);
+    if (!learn || !meta) return;
+    updateMeta({ ...meta, roomLobby: learn });
+  }, [meta, sessionRoomLobby, updateMeta]);
   const { conversations: shareConversations } = useConversations(idToken);
   // Rooms are share destinations too — see the note below about why they used
   // not to be.
