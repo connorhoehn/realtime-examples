@@ -85,3 +85,46 @@ describe('the 53px header contract', () => {
     expect(css).toContain('calc(var(--app-header-h) + var(--app-subnav-h))');
   });
 });
+
+// ---------------------------------------------------------------------------
+// The two nav rows: they cannot share a left edge, but they can keep order
+// ---------------------------------------------------------------------------
+//
+// Row 1 (Previews / Social / Documents / Pipelines) is WINDOW-anchored: pinned
+// 16px after the brand at x=196, and it does not move when the sidebar does.
+// Row 2 (the section tabs) is CONTENT-anchored: it lives in the content column,
+// so it sits at sidebarWidth + 32 — x=292 with the sidebar open, x=88 with it
+// collapsed.
+//
+// So they can never share a left edge at BOTH sidebar widths, and forcing it
+// would make a global nav jump 200px on a sidebar toggle. Measured in a browser
+// on 2026-09-07 to confirm: row 1 stayed at 196 while row 2 moved 292 -> 88.
+//
+// What was actually broken is narrower and fixable: collapsed, row 2 started
+// 108px to the LEFT of row 1 — a subordinate row out-denting its own parent,
+// which reads as broken rather than as a hierarchy. The floor below stops that,
+// and as a side effect the two rows land on exactly the same left edge when the
+// sidebar is collapsed.
+
+describe('the section band never out-dents the global nav', () => {
+  const appLayout = read('../AppLayout.tsx');
+
+  it('floors the band’s left padding at the global nav’s left edge', () => {
+    expect(appLayout).toContain('const GLOBAL_NAV_LEFT = 196;');
+    expect(appLayout).toContain('paddingLeft: Math.max(32, GLOBAL_NAV_LEFT - SIDEBAR_WIDTH)');
+  });
+
+  it('keeps the floor above the collapsed sidebar and below the open one', () => {
+    // The arithmetic the floor depends on, pinned so a sidebar resize cannot
+    // silently make the band out-dent again (collapsed) or over-indent
+    // (open) without this going red.
+    const collapsed = Number(appLayout.match(/SIDEBAR_COLLAPSED_WIDTH = (\d+)/)![1]);
+    const open = Number(appLayout.match(/SIDEBAR_OPEN_WIDTH = (\d+)/)![1]);
+    const GLOBAL_NAV_LEFT = 196;
+
+    // Collapsed: the floor binds, and the two rows line up exactly.
+    expect(collapsed + Math.max(32, GLOBAL_NAV_LEFT - collapsed)).toBe(GLOBAL_NAV_LEFT);
+    // Open: the plain 32px inset binds, and the band nests to the RIGHT.
+    expect(open + Math.max(32, GLOBAL_NAV_LEFT - open)).toBeGreaterThan(GLOBAL_NAV_LEFT);
+  });
+});

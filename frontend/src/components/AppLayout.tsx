@@ -472,6 +472,11 @@ function AppLayoutInner({
    * to the shell — a page cannot un-pad a container it does not render.
    */
   const [fullBleed, setFullBleed] = useState(false);
+  // Where the global nav's first tab starts: the brand box (24px inset +
+  // 156px of "WebSocket Gateway") plus the header's 16px gap. Window-anchored,
+  // so it is the same at every sidebar width. The section band below uses it
+  // as a floor so it can never out-dent the row it belongs under.
+  const GLOBAL_NAV_LEFT = 196;
   const SIDEBAR_COLLAPSED_WIDTH = 56;
   const SIDEBAR_OPEN_WIDTH = 260;
   const SIDEBAR_WIDTH = sidebarOpen ? SIDEBAR_OPEN_WIDTH : SIDEBAR_COLLAPSED_WIDTH;
@@ -845,7 +850,25 @@ function AppLayoutInner({
                   background: 'var(--color-surface)',
                   borderBottom: '1px solid var(--color-border)',
                   padding: '0 2rem',
-                  transition: 'background 200ms ease',
+                  // …but never starting LEFT of the global nav above it.
+                  //
+                  // This band lives in the content column, so its tabs sit at
+                  // `sidebarWidth + 32`. The global nav does not: it is
+                  // window-anchored, pinned 16px after the brand at x=196, and
+                  // it does not move when the sidebar does. Expanded, the band
+                  // lands at 292 and reads correctly as nested under it.
+                  // COLLAPSED it lands at 88 — a subordinate row out-denting
+                  // its own parent by 108px, which reads as broken rather than
+                  // as a hierarchy.
+                  //
+                  // The two can never share a left edge (one follows the brand,
+                  // the other follows a sidebar that changes width), and
+                  // forcing it would make a global nav jump 200px on a sidebar
+                  // toggle. What they CAN always do is keep their order: the
+                  // section tabs start at or after the global tabs, never
+                  // before.
+                  paddingLeft: Math.max(32, GLOBAL_NAV_LEFT - SIDEBAR_WIDTH),
+                  transition: 'background 200ms ease, padding-left 200ms ease',
                 }}
               >
                 {/* `border-b-0`: the rule the active tab's 2px indicator
