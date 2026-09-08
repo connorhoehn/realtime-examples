@@ -168,8 +168,8 @@ export function RoomsPage() {
             </Button>
           }
         />
-        <div className="mt-4 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-          <div className="flex-1 md:max-w-md">
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex-1 min-w-60 max-w-md">
             <SearchInput
               value={searchInput}
               onChange={setSearchInput}
@@ -190,7 +190,7 @@ export function RoomsPage() {
               value={sortMode}
               onChange={(e) => setSortMode(e.target.value as SortMode)}
               aria-label="Sort rooms"
-              className="text-sm rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text-primary)] px-2 py-1.5 focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)]"
+              className="text-sm rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text-primary)] px-2 py-1.5 focus:outline-none focus:ring-2 focus:ring-primary"
             >
               <option value="recent">Last active</option>
               <option value="alpha">Alphabetical</option>
@@ -200,7 +200,7 @@ export function RoomsPage() {
         <div
           role="tablist"
           aria-label="Room state"
-          className="mt-4 inline-flex items-center gap-1 rounded-md border border-[var(--color-border)] p-0.5 bg-[var(--color-surface-2,transparent)]"
+          className="mt-4 inline-flex items-center gap-1 rounded-md border border-[var(--color-border)] p-0.5 bg-surface-inset"
         >
           {(['active', 'archived'] as RoomState[]).map((s) => {
             const selected = s === stateTab;
@@ -214,7 +214,7 @@ export function RoomsPage() {
                 className={
                   'text-xs px-3 py-1.5 rounded capitalize transition-colors ' +
                   (selected
-                    ? 'bg-[var(--color-accent)] text-white'
+                    ? 'bg-accent text-white'
                     : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]')
                 }
               >
@@ -229,7 +229,7 @@ export function RoomsPage() {
         {error && !isLoading && (
           <div
             role="alert"
-            className="mb-4 px-3 py-2 text-sm text-rose-500 bg-rose-500/10 border border-rose-500/30 rounded-md flex items-center justify-between gap-3"
+            className="mb-4 px-3 py-2 text-sm text-danger-fg bg-danger-bg border border-danger-border rounded-md flex items-center justify-between gap-3"
           >
             <span className="truncate">
               Couldn&apos;t load rooms: {error.message}
@@ -237,7 +237,7 @@ export function RoomsPage() {
             <button
               type="button"
               onClick={() => void refetch()}
-              className="text-rose-400 hover:text-rose-300 underline text-xs"
+              className="text-danger hover:text-danger-fg underline text-xs"
             >
               Retry
             </button>
@@ -254,7 +254,7 @@ export function RoomsPage() {
               <div
                 key={i}
                 aria-hidden="true"
-                className="h-44 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-2,rgba(255,255,255,0.03))] animate-pulse"
+                className="h-45 rounded-lg border border-[var(--color-border)] bg-surface-inset animate-pulse"
               />
             ))}
           </div>
@@ -318,7 +318,7 @@ function RoomCard({ room, onJoin }: RoomCardProps) {
         aria-label={`Room ${room.name}`}
         tabIndex={0}
         onKeyDown={onCardKeyDown}
-        className="flex-1 flex flex-col gap-3 focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)] rounded-md"
+        className="flex-1 flex flex-col gap-3 focus:outline-none focus:ring-2 focus:ring-primary rounded-md"
       >
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">

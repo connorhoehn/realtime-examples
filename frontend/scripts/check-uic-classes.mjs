@@ -43,7 +43,16 @@ for (const m of css.matchAll(/\.((?:[a-zA-Z0-9_%.:@[\]/-]|\\.)+)/g)) {
     if (raw[i] === ':') break;
     name += raw[i];
   }
-  available.add(name.replace(/\\(.)/g, '$1'));
+  const unescaped = name.replace(/\\(.)/g, '$1');
+  available.add(unescaped);
+  // Also register the bare class when the selector qualifies it with an
+  // attribute. `.suggestion[data-suggestion-username]:hover::after` is the only
+  // place `.suggestion` appears — it carries no declarations of its own and
+  // exists so `.suggestion--insert` and that attribute rule have something to
+  // hang off. Without this, every such hook class reports as missing, and a
+  // guard that raises false alarms is one people learn to ignore.
+  const bracket = unescaped.indexOf('[');
+  if (bracket > 0) available.add(unescaped.slice(0, bracket));
 }
 
 // Structural utilities that carry no declarations of their own.

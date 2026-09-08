@@ -48,7 +48,7 @@ function ChatDemoInner() {
         online={connectionState === 'connected'}
       />
 
-      <div className="p-6 max-w-[720px] mx-auto space-y-4">
+      <div className="p-6 max-w-[680px] mx-auto space-y-4">
         {/* Presence roster */}
         <PageSection title={`Online (${presence.roster.length})`}>
           <WrappedPresencePanel presence={presence} currentClientId={clientId} />

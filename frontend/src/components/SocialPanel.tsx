@@ -129,7 +129,7 @@ function FollowButton({ targetUser, followState, compact = false, onFollowChange
       </Button>
       {showConfirm && (
         <div role="group" aria-label="Confirm unfollow" className="flex items-center gap-2">
-          <span className="mr-1 text-sm text-slate-700">
+          <span className="mr-1 text-sm text-text-secondary">
             Unfollow {targetUser.displayName}?
           </span>
           <Button size="sm" variant="secondary" onClick={handleKeepFollowing}>
@@ -245,23 +245,23 @@ function ProfileCard({ user, isOwnProfile, onSave }: ProfileCardProps) {
         <Avatar name={user.displayName} src={user.avatarUrl ?? undefined} size={48} />
         <div className="flex-1">
           <div className="mb-1 flex items-center gap-2">
-            <span className="text-xl font-semibold text-slate-900">{user.displayName}</span>
+            <span className="text-xl font-semibold text-text-primary">{user.displayName}</span>
             <Chip tone={user.visibility === 'public' ? 'success' : 'neutral'} size="sm">
               {user.visibility === 'public' ? 'Public' : 'Private'}
             </Chip>
           </div>
-          <p className="m-0 line-clamp-3 text-base text-slate-700">
+          <p className="m-0 line-clamp-3 text-base text-text-secondary">
             {user.bio}
           </p>
         </div>
       </div>
-      <div className="mb-3 flex gap-4 text-sm text-slate-500">
-        <span><strong className="text-slate-900">{user.followersCount ?? 0}</strong> Followers</span>
-        <span><strong className="text-slate-900">{user.followingCount ?? 0}</strong> Following</span>
-        <span><strong className="text-slate-900">{user.friendsCount ?? 0}</strong> Friends</span>
+      <div className="mb-3 flex gap-4 text-sm text-text-tertiary">
+        <span><strong className="text-text-primary">{user.followersCount ?? 0}</strong> Followers</span>
+        <span><strong className="text-text-primary">{user.followingCount ?? 0}</strong> Following</span>
+        <span><strong className="text-text-primary">{user.friendsCount ?? 0}</strong> Friends</span>
       </div>
       {isOwnProfile && (
-        <Button variant="ghost" size="sm" className="px-0 text-indigo-600" onClick={() => setEditing(true)}>
+        <Button variant="ghost" size="sm" className="px-0 text-primary" onClick={() => setEditing(true)}>
           Edit profile
         </Button>
       )}
@@ -306,13 +306,13 @@ function SocialGraphPanel({ followers, following, friends, followStates, onFollo
     ) : (
       <div>
         {users.map(user => (
-          <div key={user.id} className="flex h-14 items-center gap-2 border-b border-slate-100">
+          <div key={user.id} className="flex h-14 items-center gap-2 border-b border-border-subtle">
             <Avatar name={user.displayName} src={user.avatarUrl ?? undefined} size={32} />
             <div className="flex-1 min-w-0">
-              <div className="text-base text-slate-900">{user.displayName}</div>
-              <div className="max-w-[240px] truncate text-sm text-slate-500">
+              <div className="text-base text-text-primary">{user.displayName}</div>
+              <div className="max-w-[240px] truncate text-sm text-text-secondary">
                 {user.visibility === 'private' ? (
-                  <em className="text-slate-400">This profile is private.</em>
+                  <em className="text-text-tertiary">This profile is private.</em>
                 ) : user.bio}
               </div>
             </div>
@@ -395,9 +395,9 @@ export function SocialPanel({ idToken, onMessage }: { idToken: string | null; on
 
   return (
     <Card padding="lg">
-      <h2 className="mb-3 text-xs font-semibold uppercase tracking-wide text-slate-500">Social Profile</h2>
+      <h2 className="mb-3 text-xs font-semibold uppercase tracking-wide text-text-tertiary">Social Profile</h2>
       {profileLoading && !currentUserProfile ? (
-        <div className="p-10 text-center text-sm text-slate-400">
+        <div className="p-10 text-center text-sm text-text-tertiary">
           Loading profile…
         </div>
       ) : currentUserProfile ? (
@@ -417,7 +417,7 @@ export function SocialPanel({ idToken, onMessage }: { idToken: string | null; on
         </>
       ) : null}
       {formError && (
-        <div className="mt-1.5 text-sm text-red-600">
+        <div className="mt-1.5 text-sm text-danger-fg">
           {formError}
         </div>
       )}

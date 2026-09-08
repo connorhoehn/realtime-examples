@@ -37,7 +37,7 @@ export function DevToolsPanel({
       width={480}
       data-testid="dev-tools-panel"
       footer={
-        <div className="text-xs text-slate-400 font-mono">
+        <div className="text-xs text-text-tertiary font-mono">
           clientId: {clientId ?? '—'} | sessionToken: {sessionToken ? sessionToken.slice(0, 8) + '…' : '—'}
         </div>
       }

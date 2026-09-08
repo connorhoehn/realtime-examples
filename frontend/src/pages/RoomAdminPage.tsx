@@ -266,7 +266,7 @@ export function RoomAdminPage() {
         </p>
         <Link
           to="/rooms"
-          className="text-sm text-[var(--color-accent)] hover:underline"
+          className="text-sm text-accent-fg hover:underline"
         >
           Back to all rooms
         </Link>
@@ -287,7 +287,7 @@ export function RoomAdminPage() {
         </p>
         <Link
           to="/rooms"
-          className="text-sm text-[var(--color-accent)] hover:underline"
+          className="text-sm text-accent-fg hover:underline"
         >
           Back to all rooms
         </Link>
@@ -305,7 +305,7 @@ export function RoomAdminPage() {
           actions={
             <Link
               to={`/recordings?room=${encodeURIComponent(room.slug)}`}
-              className="text-sm text-[var(--color-accent)] hover:underline"
+              className="text-sm text-accent-fg hover:underline"
             >
               View recordings
             </Link>
@@ -326,7 +326,7 @@ export function RoomAdminPage() {
                     value={generalName}
                     onChange={(e) => setGeneralName(e.target.value)}
                     maxLength={100}
-                    className="w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm text-[var(--color-text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)]"
+                    className="w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm text-[var(--color-text-primary)] focus:outline-none focus:ring-2 focus:ring-primary"
                   />
                 )}
               </FormField>
@@ -338,7 +338,7 @@ export function RoomAdminPage() {
                     value={room.slug}
                     readOnly
                     disabled
-                    className="w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface-2,transparent)] px-3 py-2 text-sm font-mono text-[var(--color-text-secondary)]"
+                    className="w-full rounded-md border border-[var(--color-border)] bg-surface-inset px-3 py-2 text-sm font-mono text-[var(--color-text-secondary)]"
                   />
                 )}
               </FormField>
@@ -350,12 +350,12 @@ export function RoomAdminPage() {
                     onChange={(e) => setGeneralDesc(e.target.value)}
                     rows={3}
                     maxLength={500}
-                    className="w-full resize-y rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm text-[var(--color-text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)]"
+                    className="w-full resize-y rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm text-[var(--color-text-primary)] focus:outline-none focus:ring-2 focus:ring-primary"
                   />
                 )}
               </FormField>
               {generalError && (
-                <p className="text-sm text-red-400" role="alert">
+                <p className="text-sm text-danger-fg" role="alert">
                   {generalError}
                 </p>
               )}
@@ -425,12 +425,12 @@ export function RoomAdminPage() {
                         softCap: Number(e.target.value),
                       }))
                     }
-                    className="w-full accent-[var(--color-accent)]"
+                    className="w-full accent-primary"
                   />
                 )}
               </FormField>
               {settingsError && (
-                <p className="text-sm text-red-400" role="alert">
+                <p className="text-sm text-danger-fg" role="alert">
                   {settingsError}
                 </p>
               )}
@@ -457,7 +457,7 @@ export function RoomAdminPage() {
             <Card padding="md">
               <div className="flex flex-col gap-4">
                 {membersError && (
-                  <p className="text-sm text-red-400" role="alert">
+                  <p className="text-sm text-danger-fg" role="alert">
                     {membersError}
                   </p>
                 )}
@@ -508,7 +508,7 @@ export function RoomAdminPage() {
                           value={newMemberId}
                           onChange={(e) => setNewMemberId(e.target.value)}
                           placeholder="user-id"
-                          className="w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm font-mono text-[var(--color-text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)]"
+                          className="w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm font-mono text-[var(--color-text-primary)] focus:outline-none focus:ring-2 focus:ring-primary"
                         />
                       )}
                     </FormField>
@@ -523,7 +523,7 @@ export function RoomAdminPage() {
                   </Button>
                 </div>
                 {memberOpError && (
-                  <p className="text-sm text-red-400" role="alert">
+                  <p className="text-sm text-danger-fg" role="alert">
                     {memberOpError}
                   </p>
                 )}
@@ -549,7 +549,7 @@ export function RoomAdminPage() {
                 the Recordings page.
               </p>
               {archiveError && (
-                <p className="text-sm text-red-400" role="alert">
+                <p className="text-sm text-danger-fg" role="alert">
                   {archiveError}
                 </p>
               )}

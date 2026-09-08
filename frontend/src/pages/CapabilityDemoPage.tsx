@@ -129,9 +129,9 @@ function CapabilityDemoInner() {
         {/* Feature-flag banner — always visible, shows live flag state */}
         <FeatureFlagBanner />
 
-        <div className="grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-4 items-start">
+        <div className="flex flex-wrap gap-4 items-start">
           {/* ── Left: chat column ── */}
-          <div className="space-y-3">
+          <div className="flex flex-1 min-w-[272px] flex-col gap-3">
             {threadViewEnabled && (
               <Banner variant="success">
                 <strong>Thread view</strong> (flag: chat-thread-view
@@ -185,7 +185,7 @@ function CapabilityDemoInner() {
           </div>
 
           {/* ── Right: info column ── */}
-          <div className="space-y-3">
+          <div className="flex w-[320px] shrink-0 flex-col gap-3">
             {presence && (
               <Card padding="md">
                 <PageSection title={`Online (${presence.roster.length})`}>

@@ -462,7 +462,7 @@ export function RecordingsPage() {
               {roomSlug && (
                 <Link
                   to="/recordings"
-                  className="text-sm text-[var(--color-accent)] hover:underline"
+                  className="text-sm text-accent-fg hover:underline"
                 >
                   Clear filter
                 </Link>
@@ -569,7 +569,7 @@ export function RecordingsPage() {
                       <button
                         type="button"
                         onClick={triggerUrlRefresh}
-                        className="underline text-[var(--color-accent)]"
+                        className="underline text-accent-fg"
                       >
                         Check again
                       </button>
@@ -656,7 +656,7 @@ export function RecordingsPage() {
                     player, RecordingMediaNotice has already said this, with
                     a retry, in the space the video would have filled. */}
                 {urlRefreshError && showPlayer && (
-                  <div className="mt-1 text-[var(--color-warning)] text-xs" data-testid="url-refresh-error">
+                  <div className="mt-1 text-warning-fg text-xs" data-testid="url-refresh-error">
                     URL refresh failed: {urlRefreshError} — retrying on next error
                   </div>
                 )}

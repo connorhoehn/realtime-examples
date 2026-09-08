@@ -55,26 +55,26 @@ function eventChipTone(eventType: string): 'success' | 'info' | 'danger' | 'neut
 
 function EventStream({ events, currentRunId }: { events: PipelineEvent[]; currentRunId: string | null }) {
   return (
-    <Card className="h-96 overflow-y-auto p-3 bg-slate-900 font-mono text-xs">
+    <Card className="h-90 overflow-y-auto p-3 bg-code-surface text-code-text font-mono text-xs">
       {events.length === 0 ? (
-        <span className="text-slate-500">
+        <span className="text-code-muted">
           {currentRunId ? 'Waiting for events…' : '— no run active —'}
         </span>
       ) : (
         <ul className="list-none m-0 p-0 flex flex-col gap-0.5">
           {events.map((e, i) => (
-            <li key={i} className="flex items-baseline gap-2 py-0.5 border-b border-slate-800">
-              <span className="text-slate-500 shrink-0">
+            <li key={i} className="flex items-baseline gap-2 py-0.5 border-b border-code-border">
+              <span className="text-code-muted shrink-0">
                 [{e.timestamp.substring(11, 19)}]
               </span>
               <Chip tone={eventChipTone(e.type)} size="xs" mono>
                 {e.type}
               </Chip>
               {e.stepId && (
-                <span className="text-amber-400">step={e.stepId}</span>
+                <span className="text-code-yellow">step={e.stepId}</span>
               )}
               {e.status && (
-                <span className="text-violet-400">status={e.status}</span>
+                <span className="text-code-mauve">status={e.status}</span>
               )}
             </li>
           ))}
@@ -184,7 +184,7 @@ function PipelineDemoInner() {
         <div className="grid grid-cols-2 gap-6">
           {/* Left — pipeline list */}
           <section>
-            <h3 className="text-sm font-semibold text-slate-700 mb-2">
+            <h3 className="text-sm font-semibold text-text-primary mb-2">
               Available pipelines
             </h3>
 
@@ -203,10 +203,10 @@ function PipelineDemoInner() {
             )}
 
             {pipelines.length > 0 && (
-              <Card className="divide-y divide-slate-100">
+              <Card className="divide-y divide-border-subtle">
                 {pipelines.map(p => (
                   <div key={p.name} className="flex items-center gap-2 px-3 py-2">
-                    <code className="flex-1 text-sm text-slate-800">{p.name}</code>
+                    <code className="flex-1 text-sm text-text-primary">{p.name}</code>
                     <Button
                       variant="primary"
                       size="sm"
@@ -229,7 +229,7 @@ function PipelineDemoInner() {
 
           {/* Right — live event stream */}
           <section>
-            <h3 className="text-sm font-semibold text-slate-700 mb-2">
+            <h3 className="text-sm font-semibold text-text-primary mb-2">
               {currentRunId ? (
                 <>Run <code className="text-xs">{currentRunId}</code></>
               ) : (
@@ -240,7 +240,7 @@ function PipelineDemoInner() {
             <EventStream events={events} currentRunId={currentRunId} />
 
             {currentRunId && events.length > 0 && (
-              <p className="mt-2 text-xs text-slate-400">
+              <p className="mt-2 text-xs text-text-tertiary">
                 {events.length} event{events.length !== 1 ? 's' : ''} received
               </p>
             )}

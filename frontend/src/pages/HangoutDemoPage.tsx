@@ -151,7 +151,7 @@ function ActiveHangout({
       <>
         {state.connectionState === 'reconnecting' ? (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/40">
-            <div className="rounded-full bg-black/65 px-4 py-2 text-xs text-slate-200">
+            <div className="rounded-full bg-black/65 px-4 py-2 text-xs text-white">
               Reconnecting…
             </div>
           </div>
@@ -165,7 +165,7 @@ function ActiveHangout({
         ) : null}
         {isJoined && state.remoteCount === 0 ? (
           <div
-            className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 rounded-full bg-black/65 px-4 py-2 text-xs text-slate-200"
+            className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 rounded-full bg-black/65 px-4 py-2 text-xs text-white"
             role="status"
           >
             Open /hangout-demo in another tab and click Start hangout to join.

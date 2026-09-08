@@ -93,7 +93,14 @@ function AuthedImageView({ node, selected }: NodeViewProps) {
       ) : (
         // Honest about which of the two states it is in. A failure that looks
         // like a slow load is a picture the reader waits for forever.
-        <span className="doc-image-fallback" data-testid="canvas-document-image-fallback">
+        <span
+          className={
+            failed
+              ? 'text-sm italic text-danger-fg'
+              : 'text-sm italic text-text-tertiary'
+          }
+          data-testid="canvas-document-image-fallback"
+        >
           {failed ? `Could not load ${alt || 'image'}` : 'Loading image…'}
         </span>
       )}

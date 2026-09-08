@@ -160,7 +160,7 @@ export function ActiveCallDiscoveryController({
     : 0;
 
   return (
-    <div className="fixed bottom-4 left-1/2 z-[10000] w-full max-w-[520px] -translate-x-1/2 px-4">
+    <div className="fixed bottom-4 left-1/2 z-[10000] w-full max-w-lg -translate-x-1/2 px-4">
       <ActiveCallBanner
         open
         lobbyLabel={activeCall.lobbyName}
