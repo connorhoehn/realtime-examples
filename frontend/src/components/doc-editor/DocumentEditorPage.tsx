@@ -55,6 +55,7 @@ import VersionHistoryPanel from './VersionHistoryPanel';
 import VideoCallPanel from './VideoCallPanel';
 import { VideoHistoryPanel } from '@connorhoehn/ui-components/doc-editor';
 import MyMentionsPanel from './MyMentionsPanel';
+import DocumentChatPanel from './DocumentChatPanel';
 import ReviewMode from './ReviewMode';
 import ReaderMode from './ReaderMode';
 import SectionList from './SectionList';
@@ -482,6 +483,8 @@ export default function DocumentEditorPage({
     showHistory,
     showMyItems,
     showVideoHistory,
+    showChat,
+    toggleChat,
     toggleHistory: panelToggleHistory,
     toggleMyItems: panelToggleMyItems,
     toggleVideoHistory: panelToggleVideoHistory,
@@ -1267,6 +1270,23 @@ export default function DocumentEditorPage({
   // any useful sense — sending someone a page you are writing is the whole
   // reason the two surfaces are in the same product.
   const { session: docCallSession } = useActiveSessionSafe();
+
+  // ------ The conversation this page belongs to ---------------------------
+  //
+  // Derived, not stored: no field on a document says which room it is in.
+  // What it has is the session it is being read inside, and the channel that
+  // session's conversation lives on is the SAME one the header's "Share to
+  // #room" button posts into with no explicit destination. Both steps come
+  // from useShareToRoom rather than being re-written here — see the note at
+  // the top of DocumentChatPanel for what a one-character disagreement costs.
+  const docRoomLobby =
+    docCallSession.lobbyName ??
+    (docCallSession.roomSlug ? `room:${docCallSession.roomSlug}` : null);
+  const docRoomChannel = docRoomLobby
+    ? ShareToRoomModule.roomFeedChannel(docRoomLobby)
+    : null;
+  const docRoomLabel =
+    docCallSession.roomName ?? docCallSession.roomSlug ?? null;
   const { conversations: shareConversations } = useConversations(idToken);
   // Rooms are share destinations too — see the note below about why they used
   // not to be.
@@ -1614,6 +1634,11 @@ export default function DocumentEditorPage({
         onJumpToUser={handleJumpToUser}
         sections={sections.map(s => ({ id: s.id, title: s.title }))}
         onToggleMyItems={handleToggleMyItems}
+        // The room's conversation. No unread count is passed: this page has
+        // no unread signal for a channel it is not subscribed to, and an
+        // invented one would be a badge that is wrong rather than absent.
+        onToggleChat={toggleChat}
+        chatRoomName={docRoomLabel}
         myItemCount={myItems.length}
         commentCount={Object.values(comments).reduce((sum, threads) => sum + threads.length, 0)}
         onBack={handleBack}
@@ -2095,6 +2120,23 @@ export default function DocumentEditorPage({
         <MyMentionsPanel
           items={myItems}
           onNavigateToSection={handleNavigateToSection}
+          onClose={closePanel}
+        />
+      )}
+
+      {/* The room's conversation, beside the page. Mounted only while open:
+          the chat hook JOINS its channel on mount, and a document opened and
+          closed without ever showing the panel should not have joined
+          anything. */}
+      {showChat && (
+        <DocumentChatPanel
+          channel={docRoomChannel}
+          roomName={docRoomLabel}
+          sendMessage={ws.sendMessage}
+          onMessage={onMessage}
+          connectionState={ws.connectionState}
+          displayName={displayName}
+          userId={userId}
           onClose={closePanel}
         />
       )}

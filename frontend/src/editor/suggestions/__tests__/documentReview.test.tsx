@@ -209,6 +209,37 @@ describe('the document-wide review list', () => {
     expect(screen.queryAllByTestId('document-suggestions-pane-item')).toHaveLength(0);
   });
 
+  it('renders no panel at all while the queue is empty', async () => {
+    // The pane lives in the margin column beside the page. It used to render a
+    // full "No suggestions" card the whole time the editor was open, so an
+    // empty review queue permanently cost the document ~290px of width to
+    // report that nothing had happened -- while SuggestionModeBar, directly
+    // above it, was already saying whether Suggesting was on. Absent, not
+    // empty: that is what gives the page its width back.
+    render(<Harness />);
+    await mountSection('sec-a', '<p>Alpha section</p>');
+
+    expect(screen.queryByTestId('document-suggestions-pane')).toBeNull();
+    expect(screen.queryByText('No suggestions')).toBeNull();
+    // The mode control is NOT part of the pane and must survive its absence --
+    // it is the thing that still tells the reader which mode they are in.
+    expect(screen.getByText('Suggesting')).toBeTruthy();
+  });
+
+  it('brings the panel back as soon as there is something in it', async () => {
+    render(<Harness />);
+    const a = await mountSection('sec-a', '<p>Alpha section</p>');
+    expect(screen.queryByTestId('document-suggestions-pane')).toBeNull();
+
+    act(() => {
+      fireEvent.click(screen.getByText('Suggesting'));
+    });
+    typeInto(a, 'NEW ');
+
+    expect(screen.getByTestId('document-suggestions-pane')).toBeTruthy();
+    expect(screen.getAllByTestId('document-suggestions-pane-item').length).toBeGreaterThan(0);
+  });
+
   it('lists a suggestion from ANY section, attributed to its author', async () => {
     render(<Harness />);
     const a = await mountSection('sec-a', '<p>Alpha section</p>');

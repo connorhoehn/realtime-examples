@@ -55,6 +55,19 @@ interface DocumentHeaderProps {
   sections?: { id: string; title: string }[];
   onToggleMyItems?: () => void;
   /**
+   * Opens the panel showing the conversation this page belongs to.
+   *
+   * Absent hides the button entirely, for the same reason "Share to #room" is
+   * absent rather than disabled off a document that belongs to no room: a
+   * greyed control is a promise the page cannot keep, and the reader is left
+   * guessing whether it is broken, loading, or gated on a permission.
+   */
+  onToggleChat?: () => void;
+  /** Names the destination in the label, so the button says where it goes. */
+  chatRoomName?: string | null;
+  /** Unread messages in that conversation; omitted or 0 shows no badge. */
+  chatUnreadCount?: number;
+  /**
    * Host element for document-format actions that belong in the toolbar rather
    * than above the content — currently just "Convert to page", which the canvas
    * pane portals in. A ref rather than a node because the pane that owns the
@@ -370,6 +383,9 @@ export default function DocumentHeader({
   onJumpToUser,
   sections,
   onToggleMyItems,
+  onToggleChat,
+  chatRoomName,
+  chatUnreadCount,
   formatActionsRef,
   myItemCount,
   commentCount,
@@ -558,6 +574,25 @@ export default function DocumentHeader({
           <Button variant="secondary" size="sm" onClick={onToggleMyItems}>
             My Items{myItemCount ? ` (${myItemCount})` : ''}
           </Button>
+
+          {/* The way back to the conversation. The page could already PUSH
+              itself into a room ("Share to #room", and the per-room rows in
+              ⋯), but there was no way to read or answer that room from here —
+              so a document and the discussion about it were one-way
+              neighbours. The label names the room for the same reason the
+              share button does: "Chat" alone does not say which one. */}
+          {onToggleChat && (
+            <Button
+              variant="secondary"
+              size="sm"
+              data-testid="document-chat-toggle"
+              onClick={onToggleChat}
+              title={chatRoomName ? `Open the conversation in ${chatRoomName}` : 'Open this page\u2019s conversation'}
+            >
+              {chatRoomName ? `Chat \u00b7 #${chatRoomName}` : 'Chat'}
+              {chatUnreadCount ? ` (${chatUnreadCount})` : ''}
+            </Button>
+          )}
 
           {/* Share into the room's feed.
 

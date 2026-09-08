@@ -76,6 +76,20 @@ export default function DocumentSuggestionsPane({
 
   if (!ctx) return null;
 
+  // Nothing proposed, nothing to say. This panel used to render a full
+  // "No suggestions" card whenever the editor was open, and it lives in the
+  // margin column beside the page — so an empty review queue permanently cost
+  // the document ~290px of width to tell the reader that nothing had happened.
+  // Google Docs shows the review pane only once there is something in it, and
+  // carries the mode in the top-right pill; SuggestionModeBar already sits
+  // directly above this and says whether Suggesting is on, so the empty card
+  // was repeating a state the reader could already see.
+  //
+  // An `error` still renders: a resolve that failed is exactly the case where
+  // saying nothing is unacceptable, and it is the reason this is not simply
+  // `suggestions.length === 0`.
+  if (suggestions.length === 0 && !error) return null;
+
   return (
     <Card padding="none" data-testid={testId}>
       <CardHeader
