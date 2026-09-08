@@ -27,7 +27,6 @@ import {
   type DocumentPerson,
   type GeneralAccess,
   type ShareEntry,
-  type ShareRole,
 } from '@connorhoehn/ui-components/doc-editor';
 import { NO_ACTIVE_SESSION } from '../../contexts/activeSession';
 import type { ActiveSession, ActiveSessionApi, ActiveSessionPhase } from '../../contexts/activeSession';
@@ -1634,9 +1633,22 @@ export default function DocumentEditorPage({
   // and role changes are held in local state because there is no org model or
   // ACL to persist them to yet, and inventing one behind a dialog would make
   // this surface lie about who can actually open the page.
+  //
+  // The comment above was the intent; the wiring underneath it did the
+  // opposite. `onChangeRole` wrote to local state and `onChangeGeneralAccess`
+  // to a `useState`, so someone could set Ada to Commenter, close the dialog
+  // satisfied, reload, and find it silently reverted — having been told
+  // nothing. There are no ACL endpoints in platform-api at all, so there was
+  // never anywhere for those writes to go.
+  //
+  // Both handlers are gone. `DocumentShareDialog` already renders roles as
+  // static text when `onChangeRole` is absent and disables general access
+  // when `onChangeGeneralAccess` is, so withholding them is a supported
+  // read-only mode rather than a broken dialog — and `notice` says why, which
+  // is the half that was missing. Who has access is still true and still
+  // worth showing; only the ability to change it was fictional.
   const [shareOpen, setShareOpen] = useState(false);
-  const [generalAccess, setGeneralAccess] = useState<GeneralAccess>('restricted');
-  const [mockRoles, setMockRoles] = useState<Record<string, ShareRole>>({});
+  const generalAccess: GeneralAccess = 'restricted';
 
   const documentOwner = useMemo<DocumentPerson | null>(() => {
     const id = meta?.createdBy;
@@ -1646,9 +1658,18 @@ export default function DocumentEditorPage({
     // is publishing through presence right now. The id stays the last resort:
     // a recognisable id beats a confidently wrong name.
     const fromPresence = participants.find((p) => p.userId === id)?.displayName;
+    // Presence only knows who is online RIGHT NOW, and the owner of a document
+    // you are reading is very often not. The directory knows them anyway, and
+    // it is the same source the share menu resolves peers through — measured
+    // here rendering "Owned by dev-alice" for a document whose owner the
+    // directory could name.
+    const fromDirectory = sharePeopleById.get(id);
     const self = id === userId ? displayName : undefined;
-    return { userId: id, displayName: meta?.createdByName || fromPresence || self || id };
-  }, [meta?.createdBy, meta?.createdByName, participants, userId, displayName]);
+    return {
+      userId: id,
+      displayName: meta?.createdByName || fromPresence || fromDirectory || self || id,
+    };
+  }, [meta?.createdBy, meta?.createdByName, participants, sharePeopleById, userId, displayName]);
 
   const documentCollaborators = useMemo<DocumentPerson[]>(() => {
     const seen = new Set<string>([documentOwner?.userId ?? '']);
@@ -1665,10 +1686,10 @@ export default function DocumentEditorPage({
     const rows: ShareEntry[] = [];
     if (documentOwner) rows.push({ ...documentOwner, role: 'owner' });
     for (const p of documentCollaborators) {
-      rows.push({ ...p, role: mockRoles[p.userId] ?? 'editor' });
+      rows.push({ ...p, role: 'editor' });
     }
     return rows;
-  }, [documentOwner, documentCollaborators, mockRoles]);
+  }, [documentOwner, documentCollaborators]);
 
   // Is there a call that could live in the margin?
   //
@@ -2296,10 +2317,11 @@ export default function DocumentEditorPage({
       )}
 
       {/* Sharing. The people are real — the owner is whoever created the
-          document, the rest are who is in it — while general access and role
-          changes are local state until there is an org model to persist them
-          to. Mocking the org half is honest; inventing an ACL behind this
-          dialog would not be. */}
+          document, the rest are who is in it. Access is READ-ONLY: there are
+          no ACL endpoints in platform-api, so the role controls that used to
+          be here wrote to local state and were silently lost on reload. The
+          dialog's own read-only mode plus a `notice` saying why is the honest
+          version of that. */}
       <DocumentShareDialog
         open={shareOpen}
         onClose={() => setShareOpen(false)}
@@ -2307,8 +2329,7 @@ export default function DocumentEditorPage({
         people={sharePeople}
         generalAccess={generalAccess}
         orgName="your organisation"
-        onChangeGeneralAccess={setGeneralAccess}
-        onChangeRole={(uid, role) => setMockRoles((prev) => ({ ...prev, [uid]: role }))}
+        notice="Access is shown, not set: this build has no permissions store yet, so roles here cannot be changed. Anyone who can reach the link can open the document."
         onCopyLink={() => {
           if (typeof navigator !== 'undefined' && navigator.clipboard) {
             void navigator.clipboard.writeText(window.location.href);
