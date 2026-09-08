@@ -36,7 +36,7 @@ import {
   type CanvasUnsupportedForm,
 } from '@connorhoehn/ui-components/doc-editor';
 import { PresenceAvatars } from '@connorhoehn/ui-components';
-import { DiagramMacro, ActionItemsMacro, HitlMacro, DecisionMacro, type DiagramMacroContext } from '@connorhoehn/ui-components/diagram';
+import { DiagramMacro, ActionItemsMacro, HitlMacro, DecisionMacro, FieldMacro, type DiagramMacroContext } from '@connorhoehn/ui-components/diagram';
 import { useCanvasDocument, CANVAS_BODY_KEY } from '@connorhoehn/realtime-modules/client';
 import {
   MacroNode,
@@ -158,6 +158,11 @@ export interface CanvasDocumentPaneProps {
   /** Same contract again, for the agent-callout macro. */
   registerInsertHitl?: (fn: (() => void) | null) => void;
   registerInsertDecision?: (fn: (() => void) | null) => void;
+  /**
+   * Same contract again, for the typed-field macro — the last of the three
+   * citizens `MacroNode`'s header names.
+   */
+  registerInsertField?: (fn: (() => void) | null) => void;
   /**
    * Puts a picture on the page: takes the file, returns the URL to point at.
    *
@@ -286,6 +291,7 @@ export default function CanvasDocumentPane({
   registerInsertActionItems,
   registerInsertHitl,
   registerInsertDecision,
+  registerInsertField,
   uploadImage,
   onImageError,
 }: CanvasDocumentPaneProps) {
@@ -421,6 +427,18 @@ export default function CanvasDocumentPane({
       // whole of its wiring, and writing `decidedBy` from the signed-in user
       // is the difference between a status change and a record.
       DecisionMacro.configure({ decidedBy: () => user.name }),
+      // The fifth renderer, and the last of the three citizens `MacroNode`'s
+      // header names ("action item, decision, typed field"). Registered with
+      // NO options at all, unlike the two above it: nothing polls a field and
+      // nobody is credited for typing a budget, so there is no second reader
+      // to keep honest and no attribution to write. An options bag added for
+      // symmetry would be a seam with nothing on the other side.
+      //
+      // It closes the same shape of gap `decision` just closed: the SECTION
+      // world has had typed scalars (text/date/number/boolean) for a long
+      // time and they do nothing at all on a page-shaped document, so until
+      // now a canvas page could not hold a typed value AT ALL.
+      FieldMacro,
       CommentHighlight.configure({
         ydoc: null,
         fragmentKey: CANVAS_BODY_KEY,
@@ -637,6 +655,31 @@ export default function CanvasDocumentPane({
     registerInsertDecision?.(handleInsertDecision);
     return () => registerInsertDecision?.(null);
   }, [registerInsertDecision, handleInsertDecision]);
+
+  /**
+   * Put one named, typed value on the page.
+   *
+   * Seeded NAMED but UNANSWERED, and the two halves have different reasons.
+   * Named because `label:` is required — an unnamed value is not a field, it
+   * is a number lying on the floor — and because the seeded words land in the
+   * label box as the instruction to replace them. Unanswered because "not yet
+   * filled in" is the honest state of a field a moment old, and it is stored
+   * by the ABSENCE of `value:`, never by a written 0 or false. Writing a
+   * placeholder value would be the same lie as rendering an unanswered
+   * Velocity as a confident zero.
+   *
+   * `text` because it is the type that refuses nothing, and the picker sitting
+   * on the row is one click away when it is actually a date.
+   */
+  const handleInsertField = useCallback(() => {
+    if (!isEditorLive(editor)) return;
+    editor.chain().focus().insertField({ label: 'Field name', type: 'text' }).run();
+  }, [editor]);
+
+  useEffect(() => {
+    registerInsertField?.(handleInsertField);
+    return () => registerInsertField?.(null);
+  }, [registerInsertField, handleInsertField]);
 
   // -------------------------------------------------------------------------
   // Pictures

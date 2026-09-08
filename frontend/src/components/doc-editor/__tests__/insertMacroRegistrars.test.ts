@@ -9,7 +9,10 @@
 // found nothing, because the bug is in the shape of the call, not in a name.
 //
 // A second registrar (action items) is exactly the kind of thing that
-// reintroduces it by copy-paste, so this pins the shape of both.
+// reintroduces it by copy-paste, so this pins the shape of every one of them.
+// There are five now — diagram, action items, HITL, decision, typed field —
+// and the fifth was written by copying the fourth, which is exactly the path
+// this file exists to guard.
 
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -27,6 +30,7 @@ const REGISTRARS = [
   'registerInsertActionItems',
   'registerInsertHitl',
   'registerInsertDecision',
+  'registerInsertField',
 ] as const;
 
 describe('insert-macro registrars', () => {
@@ -49,12 +53,18 @@ describe('insert-macro registrars', () => {
     // QUESTION, the next records an ANSWER, and the labels have to say so.
     expect(page).toContain("id: 'insert-hitl', label: 'Ask someone to decide'");
     expect(page).toContain("id: 'insert-decision', label: 'Record a decision'");
+    // The typed field. Its own row on purpose: a checklist is a list of things
+    // to do and a field is one answer, and folding them together would make
+    // the author guess which one holds a budget.
+    expect(page).toContain("id: 'insert-field', label: 'Insert a field'");
   });
 
   it('offers each only once a callback has been registered', () => {
     // The canvas registers on mount and unregisters on teardown, so a menu row
     // that rendered unconditionally would be dead on a sectioned document.
-    for (const state of ['insertDiagram', 'insertActionItems', 'insertHitl', 'insertDecision']) {
+    for (const state of [
+      'insertDiagram', 'insertActionItems', 'insertHitl', 'insertDecision', 'insertField',
+    ]) {
       expect(page).toMatch(new RegExp(`\\.\\.\\.\\(${state}\\s*\\n?\\s*\\?`));
     }
   });

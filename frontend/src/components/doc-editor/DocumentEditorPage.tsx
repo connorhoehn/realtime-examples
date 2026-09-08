@@ -1136,6 +1136,7 @@ export default function DocumentEditorPage({
   const [insertActionItems, setInsertActionItems] = useState<(() => void) | null>(null);
   const [insertHitl, setInsertHitl] = useState<(() => void) | null>(null);
   const [insertDecision, setInsertDecision] = useState<(() => void) | null>(null);
+  const [insertField, setInsertField] = useState<(() => void) | null>(null);
 
   // `hangoutDomain` is resolved with the room derivation at the top of this
   // component — see the note there for why it had to move up.
@@ -1807,6 +1808,14 @@ export default function DocumentEditorPage({
           ...(insertDecision
             ? [{ id: 'insert-decision', label: 'Record a decision', onSelect: insertDecision }]
             : []),
+          // A single named, typed VALUE — "Target date: 2026-11-01". Its own
+          // row and its own words, not folded into "Insert action items":
+          // a checklist is a list of things to do and a field is one answer,
+          // and a menu that made the author guess which one holds a budget
+          // would be the same coin flip the two decision rows were.
+          ...(insertField
+            ? [{ id: 'insert-field', label: 'Insert a field', onSelect: insertField }]
+            : []),
           ...(insertDiagram
             ? [{ id: 'insert-diagram', label: 'Insert diagram', onSelect: insertDiagram }]
             : []),
@@ -2068,6 +2077,7 @@ export default function DocumentEditorPage({
             // reason — see the diagram comment above.
             registerInsertHitl={(fn) => setInsertHitl(() => fn)}
             registerInsertDecision={(fn) => setInsertDecision(() => fn)}
+            registerInsertField={(fn) => setInsertField(() => fn)}
           />
         )}
 
