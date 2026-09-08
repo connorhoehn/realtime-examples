@@ -36,19 +36,37 @@ function gatewayHttpBase(): string | null {
 export function useConversations(idToken: string | null): {
   conversations: ConversationRow[];
   loading: boolean;
+  /**
+   * Set when the LAST attempt failed and we have nothing to show for it.
+   *
+   * Keeping the previous rows on a transient failure is right; reporting
+   * NOTHING about a failure is not. With no rows and no error the rail said
+   * "No conversations yet", which is the same sentence a brand-new account
+   * gets — so a gateway that was down, or a token that had expired, looked
+   * exactly like having no friends. Cleared as soon as a load succeeds.
+   */
+  error: string | null;
   refresh: () => void;
 } {
   const [conversations, setConversations] = useState<ConversationRow[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
   const idTokenRef = useRef(idToken);
   useEffect(() => { idTokenRef.current = idToken; }, [idToken]);
+  // Read inside the polling closure, which is created once per `tick` and
+  // would otherwise compare against the rows as they were when it was made.
+  const conversationsRef = useRef<ConversationRow[]>([]);
 
   const refresh = useCallback(() => setTick((n) => n + 1), []);
 
   useEffect(() => {
     const base = gatewayHttpBase();
     if (!base) { setLoading(false); return; }
+    // Only ever reported when the list is EMPTY — see `report`. A poll that
+    // fails behind rows already on screen is noise, not news.
+    const report = (why: string) =>
+      setError((prev) => (conversationsRef.current.length > 0 ? null : (prev ?? why)));
     let cancelled = false;
     const load = async () => {
       try {
@@ -57,11 +75,23 @@ export function useConversations(idToken: string | null): {
             ? { Authorization: `Bearer ${idTokenRef.current}` }
             : {},
         });
-        if (!res.ok) return; // transient — keep last state
+        if (!res.ok) {
+          // Transient — keep last state, but say so when there is no last state.
+          if (!cancelled) {
+            report(res.status === 401 || res.status === 403
+              ? 'you are not signed in'
+              : `the gateway answered ${res.status}`);
+          }
+          return;
+        }
         const body = (await res.json()) as { items?: ConversationRow[] };
-        if (!cancelled) setConversations(body.items ?? []);
+        if (!cancelled) {
+          setConversations(body.items ?? []);
+          conversationsRef.current = body.items ?? [];
+          setError(null);
+        }
       } catch {
-        /* transient network error — keep last state */
+        if (!cancelled) report('we could not reach the gateway');
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -71,5 +101,5 @@ export function useConversations(idToken: string | null): {
     return () => { cancelled = true; window.clearInterval(timer); };
   }, [tick]);
 
-  return { conversations, loading, refresh };
+  return { conversations, loading, error, refresh };
 }

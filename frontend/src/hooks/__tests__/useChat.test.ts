@@ -228,6 +228,109 @@ describe('useChat (adapter over library useChat)', () => {
     });
   });
 
+  describe('outbox — sends made while the socket is down', () => {
+    // The gateway bridge drops a frame handed to it with no open socket, and
+    // the composer has already cleared itself by then: the words were gone
+    // with nothing anywhere saying so. These pin the three facts that make
+    // holding them worth anything — nothing is lost, nothing is duplicated,
+    // and nothing goes out before the channel can accept it.
+
+    function offlineHarness() {
+      const h = makeChatHarness({ currentChannel: 'chat:dm:a:b' });
+      const sendMessage = h.sendMessage as ReturnType<typeof vi.fn>;
+      const view = renderHook(
+        ({ connectionState }: { connectionState: ConnectionState }) =>
+          useChat({ ...h.opts, connectionState }),
+        { initialProps: { connectionState: 'connected' as ConnectionState }, wrapper: h.wrapper },
+      );
+      return { h, sendMessage, ...view };
+    }
+
+    const sends = (m: ReturnType<typeof vi.fn>) => m.mock.calls
+      .map((c: unknown[]) => c[0] as Record<string, unknown>)
+      .filter((c) => c.action === 'send');
+
+    it('holds the message instead of dropping it, and says how many', () => {
+      const { sendMessage, result, rerender } = offlineHarness();
+      rerender({ connectionState: 'disconnected' });
+      sendMessage.mockClear();
+
+      act(() => { result.current.send('written in the dark'); });
+
+      expect(sends(sendMessage)).toHaveLength(0);
+      expect(result.current.pendingCount).toBe(1);
+    });
+
+    it('does NOT flush on the connection alone — it waits for the join', () => {
+      // The gateway refuses a send from a client that has not joined
+      // ("You must join the channel before sending messages"), and the state
+      // flaps connected → connecting → connected on a real reconnect. Keying
+      // the flush on the connection emptied the queue into a socket that was
+      // already going away: verified in the browser, the queue drained and
+      // NOTHING reached the wire — the exact bug the outbox exists to remove,
+      // reintroduced one layer down.
+      const { h, sendMessage, result, rerender } = offlineHarness();
+      rerender({ connectionState: 'disconnected' });
+      act(() => { result.current.send('written in the dark'); });
+      sendMessage.mockClear();
+
+      rerender({ connectionState: 'connected' });
+      expect(sends(sendMessage)).toHaveLength(0);
+      expect(result.current.pendingCount).toBe(1);
+
+      act(() => { h.dispatch({ type: 'chat', action: 'joined', channel: 'chat:dm:a:b' } as never); });
+      expect(sends(sendMessage).map((c) => c.message)).toEqual(['written in the dark']);
+      expect(result.current.pendingCount).toBe(0);
+    });
+
+    it('sends each held message exactly once, in order, once joined', () => {
+      const h = makeChatHarness({ currentChannel: 'chat:dm:a:b' });
+      const sendMessage = h.sendMessage as ReturnType<typeof vi.fn>;
+      const { result, rerender } = renderHook(
+        ({ connectionState }: { connectionState: ConnectionState }) =>
+          useChat({ ...h.opts, connectionState }),
+        { initialProps: { connectionState: 'connected' as ConnectionState }, wrapper: h.wrapper },
+      );
+      rerender({ connectionState: 'disconnected' });
+      act(() => { result.current.send('one'); result.current.send('two'); });
+      expect(result.current.pendingCount).toBe(2);
+
+      sendMessage.mockClear();
+      rerender({ connectionState: 'connected' });
+      // Two joined frames, because a flapping socket produces them — the
+      // second must not resend anything.
+      act(() => {
+        h.dispatch({ type: 'chat', action: 'joined', channel: 'chat:dm:a:b' } as never);
+        h.dispatch({ type: 'chat', action: 'joined', channel: 'chat:dm:a:b' } as never);
+      });
+
+      expect(sends(sendMessage).map((c) => c.message)).toEqual(['one', 'two']);
+      expect(result.current.pendingCount).toBe(0);
+    });
+
+    it('holds a message for the channel it was written in', () => {
+      const h = makeChatHarness({ currentChannel: 'chat:dm:a:b' });
+      const sendMessage = h.sendMessage as ReturnType<typeof vi.fn>;
+      const { result, rerender } = renderHook(
+        ({ connectionState }: { connectionState: ConnectionState }) =>
+          useChat({ ...h.opts, connectionState }),
+        { initialProps: { connectionState: 'connected' as ConnectionState }, wrapper: h.wrapper },
+      );
+      rerender({ connectionState: 'disconnected' });
+      act(() => { result.current.send('for a:b'); });
+      sendMessage.mockClear();
+      rerender({ connectionState: 'connected' });
+
+      // Somewhere else came back first. It must not collect this message.
+      act(() => { h.dispatch({ type: 'chat', action: 'joined', channel: 'general' } as never); });
+      expect(sends(sendMessage)).toHaveLength(0);
+      expect(result.current.pendingCount).toBe(1);
+
+      act(() => { h.dispatch({ type: 'chat', action: 'joined', channel: 'chat:dm:a:b' } as never); });
+      expect(sends(sendMessage).map((c) => c.channel)).toEqual(['chat:dm:a:b']);
+    });
+  });
+
   describe('leave on unmount', () => {
     it('sends leave when the hook unmounts (library hook)', () => {
       const h = makeChatHarness();

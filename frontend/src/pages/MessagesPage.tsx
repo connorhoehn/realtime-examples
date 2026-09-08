@@ -70,7 +70,9 @@ import {
   documentUrl,
   mergeChannelDocuments,
 } from '../components/conversation-docs/channelDocuments';
-import { dmChatChannelFor, dmChannelMembers, isDmChatChannel } from '../lib/dmChannel';
+import {
+  dmChatChannelFor, dmChannelMembers, isDmChatChannel, isHashedDmGroupChannel,
+} from '../lib/dmChannel';
 import type { ConnectionState } from '../types/gateway';
 
 /**
@@ -200,7 +202,7 @@ export function MessagesPage() {
   const identity = useIdentityContext();
   const gateway = useGateway();
   const people = usePeopleDirectory();
-  const { conversations, refresh } = useConversations(identity.idToken);
+  const { conversations, error: conversationsError, refresh } = useConversations(identity.idToken);
   const { notifications, markAsRead } = useSharedNotifications();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -211,6 +213,22 @@ export function MessagesPage() {
   // you arrived, which is exactly the instability being fixed.
   const [visitedChannels, setVisitedChannels] = useState<string[]>([]);
   const [pickerOpen, setPickerOpen] = useState(false);
+  /** Why a `?dm=` link opened nothing. Null is the normal case. */
+  const [linkRefusal, setLinkRefusal] = useState<string | null>(null);
+
+  /**
+   * Who is in a DM we opened THIS SESSION, keyed by channel.
+   *
+   * A member-addressed channel carries its own membership — `chat:dm:a:b`
+   * parses straight back out — so for those this is redundant. A GROUP that
+   * outgrew the 100-character cap does not: it is `chat:dmg:<sha1>`, the hash
+   * is one-way, and `dmChannelMembers` correctly returns null. Without this
+   * the group you just created is a row with no faces and a header that says
+   * "Conversation", because the only other source of membership is the
+   * conversations index, which has no row until the first message lands.
+   */
+  const [openedMembers, setOpenedMembers] = useState<Record<string, string[]>>({});
+
 
   const peopleById = useMemo(() => {
     const m = new Map(people.map((p) => [p.userId, p]));
@@ -354,7 +372,12 @@ export function MessagesPage() {
     rows.push(...conversations.map((c) =>
       toItem(c.channel, c.peers, c.lastMessagePreview, c.lastMessageAt)));
     if (activeChannel && !rows.some((r) => r.channel === activeChannel)) {
-      const members = dmChannelMembers(activeChannel) ?? [];
+      // Never a hand-rolled prefix test: `dmChannelMembers` answers null for
+      // a hashed group as well as for a non-DM, and null is not "nobody".
+      // `openedMembers` is the only thing that knows who is in a `chat:dmg:`
+      // thread before its first message, and an empty list here is what put
+      // a faceless row under the title "Conversation".
+      const members = dmChannelMembers(activeChannel) ?? openedMembers[activeChannel] ?? [];
       rows.unshift(toItem(activeChannel, members));
     }
     return rows;
@@ -363,7 +386,7 @@ export function MessagesPage() {
     // something ELSE about the list changed — a new message, a new unread.
     // A broadcast starting while you sat on this page lit no badge at all,
     // which is the one moment the badge exists for.
-  }, [conversations, namedChannels, activeChannel, peopleById, unreadByChannel, mentionsByChannel, identity.userId, liveChannels]);
+  }, [conversations, namedChannels, activeChannel, peopleById, unreadByChannel, mentionsByChannel, identity.userId, liveChannels, openedMembers]);
 
   // Live chat on the selected channel via the app adapter (join +
   // history + reconnect re-join + sender metadata).
@@ -377,6 +400,8 @@ export function MessagesPage() {
   // Named once: the go-live announcement below has to check it, and a send
   // made while this is anything but 'connected' is dropped without a word.
   const connectionState = gateway.connectionState as ConnectionState;
+  /** Can a send actually reach the gateway right now? Anything else drops it. */
+  const connected = connectionState === 'connected';
 
   const chat = useChat({
     sendMessage: gateway.send as (msg: Record<string, unknown>) => void,
@@ -429,8 +454,24 @@ export function MessagesPage() {
     }
     // A DM channel is derived from the two ids, so "message this person" works
     // from a cold start rather than only for people you have already met.
-    void dmChatChannelFor([identity.userId, dm!])
-      .then((channel) => { handleSelect(channel); })
+    // `?dm=` takes a comma-separated list, so a group conversation is
+    // linkable for the same reason a one-to-one one is. A single id is the
+    // overwhelmingly common case and still reads exactly as it did.
+    const wantedMembers = [...new Set([identity.userId, ...dm!.split(',').filter(Boolean)])];
+    void dmChatChannelFor(wantedMembers)
+      .then((channel) => {
+        // Same refusal as the picker, for the same reason — a link is not a
+        // way around a conversation that cannot be delivered.
+        if (isHashedDmGroupChannel(channel)) {
+          setLinkRefusal(
+            'That link is for a group too large to deliver to right now — nobody in it would receive a message.',
+          );
+          return;
+        }
+        setLinkRefusal(null);
+        setOpenedMembers((prev) => (prev[channel] ? prev : { ...prev, [channel]: wantedMembers }));
+        handleSelect(channel);
+      })
       .finally(clear);
   }, [searchParams, setSearchParams, identity.userId, handleSelect]);
 
@@ -457,9 +498,49 @@ export function MessagesPage() {
     }
   }, [notifications, activeChannel, tabVisible, markAsRead]);
 
-  const handlePick = useCallback(async (userId: string) => {
+  /**
+   * Start (or reopen) a DM with everyone picked.
+   *
+   * Takes a LIST because a conversation with two other people is the same
+   * product as a conversation with one, and the surface used to be able to
+   * express only the second: the picker was `selectMode="single"`, so every
+   * channel shape past `chat:dm:a:b` — the whole group-DM half of the
+   * transport, membership enforcement, hashed-channel fallback and all — was
+   * reachable from nowhere in the app.
+   *
+   * `dmChatChannelFor` sorts and dedupes, so the same set of people always
+   * lands in the same conversation no matter who started it or in what order
+   * they were picked.
+   */
+  const [pickerError, setPickerError] = useState<string | null>(null);
+
+  const handlePick = useCallback(async (userIds: string[]) => {
+    const others = userIds.filter(Boolean);
+    if (others.length === 0) return;
+    const members = [...new Set([identity.userId, ...others])];
+    const channel = await dmChatChannelFor(members);
+    // REFUSED, not opened. Past 100 characters the channel name becomes a
+    // one-way hash, and everything that finds a conversation for someone who
+    // is not currently looking at it — the conversations index, and the
+    // notification fan-out that rides the same member list — works by reading
+    // the members back OUT of that name. Neither can. Verified with four
+    // participants: the sender's message echoes back to the sender and
+    // reaches nobody else at all, with no error on either side, and the
+    // thread vanishes from the sender's own rail on reload.
+    //
+    // Opening it anyway would be the worse failure by a distance: a
+    // conversation that looks completely normal and delivers nothing. Saying
+    // no is the honest version until the gateway records group membership
+    // somewhere other than the channel name.
+    if (isHashedDmGroupChannel(channel)) {
+      setPickerError(
+        `That is too many people for one thread right now — messages in a group this large would not reach anyone. Try ${others.length - 1} or fewer.`,
+      );
+      return;
+    }
+    setPickerError(null);
     setPickerOpen(false);
-    const channel = await dmChatChannelFor([identity.userId, userId]);
+    setOpenedMembers((prev) => (prev[channel] ? prev : { ...prev, [channel]: members }));
     handleSelect(channel);
   }, [identity.userId, handleSelect]);
 
@@ -1316,6 +1397,15 @@ export function MessagesPage() {
           else handleSelect(sel.channel);
         }}
         onNewChat={() => setPickerOpen(true)}
+        // "No conversations yet" is true for a new account and a LIE for a
+        // gateway that is down or a token that has expired — and until now
+        // the rail said it in both cases, because the hook swallowed the
+        // failure whole. Same sentence, different fact.
+        emptyLabel={
+          conversationsError
+            ? `Couldn’t load your conversations — ${conversationsError}.`
+            : 'No conversations yet'
+        }
         data-testid="dm-rail"
       />
 
@@ -1615,10 +1705,51 @@ export function MessagesPage() {
                     {replyTo && (
                       <QuoteBlock quote={replyTo} onDismiss={() => setReplyTo(null)} />
                     )}
+                    {/* A send while the socket is down USED TO VANISH.
+                        `chat.send` handed the frame to the gateway bridge,
+                        which drops it when there is no open socket: no error,
+                        no queue, no retry — and the composer had already
+                        cleared itself, so the words were gone with nothing
+                        anywhere saying so. Verified in the browser: take the
+                        connection down from the header, send, reconnect — the
+                        message never appeared, never arrived, and never came
+                        back.
+
+                        `useChat` now holds those sends and flushes them on
+                        reconnect; this says so, because a message that has not
+                        gone anywhere yet is exactly the thing a sender needs
+                        told. Disabling the composer instead was the first
+                        attempt and it was WORSE: RichChatComposer rebuilds its
+                        editor whenever `disabled` or `placeholder` changes
+                        (they are in the useEditor deps), so freezing it threw
+                        away whatever was half-written. Do not pass either of
+                        those dynamically until that is fixed in the library. */}
+                    {(!connected || chat.pendingCount > 0) && (
+                      <Banner variant="warning" data-testid="composer-offline">
+                        {chat.pendingCount > 0
+                          ? `${chat.pendingCount === 1 ? 'A message is' : `${chat.pendingCount} messages are`} waiting — they will send when the connection is back.`
+                          : connectionState === 'disconnected'
+                            ? 'You are disconnected. Anything you send now is held until the connection is back.'
+                            : 'Reconnecting. Anything you send now is held until the connection is back.'}
+                      </Banner>
+                    )}
+                    {/* The placeholder is CONSTANT, and that is load-bearing.
+                        It used to read `Reply to ${replyTo.author}…`, which
+                        looks like a nicety and was in fact destroying work:
+                        RichChatComposer builds its Tiptap extension list from
+                        the placeholder and passes that list to `useEditor`'s
+                        dependency array, so every placeholder change tears the
+                        editor down and rebuilds it empty. Verified in the
+                        browser — type a sentence, click Reply on a message,
+                        and the sentence is gone.
+
+                        The QuoteBlock directly above already names who is
+                        being replied to, so nothing is lost by saying it once.
+                        The library-side fix (keep the editor, update the
+                        placeholder in place) is in ui-components source. */}
                     <RichChatSurface
                       channel={activeChannel ?? ''}
                       onSend={sendAndRefresh}
-                      placeholder={replyTo ? `Reply to ${replyTo.author}…` : 'Write a message…'}
                     />
                     {/* Referring to a page that already exists is a message,
                         not a navigation errand. Offered only where documents
@@ -1648,7 +1779,11 @@ export function MessagesPage() {
             data-testid="dm-empty-state"
           >
             <span className="text-3xl" aria-hidden>💬</span>
-            <p className="m-0 text-sm">Pick a conversation, or start a new one.</p>
+            {/* A link that opens nothing has to say so — silence here reads
+                as a broken page rather than a refused destination. */}
+            <p className="m-0 text-sm">
+              {linkRefusal ?? 'Pick a conversation, or start a new one.'}
+            </p>
           </div>
         )}
       </section>
@@ -1727,14 +1862,32 @@ export function MessagesPage() {
 
       <Modal
         open={pickerOpen}
-        onClose={() => setPickerOpen(false)}
+        onClose={() => { setPickerOpen(false); setPickerError(null); }}
         title="New chat"
       >
+        {/* MULTI, not single. The one-click version could only ever produce
+            `chat:dm:<you>:<them>`, so a group conversation — which this stack
+            supports end to end: canonical sorted channel names, server-side
+            membership, a hashed fallback once the name outgrows 100 chars —
+            had no way in. The cost is one extra click for the common
+            two-person case; the alternative was a whole conversation shape
+            nobody could reach.
+
+            One honest limit, and it is not this page's to fix: the gateway's
+            conversations index is written from the members it can PARSE out
+            of the channel name, so a group large enough to become
+            `chat:dmg:<sha1>` is never indexed and will not be in the rail
+            after a reload. Every member of the dev directory together is 81
+            characters, so nothing the picker can build crosses that line
+            today — but a real directory would. */}
+        {pickerError && (
+          <Banner variant="warning" data-testid="dm-picker-error">{pickerError}</Banner>
+        )}
         <InviteCandidateList
           candidates={pickerCandidates}
-          onInvite={() => { /* single mode — unused */ }}
-          selectMode="single"
-          onPick={(userId) => { void handlePick(userId); }}
+          onInvite={(userIds) => { void handlePick(userIds); }}
+          confirmLabel="Start chat"
+          confirmLoadingLabel="Starting…"
           searchable
           grouped
           resetKey={pickerOpen}

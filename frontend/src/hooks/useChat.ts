@@ -15,7 +15,15 @@
 //   3. dedup by id         — collapses duplicate server message ids (defensive
 //                            against any double-delivery; the library appends
 //                            without dedup).
-//   4. reconnect re-join   — the library joins once on mount/channel-change and
+//   4. outbound OUTBOX    — the gateway bridge drops any frame handed to it
+//                            while the socket is shut, silently. The composer
+//                            had already cleared itself by then, so a message
+//                            sent during a blip was gone with nothing anywhere
+//                            saying so (verified in the browser: disconnect,
+//                            send, reconnect — the words never existed). Sends
+//                            made while disconnected are held here in order,
+//                            per channel, and flushed once the socket is back.
+//   5. reconnect re-join   — the library joins once on mount/channel-change and
 //                            has no reconnect awareness; the app's useWebSocket
 //                            wrapper only replays `subscribe`/`unsubscribe`
 //                            frames, NOT chat `join`. So after a socket drop +
@@ -27,7 +35,7 @@
 // (a <GatewayBridgeProvider> bridges App's existing socket — see ChatBridge in
 // contexts/ChatContext).
 
-import { useEffect, useRef, useCallback, useMemo } from 'react';
+import { useEffect, useRef, useCallback, useMemo, useState } from 'react';
 import { useChat as useLibraryChat } from '@connorhoehn/realtime-modules/client';
 import type { ChatMessage as LibraryChatMessage } from '@connorhoehn/realtime-modules/client';
 import type { ConnectionState, GatewayMessage } from '../types/gateway';
@@ -122,6 +130,13 @@ export interface UseChatOptions {
 
 export interface UseChatReturn {
   messages: ChatMessage[];
+  /**
+   * Messages typed while the socket was down, waiting for it to come back.
+   *
+   * Zero is the normal case. Anything else is a fact the UI has to state:
+   * the person has pressed send and nothing has happened yet.
+   */
+  pendingCount: number;
   /**
    * Post to the channel. `extraMetadata` is merged into the message's
    * metadata - this is how attachments travel with (and stay ordered
@@ -284,7 +299,18 @@ export function useChat(options: UseChatOptions): UseChatReturn {
     }
   }, [connectionState, currentChannel]);
 
-  // ---- send() — library send + outbound metadata --------------------------
+  // ---- send() — library send + outbound metadata + outbox -----------------
+  //
+  // The outbox exists because `sendMessageRef.current` is not a promise and
+  // not a queue: with no open socket the frame is dropped where it stands and
+  // nothing returns to say so. Held sends carry the channel they were written
+  // in, so switching conversations while offline does not misfile them.
+  const connectedRef = useRef(connectionState === 'connected');
+  useEffect(() => { connectedRef.current = connectionState === 'connected'; }, [connectionState]);
+
+  const outboxRef = useRef<Array<Record<string, unknown>>>([]);
+  const [pendingCount, setPendingCount] = useState(0);
+
   const send = useCallback(
     (content: string, extra?: Record<string, unknown>) => {
       const metadata: Record<string, unknown> = {
@@ -295,16 +321,63 @@ export function useChat(options: UseChatOptions): UseChatReturn {
       // The library send omits metadata, so send the frame directly through the
       // bridged socket to carry sender display name + avatar (same wire frame
       // the library would emit, plus metadata).
-      sendMessageRef.current({
+      const frame = {
         service: 'chat',
         action: 'send',
+        // Bound HERE, not at flush time: a message written in one conversation
+        // must not land in whichever one happens to be open when the socket
+        // returns.
         channel: currentChannelRef.current,
         message: content,
         metadata,
-      });
+      };
+      if (!connectedRef.current) {
+        outboxRef.current.push(frame);
+        setPendingCount(outboxRef.current.length);
+        return;
+      }
+      sendMessageRef.current(frame);
     },
     [],
   );
+
+  // ---- Flush the outbox when the CHANNEL is joined again ------------------
+  //
+  // NOT on `connectionState === 'connected'`, which was the obvious version
+  // and was wrong twice over.
+  //
+  // The gateway refuses a send from a client that has not joined the channel
+  // ("You must join the channel before sending messages"), and the re-join
+  // above goes out in the same commit — so a flush keyed on the connection
+  // races its own prerequisite. And `connected` is not even a stable claim:
+  // watching the frames through a reconnect, the state goes
+  // connecting → connected → connecting → connected, and frames written
+  // during the first `connected` reach a socket that is already going away.
+  // Both failures are silent: the queue empties, nothing is sent, nothing
+  // says so. That is the exact bug this outbox exists to remove, reintroduced
+  // one layer down.
+  //
+  // `chat/joined` for a channel is the real signal — it is the gateway's own
+  // word that this socket is up AND subscribed, which is precisely the
+  // condition a send needs. Frames are held per channel, so a message written
+  // in one conversation waits for THAT conversation to come back rather than
+  // being fired at whichever one happens to be open.
+  const { onMessage } = options;
+  useEffect(() => {
+    return onMessage((msg) => {
+      const frame = msg as unknown as { type?: string; action?: string; channel?: string };
+      if (frame.type !== 'chat' || frame.action !== 'joined' || !frame.channel) return;
+      const ready = frame.channel;
+      const queued = outboxRef.current;
+      const mine = queued.filter((f) => f.channel === ready);
+      if (mine.length === 0) return;
+      // Out of the queue BEFORE they go out, so a second `joined` for the same
+      // channel — a flapping socket produces them — cannot send them twice.
+      outboxRef.current = queued.filter((f) => f.channel !== ready);
+      setPendingCount(outboxRef.current.length);
+      for (const f of mine) sendMessageRef.current(f);
+    });
+  }, [onMessage]);
 
   // ---- Map + dedup library messages onto the in-tree surface --------------
   const messages = useMemo<ChatMessage[]>(() => {
@@ -320,5 +393,5 @@ export function useChat(options: UseChatOptions): UseChatReturn {
     return out;
   }, [libMessages]);
 
-  return { messages, send, loadHistory };
+  return { messages, send, loadHistory, pendingCount };
 }

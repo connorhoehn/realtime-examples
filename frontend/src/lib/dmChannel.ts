@@ -53,3 +53,29 @@ export function isDmChatChannel(channel: string | null | undefined): boolean {
   if (!channel) return false;
   return channel.startsWith(DM_CHANNEL_PREFIX) || channel.startsWith(DM_GROUP_CHANNEL_PREFIX);
 }
+
+/**
+ * Is this the HASHED group form — `chat:dmg:<sha1>` rather than
+ * `chat:dm:a:b:c`?
+ *
+ * Named, and here beside the constant, because a bare
+ * `startsWith(DM_GROUP_CHANNEL_PREFIX)` at a call site is indistinguishable
+ * on sight from the mistake this module keeps warning about — the lone
+ * `startsWith(DM_CHANNEL_PREFIX)` that silently EXCLUDES large groups. This
+ * one deliberately SELECTS them, and the difference matters enough to have a
+ * name: use `isDmChatChannel` to ask "is this a DM at all", and this only to
+ * ask "did this conversation outgrow the member-addressed name".
+ *
+ * What hangs on the answer today: a hashed channel carries no parseable
+ * membership, so the gateway's conversations index skips it (it writes rows
+ * from the members it can read out of the name) and the DM notification
+ * fan-out, which loops the same list, tells nobody. Verified in the browser
+ * with four participants: the sender sees their own message echo back and
+ * everyone else receives NOTHING — not a message, not a badge, not a row —
+ * and the thread is gone from the sender's own rail after a reload. Until the
+ * gateway records membership independently of the channel name, a hashed
+ * group is a conversation that cannot be delivered.
+ */
+export function isHashedDmGroupChannel(channel: string | null | undefined): boolean {
+  return !!channel && channel.startsWith(DM_GROUP_CHANNEL_PREFIX);
+}
