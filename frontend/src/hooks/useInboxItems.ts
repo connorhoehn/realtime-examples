@@ -34,14 +34,23 @@
 //     fetch, no new backend, works today. Bounded by the stream's retention
 //     rather than by a query, which is why it is labelled as recent-only.
 //
-// Deliberately NOT a producer: the document BODY. A `macro:hitl` callout or a
-// `macro:action-items` checklist lives in a Y.Doc, and nothing outside an open
-// editor can read one — there is no server-side Y.Doc, there is no
+//     `/api/items/mine` now answers TWO lanes, not one. A row's `category`
+//     decides which: `hitl` rows are mirrored agent callouts and become
+//     DECISIONS (see `decisionFromHitlItem`); everything else is a task. One
+//     fetch, split — a second endpoint would have been a second thing to keep
+//     in sync for no new information.
+//
+// Still deliberately NOT a producer: the document BODY. A `macro:hitl` callout
+// or a `macro:action-items` checklist lives in a Y.Doc, and nothing outside an
+// open editor can read one — there is no server-side Y.Doc, there is no
 // `GET /api/documents` returning bodies (the document list is a CRDT
 // WebSocket action carrying metadata only), and opening every document's Y.Doc
-// to scan for macros is O(all documents) of CRDT sync to draw one list. See
-// `MACRO_ITEM_SENTINEL_SECTION` in `inboxModel` for the shape that fixes this
-// on the producing side.
+// to scan for macros is O(all documents) of CRDT sync to draw one list.
+//
+// That is why the callout MIRRORS itself into a section item on insert, which
+// is the shape `MACRO_ITEM_SENTINEL_SECTION` in `inboxModel` describes and
+// `useHitlMirror` implements. The body stays the record; the row is what makes
+// it visible from here.
 //
 // ===========================================================================
 // Why it refetches on activity rather than polling
@@ -59,6 +68,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PLATFORM_API_URL } from '../utils/platformApi';
 import type { ActivityEvent } from './useActivityBus';
 import {
+  decisionFromHitlItem,
   decisionFromHitlMacro,
   decisionFromReviewRequest,
   inboxCounts,
@@ -80,16 +90,17 @@ import {
 /**
  * One `macro:hitl` callout, located.
  *
- * The seam for the producing half. Nothing supplies these today — the macro
- * that writes them is still being built — and the seam exists rather than the
- * feature because the important half of this lane is the REFUSAL: a callout
- * fed in here renders as unanswerable, with no composer, by construction. That
- * behaviour is testable now, so it cannot be got wrong later by a producer
- * that arrives after the surface has stopped being looked at.
+ * The seam for a caller that has a document body IN HAND — it parsed the
+ * callout out of an open editor and knows more than the mirror row does.
+ * Nothing in this app supplies these today, and the seam is kept because the
+ * important half of it is the REFUSAL: a body-only callout renders as
+ * unanswerable, with no composer, by construction, since nothing outside an
+ * open editor can write a Y.Doc.
  *
- * A caller that holds an open document can pass what it parsed from the body.
- * A caller that wants this WITHOUT an open document cannot exist until the
- * macro dual-writes an item row — see `MACRO_ITEM_SENTINEL_SECTION`.
+ * The answerable path is the mirror row, which needs no caller at all: it
+ * arrives on `/api/items/mine` with `category: 'hitl'`. Where both describe
+ * the same callout the decisions memo collapses them and keeps the answerable
+ * one.
  */
 export interface MacroCalloutInput {
   documentId: string;
@@ -167,6 +178,11 @@ export interface UseInboxItemsReturn {
   /**
    * Deliver an answer. `choiceId` is the literal `state` the endpoint expects,
    * carried on the choice so a label change cannot desync it.
+   *
+   * For a decision with NO choices — an agent callout reached through its
+   * mirror row, which cannot carry options — the answer is the `comment`
+   * instead, and `choiceId` is ignored. That asymmetry is the row's, not this
+   * hook's: see `decisionFromHitlItem`.
    *
    * Refuses rather than pretends when the decision is not answerable — the
    * model's `answerable` is checked here too, so even a caller that ignored it
@@ -325,6 +341,15 @@ export function useInboxItems(options: UseInboxItemsOptions): UseInboxItemsRetur
       .map((r) => decisionFromReviewRequest(r, resolveTitle(r.documentId)))
       .filter((d): d is InboxDecision => d !== null);
 
+    // Agent callouts, from their MIRROR ROWS — the lane this hook's header
+    // used to say could not exist. It can now: the callout dual-writes a
+    // section item under the `_macro` sentinel, and `/api/items/mine` is a
+    // real cross-document query keyed on the addressee. Same fetch as the
+    // tasks lane, split by `category` rather than fetched twice.
+    const fromItems = items
+      .map((i) => decisionFromHitlItem(i, resolveTitle))
+      .filter((d): d is InboxDecision => d !== null);
+
     const fromMacros = macroCallouts
       .map((c) =>
         decisionFromHitlMacro(c.payload, {
@@ -335,8 +360,21 @@ export function useInboxItems(options: UseInboxItemsOptions): UseInboxItemsRetur
       )
       .filter((d): d is InboxDecision => d !== null);
 
-    return sortDecisions([...fromReviews, ...fromMacros]);
-  }, [requests, macroCallouts, resolveTitle]);
+    // One callout, one row. A caller that supplies `macroCallouts` for a
+    // document it has open will describe the same callout twice — once from
+    // the body and once from its mirror — and both normalizers mint the same
+    // id on purpose so this can collapse them. The ANSWERABLE one wins: the
+    // body-derived row knows more (the options, the expiry) but can deliver
+    // nothing, and a card that cannot act is the worse of the two to keep.
+    const byId = new Map<string, InboxDecision>();
+    for (const decision of [...fromReviews, ...fromMacros, ...fromItems]) {
+      const existing = byId.get(decision.id);
+      if (existing && existing.answerable && !decision.answerable) continue;
+      byId.set(decision.id, decision);
+    }
+
+    return sortDecisions([...byId.values()]);
+  }, [requests, items, macroCallouts, resolveTitle]);
 
   const tasks = useMemo(
     () =>
@@ -380,6 +418,53 @@ export function useInboxItems(options: UseInboxItemsOptions): UseInboxItemsRetur
         };
       }
       if (!idToken) return { ok: false, message: 'Not signed in.' };
+
+      // ---- An agent's callout, through its mirror row --------------------
+      //
+      // A different endpoint and a different shape of answer: the row carries
+      // no options, so there is no `choiceId` to send — the answer IS the
+      // prose. The server refuses anyone who is not the addressee and any row
+      // that is no longer waiting, which is what makes this control honest;
+      // both come back here as a message the card shows.
+      if (decision.source === 'hitl-item') {
+        const answer = (comment ?? choiceId).trim();
+        if (!answer) return { ok: false, message: 'Type an answer first.' };
+        if (!decision.sectionId) {
+          return { ok: false, message: 'This callout has no section to address.' };
+        }
+        // Same offset slice the review branch uses and for the same reason:
+        // the tail after `hitl:<documentId>:` is the item id, and an item id
+        // is allowed to contain a colon.
+        const prefix = `hitl:${decision.documentId}:`;
+        if (!decision.id.startsWith(prefix)) {
+          return { ok: false, message: 'This callout has no addressable key.' };
+        }
+        const itemId = decision.id.slice(prefix.length);
+        try {
+          const res = await fetch(
+            `${PLATFORM_API_URL}/api/documents/${encodeURIComponent(
+              decision.documentId,
+            )}/sections/${encodeURIComponent(
+              decision.sectionId,
+            )}/items/${encodeURIComponent(itemId)}/answer`,
+            {
+              method: 'POST',
+              headers: authHeaders(idToken),
+              body: JSON.stringify({ answer }),
+            },
+          );
+          if (!res.ok) {
+            return { ok: false, message: await failureMessage(res, 'Could not record the answer') };
+          }
+          // Re-read rather than dropping the row here: the endpoint also
+          // publishes to the document's channel, and anyone with the page open
+          // is writing the same answer into the body right now.
+          refresh();
+          return { ok: true };
+        } catch (err) {
+          return { ok: false, message: (err as Error).message };
+        }
+      }
 
       // The id after the `review:<documentId>:` namespace IS the requestKey,
       // which itself contains a colon (`<scope>:<reviewerId>`) — so the tail
