@@ -1420,6 +1420,9 @@ export function MessagesPage() {
         // it. Both together put the newest message from a person at the top
         // of the rail no matter how many dead rooms exist.
         sectionOrder="dms-first"
+        // Eight per group, most recent first; the rest fold behind
+        // "Show N more". Forty rooms on the rail is a list to read, not scan.
+        maxVisible={8}
         shelf={[
           { id: 'mentions', label: 'Mentions', icon: '@', count: unreadMentionCount, urgent: true },
         ]}

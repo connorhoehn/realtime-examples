@@ -6,6 +6,7 @@
 
 import { useState, useMemo } from 'react';
 import { ConversationList } from '@connorhoehn/ui-components/social';
+import { Button } from '@connorhoehn/ui-components';
 import type { ActivityEvent } from '../hooks/useActivityBus';
 import type { DocumentInfo } from '../hooks/useDocuments';
 import { activityPhrase, activityFailureDetail } from './shared/activityText';
@@ -309,7 +310,11 @@ export function CollapsibleSidebar({
   ensureKeyframes();
 
   const recentEvents = useMemo(() => activityEvents.slice(0, 5), [activityEvents]);
-  const recentDocs = useMemo(() => documents.slice(0, 5), [documents]);
+  // Top-k, then expand in place. A sidebar is for reaching the thing you were
+  // just working on; the full set has a page of its own.
+  const [docsExpanded, setDocsExpanded] = useState(false);
+  const recentDocs = useMemo(() => documents.slice(0, docsExpanded ? 50 : 5), [documents, docsExpanded]);
+  const hiddenDocs = Math.max(0, Math.min(documents.length, 50) - recentDocs.length);
   const pipelineList = pipelines ?? [];
   const visiblePipelines = useMemo(() => pipelineList.slice(0, 12), [pipelineList]);
   const showPipelinesSection = pipelines !== undefined;
@@ -390,6 +395,7 @@ export function CollapsibleSidebar({
                 onOpenConversation?.(id, row?.kind === 'channel' ? 'channel' : 'dm');
               }}
               emptyLabel="Nobody here yet"
+              maxVisible={5}
               data-testid="sidebar-conversations"
             />
           </CollapsibleSection>
@@ -521,6 +527,17 @@ export function CollapsibleSidebar({
               </span>
             </div>
           ))}
+          {(hiddenDocs > 0 || docsExpanded) && (
+            <Button
+              variant="ghost"
+              size="sm"
+              aria-expanded={docsExpanded}
+              onClick={() => setDocsExpanded((v) => !v)}
+              data-testid="sidebar-documents-show-more"
+            >
+              {hiddenDocs > 0 ? `Show ${hiddenDocs} more` : 'Show less'}
+            </Button>
+          )}
         </div>
       </CollapsibleSection>
 
