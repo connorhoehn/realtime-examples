@@ -2342,7 +2342,15 @@ class DistributedWebSocketServer {
                 let clientId = resolved.clientId;
                 let restored = resolved.restored;
                 let sessionToken = resolved.sessionToken;
-                let userContextForClient = resolved.userContext || userContext;
+                // The FRESH authentication wins when there is one. A restored session
+                // carries the context it was created with, and after a gateway restart
+                // that copy left every restored client invisible to user-targeted
+                // delivery: `getClientsByUserId` matched nobody and CallService planned
+                // 0 invites while the callee sat connected (measured 2026-09-09 —
+                // `delivered: 0, planned: 0` for a user this node had just accepted).
+                // The stored context is the fallback for a reconnect that arrives with
+                // a session token and no credential of its own.
+                let userContextForClient = userContext || resolved.userContext;
 
                 this.metricsCollector.recordConnection(1);
                 promMetrics.recordConnection(1);
