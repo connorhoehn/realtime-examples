@@ -53,6 +53,10 @@ export function useAgentRunStatus(runs: readonly AgentRunRef[], idToken: string 
   // Live: one subscription per run in view.
   useEffect(() => {
     if (runs.length === 0 || !sendMessage || !onMessage) return;
+    // Per-run channels can miss the first events (the subscription lands after
+    // the run has started), so the firehose is subscribed as well and filtered
+    // by runId below.
+    sendMessage({ service: 'pipeline', action: 'subscribe', channel: 'pipeline:all' });
     for (const r of runs) sendMessage({ service: 'pipeline', action: 'subscribe', channel: `pipeline:run:${r.runId}` });
     const unregister = onMessage((msg: GatewayMessage) => {
       if (msg.type !== 'pipeline:event') return;
@@ -121,7 +125,7 @@ export function useAgentRunStatus(runs: readonly AgentRunRef[], idToken: string 
     const timer = setInterval(() => {
       for (const r of pending) fetched.current.delete(r.runId);
       setTick((t) => t + 1);
-    }, 3000);
+    }, 1500);
     return () => clearInterval(timer);
   }, [runs, statuses, idToken]);
 

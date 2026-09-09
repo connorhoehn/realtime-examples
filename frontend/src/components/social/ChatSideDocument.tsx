@@ -10,7 +10,7 @@
 // keeps going on the left. Same live editor, same macros, same collaboration;
 // only the frame around it is different (see `DocumentEditorPage.embedded`).
 
-import { useCallback } from 'react';
+import { useCallback, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { Button, Inline } from '@connorhoehn/ui-components';
 import DocumentEditorPage from '../doc-editor/DocumentEditorPage';
@@ -32,13 +32,15 @@ export function ChatSideDocument({ documentId, onClose }: ChatSideDocumentProps)
   const { userId, displayName } = useIdentityContext();
   const documents = useDocumentsDomainOptional();
   const doc = documents?.documents.find((d) => d.id === documentId);
+  // The editor reports the live Y title; the list is only the first guess.
+  const [liveTitle, setLiveTitle] = useState<string | null>(null);
   const openFull = useCallback(() => navigate(`/documents/${documentId}`), [navigate, documentId]);
 
   return (
     <div data-testid="chat-side-document" className="flex h-full min-h-0 flex-col border-l border-border bg-surface">
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-3 py-1.5">
         <span className="truncate text-[12px] font-semibold text-text-secondary" data-testid="chat-side-document-title">
-          {doc?.title || 'Document'}
+          {liveTitle || doc?.title || 'Document'}
         </span>
         <Inline gap="xs" align="center">
           <Button variant="ghost" size="sm" onClick={openFull} data-testid="chat-side-document-open-full">Open full page</Button>
@@ -50,6 +52,7 @@ export function ChatSideDocument({ documentId, onClose }: ChatSideDocumentProps)
           key={documentId}
           documentId={documentId}
           embedded
+          onTitleChange={setLiveTitle}
           ws={ws}
           userId={userId}
           displayName={displayName}

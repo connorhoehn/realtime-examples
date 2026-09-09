@@ -1862,7 +1862,10 @@ export function MessagesPage() {
                   <ChatPanel
                     fill
                     agentRunStatus={agentRunStatus}
-                    onOpenRun={(runId) => navigate(`/pipelines/runs/${encodeURIComponent(runId)}`)}
+                    onOpenRun={(runId) => {
+                      const run = agentRuns.find((r) => r.runId === runId);
+                      navigate(`/pipelines/${encodeURIComponent(run?.pipelineId ?? 'document-agent-edit')}/runs/${encodeURIComponent(runId)}`);
+                    }}
                     // ChannelHeader already names the conversation; the panel's
                     // own "Chat (n)" heading would be the second title on the
                     // same pane.
@@ -1996,6 +1999,12 @@ export function MessagesPage() {
                             placeholder in place) is in ui-components source. */}
                         <RichChatSurface
                           channel={activeChannel ?? ''}
+                          commands={[{
+                            trigger: '/doc',
+                            label: 'Edit the open document with Haiku',
+                            hint: sideDocumentId ? 'Runs as a pipeline; the edit lands as a collaborator' : 'Open a document beside the chat first',
+                            disabled: !sideDocumentId,
+                          }]}
                           onSend={sendAndRefresh}
                         />
                         {/* Referring to a page that already exists is a message,

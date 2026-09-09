@@ -481,6 +481,8 @@ export interface DocumentEditorPageProps {
    * same live editor, the same macros, the same collaboration.
    */
   embedded?: boolean;
+  /** The live title (Y meta), for a host that frames the document and shows the name itself. */
+  onTitleChange?: (title: string) => void;
   documentType?: string;  // template type for auto-populating sections
   ws: UseWebSocketReturn;
   userId: string;
@@ -514,6 +516,7 @@ function getInitialMode(): ViewMode {
 export default function DocumentEditorPage({
   documentId,
   embedded = false,
+  onTitleChange,
   documentType,
   ws,
   userId,
@@ -649,6 +652,9 @@ export default function DocumentEditorPage({
     color,
     onMessage,
   });
+  // The host beside a chat shows the document's name itself; keep it true
+  // to the Y meta rather than to a list fetched before the last rename.
+  useEffect(() => { if (onTitleChange && typeof meta?.title === 'string') onTitleChange(meta.title); }, [meta?.title, onTitleChange]);
 
   // ---- Canvas gate --------------------------------------------------------
   //

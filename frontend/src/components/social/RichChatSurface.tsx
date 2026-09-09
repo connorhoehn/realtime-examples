@@ -35,6 +35,10 @@
 
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { RichChatComposer, type ComposedMessage } from '@connorhoehn/ui-components/social/rich-composer';
+import type { ComponentProps } from 'react';
+
+/** The composer's own command shape; the subpath does not re-export the type. */
+type ComposerCommand = NonNullable<ComponentProps<typeof RichChatComposer>['commands']>[number];
 import { useFileUpload } from '@connorhoehn/realtime-modules/client';
 import { usePeopleDirectory } from '../../hooks/usePeopleDirectory';
 import { useIdentityContext } from '../../contexts/IdentityContext';
@@ -53,6 +57,8 @@ export interface RichChatSurfaceProps {
   allowAttachments?: boolean;
   allowEmoji?: boolean;
   allowMentions?: boolean;
+  /** Slash commands the host understands — the composer names one while it is being typed. */
+  commands?: ComposerCommand[];
   className?: string;
   'data-testid'?: string;
 }
@@ -83,6 +89,7 @@ export function RichChatSurface({
   allowAttachments = true,
   allowEmoji = true,
   allowMentions = true,
+  commands,
   className,
   'data-testid': testId = 'rich-chat-surface',
 }: RichChatSurfaceProps) {
@@ -206,10 +213,11 @@ export function RichChatSurface({
         allowEmoji={allowEmoji}
         disabled={disabled || busy}
         placeholder={placeholder}
+        commands={commands}
         data-testid={testId}
       />
     ),
-    [handleSend, searchPeople, allowMentions, allowAttachments, allowEmoji, disabled, busy, placeholder, testId],
+    [handleSend, searchPeople, allowMentions, allowAttachments, allowEmoji, disabled, busy, placeholder, testId, commands],
   );
 
   return <div className={className}>{composer}</div>;
