@@ -48,7 +48,12 @@ export function useCallLogReporter({ onMessage, idToken, userId, ringTtlMs = 60_
       if (!token) return;
 
       const at = typeof m.timestamp === 'number' ? new Date(m.timestamp).toISOString() : typeof m.timestamp === 'string' ? m.timestamp : new Date().toISOString();
-      const key = `${callId}:${m.action}:${callerId}`;
+      // Keyed on the frame's own timestamp, not just callId+action: the DM
+      // call button reuses a callId across attempts, so "invite for this call"
+      // is not unique — a second ring on the same id must be reported or the
+      // server never learns a new attempt started. A gateway re-broadcast of
+      // the SAME frame carries the same stamp and is still skipped.
+      const key = `${callId}:${m.action}:${callerId}:${at}`;
       if (!seen.current.has(key)) {
         seen.current.add(key);
         const event: CallEventReport = {
