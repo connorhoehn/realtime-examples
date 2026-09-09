@@ -77,6 +77,15 @@ export class DdbMetadataStore implements MetadataStore {
         if (meta.channel) {
             item.channel = { S: meta.channel };
         }
+        // The explorer tree. A root is stored as the ABSENCE of `parentId`, not
+        // as an empty string — DDB rejects an empty S in some positions and an
+        // empty parent would read as "under the document named ''" anyway.
+        if (typeof meta.parentId === 'string' && meta.parentId) {
+            item.parentId = { S: meta.parentId };
+        }
+        if (typeof meta.position === 'number' && Number.isFinite(meta.position)) {
+            item.position = { N: String(meta.position) };
+        }
 
         await this.ddbClient.send(new PutItemCommand({
             TableName: this.tableName,
@@ -140,6 +149,11 @@ export class DdbMetadataStore implements MetadataStore {
             docType: item.type ? item.type.S : 'custom',
             ownerId: item.createdBy ? item.createdBy.S : undefined,
             channel: item.channel ? item.channel.S : undefined,
+            // `null`, not undefined, for a root: the wire distinguishes "a root"
+            // from "the store never said", and every row this adapter reads has
+            // been said.
+            parentId: item.parentId?.S ? item.parentId.S : null,
+            ...(item.position?.N !== undefined ? { position: Number(item.position.N) } : {}),
             createdAt: new Date(createdAtIso).getTime(),
             updatedAt: new Date(updatedAtIso).getTime(),
         };
