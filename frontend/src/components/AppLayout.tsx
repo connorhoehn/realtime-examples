@@ -398,8 +398,12 @@ function AppLayoutInner({
       // from a second, differently-scoped query would be a number that
       // disagrees with the page it points at.
       { label: 'Inbox', to: '/documents/inbox' },
-      { label: 'Document Types', to: '/document-types' },
-      { label: 'Data Types', to: '/field-types' },
+      // ONE trailing entry for the type admin, not two first-class tabs. The
+      // document system's premise is that a type is a shape a light model
+      // moves content between — kick-start from a known type, transform into
+      // another — so authoring types field-by-field is upkeep, not the front
+      // door. Data types live one click inside it.
+      { label: 'Manage types', to: '/document-types' },
     ],
     [],
   );

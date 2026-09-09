@@ -1,7 +1,8 @@
 // frontend/src/app/App.tsx
 import { useRef, useState, useCallback, useEffect, useMemo, lazy } from 'react';
 import { SharedRecordingPage, shareTokenFromPath } from '../pages/SharedRecordingPage';
-import { Routes, Route, Navigate, useParams, useNavigate, useOutletContext, useSearchParams } from 'react-router';
+import { NavTabs } from '@connorhoehn/ui-components';
+import { Routes, Route, Navigate, Link, Outlet, useLocation, useParams, useNavigate, useOutletContext, useSearchParams } from 'react-router';
 import type { DockVideoContext } from '../components/AppLayout';
 import { useAuth } from '../hooks/useAuth';
 import { useWebSocket } from '../hooks/useWebSocket';
@@ -640,16 +641,22 @@ function GatewayDemo({
                   </ErrorBoundary>
                 } />
               </Route>
-              <Route path="/document-types" element={
-                <ErrorBoundary name="DocumentTypes">
-                  <DocumentTypesRoute idToken={auth.idToken} />
-                </ErrorBoundary>
-              } />
-              <Route path="/field-types" element={
-                <ErrorBoundary name="FieldTypes">
-                  <FieldTypesPage />
-                </ErrorBoundary>
-              } />
+              {/* "Manage types" is ONE entry in the documents nav; the two
+                  admin pages sit under it as a second-level strip. Types are
+                  upkeep in this system, not the front door — see docNavItems. */}
+              <Route element={<TypesAdminRoute />}>
+                <Route path="/document-types" element={
+                  <ErrorBoundary name="DocumentTypes">
+                    <DocumentTypesRoute idToken={auth.idToken} />
+                  </ErrorBoundary>
+                } />
+                <Route path="/field-types" element={
+                  <ErrorBoundary name="FieldTypes">
+                    <FieldTypesPage />
+                  </ErrorBoundary>
+                } />
+              </Route>
+
               <Route path="/pipelines" element={
                 <ErrorBoundary name="Pipelines">
                   <PipelinesPage />
@@ -1044,6 +1051,29 @@ function DocumentListRoute(props: {
  * template by type NAME, and a document called after its type is what every
  * other creation path produces.
  */
+/** The second-level strip under "Manage types": document types, data types. */
+function TypesAdminRoute() {
+  const location = useLocation();
+  const chrome = useOutletContext<unknown>();
+  return (
+    <>
+      <NavTabs
+        variant="pill"
+        aria-label="Type administration"
+        activeHref={location.pathname}
+        items={[
+          { label: 'Document types', to: '/document-types' },
+          { label: 'Data types', to: '/field-types' },
+        ]}
+        renderLink={(item, props) => (
+          <Link to={item.to} {...(props as object)}>{item.label}</Link>
+        )}
+      />
+      <Outlet context={chrome} />
+    </>
+  );
+}
+
 function DocumentTypesRoute({ idToken }: { idToken: string | null }) {
   const { createDocument } = useDocumentsDomain();
   return (
