@@ -78,6 +78,10 @@ export interface CreateDocumentMeta {
   shape?: DocumentShape;
   /** A ready-made body for a `page` — the transform flow's output. */
   seedModel?: DocModel;
+  /** Leave a `page` EMPTY (no type kick-start): something else — a pipeline run — is about to write it. */
+  skipSeed?: boolean;
+  /** Called once with the created document, when the gateway reports it. */
+  onCreated?: (doc: DocumentInfo) => void;
   /**
    * Bind the new document to a conversation. Set by surfaces that create a
    * document FROM a thread; absent everywhere else, because a document made
@@ -165,7 +169,7 @@ export function useDocuments(options: UseDocumentsOptions): UseDocumentsReturn {
    * and the New Document modal only lets one create be in flight at a time.
    */
   const pendingPageTitlesRef = useRef<
-    Array<{ title: string; shape: 'page' | 'diagram'; documentTypeId?: string; seedModel?: DocModel }>
+    Array<{ title: string; shape: 'page' | 'diagram'; documentTypeId?: string; seedModel?: DocModel; skipSeed?: boolean }>
   >([]);
   /**
    * Titles this tab asked to create, ANY shape.
@@ -176,6 +180,7 @@ export function useDocuments(options: UseDocumentsOptions): UseDocumentsReturn {
    * quietly made "open on create" a canvas-only behaviour.
    */
   const pendingOpenTitlesRef = useRef<string[]>([]);
+  const pendingCreatedCallbacksRef = useRef<Array<{ title: string; cb: (doc: DocumentInfo) => void }>>([]);
 
   // Keep stable references for use inside effects without stale closures
   const sendMessageRef = useRef(sendMessage);
@@ -223,7 +228,7 @@ export function useDocuments(options: UseDocumentsOptions): UseDocumentsReturn {
           const idx = pendingPageTitlesRef.current.findIndex((p) => p.title === doc.title);
           if (idx !== -1) {
             const [pending] = pendingPageTitlesRef.current.splice(idx, 1);
-            enqueueCanvasSeed(doc, pending!.shape, pending!.documentTypeId, pending!.seedModel);
+            if (!pending!.skipSeed) enqueueCanvasSeed(doc, pending!.shape, pending!.documentTypeId, pending!.seedModel);
           }
           // Then hand it to whoever asked to be told. AFTER the seed is queued,
           // so a canvas document is already on its way to having a
@@ -233,6 +238,11 @@ export function useDocuments(options: UseDocumentsOptions): UseDocumentsReturn {
           if (openIdx !== -1) {
             pendingOpenTitlesRef.current.splice(openIdx, 1);
             onCreatedHereRef.current?.(doc);
+          }
+          const cbIdx = pendingCreatedCallbacksRef.current.findIndex((p) => p.title === doc.title);
+          if (cbIdx !== -1) {
+            const [entry] = pendingCreatedCallbacksRef.current.splice(cbIdx, 1);
+            try { entry!.cb(doc); } catch { /* the caller's problem */ }
           }
         }
         return;
@@ -321,8 +331,9 @@ export function useDocuments(options: UseDocumentsOptions): UseDocumentsReturn {
   // ---- Actions --------------------------------------------------------------
 
   const createDocument = useCallback((meta: CreateDocumentMeta) => {
-    const { shape, seedModel: _seedModel, ...wire } = meta;
+    const { shape, seedModel: _seedModel, skipSeed, onCreated, ...wire } = meta;
     const title = wire.title.trim();
+    if (onCreated) pendingCreatedCallbacksRef.current.push({ title, cb: onCreated });
     // Stripped rather than forwarded: the shape is not document metadata and
     // the server has no idea what to do with it. It is applied to the
     // document's CRDT once the server tells us which document it is.
@@ -337,6 +348,7 @@ export function useDocuments(options: UseDocumentsOptions): UseDocumentsReturn {
         shape,
         ...(shape === 'page' && meta.documentTypeId ? { documentTypeId: meta.documentTypeId } : {}),
         ...(shape === 'page' && meta.seedModel ? { seedModel: meta.seedModel } : {}),
+        ...(skipSeed ? { skipSeed: true } : {}),
       });
     }
     pendingOpenTitlesRef.current.push(title);

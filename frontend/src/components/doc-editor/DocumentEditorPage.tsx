@@ -53,9 +53,6 @@ import { useVideoSessions } from '../../hooks/useVideoSessions';
 import { useDocumentLifecycle } from '../../hooks/useDocumentLifecycle';
 import type { DocumentLifecycleStatus, LifecycleAction } from '../../hooks/useDocumentLifecycle';
 import { useDocumentActions } from './useDocumentActions';
-import { yXmlFragmentToProsemirrorJSON } from '@tiptap/y-tiptap';
-import { pmToDocModel, type PmNode } from '@connorhoehn/realtime-modules/adapters/tiptap';
-import { serializeDocument } from 'distributed-core/applications/document';
 import { useDocumentTransform } from '../../hooks/useDocumentTransform';
 import { useDocumentsDomainOptional } from '../../providers/DocumentsDomainProvider';
 import { reportFocusedSection } from '../../lib/captureContext';
@@ -1593,9 +1590,9 @@ export default function DocumentEditorPage({
   // The premise the document system rests on: a type is a SHAPE a light model
   // can move content between, not a schema authored field by field. So every
   // canvas page offers "Transform to <type>" for every other known type. The
-  // page's markdown goes out, the target's shape comes back, and a NEW page
-  // opens with it — the original is never touched, which is what makes this
-  // safe to put on every document.
+  // target page is created empty and a `document-transform` pipeline run fills
+  // it as a collaborator — the original is never touched, which is what makes
+  // this safe to put on every document.
   const documentsDomain = useDocumentsDomainOptional();
   const transformer = useDocumentTransform(idToken);
   const transformItems = useMemo(() => {
@@ -1607,37 +1604,35 @@ export default function DocumentEditorPage({
         id: `transform-${t.id}`,
         label: `Transform to ${t.name}`,
         onSelect: () => {
-          // The chassis serialisation, not the export helper: `canvasFragmentToMarkdown`
-          // writes a macro as the placeholder `_[links]_` (fine for a .md download,
-          // fatal here — the block would be gone before the model ever saw it).
-          // `pmToDocModel` → `serializeDocument` is the path that writes real
-          // macro fences, which the server lifts out and puts back untouched.
-          const pm = yXmlFragmentToProsemirrorJSON(ydoc.getXmlFragment(CANVAS_BODY_KEY)) as PmNode;
-          const markdown = serializeDocument(pmToDocModel(pm, {}));
-          if (!markdown.trim()) {
+          // A pipeline run, not a request. The new typed page is created EMPTY
+          // (no type kick-start — the run is about to write it), then the
+          // `document-transform` pipeline reads THIS page, plans the target
+          // under the type's fields with every source macro carried verbatim,
+          // and writes the new page as a collaborator. The person lands on the
+          // new page and watches Haiku build it; the original is never touched.
+          const body = ydoc.getXmlFragment(CANVAS_BODY_KEY);
+          if (body.length === 0) {
             toast?.('Nothing to transform yet — the page is empty.', { type: 'info' });
             return;
           }
           toast?.(`Transforming into ${t.name}…`, { type: 'info' });
-          void transformer
-            .transform({ markdown, ...(currentType ? { sourceType: currentType } : {}), target: t })
-            .then((model) => {
-              documentsDomain.createDocument({
-                title: `${(meta?.title as string | undefined)?.trim() || 'Untitled'} — ${t.name}`,
-                type: t.name,
-                icon: t.icon,
-                documentTypeId: t.id,
-                shape: 'page',
-                seedModel: model,
-              });
-              toast?.(`Opened as ${t.name}. The original is unchanged.`, { type: 'success' });
-            })
-            .catch((err: unknown) => {
-              toast?.(err instanceof Error ? err.message : 'Transform failed', { type: 'error' });
-            });
+          documentsDomain.createDocument({
+            title: `${(meta?.title as string | undefined)?.trim() || 'Untitled'} — ${t.name}`,
+            type: t.name,
+            icon: t.icon,
+            documentTypeId: t.id,
+            shape: 'page',
+            skipSeed: true,
+            onCreated: (created) => {
+              void transformer
+                .transformRun({ documentId: created.id, sourceDocumentId: documentId, target: t, requestedByName: displayName })
+                .then(() => toast?.(`Haiku is building the ${t.name} — the original is unchanged.`, { type: 'success' }))
+                .catch((err: unknown) => toast?.(err instanceof Error ? err.message : 'Transform failed', { type: 'error' }));
+            },
+          });
         },
       }));
-  }, [isCanvas, documentsDomain, ydoc, meta?.documentType, meta?.title, documentType, transformer, toast]);
+  }, [isCanvas, documentsDomain, ydoc, meta?.documentType, meta?.title, documentType, transformer, toast, documentId, displayName]);
 
   // Pictures on the page. The channel is the document's own, so a transfer is
   // announced to the people who have this page open and to nobody else.

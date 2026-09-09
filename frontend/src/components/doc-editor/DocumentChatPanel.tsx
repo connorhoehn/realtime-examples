@@ -60,7 +60,7 @@
 // every one of them would go red when an unrelated share failed.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router';
+import { useNavigateOptional } from '../../hooks/useNavigateOptional';
 import { Banner, ChannelHeader, ChatPanel, EmptyState, IconButton, PresenceAvatars, useToastOptional } from '@connorhoehn/ui-components';
 import { RichChatSurface } from '../social/RichChatSurface';
 import { requestAgentEdit, useAgentRunStatus } from '../../hooks/useAgentRunStatus';
@@ -296,7 +296,7 @@ function RoomChatThread({
   // would read as the room having gone away. ChatPanel relabels the field
   // "Not connected", which is the honest reason.
   const disconnected = connectionState !== 'connected';
-  const navigate = useNavigate();
+  const navigate = useNavigateOptional();
   const toastApi = useToastOptional();
 
   // "/doc …" here edits THIS document, through the same pipeline the

@@ -40,6 +40,43 @@ vi.mock('../../../hooks/useAuthedAttachmentSrc', () => ({
   useAuthedAttachmentSrc: () => () => null,
 }));
 
+// The composer inside the panel (RichChatSurface) wants the signed-in identity,
+// the people directory for @mentions and the upload transport. None of them
+// are what these tests are about.
+vi.mock('../../../contexts/IdentityContext', () => ({
+  useIdentityContext: () => ({
+    userId: 'u-ada', displayName: 'Ada', userEmail: null, idToken: 'tok', onSignOut: vi.fn(),
+  }),
+}));
+vi.mock('../../../hooks/usePeopleDirectory', () => ({
+  usePeopleDirectory: () => [],
+}));
+vi.mock('@connorhoehn/realtime-modules/client', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  useFileUpload: () => ({
+    upload: vi.fn(), transfers: [], cancelTransfer: vi.fn(), removeCompleted: vi.fn(),
+  }),
+}));
+
+// The composer is a Tiptap surface (RichChatSurface) — a contenteditable, not
+// an <input>. Its own behaviour is the surface's business; what THIS panel is
+// responsible for is the contract it hands the surface: the send seam and
+// whether it is disabled. The stub exposes exactly that.
+vi.mock('../../social/RichChatSurface', () => ({
+  RichChatSurface: (p: { onSend: (t: string) => void; disabled?: boolean; 'data-testid'?: string }) => (
+    <div data-testid={p['data-testid'] ?? 'rich-chat-surface'} data-disabled={p.disabled ? 'true' : 'false'}>
+      <input data-testid="composer-stub-input" disabled={p.disabled} />
+      <button type="button" data-testid="composer-stub-send" onClick={(e) => p.onSend(((e.currentTarget.previousSibling as HTMLInputElement).value))}>Send</button>
+    </div>
+  ),
+}));
+
+// Opening a document or a run from the thread is in-app navigation.
+const navigateSpy = vi.fn();
+vi.mock('../../../hooks/useNavigateOptional', () => ({
+  useNavigateOptional: () => navigateSpy,
+}));
+
 const base = {
   sendMessage: vi.fn(),
   onMessage: vi.fn(() => () => {}),
@@ -64,11 +101,7 @@ describe('DocumentChatPanel', () => {
     // shared into this very conversation appeared as a picture of a document
     // with no way to reach it, while the identical card in MessagesPage had
     // the button. Verified in the browser before this test existed.
-    const open = vi.fn();
-    const spy = vi.spyOn(window, 'open').mockImplementation(((...a: unknown[]) => {
-      open(...a);
-      return null;
-    }) as typeof window.open);
+    navigateSpy.mockClear();
 
     h.messages = [{
       id: 'm-1',
@@ -84,10 +117,9 @@ describe('DocumentChatPanel', () => {
     const card = screen.getByTestId('document-activity-card');
     expect(card.getAttribute('data-document-id')).toBe('doc-9');
     fireEvent.click(screen.getByRole('button', { name: /open/i }));
-    // A new tab: the document is a place you go into, and replacing the page
-    // you are reading it beside is how you lose the thread AND the reply.
-    expect(open).toHaveBeenCalledWith('/documents/doc-9', '_blank', 'noopener');
-    spy.mockRestore();
+    // In-app: the document opens in the SPA, the same way the Messages page
+    // opens one — no full page load, the socket and the thread survive.
+    expect(navigateSpy).toHaveBeenCalledWith('/documents/doc-9');
   });
 
   it('stays quiet about the home room when the page passes no notice', () => {
@@ -152,11 +184,11 @@ describe('DocumentChatPanel', () => {
 
     expect(screen.getByText('does the canvas ship this week?')).toBeTruthy();
 
-    const input = screen.getByPlaceholderText('Type a message...');
+    const input = screen.getByTestId('composer-stub-input');
     fireEvent.change(input, { target: { value: 'thursday' } });
-    fireEvent.click(screen.getByText('Send'));
+    fireEvent.click(screen.getByTestId('composer-stub-send'));
 
-    expect(h.send).toHaveBeenCalledWith('thursday');
+    expect(h.send).toHaveBeenCalledWith('thursday', undefined);
   });
 
   it('disables the composer rather than hiding it when the socket is down', () => {
@@ -169,10 +201,9 @@ describe('DocumentChatPanel', () => {
       />,
     );
 
-    // Present, disabled, and saying why — a composer that vanished would read
-    // as the room having gone away.
-    const input = screen.getByPlaceholderText('Not connected') as HTMLInputElement;
-    expect(input.disabled).toBe(true);
+    // Present and disabled — a composer that vanished would read as the room
+    // having gone away. The surface owns the "why" copy; the panel owns the flag.
+    expect(screen.getByTestId('document-chat-composer').getAttribute('data-disabled')).toBe('true');
   });
 });
 

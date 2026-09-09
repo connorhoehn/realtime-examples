@@ -75,6 +75,24 @@ vi.mock('../../../hooks/useAuthedAttachmentSrc', () => ({
   useAuthedAttachmentSrc: () => () => null,
 }));
 
+// The composer inside the panel (RichChatSurface) wants the signed-in identity,
+// the people directory for @mentions and the upload transport. None of them
+// are what these tests are about.
+vi.mock('../../../contexts/IdentityContext', () => ({
+  useIdentityContext: () => ({
+    userId: 'u-ada', displayName: 'Ada', userEmail: null, idToken: 'tok', onSignOut: vi.fn(),
+  }),
+}));
+vi.mock('../../../hooks/usePeopleDirectory', () => ({
+  usePeopleDirectory: () => [],
+}));
+vi.mock('@connorhoehn/realtime-modules/client', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  useFileUpload: () => ({
+    upload: vi.fn(), transfers: [], cancelTransfer: vi.fn(), removeCompleted: vi.fn(),
+  }),
+}));
+
 vi.mock('../../../hooks/useDocumentLifecycle', () => ({
   useDocumentLifecycle: (): UseDocumentLifecycleReturn => ({
     lifecycle: null, status: 'draft', availableActions: [], can: () => false,
