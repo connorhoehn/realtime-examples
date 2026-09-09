@@ -36,6 +36,8 @@ function emit() {
 }
 
 /** Which canvas surface the creator asked for. */
+import type { DocModel } from 'distributed-core/applications/document';
+
 export type SeedShape = 'page' | 'diagram';
 
 export interface CanvasSeed {
@@ -54,6 +56,13 @@ export interface CanvasSeed {
    * Absent means a blank page, which is what a page has always been.
    */
   documentTypeId?: string;
+  /**
+   * A body to open with, already shaped. Set by the transform flow: the new
+   * page IS the transformed document, so it opens as one rather than as the
+   * type's empty field list. Wins over `documentTypeId` for the body; the type
+   * still names the row.
+   */
+  model?: DocModel;
 }
 
 /** Marks a freshly created document as one the user asked to be a canvas. */
@@ -61,9 +70,10 @@ export function enqueueCanvasSeed(
   doc: DocumentInfo,
   shape: SeedShape = 'page',
   documentTypeId?: string,
+  model?: DocModel,
 ): void {
   if (queue.some((s) => s.doc.id === doc.id)) return;
-  queue = [...queue, { doc, shape, ...(documentTypeId ? { documentTypeId } : {}) }];
+  queue = [...queue, { doc, shape, ...(documentTypeId ? { documentTypeId } : {}), ...(model ? { model } : {}) }];
   emit();
 }
 

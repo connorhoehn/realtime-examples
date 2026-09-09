@@ -9,6 +9,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import type { ConnectionState, GatewayMessage } from '../types/gateway';
 import { enqueueCanvasSeed } from '../components/doc-editor/migration/canvasSeedQueue';
+import type { DocModel } from 'distributed-core/applications/document';
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -75,6 +76,8 @@ export interface CreateDocumentMeta {
   documentTypeId?: string;
   /** Defaults to `sections` for callers that predate the choice. */
   shape?: DocumentShape;
+  /** A ready-made body for a `page` — the transform flow's output. */
+  seedModel?: DocModel;
   /**
    * Bind the new document to a conversation. Set by surfaces that create a
    * document FROM a thread; absent everywhere else, because a document made
@@ -162,7 +165,7 @@ export function useDocuments(options: UseDocumentsOptions): UseDocumentsReturn {
    * and the New Document modal only lets one create be in flight at a time.
    */
   const pendingPageTitlesRef = useRef<
-    Array<{ title: string; shape: 'page' | 'diagram'; documentTypeId?: string }>
+    Array<{ title: string; shape: 'page' | 'diagram'; documentTypeId?: string; seedModel?: DocModel }>
   >([]);
   /**
    * Titles this tab asked to create, ANY shape.
@@ -220,7 +223,7 @@ export function useDocuments(options: UseDocumentsOptions): UseDocumentsReturn {
           const idx = pendingPageTitlesRef.current.findIndex((p) => p.title === doc.title);
           if (idx !== -1) {
             const [pending] = pendingPageTitlesRef.current.splice(idx, 1);
-            enqueueCanvasSeed(doc, pending!.shape, pending!.documentTypeId);
+            enqueueCanvasSeed(doc, pending!.shape, pending!.documentTypeId, pending!.seedModel);
           }
           // Then hand it to whoever asked to be told. AFTER the seed is queued,
           // so a canvas document is already on its way to having a
@@ -318,7 +321,7 @@ export function useDocuments(options: UseDocumentsOptions): UseDocumentsReturn {
   // ---- Actions --------------------------------------------------------------
 
   const createDocument = useCallback((meta: CreateDocumentMeta) => {
-    const { shape, ...wire } = meta;
+    const { shape, seedModel: _seedModel, ...wire } = meta;
     const title = wire.title.trim();
     // Stripped rather than forwarded: the shape is not document metadata and
     // the server has no idea what to do with it. It is applied to the
@@ -333,6 +336,7 @@ export function useDocuments(options: UseDocumentsOptions): UseDocumentsReturn {
         title,
         shape,
         ...(shape === 'page' && meta.documentTypeId ? { documentTypeId: meta.documentTypeId } : {}),
+        ...(shape === 'page' && meta.seedModel ? { seedModel: meta.seedModel } : {}),
       });
     }
     pendingOpenTitlesRef.current.push(title);

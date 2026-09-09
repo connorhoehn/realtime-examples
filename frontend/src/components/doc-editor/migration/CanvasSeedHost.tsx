@@ -97,7 +97,7 @@ function CanvasSeeder({ seed, schema, type }: CanvasSeederProps) {
     // A type with no fields has no body to contribute; treating it as "wants a
     // body" would hold the seed open waiting for a schema in order to write an
     // empty document.
-    const wantsBody = !!type && type.fields.length > 0;
+    const wantsBody = !!seed.model || (!!type && type.fields.length > 0);
 
     // Idempotent: a reconnect that re-fires `synced`, or a second host, must
     // not write twice. (The writes are last-write-wins anyway, but not writing
@@ -146,12 +146,14 @@ function CanvasSeeder({ seed, schema, type }: CanvasSeederProps) {
       // as a single update. `materialize` sets `schemaVersion` itself, which is
       // the same value written a few lines up — idempotent, not a conflict.
       if (wantsBody && schema && body.length === 0) {
-        materialize(schema, buildDocumentTypeCanvasModel(doc.title, type).doc);
+        // A transformed document arrives with its body; a kick-started one gets
+        // the type's field list.
+        materialize(schema, seed.model ?? buildDocumentTypeCanvasModel(doc.title, type!).doc);
       }
     });
 
     completeCanvasSeed(doc.id);
-  }, [synced, ydoc, doc, shape, schema, type, materialize]);
+  }, [synced, ydoc, doc, shape, schema, type, seed.model, materialize]);
 
   // A document that never syncs must not pin this component (and its WebSocket
   // subscription) open for the rest of the session. Dropping it means the
@@ -206,6 +208,7 @@ export default function CanvasSeedHost() {
    * schema, and that is the overwhelming majority of creates.
    */
   const needsSchema = seeds.some((s) => {
+    if (s.model) return true;
     const type = s.documentTypeId ? types.get(s.documentTypeId) : undefined;
     return !!type && type.fields.length > 0;
   });

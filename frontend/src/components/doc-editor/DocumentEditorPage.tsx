@@ -52,7 +52,9 @@ import { useMyMentionsAndTasks } from '../../hooks/useMyMentionsAndTasks';
 import { useVideoSessions } from '../../hooks/useVideoSessions';
 import { useDocumentLifecycle } from '../../hooks/useDocumentLifecycle';
 import type { DocumentLifecycleStatus, LifecycleAction } from '../../hooks/useDocumentLifecycle';
-import { useDocumentActions } from './useDocumentActions';
+import { useDocumentActions, canvasFragmentToMarkdown } from './useDocumentActions';
+import { useDocumentTransform } from '../../hooks/useDocumentTransform';
+import { useDocumentsDomainOptional } from '../../providers/DocumentsDomainProvider';
 import { reportFocusedSection } from '../../lib/captureContext';
 import { useSidebarPanels } from './useSidebarPanels';
 import DocumentHeader from './DocumentHeader';
@@ -1568,6 +1570,51 @@ export default function DocumentEditorPage({
   // you looking away, so say it there too.
   const { toast } = useToastOptional() ?? {};
 
+  // ------ Transform across types ---------------------------------------------
+  //
+  // The premise the document system rests on: a type is a SHAPE a light model
+  // can move content between, not a schema authored field by field. So every
+  // canvas page offers "Transform to <type>" for every other known type. The
+  // page's markdown goes out, the target's shape comes back, and a NEW page
+  // opens with it — the original is never touched, which is what makes this
+  // safe to put on every document.
+  const documentsDomain = useDocumentsDomainOptional();
+  const transformer = useDocumentTransform(idToken);
+  const transformItems = useMemo(() => {
+    if (!isCanvas || !documentsDomain || !ydoc) return [];
+    const currentType = (meta?.documentType as string | undefined) ?? documentType ?? '';
+    return loadTypes()
+      .filter((t) => t.name !== currentType)
+      .map((t) => ({
+        id: `transform-${t.id}`,
+        label: `Transform to ${t.name}`,
+        onSelect: () => {
+          const markdown = canvasFragmentToMarkdown(ydoc.getXmlFragment(CANVAS_BODY_KEY));
+          if (!markdown.trim()) {
+            toast?.('Nothing to transform yet — the page is empty.', { type: 'info' });
+            return;
+          }
+          toast?.(`Transforming into ${t.name}…`, { type: 'info' });
+          void transformer
+            .transform({ markdown, ...(currentType ? { sourceType: currentType } : {}), target: t })
+            .then((model) => {
+              documentsDomain.createDocument({
+                title: `${(meta?.title as string | undefined)?.trim() || 'Untitled'} — ${t.name}`,
+                type: t.name,
+                icon: t.icon,
+                documentTypeId: t.id,
+                shape: 'page',
+                seedModel: model,
+              });
+              toast?.(`Opened as ${t.name}. The original is unchanged.`, { type: 'success' });
+            })
+            .catch((err: unknown) => {
+              toast?.(err instanceof Error ? err.message : 'Transform failed', { type: 'error' });
+            });
+        },
+      }));
+  }, [isCanvas, documentsDomain, ydoc, meta?.documentType, meta?.title, documentType, transformer, toast]);
+
   // Pictures on the page. The channel is the document's own, so a transfer is
   // announced to the people who have this page open and to nobody else.
   const { uploadImage, uploadFile } = useDocumentImageUpload(documentId, displayName);
@@ -1921,6 +1968,9 @@ export default function DocumentEditorPage({
           ...(insertAttachment
             ? [{ id: 'insert-attachment', label: 'Insert attachment', onSelect: insertAttachment }]
             : []),
+          // One row per other known type. A type is a shape a light model moves
+          // content between; this is where that stops being a slogan.
+          ...transformItems,
         ]}
         // Only a legacy document has anything to offer here; on a canvas the
         // slot would be an empty div costing a gap in the action row.
