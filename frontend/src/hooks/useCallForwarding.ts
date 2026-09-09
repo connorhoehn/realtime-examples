@@ -22,7 +22,7 @@ export function forwardingLabel(f: CallForwarding | undefined, nameOf: (id: stri
   return f.toUserId ? `Forwarding to ${nameOf(f.toUserId)}` : 'Forwarding';
 }
 
-export function useCallForwarding(idToken: string | null, userId: string | null): { forwarding: CallForwarding; loading: boolean; setForwarding: (next: CallForwarding) => Promise<void>; error: string | null } {
+export function useCallForwarding(idToken: string | null, userId: string | null, displayName?: string | null): { forwarding: CallForwarding; loading: boolean; setForwarding: (next: CallForwarding) => Promise<void>; error: string | null } {
   const [forwarding, setState] = useState<CallForwarding>(OFF);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -46,7 +46,14 @@ export function useCallForwarding(idToken: string | null, userId: string | null)
   const setForwarding = useCallback(async (next: CallForwarding) => {
     if (!idToken) throw new Error('Not signed in.');
     setError(null);
-    const res = await fetch(`${PLATFORM_API_URL}/api/profiles`, { method: 'PUT', headers: headers(idToken), body: JSON.stringify({ callForwarding: next }) });
+    const put = () => fetch(`${PLATFORM_API_URL}/api/profiles`, { method: 'PUT', headers: headers(idToken), body: JSON.stringify({ callForwarding: next }) });
+    let res = await put();
+    if (res.status === 404) {
+      // A rule needs a profile row to live on, and a person who never opened
+      // their profile has none. Make the row, then save the rule.
+      await fetch(`${PLATFORM_API_URL}/api/profiles`, { method: 'POST', headers: headers(idToken), body: JSON.stringify({ displayName: (displayName || userId || 'Someone').slice(0, 50), visibility: 'public' }) });
+      res = await put();
+    }
     if (!res.ok) {
       const body = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
       const msg = body.error || body.message || `Could not update forwarding (${res.status})`;
@@ -54,7 +61,7 @@ export function useCallForwarding(idToken: string | null, userId: string | null)
       throw new Error(msg);
     }
     setState(next);
-  }, [idToken]);
+  }, [idToken, userId, displayName]);
 
   return { forwarding, loading, setForwarding, error };
 }

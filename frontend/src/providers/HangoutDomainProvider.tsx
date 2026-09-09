@@ -244,7 +244,7 @@ export function HangoutDomainProvider({ children }: { children: ReactNode }) {
   // Every call frame this client sees goes to the call log — see the hook for
   // why one listener here is enough and how a MISSED call is derived.
   useCallLogReporter({ onMessage, idToken, userId });
-  const { forwarding: callForwarding, setForwarding: setCallForwarding } = useCallForwarding(idToken, userId);
+  const { forwarding: callForwarding, setForwarding: setCallForwarding } = useCallForwarding(idToken, userId, myDisplayName);
   const { toast } = useToast();
 
   const [hangout, setHangout] = useState<HangoutState>({
