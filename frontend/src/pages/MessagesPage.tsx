@@ -26,6 +26,8 @@ import { useLocation, useNavigate, useParams, useSearchParams } from 'react-rout
 import type { DragEvent } from 'react';
 import { VideoDockSlot } from '@connorhoehn/ui-components/doc-editor';
 import { CALL_DOCK_DRAG_TYPE } from '@connorhoehn/ui-components/video';
+import { requestAgentEdit, useAgentRunStatus } from '../hooks/useAgentRunStatus';
+import { useToast } from '../components/shared/ToastProvider';
 import {
   ChatPanel, ConversationRail, QuoteBlock, type ConversationItem,
 } from '@connorhoehn/ui-components';
@@ -229,6 +231,7 @@ export function MessagesPage() {
   const { conversations, error: conversationsError, refresh } = useConversations(identity.idToken);
   const { notifications, markAsRead } = useSharedNotifications();
   const navigate = useNavigate();
+  const { toast } = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const [activeChannel, setActiveChannel] = useState<string | null>(null);
@@ -1214,13 +1217,49 @@ export function MessagesPage() {
   );
 
   const sendAndRefresh = useCallback((content: string, extra?: Record<string, unknown>) => {
+    // "/doc <instruction>" with a document open beside the chat is not a
+    // message to the room: it is a command to the document, carried out by a
+    // pipeline run. The command still lands in the thread — as a card that
+    // shows the run moving — so everyone here can see what was asked and
+    // what happened, the way they would a shared document or a call.
+    const command = /^\/(doc|edit)\s+(.+)$/is.exec(content.trim());
+    if (command) {
+      const instruction = command[2]!.trim();
+      if (!sideDocumentId) {
+        toast('Open a document beside the chat first — /doc edits the document you are looking at.', { type: 'info', durationMs: 6000 });
+        return;
+      }
+      if (!identity.idToken) { toast('Not signed in.', { type: 'error' }); return; }
+      void requestAgentEdit(identity.idToken, { documentId: sideDocumentId, instruction, chatChannel: activeChannel ?? undefined, requestedByName: identity.displayName })
+        .then((run) => {
+          chat.send(`/doc ${instruction}`, {
+            ...(extra ?? {}),
+            kind: 'agent-run', runId: run.runId, pipelineId: run.pipelineId, documentId: run.documentId,
+            instruction, agentName: run.agent.displayName, agentUserId: run.agent.userId,
+          });
+          window.setTimeout(refresh, 800);
+        })
+        .catch((err: unknown) => toast(err instanceof Error ? err.message : 'Could not start the edit', { type: 'error' }));
+      setReplyTo(null);
+      return;
+    }
     // The quote rides `metadata.replyTo`, which DdbChatStore persists and
     // replays verbatim — so a reply keeps its context through history and a
     // reload, with no second store to reconcile.
     chat.send(content, replyTo ? { ...(extra ?? {}), replyTo } : extra);
     setReplyTo(null);
     window.setTimeout(refresh, 800);
-  }, [chat, refresh, replyTo]);
+  }, [chat, refresh, replyTo, sideDocumentId, identity.idToken, identity.displayName, activeChannel, toast]);
+
+  // The runs the thread mentions, so their cards can move.
+  const agentRuns = useMemo(
+    () => chat.messages
+      .map((m) => m.metadata as Record<string, unknown> | undefined)
+      .filter((md): md is Record<string, unknown> => !!md && md.kind === 'agent-run' && typeof md.runId === 'string')
+      .map((md) => ({ runId: md.runId as string, pipelineId: typeof md.pipelineId === 'string' ? md.pipelineId : 'document-agent-edit' })),
+    [chat.messages],
+  );
+  const agentRunStatus = useAgentRunStatus(agentRuns, identity.idToken);
 
   // ── Going live on purpose (prototype, off by default) ────────────────────
   //
@@ -1820,6 +1859,8 @@ export function MessagesPage() {
                 >
                   <ChatPanel
                     fill
+                    agentRunStatus={agentRunStatus}
+                    onOpenRun={(runId) => navigate(`/pipelines/runs/${encodeURIComponent(runId)}`)}
                     // ChannelHeader already names the conversation; the panel's
                     // own "Chat (n)" heading would be the second title on the
                     // same pane.
