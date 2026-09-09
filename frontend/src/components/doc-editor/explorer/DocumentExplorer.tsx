@@ -208,14 +208,17 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents }
   }, [setFullBleed]);
 
   const documentId = selectedDocumentId(location.pathname, params);
+  // The Notices row IS the inbox on its notices lane, so the URL that lane
+  // writes is what tells the two rows apart.
+  const onNoticesLane = new URLSearchParams(location.search).get('lane') === 'notices';
   const activeView =
     location.pathname === '/documents/inbox'
-      ? VIEW_INBOX
-      : location.pathname === '/documents' && location.search.includes('view=notices')
+      ? onNoticesLane
         ? VIEW_NOTICES
-        : location.pathname === '/documents'
-          ? VIEW_ALL
-          : null;
+        : VIEW_INBOX
+      : location.pathname === '/documents'
+        ? VIEW_ALL
+        : null;
 
   const tree = useMemo(() => documentTreeNodes(documents, presence), [documents, presence]);
   const views = useMemo(() => viewNodes(counts, documents.length), [counts, documents.length]);
