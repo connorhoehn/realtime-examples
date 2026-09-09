@@ -168,7 +168,9 @@ function lookupStepName(
   if (!nodeId) return 'step';
   const node = definition?.nodes.find((n) => n.id === nodeId);
   if (!node) return nodeId;
-  if (node.data.type === 'condition' && node.data.label) return node.data.label;
+  // Any node may carry a human label (platform-owned pipelines do); the type is the fallback.
+  const label = (node.data as { label?: unknown }).label;
+  if (typeof label === 'string' && label) return label;
   return node.type.charAt(0).toUpperCase() + node.type.slice(1);
 }
 

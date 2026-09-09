@@ -12,9 +12,21 @@ import type { GatewayMessage } from '../types/gateway';
 import { PLATFORM_API_URL } from '../utils/platformApi';
 
 const STEP_LABELS: Record<string, string> = {
+  // document-agent-edit
   read: 'Reading the document',
   plan: 'Planning the edit',
   apply: 'Applying as a collaborator',
+  // recording-finalize
+  resolve: 'Finding the call',
+  persist: 'Saving the recording',
+  'await-compose': 'Waiting for the composed file',
+  announce: 'Posting to the conversation',
+  'start-transcription': 'Starting transcription',
+  // call-transcription
+  transcribe: 'Transcribing the audio',
+  'merge-reactions': 'Merging reactions',
+  store: 'Storing the transcript',
+  publish: 'Publishing the transcript',
 };
 
 export interface AgentRunRef { runId: string; pipelineId: string }
@@ -70,7 +82,7 @@ export function useAgentRunStatus(runs: readonly AgentRunRef[], idToken: string 
           case 'pipeline.run.started': return { ...prev, [runId]: { phase: 'running' } };
           case 'pipeline.step.started': return { ...prev, [runId]: { phase: 'running', stepLabel: STEP_LABELS[String(p.stepId)] ?? String(p.stepId) } };
           case 'pipeline.step.completed':
-            if (p.stepId === 'apply') return { ...prev, [runId]: { phase: 'running', stepLabel: 'Finishing', detail: detailFor(p.output) } };
+            if (p.stepId === 'apply' || p.stepId === 'publish' || p.stepId === 'announce') return { ...prev, [runId]: { phase: 'running', stepLabel: 'Finishing', detail: detailFor(p.output) } };
             return prev;
           case 'pipeline.run.completed': return { ...prev, [runId]: { phase: 'completed', detail: cur?.detail ?? detailFor(p.output) ?? 'Document updated' } };
           case 'pipeline.run.failed':

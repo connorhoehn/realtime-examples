@@ -81,6 +81,8 @@ function lookupNodeName(
   if (node.data.type === 'condition' && (node.data as { label?: string }).label) {
     return (node.data as { label: string }).label;
   }
+  const label = (node.data as { label?: unknown }).label;
+  if (typeof label === 'string' && label) return label;
   return node.type.charAt(0).toUpperCase() + node.type.slice(1);
 }
 

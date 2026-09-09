@@ -59,6 +59,8 @@ function shortLabel(node: PipelineNode): string {
   if (node.data.type === 'llm') return node.data.model;
   if (node.data.type === 'action') return node.data.actionType;
   if (node.data.type === 'trigger') return node.data.triggerType;
+  const label = (node.data as { label?: unknown }).label;
+  if (typeof label === 'string' && label) return label;
   return node.type.charAt(0).toUpperCase() + node.type.slice(1);
 }
 
