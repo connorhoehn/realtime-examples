@@ -45,12 +45,28 @@ export async function requestAgentEdit(idToken: string, input: { documentId: str
   return (await res.json()) as { runId: string; pipelineId: string; documentId: string; agent: { userId: string; displayName: string } };
 }
 
-function detailFor(output: unknown): string | undefined {
-  const o = (output ?? {}) as Record<string, unknown>;
-  const apply = ((o.steps as Record<string, unknown> | undefined)?.apply ?? o) as Record<string, unknown>;
+/**
+ * The one line a finished card shows. `outputs` is keyed by node id (the run's
+ * final context carries them under `steps`; the snapshot path builds the same
+ * map). Recording and transcription runs finish on their publish step; the
+ * document runs on their apply step.
+ */
+function detailFor(outputs: Record<string, unknown> | undefined): string | undefined {
+  const o = outputs ?? {};
+  const step = (id: string) => (o[id] ?? {}) as Record<string, unknown>;
+  const publish = step('publish');
+  if (typeof publish.words === 'number') return publish.words > 0 ? `Transcript ready — ${publish.words} word${publish.words === 1 ? '' : 's'}${publish.appended ? ', added to the document' : ''}` : 'No speech was found';
+  const announce = step('announce');
+  if (typeof announce.posted === 'boolean') return 'Recording ready';
+  const apply = step('apply');
   if (typeof apply.title === 'string') return `Renamed to “${apply.title}”`;
   if (typeof apply.applied === 'number') return apply.applied > 0 ? `${apply.applied} change${apply.applied === 1 ? '' : 's'} applied` : (typeof apply.reason === 'string' ? apply.reason : 'No changes were needed');
   return undefined;
+}
+
+function outputsOfContext(output: unknown): Record<string, unknown> | undefined {
+  const o = (output ?? {}) as Record<string, unknown>;
+  return (o.steps as Record<string, unknown> | undefined) ?? o;
 }
 
 export function useAgentRunStatus(runs: readonly AgentRunRef[], idToken: string | null): (runId: string) => AgentRunStatus | undefined {
@@ -82,9 +98,9 @@ export function useAgentRunStatus(runs: readonly AgentRunRef[], idToken: string 
           case 'pipeline.run.started': return { ...prev, [runId]: { phase: 'running' } };
           case 'pipeline.step.started': return { ...prev, [runId]: { phase: 'running', stepLabel: STEP_LABELS[String(p.stepId)] ?? String(p.stepId) } };
           case 'pipeline.step.completed':
-            if (p.stepId === 'apply' || p.stepId === 'publish' || p.stepId === 'announce') return { ...prev, [runId]: { phase: 'running', stepLabel: 'Finishing', detail: detailFor(p.output) } };
+            if (p.stepId === 'apply' || p.stepId === 'publish' || p.stepId === 'announce') return { ...prev, [runId]: { phase: 'running', stepLabel: 'Finishing', detail: detailFor({ [String(p.stepId)]: p.output }) } };
             return prev;
-          case 'pipeline.run.completed': return { ...prev, [runId]: { phase: 'completed', detail: cur?.detail ?? detailFor(p.output) ?? 'Document updated' } };
+          case 'pipeline.run.completed': return { ...prev, [runId]: { phase: 'completed', detail: cur?.detail ?? detailFor(outputsOfContext(p.output)) ?? 'Done' } };
           case 'pipeline.run.failed':
           case 'pipeline.step.failed': return { ...prev, [runId]: { phase: 'failed', detail: typeof p.error === 'string' ? p.error : 'The run failed' } };
           default: return prev;
@@ -113,10 +129,10 @@ export function useAgentRunStatus(runs: readonly AgentRunRef[], idToken: string 
           const status = String(snap.status ?? '');
           // The snapshot keys steps by node id; older shapes carried an array.
           const stepList: Step[] = Array.isArray(snap.steps) ? snap.steps : Object.entries(snap.steps ?? {}).map(([id, st]) => ({ stepId: id, ...st }));
-          const apply = stepList.find((s) => (s.stepId ?? s.nodeId) === 'apply');
+          const outputs = Object.fromEntries(stepList.map((s) => [s.stepId ?? s.nodeId ?? '', s.output]));
           setStatuses((prev) => {
             if (prev[r.runId]?.phase === 'completed' || prev[r.runId]?.phase === 'failed') return prev;
-            if (status === 'completed') return { ...prev, [r.runId]: { phase: 'completed', detail: detailFor(apply?.output) ?? 'Document updated' } };
+            if (status === 'completed') return { ...prev, [r.runId]: { phase: 'completed', detail: detailFor(outputs) ?? 'Done' } };
             if (status === 'failed' || status === 'cancelled') return { ...prev, [r.runId]: { phase: 'failed', detail: typeof snap.error === 'string' ? snap.error : snap.error?.message ?? 'The run failed' } };
             if (status === 'running') {
               // The run store knows which step is in flight — narrate it.
