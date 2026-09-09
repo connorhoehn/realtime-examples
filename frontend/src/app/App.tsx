@@ -575,6 +575,17 @@ function GatewayDemo({
               } />
               {/* The open conversation is in the path, so a chat is a place you
                   can link to and come back to — not state a click left behind. */}
+              <Route path="/social/chat/dm/:peers" element={
+                <ErrorBoundary name="Messages">
+                  <MessagesPage />
+                </ErrorBoundary>
+              } />
+              <Route path="/social/chat/c/*" element={
+                <ErrorBoundary name="Messages">
+                  <MessagesPage />
+                </ErrorBoundary>
+              } />
+              {/* Older links carried the raw channel id; still honoured. */}
               <Route path="/social/chat/:conversation" element={
                 <ErrorBoundary name="Messages">
                   <MessagesPage />

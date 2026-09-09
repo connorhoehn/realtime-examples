@@ -18,6 +18,7 @@ import {
   CallWidget,
   ExpandableCallWidget,
   EmbeddedCallPanel,
+  CallNoticePill,
   HangoutLayout,
   MediaControlsBar,
   SparklesIcon,
@@ -2184,34 +2185,17 @@ function HangoutSessionBody({
                 media has quietly stopped, which is a different thing to say
                 and a different thing to do about it. Gated on phase 'live'
                 so it never stacks on top of those two. */}
-            {mediaStalled && phase === 'live' && (
-              <div
-                data-testid="hangout-stalled-banner-wrap"
-                className="pointer-events-auto absolute left-1/2 top-3 z-30 -translate-x-1/2"
-                style={{ width: 'min(380px, calc(100vw - 2rem))' }}
-              >
-                <Banner
-                  variant="warning"
-                  title="Your media stopped"
-                  data-testid="hangout-stalled-banner"
-                >
-                  <div>
-                    Nobody can see or hear you right now. If this does not clear
-                    on its own, rejoin.
-                  </div>
-                  <div className="mt-3 flex gap-2">
-                    <Button
-                      variant="primary"
-                      size="sm"
-                      onClick={() => onRejoin?.()}
-                      data-testid="hangout-stalled-rejoin"
-                    >
-                      Rejoin
-                    </Button>
-                  </div>
-                </Banner>
-              </div>
-            )}
+            <CallNoticePill
+              show={mediaStalled && phase === 'live'}
+              tone="warning"
+              message="Your media stopped — nobody can see or hear you"
+              data-testid="hangout-stalled-banner"
+              actions={
+                <Button variant="primary" size="sm" onClick={() => onRejoin?.()} data-testid="hangout-stalled-rejoin">
+                  Rejoin
+                </Button>
+              }
+            />
             {/* Terminal failure banner — `connectionState === 'failed'` means
                 the publisher retry budget is exhausted. Before this banner,
                 a permanently-failed call sat in silence with no affordance:
@@ -2224,39 +2208,18 @@ function HangoutSessionBody({
                 See hub#1239. Companion ui-components <CallFailedBanner>
                 composite handed off to ui-components for a later adoption
                 pass (handoff #431). */}
-            {phase === 'failed' && (
-              <div
-                data-testid="hangout-failed-banner-wrap"
-                className="pointer-events-auto absolute left-1/2 top-3 z-30 -translate-x-1/2"
-                style={{ width: 'min(380px, calc(100vw - 2rem))' }}
-              >
-                <Banner
-                  variant="error"
-                  title="Call disconnected"
-                  data-testid="hangout-failed-banner"
-                >
-                  <div>Connection lost. Rejoin to continue, or leave the call.</div>
-                  <div className="mt-3 flex gap-2">
-                    <Button
-                      variant="primary"
-                      size="sm"
-                      onClick={() => onRejoin?.()}
-                      data-testid="hangout-failed-rejoin"
-                    >
-                      Rejoin
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => onEnd()}
-                      data-testid="hangout-failed-leave"
-                    >
-                      Leave
-                    </Button>
-                  </div>
-                </Banner>
-              </div>
-            )}
+            <CallNoticePill
+              show={phase === 'failed'}
+              tone="error"
+              message="Call disconnected"
+              data-testid="hangout-failed-banner"
+              actions={
+                <>
+                  <Button variant="primary" size="sm" onClick={() => onRejoin?.()} data-testid="hangout-failed-rejoin">Rejoin</Button>
+                  <Button variant="ghost" size="sm" onClick={() => onEnd()} data-testid="hangout-failed-leave">Leave</Button>
+                </>
+              }
+            />
             {/* REC pill — visible whenever LVS's RecordingManager reports
                 an active recording for this channel. State arrives via
                 LVS stage-WS `recording.state.changed` push (WSG-1);

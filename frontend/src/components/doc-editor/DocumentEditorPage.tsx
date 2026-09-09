@@ -2164,7 +2164,18 @@ export default function DocumentEditorPage({
             // context it would cover the host's chrome too. Docked here it
             // sits next to the text it is about, and closing it gives the
             // page its full width back.
-            gutterLead={
+            // Editing / Suggesting / Viewing is a choice about the toolbar's
+            // verbs, so it sits with them — right end of the bar, where every
+            // word processor puts it — rather than floating alone in the margin.
+            toolbarExtras={mode === 'editor' ? (
+              <SuggestionModeBar
+                viewMode={mode}
+                onViewModeChange={handleModeChange}
+                canEdit={!isFinalized}
+              />
+            ) : undefined}
+            // Beside a chat there is no margin column: the sheet takes the pane.
+            gutterLead={embedded ? undefined : (
               callCouldDockHere || showMyItems || showWorkItems || showVideoCall || mode === 'editor' ? (
                 <>
                   {callCouldDockHere && <DocumentCallAffordance />}
@@ -2197,13 +2208,6 @@ export default function DocumentEditorPage({
                       Suggesting / Viewing is a segmented choice, not a menu
                       item. In the gutter it sits directly above the proposals
                       it governs, which is where a reviewer is looking anyway. */}
-                  {mode === 'editor' && (
-                    <SuggestionModeBar
-                      viewMode={mode}
-                      onViewModeChange={handleModeChange}
-                      canEdit={!isFinalized}
-                    />
-                  )}
                   {/* Proposals from every section editor in one column. The
                       per-editor panel could only show one section's, so a
                       reviewer had to visit each section to discover a
@@ -2259,7 +2263,7 @@ export default function DocumentEditorPage({
                   )}
                 </>
               ) : undefined
-            }
+            )}
             showOutline={showOutline}
             // Wrapped, NOT passed as the setter itself.
             //

@@ -210,8 +210,10 @@ export interface CanvasDocumentPaneProps {
   uploadFile?: (file: File) => Promise<UploadedFile>;
   registerInsertAttachment?: (fn: (() => void) | null) => void;
   user: { name: string; color: string };
-  /** A document shown inside something else: no ruler, a compact toolbar. */
+  /** A document shown inside something else: no ruler, a compact toolbar, the sheet fitted to the pane. */
   compact?: boolean;
+  /** Host controls that belong on the toolbar's right side — the Editing / Suggesting / Viewing choice. */
+  toolbarExtras?: React.ReactNode;
   /** False makes the page REALLY read-only — no toolbar, no typing. */
   editable: boolean;
   /** May this reader comment even when they may not type? Defaults to `editable`. */
@@ -306,6 +308,7 @@ export default function CanvasDocumentPane({
   provider,
   user,
   compact = false,
+  toolbarExtras,
   editable,
   canComment,
   meta,
@@ -1058,6 +1061,7 @@ export default function CanvasDocumentPane({
   // formatting controls people use constantly.
   const toolbarActions = (
     <>
+      {toolbarExtras}
       <PresenceAvatars
         users={presenceUsers}
         size={24}
@@ -1095,6 +1099,7 @@ export default function CanvasDocumentPane({
       toolbarActions={toolbarActions}
       showRuler={!compact}
       showStatusBar={!compact}
+      zoomMode={compact ? 'fit' : 'remembered'}
       toolbarDensity={compact ? 'compact' : 'full'}
       gutterItems={gutterItems}
       gutterLead={gutterLead}

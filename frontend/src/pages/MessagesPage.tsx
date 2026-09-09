@@ -203,6 +203,22 @@ const GO_LIVE_TIMEOUT_MS = 20_000;
 /** How often the broadcaster re-asks whether their stream has come up yet. */
 const STREAM_POLL_MS = 5_000;
 
+/**
+ * Where a conversation lives in the address bar. A DM is the people in it
+ * (`/social/chat/dm/dev-bob`), a channel is its name (`/social/chat/c/general`);
+ * neither is a percent-encoded internal id. A hashed large group has no
+ * members to spell, so it keeps the raw channel under `/c/`.
+ */
+export function conversationPath(channel: string, me: string): string {
+  const seg = (v: string) => encodeURIComponent(v).replace(/%3A/gi, ':');
+  const members = dmChannelMembers(channel);
+  if (members) {
+    const peers = members.filter((m) => m !== me);
+    if (peers.length > 0) return `/social/chat/dm/${peers.map(seg).join(',')}`;
+  }
+  return `/social/chat/c/${seg(channel)}`;
+}
+
 /** The chat's dock target id — where the call lands when it is this conversation's call. */
 const CHAT_DOCK_ID = 'chat-canvas';
 
@@ -219,7 +235,7 @@ export function MessagesPage() {
   // The open conversation is part of the URL: /social/chat/<channel>. The
   // path is the source on arrival (a link, a reload, back/forward) and the
   // mirror afterwards, so the address bar always names what is on screen.
-  const { conversation: conversationParam } = useParams();
+  const { conversation: conversationParam, peers: peersParam, '*': channelSplat } = useParams();
   const location = useLocation();
   // Channels opened from a URL this session. Merged below with the ones this
   // user is actually in — on its own this would make the list depend on how
@@ -446,7 +462,7 @@ export function MessagesPage() {
   // entries; the search (`?doc=`) travels along untouched.
   useEffect(() => {
     if (!activeChannel) return;
-    const wanted = `/social/chat/${encodeURIComponent(activeChannel)}`;
+    const wanted = conversationPath(activeChannel, identity.userId);
     // `?dm=` / `?channel=` were the request; the path is now the answer, so
     // they do not travel along (the clear below would otherwise race this).
     const search = new URLSearchParams(location.search);
@@ -455,7 +471,7 @@ export function MessagesPage() {
     const searchStr = search.toString() ? `?${search}` : '';
     if (location.pathname === wanted && location.search === searchStr) return;
     navigate({ pathname: wanted, search: searchStr }, { replace: true });
-  }, [activeChannel, location.pathname, location.search, navigate]);
+  }, [activeChannel, identity.userId, location.pathname, location.search, navigate]);
 
   // ── Opening a conversation from outside this page ────────────────────
   //
@@ -472,8 +488,10 @@ export function MessagesPage() {
   // undone on the next render.
   const openedParamRef = useRef<string | null>(null);
   useEffect(() => {
-    const dm = searchParams.get('dm');
-    const named = searchParams.get('channel');
+    // The path forms (`/dm/<peers>`, `/c/<channel>`) are the same request as
+    // the query forms, spelled so a person can read them.
+    const dm = searchParams.get('dm') ?? (peersParam ? decodeURIComponent(peersParam) : null);
+    const named = searchParams.get('channel') ?? (channelSplat ? decodeURIComponent(channelSplat) : null);
     const wanted = dm ? `dm:${dm}` : named ? `ch:${named}` : null;
     if (!wanted || openedParamRef.current === wanted) return;
     openedParamRef.current = wanted;
@@ -512,7 +530,7 @@ export function MessagesPage() {
         handleSelect(channel);
       })
       .finally(clear);
-  }, [searchParams, setSearchParams, identity.userId, handleSelect]);
+  }, [searchParams, setSearchParams, identity.userId, handleSelect, peersParam, channelSplat]);
 
   // Clear on VIEW, not on select and not on unmount.
   //
