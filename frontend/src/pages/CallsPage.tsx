@@ -11,6 +11,7 @@
 // what marks missed calls as seen, which is what clears the nav bubble.
 
 import { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router';
 import {
   Button,
   Chip,
@@ -294,9 +295,9 @@ export function CallsPage() {
                   <TableTd><span className="tabular-nums text-text-secondary">{formatCallDuration(row.durationMs)}</span></TableTd>
                   <TableTd>
                     {rec ? (
-                      <a href={`/social/recordings/${encodeURIComponent(rec.recordingId)}`} className="text-info underline-offset-2 hover:underline" data-testid={`call-recording-${row.callId}`}>
+                      <Link to={`/social/recordings/${encodeURIComponent(rec.recordingId)}`} className="text-info underline-offset-2 hover:underline" data-testid={`call-recording-${row.callId}`}>
                         ● Recorded
-                      </a>
+                      </Link>
                     ) : (
                       <span className="text-text-tertiary">—</span>
                     )}

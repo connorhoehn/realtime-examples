@@ -22,7 +22,10 @@
 // joins data sources.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router';
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
+import type { DragEvent } from 'react';
+import { VideoDockSlot } from '@connorhoehn/ui-components/doc-editor';
+import { CALL_DOCK_DRAG_TYPE } from '@connorhoehn/ui-components/video';
 import {
   ChatPanel, ConversationRail, QuoteBlock, type ConversationItem,
 } from '@connorhoehn/ui-components';
@@ -200,6 +203,9 @@ const GO_LIVE_TIMEOUT_MS = 20_000;
 /** How often the broadcaster re-asks whether their stream has come up yet. */
 const STREAM_POLL_MS = 5_000;
 
+/** The chat's dock target id — where the call lands when it is this conversation's call. */
+const CHAT_DOCK_ID = 'chat-canvas';
+
 export function MessagesPage() {
   const identity = useIdentityContext();
   const gateway = useGateway();
@@ -210,6 +216,11 @@ export function MessagesPage() {
   const [searchParams, setSearchParams] = useSearchParams();
 
   const [activeChannel, setActiveChannel] = useState<string | null>(null);
+  // The open conversation is part of the URL: /social/chat/<channel>. The
+  // path is the source on arrival (a link, a reload, back/forward) and the
+  // mirror afterwards, so the address bar always names what is on screen.
+  const { conversation: conversationParam } = useParams();
+  const location = useLocation();
   // Channels opened from a URL this session. Merged below with the ones this
   // user is actually in — on its own this would make the list depend on how
   // you arrived, which is exactly the instability being fixed.
@@ -419,6 +430,26 @@ export function MessagesPage() {
     // pane, and the one you just clicked is the one you meant.
     setShelfView(null);
   }, []);
+
+  // Path → state. A named channel arriving by URL is one you have visited.
+  useEffect(() => {
+    if (!conversationParam) return;
+    const channel = decodeURIComponent(conversationParam);
+    if (channel === activeChannel) return;
+    if (!isDmChatChannel(channel)) setVisitedChannels((prev) => (prev.includes(channel) ? prev : [...prev, channel]));
+    handleSelect(channel);
+    // Only the path is a trigger; `activeChannel` is read to skip a no-op.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [conversationParam, handleSelect]);
+
+  // State → path. `replace`, so browsing conversations does not stack history
+  // entries; the search (`?doc=`) travels along untouched.
+  useEffect(() => {
+    if (!activeChannel) return;
+    const wanted = `/social/chat/${encodeURIComponent(activeChannel)}`;
+    if (location.pathname === wanted) return;
+    navigate({ pathname: wanted, search: location.search }, { replace: true });
+  }, [activeChannel, location.pathname, location.search, navigate]);
 
   // ── Opening a conversation from outside this page ────────────────────
   //
@@ -647,6 +678,65 @@ export function MessagesPage() {
   // Beside, not away. `?doc=<id>` is the whole state, so a link to a
   // conversation can carry the document it is about, and Back closes it.
   const sideDocumentId = searchParams.get('doc');
+
+  // ── The call, in the conversation it belongs to ─────────────────────
+  //
+  // When the call you are on is THIS conversation's call, it sits above the
+  // transcript as a block (EmbeddedCallPanel via the dock), so the people and
+  // the words are on one screen. It is a dock target like the document
+  // gutter: the same live widget re-parents here rather than a second
+  // render of the call. It steps aside when a document is open beside the
+  // chat — two panes and an embed is three things fighting for one column.
+  const { session: dockSession, registerDockTarget, activeDockId: dockActiveId, dockTo } = activeSession;
+  const dockedInChat = dockActiveId === CHAT_DOCK_ID;
+  const callIsThisConversation =
+    !!activeChannel
+    && channelForLobby(dockSession.lobbyName ?? null) === activeChannel
+    && dockSession.phase !== 'idle' && dockSession.phase !== 'ended';
+  const showChatCanvas = callIsThisConversation && !sideDocumentId;
+  const [chatDockHost] = useState<HTMLDivElement | null>(() => {
+    if (typeof document === 'undefined') return null;
+    const el = document.createElement('div');
+    el.style.width = '100%';
+    el.style.height = '100%';
+    return el;
+  });
+  useEffect(() => {
+    if (!chatDockHost || !showChatCanvas) return;
+    return registerDockTarget({ id: CHAT_DOCK_ID, label: 'This conversation', element: chatDockHost });
+  }, [registerDockTarget, chatDockHost, showChatCanvas]);
+  const [chatSlotBody, setChatSlotBody] = useState<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!chatDockHost) return;
+    if (chatSlotBody) chatSlotBody.appendChild(chatDockHost);
+    else chatDockHost.parentNode?.removeChild(chatDockHost);
+  }, [chatDockHost, chatSlotBody]);
+  useEffect(() => () => { chatDockHost?.parentNode?.removeChild(chatDockHost); }, [chatDockHost]);
+  // Arriving at the conversation of the call you are on brings the call in;
+  // leaving it (or opening a document beside it) lets the call float again.
+  useEffect(() => {
+    if (showChatCanvas && dockActiveId === null) dockTo(CHAT_DOCK_ID);
+    if (!showChatCanvas && dockedInChat) dockTo(null);
+  }, [showChatCanvas, dockActiveId, dockedInChat, dockTo]);
+  const handleChatDockDrop = useCallback((e: DragEvent<HTMLDivElement>) => {
+    if (!e.dataTransfer?.types?.includes(CALL_DOCK_DRAG_TYPE)) return;
+    dockTo(CHAT_DOCK_ID);
+  }, [dockTo]);
+  const chatCanvas = showChatCanvas ? (
+    <VideoDockSlot
+      docked={dockedInChat}
+      canAccept={dockSession.inCall}
+      dockId={CHAT_DOCK_ID}
+      label="Call"
+      hint="Drop the call here to chat alongside it"
+      undockLabel="Pop the call out"
+      onRequestUndock={() => dockTo(null)}
+      onDrop={handleChatDockDrop}
+      data-testid="chat-call-dock"
+    >
+      <div ref={setChatSlotBody} className="h-full w-full" />
+    </VideoDockSlot>
+  ) : null;
   const openDocument = useCallback((documentId: string) => {
     const next = new URLSearchParams(searchParams);
     next.set('doc', documentId);
@@ -1610,6 +1700,7 @@ export function MessagesPage() {
                   </div>
                 )}
                 <WrappedConversationSurface
+                  canvas={chatCanvas}
                   className="min-h-0 flex-1"
                   // The audience on the control that offers it. `null` renders no
                   // chip at all — "not measured" and "nobody watching" are

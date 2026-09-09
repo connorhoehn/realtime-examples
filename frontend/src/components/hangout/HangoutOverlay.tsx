@@ -17,6 +17,7 @@ import { useState, useMemo, useCallback, useEffect, useLayoutEffect, useRef } fr
 import {
   CallWidget,
   ExpandableCallWidget,
+  EmbeddedCallPanel,
   HangoutLayout,
   MediaControlsBar,
   SparklesIcon,
@@ -1660,6 +1661,9 @@ function HangoutSessionBody({
   // AutoplayGate/StreamVideo rebind to the same MediaStream objects
   // on remount — brief render flicker, no WebRTC renegotiation.
   const [widgetExpanded, setWidgetExpanded] = useState(false);
+  // Docked into a column the tiles must fill it; the floating pill's fixed
+  // filmstrip sizes are what clipped the docked call at its right edge.
+  const embedded = !!dockElement;
   const onExpandableModeChange = useCallback((m: CallWidgetMode) => {
     if (m === 'mini') setWidgetExpanded(false);
   }, []);
@@ -1712,9 +1716,9 @@ function HangoutSessionBody({
             activeSpeakerId={activeSpeakerId}
             spotlightContent={spotlightContent}
             spotlightContentLabel={spotlightSharerLabel}
-            fillParent={widgetExpanded}
-            pipWidth={widgetExpanded ? 128 : 96}
-            filmstripTileWidth={widgetExpanded ? 160 : 128}
+            fillParent={widgetExpanded || embedded}
+            pipWidth={widgetExpanded || embedded ? 128 : 96}
+            filmstripTileWidth={widgetExpanded || embedded ? 160 : 128}
           />
           )}
           <CallingStatusPill
@@ -1947,6 +1951,45 @@ function HangoutSessionBody({
   // When expanded, render ExpandableCallWidget — it owns its own chrome
   // (header w/ mode buttons + controls strip + drag/resize handles +
   // Fullscreen API). Bypass the CallWidget chrome entirely.
+  // Docked into a page — a document gutter, a chat canvas — the call is a
+  // block in a column: full width, height from its stage, no window chrome.
+  // Both floating chromes (CallWidget, ExpandableCallWidget) keep a pixel
+  // size of their own and were clipped by whatever held them.
+  if (embedded) {
+    return (
+      <div
+        data-testid="hangout-overlay"
+        data-chrome="embedded"
+        data-mode={mode}
+        data-call-id={callId}
+        data-lobby-name={lobbyName}
+        className="contents"
+      >
+        <EmbeddedCallPanel
+          title={isRoom ? roomSlug : ringingLabel}
+          subtitle={`${widgetRemote.length + 1} in call`}
+          durationSeconds={duration}
+          stage={widgetMode === 'audio' ? 'audio' : 'video'}
+          onPopOut={() => onDockTo?.(null)}
+          controls={
+            <MediaControlsBar
+              audioOn={!isMuted}
+              videoOn={isCameraOn}
+              screenSharing={isScreenSharing}
+              onToggleAudio={handleToggleMute}
+              onToggleVideo={handleToggleCamera}
+              onToggleScreenShare={handleToggleScreenShare}
+              onLeave={handleEnd}
+              extras={<>{reactionsTrigger}</>}
+            />
+          }
+        >
+          {innerLayout}
+        </EmbeddedCallPanel>
+      </div>
+    );
+  }
+
   if (widgetExpanded) {
     // E2E trap fixed 2026-08-25: the expanded chrome carried NO
     // `hangout-overlay` testid (ExpandableCallWidget accepts no

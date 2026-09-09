@@ -573,6 +573,13 @@ function GatewayDemo({
                   <MessagesPage />
                 </ErrorBoundary>
               } />
+              {/* The open conversation is in the path, so a chat is a place you
+                  can link to and come back to — not state a click left behind. */}
+              <Route path="/social/chat/:conversation" element={
+                <ErrorBoundary name="Messages">
+                  <MessagesPage />
+                </ErrorBoundary>
+              } />
               <Route path="/social/rooms" element={
                 <ErrorBoundary name="SocialPanels">
                   <SocialRoute

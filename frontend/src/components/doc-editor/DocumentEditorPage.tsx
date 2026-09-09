@@ -1844,7 +1844,9 @@ export default function DocumentEditorPage({
   // Mounting it only during a call is also when its dock registration matters:
   // "dock into this document" is an offer about a live call, and there is
   // nothing to catch otherwise.
-  const callCouldDockHere = isCallInFlight(docCallSession.phase);
+  // A document beside the chat is a reading pane, not a place for the call to
+  // land — the conversation it sits next to is where the call belongs.
+  const callCouldDockHere = isCallInFlight(docCallSession.phase) && !embedded;
 
   // Single-mount VideoCallPanel. The portal container is a STABLE div (never
   // changes identity) — we move *that* div into either #inline-video-slot or
@@ -2060,7 +2062,7 @@ export default function DocumentEditorPage({
           register the same dock target twice and leave the old band of empty
           page above the toolbar. Sectioned documents have no gutter, so they
           keep it here. */}
-      {!isCanvas && <DocumentCallAffordance />}
+      {!isCanvas && !embedded && <DocumentCallAffordance />}
       <FollowModeBar
         followingUserId={followingUserId}
         participants={participants}
