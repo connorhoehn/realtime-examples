@@ -36,10 +36,11 @@ import {
   type CanvasUnsupportedForm,
 } from '@connorhoehn/ui-components/doc-editor';
 import { PresenceAvatars } from '@connorhoehn/ui-components';
-import { DiagramMacro, ActionItemsMacro, HitlMacro, DecisionMacro, FieldMacro, LinksMacro, refreshMacroViews, type DiagramMacroContext } from '@connorhoehn/ui-components/diagram';
+import { DiagramMacro, ActionItemsMacro, HitlMacro, DecisionMacro, FieldMacro, LinksMacro, AttachmentMacro, refreshMacroViews, type DiagramMacroContext, type Attachment } from '@connorhoehn/ui-components/diagram';
 import type { HitlMirror } from '../../../hooks/useHitlMirror';
 import type { ActionItemMirror } from '../../../hooks/useActionItemMirror';
-import { useCanvasDocument, CANVAS_BODY_KEY } from '@connorhoehn/realtime-modules/client';
+import { useCanvasDocument, CANVAS_BODY_KEY, useGateway } from '@connorhoehn/realtime-modules/client';
+import type { UploadedFile } from '../../../hooks/useDocumentImageUpload';
 import {
   MacroNode,
   HeadingAnchor,
@@ -198,6 +199,16 @@ export interface CanvasDocumentPaneProps {
   uploadImage?: (file: File) => Promise<string>;
   /** Told about a failed upload, so the page can say so where the user is looking. */
   onImageError?: (message: string) => void;
+  /**
+   * Puts a FILE on the page as a card: takes the bytes, returns what the card
+   * needs. Same ownership split as `uploadImage` — the pane decides when (a
+   * toolbar click, a drop of something that is not a picture), the host
+   * decides where the bytes go. Its absence means a dropped PDF falls through
+   * to ProseMirror, which drops it, rather than into a handler with nowhere
+   * to send it.
+   */
+  uploadFile?: (file: File) => Promise<UploadedFile>;
+  registerInsertAttachment?: (fn: (() => void) | null) => void;
   user: { name: string; color: string };
   /** False makes the page REALLY read-only — no toolbar, no typing. */
   editable: boolean;
@@ -320,6 +331,8 @@ export default function CanvasDocumentPane({
   registerInsertLinks,
   uploadImage,
   onImageError,
+  uploadFile,
+  registerInsertAttachment,
 }: CanvasDocumentPaneProps) {
   const canvas = useCanvasDocument({ ydoc });
 
@@ -567,6 +580,16 @@ export default function CanvasDocumentPane({
       // Configured with nothing for the same reason `FieldMacro` is — a list
       // of links has no lifecycle, addresses nobody and is polled by nothing.
       LinksMacro,
+      // The seventh renderer, and the first whose whole difficulty is on THIS
+      // side: the bytes it points at are behind the reader's credentials and a
+      // node view has none. So the pane lends them — the same fetch-with-bearer
+      // `AuthedImage` does for the image node, one node over — through two
+      // seams read via a ref, because the extension is configured once and
+      // the token is not.
+      AttachmentMacro.configure({
+        open: (a) => attachmentHostRef.current.open(a),
+        resolve: (a) => attachmentHostRef.current.resolve(a),
+      }),
       CommentHighlight.configure({
         ydoc: null,
         fragmentKey: CANVAS_BODY_KEY,
@@ -846,6 +869,92 @@ export default function CanvasDocumentPane({
   }, [registerInsertLinks, handleInsertLinks]);
 
   // -------------------------------------------------------------------------
+  // Files
+  // -------------------------------------------------------------------------
+  //
+  // A `macro:attachment` stores `/api/uploads/<id>`, and the gateway serves
+  // that only to the uploader or a member of the channel it went to. Right
+  // rule, same consequence `AuthedImage` documents: an anonymous request is a
+  // 403. So the card opens and previews through fetches made HERE, with the
+  // bearer the socket authenticated with, and the credential never touches the
+  // document.
+
+  const onImageErrorRef = useRef(onImageError);
+  const { authToken } = useGateway();
+  const authTokenRef = useRef(authToken);
+  useEffect(() => {
+    authTokenRef.current = authToken;
+    onImageErrorRef.current = onImageError;
+  });
+
+  const fetchAttachment = useCallback(async (a: Attachment): Promise<Blob> => {
+    const token = authTokenRef.current;
+    const res = await fetch(a.url, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.blob();
+  }, []);
+
+  const attachmentHostRef = useRef({
+    open: (_a: Attachment): void => {},
+    resolve: async (_a: Attachment): Promise<string | null> => null,
+  });
+  attachmentHostRef.current = {
+    // A new tab on an object URL: the browser's own viewer for a PDF or an
+    // image, and a download prompt for anything it cannot show. Revoked a
+    // minute later — the tab has the bytes by then, and holding every opened
+    // file in memory for the life of the page is a leak with a clear cause.
+    open: (a) => {
+      void fetchAttachment(a)
+        .then((blob) => {
+          const url = URL.createObjectURL(blob);
+          window.open(url, '_blank', 'noopener,noreferrer');
+          setTimeout(() => URL.revokeObjectURL(url), 60_000);
+        })
+        .catch(() => onImageErrorRef.current?.(`Could not open ${a.name}`));
+    },
+    // Object URLs for previews are intentionally not revoked: the card shows
+    // them for as long as the page is open, and a revoke on the next repaint
+    // blanks the picture. They die with the page.
+    resolve: async (a) => {
+      try {
+        return URL.createObjectURL(await fetchAttachment(a));
+      } catch {
+        return null;
+      }
+    },
+  };
+
+  const attachmentInputRef = useRef<HTMLInputElement | null>(null);
+  const uploadFileRef = useRef(uploadFile);
+  useEffect(() => {
+    uploadFileRef.current = uploadFile;
+  });
+
+  /** Uploads each file and puts a card on the page as it lands. Sequential, like pictures. */
+  const insertAttachments = useCallback(async (files: readonly File[]) => {
+    const upload = uploadFileRef.current;
+    if (!upload) return;
+    for (const file of files) {
+      try {
+        const uploaded = await upload(file);
+        if (!isEditorLive(editor)) return;
+        editor.chain().focus().insertAttachment(uploaded).run();
+      } catch (err) {
+        onImageErrorRef.current?.((err as Error).message || `Could not upload ${file.name}`);
+      }
+    }
+  }, [editor]);
+
+  const handleInsertAttachment = useCallback(() => {
+    attachmentInputRef.current?.click();
+  }, []);
+
+  useEffect(() => {
+    registerInsertAttachment?.(uploadFile ? handleInsertAttachment : null);
+    return () => registerInsertAttachment?.(null);
+  }, [registerInsertAttachment, handleInsertAttachment, uploadFile]);
+
+  // -------------------------------------------------------------------------
   // Pictures
   // -------------------------------------------------------------------------
   //
@@ -856,10 +965,8 @@ export default function CanvasDocumentPane({
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const uploadImageRef = useRef(uploadImage);
-  const onImageErrorRef = useRef(onImageError);
   useEffect(() => {
     uploadImageRef.current = uploadImage;
-    onImageErrorRef.current = onImageError;
   });
 
   /**
@@ -903,21 +1010,26 @@ export default function CanvasDocumentPane({
     const dom = editor?.view?.dom;
     if (!dom || !editable) return;
 
-    const imagesFrom = (list: FileList | null | undefined): File[] =>
-      [...(list ?? [])].filter((f) => f.type.startsWith('image/'));
+    // Pictures become pictures; everything else becomes a file card, when the
+    // host can take one. A dropped PDF used to fall through to ProseMirror and
+    // vanish — the second most destructive default after navigating away.
+    const split = (list: FileList | null | undefined) => {
+      const all = [...(list ?? [])];
+      return {
+        images: all.filter((f) => f.type.startsWith('image/')),
+        files: uploadFileRef.current ? all.filter((f) => !f.type.startsWith('image/')) : [],
+      };
+    };
+    const take = (event: Event, list: FileList | null | undefined) => {
+      const { images, files } = split(list);
+      if (images.length === 0 && files.length === 0) return;
+      event.preventDefault();
+      if (images.length > 0) void insertImages(images);
+      if (files.length > 0) void insertAttachments(files);
+    };
 
-    const onPaste = (event: ClipboardEvent) => {
-      const files = imagesFrom(event.clipboardData?.files);
-      if (files.length === 0) return;
-      event.preventDefault();
-      void insertImages(files);
-    };
-    const onDrop = (event: DragEvent) => {
-      const files = imagesFrom(event.dataTransfer?.files);
-      if (files.length === 0) return;
-      event.preventDefault();
-      void insertImages(files);
-    };
+    const onPaste = (event: ClipboardEvent) => take(event, event.clipboardData?.files);
+    const onDrop = (event: DragEvent) => take(event, event.dataTransfer?.files);
     // Without this the browser NAVIGATES to the dropped file and the document
     // disappears — the single most destructive default on the page.
     const onDragOver = (event: DragEvent) => {
@@ -932,7 +1044,7 @@ export default function CanvasDocumentPane({
       dom.removeEventListener('drop', onDrop as EventListener, true);
       dom.removeEventListener('dragover', onDragOver as EventListener, true);
     };
-  }, [editor, editable, uploadImage, insertImages]);
+  }, [editor, editable, uploadImage, insertImages, insertAttachments]);
 
   // Insert-diagram and Copy-markdown are gone from this bar.
   //
@@ -1006,6 +1118,23 @@ export default function CanvasDocumentPane({
           const files = [...(e.target.files ?? [])];
           e.target.value = '';
           if (files.length > 0) void insertImages(files);
+        }}
+      />
+    )}
+
+    {/* The picker behind "Insert attachment". Any type: the card is for the
+        files a page cannot show inline. */}
+    {uploadFile && editable && (
+      <input
+        ref={attachmentInputRef}
+        type="file"
+        multiple
+        hidden
+        data-testid="canvas-document-attachment-input"
+        onChange={(e) => {
+          const files = [...(e.target.files ?? [])];
+          e.target.value = '';
+          if (files.length > 0) void insertAttachments(files);
         }}
       />
     )}

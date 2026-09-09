@@ -33,6 +33,17 @@ export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 /** A transfer that never lands must not leave the caller awaiting forever. */
 const UPLOAD_TIMEOUT_MS = 60_000;
 
+/** What an upload of any kind resolves with — enough to write a file card. */
+export interface UploadedFile {
+  url: string;
+  name: string;
+  size: number;
+  type: string;
+}
+
+/** Bytes. The ceiling for a non-image attachment; larger belongs in a share, not a page. */
+export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
+
 export interface DocumentImageUpload {
   /**
    * Uploads one image and resolves with its URL.
@@ -42,6 +53,15 @@ export interface DocumentImageUpload {
    * message is the one to show the user.
    */
   uploadImage: (file: File) => Promise<string>;
+  /**
+   * Uploads any file and resolves with what a `macro:attachment` needs.
+   *
+   * The same transfer path as a picture — the gateway does not care what the
+   * bytes are — with a larger ceiling, because a PDF is routinely bigger than
+   * a screenshot and "the page becomes a download" is the point of a file
+   * card rather than a failure mode.
+   */
+  uploadFile: (file: File) => Promise<UploadedFile>;
   /** True for files this hook will accept, so a caller can filter a drop. */
   accepts: (file: File) => boolean;
 }
@@ -80,14 +100,10 @@ export function useDocumentImageUpload(
     },
   });
 
-  const uploadImage = useCallback(
+  /** The transfer itself, shared by both callers: PUT, then wait for the URL. */
+  const transfer = useCallback(
     async (file: File): Promise<string> => {
       if (!documentId) throw new Error('This document is not ready for uploads yet');
-      if (!file.type.startsWith('image/')) throw new Error(`${file.name} is not an image`);
-      if (file.size > MAX_IMAGE_BYTES) {
-        throw new Error(`${file.name} is larger than ${Math.round(MAX_IMAGE_BYTES / 1024 / 1024)}MB`);
-      }
-
       const state = await upload(file);
       if (state.status === 'failed') throw new Error(state.error || `Could not upload ${file.name}`);
 
@@ -115,7 +131,32 @@ export function useDocumentImageUpload(
     [documentId, upload],
   );
 
-  return { uploadImage, accepts: acceptsImage };
+  const uploadImage = useCallback(
+    async (file: File): Promise<string> => {
+      if (!file.type.startsWith('image/')) throw new Error(`${file.name} is not an image`);
+      if (file.size > MAX_IMAGE_BYTES) {
+        throw new Error(`${file.name} is larger than ${Math.round(MAX_IMAGE_BYTES / 1024 / 1024)}MB`);
+      }
+      return transfer(file);
+    },
+    [transfer],
+  );
+
+  const uploadFile = useCallback(
+    async (file: File): Promise<UploadedFile> => {
+      if (file.size === 0) throw new Error(`${file.name} is empty`);
+      if (file.size > MAX_ATTACHMENT_BYTES) {
+        throw new Error(`${file.name} is larger than ${Math.round(MAX_ATTACHMENT_BYTES / 1024 / 1024)}MB`);
+      }
+      const url = await transfer(file);
+      // `type` may be '' for an extension the browser does not know; the card
+      // shows it as an unmarked file, which is honest.
+      return { url, name: file.name, size: file.size, type: file.type };
+    },
+    [transfer],
+  );
+
+  return { uploadImage, uploadFile, accepts: acceptsImage };
 }
 
 export default useDocumentImageUpload;

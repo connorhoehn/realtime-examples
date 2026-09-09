@@ -1178,6 +1178,7 @@ export default function DocumentEditorPage({
   const [insertDecision, setInsertDecision] = useState<(() => void) | null>(null);
   const [insertField, setInsertField] = useState<(() => void) | null>(null);
   const [insertLinks, setInsertLinks] = useState<(() => void) | null>(null);
+  const [insertAttachment, setInsertAttachment] = useState<(() => void) | null>(null);
 
   // `hangoutDomain` is resolved with the room derivation at the top of this
   // component — see the note there for why it had to move up.
@@ -1569,7 +1570,7 @@ export default function DocumentEditorPage({
 
   // Pictures on the page. The channel is the document's own, so a transfer is
   // announced to the people who have this page open and to nobody else.
-  const { uploadImage } = useDocumentImageUpload(documentId, displayName);
+  const { uploadImage, uploadFile } = useDocumentImageUpload(documentId, displayName);
   // ------ Agent callouts: the bridge to the inbox --------------------------
   //
   // A `macro:hitl` block in this page is an agent's question, and the person
@@ -1914,6 +1915,12 @@ export default function DocumentEditorPage({
           ...(insertDiagram
             ? [{ id: 'insert-diagram', label: 'Insert diagram', onSelect: insertDiagram }]
             : []),
+          // A file the page cannot show inline, as a card that opens it. The
+          // last kind of thing the sectioned world could hold that a page
+          // could not.
+          ...(insertAttachment
+            ? [{ id: 'insert-attachment', label: 'Insert attachment', onSelect: insertAttachment }]
+            : []),
         ]}
         // Only a legacy document has anything to offer here; on a canvas the
         // slot would be an empty div costing a gap in the action row.
@@ -2055,6 +2062,8 @@ export default function DocumentEditorPage({
             user={{ name: displayName, color }}
             uploadImage={uploadImage}
             onImageError={handleImageError}
+            uploadFile={uploadFile}
+            registerInsertAttachment={(fn) => setInsertAttachment(() => fn)}
             editable={canvasEditable}
             meta={meta}
             sections={sections}
