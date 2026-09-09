@@ -60,6 +60,16 @@
 // on the row: the gateway answers up to ten seconds later, by which time the
 // row can be scrolled away or the tree re-grouped.
 //
+// ## Search
+//
+// A tree stops being scannable somewhere around fifty rows; this workspace has
+// two hundred and one folder holds ninety. The rail therefore carries a search
+// box above the tree. A query keeps every matching document AND its ancestors
+// (a match under a parent has to be reachable, and the parent is how you know
+// which one it is), opens every folder on the way, and drops everything else.
+// Matching is on the title, case-insensitively — the same field the table
+// searches, so the two never disagree about what "matches".
+//
 // ## The Views block
 //
 // Rows a tree cannot express: the whole table, the inbox, and notices (review
@@ -69,7 +79,8 @@
 // page runs, so the two can never disagree.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Outlet, useLocation, useNavigate, useOutletContext, useParams } from 'react-router';
+import { Outlet, useLocation, useNavigate, useParams } from 'react-router';
+import { useFullBleedRoute } from '../../AppLayout';
 import {
   ActivityFeed,
   Banner,
@@ -78,6 +89,7 @@ import {
   ExplorerLayout,
   InlinePlaceholder,
   RailSection,
+  SearchInput,
   TreeView,
   ViewportFillRegion,
   useToastOptional,
@@ -257,6 +269,31 @@ const MOVE_TIMEOUT_MS = 10_000;
 /** How long a landed row stays tinted. */
 const MOVED_FLASH_MS = 1_600;
 
+/**
+ * The documents a query keeps: every match, plus each match's ancestors so it
+ * stays reachable. Empty query keeps everything. Exported for tests.
+ */
+export function filterDocumentsForQuery(
+  documents: readonly DocumentInfo[],
+  query: string,
+): readonly DocumentInfo[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return documents;
+  const byId = new Map(documents.map((d) => [d.id, d]));
+  const keep = new Set<string>();
+  for (const doc of documents) {
+    if (!(doc.title || 'Untitled').toLowerCase().includes(q)) continue;
+    let cursor: DocumentInfo | undefined = doc;
+    const seen = new Set<string>();
+    while (cursor && !seen.has(cursor.id)) {
+      seen.add(cursor.id);
+      keep.add(cursor.id);
+      cursor = cursor.parentId ? byId.get(cursor.parentId) : undefined;
+    }
+  }
+  return documents.filter((d) => keep.has(d.id));
+}
+
 function viewNodes(counts: DocumentExplorerCounts, total: number): TreeNode[] {
   const count = (n: number, tone: 'neutral' | 'warning') =>
     n > 0 ? <Chip size="xs" mono tone={tone}>{n}</Chip> : undefined;
@@ -312,19 +349,14 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents }
   const navigate = useNavigate();
   const location = useLocation();
   const params = useParams<{ documentId?: string }>();
-  // Forwarded verbatim, or the editor's dock controls read `undefined`.
-  const chrome = useOutletContext<{ setFullBleed?: (on: boolean) => void } | undefined>();
-
-  // An explorer is a full-bleed surface: the rail sits flush to the content
-  // edge, and the frame ends where the window does. The shell's default
-  // padding (1rem 2rem 1.5rem) would otherwise put a 24px scroll on every
-  // document route — measured — so the frame claims the switch while mounted
-  // and hands it back on the way out.
-  const setFullBleed = chrome?.setFullBleed;
-  useEffect(() => {
-    setFullBleed?.(true);
-    return () => setFullBleed?.(false);
-  }, [setFullBleed]);
+  // The explorer IS the navigation for this surface, so the shell's sidebar —
+  // with its own Documents list — comes down while it is mounted, and the frame
+  // goes full-bleed (the shell's default padding put a 24px scroll on every
+  // document route; measured). `useFullBleedRoute` restores whatever the user
+  // had on the way out and leaves the icon strip's expand control in reach.
+  // The context it returns is forwarded to the Outlet verbatim, or the editor's
+  // dock controls would read `undefined` through the new nesting.
+  const chrome = useFullBleedRoute();
 
   const documentId = selectedDocumentId(location.pathname, params);
   // The Notices row IS the inbox on its notices lane, so the URL that lane
@@ -421,7 +453,15 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents }
     return out;
   }, [pending, landed]);
 
-  const tree = useMemo(() => documentTreeNodes(drawn, presence, status), [drawn, presence, status]);
+  const [query, setQuery] = useState('');
+  const shown = useMemo(() => filterDocumentsForQuery(drawn, query), [drawn, query]);
+  const tree = useMemo(() => documentTreeNodes(shown, presence, status), [shown, presence, status]);
+  // Under a query every folder and every kept parent is open: a match you
+  // have to dig for is not a search result.
+  const expandedForQuery = useMemo(
+    () => (query.trim() ? tree.filter((n) => n.isDir || shown.some((d) => d.parentId === n.id)).map((n) => n.id) : null),
+    [query, tree, shown],
+  );
 
   // Expansion is the explorer's, not the tree's: a move INTO a parent must
   // open that parent, or the row lands somewhere the person cannot see — it
@@ -528,14 +568,23 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents }
         <TreeView nodes={views} selectedId={activeView} onSelect={openView} data-testid="explorer-views" />
       </RailSection>
       <RailSection title={`Documents · ${documents.length}`}>
-        {tree.length === 0 ? (
+        <SearchInput
+          value={query}
+          onChange={setQuery}
+          onClear={() => setQuery('')}
+          placeholder="Search documents"
+          data-testid="explorer-search"
+        />
+        {documents.length === 0 ? (
           <InlinePlaceholder>Nothing here yet.</InlinePlaceholder>
+        ) : tree.length === 0 ? (
+          <InlinePlaceholder data-testid="explorer-search-empty">No documents match “{query.trim()}”.</InlinePlaceholder>
         ) : (
           <TreeView
             nodes={tree}
             selectedId={documentId}
             onSelect={openDocument}
-            expanded={expanded}
+            expanded={expandedForQuery ?? expanded}
             onToggle={toggleExpanded}
             renderTrailing={rowMenu}
             {...(updateDocumentMeta ? { onReorder: handleReorder } : {})}
@@ -546,19 +595,20 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents }
     </>
   );
 
-  const aside = (
-    <RailSection title={documentId ? 'Activity on this document' : 'Recent activity'}>
-      {feed.length === 0 ? (
-        <InlinePlaceholder>Nothing yet.</InlinePlaceholder>
-      ) : (
+  // No aside at all when there is nothing to put in it. A 256px column
+  // reading "Nothing yet." beside a document that is already short of width
+  // is the wrong trade (measured: the paper had 430px and every macro card
+  // header wrapped); the column appears when activity does.
+  const aside =
+    feed.length === 0 ? undefined : (
+      <RailSection title={documentId ? 'Activity on this document' : 'Recent activity'}>
         <ActivityFeed items={feed} visibleCount={8} rotateMs={0} />
-      )}
-    </RailSection>
-  );
+      </RailSection>
+    );
 
   return (
     <ViewportFillRegion data-testid="document-explorer">
-      <ExplorerLayout rail={rail} aside={aside} panePadding="none" data-testid="document-explorer-frame">
+      <ExplorerLayout rail={rail} {...(aside ? { aside } : {})} panePadding="none" data-testid="document-explorer-frame">
         <Outlet context={chrome} />
       </ExplorerLayout>
     </ViewportFillRegion>

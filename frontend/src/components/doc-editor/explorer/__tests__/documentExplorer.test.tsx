@@ -1,7 +1,7 @@
 // The two derivations the explorer's rail and aside are built from. The frame
 // itself is ui-components' `ExplorerLayout` and is tested there.
 import { describe, expect, it } from 'vitest';
-import { activityForDocument, documentTreeNodes, planMove } from '../DocumentExplorer';
+import { activityForDocument, documentTreeNodes, filterDocumentsForQuery, planMove } from '../DocumentExplorer';
 import type { DocumentInfo } from '../../DocumentListPage';
 import type { ActivityEvent } from '../../../../hooks/useActivityBus';
 
@@ -123,5 +123,20 @@ describe('planMove', () => {
 
   it('refuses to land under its own descendant', () => {
     expect(planMove(docs, 'b', 'b1', 0)).toBeNull();
+  });
+});
+
+describe('filterDocumentsForQuery', () => {
+  const docs = [
+    doc({ id: 'root', title: 'Checkout service', type: 'T' }),
+    doc({ id: 'child', title: 'Payment retries', type: 'T', parentId: 'root' }),
+    doc({ id: 'other', title: 'Onboarding', type: 'U' }),
+  ];
+  it('keeps every match and its ancestors, case-insensitively, and nothing else', () => {
+    expect(filterDocumentsForQuery(docs, 'RETRIES').map((d) => d.id)).toEqual(['root', 'child']);
+    expect(filterDocumentsForQuery(docs, 'onboard').map((d) => d.id)).toEqual(['other']);
+  });
+  it('keeps everything for an empty or blank query', () => {
+    expect(filterDocumentsForQuery(docs, '  ')).toBe(docs);
   });
 });
