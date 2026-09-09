@@ -50,6 +50,11 @@ export function WebSocketProvider({
 // Consumer hook
 // ---------------------------------------------------------------------------
 
+/** Same context, or null outside a provider — for hooks a page may mount in tests or embeds. */
+export function useWebSocketContextOptional(): ReturnType<typeof useWebSocketContext> | null {
+  return useContext(WebSocketContext) ?? null;
+}
+
 export function useWebSocketContext(): WebSocketContextValue {
   const ctx = useContext(WebSocketContext);
   if (!ctx) {

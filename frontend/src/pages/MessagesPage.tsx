@@ -27,7 +27,7 @@ import type { DragEvent } from 'react';
 import { VideoDockSlot } from '@connorhoehn/ui-components/doc-editor';
 import { CALL_DOCK_DRAG_TYPE } from '@connorhoehn/ui-components/video';
 import { requestAgentEdit, useAgentRunStatus } from '../hooks/useAgentRunStatus';
-import { useToast } from '../components/shared/ToastProvider';
+import { useToastOptional } from '@connorhoehn/ui-components';
 import {
   ChatPanel, ConversationRail, QuoteBlock, type ConversationItem,
 } from '@connorhoehn/ui-components';
@@ -231,7 +231,9 @@ export function MessagesPage() {
   const { conversations, error: conversationsError, refresh } = useConversations(identity.idToken);
   const { notifications, markAsRead } = useSharedNotifications();
   const navigate = useNavigate();
-  const { toast } = useToast();
+  // Optional: the page renders in tests and embeds without a ToastProvider.
+  const toastApi = useToastOptional();
+  const toast = useCallback((message: string, opts?: { type?: 'info' | 'error' | 'success' | 'warning'; durationMs?: number }) => { toastApi?.toast(message, opts); }, [toastApi]);
   const [searchParams, setSearchParams] = useSearchParams();
 
   const [activeChannel, setActiveChannel] = useState<string | null>(null);

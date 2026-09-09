@@ -7,7 +7,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AgentRunStatus } from '@connorhoehn/ui-components/social';
-import { useWebSocketContext } from '../contexts/WebSocketContext';
+import { useWebSocketContextOptional } from '../contexts/WebSocketContext';
 import type { GatewayMessage } from '../types/gateway';
 import { PLATFORM_API_URL } from '../utils/platformApi';
 
@@ -42,14 +42,17 @@ function detailFor(output: unknown): string | undefined {
 }
 
 export function useAgentRunStatus(runs: readonly AgentRunRef[], idToken: string | null): (runId: string) => AgentRunStatus | undefined {
-  const { sendMessage, onMessage } = useWebSocketContext();
+  const socket = useWebSocketContextOptional();
+  const sendMessage = socket?.sendMessage;
+  const onMessage = socket?.onMessage;
   const [statuses, setStatuses] = useState<Record<string, AgentRunStatus>>({});
   const fetched = useRef(new Set<string>());
+  const [tick, setTick] = useState(0);
   const key = runs.map((r) => r.runId).sort().join(',');
 
   // Live: one subscription per run in view.
   useEffect(() => {
-    if (runs.length === 0) return;
+    if (runs.length === 0 || !sendMessage || !onMessage) return;
     for (const r of runs) sendMessage({ service: 'pipeline', action: 'subscribe', channel: `pipeline:run:${r.runId}` });
     const unregister = onMessage((msg: GatewayMessage) => {
       if (msg.type !== 'pipeline:event') return;
@@ -106,7 +109,21 @@ export function useAgentRunStatus(runs: readonly AgentRunRef[], idToken: string 
       })();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, idToken]);
+  }, [key, idToken, tick]);
+
+  // Belt and braces: while a run is not terminal, re-read the snapshot every
+  // few seconds. Frames can be missed (the subscription lands after the run
+  // has started, a reconnect drops one), and the run store is the truth.
+  useEffect(() => {
+    if (!idToken) return;
+    const pending = runs.filter((r) => { const p = statuses[r.runId]?.phase; return p !== 'completed' && p !== 'failed'; });
+    if (pending.length === 0) return;
+    const timer = setInterval(() => {
+      for (const r of pending) fetched.current.delete(r.runId);
+      setTick((t) => t + 1);
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [runs, statuses, idToken]);
 
   return useCallback((runId: string) => statuses[runId], [statuses]);
 }
