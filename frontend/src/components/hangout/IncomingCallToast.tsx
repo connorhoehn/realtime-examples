@@ -222,6 +222,11 @@ export function IncomingCallToast({
   // Do-not-disturb / forwarding: decline before the toast is ever seen.
   // The caller gets the reason (and where to try instead) in the frame.
   const autoDeclinedRef = useRef<string | null>(null);
+  // The DM call button reuses callIds across attempts, so the guard is per
+  // RING, not per id: once the invite is gone, the next one is new.
+  useEffect(() => {
+    if (!current) autoDeclinedRef.current = null;
+  }, [current]);
   useEffect(() => {
     if (!isAutoDeclined || !current || !forwardRule) return;
     if (autoDeclinedRef.current === current.callId) return;
