@@ -492,7 +492,11 @@ export interface InboxPageProps {
   macroCallouts?: readonly MacroCalloutInput[];
 }
 
-type Lane = 'all' | 'decisions' | 'tasks' | 'mentions';
+// `notices` is decisions + mentions: the things a PERSON or an agent asked of
+// you, as against tasks, which are work you were given. It is the lane the
+// explorer's Notices row lands on, and the split the accelerator's explorer
+// draws between "notices" and "documents".
+type Lane = 'all' | 'notices' | 'decisions' | 'tasks' | 'mentions';
 
 /**
  * A lane with nothing in it.
@@ -541,7 +545,10 @@ export default function InboxPage(props: InboxPageProps) {
   const [searchParams] = useSearchParams();
   const requestedLane = searchParams.get('lane');
   const [lane, setLane] = useState<Lane>(
-    requestedLane === 'decisions' || requestedLane === 'tasks' || requestedLane === 'mentions'
+    requestedLane === 'notices' ||
+    requestedLane === 'decisions' ||
+    requestedLane === 'tasks' ||
+    requestedLane === 'mentions'
       ? requestedLane
       : 'all',
   );
@@ -569,6 +576,7 @@ export default function InboxPage(props: InboxPageProps) {
   const laneOptions = useMemo(
     () => [
       { label: `All (${counts.total})`, value: 'all' },
+      { label: `Notices (${counts.decisions + counts.mentions})`, value: 'notices' },
       { label: `Decisions (${counts.decisions})`, value: 'decisions' },
       { label: `Tasks (${counts.tasks})`, value: 'tasks' },
       { label: `Mentions (${counts.mentions})`, value: 'mentions' },
@@ -576,9 +584,9 @@ export default function InboxPage(props: InboxPageProps) {
     [counts],
   );
 
-  const showDecisions = lane === 'all' || lane === 'decisions';
+  const showDecisions = lane === 'all' || lane === 'notices' || lane === 'decisions';
   const showTasks = lane === 'all' || lane === 'tasks';
-  const showMentions = lane === 'all' || lane === 'mentions';
+  const showMentions = lane === 'all' || lane === 'notices' || lane === 'mentions';
 
   // Picking a lane silently rewrites everything below the control, and the
   // control itself only reports the lane's own pressed state — so a screen

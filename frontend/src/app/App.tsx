@@ -996,7 +996,7 @@ function DocumentExplorerRoute(props: {
     <DocumentExplorer
       documents={documents}
       presence={presence}
-      counts={{ inbox: inbox.counts.total, notices: inbox.counts.decisions }}
+      counts={{ inbox: inbox.counts.total, notices: inbox.counts.decisions + inbox.counts.mentions }}
       activityEvents={props.activityEvents}
     />
   );

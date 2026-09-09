@@ -29,6 +29,15 @@
 // folder rather than being scattered as roots — a flat list of roots beside
 // folders reads as two lists.
 //
+// ## Administering from the row
+//
+// Every document row in the tree carries the same ⋯ menu the table's rows do —
+// open, open in a new tab, copy link, share into any conversation — through
+// the same `useDocumentShare`, so the two surfaces can never offer different
+// destinations. A failed share lands in a banner at the top of the rail, not
+// on the row: the gateway answers up to ten seconds later, by which time the
+// row can be scrolled away or the tree re-grouped.
+//
 // ## The Views block
 //
 // Rows a tree cannot express: the whole table, the inbox, and notices (review
@@ -41,15 +50,20 @@ import { useEffect, useMemo } from 'react';
 import { Outlet, useLocation, useNavigate, useOutletContext, useParams } from 'react-router';
 import {
   ActivityFeed,
+  Banner,
   Chip,
+  DropdownMenu,
   ExplorerLayout,
   InlinePlaceholder,
   RailSection,
   TreeView,
   ViewportFillRegion,
+  useToastOptional,
   type ActivityFeedItem,
+  type DropdownMenuSection,
   type TreeNode,
 } from '@connorhoehn/ui-components';
+import { useDocumentShare, documentShareUrl } from '../../../hooks/useDocumentShare';
 import type { DocumentInfo, PresenceInfo } from '../DocumentListPage';
 import type { ActivityEvent } from '../../../hooks/useActivityBus';
 
@@ -65,7 +79,7 @@ const typeId = (type: string) => `type:${type}`;
 export interface DocumentExplorerCounts {
   /** Decisions + tasks + mentions waiting on the reader. */
   inbox: number;
-  /** Review requests waiting on the reader — the "notices" lane. */
+  /** Decisions + mentions: what a person or an agent asked of the reader. */
   notices: number;
 }
 
@@ -221,14 +235,72 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents }
     navigate(`/documents/${id}${typeParam}`);
   };
 
+  const share = useDocumentShare();
+  const { toast } = useToastOptional() ?? {};
+  const shareSection = (doc: DocumentInfo): DropdownMenuSection[] =>
+    share.canShare
+      ? [{
+          label: 'Share to',
+          items: share.destinations.map((dest) => ({
+            label: dest.label,
+            onSelect: () => void share.shareDocuments([{ id: doc.id, title: doc.title }], dest),
+          })),
+        }]
+      : [];
+  const copyLink = async (doc: DocumentInfo) => {
+    try {
+      await navigator.clipboard.writeText(documentShareUrl(doc.id));
+      toast?.('Link copied', { type: 'success' });
+    } catch {
+      toast?.('Could not copy the link', { type: 'error' });
+    }
+  };
+  const rowMenu = (node: TreeNode) => {
+    const doc = documents.find((d) => d.id === node.id);
+    if (!doc) return null; // a folder
+    return (
+      <span
+        data-testid={`explorer-row-actions-${doc.id}`}
+        className="opacity-0 group-hover:opacity-100 focus-within:opacity-100"
+        onClick={(e) => e.stopPropagation()}
+        onKeyDown={(e) => e.stopPropagation()}
+      >
+        <DropdownMenu
+          trigger={<span aria-hidden="true">⋯</span>}
+          triggerLabel={`Actions for ${doc.title.trim() || 'Untitled document'}`}
+          triggerTitle="Row actions"
+          align="end"
+          data-testid="explorer-row-menu"
+          sections={[
+            {
+              items: [
+                { label: 'Open', onSelect: () => openDocument(doc.id) },
+                { label: 'Open in new tab', onSelect: () => window.open(documentShareUrl(doc.id), '_blank', 'noopener,noreferrer') },
+                { label: 'Copy link', onSelect: () => void copyLink(doc) },
+              ],
+            },
+            ...shareSection(doc),
+          ]}
+        />
+      </span>
+    );
+  };
+
   const openView = (id: string) => {
     if (id === VIEW_INBOX) navigate('/documents/inbox');
-    else if (id === VIEW_NOTICES) navigate('/documents/inbox?lane=decisions');
+    else if (id === VIEW_NOTICES) navigate('/documents/inbox?lane=notices');
     else navigate('/documents');
   };
 
   const rail = (
     <>
+      {share.failure ? (
+        <div className="px-3.5 pt-3">
+          <Banner variant="error" data-testid="explorer-share-failure" onDismiss={share.clearFailure}>
+            {share.failure}
+          </Banner>
+        </div>
+      ) : null}
       <RailSection title="Views">
         <TreeView nodes={views} selectedId={activeView} onSelect={openView} data-testid="explorer-views" />
       </RailSection>
@@ -243,6 +315,7 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents }
             // The first folder open on arrival, so the rail is a list of
             // documents and not a list of closed folders.
             defaultExpanded={tree[0] ? [tree[0].id] : []}
+            renderTrailing={rowMenu}
             data-testid="explorer-documents"
           />
         )}
