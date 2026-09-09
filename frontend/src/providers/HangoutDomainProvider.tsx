@@ -18,6 +18,7 @@
 // the shell inside its root container so DOM placement (and inherited
 // typography) is unchanged from the pre-extraction layout.
 
+import { useCallLogReporter } from '../hooks/useCallLogReporter';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { joinRoom as apiJoinRoom, RoomApiError, useHangoutRooms } from '@connorhoehn/realtime-modules/client/hangout-rooms';
 import { useHangoutMachine, type HangoutPhase } from '../hooks/useHangoutMachine';
@@ -235,6 +236,9 @@ const HangoutInternalContext = createContext<HangoutInternalValue | null>(null);
 export function HangoutDomainProvider({ children }: { children: ReactNode }) {
   const { onMessage, sendMessage } = useWebSocketContext();
   const { userId, idToken, displayName: myDisplayName } = useIdentityContext();
+  // Every call frame this client sees goes to the call log — see the hook for
+  // why one listener here is enough and how a MISSED call is derived.
+  useCallLogReporter({ onMessage, idToken, userId });
   const { toast } = useToast();
 
   const [hangout, setHangout] = useState<HangoutState>({
@@ -929,6 +933,42 @@ export function HangoutDomainOverlays() {
     return (uid: string): string | null => byUserId.get(uid) ?? null;
   }, [presenceUsers]);
 
+  // ── Media intent of a ring we RECEIVED ────────────────────────────
+  //
+  // The Video/Audio choice in the call picker used to be a purely LOCAL
+  // decision: it muted the CALLER's own camera and never reached the wire,
+  // so the callee was rung with no idea what they had been invited to,
+  // answered with their camera publishing, and both docks read "Video
+  // Call". The choice now travels as `audioOnly` on the `call.invite`
+  // payload. Nothing server-side changes: CallInvite is a free-form
+  // pass-through (`[k: string]: unknown`) and CallService relays the
+  // invite payload verbatim as `data: payload` — the same seam `knock`
+  // and `admit` already ride.
+  //
+  // Remembered per LOBBY, not per callId, because lobbyName is the only
+  // key the join path has (IncomingCallToast hands one back when the user
+  // clicks Join). The most recent ring for a lobby wins, which is also the
+  // correct rule — ring Bob on audio, ring him again on video, and the
+  // second invite defines the second call. That is why there is nothing to
+  // expire here: any entry a join could read was just overwritten by the
+  // ring that produced that join.
+  const inviteAudioOnlyByLobby = useRef<Map<string, boolean>>(new Map());
+  const audioOnlyForLobby = useCallback(
+    (lobbyName: string) => inviteAudioOnlyByLobby.current.get(lobbyName) === true,
+    [],
+  );
+  useEffect(() => {
+    if (!onMessage) return;
+    return onMessage((msg) => {
+      const m = msg as unknown as { type?: string; action?: string; data?: Record<string, unknown> };
+      if (m.type !== 'call' || m.action !== 'invite') return;
+      const lobbyName = typeof m.data?.lobbyName === 'string' ? m.data.lobbyName : '';
+      // An invite with no `audioOnly` field — an older client, a knock, a
+      // room walk-in — records `false`, i.e. the historical behaviour.
+      if (lobbyName) inviteAudioOnlyByLobby.current.set(lobbyName, m.data?.audioOnly === true);
+    });
+  }, [onMessage]);
+
   // ── Call lifecycle feedback (2026-08-25) ───────────────────────────
   // A call now ends visibly. `endedNotice` outlives the overlay (which
   // has unmounted by then), and departures/arrivals get a toast so a
@@ -1015,12 +1055,15 @@ export function HangoutDomainOverlays() {
         sendMessage={sendMessage}
         localUserId={userId}
         localDisplayName={myDisplayName}
-        onJoin={(lobbyName) => openHangout(lobbyName, [] /* we're joining, not calling */, [], false, true /* isJoiner */)}
+        // Join with the media the CALLER asked for, not with video by
+        // default. Answering an audio call used to start the callee's
+        // camera, which is the one thing an audio call is chosen to avoid.
+        onJoin={(lobbyName) => openHangout(lobbyName, [] /* we're joining, not calling */, [], audioOnlyForLobby(lobbyName), true /* isJoiner */)}
         inCall={hangout.open}
         onSwitch={switchToCall}
         onAdmitted={(lobbyName) => {
           toast('You were let in', { type: 'success' });
-          openHangout(lobbyName, [], [], false, true /* isJoiner */);
+          openHangout(lobbyName, [], [], audioOnlyForLobby(lobbyName), true /* isJoiner */);
         }}
         onMissed={(callerName) =>
           toast(`Missed call from ${callerName}`, { type: 'info', durationMs: 8000 })

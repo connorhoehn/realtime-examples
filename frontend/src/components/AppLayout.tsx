@@ -20,6 +20,7 @@ import type { EphemeralReaction } from '../hooks/useReactions';
 import type { LogEntry } from './TabbedEventLog';
 import { useWebSocketContext } from '../contexts/WebSocketContext';
 import { useIdentityContext } from '../contexts/IdentityContext';
+import { useMissedCallCount } from '../hooks/useCallLog';
 import { useConversations } from '../hooks/useConversations';
 import { usePeopleDirectory } from '../hooks/usePeopleDirectory';
 import { usePresenceContext } from '../contexts/PresenceContext';
@@ -333,6 +334,16 @@ function AppLayoutInner({
   const unreadBadge =
     unreadChatCount > 0 ? (unreadChatCount > 99 ? '99+' : String(unreadChatCount)) : undefined;
 
+  // Missed calls nobody has looked at. The Teams bubble: it sits on the Social
+  // tab (you may be anywhere in the app) and on the Calls tab (so you know
+  // which sub-page to open), and clears when the Calls page is opened.
+  const { missed: missedCalls } = useMissedCallCount(idToken);
+  const missedBadge = missedCalls > 0 ? (missedCalls > 99 ? '99+' : String(missedCalls)) : undefined;
+  const socialBadge =
+    unreadChatCount + missedCalls > 0
+      ? (unreadChatCount + missedCalls > 99 ? '99+' : String(unreadChatCount + missedCalls))
+      : undefined;
+
   const mainNavItems = useMemo(
     () => [
       { label: 'Previews', to: '/previews' },
@@ -342,13 +353,13 @@ function AppLayoutInner({
         // Messages lives UNDER Social now, so its unread count has to climb to
         // the parent. A badge that only appears once you are already inside the
         // section cannot tell you to go there — a DM would sit unseen behind a
-        // tab that looked idle.
-        badge: unreadBadge,
+        // tab that looked idle. Missed calls climb the same way.
+        badge: socialBadge,
       },
       { label: 'Documents', to: '/documents' },
       { label: 'Pipelines', to: '/pipelines' },
     ],
-    [unreadBadge],
+    [socialBadge],
   );
 
   // Sections whose members are separate top-level routes. NavTabs' own prefix
@@ -375,6 +386,7 @@ function AppLayoutInner({
       // and DMs together. Two tabs over one merged list told the reader they
       // were looking at half of something.
       { label: 'Chat', to: '/social/chat', badge: unreadBadge },
+      { label: 'Calls', to: '/social/calls', badge: missedBadge },
       { label: 'Recordings', to: '/social/recordings' },
       // A route with no tab is dead to a user even though the import graph
       // says it is alive — which is exactly the gap `check:orphans` warns it
@@ -383,7 +395,7 @@ function AppLayoutInner({
       // unflagged", which is worse.
       { label: 'Profile', to: '/social/profile' },
     ],
-    [unreadBadge],
+    [unreadBadge, missedBadge],
   );
 
   const docNavItems = useMemo(

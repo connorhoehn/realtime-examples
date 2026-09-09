@@ -1,0 +1,225 @@
+// frontend/src/pages/CallsPage.tsx
+//
+// The calls list — what Teams shows when you click the missed-call bubble.
+// Every call attempt this person was part of, newest first: who, which way,
+// when, how long, whether it was recorded, and a way to call back. Filters
+// for missed, incoming and outgoing; voicemail is a filter too, so the shape
+// is right when voicemail lands, and until then it says so rather than showing
+// an empty table that looks broken.
+//
+// Rows come from platform-api's call log (`useCallLog`); opening this page is
+// what marks missed calls as seen, which is what clears the nav bubble.
+
+import { useEffect, useMemo, useState } from 'react';
+import {
+  Button,
+  Chip,
+  EmptyState,
+  PageHeader,
+  SegmentedControl,
+  Table,
+  TableBody,
+  TableHead,
+  TableRow,
+  TableTd,
+  TableTh,
+} from '@connorhoehn/ui-components/shared';
+import { useIdentityContext } from '../contexts/IdentityContext';
+import { useHangoutDomain } from '../providers/HangoutDomainProvider';
+import { usePeopleDirectory } from '../hooks/usePeopleDirectory';
+import {
+  counterpartsOf,
+  formatCallDuration,
+  useCallLog,
+  useMissedCallCount,
+  type CallLogEntry,
+  type CallLogFilter,
+} from '../hooks/useCallLog';
+import { PLATFORM_API_URL } from '../utils/platformApi';
+
+type Lane = CallLogFilter | 'voicemail';
+
+const LANES: { label: string; value: Lane }[] = [
+  { label: 'All', value: 'all' },
+  { label: 'Missed', value: 'missed' },
+  { label: 'Incoming', value: 'incoming' },
+  { label: 'Outgoing', value: 'outgoing' },
+  { label: 'Voicemail', value: 'voicemail' },
+];
+
+function relative(iso: string): string {
+  const ms = Date.now() - Date.parse(iso);
+  if (!Number.isFinite(ms) || ms < 0) return '';
+  const m = Math.floor(ms / 60_000);
+  if (m < 1) return 'just now';
+  if (m < 60) return `${m}m ago`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h ago`;
+  const d = Math.floor(h / 24);
+  return d === 1 ? 'yesterday' : `${d}d ago`;
+}
+
+/** What the row is, in one glyph and one word, the way a phone's log reads. */
+function outcomeLabel(row: CallLogEntry): { glyph: string; label: string; tone: 'danger' | 'neutral' | 'success' | 'warning' } {
+  if (row.direction === 'incoming') {
+    if (row.outcome === 'missed') return { glyph: '↙', label: 'Missed', tone: 'danger' };
+    if (row.outcome === 'declined') return { glyph: '↙', label: 'Declined', tone: 'neutral' };
+    if (row.outcome === 'answered') return { glyph: '↙', label: 'Incoming', tone: 'success' };
+    if (row.outcome === 'cancelled') return { glyph: '↙', label: 'Cancelled', tone: 'neutral' };
+    return { glyph: '↙', label: 'Ringing', tone: 'warning' };
+  }
+  if (row.outcome === 'answered') return { glyph: '↗', label: 'Outgoing', tone: 'success' };
+  if (row.outcome === 'declined') return { glyph: '↗', label: 'Declined', tone: 'neutral' };
+  if (row.outcome === 'cancelled') return { glyph: '↗', label: 'Cancelled', tone: 'neutral' };
+  if (row.outcome === 'missed') return { glyph: '↗', label: 'No answer', tone: 'neutral' };
+  return { glyph: '↗', label: 'Ringing', tone: 'warning' };
+}
+
+interface LobbyRecording { startedAt: number; recordingId: string }
+
+/**
+ * Which calls were recorded. Recordings are keyed by lobby, not by call, so a
+ * row is "recorded" when a recording started inside its window — the same
+ * join the conversation's Recordings tab makes.
+ */
+function useRecordingsForLobbies(lobbies: readonly string[], idToken: string | null): Map<string, LobbyRecording[]> {
+  const [byLobby, setByLobby] = useState<Map<string, LobbyRecording[]>>(new Map());
+  const key = lobbies.slice(0, 12).sort().join('|');
+  useEffect(() => {
+    if (!idToken || !key) return;
+    let cancelled = false;
+    void (async () => {
+      const next = new Map<string, LobbyRecording[]>();
+      await Promise.all(key.split('|').map(async (lobby) => {
+        try {
+          const res = await fetch(`${PLATFORM_API_URL}/api/recordings?limit=50&lobbyName=${encodeURIComponent(lobby)}`, { headers: { Authorization: `Bearer ${idToken}` } });
+          if (!res.ok) return;
+          const body = (await res.json()) as { items?: Array<{ recordingId?: string; startedAt?: string }> };
+          next.set(lobby, (body.items ?? []).filter((r) => r.recordingId && r.startedAt).map((r) => ({ recordingId: String(r.recordingId), startedAt: Date.parse(String(r.startedAt)) })));
+        } catch { /* a missing indicator is not an error */ }
+      }));
+      if (!cancelled) setByLobby(next);
+    })();
+    return () => { cancelled = true; };
+  }, [key, idToken]);
+  return byLobby;
+}
+
+const RECORDING_SLACK_MS = 2 * 60_000;
+
+function recordingFor(row: CallLogEntry, byLobby: Map<string, LobbyRecording[]>): LobbyRecording | null {
+  const list = byLobby.get(row.lobbyName);
+  if (!list || !row.answeredAt) return null;
+  const from = Date.parse(row.startedAt) - RECORDING_SLACK_MS;
+  const to = Date.parse(row.endedAt ?? new Date().toISOString()) + RECORDING_SLACK_MS;
+  return list.find((r) => r.startedAt >= from && r.startedAt <= to) ?? null;
+}
+
+export function CallsPage() {
+  const { userId, idToken } = useIdentityContext();
+  const { openHangout } = useHangoutDomain();
+  const people = usePeopleDirectory({ includeSelf: true });
+  const [lane, setLane] = useState<Lane>('all');
+  const filter: CallLogFilter = lane === 'voicemail' ? 'all' : lane;
+  const { calls, loading, error, refresh } = useCallLog(idToken, filter);
+  const { markSeen } = useMissedCallCount(idToken);
+
+  // Looking at the list is what clears the bubble.
+  useEffect(() => { void markSeen(); }, [markSeen]);
+
+  const nameOf = useMemo(() => {
+    const map = new Map(people.map((p) => [p.userId, p.displayName]));
+    return (id: string, fallback?: string) => map.get(id) ?? fallback ?? id;
+  }, [people]);
+
+  const lobbies = useMemo(() => [...new Set(calls.filter((c) => c.outcome === 'answered').map((c) => c.lobbyName))], [calls]);
+  const recordings = useRecordingsForLobbies(lobbies, idToken);
+
+  const callBack = (row: CallLogEntry) => {
+    const ids = counterpartsOf(row, userId);
+    openHangout(undefined, ids, ids.map((id) => nameOf(id)), row.audioOnly);
+  };
+
+  return (
+    <div data-testid="calls-page" className="flex h-full flex-col gap-4 p-6">
+      <PageHeader
+        title="Calls"
+        description="Every call you were part of, newest first. Missed calls clear from the badge once you have seen them here."
+        actions={<Button variant="ghost" size="sm" onClick={refresh} data-testid="calls-refresh">Refresh</Button>}
+      />
+      <SegmentedControl
+        aria-label="Which calls to show"
+        options={LANES}
+        value={lane}
+        onChange={(v) => setLane(v as Lane)}
+        size="sm"
+      />
+
+      {lane === 'voicemail' ? (
+        <EmptyState
+          title="No voicemail yet"
+          description="Voicemail is not wired up in this build. Missed calls are listed under Missed; call back from there."
+          data-testid="calls-voicemail-empty"
+        />
+      ) : error ? (
+        <EmptyState title="Couldn't load your calls" description={error} data-testid="calls-error" />
+      ) : !loading && calls.length === 0 ? (
+        <EmptyState
+          title={lane === 'missed' ? 'No missed calls' : 'No calls yet'}
+          description={lane === 'missed' ? 'Nothing rang out unanswered.' : 'Calls you make or receive will be listed here, with who, when and how long.'}
+          data-testid="calls-empty"
+        />
+      ) : (
+        <Table data-testid="calls-table">
+          <TableHead>
+            <TableRow>
+              <TableTh>With</TableTh>
+              <TableTh>Type</TableTh>
+              <TableTh>When</TableTh>
+              <TableTh>Length</TableTh>
+              <TableTh>Recording</TableTh>
+              <TableTh aria-label="Actions" />
+            </TableRow>
+          </TableHead>
+          <TableBody>
+            {calls.map((row) => {
+              const who = counterpartsOf(row, userId).map((id) => nameOf(id, id === row.callerId ? row.callerName : undefined)).join(', ') || 'Unknown';
+              const o = outcomeLabel(row);
+              const rec = recordingFor(row, recordings);
+              return (
+                <TableRow key={row.callId} data-testid={`call-row-${row.callId}`} data-outcome={row.outcome} data-direction={row.direction}>
+                  <TableTd>
+                    <span className="flex items-center gap-2">
+                      <span aria-hidden="true" className={o.tone === 'danger' ? 'text-danger' : 'text-text-tertiary'}>{o.glyph}</span>
+                      <span className="font-medium text-text-primary">{who}</span>
+                      {row.audioOnly ? <Chip size="xs" tone="neutral">audio</Chip> : null}
+                    </span>
+                  </TableTd>
+                  <TableTd><Chip size="xs" tone={o.tone}>{o.label}</Chip></TableTd>
+                  <TableTd><span title={row.startedAt} className="text-text-secondary">{relative(row.startedAt)}</span></TableTd>
+                  <TableTd><span className="tabular-nums text-text-secondary">{formatCallDuration(row.durationMs)}</span></TableTd>
+                  <TableTd>
+                    {rec ? (
+                      <a href={`/social/recordings/${encodeURIComponent(rec.recordingId)}`} className="text-info underline-offset-2 hover:underline" data-testid={`call-recording-${row.callId}`}>
+                        ● Recorded
+                      </a>
+                    ) : (
+                      <span className="text-text-tertiary">—</span>
+                    )}
+                  </TableTd>
+                  <TableTd>
+                    <Button variant="ghost" size="sm" onClick={() => callBack(row)} data-testid={`call-back-${row.callId}`}>
+                      Call back
+                    </Button>
+                  </TableTd>
+                </TableRow>
+              );
+            })}
+          </TableBody>
+        </Table>
+      )}
+    </div>
+  );
+}
+
+export default CallsPage;
