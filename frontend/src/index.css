@@ -236,3 +236,13 @@ body {
   top: calc(var(--app-header-h) + var(--app-subnav-h));
   z-index: 34;
 }
+
+/* Inside the document explorer the PANE is the scroll container, and it
+   starts exactly where the sub-nav ends. A sticky header offset by the
+   header + sub-nav height there sticks 89px below the pane's top edge — an
+   empty band above every document (measured). The offset is relative to the
+   scroll container, so in the explorer it is zero. */
+.document-explorer .app-sticky-below-header,
+.document-explorer .app-sticky-below-subnav {
+  top: 0;
+}

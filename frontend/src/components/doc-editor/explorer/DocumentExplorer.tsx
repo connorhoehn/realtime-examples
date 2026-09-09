@@ -608,7 +608,7 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents }
 
   return (
     <ViewportFillRegion data-testid="document-explorer">
-      <ExplorerLayout rail={rail} {...(aside ? { aside } : {})} panePadding="none" data-testid="document-explorer-frame">
+      <ExplorerLayout rail={rail} {...(aside ? { aside } : {})} panePadding="none" className="document-explorer" data-testid="document-explorer-frame">
         <Outlet context={chrome} />
       </ExplorerLayout>
     </ViewportFillRegion>
