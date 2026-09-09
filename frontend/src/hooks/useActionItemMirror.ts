@@ -144,7 +144,11 @@ export function useActionItemMirror(options: UseActionItemMirrorOptions): Action
           const drifted =
             (current.text ?? row.text) !== row.text ||
             (current.assigneeId ?? row.assigneeId) !== row.assigneeId ||
-            (current.dueDate ?? null) !== row.dueDate ||
+            // `|| null`, not `?? null`: clearing a deadline PATCHes `''`
+            // (absent is not a value the wire carries), so a row that has ever
+            // had a date reads back as an empty string forever and `??` would
+            // call that drift on every projection.
+            (current.dueDate || null) !== row.dueDate ||
             (current.status ?? '') !== statusFor(row.done);
           if (!drifted) return;
 

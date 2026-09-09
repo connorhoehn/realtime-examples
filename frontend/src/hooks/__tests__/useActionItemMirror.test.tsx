@@ -143,6 +143,25 @@ describe('projecting an item', () => {
     expect(calls).toHaveLength(1);
   });
 
+  it('carries a deadline out, and treats a cleared one as no deadline', async () => {
+    const calls = stubFetch([[/POST/, existing({})]]);
+    const { result } = mount();
+    act(() => result.current.projectItem(row({ dueDate: '2026-09-10' })));
+
+    await waitFor(() => expect(calls).toHaveLength(2));
+    expect(calls[1]!.body).toMatchObject({ dueDate: '2026-09-10' });
+
+    // A row that HAS had a date reads back `''` once it is cleared, because
+    // absent is not a value the wire carries. Reading that as a deadline of
+    // its own would report drift against a body that agrees.
+    const cleared = stubFetch([[/POST/, existing({ dueDate: '' })]]);
+    const second = mount();
+    act(() => second.result.current.projectItem(row()));
+    await waitFor(() => expect(cleared).toHaveLength(1));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(cleared).toHaveLength(1);
+  });
+
   it('carries a tick through, so finished work leaves the inbox', async () => {
     const calls = stubFetch([[/POST/, existing({})]]);
     const { result } = mount();
