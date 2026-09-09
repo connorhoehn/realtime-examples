@@ -1177,6 +1177,7 @@ export default function DocumentEditorPage({
   const [insertHitl, setInsertHitl] = useState<(() => void) | null>(null);
   const [insertDecision, setInsertDecision] = useState<(() => void) | null>(null);
   const [insertField, setInsertField] = useState<(() => void) | null>(null);
+  const [insertLinks, setInsertLinks] = useState<(() => void) | null>(null);
 
   // `hangoutDomain` is resolved with the room derivation at the top of this
   // component — see the note there for why it had to move up.
@@ -1902,6 +1903,14 @@ export default function DocumentEditorPage({
           ...(insertField
             ? [{ id: 'insert-field', label: 'Insert a field', onSelect: insertField }]
             : []),
+          // The references a page points at, as a block rather than as three
+          // anchors buried in a sentence. Its own row for the same reason the
+          // field got one: a reader looking for the runbook is not looking for
+          // prose, and a set a tool can read off the page is not a set typed
+          // into one.
+          ...(insertLinks
+            ? [{ id: 'insert-links', label: 'Insert links', onSelect: insertLinks }]
+            : []),
           ...(insertDiagram
             ? [{ id: 'insert-diagram', label: 'Insert diagram', onSelect: insertDiagram }]
             : []),
@@ -2190,6 +2199,7 @@ export default function DocumentEditorPage({
             actionItemMirror={actionItemMirror}
             registerInsertDecision={(fn) => setInsertDecision(() => fn)}
             registerInsertField={(fn) => setInsertField(() => fn)}
+            registerInsertLinks={(fn) => setInsertLinks(() => fn)}
           />
         )}
 

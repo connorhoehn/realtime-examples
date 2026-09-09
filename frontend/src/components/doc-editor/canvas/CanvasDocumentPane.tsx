@@ -36,7 +36,7 @@ import {
   type CanvasUnsupportedForm,
 } from '@connorhoehn/ui-components/doc-editor';
 import { PresenceAvatars } from '@connorhoehn/ui-components';
-import { DiagramMacro, ActionItemsMacro, HitlMacro, DecisionMacro, FieldMacro, refreshMacroViews, type DiagramMacroContext } from '@connorhoehn/ui-components/diagram';
+import { DiagramMacro, ActionItemsMacro, HitlMacro, DecisionMacro, FieldMacro, LinksMacro, refreshMacroViews, type DiagramMacroContext } from '@connorhoehn/ui-components/diagram';
 import type { HitlMirror } from '../../../hooks/useHitlMirror';
 import type { ActionItemMirror } from '../../../hooks/useActionItemMirror';
 import { useCanvasDocument, CANVAS_BODY_KEY } from '@connorhoehn/realtime-modules/client';
@@ -184,6 +184,8 @@ export interface CanvasDocumentPaneProps {
    * citizens `MacroNode`'s header names.
    */
   registerInsertField?: (fn: (() => void) | null) => void;
+  /** Same contract again, for the reference list. */
+  registerInsertLinks?: (fn: (() => void) | null) => void;
   /**
    * Puts a picture on the page: takes the file, returns the URL to point at.
    *
@@ -315,6 +317,7 @@ export default function CanvasDocumentPane({
   actionItemMirror,
   registerInsertDecision,
   registerInsertField,
+  registerInsertLinks,
   uploadImage,
   onImageError,
 }: CanvasDocumentPaneProps) {
@@ -558,6 +561,12 @@ export default function CanvasDocumentPane({
       // time and they do nothing at all on a page-shaped document, so until
       // now a canvas page could not hold a typed value AT ALL.
       FieldMacro,
+      // The sixth renderer, and the one that closes the LAST implemented
+      // section renderer with no page representation: `link-block` has existed
+      // in the sectioned world for a long time and does nothing on a canvas.
+      // Configured with nothing for the same reason `FieldMacro` is — a list
+      // of links has no lifecycle, addresses nobody and is polled by nothing.
+      LinksMacro,
       CommentHighlight.configure({
         ydoc: null,
         fragmentKey: CANVAS_BODY_KEY,
@@ -817,6 +826,24 @@ export default function CanvasDocumentPane({
     registerInsertField?.(handleInsertField);
     return () => registerInsertField?.(null);
   }, [registerInsertField, handleInsertField]);
+
+  /**
+   * Put a reference list on the page.
+   *
+   * Seeded as ONE empty row rather than an empty list, for the reason the
+   * checklist is: an empty row is a visible invitation with the caret's target
+   * already on screen, where `links: []` is a panel saying "No links yet" that
+   * asks for a second click before anything can be typed.
+   */
+  const handleInsertLinks = useCallback(() => {
+    if (!isEditorLive(editor)) return;
+    editor.chain().focus().insertLinks().run();
+  }, [editor]);
+
+  useEffect(() => {
+    registerInsertLinks?.(handleInsertLinks);
+    return () => registerInsertLinks?.(null);
+  }, [registerInsertLinks, handleInsertLinks]);
 
   // -------------------------------------------------------------------------
   // Pictures
