@@ -52,7 +52,10 @@ import { useMyMentionsAndTasks } from '../../hooks/useMyMentionsAndTasks';
 import { useVideoSessions } from '../../hooks/useVideoSessions';
 import { useDocumentLifecycle } from '../../hooks/useDocumentLifecycle';
 import type { DocumentLifecycleStatus, LifecycleAction } from '../../hooks/useDocumentLifecycle';
-import { useDocumentActions, canvasFragmentToMarkdown } from './useDocumentActions';
+import { useDocumentActions } from './useDocumentActions';
+import { yXmlFragmentToProsemirrorJSON } from '@tiptap/y-tiptap';
+import { pmToDocModel, type PmNode } from '@connorhoehn/realtime-modules/adapters/tiptap';
+import { serializeDocument } from 'distributed-core/applications/document';
 import { useDocumentTransform } from '../../hooks/useDocumentTransform';
 import { useDocumentsDomainOptional } from '../../providers/DocumentsDomainProvider';
 import { reportFocusedSection } from '../../lib/captureContext';
@@ -1589,7 +1592,13 @@ export default function DocumentEditorPage({
         id: `transform-${t.id}`,
         label: `Transform to ${t.name}`,
         onSelect: () => {
-          const markdown = canvasFragmentToMarkdown(ydoc.getXmlFragment(CANVAS_BODY_KEY));
+          // The chassis serialisation, not the export helper: `canvasFragmentToMarkdown`
+          // writes a macro as the placeholder `_[links]_` (fine for a .md download,
+          // fatal here — the block would be gone before the model ever saw it).
+          // `pmToDocModel` → `serializeDocument` is the path that writes real
+          // macro fences, which the server lifts out and puts back untouched.
+          const pm = yXmlFragmentToProsemirrorJSON(ydoc.getXmlFragment(CANVAS_BODY_KEY)) as PmNode;
+          const markdown = serializeDocument(pmToDocModel(pm, {}));
           if (!markdown.trim()) {
             toast?.('Nothing to transform yet — the page is empty.', { type: 'info' });
             return;
