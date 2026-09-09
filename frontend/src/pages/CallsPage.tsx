@@ -28,6 +28,8 @@ import {
 import { useIdentityContext } from '../contexts/IdentityContext';
 import { forwardingLabel, type ForwardingMode } from '../hooks/useCallForwarding';
 import { useToast } from '../components/shared/ToastProvider';
+import { AuthedAudio } from '@connorhoehn/ui-components/video';
+import { markVoicemailListened, voicemailAudioUrl } from '../hooks/useVoicemail';
 import { useHangoutDomain } from '../providers/HangoutDomainProvider';
 import { usePeopleDirectory } from '../hooks/usePeopleDirectory';
 import {
@@ -124,7 +126,7 @@ export function CallsPage() {
   const { toast } = useToast();
   const people = usePeopleDirectory({ includeSelf: true });
   const [lane, setLane] = useState<Lane>('all');
-  const filter: CallLogFilter = lane === 'voicemail' ? 'all' : lane;
+  const filter: CallLogFilter = lane;
   const { calls, loading, error, refresh } = useCallLog(idToken, filter);
   const { markSeen } = useMissedCallCount(idToken);
 
@@ -206,12 +208,52 @@ export function CallsPage() {
         size="sm"
       />
 
-      {lane === 'voicemail' ? (
+      {lane === 'voicemail' && !loading && !error && calls.length === 0 ? (
         <EmptyState
-          title="No voicemail yet"
-          description="Voicemail is not wired up in this build. Missed calls are listed under Missed; call back from there."
+          title="No voicemail"
+          description="When somebody rings you and you don't pick up, they can leave a message; it lands here."
           data-testid="calls-voicemail-empty"
         />
+      ) : lane === 'voicemail' && !error ? (
+        <Table data-testid="voicemail-table">
+          <TableHead>
+            <TableRow>
+              <TableTh>From</TableTh>
+              <TableTh>When</TableTh>
+              <TableTh>Length</TableTh>
+              <TableTh>Message</TableTh>
+              <TableTh aria-label="Actions" />
+            </TableRow>
+          </TableHead>
+          <TableBody>
+            {calls.map((row) => (
+              <TableRow key={row.callId} data-testid={`voicemail-row-${row.callId}`}>
+                <TableTd>
+                  <span className="flex items-center gap-2">
+                    <span className="font-medium text-text-primary">{nameOf(row.callerId, row.callerName)}</span>
+                    {!row.seenAt ? <Chip size="xs" tone="danger">New</Chip> : null}
+                  </span>
+                </TableTd>
+                <TableTd><span title={row.startedAt} className="text-text-secondary">{relative(row.startedAt)}</span></TableTd>
+                <TableTd><span className="tabular-nums text-text-secondary">{formatCallDuration(row.voicemailDurationMs)}</span></TableTd>
+                <TableTd>
+                  {row.voicemailId && idToken ? (
+                    <AuthedAudio
+                      src={voicemailAudioUrl(row.voicemailId)}
+                      getAuthToken={() => idToken}
+                      onFirstPlay={() => void markVoicemailListened(idToken, row.voicemailId!)}
+                      className="h-8 max-w-xs"
+                      data-testid={`voicemail-audio-${row.callId}`}
+                    />
+                  ) : <span className="text-text-tertiary">—</span>}
+                </TableTd>
+                <TableTd>
+                  <Button variant="ghost" size="sm" onClick={() => callBack(row)} data-testid={`call-back-${row.callId}`}>Call back</Button>
+                </TableTd>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
       ) : error ? (
         <EmptyState title="Couldn't load your calls" description={error} data-testid="calls-error" />
       ) : !loading && calls.length === 0 ? (
@@ -244,6 +286,7 @@ export function CallsPage() {
                       <span aria-hidden="true" className={o.tone === 'danger' ? 'text-danger' : 'text-text-tertiary'}>{o.glyph}</span>
                       <span className="font-medium text-text-primary">{who}</span>
                       {row.audioOnly ? <Chip size="xs" tone="neutral">audio</Chip> : null}
+                      {row.voicemailId ? <Chip size="xs" tone="info">Voicemail</Chip> : null}
                     </span>
                   </TableTd>
                   <TableTd><Chip size="xs" tone={o.tone}>{o.label}</Chip></TableTd>

@@ -161,7 +161,7 @@ interface HangoutSessionProps {
   onEnd: () => void;
   /** Fired alongside onEnd when the 30s ring timeout elapses without any
    * callee joining. Lets the parent show a "<names> didn't answer" toast. */
-  onCalleeNoAnswer?: (label: string) => void;
+  onCalleeNoAnswer?: (label: string, call?: CallRef) => void;
   /** A participant left THIS call (they hung up, closed the tab, or
    *  dropped). Parent surfaces "<name> left the call". `reason` is the
    *  gateway's: 'hung-up' | 'unload' | 'peer-disconnected' | 'left'. */
@@ -1126,11 +1126,11 @@ function HangoutSessionBody({
     if (remoteMembers.length > 0) return;
     const t = setTimeout(() => {
       console.info('[HangoutSession] targeted call timed out — no answer', { calleeAccepted });
-      onCalleeNoAnswer?.(ringingLabel);
+      onCalleeNoAnswer?.(ringingLabel, { callId, lobbyName, targetUserIds });
       onEnd();
     }, calleeAccepted ? POST_ACCEPT_JOIN_TIMEOUT_MS : TARGETED_RING_TIMEOUT_MS);
     return () => clearTimeout(t);
-  }, [isTargeted, ringingLabel, isJoined, remoteMembers.length, calleeAccepted, onEnd, onCalleeNoAnswer]);
+  }, [isTargeted, ringingLabel, isJoined, remoteMembers.length, calleeAccepted, onEnd, onCalleeNoAnswer, callId, lobbyName, targetUserIds]);
 
   const { activeSpeakerId } = useActiveSpeaker({
     participants: [
@@ -2343,6 +2343,9 @@ function HangoutSessionBody({
   );
 }
 
+/** Enough of a call to act on after it is over — leave a voicemail, call back. */
+export interface CallRef { callId: string; lobbyName: string; targetUserIds: string[] }
+
 export interface HangoutOverlayProps {
   open: boolean;
   onClose: () => void;
@@ -2379,11 +2382,11 @@ export interface HangoutOverlayProps {
   targetDisplayNames?: string[];
   /** Called when the 30s ring timeout fires without any callee joining.
    * Parent typically surfaces a "<label> didn't answer" toast. */
-  onCalleeNoAnswer?: (label: string) => void;
+  onCalleeNoAnswer?: (label: string, call?: CallRef) => void;
   /** Called when a callee explicitly declines the invite. Parent typically
    * surfaces a "<label> declined" toast. */
   /** `detail` is set when the callee's client declined on a forwarding rule, not by hand. */
-  onCalleeDeclined?: (label: string, detail?: { reason?: 'dnd' | 'forward'; forwardTo?: string }) => void;
+  onCalleeDeclined?: (label: string, detail?: { reason?: 'dnd' | 'forward'; forwardTo?: string; call?: CallRef }) => void;
   /** Called when the in-session media setup fails (camera/mic permission
    * denied, WHIP fatal) so the parent can surface a toast. Without this,
    * the call widget vanishes silently when permission is denied. */
@@ -2745,7 +2748,7 @@ export function HangoutOverlay({
       console.info('[HangoutOverlay] callee declined — closing overlay');
       const reason = data.reason === 'dnd' || data.reason === 'forward' ? data.reason : undefined;
       const forwardTo = typeof data.forwardTo === 'string' ? data.forwardTo : undefined;
-      onCalleeDeclined?.(ringingLabel, reason ? { reason, forwardTo } : undefined);
+      onCalleeDeclined?.(ringingLabel, { ...(reason ? { reason, forwardTo } : {}), call: { callId, lobbyName, targetUserIds } });
       // broadcast:false — the gateway already fanned the `declined`
       // frame out. Re-broadcasting `ended` in response triggers a
       // duplicate end frame round-trip (caller emits ended → callee
@@ -2755,7 +2758,7 @@ export function HangoutOverlay({
       handleEnd({ broadcast: false });
     });
     return unregister;
-  }, [onMessage, isTargeted, ringingLabel, callId, handleEnd, onCalleeDeclined, isRoom]);
+  }, [onMessage, isTargeted, ringingLabel, callId, lobbyName, targetUserIds, handleEnd, onCalleeDeclined, isRoom]);
 
   // Listen for ended events routed back from the remote peer. WHEP doesn't
   // signal peer-departure (mediasoup just stops sending RTP, and the

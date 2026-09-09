@@ -39,6 +39,10 @@ import { HangoutOverlay } from '../components/hangout/HangoutOverlay';
 import { CallEndedNotice, type CallEndedNoticeInfo } from '../components/hangout/CallEndedNotice';
 import { IncomingCallToast } from '../components/hangout/IncomingCallToast';
 import { useCallForwarding, type CallForwarding } from '../hooks/useCallForwarding';
+import { sendVoicemail } from '../hooks/useVoicemail';
+import { constraintsFor, readDevicePreferences } from '../hooks/useDevicePreferences';
+import { VoicemailRecorder } from '@connorhoehn/ui-components/video';
+import type { CallRef } from '../components/hangout/HangoutOverlay';
 import { ResumeCallController } from '../components/hangout/ResumeCallController';
 import { ActiveCallDiscoveryController } from '../components/hangout/ActiveCallDiscoveryController';
 import { shouldKnockToJoin } from '@connorhoehn/realtime-modules/call';
@@ -923,6 +927,13 @@ export function HangoutDomainOverlays() {
   // The dock registry lives on the public bridge (pages register into it);
   // the overlay is its only consumer, since it owns the widget.
   const { dockTargets, activeDockId, dockTo, callForwarding, callUser } = useHangoutDomain();
+  // Who a voicemail is for, once a 1:1 ring went unanswered. Group rings get
+  // no offer — a message to three people is a chat post, not a voicemail.
+  const [voicemailFor, setVoicemailFor] = useState<{ toUserId: string; name: string; call: CallRef } | null>(null);
+  const offerVoicemail = (label: string, call: CallRef | undefined) =>
+    call && call.targetUserIds.length === 1
+      ? { actionLabel: 'Leave voicemail', onAction: () => setVoicemailFor({ toUserId: call.targetUserIds[0]!, name: label, call }) }
+      : {};
   const dockElement = dockTargets.find((t) => t.id === activeDockId)?.element ?? null;
   const { sendMessage, onMessage, connectionState } = useWebSocketContext();
   const { userId, idToken, displayName: myDisplayName } = useIdentityContext();
@@ -1026,11 +1037,11 @@ export function HangoutDomainOverlays() {
         targetDisplayNames={hangout.targetDisplayNames}
         audioOnly={hangout.audioOnly}
         isJoiner={hangout.isJoiner}
-        onCalleeNoAnswer={(label) => toast(`${label || 'They'} didn't answer`, { type: 'info' })}
+        onCalleeNoAnswer={(label, call) => toast(`${label || 'They'} didn't answer`, { type: 'info', durationMs: 10000, ...offerVoicemail(label || 'them', call) })}
         onCalleeDeclined={(label, detail) => {
           const who = label || 'They';
           if (detail?.reason === 'dnd') {
-            toast(`${who} is not taking calls right now (do not disturb)`, { type: 'info', durationMs: 6000 });
+            toast(`${who} is not taking calls right now (do not disturb)`, { type: 'info', durationMs: 10000, ...offerVoicemail(who, detail.call) });
           } else if (detail?.reason === 'forward' && detail.forwardTo) {
             const to = detail.forwardTo;
             const toName = resolveDisplayName(to) ?? to;
@@ -1041,7 +1052,7 @@ export function HangoutDomainOverlays() {
               onAction: () => callUser(to, toName),
             });
           } else {
-            toast(`${who} declined`, { type: 'info' });
+            toast(`${who} declined`, { type: 'info', durationMs: 10000, ...offerVoicemail(who, detail?.call) });
           }
         }}
         leaveSignal={leaveSignal}
@@ -1071,6 +1082,21 @@ export function HangoutDomainOverlays() {
           toast(friendly, { type: 'error' });
         }}
         {...({ mode: hangout.mode } as { mode?: 'dm' | 'room' })}
+      />
+
+      <VoicemailRecorder
+        open={!!voicemailFor}
+        onClose={() => setVoicemailFor(null)}
+        recipientName={voicemailFor?.name ?? ''}
+        getStream={() => navigator.mediaDevices.getUserMedia(constraintsFor(readDevicePreferences(), { video: false }))}
+        onSend={async (blob, durationMs, mimeType) => {
+          if (!idToken || !voicemailFor) throw new Error('Not signed in.');
+          await sendVoicemail(idToken, {
+            toUserId: voicemailFor.toUserId, callId: voicemailFor.call.callId, lobbyName: voicemailFor.call.lobbyName,
+            durationMs, blob, mimeType, ...(myDisplayName ? { fromName: myDisplayName } : {}),
+          });
+          toast(`Voicemail sent to ${voicemailFor.name}`, { type: 'success' });
+        }}
       />
 
       {/* Incoming-call banner — listens for `service:'call'` invites. Click

@@ -11,7 +11,7 @@ import { PLATFORM_API_URL } from '../utils/platformApi';
 
 export type CallOutcome = 'ringing' | 'answered' | 'missed' | 'declined' | 'cancelled';
 export type CallDirection = 'incoming' | 'outgoing';
-export type CallLogFilter = 'all' | 'missed' | 'incoming' | 'outgoing';
+export type CallLogFilter = 'all' | 'missed' | 'incoming' | 'outgoing' | 'voicemail';
 
 export interface CallLogEntry {
   userId: string;
@@ -29,6 +29,9 @@ export interface CallLogEntry {
   durationMs?: number;
   sessionId?: string;
   seenAt?: string;
+  /** A message the caller left when this went unanswered. */
+  voicemailId?: string;
+  voicemailDurationMs?: number;
 }
 
 export interface CallEventReport {
