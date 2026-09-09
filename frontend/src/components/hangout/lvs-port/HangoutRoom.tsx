@@ -21,6 +21,7 @@ import {
   HangoutPreJoinShell,
   HangoutRoomHeader,
   MediaControlsBar,
+  ReconnectingBanner,
   SparklesIcon,
   type HangoutLayoutParticipant,
   type HangoutPhase as ComposeHangoutPhase,
@@ -28,7 +29,7 @@ import {
   type PreJoinRosterEntry,
 } from '@connorhoehn/ui-components/video';
 import { WrappedMediaEffectsTray } from '@connorhoehn/ui-components/integrations/realtime-modules';
-import { Avatar } from '@connorhoehn/ui-components';
+import { Avatar, Banner } from '@connorhoehn/ui-components';
 import {
   LVSHangoutSessionProvider,
   useLVSHangoutShared,
@@ -434,23 +435,14 @@ function InCallBody({
           className="h-full"
         />
         {hangout.error && (
-          <div className="absolute left-0 right-0 top-2 mx-auto w-fit max-w-2xl rounded-lg px-4 py-2 text-sm text-white shadow"
-            style={{ background: 'rgba(220, 38, 38, 0.95)' }}>
-            {hangout.error}
+          <div className="absolute left-0 right-0 top-2 z-20 mx-auto w-fit max-w-2xl">
+            <Banner variant="error" data-testid="hangout-room-error">{hangout.error}</Banner>
           </div>
         )}
-        {!hangout.error && hangout.connectionState === 'reconnecting' && (
-          <div className="absolute left-0 right-0 top-2 mx-auto w-fit rounded-full px-4 py-1.5 text-xs font-medium shadow"
-            style={{ background: 'rgba(245, 158, 11, 0.9)', color: '#451a03' }}>
-            <span className="mr-2 inline-block h-2 w-2 animate-pulse rounded-full align-middle"
-              style={{ background: '#b45309' }} />
-            Reconnecting…
-          </div>
-        )}
+        <ReconnectingBanner show={!hangout.error && hangout.connectionState === 'reconnecting'} />
         {!hangout.error && hangout.connectionState === 'failed' && (
-          <div className="absolute left-0 right-0 top-2 mx-auto w-fit max-w-2xl rounded-lg px-4 py-2 text-sm text-white shadow"
-            style={{ background: 'rgba(220, 38, 38, 0.95)' }}>
-            Connection failed — leave and rejoin from the lobby.
+          <div className="absolute left-0 right-0 top-2 z-20 mx-auto w-fit max-w-2xl">
+            <Banner variant="error" data-testid="hangout-room-failed">Connection failed — leave and rejoin from the lobby.</Banner>
           </div>
         )}
       </div>

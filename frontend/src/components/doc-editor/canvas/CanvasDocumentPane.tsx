@@ -210,6 +210,8 @@ export interface CanvasDocumentPaneProps {
   uploadFile?: (file: File) => Promise<UploadedFile>;
   registerInsertAttachment?: (fn: (() => void) | null) => void;
   user: { name: string; color: string };
+  /** A document shown inside something else: no ruler, a compact toolbar. */
+  compact?: boolean;
   /** False makes the page REALLY read-only — no toolbar, no typing. */
   editable: boolean;
   /** May this reader comment even when they may not type? Defaults to `editable`. */
@@ -303,6 +305,7 @@ export default function CanvasDocumentPane({
   ydoc,
   provider,
   user,
+  compact = false,
   editable,
   canComment,
   meta,
@@ -1090,6 +1093,9 @@ export default function CanvasDocumentPane({
       editable={editable}
       extensions={extensions}
       toolbarActions={toolbarActions}
+      showRuler={!compact}
+      showStatusBar={!compact}
+      toolbarDensity={compact ? 'compact' : 'full'}
       gutterItems={gutterItems}
       gutterLead={gutterLead}
       showOutline={showOutline}

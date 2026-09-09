@@ -6,7 +6,7 @@
 
 import { useState, useMemo } from 'react';
 import { ConversationList } from '@connorhoehn/ui-components/social';
-import { Button } from '@connorhoehn/ui-components';
+import { Button, Chip, CollapsibleSection, SidebarRow } from '@connorhoehn/ui-components';
 import type { ActivityEvent } from '../hooks/useActivityBus';
 import type { DocumentInfo } from '../hooks/useDocuments';
 import { activityPhrase, activityFailureDetail } from './shared/activityText';
@@ -108,35 +108,6 @@ export interface CollapsibleSidebarProps {
 // Keyframes (injected once)
 // ---------------------------------------------------------------------------
 
-const STYLE_ID = '__collapsible-sidebar-keyframes';
-
-function ensureKeyframes() {
-  if (typeof document === 'undefined') return;
-  if (document.getElementById(STYLE_ID)) return;
-  const style = document.createElement('style');
-  style.id = STYLE_ID;
-  style.textContent = `
-    @keyframes fadeSlideIn {
-      from { opacity: 0; transform: translateY(-6px); }
-      to   { opacity: 1; transform: translateY(0); }
-    }
-    @keyframes mentionPulse {
-      0%   { background-color: rgba(59,130,246,0.18); }
-      50%  { background-color: rgba(59,130,246,0.08); }
-      100% { background-color: rgba(59,130,246,0.18); }
-    }
-    @keyframes sidebar-incall-pulse {
-      0%, 100% { opacity: 1; transform: scale(1); }
-      50%      { opacity: 0.5; transform: scale(0.85); }
-    }
-  `;
-  document.head.appendChild(style);
-}
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
 function relativeTime(timestamp: string): string {
   const now = Date.now();
   const then = new Date(timestamp).getTime();
@@ -197,99 +168,6 @@ function isMentionEvent(event: ActivityEvent, userId: string): boolean {
 }
 
 // ---------------------------------------------------------------------------
-// Section styles
-// ---------------------------------------------------------------------------
-
-const sectionTitleStyle: React.CSSProperties = {
-  fontSize: 11,
-  fontWeight: 700,
-  textTransform: 'uppercase',
-  letterSpacing: '0.5px',
-  color: 'var(--color-neutral)',
-  margin: 0,
-  cursor: 'pointer',
-  display: 'flex',
-  alignItems: 'center',
-  gap: 6,
-  userSelect: 'none',
-  padding: '8px 0',
-};
-
-const separatorStyle: React.CSSProperties = {
-  borderTop: '1px solid var(--color-border)',
-  margin: 0,
-};
-
-// ---------------------------------------------------------------------------
-// CollapsibleSection
-// ---------------------------------------------------------------------------
-
-function CollapsibleSection({
-  title,
-  emoji,
-  count,
-  defaultExpanded = true,
-  children,
-}: {
-  title: string;
-  emoji?: string;
-  count?: number;
-  defaultExpanded?: boolean;
-  children: React.ReactNode;
-}) {
-  const [expanded, setExpanded] = useState(defaultExpanded);
-
-  return (
-    <div>
-      <div
-        style={sectionTitleStyle}
-        data-testid={`sidebar-section-${title.toLowerCase()}`}
-        onClick={() => setExpanded(v => !v)}
-        role="button"
-        tabIndex={0}
-        onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setExpanded(v => !v); } }}
-      >
-        <span style={{
-          display: 'inline-block',
-          transition: 'transform 0.2s ease',
-          transform: expanded ? 'rotate(90deg)' : 'rotate(0deg)',
-          fontSize: 10,
-        }}>
-          {'\u25B8'}
-        </span>
-        {emoji && <span style={{ fontSize: 12 }}>{emoji}</span>}
-        <span>{title}</span>
-        {typeof count === 'number' && count > 0 && (
-          <span style={{
-            marginLeft: 4,
-            fontSize: 10,
-            fontWeight: 600,
-            color: 'var(--color-neutral)',
-            background: 'var(--color-surface-emphasis)',
-            borderRadius: 8,
-            padding: '1px 6px',
-            letterSpacing: 0,
-            textTransform: 'none',
-          }}>
-            {count}
-          </span>
-        )}
-      </div>
-      <div style={{
-        maxHeight: expanded ? 600 : 0,
-        overflow: 'hidden',
-        transition: 'max-height 0.25s ease',
-      }}>
-        {children}
-      </div>
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Component
-// ---------------------------------------------------------------------------
-
 export function CollapsibleSidebar({
   onOpenConversation,
   conversations = [],
@@ -307,8 +185,6 @@ export function CollapsibleSidebar({
   onSeeAllPipelines,
   videoSlot,
 }: CollapsibleSidebarProps) {
-  ensureKeyframes();
-
   const recentEvents = useMemo(() => activityEvents.slice(0, 5), [activityEvents]);
   // Top-k, then expand in place. A sidebar is for reaching the thing you were
   // just working on; the full set has a page of its own.
@@ -369,163 +245,57 @@ export function CollapsibleSidebar({
   return (
     // testid: e2e/app-chrome-contrast.spec.ts measures the real rendered
     // colour of every section heading here in BOTH themes.
-    <div data-testid="collapsible-sidebar" style={{ display: 'flex', flexDirection: 'column', gap: 0 }}>
-
-
-
-      {/* ---- Conversations ----
-           This was a 220-line roster: the current channel, then every present
-           user as a row carrying a CHECKBOX and a 📞 button, plus a
-           multi-select "call these people" CTA above them.
-
-           All three are gone. The checkboxes and phone buttons duplicated
-           `CallPickerPopover`, which the header's Call button already opens and
-           which does group calls properly — so the sidebar was a second, worse
-           way to start a call wedged into a list whose job is navigation. What
-           is left is one ConversationList, the same component the social panel
-           uses, so the two lists finally look like the same product. */}
+    <div data-testid="collapsible-sidebar" className="flex flex-col gap-2">
       {showConversations && (
-        <>
-          <CollapsibleSection title="Conversations">
-            <ConversationList
-              items={sidebarConversations}
-              activeChannel={currentChannel}
-              onSelect={(id) => {
-                const row = sidebarConversations.find((r) => r.channel === id);
-                onOpenConversation?.(id, row?.kind === 'channel' ? 'channel' : 'dm');
-              }}
-              emptyLabel="Nobody here yet"
-              maxVisible={5}
-              data-testid="sidebar-conversations"
-            />
-          </CollapsibleSection>
-
-          <hr style={separatorStyle} />
-        </>
+        <CollapsibleSection title="Conversations" defaultOpen data-testid="sidebar-section-conversations">
+          <ConversationList
+            items={sidebarConversations}
+            activeChannel={currentChannel}
+            onSelect={(id) => {
+              const row = sidebarConversations.find((r) => r.channel === id);
+              onOpenConversation?.(id, row?.kind === 'channel' ? 'channel' : 'dm');
+            }}
+            emptyLabel="Nobody here yet"
+            maxVisible={5}
+            data-testid="sidebar-conversations"
+          />
+        </CollapsibleSection>
       )}
 
-      {/* ---- Activity ---- */}
-      <CollapsibleSection title="Activity">
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 2, paddingBottom: 4, position: 'relative' }}>
-          {/* Fade gradient overlay at bottom */}
-          {recentEvents.length > 3 && (
-            <div style={{
-              position: 'absolute',
-              bottom: 0,
-              left: 0,
-              right: 0,
-              height: 32,
-              // Must fade INTO the sidebar's own surface, not into white:
-              // the literal white smeared a light band across the activity
-              // list in dark mode. `color-mix` gives the same colour at 0%
-              // alpha for the transparent stop, so the ramp stays neutral
-              // instead of washing through grey on a dark surface.
-              background:
-                'linear-gradient(to bottom, color-mix(in srgb, var(--color-surface-panel) 0%, transparent), var(--color-surface-panel))',
-              pointerEvents: 'none',
-              zIndex: 1,
-            }} />
-          )}
+      <CollapsibleSection title="Activity" defaultOpen data-testid="sidebar-section-activity">
+        <div className="flex flex-col gap-0.5 pb-1">
           {recentEvents.length === 0 && (
-            <span style={{ fontSize: 12, color: 'var(--color-text-tertiary)', fontStyle: 'italic' }}>
-              No recent activity
-            </span>
+            <p className="m-0 px-2 py-1 text-xs italic text-text-tertiary">No recent activity</p>
           )}
-          {recentEvents.map(event => {
+          {recentEvents.map((event) => {
             const isMention = isMentionEvent(event, userId);
             return (
-              <div
+              <SidebarRow
                 key={event.id}
-                style={{
-                  display: 'flex',
-                  alignItems: 'flex-start',
-                  gap: 6,
-                  padding: '3px 4px',
-                  borderRadius: 4,
-                  fontSize: 12,
-                  fontFamily: 'system-ui, -apple-system, sans-serif',
-                  animation: isMention
-                    ? 'mentionPulse 2s ease-in-out 3, fadeSlideIn 0.3s ease-out'
-                    : 'fadeSlideIn 0.3s ease-out',
-                  background: isMention ? 'rgba(59,130,246,0.10)' : 'transparent',
-                }}
-              >
-                <span style={{ flexShrink: 0, width: 16, textAlign: 'center', color: 'var(--color-text-tertiary)' }}>
-                  {eventIcon(event.eventType)}
-                </span>
-                <span style={{
-                  flex: 1,
-                  color: 'var(--color-text-secondary)',
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                  whiteSpace: 'nowrap',
-                }} title={eventTitle(event)}>
-                  {eventDescription(event)}
-                </span>
-                <span style={{
-                  flexShrink: 0,
-                  fontSize: 10,
-                  color: 'var(--color-text-tertiary)',
-                  fontFamily: 'monospace',
-                  whiteSpace: 'nowrap',
-                }}>
-                  {relativeTime(event.timestamp)}
-                </span>
-              </div>
+                icon={<span aria-hidden="true">{eventIcon(event.eventType)}</span>}
+                label={<span title={eventTitle(event)}>{eventDescription(event)}</span>}
+                trailing={<span className="font-mono text-[10px] text-text-tertiary">{relativeTime(event.timestamp)}</span>}
+                className={isMention ? 'bg-info-bg' : undefined}
+                dataAttrs={{ 'data-mention': isMention ? 'true' : undefined }}
+              />
             );
           })}
         </div>
       </CollapsibleSection>
 
-      <hr style={separatorStyle} />
-
-      {/* ---- Documents ---- */}
-      <CollapsibleSection title="Documents">
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 2, paddingBottom: 8 }}>
+      <CollapsibleSection title="Documents" defaultOpen data-testid="sidebar-section-documents">
+        <div className="flex flex-col gap-0.5 pb-1">
           {recentDocs.length === 0 && (
-            <span style={{ fontSize: 12, color: 'var(--color-text-tertiary)', fontStyle: 'italic' }}>
-              No documents
-            </span>
+            <p className="m-0 px-2 py-1 text-xs italic text-text-tertiary">No documents</p>
           )}
-          {recentDocs.map(doc => (
-            <div
+          {recentDocs.map((doc) => (
+            <SidebarRow
               key={doc.id}
+              label={doc.title}
+              trailing={<span className="font-mono text-[10px] text-text-tertiary">{relativeTime(doc.updatedAt ?? doc.createdAt)}</span>}
               onClick={() => onOpenDocument(doc.id)}
-              role="button"
-              tabIndex={0}
-              onKeyDown={e => { if (e.key === 'Enter') onOpenDocument(doc.id); }}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                padding: '4px 4px',
-                borderRadius: 4,
-                cursor: 'pointer',
-                fontSize: 12,
-                color: 'var(--color-text-secondary)',
-                fontFamily: 'system-ui, -apple-system, sans-serif',
-              }}
-              onMouseEnter={e => { (e.currentTarget as HTMLDivElement).style.background = 'var(--color-surface-hover)'; }}
-              onMouseLeave={e => { (e.currentTarget as HTMLDivElement).style.background = 'transparent'; }}
-            >
-              <span style={{
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-                whiteSpace: 'nowrap',
-                flex: 1,
-              }}>
-                {doc.title}
-              </span>
-              <span style={{
-                flexShrink: 0,
-                fontSize: 10,
-                color: 'var(--color-text-tertiary)',
-                fontFamily: 'monospace',
-                marginLeft: 8,
-              }}>
-                {relativeTime(doc.updatedAt ?? doc.createdAt)}
-              </span>
-            </div>
+              data-testid={`sidebar-document-${doc.id}`}
+            />
           ))}
           {(hiddenDocs > 0 || docsExpanded) && (
             <Button
@@ -541,123 +311,45 @@ export function CollapsibleSidebar({
         </div>
       </CollapsibleSection>
 
-      {/* ---- Pipelines ---- */}
       {showPipelinesSection && (
-        <>
-          <hr style={separatorStyle} />
-          <CollapsibleSection title="Pipelines" emoji={'\u{1F500}'} count={pipelineList.length}>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 2, paddingBottom: 8 }}>
-              {pipelineList.length === 0 && (
-                <div style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  padding: '2px 4px',
-                  fontSize: 12,
-                  color: 'var(--color-text-tertiary)',
-                  fontStyle: 'italic',
-                  fontFamily: 'system-ui, -apple-system, sans-serif',
-                }}>
-                  <span>No pipelines yet</span>
-                  {onSeeAllPipelines && (
-                    <span
-                      role="button"
-                      tabIndex={0}
-                      onClick={onSeeAllPipelines}
-                      onKeyDown={e => { if (e.key === 'Enter') onSeeAllPipelines(); }}
-                      style={{
-                        fontSize: 11,
-                        color: 'var(--color-info-fg)',
-                        fontStyle: 'normal',
-                        cursor: 'pointer',
-                        marginLeft: 8,
-                      }}
-                    >
-                      + New
-                    </span>
-                  )}
-                </div>
-              )}
-              {visiblePipelines.map(p => (
-                <div
-                  key={p.id}
-                  onClick={() => onOpenPipeline?.(p.id)}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={e => { if (e.key === 'Enter') onOpenPipeline?.(p.id); }}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    padding: '4px 4px',
-                    borderRadius: 4,
-                    cursor: 'pointer',
-                    fontSize: 12,
-                    color: 'var(--color-text-secondary)',
-                    fontFamily: 'system-ui, -apple-system, sans-serif',
-                    gap: 6,
-                    minWidth: 0,
-                  }}
-                  onMouseEnter={e => { (e.currentTarget as HTMLDivElement).style.background = 'var(--color-surface-hover)'; }}
-                  onMouseLeave={e => { (e.currentTarget as HTMLDivElement).style.background = 'transparent'; }}
-                >
-                  <span style={{ flexShrink: 0, fontSize: 12, width: 16, textAlign: 'center' }}>
-                    {p.icon ?? '\u{1F500}'}
-                  </span>
-                  <span style={{
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap',
-                    flex: 1,
-                  }}>
-                    {p.name}
-                  </span>
-                  <span style={{
-                    flexShrink: 0,
-                    fontSize: 9,
-                    fontWeight: 600,
-                    textTransform: 'uppercase',
-                    letterSpacing: '0.4px',
-                    padding: '1px 6px',
-                    borderRadius: 8,
-                    color: p.status === 'published' ? 'var(--color-success-fg)' : 'var(--color-warning-fg)',
-                    background: p.status === 'published' ? 'var(--color-success-bg)' : 'var(--color-warning-bg)',
-                    fontFamily: 'system-ui, -apple-system, sans-serif',
-                  }}>
-                    {p.status}
-                  </span>
-                </div>
-              ))}
-              {pipelineList.length > 12 && onSeeAllPipelines && (
-                <div
-                  role="button"
-                  tabIndex={0}
-                  onClick={onSeeAllPipelines}
-                  onKeyDown={e => { if (e.key === 'Enter') onSeeAllPipelines(); }}
-                  style={{
-                    padding: '4px 4px',
-                    fontSize: 11,
-                    color: 'var(--color-info-fg)',
-                    cursor: 'pointer',
-                    fontFamily: 'system-ui, -apple-system, sans-serif',
-                  }}
-                >
-                  See all pipelines {'→'}
-                </div>
-              )}
-            </div>
-          </CollapsibleSection>
-        </>
+        <CollapsibleSection
+          title="Pipelines"
+          defaultOpen
+          badge={pipelineList.length > 0 ? <Chip size="xs" tone="neutral">{pipelineList.length}</Chip> : undefined}
+          data-testid="sidebar-section-pipelines"
+        >
+          <div className="flex flex-col gap-0.5 pb-1">
+            {pipelineList.length === 0 && (
+              <div className="flex items-center justify-between px-2 py-1">
+                <span className="text-xs italic text-text-tertiary">No pipelines yet</span>
+                {onSeeAllPipelines && (
+                  <Button variant="ghost" size="sm" onClick={onSeeAllPipelines} data-testid="sidebar-pipelines-new">+ New</Button>
+                )}
+              </div>
+            )}
+            {visiblePipelines.map((p) => (
+              <SidebarRow
+                key={p.id}
+                icon={<span aria-hidden="true">{p.icon ?? '\u{1F500}'}</span>}
+                label={p.name}
+                trailing={<Chip size="xs" tone={p.status === 'published' ? 'success' : 'warning'}>{p.status}</Chip>}
+                onClick={() => onOpenPipeline?.(p.id)}
+                data-testid={`sidebar-pipeline-${p.id}`}
+              />
+            ))}
+            {pipelineList.length > 12 && onSeeAllPipelines && (
+              <Button variant="ghost" size="sm" onClick={onSeeAllPipelines} data-testid="sidebar-pipelines-see-all">
+                See all pipelines {'\u2192'}
+              </Button>
+            )}
+          </div>
+        </CollapsibleSection>
       )}
 
-      {/* ---- Docked Video (bottom) ---- */}
       {videoSlot && (
-        <>
-          <hr style={separatorStyle} />
-          <CollapsibleSection title="Video">
-            {videoSlot}
-          </CollapsibleSection>
-        </>
+        <CollapsibleSection title="Video" defaultOpen data-testid="sidebar-section-video">
+          {videoSlot}
+        </CollapsibleSection>
       )}
     </div>
   );

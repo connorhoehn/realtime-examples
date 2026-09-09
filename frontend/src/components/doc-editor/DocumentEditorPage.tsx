@@ -1926,7 +1926,10 @@ export default function DocumentEditorPage({
     <SuggestionModeProvider user={{ id: userId, name: displayName }}>
     <div data-testid="document-editor-page" className="flex flex-col h-full">
       {videoPortal}
-      <DocumentHeader
+      {/* Embedded beside a chat the host frames the document (title, open full
+          page, close); the page header's modes, owner, share and tools are the
+          full page's business. */}
+      {!embedded && <DocumentHeader
         extraMenuItems={[
           ...shareDestinations.map((d) => ({
             id: `share-to-${d.channel}`,
@@ -2051,7 +2054,7 @@ export default function DocumentEditorPage({
         sharingToRoom={shareToRoom.sharing}
         shareStatus={shareStatus}
         onDismissShareStatus={dismissShareStatus}
-      />
+      />}
       {/* The call control lives here rather than in DocumentHeader because the
           header can only render two states off an `isCallActive` boolean —
           exactly the shortfall this change exists to fix. `onToggleVideoCall`
