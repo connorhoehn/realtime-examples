@@ -10,6 +10,7 @@ import { useCallback, useEffect, useRef } from 'react';
 import { CallStartedBanner } from '@connorhoehn/ui-components/video';
 import { useIncomingCalls } from '../../hooks/useIncomingCalls';
 import type { GatewayMessage } from '../../types/gateway';
+import type { CallForwarding } from '../../hooks/useCallForwarding';
 
 export interface IncomingCallToastProps {
   /** Gateway message-bus registrar. */
@@ -31,6 +32,11 @@ export interface IncomingCallToastProps {
    *  an ordinary toast whose Join button did nothing at all — the user
    *  stayed in the old call and the new caller was never told. */
   inCall?: boolean;
+  /** This person's forwarding rule. `dnd` and `forward` decline a targeted
+   *  invite at once, silently, telling the caller why — the gateway relays
+   *  invites verbatim, so the callee's own client is the only place the
+   *  rule can be applied. */
+  forwarding?: CallForwarding;
   /** "Drop the call I'm in and take this one." Parent leaves the current
    *  call properly (so the people in it are told) and then opens the new
    *  lobby. Required for the busy variant's Switch button to be honest. */
@@ -177,6 +183,7 @@ export function IncomingCallToast({
   onMessage,
   sendMessage,
   localUserId,
+  forwarding,
   onJoin,
   inCall = false,
   onSwitch,
@@ -206,6 +213,33 @@ export function IncomingCallToast({
   // ringtone over it. Both render as quiet, visually distinct toasts.
   const isKnock = current?.kind === 'knock';
   const isBusyInvite = !!current && current.kind === 'invite' && current.targeted && inCall;
+  const forwardRule =
+    forwarding && forwarding.mode !== 'off' && !(forwarding.mode === 'forward' && !forwarding.toUserId)
+      ? forwarding
+      : null;
+  const isAutoDeclined = !!current && current.kind === 'invite' && current.targeted && !!forwardRule;
+
+  // Do-not-disturb / forwarding: decline before the toast is ever seen.
+  // The caller gets the reason (and where to try instead) in the frame.
+  const autoDeclinedRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!isAutoDeclined || !current || !forwardRule) return;
+    if (autoDeclinedRef.current === current.callId) return;
+    autoDeclinedRef.current = current.callId;
+    try {
+      sendMessage({
+        service: 'call',
+        action: 'declined',
+        callId: current.callId,
+        targetUserIds: [current.callerId],
+        callerId: localUserId,
+        lobbyName: current.lobbyName,
+        reason: forwardRule.mode,
+        ...(forwardRule.mode === 'forward' ? { forwardTo: forwardRule.toUserId } : {}),
+      });
+    } catch { /* fire-and-forget */ }
+    dismiss();
+  }, [isAutoDeclined, current, forwardRule, sendMessage, localUserId, dismiss]);
 
   // BUSY signal (2026-08-25). The caller had no way to know their callee
   // was mid-call: the "Calling…" pill just counted. Answer the moment
@@ -243,7 +277,7 @@ export function IncomingCallToast({
     }
     if (!current || !current.targeted) return;
     // Knocks and busy-variant invites are silent by design (see above).
-    if (isKnock || isBusyInvite) return;
+    if (isKnock || isBusyInvite || isAutoDeclined) return;
     // Accessibility: skip the audible cue if the user has reduced-motion on.
     if (prefersReducedMotion()) return;
     stopRingRef.current = startRingtone();
@@ -255,7 +289,7 @@ export function IncomingCallToast({
     };
     // We key on callId (not the whole object) so re-render-induced object
     // identity changes don't restart the ringtone.
-  }, [current?.callId, current?.targeted, isKnock, isBusyInvite]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [current?.callId, current?.targeted, isKnock, isBusyInvite, isAutoDeclined]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleDismiss = useCallback(() => {
     // Notify the caller — but only for targeted invites where someone is
@@ -278,7 +312,7 @@ export function IncomingCallToast({
     dismiss();
   }, [current, sendMessage, localUserId, dismiss]);
 
-  if (!current) return null;
+  if (!current || isAutoDeclined) return null;
 
   // ── Knock: "<name> wants to join this call" ─────────────────────────
   // Deliberately NOT the CallStartedBanner. A knock must not look like

@@ -387,6 +387,7 @@ function AppLayoutInner({
       // were looking at half of something.
       { label: 'Chat', to: '/social/chat', badge: unreadBadge },
       { label: 'Calls', to: '/social/calls', badge: missedBadge },
+      { label: 'Contacts', to: '/social/contacts' },
       { label: 'Recordings', to: '/social/recordings' },
       // A route with no tab is dead to a user even though the import graph
       // says it is alive — which is exactly the gap `check:orphans` warns it

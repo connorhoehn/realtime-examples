@@ -1,0 +1,104 @@
+// frontend/src/pages/ContactsPage.tsx
+//
+// The people you can reach: everyone the directory knows, with presence, their
+// call-forwarding status, and the two things you do with a contact — message
+// them, call them. The people picker inside a call already knew all of this;
+// it had no page of its own.
+
+import { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router';
+import { Button, Chip, EmptyState, PageHeader, SearchInput, Table, TableBody, TableHead, TableRow, TableTd, TableTh, UserChip } from '@connorhoehn/ui-components/shared';
+import { useIdentityContext } from '../contexts/IdentityContext';
+import { useHangoutDomain } from '../providers/HangoutDomainProvider';
+import { usePeopleDirectory } from '../hooks/usePeopleDirectory';
+import { forwardingLabel, type CallForwarding } from '../hooks/useCallForwarding';
+import { PLATFORM_API_URL } from '../utils/platformApi';
+
+/** Everyone's forwarding status, read once from the profiles list. */
+function useForwardingDirectory(idToken: string | null, userIds: string[]): Map<string, CallForwarding> {
+  const [map, setMap] = useState<Map<string, CallForwarding>>(new Map());
+  // Presence re-emits the same people constantly; refetch only when the SET changes.
+  const idsKey = [...userIds].sort().join(',');
+  useEffect(() => {
+    if (!idToken || userIds.length === 0) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await fetch(`${PLATFORM_API_URL}/api/profiles/batch?ids=${encodeURIComponent(userIds.join(','))}`, { headers: { Authorization: `Bearer ${idToken}` } });
+        if (!res.ok) return;
+        const body = (await res.json()) as { profiles?: Array<{ userId: string; callForwarding?: CallForwarding }> };
+        const list = body.profiles ?? [];
+        if (!cancelled) setMap(new Map(list.filter((p) => p.callForwarding).map((p) => [p.userId, p.callForwarding!])));
+      } catch { /* status is decoration */ }
+    })();
+    return () => { cancelled = true; };
+  }, [idToken, idsKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  return map;
+}
+
+export function ContactsPage() {
+  const navigate = useNavigate();
+  const { idToken } = useIdentityContext();
+  const { openHangout } = useHangoutDomain();
+  const people = usePeopleDirectory({ includeSelf: false });
+  const forwarding = useForwardingDirectory(idToken, people.map((p) => p.userId));
+  const [query, setQuery] = useState('');
+
+  const nameOf = useMemo(() => {
+    const m = new Map(people.map((p) => [p.userId, p.displayName]));
+    return (id: string) => m.get(id) ?? id;
+  }, [people]);
+
+  const shown = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const list = q ? people.filter((p) => p.displayName.toLowerCase().includes(q) || p.userId.toLowerCase().includes(q)) : people;
+    // Online first, then by name — the people you can reach right now on top.
+    return [...list].sort((a, b) => Number(b.online) - Number(a.online) || a.displayName.localeCompare(b.displayName));
+  }, [people, query]);
+
+  return (
+    <div data-testid="contacts-page" className="flex h-full flex-col gap-4 p-6">
+      <PageHeader title="Contacts" description="Everyone you can message or call. Online people first." />
+      <SearchInput value={query} onChange={setQuery} onClear={() => setQuery('')} placeholder="Search people" data-testid="contacts-search" />
+      {shown.length === 0 ? (
+        <EmptyState title={query ? 'Nobody matches' : 'Nobody here yet'} description={query ? `No one matches “${query.trim()}”.` : 'People appear here once they have connected.'} />
+      ) : (
+        <Table data-testid="contacts-table">
+          <TableHead>
+            <TableRow>
+              <TableTh>Person</TableTh>
+              <TableTh>Status</TableTh>
+              <TableTh>Calls</TableTh>
+              <TableTh aria-label="Actions" />
+            </TableRow>
+          </TableHead>
+          <TableBody>
+            {shown.map((p) => {
+              const fwd = forwardingLabel(forwarding.get(p.userId), nameOf);
+              return (
+                <TableRow key={p.userId} data-testid={`contact-${p.userId}`}>
+                  <TableTd><UserChip name={p.displayName} {...(p.avatarUrl ? { avatarUrl: p.avatarUrl } : {})} {...(p.color ? { color: p.color } : {})} /></TableTd>
+                  <TableTd>
+                    {p.online ? <Chip size="xs" tone="success">Online</Chip> : <Chip size="xs" tone="neutral">{p.lastSeenLabel ?? 'Offline'}</Chip>}
+                  </TableTd>
+                  <TableTd>
+                    {fwd ? <Chip size="xs" tone="warning" data-testid={`contact-forwarding-${p.userId}`}>{fwd}</Chip> : <span className="text-text-tertiary">Rings</span>}
+                  </TableTd>
+                  <TableTd>
+                    <span className="flex justify-end gap-1">
+                      <Button variant="ghost" size="sm" onClick={() => navigate(`/social/chat?dm=${encodeURIComponent(p.userId)}`)} data-testid={`contact-message-${p.userId}`}>Message</Button>
+                      <Button variant="ghost" size="sm" onClick={() => openHangout(undefined, [p.userId], [p.displayName], true)} data-testid={`contact-call-${p.userId}`}>Call</Button>
+                      <Button variant="ghost" size="sm" onClick={() => openHangout(undefined, [p.userId], [p.displayName], false)} data-testid={`contact-video-${p.userId}`}>Video</Button>
+                    </span>
+                  </TableTd>
+                </TableRow>
+              );
+            })}
+          </TableBody>
+        </Table>
+      )}
+    </div>
+  );
+}
+
+export default ContactsPage;

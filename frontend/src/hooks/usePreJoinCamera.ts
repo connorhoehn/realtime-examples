@@ -24,6 +24,7 @@
 // green room without affecting the eventual publish.
 
 import { useEffect, useRef, useState, useCallback } from 'react';
+import { constraintsFor, readDevicePreferences } from './useDevicePreferences';
 
 export type PreJoinPermission = 'pending' | 'granted' | 'denied' | 'blocked' | 'no-device' | 'unavailable';
 
@@ -62,7 +63,7 @@ export function usePreJoinCamera(active: boolean): PreJoinControls {
       }
       let s: MediaStream;
       try {
-        s = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+        s = await navigator.mediaDevices.getUserMedia(constraintsFor(readDevicePreferences(), { video: true }));
       } catch (err) {
         if (cancelled) return;
         const e = err as DOMException;

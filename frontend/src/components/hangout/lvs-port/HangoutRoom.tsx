@@ -16,6 +16,7 @@ import { useNavigate, useParams } from 'react-router';
 import {
   CallSettingsDialog,
   CircularIconToggle,
+  DeviceSettingsPanel,
   HangoutLayout,
   HangoutPreJoinShell,
   HangoutRoomHeader,
@@ -38,6 +39,7 @@ import {
 import { useIdentityContext } from '../../../contexts/IdentityContext';
 import { useMediaEffectsContextOptional } from '../../../contexts/MediaEffectsContext';
 import { usePreJoinCamera } from '../../../hooks/usePreJoinCamera';
+import { applySpeaker, useDevicePreferences } from '../../../hooks/useDevicePreferences';
 import { useToast } from '../../shared/ToastProvider';
 import { channelReady, joinHangout, listChannels } from './gatewayApi';
 
@@ -342,6 +344,13 @@ function InCallBody({
   // (effects on ↔ off) is one sender.replaceTrack, no renegotiation.
   const effects = useMediaEffectsContextOptional();
   const [effectsOpen, setEffectsOpen] = useState(false);
+  const { preferences: devicePrefs, setPreferences: setDevicePrefs } = useDevicePreferences();
+  // Output routing is per media element and elements come and go with the
+  // roster, so re-apply whenever either side changes.
+  const roomRootRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    void applySpeaker(roomRootRef.current ?? document, devicePrefs.speakerId);
+  }, [devicePrefs.speakerId, hangout.members]);
   const lastSwappedTrackRef = useRef<MediaStreamTrack | null>(null);
   useEffect(() => {
     const track = effects?.outputTrack ?? null;
@@ -403,7 +412,7 @@ function InCallBody({
   );
 
   return (
-    <div className="flex flex-col h-full min-h-0 bg-surface-panel text-text-primary">
+    <div ref={roomRootRef} className="flex flex-col h-full min-h-0 bg-surface-panel text-text-primary">
       <HangoutRoomHeader
         channelName={channelName}
         subtitle={remoteCount === 0
@@ -450,18 +459,24 @@ function InCallBody({
           PUBLISHED stream + the effects tray with real estate (the old
           floating tray covered the tiles). Opening pre-warms MediaPipe
           so the first selection doesn't hitch. */}
-      {effects && (
-        <CallSettingsDialog
-          open={effectsOpen}
-          onClose={() => setEffectsOpen(false)}
-          previewStream={
-            hangout.members.find((m) => m.isSelf)?.streams[0] ?? null
-          }
-          initialTab="effects"
-          effectsContent={<WrappedMediaEffectsTray controller={effects} />}
-          title={`Call settings — ${channelName}`}
-        />
-      )}
+      <CallSettingsDialog
+        open={effectsOpen}
+        onClose={() => setEffectsOpen(false)}
+        previewStream={
+          hangout.members.find((m) => m.isSelf)?.streams[0] ?? null
+        }
+        initialTab={effects ? 'effects' : 'devices'}
+        devicesContent={
+          <DeviceSettingsPanel
+            value={devicePrefs}
+            onChange={setDevicePrefs}
+            showCamera={hangout.isCameraEnabled}
+            data-testid="call-device-settings"
+          />
+        }
+        effectsContent={effects ? <WrappedMediaEffectsTray controller={effects} /> : undefined}
+        title={`Call settings — ${channelName}`}
+      />
       <MediaControlsBar
         audioOn={audioOn}
         videoOn={hangout.isCameraEnabled}
@@ -470,22 +485,22 @@ function InCallBody({
         onToggleVideo={handleToggleVideo}
         onToggleScreenShare={handleToggleScreenShare}
         onLeave={handleLeave}
-        extras={effects ? (
+        extras={
           <CircularIconToggle
             on={effectsOpen}
             offTone="neutral"
             size="md"
-            aria-label="Camera effects"
-            title="Camera effects"
+            aria-label="Call settings"
+            title="Call settings — devices and camera effects"
             iconOn={<SparklesIcon size={18} />}
             iconOff={<SparklesIcon size={18} />}
             data-testid="media-effects-open"
             onClick={() => {
-              if (!effectsOpen) effects.warmup?.('all');
+              if (!effectsOpen) effects?.warmup?.('all');
               setEffectsOpen((v) => !v);
             }}
           />
-        ) : undefined}
+        }
       />
     </div>
   );

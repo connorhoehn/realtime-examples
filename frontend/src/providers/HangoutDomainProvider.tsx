@@ -38,6 +38,7 @@ import { PLATFORM_API_URL } from '../utils/platformApi';
 import { HangoutOverlay } from '../components/hangout/HangoutOverlay';
 import { CallEndedNotice, type CallEndedNoticeInfo } from '../components/hangout/CallEndedNotice';
 import { IncomingCallToast } from '../components/hangout/IncomingCallToast';
+import { useCallForwarding, type CallForwarding } from '../hooks/useCallForwarding';
 import { ResumeCallController } from '../components/hangout/ResumeCallController';
 import { ActiveCallDiscoveryController } from '../components/hangout/ActiveCallDiscoveryController';
 import { shouldKnockToJoin } from '@connorhoehn/realtime-modules/call';
@@ -152,6 +153,10 @@ export interface HangoutDomainValue {
   registerDockTarget: (target: VideoDockTarget) => () => void;
   activeDockId: string | null;
   dockTo: (id: string | null) => void;
+  /** Where this person's calls go (profile `callForwarding`); applied by
+   *  the incoming-call toast, edited from the Calls page. */
+  callForwarding: CallForwarding;
+  setCallForwarding: (next: CallForwarding) => Promise<void>;
 }
 
 const HangoutDomainContext = createContext<HangoutDomainValue | null>(null);
@@ -239,6 +244,7 @@ export function HangoutDomainProvider({ children }: { children: ReactNode }) {
   // Every call frame this client sees goes to the call log — see the hook for
   // why one listener here is enough and how a MISSED call is derived.
   useCallLogReporter({ onMessage, idToken, userId });
+  const { forwarding: callForwarding, setForwarding: setCallForwarding } = useCallForwarding(idToken, userId);
   const { toast } = useToast();
 
   const [hangout, setHangout] = useState<HangoutState>({
@@ -860,6 +866,8 @@ export function HangoutDomainProvider({ children }: { children: ReactNode }) {
     registerDockTarget,
     activeDockId,
     dockTo,
+    callForwarding,
+    setCallForwarding,
   }), [
     hangout.open,
     openHangout,
@@ -878,6 +886,8 @@ export function HangoutDomainProvider({ children }: { children: ReactNode }) {
     registerDockTarget,
     activeDockId,
     dockTo,
+      callForwarding,
+    setCallForwarding,
   ]);
 
   const internal = useMemo<HangoutInternalValue>(
@@ -912,7 +922,7 @@ export function HangoutDomainOverlays() {
   const { hangout, closeHangout, openHangout, endSignal, reportSessionPhase } = internal;
   // The dock registry lives on the public bridge (pages register into it);
   // the overlay is its only consumer, since it owns the widget.
-  const { dockTargets, activeDockId, dockTo } = useHangoutDomain();
+  const { dockTargets, activeDockId, dockTo, callForwarding, callUser } = useHangoutDomain();
   const dockElement = dockTargets.find((t) => t.id === activeDockId)?.element ?? null;
   const { sendMessage, onMessage, connectionState } = useWebSocketContext();
   const { userId, idToken, displayName: myDisplayName } = useIdentityContext();
@@ -1017,7 +1027,23 @@ export function HangoutDomainOverlays() {
         audioOnly={hangout.audioOnly}
         isJoiner={hangout.isJoiner}
         onCalleeNoAnswer={(label) => toast(`${label || 'They'} didn't answer`, { type: 'info' })}
-        onCalleeDeclined={(label) => toast(`${label || 'They'} declined`, { type: 'info' })}
+        onCalleeDeclined={(label, detail) => {
+          const who = label || 'They';
+          if (detail?.reason === 'dnd') {
+            toast(`${who} is not taking calls right now (do not disturb)`, { type: 'info', durationMs: 6000 });
+          } else if (detail?.reason === 'forward' && detail.forwardTo) {
+            const to = detail.forwardTo;
+            const toName = resolveDisplayName(to) ?? to;
+            toast(`${who} forwards calls to ${toName}`, {
+              type: 'info',
+              durationMs: 8000,
+              actionLabel: `Call ${toName}`,
+              onAction: () => callUser(to, toName),
+            });
+          } else {
+            toast(`${who} declined`, { type: 'info' });
+          }
+        }}
         leaveSignal={leaveSignal}
         onPeerLeft={({ name, reason }) => {
           // 'hung-up' is a decision; anything else may be a refresh, and
@@ -1060,6 +1086,7 @@ export function HangoutDomainOverlays() {
         // camera, which is the one thing an audio call is chosen to avoid.
         onJoin={(lobbyName) => openHangout(lobbyName, [] /* we're joining, not calling */, [], audioOnlyForLobby(lobbyName), true /* isJoiner */)}
         inCall={hangout.open}
+        forwarding={callForwarding}
         onSwitch={switchToCall}
         onAdmitted={(lobbyName) => {
           toast('You were let in', { type: 'success' });

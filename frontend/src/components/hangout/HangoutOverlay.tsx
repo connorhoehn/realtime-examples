@@ -30,6 +30,7 @@ import {
 import { WrappedMediaEffectsPreviewPanel } from '@connorhoehn/ui-components/integrations/realtime-modules';
 import { Banner, Button, IconButton } from '@connorhoehn/ui-components';
 import { useVideoCall } from '../../hooks/useVideoCall';
+import { constraintsFor, readDevicePreferences } from '../../hooks/useDevicePreferences';
 import { useRecordingState } from '../../hooks/useRecordingState';
 import { createPortal } from 'react-dom';
 import { useHangoutMachine, callWidgetStateForPhase, type HangoutPhase } from '../../hooks/useHangoutMachine';
@@ -300,7 +301,7 @@ function HangoutSession(props: HangoutSessionProps) {
         // Audio-only: ~40-50% faster join (no camera permission/init, no
         // video codec negotiation, smaller SDP offer). Users can still
         // toggle camera on mid-call via Wave 6's enableCamera().
-        media: audioOnly ? { audio: true } : undefined,
+        media: constraintsFor(readDevicePreferences(), { video: !audioOnly }),
       }}
     >
       <HangoutSessionBody {...props} />
@@ -2381,7 +2382,8 @@ export interface HangoutOverlayProps {
   onCalleeNoAnswer?: (label: string) => void;
   /** Called when a callee explicitly declines the invite. Parent typically
    * surfaces a "<label> declined" toast. */
-  onCalleeDeclined?: (label: string) => void;
+  /** `detail` is set when the callee's client declined on a forwarding rule, not by hand. */
+  onCalleeDeclined?: (label: string, detail?: { reason?: 'dnd' | 'forward'; forwardTo?: string }) => void;
   /** Called when the in-session media setup fails (camera/mic permission
    * denied, WHIP fatal) so the parent can surface a toast. Without this,
    * the call widget vanishes silently when permission is denied. */
@@ -2741,7 +2743,9 @@ export function HangoutOverlay({
       const data = m.data ?? {};
       if (typeof data.callId !== 'string' || data.callId !== callId) return;
       console.info('[HangoutOverlay] callee declined — closing overlay');
-      onCalleeDeclined?.(ringingLabel);
+      const reason = data.reason === 'dnd' || data.reason === 'forward' ? data.reason : undefined;
+      const forwardTo = typeof data.forwardTo === 'string' ? data.forwardTo : undefined;
+      onCalleeDeclined?.(ringingLabel, reason ? { reason, forwardTo } : undefined);
       // broadcast:false — the gateway already fanned the `declined`
       // frame out. Re-broadcasting `ended` in response triggers a
       // duplicate end frame round-trip (caller emits ended → callee

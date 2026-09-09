@@ -17,6 +17,7 @@ import {
   EmptyState,
   PageHeader,
   SegmentedControl,
+  Select,
   Table,
   TableBody,
   TableHead,
@@ -25,6 +26,8 @@ import {
   TableTh,
 } from '@connorhoehn/ui-components/shared';
 import { useIdentityContext } from '../contexts/IdentityContext';
+import { forwardingLabel, type ForwardingMode } from '../hooks/useCallForwarding';
+import { useToast } from '../components/shared/ToastProvider';
 import { useHangoutDomain } from '../providers/HangoutDomainProvider';
 import { usePeopleDirectory } from '../hooks/usePeopleDirectory';
 import {
@@ -117,7 +120,8 @@ function recordingFor(row: CallLogEntry, byLobby: Map<string, LobbyRecording[]>)
 
 export function CallsPage() {
   const { userId, idToken } = useIdentityContext();
-  const { openHangout } = useHangoutDomain();
+  const { openHangout, callForwarding, setCallForwarding } = useHangoutDomain();
+  const { toast } = useToast();
   const people = usePeopleDirectory({ includeSelf: true });
   const [lane, setLane] = useState<Lane>('all');
   const filter: CallLogFilter = lane === 'voicemail' ? 'all' : lane;
@@ -135,6 +139,21 @@ export function CallsPage() {
   const lobbies = useMemo(() => [...new Set(calls.filter((c) => c.outcome === 'answered').map((c) => c.lobbyName))], [calls]);
   const recordings = useRecordingsForLobbies(lobbies, idToken);
 
+  // Forwarding is a rule about the NEXT ring, so it sits with the list of
+  // the last ones. Forward needs a target before it is a rule at all; until
+  // one is picked the mode shows but nothing is saved.
+  const [pendingMode, setPendingMode] = useState<ForwardingMode | null>(null);
+  const mode: ForwardingMode = pendingMode ?? callForwarding.mode;
+  const changeForwarding = async (next: { mode: ForwardingMode; toUserId?: string }) => {
+    try {
+      await setCallForwarding(next);
+      setPendingMode(null);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not update forwarding', { type: 'error' });
+    }
+  };
+  const others = people.filter((p) => p.userId !== userId);
+
   const callBack = (row: CallLogEntry) => {
     const ids = counterpartsOf(row, userId);
     openHangout(undefined, ids, ids.map((id) => nameOf(id)), row.audioOnly);
@@ -147,6 +166,38 @@ export function CallsPage() {
         description="Every call you were part of, newest first. Missed calls clear from the badge once you have seen them here."
         actions={<Button variant="ghost" size="sm" onClick={refresh} data-testid="calls-refresh">Refresh</Button>}
       />
+      <div className="flex flex-wrap items-center gap-3" data-testid="call-forwarding">
+        <span className="text-sm text-text-secondary">Incoming calls</span>
+        <SegmentedControl
+          aria-label="Call forwarding"
+          size="sm"
+          options={[
+            { label: 'Ring me', value: 'off' },
+            { label: 'Do not disturb', value: 'dnd' },
+            { label: 'Forward to…', value: 'forward' },
+          ]}
+          value={mode}
+          onChange={(v) => {
+            const next = v as ForwardingMode;
+            if (next === 'forward') { setPendingMode('forward'); return; }
+            void changeForwarding({ mode: next });
+          }}
+        />
+        {mode === 'forward' && (
+          <Select
+            aria-label="Forward calls to"
+            size="sm"
+            placeholder="Choose a person"
+            value={callForwarding.mode === 'forward' ? callForwarding.toUserId ?? '' : ''}
+            options={others.map((p) => ({ label: p.displayName, value: p.userId }))}
+            onChange={(e) => { if (e.target.value) void changeForwarding({ mode: 'forward', toUserId: e.target.value }); }}
+            data-testid="call-forwarding-target"
+          />
+        )}
+        {forwardingLabel(callForwarding, (id) => nameOf(id)) && (
+          <Chip tone="warning" size="sm" data-testid="call-forwarding-status">{forwardingLabel(callForwarding, (id) => nameOf(id))}</Chip>
+        )}
+      </div>
       <SegmentedControl
         aria-label="Which calls to show"
         options={LANES}

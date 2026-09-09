@@ -102,6 +102,7 @@ const HangoutDemoPage = lazy(() => import('../pages/HangoutDemoPage').then(m => 
 const LvsPortHangoutRoom = lazy(() => import('../components/hangout/lvs-port/HangoutRoom').then(m => ({ default: m.HangoutRoom })));
 const RecordingsPage = lazy(() => import('../pages/RecordingsPage').then(m => ({ default: m.RecordingsPage })));
 const CallsPage = lazy(() => import('../pages/CallsPage').then(m => ({ default: m.CallsPage })));
+const ContactsPage = lazy(() => import('../pages/ContactsPage').then(m => ({ default: m.ContactsPage })));
 const MessagesPage = lazy(() => import('../pages/MessagesPage').then(m => ({ default: m.MessagesPage })));
 const SocialPanel = lazy(() => import('../components/SocialPanel').then(m => ({ default: m.SocialPanel })));
 const RoomsPage = lazy(() => import('../pages/RoomsPage').then(m => ({ default: m.RoomsPage })));
@@ -797,6 +798,11 @@ function GatewayDemo({
               <Route path="/social/profile" element={
                 <ErrorBoundary name="SocialProfile">
                   <SocialPanel idToken={auth.idToken} onMessage={onMessage} />
+                </ErrorBoundary>
+              } />
+              <Route path="/social/contacts" element={
+                <ErrorBoundary name="Contacts">
+                  <ContactsPage />
                 </ErrorBoundary>
               } />
               <Route path="/social/calls" element={
