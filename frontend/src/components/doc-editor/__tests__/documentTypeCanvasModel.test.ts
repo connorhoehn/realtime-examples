@@ -33,6 +33,7 @@ import {
   fieldMacroText,
   readActionItems,
   readTypedField,
+  readLinks,
 } from '@connorhoehn/ui-components/diagram';
 import { buildDocumentTypeCanvasModel } from '../migration/documentTypeCanvasModel';
 import type { DocumentType, DocumentTypeField } from '../../../types/documentType';
@@ -149,6 +150,20 @@ describe('buildDocumentTypeCanvasModel — the mapping', () => {
       expect(readActionItems(macroBody(macro))).toEqual([]);
       expect(report.listsSeeded).toBe(1);
     }
+  });
+
+  it('seeds a link-block field as an empty links block', () => {
+    const { doc, report } = buildDocumentTypeCanvasModel(
+      'Runbook',
+      docType([field('Resources', 'link-block')]),
+    );
+    const macro = doc.content[2] as MacroBlock;
+    expect(isMacro(macro, 'links')).toBe(true);
+    // Readable as an empty list — so the block draws "+ Add link" rather than
+    // a YAML fence, and the section world's Resources block keeps its shape.
+    expect(readLinks(macroBody(macro))).toEqual([]);
+    expect(report.linksSeeded).toBe(1);
+    expect(report.degraded).toEqual([]);
   });
 
   // A `macro:decision` requires a non-empty `decision:` sentence, so the only

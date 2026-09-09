@@ -44,7 +44,14 @@
 //
 //   text | date | number | boolean   → one `macro:field`, unanswered
 //   checklist | tasks                → heading + an empty `macro:action-items`
+//   link-block                       → heading + an empty `macro:links`
 //   everything else (incl. rich-text)→ heading + an empty paragraph
+//
+// `file-upload` is deliberately in "everything else": an attachment card with
+// no file on it is not an affordance — there is nothing to open — where an
+// empty links block draws its "+ Add link" row. So a file-upload field keeps
+// its heading, is reported as degraded, and the author drops a file where the
+// heading says to.
 //
 // ### Why a typed field gets NO heading
 //
@@ -114,6 +121,7 @@ import {
   ACTION_ITEMS_MACRO_NAME,
   FIELD_MACRO_NAME,
   FIELD_TYPES,
+  LINKS_MACRO_NAME,
 } from '@connorhoehn/ui-components/diagram';
 import type { DocumentType, DocumentTypeField } from '../../../types/documentType';
 
@@ -137,6 +145,9 @@ const TYPED_FIELD_SECTION_TYPES: ReadonlySet<string> = new Set<string>(FIELD_TYP
  */
 const LIST_SECTION_TYPES: ReadonlySet<string> = new Set(['checklist', 'tasks']);
 
+/** The section renderer whose page representation is a reference list. */
+const LINKS_SECTION_TYPE = 'link-block';
+
 /** A field whose type did not survive the trip to a page. Never silent. */
 export interface DegradedField {
   name: string;
@@ -149,6 +160,8 @@ export interface DocumentTypeSeedReport {
   fieldsSeeded: number;
   /** Fields that became a `macro:action-items`. */
   listsSeeded: number;
+  /** Fields that became a `macro:links`. */
+  linksSeeded: number;
   /** Fields that became a heading over blank prose. */
   proseSeeded: number;
   /**
@@ -209,6 +222,7 @@ export function buildDocumentTypeCanvasModel(
   const report: DocumentTypeSeedReport = {
     fieldsSeeded: 0,
     listsSeeded: 0,
+    linksSeeded: 0,
     proseSeeded: 0,
     degraded: [],
   };
@@ -242,6 +256,15 @@ export function buildDocumentTypeCanvasModel(
       // its "+ Add item" row rather than falling through to a YAML fence.
       content.push(macro(ACTION_ITEMS_MACRO_NAME, { items: [] }));
       report.listsSeeded += 1;
+      continue;
+    }
+
+    if (field.sectionType === LINKS_SECTION_TYPE) {
+      // `links: []` is what `linksMacroText([])` writes and what `readLinks`
+      // reads back as an empty list, so the block draws "+ Add link" rather
+      // than falling through to a fence. Same call as the checklist above.
+      content.push(macro(LINKS_MACRO_NAME, { links: [] }));
+      report.linksSeeded += 1;
       continue;
     }
 
