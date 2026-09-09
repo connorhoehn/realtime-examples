@@ -473,6 +473,14 @@ export function DocumentCallAffordance() {
 
 export interface DocumentEditorPageProps {
   documentId: string;
+  /**
+   * Rendered INSIDE another surface — beside a conversation — rather than as
+   * the document route. The page then has no "back" (the thing you came from
+   * is right there), no video dock (the call belongs to the conversation), and
+   * the host frames it. Everything about the document itself is unchanged: the
+   * same live editor, the same macros, the same collaboration.
+   */
+  embedded?: boolean;
   documentType?: string;  // template type for auto-populating sections
   ws: UseWebSocketReturn;
   userId: string;
@@ -505,6 +513,7 @@ function getInitialMode(): ViewMode {
 
 export default function DocumentEditorPage({
   documentId,
+  embedded = false,
   documentType,
   ws,
   userId,
@@ -2008,7 +2017,8 @@ export default function DocumentEditorPage({
         chatRoomName={docRoomLabel}
         myItemCount={myItems.length}
         commentCount={Object.values(comments).reduce((sum, threads) => sum + threads.length, 0)}
-        onBack={handleBack}
+        // Beside a conversation there is nothing to go back TO — it is right there.
+        {...(embedded ? {} : { onBack: handleBack })}
         onFollowUser={handleFollowUser}
         followingUserId={followingUserId}
         lifecycleStatus={docLifecycle.lifecycle ? docLifecycle.status : undefined}

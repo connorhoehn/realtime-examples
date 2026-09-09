@@ -55,6 +55,8 @@ import { useLVSViewerCount } from '@connorhoehn/realtime-modules/client/video';
 import { useActiveSession } from '../providers/HangoutDomainProvider';
 import { useHangoutDomainOptional } from '../providers/HangoutDomainProvider';
 import { useDocumentsDomainOptional } from '../providers/DocumentsDomainProvider';
+import { SplitPane } from '@connorhoehn/ui-components';
+import { ChatSideDocument } from '../components/social/ChatSideDocument';
 import { useGateway } from '@connorhoehn/realtime-modules/client';
 import { useSharedNotifications } from '../contexts/NotificationsContext';
 import type { GatewayMessage } from '../types/gateway';
@@ -642,8 +644,27 @@ export function MessagesPage() {
   // conversation something you have left, with no visible way back beyond the
   // browser button — and the half-written reply goes with it. Opening
   // alongside keeps the thread where it was.
+  // Beside, not away. `?doc=<id>` is the whole state, so a link to a
+  // conversation can carry the document it is about, and Back closes it.
+  const sideDocumentId = searchParams.get('doc');
   const openDocument = useCallback((documentId: string) => {
-    window.open(`/documents/${documentId}`, '_blank', 'noopener');
+    const next = new URLSearchParams(searchParams);
+    next.set('doc', documentId);
+    setSearchParams(next);
+  }, [searchParams, setSearchParams]);
+  const closeSideDocument = useCallback(() => {
+    const next = new URLSearchParams(searchParams);
+    next.delete('doc');
+    setSearchParams(next);
+  }, [searchParams, setSearchParams]);
+  // The split the person last chose, per browser: a chat wants a column and a
+  // page wants width, and where the line goes is theirs to decide once.
+  const [splitRatio, setSplitRatio] = useState<number>(() => {
+    try { const v = Number(localStorage.getItem('chat-doc-split-ratio')); return v > 0 && v < 1 ? v : 0.45; } catch { return 0.45; }
+  });
+  const onSplitChange = useCallback((r: number) => {
+    setSplitRatio(r);
+    try { localStorage.setItem('chat-doc-split-ratio', String(r)); } catch { /* per-viewer convenience */ }
   }, []);
   const [view, setView] = useState<ConversationFeature>('chat');
   /**
@@ -1441,395 +1462,406 @@ export function MessagesPage() {
             }}
           />
         ) : activeChannel ? (
+          <SplitPane
+            data-testid="chat-split"
+            dividerLabel="Resize conversation and document"
+            ratio={splitRatio}
+            onRatioChange={onSplitChange}
+            minPrimaryPx={320}
+            minSecondaryPx={420}
+            primary={
           <>
-            {/* Going live on purpose. Rooms only: a DM has exactly two
-                parties, so there is no audience larger than the set of
-                speakers to broadcast to.
-
-                Gated on `hangout` as well, and not merely because `goLive`
-                would no-op without it: outside the hangout provider there is
-                no way to start a call at all, so the control could only ever
-                be a button that does nothing. */}
-            {GO_LIVE_ENABLED && roomSlug && hangout && (
-              <div className="flex items-center gap-2 border-b border-border px-4 py-2">
-                <GoLiveButton
-                  // ON AIR, not "a session object exists" — see `onAirHere`.
-                  // The two used to be the same boolean, which is how the pill
-                  // said "You are live" through the whole WHIP negotiation and
-                  // kept saying it after the call failed.
-                  live={onAirHere}
-                  starting={goingLive || (broadcastingHere && !onAirHere)}
-                  onGoLive={goLive}
-                  // The broadcaster is the one person for whom a measured 0 is
-                  // worth the discouragement: it is the difference between
-                  // "nobody came" and "the counter is broken". `null` here
-                  // means unmeasured and the button renders no figure — the
-                  // prop keeps the two apart, so it is passed as-is.
-                  viewerCount={viewerCount}
-                  // The difference between being on a call and being watched.
-                  // An LVS that publishes nothing leaves a perfectly healthy
-                  // call with no audience and no way to get one, and this is
-                  // the only surface where anybody would ever find out.
-                  streamReady={streamReady}
-                  // Whether the claim can still be true. `streamReady` latches
-                  // — it is derived from `watchable.channelArn`, which stops
-                  // being re-asked the moment it is truthy (see the poll
-                  // below) — so it catches a broadcast that never published
-                  // and is silent about one that stops halfway.
-                  //
-                  // Verified 2026-09-08 by taking the broadcaster's context
-                  // offline mid-broadcast: this pill read "You are live · 1
-                  // watching" for the full 30s, while the audience was already
-                  // being shown "The stream has stopped responding." The
-                  // broadcaster's own preview keeps playing from their own
-                  // camera, so nothing on their screen contradicted it.
-                  //
-                  // The gateway's connection state is the cheap honest signal
-                  // the page already holds. It is not proof the MEDIA stopped
-                  // — the WHIP transport is separate — but a broadcaster whose
-                  // socket is down cannot be confident of an audience, and
-                  // that doubt is the thing worth surfacing.
-                  connection={
-                    connectionState === 'connected' ? 'online'
-                      : connectionState === 'disconnected' ? 'offline'
-                        : 'unstable'
-                  }
-                  // Named, so the social cost of the press is concrete.
-                  channelName={`#${channelLabel(activeChannel)}`}
-                  // What the press will actually do — an audio-only room, and
-                  // the session it is about to replace. See `goLiveLabel`.
-                  label={goLiveLabel}
-                  error={goLiveError}
-                  // Stopping is not ours to offer: the broadcast IS the room
-                  // call, and this page has no handle on it — HangoutDomain
-                  // exposes joins and no way to leave. So the control says
-                  // where the real stop is instead of rendering a dead End
-                  // button beside a live broadcast.
-                  endHint="Hang up in the call window to end the broadcast — that stops it for everyone watching."
-                  data-testid="room-go-live"
-                />
-              </div>
-            )}
-            {/* The audience has to be TOLD.
-                The only other way to discover a broadcast is a bare 👁 glyph
-                in the header, between two other glyphs, with the answer in a
-                tooltip — which is hunting, and only works for someone who
-                already knows the feature exists. This says it in words, where
-                the conversation is, with a labelled button.
-
-                Shown on either signal, because the two resolve independently
-                and whichever arrives first is the honest moment to speak: the
-                room's live flag (rail badge, gateway + 20s poll) or a resolved
-                channel from `by-lobby`. Rooms only and never to the
-                broadcaster — the same rule as the Watch control itself.
-
-                Between the two there is a real gap: a call is up but LVS has
-                not published its channel yet, so there is nothing to watch.
-                That state says so and offers no button, rather than a Watch
-                that opens an empty stage.
-
-                There is a third state, and it is the one that actually bit.
-                `by-lobby` asks the SFU whether the channel is publishing, and
-                when LVS cannot be reached it falls back to the session's
-                participant list rather than calling the room dead. That list
-                leaks — a room call joins twice and hangs up once — so while
-                LVS is down, EVERY room that has ever hosted a call answers
-                "live" with a channel. Observed 2026-09-07 with LVS five hours
-                into a closed Redis client: this banner promised a broadcast
-                and Watch opened a black stage. `watchable.verified` says which
-                answer this is, and an unverified one is offered rather than
-                promised. */}
-            {roomSlug && !broadcastingHere && (watchable.channelArn || activeIsLive)
-              && dismissedBroadcast !== broadcastKey && (
-              <div className="px-4 pt-2">
-                <Banner
-                  variant="info"
-                  title="Live now"
-                  onDismiss={() => setDismissedBroadcast(broadcastKey)}
-                  data-testid="watch-invite"
-                >
-                  {watchable.channelArn ? (
-                    <span className="flex items-center gap-2">
-                      <span className="flex-1">
-                        {/* A name or nothing — never a raw `dev-bob`. See
-                            `broadcaster`. Unverified drops the name too: the
-                            roster's word that a session exists is not evidence
-                            that this person is on air right now. */}
-                        {watchable.verified
-                          ? broadcaster?.name
-                            ? `${broadcaster.name} is broadcasting.`
-                            : 'A broadcast has started here.'
-                          : 'There may be a broadcast here — we could not reach the stream to check.'}
-                      </span>
-                      <Button
-                        size="sm"
-                        variant="primary"
-                        onClick={() => setWatching(true)}
-                        data-testid="watch-invite-cta"
-                        data-verified={watchable.verified ? 'true' : 'false'}
-                      >
-                        {watchable.verified ? 'Watch' : 'Try watching'}
-                      </Button>
-                    </span>
-                  ) : (
-                    'A call is live here. There is nothing to watch yet.'
-                  )}
-                </Banner>
-              </div>
-            )}
-            <WrappedConversationSurface
-              className="min-h-0 flex-1"
-              // The audience on the control that offers it. `null` renders no
-              // chip at all — "not measured" and "nobody watching" are
-              // different answers, and ViewerCount keeps them apart.
-              watchViewerCount={viewerCount}
-              data-testid="dm-thread"
-              name={conversationName}
-              online={activePeers.some((p) => p.online)}
-              declare={declaredFeatures}
-              capabilities={caps.enabled}
-              // A gateway that is momentarily failing is not a gateway that
-              // provisions nothing: without this, one 500 silently strips
-              // every view until it recovers.
-              capabilitiesError={caps.error}
-              view={view}
-              onViewChange={setView}
-              // Calling is offered only when there is somebody to call and a
-              // hangout provider to call them with.
-              onStartCall={hangout && (callTargets.length > 0 || roomSlug) ? startCall : undefined}
-              // A room decides whether it is an audio room or a video room, so
-              // `startCall` ignores the argument here — see its own comment.
-              // Offering two buttons meant the one labelled "Audio call"
-              // started a video call.
-              callModeFixed={!!roomSlug}
-              // Rooms only. A DM has exactly two parties, so if a call is live
-              // there you are one of the people it is FOR — the right action is
-              // Join, which this header already offers. "Watch the conversation
-              // you are in, two seconds late" is never what anyone wants.
-              // Watching earns its place when the audience is larger than the
-              // set of speakers.
-              //
-              // And never to the person BROADCASTING it. Watching your own
-              // stream is a second, two-seconds-late copy of what is already
-              // on your screen, pulled over HLS — an affordance that can only
-              // confuse. The active session says which room it belongs to, so being
-              // in it is exactly the condition — see `broadcastingHere`.
-              onWatch={
-                roomSlug && watchable.channelArn && !broadcastingHere
-                  ? () => setWatching(true)
-                  : undefined
-              }
-              callInProgress={!!peerCall}
-              files={files}
-              // Same authenticated download route as the chat thumbnails —
-              // and the same 403 for an <img> that carries no bearer.
-              thumbnailSrc={attachmentSrc}
-              documents={channelDocuments}
-              onOpenDocument={openDocument}
-              onCreateDocument={
-                docsDomain
-                  ? () =>
-                      docsDomain.createDocument({
-                        title: 'Untitled',
-                        type: 'custom',
-                        shape: 'page',
-                        // The binding is the whole point: a document started
-                        // here has to come back here, not land loose in the
-                        // workspace.
-                        channel: activeChannel ?? undefined,
-                      })
-                  : undefined
-              }
-              pins={pins.pins.map((p) => ({
-                ...p,
-                // "you" rather than your own name: the people directory does
-                // not list the viewer, and "pinned by Bob Martinez" reads as
-                // somebody else when Bob is the one reading.
-                pinnedBy: p.pinnedBy === identity.userId
-                  ? 'you'
-                  : peopleById.get(p.pinnedBy)?.displayName ?? p.pinnedBy,
-              }))}
-              onUnpin={(messageId) => { void pins.unpin(messageId); }}
-              mentions={mentions}
-              onOpenMention={(channel, messageId) => {
-                if (channel && channel !== activeChannel) handleSelect(channel);
-                jumpToMessage(messageId);
-              }}
-              recordings={recordings.map((r) => ({
-                ...r,
-                // Same rule as document editors and pinned-by: a displayName
-                // that IS the userId is not a name. Resolve through the
-                // directory, then let the panel fall back to a count rather
-                // than print "dev-grace" where a person belongs.
-                participants: r.participants?.map((pt) => {
-                  const known = peopleById.get(pt.userId)?.displayName;
-                  const stamped =
-                    pt.displayName && pt.displayName !== pt.userId ? pt.displayName : undefined;
-                  return { userId: pt.userId, displayName: known ?? stamped };
-                }),
-              }))}
-              onOpenRecording={(recordingId) => navigate(`/social/recordings/${recordingId}`)}
-              onJumpToMessage={jumpToMessage}
-            >
-              <ChatPanel
-                fill
-                // ChannelHeader already names the conversation; the panel's
-                // own "Chat (n)" heading would be the second title on the
-                // same pane.
-                showHeader={false}
-                // NO `onTyping` / `typingUsers`, deliberately. The props exist
-                // and the components are ready; the transport is not, and a
-                // half-wiring here would broadcast "typing" into the WRONG
-                // CONVERSATION.
-                //
-                // Three things are in the way, measured 2026-09-08:
-                //
-                //  1. The gateway REJECTS the frame the app already sends.
-                //     `usePresence.setTyping` posts `presence:set` with
-                //     `status:'typing'`, and presence-service.ts validates
-                //     status against ['online','away','busy','offline'] and
-                //     returns an error before storing or broadcasting
-                //     anything. So `setTyping` has never worked at the wire,
-                //     independently of nothing being wired to it.
-                //
-                //  2. Presence is a per-connection SINGLETON pinned to the
-                //     app-wide `gateway.currentChannel` (one <PresenceBridge>
-                //     at the App root). This page chats in `activeChannel`,
-                //     which is a different channel — so a naive wiring would
-                //     announce your typing to whoever is in #general while
-                //     the person you are actually typing to hears nothing.
-                //
-                //  3. `presence:set` REPLACES the client's whole channel pin
-                //     set, and a 30s heartbeat re-pins it to the global
-                //     channel. A page that pinned itself to the DM would
-                //     evict the user from the global roster and then be
-                //     clobbered half a minute later — the two writers fight
-                //     on a cycle.
-                //
-                // Cost to do properly: a `channels` argument on setTyping
-                // (usePresence.ts), a per-channel presence subscribe for the
-                // open thread, and either 'typing' added to the gateway's
-                // valid statuses or the state carried in `metadata.isTyping`
-                // with `status:'online'` — three files across two repos that
-                // this pass does not own. What IS done: ChatPanel now renders
-                // the announced TypingIndicator (role=status, aria-live) and
-                // fires `onTyping` from the composer SLOT as well as its own
-                // input, so the wiring above is a one-line change once the
-                // transport is real.
-                messages={chat.messages}
-                onSend={sendAndRefresh}
-                onLoadMore={handleLoadMore}
-                hasMore={hasMoreHistory}
-                loadingMore={loadingMore}
-                // Image attachments render as thumbnails; anything else gets
-                // the generic file row. There IS something to resolve: the
-                // descriptor's URL is the gateway's authenticated download
-                // route, and an <img src> pointed at it carries no credential
-                // and comes back 403. See useAuthedAttachmentSrc.
-                attachmentSrc={attachmentSrc}
-                // The rich composer replaces ChatPanel's plain one: formatting,
-                // @mentions that notify, `:` emoji, and attachments that upload
-                // over HTTP before the message is sent.
-                currentUserId={identity.userId}
-                reactionsFor={reactionsForMessage}
-                onToggleReaction={toggleReaction}
-                pinnedMessageIds={pins.pinnedIds}
-                onTogglePin={(m) => {
-                  const messageId = m.id ?? '';
-                  if (!messageId) return;
-                  if (pins.pinnedIds.has(messageId)) void pins.unpin(messageId);
-                  else void pins.pin({
-                    messageId,
-                    text: m.content,
-                    author: m.displayName ?? 'Unknown',
-                  });
-                }}
-                onJumpToMessage={jumpToMessage}
-                highlightedMessageId={highlighted}
-                documentEditors={documentEditors}
-                callParticipants={callParticipants}
-                onOpenDocument={openDocument}
-                onReply={(m) =>
-                  setReplyTo({
-                    messageId: m.id ?? '',
-                    author: m.displayName ?? 'Unknown',
-                    text: m.content,
-                    timestamp: m.timestamp,
-                  })
-                }
-                composer={
-                  <div className="flex flex-col gap-1.5">
-                    {replyTo && (
-                      <QuoteBlock quote={replyTo} onDismiss={() => setReplyTo(null)} />
-                    )}
-                    {/* A send while the socket is down USED TO VANISH.
-                        `chat.send` handed the frame to the gateway bridge,
-                        which drops it when there is no open socket: no error,
-                        no queue, no retry — and the composer had already
-                        cleared itself, so the words were gone with nothing
-                        anywhere saying so. Verified in the browser: take the
-                        connection down from the header, send, reconnect — the
-                        message never appeared, never arrived, and never came
-                        back.
-
-                        `useChat` now holds those sends and flushes them on
-                        reconnect; this says so, because a message that has not
-                        gone anywhere yet is exactly the thing a sender needs
-                        told. Disabling the composer instead was the first
-                        attempt and it was WORSE: RichChatComposer rebuilds its
-                        editor whenever `disabled` or `placeholder` changes
-                        (they are in the useEditor deps), so freezing it threw
-                        away whatever was half-written. Do not pass either of
-                        those dynamically until that is fixed in the library. */}
-                    {(!connected || chat.pendingCount > 0) && (
-                      <Banner variant="warning" data-testid="composer-offline">
-                        {chat.pendingCount > 0
-                          ? `${chat.pendingCount === 1 ? 'A message is' : `${chat.pendingCount} messages are`} waiting — they will send when the connection is back.`
-                          : connectionState === 'disconnected'
-                            ? 'You are disconnected. Anything you send now is held until the connection is back.'
-                            : 'Reconnecting. Anything you send now is held until the connection is back.'}
-                      </Banner>
-                    )}
-                    {/* The placeholder is CONSTANT, and that is load-bearing.
-                        It used to read `Reply to ${replyTo.author}…`, which
-                        looks like a nicety and was in fact destroying work:
-                        RichChatComposer builds its Tiptap extension list from
-                        the placeholder and passes that list to `useEditor`'s
-                        dependency array, so every placeholder change tears the
-                        editor down and rebuilds it empty. Verified in the
-                        browser — type a sentence, click Reply on a message,
-                        and the sentence is gone.
-
-                        The QuoteBlock directly above already names who is
-                        being replied to, so nothing is lost by saying it once.
-                        The library-side fix (keep the editor, update the
-                        placeholder in place) is in ui-components source. */}
-                    <RichChatSurface
-                      channel={activeChannel ?? ''}
-                      onSend={sendAndRefresh}
+                {/* Going live on purpose. Rooms only: a DM has exactly two
+                    parties, so there is no audience larger than the set of
+                    speakers to broadcast to.
+    
+                    Gated on `hangout` as well, and not merely because `goLive`
+                    would no-op without it: outside the hangout provider there is
+                    no way to start a call at all, so the control could only ever
+                    be a button that does nothing. */}
+                {GO_LIVE_ENABLED && roomSlug && hangout && (
+                  <div className="flex items-center gap-2 border-b border-border px-4 py-2">
+                    <GoLiveButton
+                      // ON AIR, not "a session object exists" — see `onAirHere`.
+                      // The two used to be the same boolean, which is how the pill
+                      // said "You are live" through the whole WHIP negotiation and
+                      // kept saying it after the call failed.
+                      live={onAirHere}
+                      starting={goingLive || (broadcastingHere && !onAirHere)}
+                      onGoLive={goLive}
+                      // The broadcaster is the one person for whom a measured 0 is
+                      // worth the discouragement: it is the difference between
+                      // "nobody came" and "the counter is broken". `null` here
+                      // means unmeasured and the button renders no figure — the
+                      // prop keeps the two apart, so it is passed as-is.
+                      viewerCount={viewerCount}
+                      // The difference between being on a call and being watched.
+                      // An LVS that publishes nothing leaves a perfectly healthy
+                      // call with no audience and no way to get one, and this is
+                      // the only surface where anybody would ever find out.
+                      streamReady={streamReady}
+                      // Whether the claim can still be true. `streamReady` latches
+                      // — it is derived from `watchable.channelArn`, which stops
+                      // being re-asked the moment it is truthy (see the poll
+                      // below) — so it catches a broadcast that never published
+                      // and is silent about one that stops halfway.
+                      //
+                      // Verified 2026-09-08 by taking the broadcaster's context
+                      // offline mid-broadcast: this pill read "You are live · 1
+                      // watching" for the full 30s, while the audience was already
+                      // being shown "The stream has stopped responding." The
+                      // broadcaster's own preview keeps playing from their own
+                      // camera, so nothing on their screen contradicted it.
+                      //
+                      // The gateway's connection state is the cheap honest signal
+                      // the page already holds. It is not proof the MEDIA stopped
+                      // — the WHIP transport is separate — but a broadcaster whose
+                      // socket is down cannot be confident of an audience, and
+                      // that doubt is the thing worth surfacing.
+                      connection={
+                        connectionState === 'connected' ? 'online'
+                          : connectionState === 'disconnected' ? 'offline'
+                            : 'unstable'
+                      }
+                      // Named, so the social cost of the press is concrete.
+                      channelName={`#${channelLabel(activeChannel)}`}
+                      // What the press will actually do — an audio-only room, and
+                      // the session it is about to replace. See `goLiveLabel`.
+                      label={goLiveLabel}
+                      error={goLiveError}
+                      // Stopping is not ours to offer: the broadcast IS the room
+                      // call, and this page has no handle on it — HangoutDomain
+                      // exposes joins and no way to leave. So the control says
+                      // where the real stop is instead of rendering a dead End
+                      // button beside a live broadcast.
+                      endHint="Hang up in the call window to end the broadcast — that stops it for everyone watching."
+                      data-testid="room-go-live"
                     />
-                    {/* Referring to a page that already exists is a message,
-                        not a navigation errand. Offered only where documents
-                        exist at all — the same gate the Documents tab uses,
-                        so a chat-only embed loses the button rather than the
-                        composer. */}
-                    {docsDomain && (
-                      <div className="flex items-center gap-2">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => setShareDocOpen(true)}
-                          data-testid="share-document-open"
-                        >
-                          📄 Share a document
-                        </Button>
-                      </div>
-                    )}
                   </div>
+                )}
+                {/* The audience has to be TOLD.
+                    The only other way to discover a broadcast is a bare 👁 glyph
+                    in the header, between two other glyphs, with the answer in a
+                    tooltip — which is hunting, and only works for someone who
+                    already knows the feature exists. This says it in words, where
+                    the conversation is, with a labelled button.
+    
+                    Shown on either signal, because the two resolve independently
+                    and whichever arrives first is the honest moment to speak: the
+                    room's live flag (rail badge, gateway + 20s poll) or a resolved
+                    channel from `by-lobby`. Rooms only and never to the
+                    broadcaster — the same rule as the Watch control itself.
+    
+                    Between the two there is a real gap: a call is up but LVS has
+                    not published its channel yet, so there is nothing to watch.
+                    That state says so and offers no button, rather than a Watch
+                    that opens an empty stage.
+    
+                    There is a third state, and it is the one that actually bit.
+                    `by-lobby` asks the SFU whether the channel is publishing, and
+                    when LVS cannot be reached it falls back to the session's
+                    participant list rather than calling the room dead. That list
+                    leaks — a room call joins twice and hangs up once — so while
+                    LVS is down, EVERY room that has ever hosted a call answers
+                    "live" with a channel. Observed 2026-09-07 with LVS five hours
+                    into a closed Redis client: this banner promised a broadcast
+                    and Watch opened a black stage. `watchable.verified` says which
+                    answer this is, and an unverified one is offered rather than
+                    promised. */}
+                {roomSlug && !broadcastingHere && (watchable.channelArn || activeIsLive)
+                  && dismissedBroadcast !== broadcastKey && (
+                  <div className="px-4 pt-2">
+                    <Banner
+                      variant="info"
+                      title="Live now"
+                      onDismiss={() => setDismissedBroadcast(broadcastKey)}
+                      data-testid="watch-invite"
+                    >
+                      {watchable.channelArn ? (
+                        <span className="flex items-center gap-2">
+                          <span className="flex-1">
+                            {/* A name or nothing — never a raw `dev-bob`. See
+                                `broadcaster`. Unverified drops the name too: the
+                                roster's word that a session exists is not evidence
+                                that this person is on air right now. */}
+                            {watchable.verified
+                              ? broadcaster?.name
+                                ? `${broadcaster.name} is broadcasting.`
+                                : 'A broadcast has started here.'
+                              : 'There may be a broadcast here — we could not reach the stream to check.'}
+                          </span>
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            onClick={() => setWatching(true)}
+                            data-testid="watch-invite-cta"
+                            data-verified={watchable.verified ? 'true' : 'false'}
+                          >
+                            {watchable.verified ? 'Watch' : 'Try watching'}
+                          </Button>
+                        </span>
+                      ) : (
+                        'A call is live here. There is nothing to watch yet.'
+                      )}
+                    </Banner>
+                  </div>
+                )}
+                <WrappedConversationSurface
+                  className="min-h-0 flex-1"
+                  // The audience on the control that offers it. `null` renders no
+                  // chip at all — "not measured" and "nobody watching" are
+                  // different answers, and ViewerCount keeps them apart.
+                  watchViewerCount={viewerCount}
+                  data-testid="dm-thread"
+                  name={conversationName}
+                  online={activePeers.some((p) => p.online)}
+                  declare={declaredFeatures}
+                  capabilities={caps.enabled}
+                  // A gateway that is momentarily failing is not a gateway that
+                  // provisions nothing: without this, one 500 silently strips
+                  // every view until it recovers.
+                  capabilitiesError={caps.error}
+                  view={view}
+                  onViewChange={setView}
+                  // Calling is offered only when there is somebody to call and a
+                  // hangout provider to call them with.
+                  onStartCall={hangout && (callTargets.length > 0 || roomSlug) ? startCall : undefined}
+                  // A room decides whether it is an audio room or a video room, so
+                  // `startCall` ignores the argument here — see its own comment.
+                  // Offering two buttons meant the one labelled "Audio call"
+                  // started a video call.
+                  callModeFixed={!!roomSlug}
+                  // Rooms only. A DM has exactly two parties, so if a call is live
+                  // there you are one of the people it is FOR — the right action is
+                  // Join, which this header already offers. "Watch the conversation
+                  // you are in, two seconds late" is never what anyone wants.
+                  // Watching earns its place when the audience is larger than the
+                  // set of speakers.
+                  //
+                  // And never to the person BROADCASTING it. Watching your own
+                  // stream is a second, two-seconds-late copy of what is already
+                  // on your screen, pulled over HLS — an affordance that can only
+                  // confuse. The active session says which room it belongs to, so being
+                  // in it is exactly the condition — see `broadcastingHere`.
+                  onWatch={
+                    roomSlug && watchable.channelArn && !broadcastingHere
+                      ? () => setWatching(true)
+                      : undefined
+                  }
+                  callInProgress={!!peerCall}
+                  files={files}
+                  // Same authenticated download route as the chat thumbnails —
+                  // and the same 403 for an <img> that carries no bearer.
+                  thumbnailSrc={attachmentSrc}
+                  documents={channelDocuments}
+                  onOpenDocument={openDocument}
+                  onCreateDocument={
+                    docsDomain
+                      ? () =>
+                          docsDomain.createDocument({
+                            title: 'Untitled',
+                            type: 'custom',
+                            shape: 'page',
+                            // The binding is the whole point: a document started
+                            // here has to come back here, not land loose in the
+                            // workspace.
+                            channel: activeChannel ?? undefined,
+                          })
+                      : undefined
+                  }
+                  pins={pins.pins.map((p) => ({
+                    ...p,
+                    // "you" rather than your own name: the people directory does
+                    // not list the viewer, and "pinned by Bob Martinez" reads as
+                    // somebody else when Bob is the one reading.
+                    pinnedBy: p.pinnedBy === identity.userId
+                      ? 'you'
+                      : peopleById.get(p.pinnedBy)?.displayName ?? p.pinnedBy,
+                  }))}
+                  onUnpin={(messageId) => { void pins.unpin(messageId); }}
+                  mentions={mentions}
+                  onOpenMention={(channel, messageId) => {
+                    if (channel && channel !== activeChannel) handleSelect(channel);
+                    jumpToMessage(messageId);
+                  }}
+                  recordings={recordings.map((r) => ({
+                    ...r,
+                    // Same rule as document editors and pinned-by: a displayName
+                    // that IS the userId is not a name. Resolve through the
+                    // directory, then let the panel fall back to a count rather
+                    // than print "dev-grace" where a person belongs.
+                    participants: r.participants?.map((pt) => {
+                      const known = peopleById.get(pt.userId)?.displayName;
+                      const stamped =
+                        pt.displayName && pt.displayName !== pt.userId ? pt.displayName : undefined;
+                      return { userId: pt.userId, displayName: known ?? stamped };
+                    }),
+                  }))}
+                  onOpenRecording={(recordingId) => navigate(`/social/recordings/${recordingId}`)}
+                  onJumpToMessage={jumpToMessage}
+                >
+                  <ChatPanel
+                    fill
+                    // ChannelHeader already names the conversation; the panel's
+                    // own "Chat (n)" heading would be the second title on the
+                    // same pane.
+                    showHeader={false}
+                    // NO `onTyping` / `typingUsers`, deliberately. The props exist
+                    // and the components are ready; the transport is not, and a
+                    // half-wiring here would broadcast "typing" into the WRONG
+                    // CONVERSATION.
+                    //
+                    // Three things are in the way, measured 2026-09-08:
+                    //
+                    //  1. The gateway REJECTS the frame the app already sends.
+                    //     `usePresence.setTyping` posts `presence:set` with
+                    //     `status:'typing'`, and presence-service.ts validates
+                    //     status against ['online','away','busy','offline'] and
+                    //     returns an error before storing or broadcasting
+                    //     anything. So `setTyping` has never worked at the wire,
+                    //     independently of nothing being wired to it.
+                    //
+                    //  2. Presence is a per-connection SINGLETON pinned to the
+                    //     app-wide `gateway.currentChannel` (one <PresenceBridge>
+                    //     at the App root). This page chats in `activeChannel`,
+                    //     which is a different channel — so a naive wiring would
+                    //     announce your typing to whoever is in #general while
+                    //     the person you are actually typing to hears nothing.
+                    //
+                    //  3. `presence:set` REPLACES the client's whole channel pin
+                    //     set, and a 30s heartbeat re-pins it to the global
+                    //     channel. A page that pinned itself to the DM would
+                    //     evict the user from the global roster and then be
+                    //     clobbered half a minute later — the two writers fight
+                    //     on a cycle.
+                    //
+                    // Cost to do properly: a `channels` argument on setTyping
+                    // (usePresence.ts), a per-channel presence subscribe for the
+                    // open thread, and either 'typing' added to the gateway's
+                    // valid statuses or the state carried in `metadata.isTyping`
+                    // with `status:'online'` — three files across two repos that
+                    // this pass does not own. What IS done: ChatPanel now renders
+                    // the announced TypingIndicator (role=status, aria-live) and
+                    // fires `onTyping` from the composer SLOT as well as its own
+                    // input, so the wiring above is a one-line change once the
+                    // transport is real.
+                    messages={chat.messages}
+                    onSend={sendAndRefresh}
+                    onLoadMore={handleLoadMore}
+                    hasMore={hasMoreHistory}
+                    loadingMore={loadingMore}
+                    // Image attachments render as thumbnails; anything else gets
+                    // the generic file row. There IS something to resolve: the
+                    // descriptor's URL is the gateway's authenticated download
+                    // route, and an <img src> pointed at it carries no credential
+                    // and comes back 403. See useAuthedAttachmentSrc.
+                    attachmentSrc={attachmentSrc}
+                    // The rich composer replaces ChatPanel's plain one: formatting,
+                    // @mentions that notify, `:` emoji, and attachments that upload
+                    // over HTTP before the message is sent.
+                    currentUserId={identity.userId}
+                    reactionsFor={reactionsForMessage}
+                    onToggleReaction={toggleReaction}
+                    pinnedMessageIds={pins.pinnedIds}
+                    onTogglePin={(m) => {
+                      const messageId = m.id ?? '';
+                      if (!messageId) return;
+                      if (pins.pinnedIds.has(messageId)) void pins.unpin(messageId);
+                      else void pins.pin({
+                        messageId,
+                        text: m.content,
+                        author: m.displayName ?? 'Unknown',
+                      });
+                    }}
+                    onJumpToMessage={jumpToMessage}
+                    highlightedMessageId={highlighted}
+                    documentEditors={documentEditors}
+                    callParticipants={callParticipants}
+                    onOpenDocument={openDocument}
+                    onReply={(m) =>
+                      setReplyTo({
+                        messageId: m.id ?? '',
+                        author: m.displayName ?? 'Unknown',
+                        text: m.content,
+                        timestamp: m.timestamp,
+                      })
+                    }
+                    composer={
+                      <div className="flex flex-col gap-1.5">
+                        {replyTo && (
+                          <QuoteBlock quote={replyTo} onDismiss={() => setReplyTo(null)} />
+                        )}
+                        {/* A send while the socket is down USED TO VANISH.
+                            `chat.send` handed the frame to the gateway bridge,
+                            which drops it when there is no open socket: no error,
+                            no queue, no retry — and the composer had already
+                            cleared itself, so the words were gone with nothing
+                            anywhere saying so. Verified in the browser: take the
+                            connection down from the header, send, reconnect — the
+                            message never appeared, never arrived, and never came
+                            back.
+    
+                            `useChat` now holds those sends and flushes them on
+                            reconnect; this says so, because a message that has not
+                            gone anywhere yet is exactly the thing a sender needs
+                            told. Disabling the composer instead was the first
+                            attempt and it was WORSE: RichChatComposer rebuilds its
+                            editor whenever `disabled` or `placeholder` changes
+                            (they are in the useEditor deps), so freezing it threw
+                            away whatever was half-written. Do not pass either of
+                            those dynamically until that is fixed in the library. */}
+                        {(!connected || chat.pendingCount > 0) && (
+                          <Banner variant="warning" data-testid="composer-offline">
+                            {chat.pendingCount > 0
+                              ? `${chat.pendingCount === 1 ? 'A message is' : `${chat.pendingCount} messages are`} waiting — they will send when the connection is back.`
+                              : connectionState === 'disconnected'
+                                ? 'You are disconnected. Anything you send now is held until the connection is back.'
+                                : 'Reconnecting. Anything you send now is held until the connection is back.'}
+                          </Banner>
+                        )}
+                        {/* The placeholder is CONSTANT, and that is load-bearing.
+                            It used to read `Reply to ${replyTo.author}…`, which
+                            looks like a nicety and was in fact destroying work:
+                            RichChatComposer builds its Tiptap extension list from
+                            the placeholder and passes that list to `useEditor`'s
+                            dependency array, so every placeholder change tears the
+                            editor down and rebuilds it empty. Verified in the
+                            browser — type a sentence, click Reply on a message,
+                            and the sentence is gone.
+    
+                            The QuoteBlock directly above already names who is
+                            being replied to, so nothing is lost by saying it once.
+                            The library-side fix (keep the editor, update the
+                            placeholder in place) is in ui-components source. */}
+                        <RichChatSurface
+                          channel={activeChannel ?? ''}
+                          onSend={sendAndRefresh}
+                        />
+                        {/* Referring to a page that already exists is a message,
+                            not a navigation errand. Offered only where documents
+                            exist at all — the same gate the Documents tab uses,
+                            so a chat-only embed loses the button rather than the
+                            composer. */}
+                        {docsDomain && (
+                          <div className="flex items-center gap-2">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => setShareDocOpen(true)}
+                              data-testid="share-document-open"
+                            >
+                              📄 Share a document
+                            </Button>
+                          </div>
+                        )}
+                      </div>
+                    }
+                  />
+              </WrappedConversationSurface>
+              </>
                 }
-              />
-          </WrappedConversationSurface>
-          </>
+            secondary={sideDocumentId ? <ChatSideDocument documentId={sideDocumentId} onClose={closeSideDocument} /> : null}
+          />
         ) : (
           <div
             className="flex h-full flex-col items-center justify-center gap-2 text-text-tertiary"

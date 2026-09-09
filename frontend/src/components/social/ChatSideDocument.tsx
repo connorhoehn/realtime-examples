@@ -1,0 +1,65 @@
+// frontend/src/components/social/ChatSideDocument.tsx
+//
+// A document open BESIDE the conversation.
+//
+// Until now "open" meant leaving: the card's link took you to the document
+// route, or a new tab, and the thread — and the half-written reply in it — was
+// somewhere else. A document shared into a conversation is usually the thing
+// the conversation is ABOUT, so it belongs next to the thread: you read, you
+// edit, you see the others' cursors and the callouts change, and the chat
+// keeps going on the left. Same live editor, same macros, same collaboration;
+// only the frame around it is different (see `DocumentEditorPage.embedded`).
+
+import { useCallback } from 'react';
+import { useNavigate } from 'react-router';
+import { Button, Inline } from '@connorhoehn/ui-components';
+import DocumentEditorPage from '../doc-editor/DocumentEditorPage';
+import { useWebSocketContext } from '../../contexts/WebSocketContext';
+import { useIdentityContext } from '../../contexts/IdentityContext';
+import { useDocumentsDomainOptional } from '../../providers/DocumentsDomainProvider';
+
+export interface ChatSideDocumentProps {
+  documentId: string;
+  onClose: () => void;
+}
+
+const noopPublish = () => {};
+const noEvents: never[] = [];
+
+export function ChatSideDocument({ documentId, onClose }: ChatSideDocumentProps) {
+  const navigate = useNavigate();
+  const { ws, onMessage } = useWebSocketContext();
+  const { userId, displayName } = useIdentityContext();
+  const documents = useDocumentsDomainOptional();
+  const doc = documents?.documents.find((d) => d.id === documentId);
+  const openFull = useCallback(() => navigate(`/documents/${documentId}`), [navigate, documentId]);
+
+  return (
+    <div data-testid="chat-side-document" className="flex h-full min-h-0 flex-col border-l border-border bg-surface">
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-3 py-1.5">
+        <span className="truncate text-[12px] font-semibold text-text-secondary" data-testid="chat-side-document-title">
+          {doc?.title || 'Document'}
+        </span>
+        <Inline gap="xs" align="center">
+          <Button variant="ghost" size="sm" onClick={openFull} data-testid="chat-side-document-open-full">Open full page</Button>
+          <Button variant="ghost" size="sm" aria-label="Close document" onClick={onClose} data-testid="chat-side-document-close">✕</Button>
+        </Inline>
+      </div>
+      <div className="min-h-0 flex-1">
+        <DocumentEditorPage
+          key={documentId}
+          documentId={documentId}
+          embedded
+          ws={ws}
+          userId={userId}
+          displayName={displayName}
+          onMessage={onMessage}
+          activityPublish={noopPublish}
+          activityEvents={noEvents}
+        />
+      </div>
+    </div>
+  );
+}
+
+export default ChatSideDocument;
