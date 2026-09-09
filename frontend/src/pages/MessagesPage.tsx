@@ -447,8 +447,14 @@ export function MessagesPage() {
   useEffect(() => {
     if (!activeChannel) return;
     const wanted = `/social/chat/${encodeURIComponent(activeChannel)}`;
-    if (location.pathname === wanted) return;
-    navigate({ pathname: wanted, search: location.search }, { replace: true });
+    // `?dm=` / `?channel=` were the request; the path is now the answer, so
+    // they do not travel along (the clear below would otherwise race this).
+    const search = new URLSearchParams(location.search);
+    search.delete('dm');
+    search.delete('channel');
+    const searchStr = search.toString() ? `?${search}` : '';
+    if (location.pathname === wanted && location.search === searchStr) return;
+    navigate({ pathname: wanted, search: searchStr }, { replace: true });
   }, [activeChannel, location.pathname, location.search, navigate]);
 
   // ── Opening a conversation from outside this page ────────────────────

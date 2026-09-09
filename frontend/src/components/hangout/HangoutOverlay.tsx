@@ -1956,7 +1956,10 @@ function HangoutSessionBody({
   // Both floating chromes (CallWidget, ExpandableCallWidget) keep a pixel
   // size of their own and were clipped by whatever held them.
   if (embedded) {
-    return (
+    // Through the same portal host as every other chrome — the host is what
+    // the dock re-parents, so a tree returned directly here would render at
+    // the overlay's own position and leave the slot holding an empty host.
+    const embeddedTree = (
       <div
         data-testid="hangout-overlay"
         data-chrome="embedded"
@@ -1987,6 +1990,12 @@ function HangoutSessionBody({
           {innerLayout}
         </EmbeddedCallPanel>
       </div>
+    );
+    return (
+      <>
+        <span ref={setFloatAnchor} className="contents" />
+        {portalHost ? createPortal(embeddedTree, portalHost) : embeddedTree}
+      </>
     );
   }
 
