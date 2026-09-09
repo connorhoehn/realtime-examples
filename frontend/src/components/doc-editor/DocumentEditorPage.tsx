@@ -2245,6 +2245,9 @@ export default function DocumentEditorPage({
                       userId={userId}
                       avatarUrl={viewerAvatarUrl}
                       onClose={closePanel}
+                      documentId={documentId}
+                      idToken={idToken}
+                      participants={participants}
                     />
                   )}
                   {showWorkItems && (
@@ -2594,6 +2597,9 @@ export default function DocumentEditorPage({
           userId={userId}
           avatarUrl={viewerAvatarUrl}
           onClose={closePanel}
+          documentId={documentId}
+          idToken={idToken}
+          participants={participants}
         />
       )}
 

@@ -59,9 +59,12 @@
 // unanswered. Chat errors carry no channel, so a panel that blamed itself for
 // every one of them would go red when an unrelated share failed.
 
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Banner, ChatPanel, EmptyState } from '@connorhoehn/ui-components';
-import { Panel, PanelHeader } from '../ui/Panel';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router';
+import { Banner, ChannelHeader, ChatPanel, EmptyState, IconButton, PresenceAvatars, useToastOptional } from '@connorhoehn/ui-components';
+import { RichChatSurface } from '../social/RichChatSurface';
+import { requestAgentEdit, useAgentRunStatus } from '../../hooks/useAgentRunStatus';
+import { Panel } from '../ui/Panel';
 import { useChat } from '../../hooks/useChat';
 import { useAuthedAttachmentSrc } from '../../hooks/useAuthedAttachmentSrc';
 import type { ConnectionState, GatewayMessage } from '../../types/gateway';
@@ -89,10 +92,6 @@ const HISTORY_PAGE = 50;
  * the thread you are reading it beside — with no way back but the browser
  * button.
  */
-function openDocumentInNewTab(documentId: string) {
-  if (typeof window === 'undefined') return;
-  window.open(`/documents/${documentId}`, '_blank', 'noopener');
-}
 
 export interface DocumentChatPanelProps {
   /**
@@ -103,6 +102,11 @@ export interface DocumentChatPanelProps {
   channel: string | null;
   /** Human label for the room ("design"), for the panel heading. */
   roomName: string | null;
+  /** The document this panel sits beside — `/doc …` here edits it. */
+  documentId?: string;
+  idToken?: string | null;
+  /** People in the document right now, for the header. */
+  participants?: ReadonlyArray<{ userId: string; displayName: string; color?: string; avatarUrl?: string }>;
   /**
    * One sentence saying the document's conversation is NOT the room the
    * reader came from, or null when there is nothing to say. Composed by
@@ -145,8 +149,12 @@ function RoomChatThread({
   displayName,
   userId,
   avatarUrl,
+  documentId,
+  idToken,
 }: {
   channel: string;
+  documentId?: string;
+  idToken?: string | null;
   sendMessage: DocumentChatPanelProps['sendMessage'];
   onMessage: DocumentChatPanelProps['onMessage'];
   connectionState: ConnectionState;
@@ -288,6 +296,38 @@ function RoomChatThread({
   // would read as the room having gone away. ChatPanel relabels the field
   // "Not connected", which is the honest reason.
   const disconnected = connectionState !== 'connected';
+  const navigate = useNavigate();
+  const toastApi = useToastOptional();
+
+  // "/doc …" here edits THIS document, through the same pipeline the
+  // Messages page uses; the command lands in the thread as the run's card.
+  const agentRuns = useMemo(
+    () => chat.messages
+      .map((m) => m.metadata as Record<string, unknown> | undefined)
+      .filter((md): md is Record<string, unknown> => !!md && md.kind === 'agent-run' && typeof md.runId === 'string')
+      .map((md) => ({ runId: md.runId as string, pipelineId: typeof md.pipelineId === 'string' ? md.pipelineId : 'document-agent-edit' })),
+    [chat.messages],
+  );
+  const agentRunStatus = useAgentRunStatus(agentRuns, idToken ?? null);
+  const composerCommands = useMemo(() => [{
+    trigger: '/doc',
+    label: 'Edit this document with Haiku',
+    hint: documentId ? 'Runs as a pipeline; the edit lands as a collaborator' : 'This conversation is not attached to a document',
+    description: 'What happens: the pipeline reads this document, Haiku decides the smallest block edits that satisfy your instruction, and applies them as a collaborator — you will see Haiku appear in the document and this message turn into the run’s status.',
+    disabled: !documentId,
+  }], [documentId]);
+  const handleSend = useCallback((content: string, extra?: Record<string, unknown>) => {
+    const command = /^\/(doc|edit)\s+(.+)$/is.exec(content.trim());
+    if (command) {
+      const instruction = command[2]!.trim();
+      if (!documentId || !idToken) { toastApi?.toast('This conversation is not attached to a document.', { type: 'info' }); return; }
+      void requestAgentEdit(idToken, { documentId, instruction, chatChannel: channel, requestedByName: displayName })
+        .then((run) => chat.send(`/doc ${instruction}`, { ...(extra ?? {}), kind: 'agent-run', runId: run.runId, pipelineId: run.pipelineId, documentId: run.documentId, instruction, agentName: run.agent.displayName, agentUserId: run.agent.userId }))
+        .catch((err: unknown) => toastApi?.toast(err instanceof Error ? err.message : 'Could not start the edit', { type: 'error' }));
+      return;
+    }
+    chat.send(content, extra);
+  }, [chat, channel, documentId, idToken, displayName, toastApi]);
 
   // A join this connection was refused. The thread below it would be empty
   // (the join is what delivers the messages) and its composer would accept
@@ -317,18 +357,34 @@ function RoomChatThread({
     <div className="flex min-h-0 flex-1 flex-col" data-testid="document-chat-thread">
       <ChatPanel
         fill
-        // PanelHeader already names the conversation; the panel's own
-        // "Chat (n)" heading would be the second title on the same column.
+        // The header above names the conversation; the panel's own "Chat (n)"
+        // heading would be the second title on the same column.
         showHeader={false}
         messages={chat.messages}
-        onSend={chat.send}
+        onSend={handleSend}
         disabled={disconnected}
         currentUserId={userId}
         attachmentSrc={attachmentSrc}
-        onOpenDocument={openDocumentInNewTab}
+        onOpenDocument={(id) => navigate(`/documents/${id}`)}
+        agentRunStatus={agentRunStatus}
+        onOpenRun={(runId) => {
+          const run = agentRuns.find((r) => r.runId === runId);
+          navigate(`/pipelines/${encodeURIComponent(run?.pipelineId ?? 'document-agent-edit')}/runs/${encodeURIComponent(runId)}`);
+        }}
         onLoadMore={handleLoadMore}
         hasMore={hasMore}
         loadingMore={loadingMore}
+        composer={
+          <RichChatSurface
+            channel={channel}
+            onSend={handleSend}
+            disabled={disconnected}
+            allowEmoji
+            allowAttachments
+            commands={composerCommands}
+            data-testid="document-chat-composer"
+          />
+        }
       />
     </div>
   );
@@ -346,10 +402,26 @@ export default function DocumentChatPanel({
   avatarUrl,
   onClose,
   docked = false,
+  documentId,
+  idToken,
+  participants,
 }: DocumentChatPanelProps) {
   const body = (
     <>
-      <PanelHeader title={roomName ? `#${roomName}` : 'Conversation'} onClose={onClose} />
+      <ChannelHeader
+        name={roomName ? `#${roomName}` : 'Conversation'}
+        description="This document’s conversation — say something here, or /doc to edit the page"
+        online={(participants?.length ?? 0) > 0}
+        actions={
+          <>
+            {participants && participants.length > 0 && (
+              <PresenceAvatars users={participants.map((p) => ({ id: p.userId, name: p.displayName, color: p.color, avatarUrl: p.avatarUrl, online: true }))} maxVisible={4} size={24} />
+            )}
+            <IconButton aria-label="Close conversation" variant="ghost" size="sm" onClick={onClose} icon={<span aria-hidden="true">✕</span>} />
+          </>
+        }
+        data-testid="document-chat-header"
+      />
       {/*
         Where what you type is about to land, when that is NOT where you are.
         The heading names the right room and always did; what it could not say
@@ -372,6 +444,8 @@ export default function DocumentChatPanel({
           displayName={displayName}
           userId={userId}
           avatarUrl={avatarUrl}
+          documentId={documentId}
+          idToken={idToken}
         />
       ) : (
         <div className="flex min-h-0 flex-1 flex-col justify-center p-4" data-testid="document-chat-no-room">

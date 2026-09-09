@@ -12,10 +12,10 @@ import type { GatewayMessage } from '../types/gateway';
 import { PLATFORM_API_URL } from '../utils/platformApi';
 
 const STEP_LABELS: Record<string, string> = {
-  // document-agent-edit
-  read: 'Reading the document',
-  plan: 'Planning the edit',
-  apply: 'Applying as a collaborator',
+  // document-agent-edit — the narration people see while it runs
+  read: 'Reading the document…',
+  plan: 'Deciding what to change (Haiku)…',
+  apply: 'Applying the edit as a collaborator…',
   // recording-finalize
   resolve: 'Finding the call',
   persist: 'Saving the recording',
@@ -109,7 +109,7 @@ export function useAgentRunStatus(runs: readonly AgentRunRef[], idToken: string 
           const res = await fetch(`${PLATFORM_API_URL}/api/pipelines/${encodeURIComponent(r.pipelineId)}/runs/${encodeURIComponent(r.runId)}`, { headers: { Authorization: `Bearer ${idToken}` } });
           if (!res.ok) return;
           type Step = { stepId?: string; nodeId?: string; status?: string; output?: unknown };
-          const snap = (await res.json()) as { status?: string; steps?: Step[] | Record<string, Step>; error?: { message?: string } | string };
+          const snap = (await res.json()) as { status?: string; currentStepIds?: string[]; steps?: Step[] | Record<string, Step>; error?: { message?: string } | string };
           const status = String(snap.status ?? '');
           // The snapshot keys steps by node id; older shapes carried an array.
           const stepList: Step[] = Array.isArray(snap.steps) ? snap.steps : Object.entries(snap.steps ?? {}).map(([id, st]) => ({ stepId: id, ...st }));
@@ -118,7 +118,11 @@ export function useAgentRunStatus(runs: readonly AgentRunRef[], idToken: string 
             if (prev[r.runId]?.phase === 'completed' || prev[r.runId]?.phase === 'failed') return prev;
             if (status === 'completed') return { ...prev, [r.runId]: { phase: 'completed', detail: detailFor(apply?.output) ?? 'Document updated' } };
             if (status === 'failed' || status === 'cancelled') return { ...prev, [r.runId]: { phase: 'failed', detail: typeof snap.error === 'string' ? snap.error : snap.error?.message ?? 'The run failed' } };
-            if (status === 'running') return { ...prev, [r.runId]: prev[r.runId] ?? { phase: 'running' } };
+            if (status === 'running') {
+              // The run store knows which step is in flight — narrate it.
+              const current = snap.currentStepIds?.[0] ?? stepList.find((s) => s.status === 'running')?.stepId;
+              return { ...prev, [r.runId]: { phase: 'running', stepLabel: current ? (STEP_LABELS[current] ?? current) : prev[r.runId]?.stepLabel } };
+            }
             return prev;
           });
         } catch { /* the live frames still tell the story */ }

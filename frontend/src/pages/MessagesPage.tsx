@@ -1262,6 +1262,16 @@ export function MessagesPage() {
     [chat.messages],
   );
   const agentRunStatus = useAgentRunStatus(agentRuns, identity.idToken);
+  // Stable across renders, or the composer bar would flicker with every message.
+  const composerCommands = useMemo(() => [{
+    trigger: '/doc',
+    label: 'Edit the open document with Haiku',
+    hint: sideDocumentId ? 'Runs as a pipeline; the edit lands as a collaborator' : 'Open a document beside the chat first',
+    description: sideDocumentId
+      ? 'What happens: the pipeline reads the open document, Haiku decides the smallest block edits that satisfy your instruction, and the change is applied as a collaborator — you will see Haiku appear in the document and this message turn into the run’s status.'
+      : '/doc edits the document you are looking at. Open one beside the chat (Share a document → Open, or the Documents tab) and try again.',
+    disabled: !sideDocumentId,
+  }], [sideDocumentId]);
 
   // ── Going live on purpose (prototype, off by default) ────────────────────
   //
@@ -1999,12 +2009,7 @@ export function MessagesPage() {
                             placeholder in place) is in ui-components source. */}
                         <RichChatSurface
                           channel={activeChannel ?? ''}
-                          commands={[{
-                            trigger: '/doc',
-                            label: 'Edit the open document with Haiku',
-                            hint: sideDocumentId ? 'Runs as a pipeline; the edit lands as a collaborator' : 'Open a document beside the chat first',
-                            disabled: !sideDocumentId,
-                          }]}
+                          commands={composerCommands}
                           onSend={sendAndRefresh}
                         />
                         {/* Referring to a page that already exists is a message,
