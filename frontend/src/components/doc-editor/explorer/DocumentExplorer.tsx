@@ -20,14 +20,36 @@
 // route's Outlet would otherwise shadow it and the editor's dock controls
 // would read `undefined`.
 //
-// ## Grouping
+// ## The tree, and what a drag means
 //
-// By document type. A type is the one grouping the data already carries on
-// every record (`DocumentInfo.type`), it is what the kick-start flow makes a
-// person choose, and it is what "Bug Report" and "Meeting Notes" mean to a
-// reader scanning for the right one. Untyped documents sit under their own
-// folder rather than being scattered as roots — a flat list of roots beside
-// folders reads as two lists.
+// Two levels of structure. The TYPE folders are virtual — a type is the one
+// grouping every record carries, it is what the kick-start flow makes a person
+// choose, and it is what "Bug Report" means to a reader scanning for the right
+// one. Under a type, documents nest by `parentId` the way Confluence pages do,
+// ordered by `position`. Untyped documents sit under their own folder rather
+// than scattered as roots — a flat list of roots beside folders reads as two
+// lists.
+//
+// A drag is a write to the record, and what it writes depends on where it
+// lands (`TreeView.onReorder` reports `into` / `before` / `after` as a target
+// parent + sibling index):
+//
+//   onto a TYPE folder       → the document is RE-TYPED, and becomes a root
+//                              of that type. A folder you can drag into but
+//                              not out of would be a trap.
+//   onto a DOCUMENT          → nested under it (same type as its new parent).
+//   between two documents    → same parent as those siblings, at that index.
+//
+// ## The move is shown three ways
+//
+// Optimistically, then confirmed, then either settled or reverted. The row
+// moves the instant it is dropped and is drawn TRANSLUCENT and inert
+// (`status: 'pending'`); the server's `documentMetaUpdated` broadcast — the
+// same frame every other tab receives — is what settles it, and the row
+// flashes `moved` for a moment so the eye can find where it went. No answer
+// within the window reverts the row to where it was and says so in the rail's
+// banner. A drop the tree already knows is a no-op (same parent, same slot)
+// writes nothing.
 //
 // ## Administering from the row
 //
@@ -46,7 +68,7 @@
 // there is work. The counts come from `useInboxItems`, the same query the inbox
 // page runs, so the two can never disagree.
 
-import { useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Outlet, useLocation, useNavigate, useOutletContext, useParams } from 'react-router';
 import {
   ActivityFeed,
@@ -64,6 +86,7 @@ import {
   type TreeNode,
 } from '@connorhoehn/ui-components';
 import { useDocumentShare, documentShareUrl } from '../../../hooks/useDocumentShare';
+import { useDocumentsDomainOptional } from '../../../providers/DocumentsDomainProvider';
 import type { DocumentInfo, PresenceInfo } from '../DocumentListPage';
 import type { ActivityEvent } from '../../../hooks/useActivityBus';
 
@@ -97,46 +120,142 @@ function selectedDocumentId(pathname: string, params: { documentId?: string }): 
   return m && m[1] !== 'inbox' ? decodeURIComponent(m[1]!) : null;
 }
 
-/** Documents as a tree: one folder per type, documents as leaves, most recent first. */
+/** Sibling order: `position` first, then most recently touched. */
+function byPosition(a: DocumentInfo, b: DocumentInfo): number {
+  const pa = a.position ?? Number.POSITIVE_INFINITY;
+  const pb = b.position ?? Number.POSITIVE_INFINITY;
+  if (pa !== pb) return pa - pb;
+  return b.updatedAt.localeCompare(a.updatedAt);
+}
+
+/** The type folder id a document belongs under. */
+function folderOf(doc: DocumentInfo): string {
+  const key = doc.type?.trim() ?? '';
+  return key ? typeId(key) : UNTYPED;
+}
+
+/**
+ * Documents as a tree: one virtual folder per type; under it, documents
+ * nested by `parentId` and ordered by `position`.
+ *
+ * A `parentId` naming a document that is not in the list (deleted, or not
+ * loaded) is treated as a root of its own type rather than dropped: the
+ * document still exists and the person still needs to find it. Cycles cannot
+ * be written (the server refuses self-parenting) but a stale pair could
+ * arrive; `seen` stops a cycle from recursing forever.
+ */
 export function documentTreeNodes(
   documents: readonly DocumentInfo[],
   presence: Readonly<Record<string, PresenceInfo[]>>,
+  status: Readonly<Record<string, 'pending' | 'moved'>> = {},
 ): TreeNode[] {
-  const byType = new Map<string, DocumentInfo[]>();
+  const byId = new Map(documents.map((d) => [d.id, d]));
+  const children = new Map<string, DocumentInfo[]>();
+  const rootsByFolder = new Map<string, DocumentInfo[]>();
   for (const doc of documents) {
-    const key = doc.type?.trim() ? doc.type.trim() : '';
-    const list = byType.get(key) ?? [];
-    list.push(doc);
-    byType.set(key, list);
+    const parent = doc.parentId && byId.has(doc.parentId) ? doc.parentId : null;
+    if (parent) {
+      const list = children.get(parent) ?? [];
+      list.push(doc);
+      children.set(parent, list);
+    } else {
+      const folder = folderOf(doc);
+      const list = rootsByFolder.get(folder) ?? [];
+      list.push(doc);
+      rootsByFolder.set(folder, list);
+    }
   }
-  const types = [...byType.keys()].sort((a, b) => {
-    if (a === '') return 1; // Untyped last
-    if (b === '') return -1;
+  // A folder's count is every document of that type, nested or not.
+  const countByFolder = new Map<string, number>();
+  for (const doc of documents) countByFolder.set(folderOf(doc), (countByFolder.get(folderOf(doc)) ?? 0) + 1);
+
+  const folders = [...countByFolder.keys()].sort((a, b) => {
+    if (a === UNTYPED) return 1;
+    if (b === UNTYPED) return -1;
     return a.localeCompare(b);
   });
+
   const nodes: TreeNode[] = [];
-  for (const type of types) {
-    const docs = (byType.get(type) ?? []).slice().sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-    const id = type === '' ? UNTYPED : typeId(type);
+  const seen = new Set<string>();
+  const leaf = (doc: DocumentInfo, parentId: string): TreeNode => {
+    const here = presence[doc.id]?.length ?? 0;
+    return {
+      id: doc.id,
+      parentId,
+      title: doc.title || 'Untitled',
+      ...(here > 0 ? { badge: <Chip size="xs" tone="info">{here} here</Chip> } : {}),
+      ...(status[doc.id] ? { status: status[doc.id] } : {}),
+    };
+  };
+  const walk = (doc: DocumentInfo, parentId: string) => {
+    if (seen.has(doc.id)) return;
+    seen.add(doc.id);
+    nodes.push(leaf(doc, parentId));
+    for (const child of (children.get(doc.id) ?? []).slice().sort(byPosition)) walk(child, doc.id);
+  };
+  for (const folder of folders) {
     nodes.push({
-      id,
+      id: folder,
       parentId: null,
       isDir: true,
-      title: type === '' ? 'Untyped' : type,
-      badge: <Chip size="xs" mono tone="neutral">{docs.length}</Chip>,
+      title: folder === UNTYPED ? 'Untyped' : folder.slice('type:'.length),
+      badge: <Chip size="xs" mono tone="neutral">{countByFolder.get(folder) ?? 0}</Chip>,
     });
-    for (const doc of docs) {
-      const here = presence[doc.id]?.length ?? 0;
-      nodes.push({
-        id: doc.id,
-        parentId: id,
-        title: doc.title || 'Untitled',
-        ...(here > 0 ? { badge: <Chip size="xs" tone="info">{here} here</Chip> } : {}),
-      });
-    }
+    for (const doc of (rootsByFolder.get(folder) ?? []).slice().sort(byPosition)) walk(doc, folder);
   }
   return nodes;
 }
+
+/** What a drop writes. Exported so the arithmetic is testable without a tree. */
+export interface DocumentMove {
+  parentId: string | null;
+  position: number;
+  /** Set when the drop re-types the document (landed on a type folder). */
+  type?: string;
+}
+
+/**
+ * Turns `TreeView.onReorder`'s (target parent, sibling index) into a record
+ * write, or `null` when there is nothing to write.
+ */
+export function planMove(
+  documents: readonly DocumentInfo[],
+  id: string,
+  targetParentId: string | null,
+  index: number,
+): DocumentMove | null {
+  const doc = documents.find((d) => d.id === id);
+  if (!doc || targetParentId === null) return null; // dropped between two type folders: not a place
+  if (targetParentId === id) return null;
+
+  if (targetParentId.startsWith('type:')) {
+    const type = targetParentId === UNTYPED ? '' : targetParentId.slice('type:'.length);
+    const move: DocumentMove = { parentId: null, position: index };
+    if (type !== (doc.type ?? '')) move.type = type;
+    // Already a root of this folder at this slot: nothing to write.
+    if (move.type === undefined && (doc.parentId ?? null) === null && doc.position === index) return null;
+    return move;
+  }
+
+  const parent = documents.find((d) => d.id === targetParentId);
+  if (!parent) return null;
+  // Under a document: it takes the parent's type, so a folder never shows a
+  // child of another type. Cannot land under one of its own descendants.
+  let cursor: DocumentInfo | undefined = parent;
+  while (cursor) {
+    if (cursor.id === id) return null;
+    cursor = cursor.parentId ? documents.find((d) => d.id === cursor!.parentId) : undefined;
+  }
+  const move: DocumentMove = { parentId: parent.id, position: index };
+  if ((parent.type ?? '') !== (doc.type ?? '')) move.type = parent.type ?? '';
+  if (move.type === undefined && doc.parentId === parent.id && doc.position === index) return null;
+  return move;
+}
+
+/** How long a move may wait for the server's broadcast before it is reverted. */
+const MOVE_TIMEOUT_MS = 10_000;
+/** How long a landed row stays tinted. */
+const MOVED_FLASH_MS = 1_600;
 
 function viewNodes(counts: DocumentExplorerCounts, total: number): TreeNode[] {
   const count = (n: number, tone: 'neutral' | 'warning') =>
@@ -220,7 +339,101 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents }
         ? VIEW_ALL
         : null;
 
-  const tree = useMemo(() => documentTreeNodes(documents, presence), [documents, presence]);
+  const [expanded, setExpanded] = useState<string[]>([]);
+  const toggleExpanded = useCallback((id: string, open: boolean) => {
+    setExpanded((prev) => (open ? (prev.includes(id) ? prev : [...prev, id]) : prev.filter((x) => x !== id)));
+  }, []);
+
+  // ---- Moves ---------------------------------------------------------------
+  const domain = useDocumentsDomainOptional();
+  const updateDocumentMeta = domain?.updateDocumentMeta;
+  /** id → the fields we told the server, drawn as if already true. */
+  const [pending, setPending] = useState<Record<string, DocumentMove>>({});
+  const [landed, setLanded] = useState<Record<string, true>>({});
+  const [moveFailure, setMoveFailure] = useState<string | null>(null);
+  const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+
+  // The server's broadcast settles a pending move: the record now carries what
+  // we drew, so the overlay comes off and the row flashes as landed.
+  useEffect(() => {
+    for (const [id, move] of Object.entries(pending)) {
+      const doc = documents.find((d) => d.id === id);
+      if (!doc) continue;
+      const settled =
+        (doc.parentId ?? null) === move.parentId &&
+        doc.position === move.position &&
+        (move.type === undefined || (doc.type ?? '') === move.type);
+      if (!settled) continue;
+      const t = timers.current.get(id);
+      if (t) clearTimeout(t);
+      timers.current.delete(id);
+      setPending((p) => {
+        const { [id]: _done, ...rest } = p;
+        return rest;
+      });
+      setLanded((l) => ({ ...l, [id]: true }));
+      setTimeout(() => setLanded((l) => {
+        const { [id]: _gone, ...rest } = l;
+        return rest;
+      }), MOVED_FLASH_MS);
+    }
+  }, [documents, pending]);
+
+  useEffect(() => () => timers.current.forEach((t) => clearTimeout(t)), []);
+
+  const handleReorder = useCallback((id: string, targetParentId: string | null, index: number) => {
+    if (!updateDocumentMeta) return;
+    const move = planMove(documents, id, targetParentId, index);
+    if (!move) return;
+    setMoveFailure(null);
+    setPending((p) => ({ ...p, [id]: move }));
+    // Where it went has to be on screen: open the parent it landed under.
+    if (move.parentId) toggleExpanded(move.parentId, true);
+    else if (targetParentId) toggleExpanded(targetParentId, true);
+    updateDocumentMeta(id, { parentId: move.parentId, position: move.position, ...(move.type !== undefined ? { type: move.type } : {}) });
+    // No broadcast inside the window: the record did not change, so the row
+    // goes back where the record says, and the rail says why.
+    const t = setTimeout(() => {
+      timers.current.delete(id);
+      setPending((p) => {
+        if (!p[id]) return p;
+        const { [id]: _gone, ...rest } = p;
+        const title = documents.find((d) => d.id === id)?.title || 'Untitled document';
+        setMoveFailure(`"${title}" could not be moved — the server did not confirm the change.`);
+        return rest;
+      });
+    }, MOVE_TIMEOUT_MS);
+    timers.current.set(id, t);
+  }, [documents, updateDocumentMeta, toggleExpanded]);
+
+  // The list as drawn: pending moves applied over the records.
+  const drawn = useMemo(() => {
+    if (Object.keys(pending).length === 0) return documents;
+    return documents.map((d) => {
+      const move = pending[d.id];
+      return move ? { ...d, parentId: move.parentId, position: move.position, ...(move.type !== undefined ? { type: move.type } : {}) } : d;
+    });
+  }, [documents, pending]);
+  const status = useMemo(() => {
+    const out: Record<string, 'pending' | 'moved'> = {};
+    for (const id of Object.keys(landed)) out[id] = 'moved';
+    for (const id of Object.keys(pending)) out[id] = 'pending';
+    return out;
+  }, [pending, landed]);
+
+  const tree = useMemo(() => documentTreeNodes(drawn, presence, status), [drawn, presence, status]);
+
+  // Expansion is the explorer's, not the tree's: a move INTO a parent must
+  // open that parent, or the row lands somewhere the person cannot see — it
+  // simply vanishes from under the pointer (measured: the moved row left the
+  // DOM because its new parent was collapsed). The first folder starts open so
+  // the rail is a list of documents rather than a list of closed folders.
+  const seededExpansion = useRef(false);
+  useEffect(() => {
+    if (seededExpansion.current || tree.length === 0) return;
+    seededExpansion.current = true;
+    setExpanded([tree[0]!.id]);
+  }, [tree]);
   const views = useMemo(() => viewNodes(counts, documents.length), [counts, documents.length]);
   const titles = useMemo(
     () => Object.fromEntries(documents.map((d) => [d.id, d.title])) as Record<string, string>,
@@ -304,6 +517,13 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents }
           </Banner>
         </div>
       ) : null}
+      {moveFailure ? (
+        <div className="px-3.5 pt-3">
+          <Banner variant="error" data-testid="explorer-move-failure" onDismiss={() => setMoveFailure(null)}>
+            {moveFailure}
+          </Banner>
+        </div>
+      ) : null}
       <RailSection title="Views">
         <TreeView nodes={views} selectedId={activeView} onSelect={openView} data-testid="explorer-views" />
       </RailSection>
@@ -315,10 +535,10 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents }
             nodes={tree}
             selectedId={documentId}
             onSelect={openDocument}
-            // The first folder open on arrival, so the rail is a list of
-            // documents and not a list of closed folders.
-            defaultExpanded={tree[0] ? [tree[0].id] : []}
+            expanded={expanded}
+            onToggle={toggleExpanded}
             renderTrailing={rowMenu}
+            {...(updateDocumentMeta ? { onReorder: handleReorder } : {})}
             data-testid="explorer-documents"
           />
         )}

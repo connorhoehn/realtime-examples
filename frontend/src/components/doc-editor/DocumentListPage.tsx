@@ -109,6 +109,14 @@ export interface DocumentInfo {
   icon: string;
   description?: string;
   activeCallSessionId?: string;
+  /**
+   * The document this one sits under in the explorer, or null for a root.
+   * Absent on a record the store wrote before the tree existed — treated as a
+   * root. See `DocumentExplorer`.
+   */
+  parentId?: string | null;
+  /** Order among siblings. Lower first; ties fall back to `updatedAt`. */
+  position?: number;
 }
 
 export interface PresenceInfo {

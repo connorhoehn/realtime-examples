@@ -1,7 +1,7 @@
 // The two derivations the explorer's rail and aside are built from. The frame
 // itself is ui-components' `ExplorerLayout` and is tested there.
 import { describe, expect, it } from 'vitest';
-import { activityForDocument, documentTreeNodes } from '../DocumentExplorer';
+import { activityForDocument, documentTreeNodes, planMove } from '../DocumentExplorer';
 import type { DocumentInfo } from '../../DocumentListPage';
 import type { ActivityEvent } from '../../../../hooks/useActivityBus';
 
@@ -68,5 +68,60 @@ describe('activityForDocument', () => {
     expect(items[0]!.subject).toBe('Q3 plan');
     expect(items[1]!.subject).toBe('a document');
     expect(items[0]!.actor).toBe('Ana');
+  });
+});
+
+describe('documentTreeNodes — nesting', () => {
+  it('nests by parentId under the type folder, ordered by position, and treats an unknown parent as a root', () => {
+    const nodes = documentTreeNodes(
+      [
+        doc({ id: 'root', title: 'Root', type: 'T', position: 0 }),
+        doc({ id: 'c2', title: 'Child two', type: 'T', parentId: 'root', position: 2 }),
+        doc({ id: 'c1', title: 'Child one', type: 'T', parentId: 'root', position: 1 }),
+        doc({ id: 'orphan', title: 'Orphan', type: 'T', parentId: 'gone', position: 5 }),
+      ],
+      {},
+    );
+    expect(nodes.map((n) => `${n.id}<${n.parentId}`)).toEqual([
+      'type:T<null', 'root<type:T', 'c1<root', 'c2<root', 'orphan<type:T',
+    ]);
+    // The folder counts every document of the type, nested or not.
+    expect(nodes[0]!.badge).toBeTruthy();
+  });
+
+  it('carries a row status through', () => {
+    const nodes = documentTreeNodes([doc({ id: 'a' })], {}, { a: 'pending' });
+    expect(nodes.find((n) => n.id === 'a')?.status).toBe('pending');
+  });
+});
+
+describe('planMove', () => {
+  const docs = [
+    doc({ id: 'a', type: 'Bug Report', position: 0 }),
+    doc({ id: 'b', type: 'Bug Report', position: 1 }),
+    doc({ id: 'b1', type: 'Bug Report', parentId: 'b', position: 0 }),
+    doc({ id: 'm', type: 'Meeting Notes', position: 0 }),
+  ];
+
+  it('nests under a document, taking its type', () => {
+    expect(planMove(docs, 'm', 'b', 0)).toEqual({ parentId: 'b', position: 0, type: 'Bug Report' });
+    // Same type: no re-type written.
+    expect(planMove(docs, 'a', 'b', 1)).toEqual({ parentId: 'b', position: 1 });
+  });
+
+  it('re-types onto a type folder and makes the document a root there', () => {
+    expect(planMove(docs, 'b1', 'type:Meeting Notes', 0)).toEqual({ parentId: null, position: 0, type: 'Meeting Notes' });
+    expect(planMove(docs, 'a', 'type:__untyped', 0)).toEqual({ parentId: null, position: 0, type: '' });
+  });
+
+  it('writes nothing for a drop that changes nothing, or that cannot be a place', () => {
+    expect(planMove(docs, 'a', 'type:Bug Report', 0)).toBeNull(); // already there
+    expect(planMove(docs, 'b1', 'b', 0)).toBeNull();               // already there
+    expect(planMove(docs, 'a', null, 0)).toBeNull();               // between folders
+    expect(planMove(docs, 'b', 'b', 0)).toBeNull();                // onto itself
+  });
+
+  it('refuses to land under its own descendant', () => {
+    expect(planMove(docs, 'b', 'b1', 0)).toBeNull();
   });
 });

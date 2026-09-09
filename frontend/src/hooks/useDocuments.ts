@@ -31,7 +31,10 @@ export interface DocumentInfo {
    * and is the same answer on every node — unlike `icon`, which lives in the
    * server's per-process wire sidecar.
    */
-  channel?: string;
+  channel?: string;  /** Explorer tree: the parent document, or null for a root. See DocumentExplorer. */
+  parentId?: string | null;
+  /** Order among siblings under the same parent. */
+  position?: number;
 }
 
 export interface DocumentPresenceUser {

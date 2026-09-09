@@ -29,6 +29,8 @@ export interface DocumentsDomainValue {
    * is the reason to open it before finishing the message you were typing.
    */
   presence: ReturnType<typeof useDocuments>['presence'];
+  /** Rename, re-type, or MOVE a document — the explorer's drag lands here. */
+  updateDocumentMeta: ReturnType<typeof useDocuments>['updateDocumentMeta'];
 }
 
 const DocumentsDomainContext = createContext<DocumentsDomainValue | null>(null);
@@ -55,7 +57,7 @@ export function DocumentsDomainProvider({ children }: { children: ReactNode }) {
 
   const navigate = useNavigate();
 
-  const { documents, createDocument, presence } = useDocuments({
+  const { documents, createDocument, presence, updateDocumentMeta } = useDocuments({
     sendMessage,
     onMessage,
     connectionState,
@@ -93,7 +95,7 @@ export function DocumentsDomainProvider({ children }: { children: ReactNode }) {
   });
 
   return (
-    <DocumentsDomainContext.Provider value={{ documents, createDocument, presence }}>
+    <DocumentsDomainContext.Provider value={{ documents, createDocument, presence, updateDocumentMeta }}>
       {/* Applies "Page" from the New Document modal to the new document's
           CRDT. Mounted here — above both New Document modals and above the
           routed pages — because it must survive the navigation that usually
