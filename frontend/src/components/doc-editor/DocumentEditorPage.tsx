@@ -2128,6 +2128,7 @@ export default function DocumentEditorPage({
 
         {isCanvas && !isDiagramDoc && ydoc && (
           <CanvasDocumentPane
+              compact={embedded}
             ydoc={ydoc}
             // The RAW provider, not `editorProvider`: the section cursor gate
             // drops caret writes that carry no sectionId, and a canvas has no
@@ -2294,6 +2295,7 @@ export default function DocumentEditorPage({
         {!isCanvas && ydoc && mode === 'editor' && canvasEditable && (
           <div className="mb-3">
             <CanvasDocumentPane
+              compact={embedded}
               ydoc={ydoc}
               provider={provider}
               user={{ name: displayName, color }}
