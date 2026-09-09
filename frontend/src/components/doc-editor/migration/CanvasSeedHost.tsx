@@ -97,7 +97,9 @@ function CanvasSeeder({ seed, schema, type }: CanvasSeederProps) {
     // A type with no fields has no body to contribute; treating it as "wants a
     // body" would hold the seed open waiting for a schema in order to write an
     // empty document.
-    const wantsBody = !!seed.model || (!!type && type.fields.length > 0);
+    // A bodyless seed (the pipeline transform) wants the canvas metadata only;
+    // something else is about to write the body over CRDT.
+    const wantsBody = !seed.bodyless && (!!seed.model || (!!type && type.fields.length > 0));
 
     // Idempotent: a reconnect that re-fires `synced`, or a second host, must
     // not write twice. (The writes are last-write-wins anyway, but not writing
@@ -153,7 +155,7 @@ function CanvasSeeder({ seed, schema, type }: CanvasSeederProps) {
     });
 
     completeCanvasSeed(doc.id);
-  }, [synced, ydoc, doc, shape, schema, type, seed.model, materialize]);
+  }, [synced, ydoc, doc, shape, schema, type, seed.model, seed.bodyless, materialize]);
 
   // A document that never syncs must not pin this component (and its WebSocket
   // subscription) open for the rest of the session. Dropping it means the

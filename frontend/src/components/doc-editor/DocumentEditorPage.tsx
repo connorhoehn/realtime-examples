@@ -1622,7 +1622,7 @@ export default function DocumentEditorPage({
             icon: t.icon,
             documentTypeId: t.id,
             shape: 'page',
-            skipSeed: true,
+            bodyless: true,
             onCreated: (created) => {
               void transformer
                 .transformRun({ documentId: created.id, sourceDocumentId: documentId, target: t, requestedByName: displayName })

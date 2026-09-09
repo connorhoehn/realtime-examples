@@ -78,8 +78,8 @@ export interface CreateDocumentMeta {
   shape?: DocumentShape;
   /** A ready-made body for a `page` — the transform flow's output. */
   seedModel?: DocModel;
-  /** Leave a `page` EMPTY (no type kick-start): something else — a pipeline run — is about to write it. */
-  skipSeed?: boolean;
+  /** Open the `page` as a canvas with an EMPTY body (no type kick-start): a pipeline run is about to write it. */
+  bodyless?: boolean;
   /** Called once with the created document, when the gateway reports it. */
   onCreated?: (doc: DocumentInfo) => void;
   /**
@@ -169,7 +169,7 @@ export function useDocuments(options: UseDocumentsOptions): UseDocumentsReturn {
    * and the New Document modal only lets one create be in flight at a time.
    */
   const pendingPageTitlesRef = useRef<
-    Array<{ title: string; shape: 'page' | 'diagram'; documentTypeId?: string; seedModel?: DocModel; skipSeed?: boolean }>
+    Array<{ title: string; shape: 'page' | 'diagram'; documentTypeId?: string; seedModel?: DocModel; bodyless?: boolean }>
   >([]);
   /**
    * Titles this tab asked to create, ANY shape.
@@ -228,7 +228,7 @@ export function useDocuments(options: UseDocumentsOptions): UseDocumentsReturn {
           const idx = pendingPageTitlesRef.current.findIndex((p) => p.title === doc.title);
           if (idx !== -1) {
             const [pending] = pendingPageTitlesRef.current.splice(idx, 1);
-            if (!pending!.skipSeed) enqueueCanvasSeed(doc, pending!.shape, pending!.documentTypeId, pending!.seedModel);
+            enqueueCanvasSeed(doc, pending!.shape, pending!.documentTypeId, pending!.seedModel, pending!.bodyless);
           }
           // Then hand it to whoever asked to be told. AFTER the seed is queued,
           // so a canvas document is already on its way to having a
@@ -331,7 +331,7 @@ export function useDocuments(options: UseDocumentsOptions): UseDocumentsReturn {
   // ---- Actions --------------------------------------------------------------
 
   const createDocument = useCallback((meta: CreateDocumentMeta) => {
-    const { shape, seedModel: _seedModel, skipSeed, onCreated, ...wire } = meta;
+    const { shape, seedModel: _seedModel, bodyless, onCreated, ...wire } = meta;
     const title = wire.title.trim();
     if (onCreated) pendingCreatedCallbacksRef.current.push({ title, cb: onCreated });
     // Stripped rather than forwarded: the shape is not document metadata and
@@ -348,7 +348,7 @@ export function useDocuments(options: UseDocumentsOptions): UseDocumentsReturn {
         shape,
         ...(shape === 'page' && meta.documentTypeId ? { documentTypeId: meta.documentTypeId } : {}),
         ...(shape === 'page' && meta.seedModel ? { seedModel: meta.seedModel } : {}),
-        ...(skipSeed ? { skipSeed: true } : {}),
+        ...(bodyless ? { bodyless: true } : {}),
       });
     }
     pendingOpenTitlesRef.current.push(title);

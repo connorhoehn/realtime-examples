@@ -63,6 +63,13 @@ export interface CanvasSeed {
    * still names the row.
    */
   model?: DocModel;
+  /**
+   * Mark the page a canvas and write NO body — not the type's field list, not
+   * a model. Set by the pipeline transform: a `document-transform` run is
+   * about to write the body as a collaborator, and a kick-start laid down
+   * here would be exactly the second write path that flow exists to avoid.
+   */
+  bodyless?: boolean;
 }
 
 /** Marks a freshly created document as one the user asked to be a canvas. */
@@ -71,9 +78,10 @@ export function enqueueCanvasSeed(
   shape: SeedShape = 'page',
   documentTypeId?: string,
   model?: DocModel,
+  bodyless = false,
 ): void {
   if (queue.some((s) => s.doc.id === doc.id)) return;
-  queue = [...queue, { doc, shape, ...(documentTypeId ? { documentTypeId } : {}), ...(model ? { model } : {}) }];
+  queue = [...queue, { doc, shape, ...(documentTypeId ? { documentTypeId } : {}), ...(model ? { model } : {}), ...(bodyless ? { bodyless: true } : {}) }];
   emit();
 }
 
