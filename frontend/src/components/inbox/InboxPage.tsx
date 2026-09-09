@@ -61,7 +61,7 @@
 //   whose answer is one of two named states.
 
 import { useCallback, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router';
+import { useNavigate, useSearchParams } from 'react-router';
 import {
   Avatar,
   Banner,
@@ -536,7 +536,15 @@ function EmptyLane({
 
 export default function InboxPage(props: InboxPageProps) {
   const navigate = useNavigate();
-  const [lane, setLane] = useState<Lane>('all');
+  // `?lane=decisions` opens on a lane — the explorer's "Notices" row lands
+  // here. Anything else, or nothing, is the whole inbox.
+  const [searchParams] = useSearchParams();
+  const requestedLane = searchParams.get('lane');
+  const [lane, setLane] = useState<Lane>(
+    requestedLane === 'decisions' || requestedLane === 'tasks' || requestedLane === 'mentions'
+      ? requestedLane
+      : 'all',
+  );
 
   const inbox = useInboxItems({
     idToken: props.idToken,

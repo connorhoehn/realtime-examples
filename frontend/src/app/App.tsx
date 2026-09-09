@@ -21,6 +21,8 @@ import { ChatBridge } from '../contexts/ChatContext';
 import { GatewayBridgeProvider } from '../contexts/GatewayBridgeContext';
 import { NotificationsProvider } from '../contexts/NotificationsContext';
 import { useDocumentsDomain } from '../providers/DocumentsDomainProvider';
+import { useInboxItems } from '../hooks/useInboxItems';
+import { DocumentExplorer } from '../components/doc-editor/explorer/DocumentExplorer';
 import { LVSProvider } from '@connorhoehn/lvs-react';
 import { ToastProvider } from '../components/shared/ToastProvider';
 import { ThemeProvider } from '../contexts/ThemeContext';
@@ -590,42 +592,54 @@ function GatewayDemo({
                   activityIsLive={activityBus.isLive}
                 />
               } />
-              <Route path="/documents" element={
-                <DocumentListRoute
-                  sendMessage={loggedSendMessage}
-                  onMessage={onMessage}
-                  connectionState={connectionState}
+              {/* Every document route lives inside the explorer frame — the
+                  rail (tree + counted Views) stays put while the pane shows
+                  the list, the inbox or an editor. See DocumentExplorer. */}
+              <Route element={
+                <DocumentExplorerRoute
+                  idToken={auth.idToken}
+                  userId={clientId ?? 'anonymous'}
+                  displayName={displayName}
+                  activityEvents={activityBus.events}
                 />
-              } />
-              {/* Declared before `/documents/:documentId` for readability only
-                  — the router ranks a static segment above a dynamic one
-                  regardless of order, so `inbox` can never be read as a
-                  document id. */}
-              <Route path="/documents/inbox" element={
-                <ErrorBoundary name="Inbox">
-                  <InboxRoute
-                    idToken={auth.idToken}
-                    userId={clientId ?? 'anonymous'}
-                    displayName={displayName}
-                    activityEvents={activityBus.events}
+              }>
+                <Route path="/documents" element={
+                  <DocumentListRoute
                     sendMessage={loggedSendMessage}
                     onMessage={onMessage}
                     connectionState={connectionState}
                   />
-                </ErrorBoundary>
-              } />
-              <Route path="/documents/:documentId" element={
-                <ErrorBoundary name="DocumentEditor">
-                  <DocumentEditorRoute
-                    ws={wsReturn}
-                    userId={clientId ?? 'anonymous'}
-                    displayName={displayName}
-                    onMessage={onMessage}
-                    activityPublish={activityBus.publish}
-                    activityEvents={activityBus.events}
-                  />
-                </ErrorBoundary>
-              } />
+                } />
+                {/* Declared before `/documents/:documentId` for readability only
+                    — the router ranks a static segment above a dynamic one
+                    regardless of order, so `inbox` can never be read as a
+                    document id. */}
+                <Route path="/documents/inbox" element={
+                  <ErrorBoundary name="Inbox">
+                    <InboxRoute
+                      idToken={auth.idToken}
+                      userId={clientId ?? 'anonymous'}
+                      displayName={displayName}
+                      activityEvents={activityBus.events}
+                      sendMessage={loggedSendMessage}
+                      onMessage={onMessage}
+                      connectionState={connectionState}
+                    />
+                  </ErrorBoundary>
+                } />
+                <Route path="/documents/:documentId" element={
+                  <ErrorBoundary name="DocumentEditor">
+                    <DocumentEditorRoute
+                      ws={wsReturn}
+                      userId={clientId ?? 'anonymous'}
+                      displayName={displayName}
+                      onMessage={onMessage}
+                      activityPublish={activityBus.publish}
+                      activityEvents={activityBus.events}
+                    />
+                  </ErrorBoundary>
+                } />
+              </Route>
               <Route path="/document-types" element={
                 <ErrorBoundary name="DocumentTypes">
                   <DocumentTypesRoute idToken={auth.idToken} />
@@ -948,6 +962,42 @@ function SocialRoute(props: {
       activeRoomId={activeRoomId}
       activityEvents={props.activityEvents}
       onMessage={props.onMessage}
+    />
+  );
+}
+
+/**
+ * The frame around every document route.
+ *
+ * Documents and presence come from the domain provider `AppLayout` already
+ * mounts, so the rail needs no socket props of its own. The inbox counts are
+ * the same query the inbox page runs (`useInboxItems`), so the badge on the
+ * rail and the lanes on the page can never disagree.
+ */
+function DocumentExplorerRoute(props: {
+  idToken: string | null;
+  userId: string;
+  displayName: string;
+  activityEvents: import('../hooks/useActivityBus').ActivityEvent[];
+}) {
+  const { documents, presence } = useDocumentsDomain();
+  const documentTitles = useMemo(
+    () => Object.fromEntries(documents.map((d) => [d.id, d.title])) as Record<string, string>,
+    [documents],
+  );
+  const inbox = useInboxItems({
+    idToken: props.idToken,
+    userId: props.userId,
+    displayName: props.displayName,
+    activityEvents: props.activityEvents,
+    documentTitles,
+  });
+  return (
+    <DocumentExplorer
+      documents={documents}
+      presence={presence}
+      counts={{ inbox: inbox.counts.total, notices: inbox.counts.decisions }}
+      activityEvents={props.activityEvents}
     />
   );
 }
