@@ -1,7 +1,7 @@
 // The kinds that can open beside a conversation, and where the graph one
 // gets its data.
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { buildAppSidePanelRenderers, dmPathFor, graphPanelUrl, loadGraphPanel } from '../sidePanels';
+import { buildAppSidePanelRenderers, dmPathFor, graphPanelUrl, loadGraphPanel, runPanelFullPagePath } from '../sidePanels';
 
 vi.mock('../../components/social/ChatSideDocument', () => ({
   ChatSideDocument: () => null,
@@ -10,10 +10,16 @@ vi.mock('../../components/social/ChatSideDocument', () => ({
 afterEach(() => vi.restoreAllMocks());
 
 describe('app side-panel renderers', () => {
-  it('render the document and the graph kinds', () => {
+  it('render the document, the graph and the run kinds', () => {
     const renderers = buildAppSidePanelRenderers({ apiBaseUrl: 'http://api.test', idToken: 'tok', navigate: () => {} });
-    expect(Object.keys(renderers).sort()).toEqual(['document', 'graph']);
+    expect(Object.keys(renderers).sort()).toEqual(['document', 'graph', 'run']);
     expect(typeof renderers.graph).toBe('function');
+    expect(typeof renderers.run).toBe('function');
+  });
+
+  it('send a run panel full-page to the pipeline run route', () => {
+    expect(runPanelFullPagePath({ kind: 'run', id: 'call-transcription:run 9' })).toBe('/pipelines/call-transcription/runs/run%209');
+    expect(runPanelFullPagePath({ kind: 'run', id: 'broken' })).toBeNull();
   });
 
   it('build the graph load URL from the panel id, percent-encoded, with the bearer', async () => {

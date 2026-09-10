@@ -126,10 +126,12 @@ describe('buildActivityFeed', () => {
       conversationPath: (c) => `/social/chat/c/${c}`,
     });
     const href = Object.fromEntries([...feed.waiting, ...feed.days[0].items].map((i) => [i.id, i.href]));
-    expect(href['approval:r/1:approve']).toBe('/pipelines/p%201/runs/r%2F1');
+    // A run opens BESIDE the chat — the Activity feed with the run panel next
+    // to it when the event knows no conversation — never the pipeline page.
+    expect(href['approval:r/1:approve']).toBe('/social/chat?panel=run:p+1:r%2F1');
     expect(href['call:call-1']).toBe('/social/calls');
     expect(href['event:doc']).toBe('/documents/doc-1');
-    expect(href['run:r']).toBe('/pipelines/p/runs/r');
+    expect(href['run:r']).toBe('/social/chat?panel=run:p:r');
     expect(href['event:chat']).toBe('/social/chat/c/room:pipeline-live');
     expect(href['event:nowhere']).toBeUndefined();
   });
@@ -204,7 +206,7 @@ describe('pipeline runs are one row each', () => {
     });
     expect(feed.days[0].items).toHaveLength(1);
     expect(feed.days[0].items[0].title).toBe('Your Document agent edit run finished in 7s');
-    expect(feed.days[0].items[0].href).toBe('/pipelines/document-agent-edit/runs/r1');
+    expect(feed.days[0].items[0].href).toBe('/social/chat?panel=run:document-agent-edit:r1');
     expect(feed.days[0].items[0].title).not.toMatch(/ms/);
   });
 

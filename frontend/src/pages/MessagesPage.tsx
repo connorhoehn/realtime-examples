@@ -48,7 +48,9 @@ import {
 } from '@connorhoehn/ui-components/social';
 import { buildAppChatCommands } from '../chat/commands';
 import { useServerChatCommands, useServerCommandTriggers } from '../chat/commands/serverCommands';
-import { buildAppSidePanelRenderers } from '../chat/sidePanels';
+import { buildAppSidePanelRenderers, runPanelFullPagePath } from '../chat/sidePanels';
+import { conversationPath } from '../chat/conversationPath';
+import { parseRunPanelId, runPanelRef } from '../chat/runPanel';
 import { loadTypes } from '../hooks/useDocumentTypes';
 import { PLATFORM_API_URL } from '../utils/platformApi';
 import {
@@ -212,21 +214,9 @@ const GO_LIVE_TIMEOUT_MS = 20_000;
 /** How often the broadcaster re-asks whether their stream has come up yet. */
 const STREAM_POLL_MS = 5_000;
 
-/**
- * Where a conversation lives in the address bar. A DM is the people in it
- * (`/social/chat/dm/dev-bob`), a channel is its name (`/social/chat/c/general`);
- * neither is a percent-encoded internal id. A hashed large group has no
- * members to spell, so it keeps the raw channel under `/c/`.
- */
-export function conversationPath(channel: string, me: string): string {
-  const seg = (v: string) => encodeURIComponent(v).replace(/%3A/gi, ':');
-  const members = dmChannelMembers(channel);
-  if (members) {
-    const peers = members.filter((m) => m !== me);
-    if (peers.length > 0) return `/social/chat/dm/${peers.map(seg).join(',')}`;
-  }
-  return `/social/chat/c/${seg(channel)}`;
-}
+// Where a conversation lives in the address bar — lifted to src/chat so the
+// Activity feed and the document's chat panel spell it the same way.
+export { conversationPath };
 
 /** The chat's dock target id — where the call lands when it is this conversation's call. */
 const CHAT_DOCK_ID = 'chat-canvas';
@@ -246,9 +236,30 @@ const CHAT_DOCK_ID = 'chat-canvas';
 export function MessagesPage() {
   const identity = useIdentityContext();
   const navigate = useNavigate();
+  const [, setSearchParams] = useSearchParams();
+  // The command a run was asked with ("/doc"), from the server's own list —
+  // the run panel's instruction line reads back what the person typed.
+  const commandFor = useServerCommandTriggers();
+  // Functional updates, not a captured `searchParams`: the run panel opens a
+  // document or a result AFTER a fetch.
+  const openSidePanel = useCallback((panel: ChatSidePanelRef) => {
+    setSearchParams((prev) => sidePanelToSearch(panel, prev));
+  }, [setSearchParams]);
   const renderers = useMemo(
-    () => buildAppSidePanelRenderers({ apiBaseUrl: PLATFORM_API_URL, idToken: identity.idToken, navigate: (path) => navigate(path) }),
-    [identity.idToken, navigate],
+    () => buildAppSidePanelRenderers({
+      apiBaseUrl: PLATFORM_API_URL,
+      idToken: identity.idToken,
+      navigate: (path) => navigate(path),
+      me: identity.userId,
+      commandFor,
+      onOpenDocument: (documentId) => openSidePanel({ kind: 'document', id: documentId }),
+      onOpenResult: (result) => {
+        if (result.kind === 'panel') openSidePanel(result.panel);
+        else if (result.kind === 'document') openSidePanel({ kind: 'document', id: result.documentId });
+        else window.open(result.href, '_blank', 'noopener,noreferrer');
+      },
+    }),
+    [identity.idToken, identity.userId, navigate, commandFor, openSidePanel],
   );
   return (
     <ChatCommandProvider>
@@ -500,6 +511,12 @@ function MessagesPageBody() {
 
   // State → path. `replace`, so browsing conversations does not stack history
   // entries; the search (`?doc=`) travels along untouched.
+  // `?jump=<id>` once it has been honoured (see the jump effect below). It is
+  // stripped HERE, by the one effect that writes the path, rather than by a
+  // second `setSearchParams`: the router applies its location updates in a
+  // transition, so a render can see the new `activeChannel` with the OLD
+  // location, and this effect would put the stale search straight back.
+  const [consumedJump, setConsumedJump] = useState<string | null>(null);
   useEffect(() => {
     if (!activeChannel) return;
     const wanted = conversationPath(activeChannel, identity.userId);
@@ -508,10 +525,11 @@ function MessagesPageBody() {
     const search = new URLSearchParams(location.search);
     search.delete('dm');
     search.delete('channel');
+    if (consumedJump && search.get('jump') === consumedJump) search.delete('jump');
     const searchStr = search.toString() ? `?${search}` : '';
     if (location.pathname === wanted && location.search === searchStr) return;
     navigate({ pathname: wanted, search: searchStr }, { replace: true });
-  }, [activeChannel, identity.userId, location.pathname, location.search, navigate]);
+  }, [activeChannel, identity.userId, location.pathname, location.search, navigate, consumedJump]);
 
   // ── Opening a conversation from outside this page ────────────────────
   //
@@ -1186,6 +1204,27 @@ function MessagesPageBody() {
     });
   }, []);
 
+  // `?jump=<messageId>` — a link that lands ON a message. The Activity feed's
+  // run rows and the run panel's "Open chat" carry the card's id when they
+  // know it. Honoured once the message is in the transcript, then stripped
+  // so Back and a reload do not scroll again. With no `jump` but a run open
+  // beside the chat, the run's own card is the place to land — found by the
+  // run id its metadata carries.
+  const jumpedRef = useRef<string | null>(null);
+  useEffect(() => {
+    const wanted = searchParams.get('jump');
+    const runRef = !wanted && sidePanel?.kind === 'run' ? parseRunPanelId(sidePanel.id) : null;
+    const key = wanted ? `jump:${wanted}` : runRef ? `run:${runRef.runId}` : null;
+    if (!key || jumpedRef.current === key) return;
+    const target = wanted
+      ? (chat.messages.some((m) => m.id === wanted) ? wanted : null)
+      : chat.messages.find((m) => (m.metadata as Record<string, unknown> | undefined)?.runId === runRef!.runId)?.id ?? null;
+    if (!target) return;
+    jumpedRef.current = key;
+    jumpToMessage(target);
+    if (wanted) setConsumedJump(wanted);
+  }, [searchParams, sidePanel, chat.messages, jumpToMessage]);
+
   // Files are not a second store. Every attachment already rides the message
   // it arrived on, so the file list is a projection of the transcript —
   // newest first, which is the order people look for a file in.
@@ -1837,6 +1876,23 @@ function MessagesPageBody() {
     [people],
   );
 
+  // One side pane for every view of this page: a conversation and the
+  // Activity feed open the same thing beside themselves, from the same URL.
+  const sidePane = sidePanel ? (
+    <ChatSidePanel
+      panel={sidePanel}
+      onClose={closeSidePanel}
+      onOpenFullPage={
+        sidePanel.kind === 'document'
+          ? (p) => navigate(`/documents/${p.id}`)
+          : sidePanel.kind === 'run'
+            ? (p) => { const path = runPanelFullPagePath(p); if (path) navigate(path); }
+            : undefined
+      }
+      data-testid="chat-side-panel"
+    />
+  ) : null;
+
   return (
     // The app shell is min-height:100vh, so `h-full` here resolved to
     // "as tall as the content" — a long thread grew the document and walked
@@ -1903,6 +1959,17 @@ function MessagesPageBody() {
 
       <section className="flex min-w-0 flex-1 flex-col">
         {paneView === 'activity' ? (
+          // The same split a conversation gets: a run opened from the feed
+          // (`/social/chat?panel=run:…`, when the event knows no
+          // conversation) sits beside the feed rather than replacing it.
+          <SplitPane
+            data-testid="activity-split"
+            dividerLabel="Resize activity and panel"
+            ratio={splitRatio}
+            onRatioChange={onSplitChange}
+            minPrimaryPx={320}
+            minSecondaryPx={420}
+            primary={
           <ActivityView
             className="min-h-0 flex-1"
             waiting={activity.waiting}
@@ -1921,6 +1988,9 @@ function MessagesPageBody() {
             }}
             onDecide={decideWaiting}
             data-testid="activity-view"
+          />
+            }
+            secondary={sidePane}
           />
         ) : paneView === 'mentions' ? (
           <ChannelMentionsPanel
@@ -2170,9 +2240,12 @@ function MessagesPageBody() {
                     onDecideRun={decideRun}
                     onReviewRun={reviewRunDecision}
                     onOpenResult={openRunResult}
+                    // Beside the chat, not away from it: the condensed run
+                    // opens in the side pane; the full page is its footer's
+                    // "Open full run".
                     onOpenRun={(runId) => {
                       const run = agentRuns.find((r) => r.runId === runId);
-                      navigate(`/pipelines/${encodeURIComponent(run?.pipelineId ?? 'document-agent-edit')}/runs/${encodeURIComponent(runId)}`);
+                      openSidePanel(runPanelRef(run?.pipelineId ?? 'document-agent-edit', runId));
                     }}
                     // ChannelHeader already names the conversation; the panel's
                     // own "Chat (n)" heading would be the second title on the
@@ -2334,16 +2407,7 @@ function MessagesPageBody() {
               </WrappedConversationSurface>
               </>
                 }
-            secondary={
-              sidePanel ? (
-                <ChatSidePanel
-                  panel={sidePanel}
-                  onClose={closeSidePanel}
-                  onOpenFullPage={sidePanel.kind === 'document' ? (p) => navigate(`/documents/${p.id}`) : undefined}
-                  data-testid="chat-side-panel"
-                />
-              ) : null
-            }
+            secondary={sidePane}
           />
         ) : (
           <div

@@ -77,6 +77,8 @@ import {
 import { RichChatSurface } from '../social/RichChatSurface';
 import { approveRun, reviewRun, useAgentRunStatus, type AgentRunDecision, type AgentRunReviewDecision, type AgentRunSuggestion } from '../../hooks/useAgentRunStatus';
 import { docCommand } from '../../chat/commands';
+import { conversationPath } from '../../chat/conversationPath';
+import { runPanelHref } from '../../chat/runPanel';
 import { PLATFORM_API_URL } from '../../utils/platformApi';
 import { Panel } from '../ui/Panel';
 import { useChat } from '../../hooks/useChat';
@@ -449,9 +451,13 @@ function RoomChatThread({
         onDecideRun={decideRun}
         onReviewRun={reviewRunDecision}
         onOpenResult={openRunResult}
+        // There is no side pane here, so the run opens beside THIS
+        // conversation on the chat page — the condensed run next to the
+        // thread with its card scrolled into view; the full pipeline page
+        // is one click away from there.
         onOpenRun={(runId) => {
           const run = agentRuns.find((r) => r.runId === runId);
-          navigate(`/pipelines/${encodeURIComponent(run?.pipelineId ?? 'document-agent-edit')}/runs/${encodeURIComponent(runId)}`);
+          navigate(runPanelHref(run?.pipelineId ?? 'document-agent-edit', runId, { channel, conversationPath: (c) => conversationPath(c, userId ?? '') }));
         }}
         onLoadMore={handleLoadMore}
         hasMore={hasMore}

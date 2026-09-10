@@ -43,7 +43,7 @@ import { PLATFORM_API_URL } from '../utils/platformApi';
  * Step narration for pipelines the library's default table does not know yet.
  * Keyed by pipeline id, then step id — merged over realtime-modules' defaults.
  */
-const APP_PIPELINE_STEP_LABELS: Record<string, Record<string, string>> = {
+export const APP_PIPELINE_STEP_LABELS: Record<string, Record<string, string>> = {
   'live-captions': {
     arm: 'Turning captions on…',
     stream: 'Captioning the call…',

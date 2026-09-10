@@ -29,6 +29,7 @@ import type { ActivityEvent } from '../../hooks/useActivityBus';
 import type { PendingApproval } from '../pipelines/hooks/usePendingApprovals';
 import type { CallLogEntry } from '../../hooks/useCallLog';
 import { activityPhrase } from '../shared/activityText';
+import { runPanelHref } from '../../chat/runPanel';
 
 export type ActivityInboxKind = 'approval' | 'call' | 'run' | 'activity';
 
@@ -122,17 +123,26 @@ export function activityEventHref(
   if (documentId) return `/documents/${encodeURIComponent(documentId)}`;
   const runId = str(d.runId);
   const pipelineId = str(d.pipelineId);
-  if (runId && pipelineId) return `/pipelines/${encodeURIComponent(pipelineId)}/runs/${encodeURIComponent(runId)}`;
-  if (pipelineId) return `/pipelines/${encodeURIComponent(pipelineId)}`;
   const channel = str(d.channel) ?? str(d.roomChannel);
+  if (runId && pipelineId) return runHref(pipelineId, runId, channel, str(d.messageId), conversationPath);
+  if (pipelineId) return `/pipelines/${encodeURIComponent(pipelineId)}`;
   if (channel && conversationPath) return conversationPath(channel);
   return undefined;
 }
 
-const runHref = (pipelineId: string | undefined, runId: string) =>
-  pipelineId
-    ? `/pipelines/${encodeURIComponent(pipelineId)}/runs/${encodeURIComponent(runId)}`
-    : undefined;
+/**
+ * A run opens BESIDE the chat, not as the pipeline page: in its conversation
+ * with the card scrolled into view when the event knows them, beside the
+ * Activity feed when it does not. The full run page is one click away from
+ * the panel's footer.
+ */
+const runHref = (
+  pipelineId: string | undefined,
+  runId: string,
+  channel?: string,
+  messageId?: string,
+  conversationPath?: (channel: string) => string,
+) => (pipelineId ? runPanelHref(pipelineId, runId, { channel, messageId, conversationPath }) : undefined);
 
 // ---------------------------------------------------------------------------
 // Approvals — the rows with a decision on them
