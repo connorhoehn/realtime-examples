@@ -278,6 +278,17 @@ export function useEventStreamContext(): EventStreamValue {
 }
 
 /**
+ * The same context, or `null` outside a provider. For hooks that are useful
+ * with REST alone and merely BETTER with live events — a pending-approvals
+ * list rendered in a surface that is not wrapped in the pipelines providers
+ * (or a test that mounts a page bare) should degrade to the fetched snapshot,
+ * not throw.
+ */
+export function useEventStreamContextOptional(): EventStreamValue | null {
+  return useContext(EventStreamContext);
+}
+
+/**
  * Lifecycle-safe subscription. The `handler` ref is kept latest so callers
  * can use inline closures without re-subscribing on every render. Cleanup
  * removes the listener when the component unmounts or `type` changes.

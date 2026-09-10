@@ -11,7 +11,7 @@
 // here, so the richer client-side command — argument menus, a title the
 // command mints — is the one the composer offers.
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { ChatCommand } from '@connorhoehn/ui-components/social';
 import type { DocumentInfo } from '../../hooks/useDocuments';
 import { type ChatCommandDocsDomain, documentTitleFor, openDocumentId } from './deps';
@@ -150,7 +150,7 @@ export function useServerChatCommands({ apiBaseUrl, idToken, deps }: UseServerCh
     if (!idToken) { setRows([]); return; }
     const ctrl = new AbortController();
     fetchServerChatCommands(apiBaseUrl, idToken, ctrl.signal)
-      .then((list) => { if (!ctrl.signal.aborted) setRows(list); })
+      .then((list) => { if (!ctrl.signal.aborted) { setRows(list); publishRows(list); } })
       .catch(() => { if (!ctrl.signal.aborted) setRows([]); });
     return () => ctrl.abort();
   }, [apiBaseUrl, idToken]);
@@ -160,6 +160,38 @@ export function useServerChatCommands({ apiBaseUrl, idToken, deps }: UseServerCh
     () => serverChatCommands(rows, { apiBaseUrl, existing, documentsAvailable, documents: () => docsDomainRef.current?.documents ?? [] }),
     [rows, apiBaseUrl, existing, documentsAvailable],
   );
+}
+
+// ---------------------------------------------------------------------------
+// Which command starts which pipeline — the server's list, read back.
+//
+// `ChatCommand` (ui-components) has no pipelineId, and the app defines `/doc`
+// itself so the server's `/doc` row never becomes a command here at all. But
+// an approval row wants to read back what the person TYPED — "/doc delete the
+// second paragraph" — and the server's list is the one place that pairs a
+// trigger with its pipeline. The rows are kept as fetched, before any
+// filtering, in a tiny store any surface can subscribe to. One fetch, no
+// second list, and a row that lands later re-renders whoever asked.
+// ---------------------------------------------------------------------------
+
+let serverRows: readonly ServerChatCommandInfo[] = [];
+const rowListeners = new Set<() => void>();
+function publishRows(rows: readonly ServerChatCommandInfo[]): void {
+  serverRows = rows;
+  for (const l of rowListeners) l();
+}
+function subscribeRows(l: () => void): () => void {
+  rowListeners.add(l);
+  return () => { rowListeners.delete(l); };
+}
+
+/** `pipelineId → "/trigger"` from the last server list fetched by `useServerChatCommands`. */
+export function useServerCommandTriggers(): (pipelineId: string) => string | undefined {
+  const rows = useSyncExternalStore(subscribeRows, () => serverRows, () => serverRows);
+  return useMemo(() => {
+    const byPipeline = new Map(rows.map((r) => [r.pipelineId, r.trigger] as const));
+    return (pipelineId: string) => byPipeline.get(pipelineId);
+  }, [rows]);
 }
 
 export default useServerChatCommands;

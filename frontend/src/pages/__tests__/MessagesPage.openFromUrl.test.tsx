@@ -89,9 +89,15 @@ describe('opening from the URL', () => {
     await waitFor(() => expect(screen.getByTestId('dm-thread-header')).toHaveTextContent('Frank Davis'));
   });
 
-  it('opens nothing when neither param is present', () => {
+  // Nothing named in the URL opens no conversation — and the pane is not an
+  // empty column: it shows Activity, what is waiting on you across every
+  // channel, until you pick one. The refusal state (a `?dm=` that could not
+  // open) keeps its own words; see the tests for it above.
+  it('opens nothing when neither param is present, and shows Activity in the pane', () => {
     renderAt('/social/chat');
-    expect(screen.getByTestId('dm-empty-state')).toBeInTheDocument();
+    expect(screen.queryByTestId('dm-thread')).toBeNull();
+    expect(screen.getByTestId('activity-view')).toBeInTheDocument();
+    expect(screen.queryByTestId('dm-empty-state')).toBeNull();
   });
 
   // A channel opened from the URL has to be in the list, or it is selected and

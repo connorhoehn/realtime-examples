@@ -91,6 +91,13 @@ export interface AppChromeContext extends DockVideoContext {
   fullBleed: boolean;
   /** Drops the route container's 2rem side padding and its 1rem stack gap. */
   setFullBleed: (on: boolean) => void;
+  /**
+   * The signed-in person's activity stream — the same events the sidebar's
+   * Activity section and the documents pages' "Recent activity" rail read.
+   * On the outlet context so a routed page (the chat's Activity view) can
+   * show them without a second subscription or a second REST hydrate.
+   */
+  activityEvents: readonly import('../hooks/useActivityBus').ActivityEvent[];
 }
 
 /**
@@ -983,7 +990,7 @@ function AppLayoutInner({
             <ApiDegradedBanner health={apiHealth} />
             <ErrorBoundary name="RouteContent">
               <Suspense fallback={<div>Loading...</div>}>
-                <Outlet context={{ dockedVideoDocId, setDockedVideoDocId, sidebarOpen, setSidebarOpen, fullBleed, setFullBleed } satisfies AppChromeContext} />
+                <Outlet context={{ dockedVideoDocId, setDockedVideoDocId, sidebarOpen, setSidebarOpen, fullBleed, setFullBleed, activityEvents } satisfies AppChromeContext} />
               </Suspense>
             </ErrorBoundary>
           </div>

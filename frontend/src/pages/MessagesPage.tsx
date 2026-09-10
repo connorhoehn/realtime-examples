@@ -22,7 +22,7 @@
 // joins data sources.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
+import { useLocation, useNavigate, useOutletContext, useParams, useSearchParams } from 'react-router';
 import type { DragEvent } from 'react';
 import { VideoDockSlot } from '@connorhoehn/ui-components/doc-editor';
 import { CALL_DOCK_DRAG_TYPE } from '@connorhoehn/ui-components/video';
@@ -47,7 +47,7 @@ import {
   type ComposerCommand,
 } from '@connorhoehn/ui-components/social';
 import { buildAppChatCommands } from '../chat/commands';
-import { useServerChatCommands } from '../chat/commands/serverCommands';
+import { useServerChatCommands, useServerCommandTriggers } from '../chat/commands/serverCommands';
 import { buildAppSidePanelRenderers } from '../chat/sidePanels';
 import { loadTypes } from '../hooks/useDocumentTypes';
 import { PLATFORM_API_URL } from '../utils/platformApi';
@@ -55,7 +55,7 @@ import {
   ChatPanel, ConversationRail, QuoteBlock, type ConversationItem,
 } from '@connorhoehn/ui-components';
 import {
-  Banner, Button, GoLiveButton, HangoutPreJoinShell, InviteCandidateList, Modal,
+  Banner, Button, HangoutPreJoinShell, InviteCandidateList, Modal,
   ViewportFillRegion,
 } from '@connorhoehn/ui-components';
 import {
@@ -93,6 +93,12 @@ import { useConversations } from '../hooks/useConversations';
 import { useChat } from '../hooks/useChat';
 import { useCapabilities, usePins, useReactions } from '@connorhoehn/realtime-modules/client';
 import { RichChatSurface } from '../components/social/RichChatSurface';
+import { GoLiveHeaderControl } from '../components/social/GoLiveHeaderControl';
+import { ActivityView } from '../components/social/ActivityView';
+import { useActivityInbox } from '../hooks/useActivityInbox';
+import { usePipelinesDomainOptional } from '../providers/PipelinesDomainProvider';
+import type { AppChromeContext } from '../components/AppLayout';
+import type { ActivityEvent } from '../hooks/useActivityBus';
 import { ShareDocumentPicker } from '../components/conversation-docs/ShareDocumentPicker';
 import {
   composeDocumentShare,
@@ -109,36 +115,6 @@ import type { ConnectionState } from '../types/gateway';
  * waiting for its owner to post or dismiss it (ChatPanel's `localMessages`).
  */
 type LocalChatMessage = import('@connorhoehn/ui-components/social').LocalChatMessage;
-
-/**
- * The four `GoLiveButton` props this page needs, declared here until the pin
- * catches up.
- *
- * They exist in ui-components SOURCE and not in the released SHA the app
- * pins, and the previous shape of this problem — reading the component off a
- * namespace import so an older pin yielded `undefined` — was worse than the
- * problem: it cost the page a real import, a typed component, and any chance
- * of the compiler noticing a prop rename.
- *
- * Declaration merging is the honest version. Today it makes the call site
- * typecheck while the older runtime component simply ignores the extra props
- * (React does not pass unknown props anywhere; nothing renders, nothing
- * breaks). On the repin the identical members merge into the real interface —
- * TypeScript permits duplicate members of the same type — so this block goes
- * from load-bearing to inert without a flag day, and can then be deleted.
- *
- * It deliberately covers ONLY additive optional props. It is not a place to
- * describe a component the library does not have.
- */
-declare module '@connorhoehn/ui-components' {
-  interface GoLiveButtonProps {
-    streamReady?: boolean;
-    channelName?: string;
-    error?: string | null;
-    endHint?: string;
-    connection?: 'online' | 'unstable' | 'offline';
-  }
-}
 
 /**
  * How a named channel calls itself.
@@ -178,6 +154,9 @@ export function notificationsClearedByViewing(
     .filter((n) => !n.read && (n.type as string) === 'chat' && notificationChannel(n) === activeChannel)
     .map((n) => n.id);
 }
+
+/** A stable "no events" so the inbox memo does not re-run on every render. */
+const NO_ACTIVITY: readonly ActivityEvent[] = [];
 
 /** Gateway push on join carries this many messages (CHAT_JOIN_HISTORY_LIMIT). */
 const JOIN_HISTORY_LIMIT = 20;
@@ -858,7 +837,8 @@ function MessagesPageBody() {
    * nothing at all, and a channel tab showing every channel's mentions was
    * lying about its own scope either way.
    */
-  const [shelfView, setShelfView] = useState<'mentions' | null>(null);
+  const [shelfView, setShelfView] = useState<'activity' | 'mentions' | null>(null);
+
 
   // ── What this conversation actually offers ───────────────────────────
   // Two gates. The app DECLARES what it ships — documents drop out when it is
@@ -1077,7 +1057,7 @@ function MessagesPageBody() {
   //
   // `null` is NOT zero. The hook returns null for "could not measure" (LVS
   // has no tracker: 503, or an unknown channel: 404) and a number when
-  // somebody counted, and both the stage and GoLiveButton keep those apart —
+  // somebody counted, and both the stage and the Go live control keep those apart —
   // so this must never `?? 0` to satisfy a type. It is spread conditionally at
   // the render sites instead.
   const countedChannel =
@@ -1637,8 +1617,9 @@ function MessagesPageBody() {
   //    Covers a plain call too (a DM lobby carries no roomSlug), because the
   //    replacement is the same either way.
   //
-  // `label` is the one lever the resting state exposes; its hint line is the
-  // library's own text and its `endHint` renders only once live.
+  // `label` is the one lever the resting state exposes; the "starts a
+  // broadcast in #x" sentence is the control's tooltip, and `endHint` rides
+  // the End button once live.
   const activeRoom = useMemo(
     () => (hangoutForRooms?.hangoutRooms?.rooms ?? []).find(
       (r: { slug?: string }) => !!roomSlug && r.slug === roomSlug,
@@ -1775,6 +1756,64 @@ function MessagesPageBody() {
   // only ships a server plugin sees its trigger in the composer with no
   // client code.
   const serverCommands = useServerChatCommands({ apiBaseUrl: PLATFORM_API_URL, idToken: identity.idToken, deps: { existing: appCommands, documentsAvailable: hasDocuments } });
+
+  // ── Activity: what is waiting on you, and what happened around you ────────
+  //
+  // Across every channel, document and pipeline — the shelf's other
+  // destination, above Mentions because an approval blocking a run outranks
+  // being named in a thread. The events are the app's one activity stream,
+  // handed down on the layout's outlet context; outside the layout (a bare
+  // test mount) there is no context and the view simply has no events.
+  const chrome = useOutletContext<AppChromeContext | undefined>();
+  const activityEvents = chrome?.activityEvents ?? NO_ACTIVITY;
+  const pipelinesDomain = usePipelinesDomainOptional();
+  const pipelineIndex = pipelinesDomain?.pipelineIndex;
+  const nameFor = useCallback(
+    (userId: string) => peopleById.get(userId)?.displayName,
+    [peopleById],
+  );
+  // "Document agent edit", not "document-agent-edit": the index carries the
+  // human name when it has loaded; until then the id stands in.
+  const pipelineNameFor = useCallback(
+    (pipelineId: string) => pipelineIndex?.find((p) => p.id === pipelineId)?.name,
+    [pipelineIndex],
+  );
+  // The command a run was asked with ("/doc"), from the server's own list —
+  // so an approval row reads back what the person typed.
+  const commandFor = useServerCommandTriggers();
+  const pathForChannel = useCallback(
+    (channel: string) => conversationPath(channel, identity.userId),
+    [identity.userId],
+  );
+  const activity = useActivityInbox({
+    idToken: identity.idToken,
+    me: identity.userId,
+    activityEvents,
+    nameFor,
+    pipelineNameFor,
+    commandFor,
+    conversationPath: pathForChannel,
+  });
+  // The same call the run card in the thread makes; the approval row knows
+  // its own step, so nothing has to be looked up.
+  const decideWaiting = useCallback((approval: { runId: string; stepId: string }, decision: 'approve' | 'reject') => {
+    if (!identity.idToken) { toast('Not signed in.', { type: 'error' }); return; }
+    void approveRun(identity.idToken, { runId: approval.runId, stepId: approval.stepId, decision })
+      .then(() => activity.refresh())
+      .catch((err: unknown) => toast(err instanceof Error ? err.message : `Could not ${decision} the run`, { type: 'error' }));
+  }, [identity.idToken, toast, activity]);
+
+  // A URL that names a conversation opens that conversation. The shelf is a
+  // choice made on THIS page; a navigation — a link, a row's Open, the
+  // browser's back button — is a new question, and the answer is the address.
+  const { key: locationKey } = useLocation();
+  useEffect(() => {
+    setShelfView(null);
+  }, [locationKey]);
+  // Nothing open and nothing refused: Activity is what the pane shows, rather
+  // than "pick a conversation" over an empty column.
+  const paneView: 'activity' | 'mentions' | null =
+    shelfView ?? (!activeChannel && !linkRefusal ? 'activity' : null);
   useRegisterChatCommands(serverCommands);
 
   // A chat notification for some other thread means new activity — bump
@@ -1832,18 +1871,21 @@ function MessagesPageBody() {
         // "Show N more". Forty rooms on the rail is a list to read, not scan.
         maxVisible={8}
         shelf={[
+          // Badged with what is actually waiting — approvals for you, calls you
+          // missed and have not looked at — never with the size of the feed.
+          { id: 'activity', label: 'Activity', icon: '⚡', count: activity.unread },
           { id: 'mentions', label: 'Mentions', icon: '@', count: unreadMentionCount, urgent: true },
         ]}
         conversations={items}
         selected={
-          shelfView
-            ? { kind: 'shelf', id: shelfView }
+          paneView
+            ? { kind: 'shelf', id: paneView }
             : activeChannel
               ? { kind: 'conversation', channel: activeChannel }
               : null
         }
         onSelect={(sel) => {
-          if (sel.kind === 'shelf') setShelfView('mentions');
+          if (sel.kind === 'shelf') setShelfView(sel.id === 'activity' ? 'activity' : 'mentions');
           else handleSelect(sel.channel);
         }}
         onNewChat={() => setPickerOpen(true)}
@@ -1860,7 +1902,27 @@ function MessagesPageBody() {
       />
 
       <section className="flex min-w-0 flex-1 flex-col">
-        {shelfView === 'mentions' ? (
+        {paneView === 'activity' ? (
+          <ActivityView
+            className="min-h-0 flex-1"
+            waiting={activity.waiting}
+            days={activity.days}
+            older={activity.older}
+            loading={activity.loading}
+            error={activity.error}
+            onRefresh={activity.refresh}
+            // Every destination is a route, a conversation included: the
+            // open channel lives in the path, so landing on it is a navigate
+            // — and leaving the shelf, or the list would still show Activity
+            // selected over an open thread.
+            onOpen={(href) => {
+              setShelfView(null);
+              navigate(href);
+            }}
+            onDecide={decideWaiting}
+            data-testid="activity-view"
+          />
+        ) : paneView === 'mentions' ? (
           <ChannelMentionsPanel
             className="min-h-0 flex-1"
             mentions={mentions}
@@ -1882,74 +1944,6 @@ function MessagesPageBody() {
             minSecondaryPx={420}
             primary={
           <>
-                {/* Going live on purpose. Rooms only: a DM has exactly two
-                    parties, so there is no audience larger than the set of
-                    speakers to broadcast to.
-    
-                    Gated on `hangout` as well, and not merely because `goLive`
-                    would no-op without it: outside the hangout provider there is
-                    no way to start a call at all, so the control could only ever
-                    be a button that does nothing. */}
-                {GO_LIVE_ENABLED && roomSlug && hangout && (
-                  <div className="flex items-center gap-2 border-b border-border px-4 py-2">
-                    <GoLiveButton
-                      // ON AIR, not "a session object exists" — see `onAirHere`.
-                      // The two used to be the same boolean, which is how the pill
-                      // said "You are live" through the whole WHIP negotiation and
-                      // kept saying it after the call failed.
-                      live={onAirHere}
-                      starting={goingLive || (broadcastingHere && !onAirHere)}
-                      onGoLive={goLive}
-                      // The broadcaster is the one person for whom a measured 0 is
-                      // worth the discouragement: it is the difference between
-                      // "nobody came" and "the counter is broken". `null` here
-                      // means unmeasured and the button renders no figure — the
-                      // prop keeps the two apart, so it is passed as-is.
-                      viewerCount={viewerCount}
-                      // The difference between being on a call and being watched.
-                      // An LVS that publishes nothing leaves a perfectly healthy
-                      // call with no audience and no way to get one, and this is
-                      // the only surface where anybody would ever find out.
-                      streamReady={streamReady}
-                      // Whether the claim can still be true. `streamReady` latches
-                      // — it is derived from `watchable.channelArn`, which stops
-                      // being re-asked the moment it is truthy (see the poll
-                      // below) — so it catches a broadcast that never published
-                      // and is silent about one that stops halfway.
-                      //
-                      // Verified 2026-09-08 by taking the broadcaster's context
-                      // offline mid-broadcast: this pill read "You are live · 1
-                      // watching" for the full 30s, while the audience was already
-                      // being shown "The stream has stopped responding." The
-                      // broadcaster's own preview keeps playing from their own
-                      // camera, so nothing on their screen contradicted it.
-                      //
-                      // The gateway's connection state is the cheap honest signal
-                      // the page already holds. It is not proof the MEDIA stopped
-                      // — the WHIP transport is separate — but a broadcaster whose
-                      // socket is down cannot be confident of an audience, and
-                      // that doubt is the thing worth surfacing.
-                      connection={
-                        connectionState === 'connected' ? 'online'
-                          : connectionState === 'disconnected' ? 'offline'
-                            : 'unstable'
-                      }
-                      // Named, so the social cost of the press is concrete.
-                      channelName={`#${channelLabel(activeChannel)}`}
-                      // What the press will actually do — an audio-only room, and
-                      // the session it is about to replace. See `goLiveLabel`.
-                      label={goLiveLabel}
-                      error={goLiveError}
-                      // Stopping is not ours to offer: the broadcast IS the room
-                      // call, and this page has no handle on it — HangoutDomain
-                      // exposes joins and no way to leave. So the control says
-                      // where the real stop is instead of rendering a dead End
-                      // button beside a live broadcast.
-                      endHint="Hang up in the call window to end the broadcast — that stops it for everyone watching."
-                      data-testid="room-go-live"
-                    />
-                  </div>
-                )}
                 {/* The audience has to be TOLD.
                     The only other way to discover a broadcast is a bare 👁 glyph
                     in the header, between two other glyphs, with the answer in a
@@ -2024,6 +2018,63 @@ function MessagesPageBody() {
                   // chip at all — "not measured" and "nobody watching" are
                   // different answers, and ViewerCount keeps them apart.
                   watchViewerCount={viewerCount}
+                  // Going live on purpose, as one of the header's actions —
+                  // beside the call and Watch controls, where the people who
+                  // would press it already look. It used to be a full-width
+                  // pill above the header with a grey sentence under it, which
+                  // read as a second header. Rooms only: a DM has exactly two
+                  // parties, so there is no audience larger than the set of
+                  // speakers to broadcast to. Gated on `hangout` too: outside
+                  // the hangout provider there is no way to start a call at
+                  // all, so the control could only ever be a button that does
+                  // nothing.
+                  headerActions={
+                    GO_LIVE_ENABLED && roomSlug && hangout ? (
+                      <GoLiveHeaderControl
+                        // ON AIR, not "a session object exists" — see `onAirHere`.
+                        // The two used to be the same boolean, which is how the
+                        // pill said "You are live" through the whole WHIP
+                        // negotiation and kept saying it after the call failed.
+                        live={onAirHere}
+                        starting={goingLive || (broadcastingHere && !onAirHere)}
+                        onGoLive={goLive}
+                        // The broadcaster is the one person for whom a measured 0
+                        // is worth the discouragement: it is the difference between
+                        // "nobody came" and "the counter is broken". `null` means
+                        // unmeasured and the chip renders no figure.
+                        viewerCount={viewerCount}
+                        // Being on a call vs being watched. An LVS that publishes
+                        // nothing leaves a healthy call with no audience, and this
+                        // is the only surface where anybody would find out.
+                        streamReady={streamReady}
+                        // Whether the claim can still be true. `streamReady`
+                        // latches, so it catches a broadcast that never published
+                        // and is silent about one that stops halfway. Verified
+                        // 2026-09-08: offline mid-broadcast, the pill read "You are
+                        // live · 1 watching" for the full 30s while the audience
+                        // saw "The stream has stopped responding." The gateway's
+                        // connection state is the cheap honest signal.
+                        connection={
+                          connectionState === 'connected' ? 'online'
+                            : connectionState === 'disconnected' ? 'offline'
+                              : 'unstable'
+                        }
+                        // Named, so the social cost of the press is concrete.
+                        channelName={`#${channelLabel(activeChannel)}`}
+                        // What the press will actually do — an audio-only room,
+                        // and the session it is about to replace. See `goLiveLabel`.
+                        label={goLiveLabel}
+                        error={goLiveError}
+                        // The broadcast IS the room call, so End is the domain's
+                        // endSession: the overlay watches that signal and runs its
+                        // own endCall(), the one thing that releases the LVS
+                        // channel. Stopping here stops it for everyone watching.
+                        onEndBroadcast={hangout.endSession}
+                        endHint="Ends the broadcast for everyone watching."
+                        data-testid="room-go-live"
+                      />
+                    ) : undefined
+                  }
                   data-testid="dm-thread"
                   name={conversationName}
                   online={activePeers.some((p) => p.online)}

@@ -47,6 +47,11 @@ export interface PipelinesDomainValue {
 
 const PipelinesDomainContext = createContext<PipelinesDomainValue | null>(null);
 
+/** The same value, or `null` outside the provider — for surfaces that only get BETTER with it. */
+export function usePipelinesDomainOptional(): PipelinesDomainValue | null {
+  return useContext(PipelinesDomainContext);
+}
+
 export function usePipelinesDomain(): PipelinesDomainValue {
   const ctx = useContext(PipelinesDomainContext);
   if (!ctx) throw new Error('usePipelinesDomain must be used within <PipelinesDomainProvider>');

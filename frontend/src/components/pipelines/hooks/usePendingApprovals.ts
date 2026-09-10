@@ -16,9 +16,9 @@
 // badge). Callers that need loading/error state should use the companion
 // `usePendingApprovalsState()` hook.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useEventStreamContext } from '../context/EventStreamContext';
-import { usePipelineRuns } from '../context/PipelineRunsContext';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { useEventStreamContextOptional } from '../context/EventStreamContext';
+import { PipelineRunsContext, type PipelineRunsValue } from '../context/PipelineRunsContext';
 import { loadPipeline } from '../persistence/pipelineStorage';
 import type {
   ApprovalNodeData,
@@ -29,6 +29,9 @@ import type {
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
+
+/** What the run store looks like when there is none: no runs. */
+const NO_RUNS = { runs: {} } as unknown as PipelineRunsValue;
 
 export interface PendingApproval {
   runId: string;
@@ -165,8 +168,13 @@ interface DashboardPendingApprovalsResponse {
  * internal map keyed on `(runId, stepId)`.
  */
 export function usePendingApprovalsState(): PendingApprovalsState {
-  const eventStream = useEventStreamContext();
-  const pipelineRuns = usePipelineRuns();
+  // Optional: without an EventStreamProvider the list is the REST snapshot
+  // and nothing more. The chat page's Activity view reads this hook from a
+  // tree that has the providers in the app and not in its tests.
+  const eventStream = useEventStreamContextOptional();
+  // Same optionality for the run store: it seeds and cross-references, and an
+  // empty store is a correct answer outside the provider.
+  const pipelineRuns = useContext(PipelineRunsContext) ?? NO_RUNS;
 
   // Map keyed on `runId::stepId` — O(1) add/remove; sorted on read.
   const [approvalsMap, setApprovalsMap] = useState<Record<string, PendingApproval>>(
@@ -314,6 +322,7 @@ export function usePendingApprovalsState(): PendingApprovalsState {
   // -------------------------------------------------------------------------
 
   useEffect(() => {
+    if (!eventStream) return;
     const cleanups: Array<() => void> = [];
 
     cleanups.push(

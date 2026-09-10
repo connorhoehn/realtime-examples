@@ -40,6 +40,33 @@ import { buildDictationSample } from '../voice/canvasContextSource';
 import { PLATFORM_API_URL } from '../utils/platformApi';
 
 /** Mirrors realtime-modules' VoiceCaptureState verbatim. */
+/**
+ * Where platform-api looks for the transcriber, and how to bring one up.
+ *
+ * Mirrors `sidecarUrl()` in platform-api's routes/voiceCapture.ts and the
+ * host-mode "Run it" section of live-video-streaming/services/live-captions/
+ * README.md. Exported so the toast copy is asserted against the same strings
+ * the toast shows, not a paraphrase of them.
+ */
+export const LIVE_CAPTIONS_ENV_VAR = 'LIVE_CAPTIONS_URL';
+export const LIVE_CAPTIONS_DEFAULT_URL = 'http://host.docker.internal:3915';
+export const LIVE_CAPTIONS_START_COMMAND =
+  'cd live-video-streaming/services/live-captions && .venv/bin/python -m src.server';
+export const LIVE_CAPTIONS_UNAVAILABLE_MESSAGE =
+  'Live transcription needs the Whisper captions service — the live-captions sidecar '
+  + `(platform-api’s ${LIVE_CAPTIONS_ENV_VAR}, default ${LIVE_CAPTIONS_DEFAULT_URL}) isn’t reachable. `
+  + `Start it, or point ${LIVE_CAPTIONS_ENV_VAR} at a running one, then try again.`;
+
+async function copyStartCommand(): Promise<boolean> {
+  try {
+    if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) return false;
+    await navigator.clipboard.writeText(LIVE_CAPTIONS_START_COMMAND);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export type VoiceCaptureState =
   | 'unsupported'
   | 'idle'
@@ -217,8 +244,23 @@ export function useTranscribeControl(): TranscribeControl {
         available = false;
       }
       if (!available) {
-        toast('Transcription is unavailable — the live-captions service isn’t running.', {
+        // Named after the thing that is missing, with the fix in the same
+        // sentence. "The service isn't running" told a person nothing about
+        // WHICH service, where platform-api looks for it, or how to start it —
+        // and the start command is long enough that it belongs on the action,
+        // not in the body.
+        toast(LIVE_CAPTIONS_UNAVAILABLE_MESSAGE, {
           type: 'error',
+          durationMs: 12_000,
+          actionLabel: 'Copy start command',
+          onAction: () => {
+            void copyStartCommand().then((copied) => {
+              if (copied) toast('Start command copied.', { type: 'success' });
+              // No clipboard (insecure context, permissions): the command
+              // itself is the message, for as long as it takes to read.
+              else toast(LIVE_CAPTIONS_START_COMMAND, { type: 'info', durationMs: 20_000 });
+            });
+          },
         });
         return;
       }
