@@ -39,6 +39,34 @@ import { PLATFORM_API_URL } from '../utils/platformApi';
  * the decision on it once made). Structurally the library's `AgentRunStatus`,
  * so ChatPanel takes it as-is.
  */
+/**
+ * Step narration for pipelines the library's default table does not know yet.
+ * Keyed by pipeline id, then step id — merged over realtime-modules' defaults.
+ */
+const APP_PIPELINE_STEP_LABELS: Record<string, Record<string, string>> = {
+  'live-captions': {
+    arm: 'Turning captions on…',
+    stream: 'Captioning the call…',
+    disarm: 'Turning captions off…',
+    publish: 'Posting to the conversation…',
+  },
+  'people-search': {
+    search: 'Searching people…',
+    publish: 'Posting to the conversation…',
+  },
+  'conversation-summarize': {
+    'read-history': 'Reading the conversation…',
+    plan: 'Writing the summary (Haiku)…',
+    apply: 'Writing the page as a collaborator…',
+    publish: 'Posting to the conversation…',
+  },
+  'diagram-generate': {
+    plan: 'Sketching the diagram (Haiku)…',
+    apply: 'Drawing the board…',
+    publish: 'Posting to the conversation…',
+  },
+};
+
 export type AgentRunStatus = UicAgentRunStatus & {
   suggestion?: PipelineRunSuggestion;
   review?: PipelineRunReview;
@@ -91,7 +119,7 @@ export function useAgentRunStatus(runs: readonly AgentRunRef[], idToken: string 
   const transport: PipelineRunTransport | null = socket
     ? { send: socket.sendMessage as PipelineRunTransport['send'], onMessage: socket.onMessage as PipelineRunTransport['onMessage'] }
     : null;
-  const statusFor = usePipelineRunStatus(runs, { apiBaseUrl: PLATFORM_API_URL, idToken, transport });
+  const statusFor = usePipelineRunStatus(runs, { apiBaseUrl: PLATFORM_API_URL, idToken, transport, pipelineStepLabels: APP_PIPELINE_STEP_LABELS });
   return useCallback((runId: string) => toAgentRunStatus(statusFor(runId)), [statusFor]);
 }
 
